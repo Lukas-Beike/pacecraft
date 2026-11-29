@@ -1575,7 +1575,7 @@ function bodyOverviewLatest(metric, body, preferred, local = false) {
         return { ...point, local: own, source: own ? "Eingetragen" : item.source };
       })
       .filter((point) => !local || point.local)));
-  const preview = bodyEntryPreview?.metric === metric ? bodyEntryPreview : null;
+  const preview = bodyEntryPreview[metric];
   if (preview) {
     readings.splice(0, readings.length, ...readings.filter((point) => !(point.local && point.date === preview.date)));
     if (preview.value != null) readings.push({ date: preview.date, value: preview.value, local: true, source: "Eingetragen" });
@@ -1968,34 +1968,42 @@ function showBodyReceipt(receipt, day) {
 }
 
 // A saved or removed body value reaches the body values and the energy table on the next read.
+// Only the newest read of overlapping saves is applied, and it ends the previews (#4378).
+let bodyReadGeneration = 0;
+
 async function bodyEntryChanged() {
-  // The skinfold read is replaced when its re-read arrives, so the body fat does not blink to "—".
-  resetEnergy();
-  renderDiaryEnergy();
-  loadSkinfolds();
+  const generation = ++bodyReadGeneration;
   // The save stands; a failed re-read is reported outside the closed dialog.
   try {
+    resetEnergy();
+    renderDiaryEnergy();
     const result = await api("/api/performance");
+    if (generation !== bodyReadGeneration) return;
     state.data.performance = result.performance || result;
-    bodyEntryPreview = null;
+    bodyEntryPreview = {};
     renderBodyAnalysis(state.data.performance?.history?.body);
   } catch (error) {
-    bodyEntryPreview = null;
+    if (generation !== bodyReadGeneration) return;
+    bodyEntryPreview = {};
+    renderBodyAnalysis(state.data?.performance?.history?.body);
     toast(error.message, true);
   }
 }
 
 // The saved or removed weight or body fat, shown in the body values until the re-read replaces it (#4378).
-let bodyEntryPreview = null;
+// A skinfold change has no value to show: its read is dropped and loads again with the next render.
+let bodyEntryPreview = {};
 const BODY_PREVIEW_METRICS = { "/api/body/weight": ["weight_kg", "kg"], "/api/body/body-fat": ["body_fat_pct", "pct"] };
 
 function previewBodyEntry(path, payload) {
   const removed = path.endsWith("/remove");
   const [metric, field] = BODY_PREVIEW_METRICS[removed ? path.slice(0, -"/remove".length) : path] || [];
+  if (!metric) return resetSkinfolds();
   const value = Number(String(payload[field]).replace(",", "."));
-  if (!metric || (!removed && !Number.isFinite(value))) return;
-  bodyEntryPreview = { metric, date: payload.date, value: removed ? null : value };
-  renderBodyAnalysis(state.data?.performance?.history?.body);
+  if (!removed && !Number.isFinite(value)) return;
+  bodyEntryPreview = { ...bodyEntryPreview, [metric]: { date: payload.date, value: removed ? null : value } };
+  // The re-read renders again, so a failed render here is not reported.
+  try { renderBodyAnalysis(state.data?.performance?.history?.body); } catch { /* shown by the re-read */ }
 }
 
 // The weight and the body fat save wait in the outbox when the server cannot be reached (#3761);
