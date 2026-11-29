@@ -540,7 +540,7 @@ test("the diary's usage card draws the outlined source's parts, its day total an
   assert.equal(textOf(source), "Quelle: Katch-McArdle");
   // #3917: today's expected total is its own row directly under "Tag gesamt", for today and when known only.
   const expected = energyUsage({ ...read, expected_total_kcal: 3050 });
-  assert.deepEqual(expected.children[2].children.map(textOf).slice(-2), [`Tag gesamt${span(2689, 2462, 2916)}`, "Tag erwartet≈ 3050"]);
+  assert.deepEqual(expected.children[2].children.map(textOf).slice(-2), [`Tag gesamt${span(2689, 2462, 2916)}`, "Tag inkl. Plan≈ 3050"]);
   assert.equal(expected.children[2].children.at(-1).className, "energy-expected");
   assert.equal(expected.children[2].children.length, parts.children.length + 1);
   for (const unknown of [{ expected_total_kcal: null }, {}, { expected_total_kcal: 3050, day_partial: false }]) {

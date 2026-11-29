@@ -2427,7 +2427,7 @@ function energyUsage(read) {
   const total = h("li", { className: "energy-total" }, h("span", null, "Tag gesamt"), h("span", null, energyKcal(row.total_kcal, row.total_band_kcal)));
   // Today's total with the usual steps and digestion and the planned units (#3917); it only informs.
   const expected = read.day_partial && read.expected_total_kcal != null
-    ? [h("li", { className: "energy-expected" }, h("span", null, "Tag erwartet"), h("span", null, `≈ ${formatWhole(read.expected_total_kcal)}`))] : [];
+    ? [h("li", { className: "energy-expected" }, h("span", null, "Tag inkl. Plan"), h("span", null, `≈ ${formatWhole(read.expected_total_kcal)}`))] : [];
   return h("div", { className: "energy-usage" }, head, bar, h("ul", "energy-parts", ...items, total, ...expected), energySourceLine(row), ...energyGuardNotes(read));
 }
 
