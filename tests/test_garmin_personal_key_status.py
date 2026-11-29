@@ -279,6 +279,23 @@ class SdkSkipHintTests(unittest.TestCase):
         working._state_service.clear_sdk_skipped.assert_called_once_with()
         working._state_service.record_sdk_skipped.assert_not_called()
 
+    def test_an_outage_or_rate_limit_at_login_asks_for_no_new_login(self) -> None:
+        config = _config(garmin_email="athlete@example.invalid", garmin_password="x")
+        for name in (
+            "GarminConnectConnectionError",
+            "GarminConnectTooManyRequestsError",
+        ):
+            error_class = type(name, (Exception,), {})
+
+            def fail(_argument: Any, raised_class: type = error_class) -> Any:
+                raise raised_class("synthetic")
+
+            reader = _reader(config, _factory(fail))
+            with self.subTest(name):
+                client, _argument = reader._authenticated_client(_external_call)
+                self.assertIsNone(client.sdk)
+                reader._state_service.record_sdk_skipped.assert_not_called()
+
     def test_threshold_failure_needs_a_configured_sdk(self) -> None:
         failure = {"reason": "login_failed", "at": "2026-11-06T08:00:00Z"}
         configured = _reader(

@@ -167,29 +167,39 @@ def _verify_personal_key(personal: GarminPersonalClient) -> None:
         raise AppError(502, "Garmin Personal API nicht erreichbar.") from None
 
 
-def _stored_login_error(error: BaseException) -> AppError:
-    """Only a rejected login needs a reconnect; a rate limit or an outage does not.
+def _transient_login_failure(error: BaseException) -> str | None:
+    """``RATE_LIMITED`` or ``unavailable`` for a login that failed without a rejection.
 
     The SDK classifies a failed login since 0.3.21 (#4379). The provider transport
     re-raises it with the SDK error as ``__cause__``, so the chain is searched.
     """
     if capability_failure_class(error) == RATE_LIMITED:
+        return RATE_LIMITED
+    link: BaseException | None = error
+    for _ in range(5):
+        if link is None:
+            return None
+        if "GarminConnectConnectionError" in {c.__name__ for c in type(link).__mro__}:
+            return "unavailable"
+        link = link.__cause__
+    return None
+
+
+def _stored_login_error(error: BaseException) -> AppError:
+    """Only a rejected login needs a reconnect; a rate limit or an outage does not."""
+    transient = _transient_login_failure(error)
+    if transient == RATE_LIMITED:
         return AppError(
             429,
             "Garmin begrenzt die Anfragen. Bitte später erneut versuchen.",
             upstream_status=429,
         )
-    link: BaseException | None = error
-    for _ in range(5):
-        if link is None:
-            break
-        if "GarminConnectConnectionError" in {c.__name__ for c in type(link).__mro__}:
-            return AppError(
-                503,
-                "Garmin ist derzeit nicht erreichbar. Bitte später erneut versuchen.",
-                reason="upstream_unavailable",
-            )
-        link = link.__cause__
+    if transient:
+        return AppError(
+            503,
+            "Garmin ist derzeit nicht erreichbar. Bitte später erneut versuchen.",
+            reason="upstream_unavailable",
+        )
     return AppError(
         401, "Garmin-Anmeldung fehlgeschlagen.", reason="reconnect_required"
     )
@@ -677,7 +687,9 @@ class GarminRemoteReader:
             # A cancelled run stops; only a failed login falls back to Personal.
             if personal is None or getattr(error, "reason", None) == "chat_cancelled":
                 raise
-            self._log_sdk_skipped("login_failed")
+            # An outage or a rate limit is no rejection: no card asks for a new login.
+            if _transient_login_failure(error) is None:
+                self._log_sdk_skipped("login_failed")
             return GarminTransportClient(personal, None), login_argument
         if mfa_status:
             self._logger.warning(
