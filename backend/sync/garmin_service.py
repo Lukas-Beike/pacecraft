@@ -688,8 +688,17 @@ class GarminRemoteReader:
             if personal is None or getattr(error, "reason", None) == "chat_cancelled":
                 raise
             # An outage or a rate limit is no rejection: no card asks for a new login.
-            if _transient_login_failure(error) is None:
+            transient = _transient_login_failure(error)
+            if transient is None:
                 self._log_sdk_skipped("login_failed")
+            else:
+                self._logger.warning(
+                    "Garmin SDK login unavailable; reading Personal API families only",
+                    extra={
+                        "event": "garmin_sdk_login_transient",
+                        "context": {"service": GARMIN_ID, "reason": transient},
+                    },
+                )
             return GarminTransportClient(personal, None), login_argument
         if mfa_status:
             self._logger.warning(
