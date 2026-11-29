@@ -383,13 +383,14 @@ The system SHALL write, update or delete the Garmin Connect body-composition ent
 
 #### Scenario: The save does not wait for the push
 - **WHEN** a body value is saved, changed, removed or put back by the receipt's undo while Garmin or Wahoo is written
-- **THEN** the save answers at once with the push `running`, the sync status lists the running and pending days, and the receipt shows "An Garmin und Wahoo senden…" (only the connected targets) until it reads "✓ In Garmin und Wahoo gespeichert" or the pending text; a push still running two minutes later reads "Wird im Hintergrund weiter übertragen.", and a result after the toast closed shows in a second toast.
+- **THEN** the save answers at once with the push `running`, the sync status lists the running and pending days, and the receipt shows "An Garmin und Wahoo senden…" (only the connected targets) until it reads "✓ In Garmin und Wahoo gespeichert" or the pending text; a push still running two minutes later reads "Wird im Hintergrund weiter übertragen.", and a result after the toast closed shows in a second toast. The saved, removed or restored weight or body fat shows in the body values together with the receipt before the performance re-read answers, and the re-read then replaces it with the server's version.
 
 Evidence:
 - `backend/sync/garmin_body_push.py:GarminBodyPushService.push`
 - `backend/sync/garmin_body_push.py:push_state`
 - `backend/sync/wahoo_weight_push.py:push_state`
 - `public/analysis.js:followBodyPush`
+- `public/analysis.js:previewBodyEntry`
 - `tests/test_garmin_body_push.py:test_a_save_answers_at_once_while_garmin_is_slow`
 - `tests/test_garmin_body_push.py:test_a_restart_during_a_push_reads_as_pending`
 - `e2e/body-push-receipt.spec.js`
