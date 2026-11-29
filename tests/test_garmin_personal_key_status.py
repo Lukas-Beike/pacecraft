@@ -400,6 +400,36 @@ class CheckStoredLoginTests(unittest.TestCase):
         personal.verify_key.assert_called_once_with()
         self.assertEqual(raised.exception.reason, "reconnect_required")
 
+    def test_login_failures_classified_by_the_sdk_need_a_reconnect_only_when_rejected(
+        self,
+    ) -> None:
+        # The SDK names its classes; garminconnect 0.3.21 raises them from login().
+        connection = type("GarminConnectConnectionError", (Exception,), {})
+        cases = (
+            (type("GarminConnectAuthenticationError", (Exception,), {}), 401),
+            (connection, 503),
+            # A subclass of the connection error, as in the SDK.
+            (type("GarminConnectNotFoundError", (connection,), {}), 503),
+            (type("GarminConnectTooManyRequestsError", (Exception,), {}), 429),
+        )
+        reasons = {401: "reconnect_required", 503: "upstream_unavailable", 429: None}
+        for error_class, status in cases:
+
+            def fail(_argument: Any, raised_class: type = error_class) -> Any:
+                raise raised_class("synthetic")
+
+            reader = _reader(
+                _config(garmin_personal_api_key=""), _factory(fail), _Tokens(True)
+            )
+            with (
+                self.subTest(error_class.__name__),
+                self.assertRaises(AppError) as raised,
+            ):
+                reader.check_stored_login()
+            self.assertEqual(raised.exception.status, status)
+            self.assertEqual(raised.exception.reason, reasons[status])
+            reader._state_service.clear_capability_state.assert_not_called()
+
 
 class GarminProbeTests(unittest.TestCase):
     def _checks(self, config: Any, login: Any) -> ProviderConnectionChecks:

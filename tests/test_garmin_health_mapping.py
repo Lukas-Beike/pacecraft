@@ -1868,7 +1868,7 @@ class RacePredictionTests(unittest.TestCase):
         self.assertEqual(self._seconds({"5k": "25:30"}), {"race_prediction_5k": 1530.0})
 
     def test_personal_records_follow_the_sdk_documented_running_types(self) -> None:
-        # garminconnect 0.3.20 ``get_personal_record``: running typeId 1 = 1 km,
+        # garminconnect 0.3.21 ``get_personal_record``: running typeId 1 = 1 km,
         # 2 = 1 mile, 3 = 5 km, 4 = 10 km, 5 = half marathon, 6 = marathon,
         # 7 = longest run (#2806).
         def record(type_id: int, value: float, sport: str = "running") -> dict:

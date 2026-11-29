@@ -29,7 +29,11 @@ from backend.providers.garmin import (
     collect_garmin_activity_detail,
     collect_garmin_data,
 )
-from backend.providers.garmin_capability import WELLNESS_BACKFILL_PREFIX
+from backend.providers.garmin_capability import (
+    RATE_LIMITED,
+    WELLNESS_BACKFILL_PREFIX,
+    capability_failure_class,
+)
 from backend.providers.garmin_fields import GARMIN_EXTENDED_DATE_ALIASES
 from backend.providers.garmin_fit_history import (
     FileSink,
@@ -161,6 +165,34 @@ def _verify_personal_key(personal: GarminPersonalClient) -> None:
     except provider_http.ProviderInvalidResponse, OSError, ValueError:
         # No answer about the key: unreachable, timed out or no token returned.
         raise AppError(502, "Garmin Personal API nicht erreichbar.") from None
+
+
+def _stored_login_error(error: BaseException) -> AppError:
+    """Only a rejected login needs a reconnect; a rate limit or an outage does not.
+
+    The SDK classifies a failed login since 0.3.21 (#4379). The provider transport
+    re-raises it with the SDK error as ``__cause__``, so the chain is searched.
+    """
+    if capability_failure_class(error) == RATE_LIMITED:
+        return AppError(
+            429,
+            "Garmin begrenzt die Anfragen. Bitte später erneut versuchen.",
+            upstream_status=429,
+        )
+    link: BaseException | None = error
+    for _ in range(5):
+        if link is None:
+            break
+        if "GarminConnectConnectionError" in {c.__name__ for c in type(link).__mro__}:
+            return AppError(
+                503,
+                "Garmin ist derzeit nicht erreichbar. Bitte später erneut versuchen.",
+                reason="upstream_unavailable",
+            )
+        link = link.__cause__
+    return AppError(
+        401, "Garmin-Anmeldung fehlgeschlagen.", reason="reconnect_required"
+    )
 
 
 def _skippable_history_error(error: BaseException) -> bool:
@@ -570,9 +602,7 @@ class GarminRemoteReader:
                 tokenstore_exists=True,
             )
         except Exception as exc:
-            raise AppError(
-                401, "Garmin-Anmeldung fehlgeschlagen.", reason="reconnect_required"
-            ) from exc
+            raise _stored_login_error(exc) from exc
         _persist_garmin_tokens(tokens, client, login_argument)
         if mfa_status:
             raise AppError(
