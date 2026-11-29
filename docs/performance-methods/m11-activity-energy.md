@@ -182,7 +182,7 @@ formula rows' everyday energy runs low. M12's own row names that remainder
 ## Allowed statements
 
 - "Eigener Aktivitätsverbrauch (Netto, über dem Ruheumsatz): X kcal, Methode M11", with its band.
-- "Tag erwartet ≈ X", today only, with the planned units costed from their planned duration as in the rule above; it informs and never replaces the total so far.
+- "Tag inkl. Plan ≈ X", today only, with the planned units costed from their planned duration as in the rule above; it informs and never replaces the total so far.
 - Which method a session used (Minetti, Leistung, eigene Herzfrequenz-Kalibrierung, Keytel, MET).
 
 ## Forbidden statements
