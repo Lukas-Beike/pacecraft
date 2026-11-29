@@ -87,3 +87,23 @@ for (const [name, button, dialog, field, save, metric, input, shown] of [
     await expect(row).not.toHaveText(shown);
   });
 }
+
+test("@responsive a failed performance re-read keeps the receipt and its Undo", async ({ page }) => {
+  await page.route(/\/api\/body\/weight$/, (route) => (route.request().method() === "PUT"
+    ? route.fulfill({ json: { entries: [] } })
+    : route.fallback()));
+  const failing = { on: false };
+  await page.route(/\/api\/performance$/, (route) => (failing.on
+    ? route.fulfill({ status: 500, json: { error: "Werte nicht lesbar" } })
+    : route.fallback()));
+  await page.goto("/#nutrition/body");
+  await page.getByRole("button", { name: "Gewicht eintragen" }).first().click();
+  await expect(page.locator("#weightDialog")).toBeVisible();
+  await page.locator("#weightDialogKg").fill("91.3");
+  failing.on = true;
+  await page.locator("#weightDialogSave").click();
+  const toast = page.locator("#toast");
+  await expect(toast).toContainText("Werte nicht lesbar");
+  await expect(toast).toContainText("Gewicht 91,3 kg");
+  await expect(toast.getByRole("button", { name: "Rückgängig" })).toBeVisible();
+});

@@ -1986,7 +1986,12 @@ async function bodyEntryChanged() {
     if (generation !== bodyReadGeneration) return;
     bodyEntryPreview = {};
     renderBodyAnalysis(state.data?.performance?.history?.body);
-    toast(error.message, true);
+    // A receipt still on screen keeps its Undo and push line; the failure joins it as a line.
+    const node = document.querySelector("#toast");
+    if (node?.classList.contains("show") && node.querySelector(".message-undo, .body-push")) {
+      node.append(h("span", "body-push", error.message));
+      node.classList.add("error");
+    } else toast(error.message, true);
   }
 }
 
