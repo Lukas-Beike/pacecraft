@@ -1575,6 +1575,11 @@ function bodyOverviewLatest(metric, body, preferred, local = false) {
         return { ...point, local: own, source: own ? "Eingetragen" : item.source };
       })
       .filter((point) => !local || point.local)));
+  const preview = bodyEntryPreview?.metric === metric ? bodyEntryPreview : null;
+  if (preview) {
+    readings.splice(0, readings.length, ...readings.filter((point) => !(point.local && point.date === preview.date)));
+    if (preview.value != null) readings.push({ date: preview.date, value: preview.value, local: true, source: "Eingetragen" });
+  }
   readings.sort((a, b) => a.date.localeCompare(b.date) || Number(a.local) - Number(b.local)
     || (a.observed_at || a.date).localeCompare(b.observed_at || b.date));
   return readings.at(-1) || null;
@@ -1937,8 +1942,9 @@ function showBodyReceipt(receipt, day) {
       const [path, payload] = receipt.undo;
       try {
         const read = await api(path, { method: "PUT", body: JSON.stringify(payload) });
-        await bodyEntryChanged();
+        previewBodyEntry(path, payload);
         showBodyReceipt({ text: "Zurückgenommen.", done: "zurückgenommen", garmin: read?.remote, wahoo: read?.remote_wahoo }, day);
+        void bodyEntryChanged();
       } catch (error) {
         setSaving(undo, false);
         toast(error.message, true);
@@ -1963,16 +1969,33 @@ function showBodyReceipt(receipt, day) {
 
 // A saved or removed body value reaches the body values and the energy table on the next read.
 async function bodyEntryChanged() {
-  resetSkinfolds();
+  // The skinfold read is replaced when its re-read arrives, so the body fat does not blink to "—".
+  resetEnergy();
   renderDiaryEnergy();
+  loadSkinfolds();
   // The save stands; a failed re-read is reported outside the closed dialog.
   try {
     const result = await api("/api/performance");
     state.data.performance = result.performance || result;
+    bodyEntryPreview = null;
     renderBodyAnalysis(state.data.performance?.history?.body);
   } catch (error) {
+    bodyEntryPreview = null;
     toast(error.message, true);
   }
+}
+
+// The saved or removed weight or body fat, shown in the body values until the re-read replaces it (#4378).
+let bodyEntryPreview = null;
+const BODY_PREVIEW_METRICS = { "/api/body/weight": ["weight_kg", "kg"], "/api/body/body-fat": ["body_fat_pct", "pct"] };
+
+function previewBodyEntry(path, payload) {
+  const removed = path.endsWith("/remove");
+  const [metric, field] = BODY_PREVIEW_METRICS[removed ? path.slice(0, -"/remove".length) : path] || [];
+  const value = Number(String(payload[field]).replace(",", "."));
+  if (!metric || (!removed && !Number.isFinite(value))) return;
+  bodyEntryPreview = { metric, date: payload.date, value: removed ? null : value };
+  renderBodyAnalysis(state.data?.performance?.history?.body);
 }
 
 // The weight and the body fat save wait in the outbox when the server cannot be reached (#3761);
@@ -2007,11 +2030,13 @@ async function sendBodyEntry(dialog, path, payload, button, receipt, replaces = 
     toast(`${read.outboxEntry.label} wartet, noch nicht gesendet.`);
     return true;
   }
-  await bodyEntryChanged();
+  // The value and the receipt show at once; the re-read follows and replaces the value (#4378).
+  previewBodyEntry(path, payload);
   // A save names its value and day ("Gewicht 78,4 kg · 27.11. gespeichert."), a removal its kind.
   const own = OUTBOX_BODY_ENTRIES[path];
   const text = own ? `${own.label(payload)} · ${dateLabel(payload.date)} ${receipt.done}.` : `${receipt.noun} ${receipt.done}.`;
   showBodyReceipt({ ...receipt, text, garmin: read?.remote, wahoo: read?.remote_wahoo }, payload.date);
+  void bodyEntryChanged();
   return true;
 }
 

@@ -51,3 +51,39 @@ test("@responsive a failed push shows the existing pending text", async ({ page 
   const line = await saveWithPushes(page, (day) => ({ garmin: { running: [], pending: [day] }, wahoo: { running: false, pending: false } }));
   await expect(line).toHaveText("✓ In Wahoo gespeichert · Garmin-Sync fehlgeschlagen – wird erneut versucht.");
 });
+
+// #4378: the saved value and the receipt show before the performance re-read answers.
+for (const [name, button, dialog, field, save, metric, input, shown] of [
+  ["weight", "Gewicht eintragen", "#weightDialog", "#weightDialogKg", "#weightDialogSave", "weight_kg", "91.3", "91,3 kg"],
+  ["body fat", "Körperfett eintragen", "#bodyFatDialog", "#bodyFatDialogPct", "#bodyFatDialogSave", "body_fat_pct", "23.7", "23,7 %"],
+]) {
+  test(`@responsive a saved ${name} and its receipt show before the performance re-read finishes`, async ({ page }) => {
+    await page.route(/\/api\/body\/(weight|body-fat)$/, (route) => (route.request().method() === "PUT"
+      ? route.fulfill({ json: { entries: [] } })
+      : route.fallback()));
+    const gate = { open: false, release: null };
+    const released = new Promise((resolve) => { gate.release = resolve; });
+    await page.route(/\/api\/performance$/, async (route) => {
+      if (gate.open) await released;
+      try { await route.fallback(); } catch { /* The test ended with a request still in flight. */ }
+    });
+    await page.goto("/#nutrition/body");
+    const row = page.locator(`[data-body-overview] [data-metric='${metric}'] td`).first();
+    await expect(row).toBeVisible();
+    // The skinfold read finishes first, so the body fat row is settled before the save.
+    await expect.poll(() => page.evaluate(() => Boolean(skinfoldRead))).toBe(true);
+    await expect(row).not.toHaveText(shown);
+    await page.getByRole("button", { name: button }).first().click();
+    await expect(page.locator(dialog)).toBeVisible();
+    await page.locator(field).fill(input);
+    gate.open = true;
+    await page.locator(save).click();
+    await expect(page.locator(dialog)).toBeHidden();
+    await expect(row).toHaveText(shown);
+    await expect(page.locator("#toast")).toContainText(`${shown.replace(/ .*/, "")}`);
+    await expect(page.locator("#toast").getByRole("button", { name: "Rückgängig" })).toBeVisible();
+    gate.release();
+    // The re-read replaces the shown value with the server's version, which the mocked save never stored.
+    await expect(row).not.toHaveText(shown);
+  });
+}

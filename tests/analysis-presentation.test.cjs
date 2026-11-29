@@ -223,7 +223,7 @@ function bodyOverviewHarness(root, reads, profile = { body_fat_pct: "18.5" }) {
     ENERGY_GOAL_NAMES: { lose: "Abnehmen", hold: "Halten", build: "Aufbauen" }, openEnergyGoalDialog: () => {},
     isPreferredSource: (item, preferred) => item.source_provider === preferred,
     analysisValidPoint: (p) => p.value != null, dateLabel: (v) => v, analysisValue: (v, unit) => `${v} ${unit}`,
-    analysisPeriodControls: () => new FakeElement("nav"), bodyHistoryPeriod: "91d", bodyMetricChart: () => null,
+    bodyEntryPreview: null, analysisPeriodControls: () => new FakeElement("nav"), bodyHistoryPeriod: "91d", bodyMetricChart: () => null,
     analysisPeriod: (key) => ({ key }), trendHistoryFor: () => null, BASE_PERIOD_DAYS: 91,
     energyBodyCards: () => [], loadEnergy: (day) => (reads.loaded ||= []).push(day), loadSkinfolds: () => {}, openBodyFatDialog: () => {}, openWeightDialog: () => {},
     bodyEditButton: (label) => Object.assign(new FakeElement("button"), { label }),
@@ -311,7 +311,7 @@ test("the skinfold preview gives Jackson-Pollock body fat as the server does (#3
 test("an entered weight shows beside the preferred source and wins its own day", () => {
   const { bodyOverviewReading } = extractFunctions("analysis.js", ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyOverviewReading"], {
     isPreferredSource: (item, preferred) => item.source_provider === preferred,
-    analysisValidPoint: (p) => p.value != null, dateLabel: (v) => v, skinfoldRead: null,
+    analysisValidPoint: (p) => p.value != null, dateLabel: (v) => v, skinfoldRead: null, bodyEntryPreview: null,
   });
   const series = (provider, points) => ({ source_provider: provider, points: points.map(([date, value]) => ({ date, value, observed_at: date })) });
   const body = (local) => ({ windows: { "14d": { start: "2026-11-01", end: "2026-11-14", metrics: { weight_kg: [
@@ -324,6 +324,26 @@ test("an entered weight shows beside the preferred source and wins its own day",
   assert.equal(shown([["2026-11-12", 72.5]]), "72.5 kg");
   // A measurement of a later day is the newest.
   assert.equal(shown([["2026-11-11", 72.5]]), "71.2 kg");
+});
+
+test("a saved or removed entry shows at once and a removal falls back to the next reading (#4378)", () => {
+  const context = { isPreferredSource: (item, preferred) => item.source_provider === preferred, analysisValidPoint: (p) => p.value != null, dateLabel: (v) => v, skinfoldRead: null, bodyEntryPreview: null };
+  const { bodyOverviewReading, previewBodyEntry } = extractFunctions("analysis.js", ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyOverviewReading", "BODY_PREVIEW_METRICS", "previewBodyEntry"], {
+    ...context, state: { data: {} }, renderBodyAnalysis: () => {},
+    get bodyEntryPreview() { return context.bodyEntryPreview; }, set bodyEntryPreview(value) { context.bodyEntryPreview = value; },
+  });
+  const series = (provider, points) => ({ source_provider: provider, points: points.map(([date, value]) => ({ date, value, observed_at: date })) });
+  const body = { windows: { "14d": { start: "2026-11-01", end: "2026-11-14", metrics: { weight_kg: [series("garmin", [["2026-11-12", 71.2]]), series(null, [["2026-11-13", 72.5]])] } } } };
+  const shown = () => bodyOverviewReading("weight_kg", body, { weight_kg: "garmin" }).value;
+  previewBodyEntry("/api/body/weight", { date: "2026-11-13", kg: "78,4" });
+  assert.equal(shown(), 78.4);
+  previewBodyEntry("/api/body/weight", { date: "2026-11-14", kg: "79" });
+  assert.equal(shown(), 79);
+  previewBodyEntry("/api/body/weight/remove", { date: "2026-11-13", confirmed: true });
+  assert.equal(shown(), 71.2);
+  // A skinfold path has no shown value to preview.
+  previewBodyEntry("/api/body/skinfolds", { date: "2026-11-13", folds_mm: {} });
+  assert.equal(shown(), 71.2);
 });
 
 test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#3547, #3703)", async () => {
@@ -1206,7 +1226,7 @@ test("one merged body series names each day's source in the overview and the tab
   const { bodyOverviewReading } = extractFunctions("analysis.js", ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyOverviewReading"], {
     isPreferredSource: (item, preferred) => item.source_provider === preferred,
     analysisValidPoint: (p) => p.value != null, dateLabel: (v) => v,
-    skinfoldRead: { measurements: [] },
+    skinfoldRead: { measurements: [] }, bodyEntryPreview: null,
   });
   const merged = (points) => ({ preferred_providers: { weight_kg: "garmin", body_fat_pct: "garmin" }, windows: { "14d": { start: "2026-11-01", end: "2026-11-17", metrics: {
     weight_kg: [{ source: "Garmin Connect", source_provider: "garmin", points }],
