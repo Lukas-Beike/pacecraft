@@ -1,39 +1,27 @@
-## 1. Gate and preparation
+## 1. Decisions before phase 4
 
-- [ ] 1.1 Wait until MCP slice 2 (#4397) is merged; rebase and re-derive the removal map and the eight shared dependencies on that `develop` revision
-- [ ] 1.2 Record the athlete's decisions on G1, G8, G11, G12, G13 and G16 in this design and in #4404
-- [ ] 1.3 Add counts-only diagnostics of archived planned units, stored messages and in-app receipts (input for G1 and the removal stage)
+- [ ] 1.1 Record the athlete's decisions on G1, G8, G11, G12, G13, G16, G19, G21 and G23 in this design and in #4404
+- [ ] 1.2 Record the orchestrator's decision on dropping `coach_action_proposals` in phase 7
+- [ ] 1.3 Add counts-only diagnostics of archived planned units, plan drafts, stored messages and in-app receipts
 
-## 2. PR 1 – UI paths for Coach-only functions
+## 2. Phase 4 – UI parity
 
-- [ ] 2.1 G1 as decided (archived planned units in Bibliothek › Archiviert with a restore route, or the archive route and patch actions removed)
-- [ ] 2.2 G2 "Befunde" from `session_report` on `/api/activities/{id}`; G3 performed-session fuelling and energy before
-- [ ] 2.3 G4 plan-check notes on every planning receipt; G5 "Plan-Prüfung" read route and week tiles
-- [ ] 2.4 G6 "Rückblick", G7 pace at heart rate, G8 and G11 as decided
-- [ ] 2.5 G9 free Garmin exercise; G10 "Neu prüfen" / "Plan prüfen"; G14 conflict "Verschieben"
-- [ ] 2.6 Parity test without `Coach only`/`neither`, the two fact-map checks, and an import-graph test that the MCP closure reaches no removed module (it lists the current offenders as an allowlist that PR 3 empties)
-- [ ] 2.7 Browser specs for each new UI path and the affected browser selection
+- [ ] 2.1 Kalender: G1 as decided, G4 plan notes on receipts, G5 Plan-Prüfung, G9 free Garmin exercise, G10 Neu prüfen, G21 as decided
+- [ ] 2.2 Sessions and Analyse: G2 Befunde, G3 performed-session fuelling, G6 Rückblick, G7 pace at heart rate, G8 and G11 as decided
+- [ ] 2.3 Ernährung: G22 estimate entry; G12/G13 as decided
+- [ ] 2.4 Parity test re-keyed to `MCP_SCOPES` without `Coach only`/`neither`, the two finding-map checks, and the import-graph test with its allowlist
+- [ ] 2.5 Browser specs for each new UI path; run the affected browser selection
 
-## 3. PR 2 – automations, push and chat UI
+## 3. Phase 6 – code removal
 
-- [ ] 3.1 Remove the Coach tab, composer, `askCoach` callers, quick actions, chat routes, `/api/coach/*`, action proposals and the automatic-turn settings; four-tab navigation with `#coach` redirects
-- [ ] 3.2 Remove auto turns, the morning turn, the Coach answer push and the push suppression; push tests for "Morgenwerte" and "Neue Einheit" at once
-- [ ] 3.3 Move the shared frontend helpers out of `coach.js` before deleting it
+- [ ] 3.1 Chat UI, automations and Coach push removed; the switch-off's `IN_APP_COACH`, CC16 and MU18 removed with them
+- [ ] 3.2 The eight moves of D1 first, each with its test; then providers, settings, conversation, jobs, streams, attachments, the model loop and the live eval removed; the import-graph allowlist is empty
+- [ ] 3.3 Write gate with one authority model (D2) and its Fable security review; context tests moved to `read_coach_context`
+- [ ] 3.4 AGENTS.md, README and docs per D5 with word counts not grown (`instruction_words` baseline lowered, never raised)
 
-## 4. PR 3 – providers, settings and turn machinery
+## 4. Phase 7 – data deletion migration
 
-- [ ] 4.1 Perform the eight moves of the shared dependencies first, each with its test
-- [ ] 4.2 Remove provider clients, model selection, usage, credential fields, diagnostics provider part, conversation, jobs, streams, attachments and the model loop; empty the import-graph allowlist
-- [ ] 4.3 Move the context budget and selection tests to the MCP result of `read_coach_context`
-- [ ] 4.4 Remove the live eval, its guard rule, `FAKE_OPENAI_KEY` and the `.env.example` entries; G12/G13 as decided
-
-## 5. PR 4 – data removal stage
-
-- [ ] 5.1 Removal stage per D3 with its state, diagnostics counts and the receipt allowlist derived from `turn_undo.py` and `change_receipts.py`
-- [ ] 5.2 Evidence tests: populated v34 database, forced failure rolls back, same-build restart writes nothing, restore of an older backup runs the stage, undo of a pre-removal turn still works, export without `messages.jsonl`
-- [ ] 5.3 `docs/schema-history.md`, `docs/kv-catalogue.md` (regenerated), `docs/operations.md`
-
-## 6. PR 5 – docs, instructions and archive
-
-- [ ] 6.1 AGENTS.md, README and docs per D5 with word counts not grown (`instruction_words` baseline lowered, never raised)
-- [ ] 6.2 `npm run openspec -- validate --all --strict --no-interactive`; archive this change and delete the archived folder
+- [ ] 4.1 Migration step per D4 with the current DDL without `messages`
+- [ ] 4.2 Evidence: populated upgrade from the v26 baseline, rollback on failure, same-build restart, restore of an older backup, undo of a pre-migration turn
+- [ ] 4.3 `docs/schema-history.md`, regenerated schema reference and kv catalogue, `docs/operations.md`
+- [ ] 4.4 `npm run openspec -- validate --all --strict --no-interactive`; archive this change and delete the archived folder

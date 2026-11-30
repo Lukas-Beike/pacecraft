@@ -1,39 +1,29 @@
 ## Why
 
-The athlete decided on 2026-11-30 (#4404, epic #4403) to remove the in-app
-Coach now: coaching runs only in the athlete's MCP client, and Pacecraft stays
-fully usable on its own, without any Coach. The in-app model path (two provider
-clients, model selection, the durable chat turn machinery, unattended turns) is
-the largest legacy area of the code base and duplicates what the MCP client
-now does.
+The athlete decided on 2026-11-30 (#4404, epic #4403, rewritten after a Fable
+concept review) that coaching runs only in the athlete's MCP client and that
+the app stays fully usable without any Coach. Phase 1 switches the in-app
+Coach off (change `switch-off-in-app-coach`); this change designs the rest:
+UI parity (phase 4), code removal (phase 6) and data deletion (phase 7).
 
 ## What Changes
 
-- **BREAKING** The Coach tab, composer, chat streaming, quick actions, the
-  "Mit Coach besprechen" buttons and the chat HTTP endpoints are removed. The
-  app opens on the Kalender.
-- **BREAKING** The OpenAI Responses and Anthropic Messages clients, model and
-  thinking-level selection, service tier, API-key settings, usage and cost
-  tracking and the provider part of diagnostics are removed. `OPENAI_*` and
-  `ANTHROPIC_*` variables are ignored.
-- **BREAKING** The automatic morning check-in and automatic session analysis
-  (#4274/#4275) are dropped without replacement (athlete decision 1); the Coach
-  answer push notification goes with them.
-- The Coach worker, job queue, conversation state, clarification, action
-  proposals (chat confirmation cards) and the live model evaluation are removed.
-- Every function that today is reachable only through the Coach gets a UI path
-  or is dropped by an explicit athlete decision (athlete decision 2 and the
-  #4404 acceptance criterion); a generated parity check keeps it so.
-- Stored in-app conversations, messages and provider state are deleted once,
-  by a one-time removal stage without a schema change (named data-preservation
-  exception, athlete decision 3, #4404). Receipts, change history and undo data
-  stay.
-- What stays is the MCP core: tool schemas and handlers, write gate, receipts,
-  undo, change history, playbooks, prompt and skills source, and the context
-  builder as the MCP context source, with its source labels and untrusted-data
-  marking.
-- AGENTS.md, README and the docs are rewritten for MCP-only coaching without
-  growing their word count.
+- Phase 4: every function that is reachable only through the Coach gets a UI
+  path (G1–G24), or the athlete drops it explicitly. This covers approvals
+  outside the chat, #4307, the generative functions and the analysis facts.
+  The parity check is re-keyed to the MCP surface and rejects any
+  MCP-only function.
+- Phase 6, **BREAKING**:
+  - The chat UI, the Coach worker, automations, the Coach push and both
+    provider clients are removed, together with model selection, usage, the
+    API-key settings and the live eval.
+  - The write gate keeps one authority model, the MCP credential scope. The
+    classifier and the message guards go.
+  - AGENTS.md and README are rewritten without growing.
+  - Scheduled client runs use a "Lesen" credential only.
+- Phase 7, **BREAKING**: a schema migration of its own deletes the stored
+  messages, attachments, provider state and usage, with no export. Receipts,
+  change history and plan artifacts stay.
 
 ## Capabilities
 
@@ -43,28 +33,31 @@ None.
 
 ### Modified Capabilities
 
-- `model-selection-and-usage`: every requirement is removed.
-- `coach-conversation`: every requirement is removed.
-- `notifications`: the Coach answer event and the Coach deep links go.
-- `mcp-desktop-interface`: the Coach texts and context builder become MCP-owned
-  sources; no in-app model exists.
-- `backup-restore-and-privacy`: the one-time removal of retired Coach
-  conversation data, also on a restored older backup; the export loses
-  `messages.jsonl`.
+- `model-selection-and-usage`: every requirement is removed (phase 6).
+- `coach-conversation`: every requirement is removed (phase 6).
+- `notifications`: the Coach answer event and the Coach links go (phase 6).
+- `mcp-desktop-interface`: MD13, MCP is the only coaching path and the app
+  works without it; parity is checked (phase 4).
+- `backup-restore-and-privacy`: BR-R1, the deletion migration (phase 7).
 
 ## Impact
 
-- Code: 37 of the 80 modules in `backend/coach/` go and 16 are trimmed; 14
-  model modules in `backend/providers/`, seven `backend/http_api/` modules and
-  `public/coach.js` go; about 36 600 lines in all, of them about 22 200 in
-  tests. The UI paths add routes and views (G1–G11). The per-file map is in
-  `design.md`.
-- APIs: `/api/chat/*`, `/api/coach/*`, `/api/settings/model`,
-  `/api/settings/thinking-level`, `/api/settings/service-tier`,
-  `/api/settings/automatic-turns`, `/api/usage` and the OpenAI and Anthropic
-  credential fields go.
-- Data: no schema change; the `messages` table stays empty, and nine Coach kv
-  key groups go. Backups follow their normal rotation.
-- Dependencies: none (both clients are stdlib HTTP).
-- Order: no code before MCP slice 2 (#4397, lane L62) is merged; it touches
-  the Coach tool round that this change cuts.
+- Code:
+  - Phase 4 adds routes and views: about +1,100 production and +900 test
+    lines.
+  - Phase 6 removes 37 of the 80 modules in `backend/coach/` and trims 16.
+    It also removes 14 model modules in `backend/providers/`, seven
+    `backend/http_api/` modules and `public/coach.js`, about 36,600 lines in
+    all, of which about 22,200 are tests.
+  - Phase 7 adds one migration step.
+- APIs: phase 6 removes `/api/chat/*`, `/api/coach/*`, the model, tier,
+  thinking-level and automatic-turn settings routes, `/api/context-preview`
+  (or moves it, G16) and the OpenAI and Anthropic credential fields.
+- Data: phase 7 adds the next schema version, with full baseline evidence and
+  a Fable review.
+- Dependencies: none, because both model clients are stdlib HTTP.
+- Order:
+  - Phase 6 starts after #4401, #4402, UI parity and the use period.
+  - Phase 7 comes last.
+  - Each phase creates its own implementation change from this design. This
+    change is archived with the phase 7 PR.
