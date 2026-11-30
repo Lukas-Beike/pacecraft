@@ -321,6 +321,11 @@ async function expectContrast(page, view, theme, scopes = SCOPES) {
 }
 
 test.describe("colour contrast sweep", () => {
+  // The calendar-edges job pins the day (E2E_TODAY) with the fixture's; the weekday runs of every PR leave this
+  // spec out on purpose, as the whole sweep would double them (#4291).
+  test.beforeEach(async ({ page }) => {
+    if (process.env.E2E_TODAY) await page.clock.install({ time: new Date(`${process.env.E2E_TODAY}T12:00:00Z`) });
+  });
   for (const [group, views] of Object.entries(GROUPS)) {
     for (const theme of THEMES) {
       test(`@responsive ${group} meets AA contrast in the ${theme} theme`, async ({ page, request }) => {
