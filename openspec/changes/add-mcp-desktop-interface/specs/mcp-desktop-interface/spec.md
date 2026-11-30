@@ -22,7 +22,7 @@ The system SHALL serve MCP streamable HTTP at `POST /mcp`, one JSON-RPC 2.0 requ
 - **THEN** the answer is HTTP 403 before the credential or body is read, and diagnostics count it
 
 #### Scenario: Request shape
-- **WHEN** a request lacks `Content-Type: application/json`, lacks `Content-Length` or exceeds 256 KiB, is a JSON-RPC batch, uses `GET`, calls a method other than `initialize`, `notifications/initialized`, `ping`, `tools/list` or `tools/call`, or carries an `Origin` header
+- **WHEN** a request lacks `Content-Type: application/json`, lacks `Content-Length` or exceeds 256 KiB, is a JSON-RPC batch, uses `GET`, calls a method other than `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`, `prompts/list` or `prompts/get`, or carries an `Origin` header
 - **THEN** it answers 415, 413, `-32600`, 405, `-32601` or 403 respectively, the size check runs before the body is read, and nothing is executed
 
 Evidence:
@@ -51,7 +51,7 @@ Evidence:
 - missing: added by slice 1 (credential handling in the auth owner, `backend/backup/restore_validation.py`, tests)
 
 ### Requirement: MD3 MCP tools are allowlisted Coach tools
-The system SHALL offer over MCP only Coach dialogue tools whose spec names an MCP scope, with the Coach's names and schemas except that the `_request` envelope omits `source_message_ids`, `remote_write` and `sync_scope`, which the server sets; `tools/call` SHALL run the Coach execution service, plan guard and dispatch.
+The system SHALL offer over MCP only Coach dialogue tools whose spec names an MCP scope, plus the static `get_coaching_playbook`, with the Coach's names and schemas except that the `_request` envelope omits `source_message_ids`, `remote_write` and `sync_scope`, which the server sets; `tools/call` SHALL run the Coach execution service, plan guard and dispatch.
 
 #### Scenario: New or unknown tool
 - **WHEN** a tool spec names no MCP scope, or a call names a tool not offered to the credential
@@ -189,3 +189,47 @@ The setup documentation SHALL describe phone coaching through a Claude Code sess
 
 Evidence:
 - missing: added by slice 1 (`docs/setup.md`, `docs/examples/coach-container/`)
+
+### Requirement: MD9 Coaching knowledge from the Coach's own source
+The system SHALL expose the Coach's static coaching knowledge over MCP as prompts and through the read tool `get_coaching_playbook`, produced by the Coach's own prompt and playbook functions plus one fixed MCP note, containing no athlete data, so an analysis, plan or nutrition answer over MCP follows the same playbook as in the app.
+
+#### Scenario: Same text as the Coach
+- **WHEN** `prompts/get` or `get_coaching_playbook` is called for a request kind and sport
+- **THEN** the text equals the Coach's `playbook_for` output (or `nutrition_playbook`, or the core prompt) followed by the fixed MCP note, and no copy of the playbook exists for MCP
+
+#### Scenario: No athlete data
+- **WHEN** the coaching texts are built for a seeded athlete
+- **THEN** they are built without database access and contain no value from the athlete's records
+
+Evidence:
+- missing: added by slice 1 (`backend/coach/playbooks.py` callers, tests)
+
+### Requirement: MD10 Planning, session analysis and nutrition over MCP
+The system SHALL let an MCP client analyse sessions, read nutrition and read planning in slice 1, and log and edit meals and create and edit single future plan units in slice 2, through the Coach's tools and guards; week plans, whole-plan changes and deletes SHALL wait for the in-app confirmation stage.
+
+#### Scenario: Session analysis
+- **WHEN** a `read` credential analyses a completed session
+- **THEN** `get_activity_details` returns the same laps, per-lap derivations, session report checks, comparable sessions, weather and planned units as for the in-app analysis, `read_coach_context` returns the thresholds in effect and recovery, and the `session_analysis` playbook for that sport is available
+
+#### Scenario: Nutrition read
+- **WHEN** a `read` credential reads nutrition
+- **THEN** it gets the diary, saved products and templates, targets and the energy card, and no external food lookup is offered
+
+#### Scenario: Meal logging
+- **WHEN** a `read_write` credential logs or edits a meal within the budgets
+- **THEN** it may look up foods within 30 calls per hour, the entry is saved with its receipt, and a delete of an entry, template or product is denied
+
+#### Scenario: Planning read
+- **WHEN** a `read` credential reads planning
+- **THEN** it gets the planned units, the library, the training plans, the competitions, the profile and the planning brief
+
+#### Scenario: Single future unit
+- **WHEN** a `read_write` credential creates or edits one future unit within the budgets
+- **THEN** the plan guard checks it and it is saved with its receipt
+
+#### Scenario: Week plan
+- **WHEN** an MCP client tries to write a week plan beyond 7 counted records or to commit or replace a whole plan
+- **THEN** it is denied without effect, and the guidance names the app until the confirmation stage exists
+
+Evidence:
+- missing: added by slice 1 (reads, playbooks) and slice 2 (writes)
