@@ -155,6 +155,10 @@ The setup documentation SHALL describe phone coaching through a Claude Code sess
 - **WHEN** the athlete follows the phone setup
 - **THEN** the session loads only the `pacecraft` MCP server (strict MCP config) and denies `Bash`, `PowerShell`, `Read`, `Edit`, `Write`, `NotebookEdit`, `Glob`, `Grep`, `WebFetch`, `WebSearch` and `Agent`, so provider text in tool results reaches no agent with shell, file, web or other MCP access
 
+#### Scenario: Container variant
+- **WHEN** the athlete follows the preferred container setup
+- **THEN** the docs and the example compose file run the session as a non-root, read-only container with one volume for `~/.claude` (login and token file) and no other host mount, a one-time interactive `/login`, a restart policy and the same tool lockdown, mark the TTY and unattended Remote Control behaviour as unverified, and no CI job builds or publishes the image
+
 #### Scenario: Shared development machine
 - **WHEN** the coaching session runs on a machine that also hosts development work
 - **THEN** the docs place the folder and the token file under a separate OS user, or, without one, warn that every process of that user can read the token

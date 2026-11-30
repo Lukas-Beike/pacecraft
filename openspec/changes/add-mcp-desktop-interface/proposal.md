@@ -20,7 +20,9 @@ address or its tailnet name, whichever the athlete uses, never a public one.
   (a LAN VM that may also host development work), reached through Claude Code
   Remote Control (only the Pacecraft MCP tools; no shell, files, web or other
   MCP servers; credential readable only by that session, ideally a separate OS
-  user). Cloud sessions cannot reach the private network and are out of scope.
+  user). The preferred isolation is a headless Claude Code CLI in its own
+  Docker container (docs and an example compose file only; no CI image).
+  Cloud sessions cannot reach the private network and are out of scope.
 - A dedicated MCP credential: created in Settings after APP_PASSWORD re-entry,
   shown once, stored only as a SHA-256 hash in the encrypted database, scoped
   `read` or `read_write`, revocable, and accepted on `/mcp` only. The login
