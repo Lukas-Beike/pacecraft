@@ -7,6 +7,7 @@ import hashlib
 import inspect
 import ipaddress
 import json
+import re
 import tempfile
 import unittest
 from contextlib import nullcontext
@@ -427,11 +428,12 @@ class SurfaceTests(unittest.TestCase):
         result = self.surface.call(
             "read", mcp_surface.PLAYBOOK_TOOL, {"kind": "plan_week"}
         )
-        self.assertEqual(
-            result["text"],
-            playbook_for("plan_week")
-            + mcp_surface.MCP_NOTE
-            + mcp_surface.MCP_SIZE_NOTE,
+        # The in-app tool is not named; the rule itself still holds (#4401).
+        self.assertIn("clarify_coach_request", playbook_for("plan_week"))
+        self.assertNotIn("clarify_coach_request", result["text"])
+        self.assertIn("ask the athlete (grouped) whether to train", result["text"])
+        self.assertTrue(
+            result["text"].endswith(mcp_surface.MCP_NOTE + mcp_surface.MCP_SIZE_NOTE)
         )
         prompt = mcp_surface.prompt("coach", None)["messages"][0]["content"]["text"]
         self.assertIn("<coaching_rules>", prompt)
@@ -440,10 +442,31 @@ class SurfaceTests(unittest.TestCase):
         with self.assertRaises(AppError):
             mcp_surface.coaching_text("unknown")
 
+    def test_skills_and_prompts_name_only_offered_tools(self) -> None:
+        offered = set(MCP_SCOPES) | {mcp_surface.PLAYBOOK_TOOL, "read_context_pack"}
+        coach_tools = {spec.name for spec in TOOL_SPECS}
+        texts = {
+            uri["uri"]: mcp_surface.read_skill_file(uri["uri"])["text"]
+            for uri in mcp_surface.skill_resources()
+        }
+        texts.update(
+            {
+                kind: mcp_surface.coaching_text(kind)
+                for kind in mcp_surface.PLAYBOOK_KINDS
+            }
+        )
+        for name, text in texts.items():
+            with self.subTest(text=name):
+                named = set(re.findall(r"[a-z_]{4,}", text)) & coach_tools
+                self.assertEqual(named - offered, set())
+                self.assertNotIn("source_message_ids", text)
+        for entry in mcp_surface.skills():
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "2"})
+
     def test_skills_are_built_from_the_coach_texts(self) -> None:
         sources = {
             "session-analysis": playbook_for("session_analysis"),
-            "week-planning": playbook_for("plan_week"),
+            "week-planning": playbook_for("plan_week").split("- If an event")[0],
             "meal-logging": nutrition_playbook(True),
             "morning-checkin": MORNING_MESSAGE,
         }
@@ -451,6 +474,8 @@ class SurfaceTests(unittest.TestCase):
             with self.subTest(skill=name):
                 text = mcp_surface.read_skill_file(f"skill://{name}/SKILL.md")["text"]
                 self.assertTrue(text.startswith(f"---\nname: {name}\ndescription: "))
+                self.assertIn('metadata:\n  version: "2"\n---', text)
+                self.assertIn("Start with read_context_pack and task ", text)
                 self.assertIn(source, text)
                 rules = mcp_surface.read_skill_file(f"skill://{name}/coach-rules.md")[
                     "text"

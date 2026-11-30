@@ -381,3 +381,24 @@ Evidence:
 - `backend/coach/mcp_packs.py:McpContextPacks`
 - `backend/coach/mcp_surface.py:McpCoachSurface.call`
 - `tests/test_mcp.py:ResultSizeTests.test_a_session_analysis_reads_every_fact_under_the_cap`
+
+### Requirement: MD17 MCP-native skills and coaching texts
+The system SHALL serve the four skills as version 2 (`metadata.version` in the frontmatter, each file with its sha256 digest), each starting with its context pack, and SHALL keep the skills, prompts and playbooks free of tools MCP does not offer and of the in-app envelope: a Coach rule naming such a tool is left out, or reworded where it still holds over MCP (#4401).
+
+#### Scenario: Offered tools only
+- **WHEN** any skill file, prompt or playbook text is read over MCP
+- **THEN** every Coach tool it names is offered over MCP (or is `get_coaching_playbook` or `read_context_pack`), and it never names `clarify_coach_request`, `cancel_coach_request` or `source_message_ids`
+
+#### Scenario: Pack first
+- **WHEN** a client reads a skill's SKILL.md
+- **THEN** it starts with `read_context_pack` and that skill's task, and the frontmatter carries version 2
+
+#### Scenario: Rule kept in MCP wording
+- **WHEN** a playbook rule asks the athlete via the in-app clarification tool
+- **THEN** the MCP text asks the athlete directly with the same rule
+
+Evidence:
+- `backend/coach/mcp_surface.py:_offered_rules`
+- `backend/coach/mcp_surface.py:SKILL_VERSION`
+- `tests/test_mcp.py:SurfaceTests.test_playbooks_are_the_coach_texts_without_athlete_data`
+- `tests/test_mcp.py:SurfaceTests.test_skills_and_prompts_name_only_offered_tools`
