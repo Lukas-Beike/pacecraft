@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Let the athlete coach with Claude Desktop or Claude Code through a private-network-only MCP endpoint that exposes the existing Coach tools under the existing server-side guards, authenticated by a dedicated, revocable credential.
+Let the athlete coach with any MCP client (tested: Claude Desktop, Claude Code) through a private-network-only MCP endpoint that exposes the existing Coach tools under the existing server-side guards, authenticated by a dedicated, revocable credential.
 
 ## ADDED Requirements
 
 ### Requirement: MD1 Opt-in private-network MCP endpoint
-The system SHALL serve MCP streamable HTTP at `POST /mcp`, one JSON-RPC 2.0 request per POST with a JSON response and `Cache-Control: no-store`, only while a credential exists and `MCP_ALLOWED_NETWORKS` (empty by default) is set, and only to resolved client addresses in that list; otherwise it answers 404 or 403.
+The system SHALL serve MCP revision 2026-07-28 (stateless Streamable HTTP; legacy `initialize` clients too) at `POST /mcp`, one JSON-RPC request per POST with a JSON response and `Cache-Control: no-store`, only while a credential exists and `MCP_ALLOWED_NETWORKS` (empty by default) is set, and only to resolved client addresses in that list; otherwise it answers 404 or 403.
 
 #### Scenario: Endpoint off by default
 - **WHEN** no credential exists or `MCP_ALLOWED_NETWORKS` is empty
@@ -15,18 +15,36 @@ The system SHALL serve MCP streamable HTTP at `POST /mcp`, one JSON-RPC 2.0 requ
 
 #### Scenario: Refused allowlist entries
 - **WHEN** `MCP_ALLOWED_NETWORKS` holds an entry that is not loopback or private, is `0.0.0.0/0` or `::/0`, contains a `TRUSTED_PROXY_IPS` address, contains loopback while a trusted proxy is configured, or contains the container's readable default gateway
-- **THEN** startup stops with a configuration error
+- **THEN** MCP stays off (404), the Settings card names the reason, and the app keeps running
 
 #### Scenario: Address outside the list
 - **WHEN** the resolved client address (direct peer, or the client behind one trusted proxy) is not in the list
-- **THEN** the answer is HTTP 403 before the credential or body is read, and diagnostics count it
+- **THEN** the answer is HTTP 403 before the credential or body is read, logged as a warning with its reason only
 
 #### Scenario: Request shape
-- **WHEN** a request lacks `Content-Type: application/json`, lacks `Content-Length` or exceeds 256 KiB, is a JSON-RPC batch, uses `GET`, calls a method other than `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`, `prompts/list` or `prompts/get`, or carries an `Origin` header
-- **THEN** it answers 415, 413, `-32600`, 405, `-32601` or 403 respectively, the size check runs before the body is read, and nothing is executed
+- **WHEN** a request lacks `Content-Type: application/json`, lacks `Content-Length` or exceeds 256 KiB, is a JSON-RPC batch, uses `GET`, calls an unknown method, or carries an `Origin` header
+- **THEN** it answers 415, 413, `-32600`, 405, 404 with `-32601` or 403 respectively, the size check runs before the body is read, and nothing is executed
 
 Evidence:
-- missing: added by slice 1 (`backend/http_api/mcp_post.py`, configuration validation, tests)
+- missing: added by slice 1 (`backend/http_api/mcp.py`, `backend/config.py:mcp_network_error`, `tests/test_mcp.py`)
+
+### Requirement: MD11 MCP revision 2026-07-28 request rules
+The system SHALL require on every 2026-07-28 request `params._meta` with the protocol version and client capabilities, matching `MCP-Protocol-Version`, `Mcp-Method` and, for `tools/call`, `prompts/get` and `resources/read`, `Mcp-Name` headers, and SHALL answer `server/discover` with its supported versions, capabilities and the Skills extension; it keeps no protocol session.
+
+#### Scenario: Version and header errors
+- **WHEN** a request names an unsupported version, omits the client capabilities, or sends a missing or different standard header
+- **THEN** it answers HTTP 400 with `-32022` (with `data.supported`), `-32602` or `-32020`, and nothing is executed
+
+#### Scenario: Discovery
+- **WHEN** a client calls `server/discover`
+- **THEN** the result lists `2026-07-28` first among `supportedVersions`, declares `tools`, `prompts`, `resources` and `io.modelcontextprotocol/skills`, carries `resultType`, `ttlMs`, `cacheScope` and `serverInfo`, and needs no earlier request
+
+#### Scenario: Legacy client
+- **WHEN** a client of revision 2025-11-25 or 2025-06-18 opens with `initialize` without the `_meta` version
+- **THEN** it is served the legacy way with the same credential, network, scope and guard rules
+
+Evidence:
+- missing: added by slice 1 (`backend/http_api/mcp.py`, `tests/test_mcp.py`)
 
 ### Requirement: MD2 Dedicated MCP credential
 The system SHALL authenticate `/mcp` only by a bearer credential created by a CSRF-checked session after APP_PASSWORD re-entry, shown once with `no-store`, stored only as an HMAC keyed by APP_PASSWORD, scoped `read` or `read_write`, limited to 5, expiring after 90 unused days and revocable; `/mcp` SHALL ignore session cookies and other routes SHALL reject the bearer.
@@ -45,7 +63,7 @@ The system SHALL authenticate `/mcp` only by a bearer credential created by a CS
 
 #### Scenario: Restore, password change and purge
 - **WHEN** a restore validates the restored database, APP_PASSWORD changes, or the athlete confirms the local data purge
-- **THEN** the restore deletes the credential records in the same transaction that deletes the restored sessions, a changed APP_PASSWORD leaves no stored digest valid and startup deletes those records, and the purge deletes them
+- **THEN** the restore deletes the credential records in the same transaction that deletes the restored sessions, a changed APP_PASSWORD leaves no stored digest valid and the next access deletes those records, and the purge deletes them
 
 Evidence:
 - missing: added by slice 1 (credential handling in the auth owner, `backend/backup/restore_validation.py`, tests)
@@ -123,7 +141,7 @@ The system SHALL group all MCP writes into one server-owned turn that opens with
 
 #### Scenario: MCP text in the Coach context
 - **WHEN** records last written by MCP enter the in-app Coach context
-- **THEN** their free text is labelled as written via Claude (MCP) and treated as untrusted data
+- **THEN** their free text is labelled "via MCP" with the credential's name and treated as untrusted data
 
 Evidence:
 - missing: added by slice 2
@@ -147,7 +165,7 @@ Evidence:
 - missing: added by slice 1
 
 ### Requirement: MD7 Client bridge
-The repository SHALL provide a stdlib-only stdio bridge that takes the app's base URL as configuration, contacts only hosts resolving to loopback or private addresses, accepts plain HTTP only for IP literals and requires verified HTTPS for hostnames, reads the token from a file only its user can read, sends no cookies, follows no redirects and never prints the token or bodies.
+The repository SHALL provide a stdlib-only stdio bridge that takes the app's base URL as configuration, contacts only hosts resolving to loopback or private addresses, accepts plain HTTP only for IP literals and requires verified HTTPS for hostnames, reads the token from a file only its user can read, sends the standard MCP headers derived from each message, sends no cookies, follows no redirects and never prints the token or bodies.
 
 #### Scenario: Public endpoint
 - **WHEN** the configured host resolves to any address that is not loopback or private
@@ -196,6 +214,10 @@ The system SHALL expose the Coach's static coaching knowledge over MCP as prompt
 #### Scenario: Same text as the Coach
 - **WHEN** `prompts/get` or `get_coaching_playbook` is called for a request kind and sport
 - **THEN** the text equals the Coach's `playbook_for` output (or `nutrition_playbook`, or the core prompt) followed by the fixed MCP note, and no copy of the playbook exists for MCP
+
+#### Scenario: Skills extension
+- **WHEN** a client calls `skills/list`, `skills/get` or `resources/read` for a `skill://` URI
+- **THEN** it gets the skills `session-analysis`, `week-planning`, `meal-logging` and `morning-checkin`, each a SKILL.md with `name` and `description` frontmatter plus `coach-rules.md`, every file listed with its `sha256:` digest and byte size and built from the Coach's own texts; an unknown URI answers `-32602`, and no skill changes a guard
 
 #### Scenario: No athlete data
 - **WHEN** the coaching texts are built for a seeded athlete
