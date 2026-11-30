@@ -1677,7 +1677,7 @@ function renderMessageNode(message, latest = false) {
 }
 
 // The line naming the labels of a turn's changes, with its one undo for the whole turn.
-function changesLine(message, changes, labels) {
+function changesLine(message, changes, labels, onUndone = null) {
   const undone = Boolean(changes.undone_at);
   const line = h("div", `message-changes${undone ? " is-undone" : ""}`);
   const icon = h("span", "message-changes-icon");
@@ -1685,7 +1685,7 @@ function changesLine(message, changes, labels) {
   line.append(icon, h("span", "message-changes-text", undone ? ["Zurückgenommen: ", h("s", null, labels.join(" · "))] : labels.join(" · ")));
   if (changes.undoable && !undone && message.client_turn_id) {
     const undo = h("button", { type: "button", className: "message-undo" }, "Rückgängig");
-    undo.addEventListener("click", () => undoCoachTurn(message.client_turn_id, undo));
+    undo.addEventListener("click", () => undoCoachTurn(message.client_turn_id, undo, onUndone));
     line.append(undo);
   }
   return line;
@@ -1762,7 +1762,7 @@ function weekMonday(iso) {
   return day.toISOString().slice(0, 10);
 }
 
-async function undoCoachTurn(clientTurnId, button) {
+async function undoCoachTurn(clientTurnId, button, onUndone = null) {
   if (button.disabled) return;
   button.disabled = true;
   const confirmed = await requestConfirmation("Alle lokalen Änderungen dieser Coach-Antwort werden zurückgenommen. Intervals.icu bleibt unverändert.", { title: "Änderungen zurücknehmen?", confirmLabel: "Zurücknehmen" });
@@ -1781,6 +1781,7 @@ async function undoCoachTurn(clientTurnId, button) {
     });
     renderMessages(state.data?.messages || [], false, true);
     toast("Änderungen zurückgenommen");
+    onUndone?.();
     await load("/api/bootstrap?local=1", ["plan", "library", "profile"]);
   } catch (error) {
     setSaving(button, false);

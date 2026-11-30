@@ -526,3 +526,33 @@ test("credential changes invalidate pending GET and POST status results", async 
     assert.equal(harness.element("yazioConnectionDetail").textContent, "Noch nicht geprüft");
   }
 });
+
+test("the MCP card lists recent operations with the Coach receipt line and names", () => {
+  const harness = loadProviderConnections();
+  const { context, element, fn } = harness;
+  context.h = (tag, props, ...children) => ({ tag, props, children: children.flat() });
+  context.messageActionButton = (icon, label) => ({ icon, label, addEventListener() {} });
+  context.formatTime = (value) => `T(${value})`;
+  const lines = [];
+  context.changesLine = (message, changes, labels, onUndone) => {
+    lines.push({ id: message.client_turn_id, changes, labels, onUndone });
+    return { line: message.client_turn_id };
+  };
+  let rows = null;
+  element("mcpTurnList").replaceChildren = (...children) => { rows = children; };
+  fn("renderMcpCredentials")({
+    enabled: true,
+    credentials: [{ id: "a1b2c3d4", label: "Handy", scope: "read_write", created_at: "2026-11-30T07:00:00+00:00" }],
+    turns: [
+      { client_turn_id: "mcp:1", changed_at: "2026-11-30T07:42:00+00:00", labels: ["Ernährungseintrag gespeichert"], undoable: true, undone_at: null, credentials: ["a1b2c3d4", "00000000"] },
+      { client_turn_id: "mcp:2", changed_at: "2026-11-29T19:10:00+00:00", labels: ["Feedback gespeichert"], undoable: false, undone_at: "2026-11-29T20:00:00+00:00", credentials: [] },
+    ],
+  });
+  assert.equal(element("mcpTurns").hidden, false);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0].children[0].children, ["T(2026-11-30T07:42:00+00:00) · Handy, widerrufener Zugang"]);
+  assert.deepEqual(lines.map((line) => [line.id, line.changes.undoable, Boolean(line.changes.undone_at)]), [["mcp:1", true, false], ["mcp:2", false, true]]);
+  assert.equal(typeof lines[0].onUndone, "function");
+  fn("renderMcpCredentials")({ enabled: true, credentials: [], turns: [] });
+  assert.equal(element("mcpTurns").hidden, true);
+});

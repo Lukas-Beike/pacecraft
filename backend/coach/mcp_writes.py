@@ -370,7 +370,7 @@ class McpWriteService:
             )
             self._key_values.set(db, _STATE_KEY, json.dumps(state))
 
-    def recent_turns(self, limit: int = 5) -> list[dict[str, Any]]:
+    def recent_turns(self, limit: int = 10) -> list[dict[str, Any]]:
         """The newest MCP turns with their change summaries, for the MCP card."""
         with self._database_manager().reader() as db:
             rows = db.execute(

@@ -580,6 +580,20 @@ function renderMcpCredentials(result) {
   detail.textContent = result?.disabled_reason || "";
   detail.hidden = !result?.disabled_reason;
   $("#mcpCredentialList").replaceChildren(...credentials.map(mcpCredentialRow));
+  const names = Object.fromEntries(credentials.map((credential) => [credential.id, credential.label]));
+  const turns = Array.isArray(result?.turns) ? result.turns : [];
+  $("#mcpTurnList").replaceChildren(...turns.map((turn) => mcpTurnRow(turn, names)));
+  $("#mcpTurns").hidden = !turns.length;
+}
+
+// One MCP operation with the Coach's own receipt line and whole-turn undo (#4389).
+function mcpTurnRow(turn, names) {
+  const labels = Array.isArray(turn.labels) ? turn.labels : [];
+  const who = (turn.credentials || []).map((id) => names[id] || "widerrufener Zugang").join(", ");
+  const changes = { labels, undoable: turn.undoable === true, undone_at: turn.undone_at || null };
+  return h("li", "mcp-turn",
+    h("small", "credential-current", [formatTime(turn.changed_at), who].filter(Boolean).join(" · ")),
+    changesLine({ client_turn_id: turn.client_turn_id }, changes, labels, () => void loadMcpCredentials()));
 }
 
 async function loadMcpCredentials() {
