@@ -1,0 +1,165 @@
+name: Calendar edge days
+
+# #4291: the calendar on the days a month, a year or the clock ends (e2e/clock-days.json). Daily on
+# develop and on request, never on a pull request: the weekday jobs of "Browser checks" cover every
+# weekday there, these days cost minutes that do not belong on each PR. A failure opens or updates
+# one issue; no required check is involved.
+on:
+  schedule:
+    - cron: "40 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: calendar-edges
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  days:
+    name: Resolve the edge days
+    # A dispatch from another branch skips every job: the issue it would file says "on develop".
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.days.outputs.matrix }}
+    steps:
+      - name: Check out the day list
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          sparse-checkout: e2e/clock-days.json
+          sparse-checkout-cone-mode: false
+      - name: Read the day list
+        id: days
+        run: |
+          echo "matrix=$(jq -c '{include: .}' e2e/clock-days.json)" >> "$GITHUB_OUTPUT"
+
+  image:
+    needs: days
+    name: Build CI image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          filter: blob:none
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Write the release changelog
+        run: python3 scripts/release_changelog.py
+      - name: Build CI image
+        run: docker build --tag pacecraft:ci .
+      - name: Export CI image
+        run: docker save pacecraft:ci | gzip > pacecraft-ci-image.tar.gz
+      - name: Upload CI image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pacecraft-ci-image
+          path: pacecraft-ci-image.tar.gz
+          retention-days: 1
+
+  edges:
+    needs: [days, image]
+    name: Calendar edge day ${{ matrix.date }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.days.outputs.matrix) }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.0.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install browser test dependencies
+        run: bash .github/scripts/npm_ci_retry.sh
+      - name: Pull immutable prepared browser environment
+        run: docker pull "$(python -c "import json; print(json.load(open('scripts/browser_environment.json'))['image'])")"
+      - name: Download CI image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pacecraft-ci-image
+      - name: Load CI image
+        run: gunzip -c pacecraft-ci-image.tar.gz | docker load
+      - name: Run the clock-pinned specs on ${{ matrix.name }}
+        env:
+          DAY: ${{ matrix.date }}
+        run: |
+          set -euo pipefail
+          browser_image="$(python -c "import json; print(json.load(open('scripts/browser_environment.json'))['image'])")"
+          python scripts/run_browser_tests.py --project desktop --today "$DAY" --clock-pinned \
+            --jobs 1 --keep-going --image pacecraft:ci --browser-image "$browser_image" \
+            --results-dir test-results/edge-day-runs --cache-state unknown
+      - name: Run the calendar contrast sweep on ${{ matrix.name }}
+        if: '!cancelled()'
+        env:
+          DAY: ${{ matrix.date }}
+        run: |
+          set -euo pipefail
+          browser_image="$(python -c "import json; print(json.load(open('scripts/browser_environment.json'))['image'])")"
+          python scripts/run_browser_tests.py --project desktop --today "$DAY" \
+            --spec contrast-sweep.spec.js --grep "Coach und Kalender" \
+            --jobs 1 --keep-going --image pacecraft:ci --browser-image "$browser_image" \
+            --results-dir test-results/edge-day-runs --cache-state unknown
+      - name: Upload edge-day failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-test-artifacts-edge-${{ matrix.date }}
+          path: |
+            test-results/edge-day-runs/*/*/*/artifacts/
+            test-results/edge-day-runs/*/*/*/report/
+            !**/trace.zip
+            !**/.auth/**
+          if-no-files-found: ignore
+          retention-days: 7
+
+  report:
+    needs: [days, image, edges]
+    name: Report a failed edge day
+    if: always() && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPOSITORY: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open the issue or add the run to the open one
+        run: |
+          set -euo pipefail
+          title="Calendar edge days failed on develop"
+          label="calendar-edges"
+          gh label create "$label" --repo "$REPOSITORY" --color d93f0b \
+            --description "A calendar edge day of the daily job failed" 2>/dev/null || true
+          open="$(gh issue list --repo "$REPOSITORY" --label "$label" --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "$open" ]]; then
+            gh issue comment "$open" --repo "$REPOSITORY" --body "Failed again: $RUN_URL"
+          else
+            gh issue create --repo "$REPOSITORY" --label "$label" --title "$title" \
+              --body "A day of e2e/clock-days.json failed: $RUN_URL. The failing job names the day; its artifacts hold the report. docs/testing.md names the command that reproduces a day."
+          fi

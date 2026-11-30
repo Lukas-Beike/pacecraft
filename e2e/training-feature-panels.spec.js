@@ -192,7 +192,8 @@ test("@responsive recovery, power, training focus, season and calendar profiles 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 
   await page.evaluate(() => {
-    const report = { ...state.data.performance.personal_recovery, as_of: "2026-10-02" };
+    // Today, so the history stays inside the period on any pinned day (a fixed day fell out of it, #4291).
+    const report = { ...state.data.performance.personal_recovery, as_of: localDateKey(new Date()) };
     const week = addDateKey(report.as_of, -((new Date(`${report.as_of}T12:00:00Z`).getUTCDay() + 6) % 7));
     const baselines = selectedRecoveryBaselines(report).map((item) => ({ ...item,
       observed_at: report.as_of,
