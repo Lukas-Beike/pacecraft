@@ -316,32 +316,50 @@ def proxy_list_warning(invalid_entries: int) -> str | None:
     )
 
 
-# The narrowest prefix an MCP network may have: wide enough for a LAN, narrow
-# enough that both of its ends decide whether it holds a routable address.
-_MIN_PREFIX = {4: 8, 6: 7}
+def _private_block(address: Any) -> str | None:
+    """The non-routable block an address belongs to, or None (#4389).
+
+    An explicit allowlist, read from the address bytes: loopback, the RFC 1918
+    networks, link-local, the shared 100.64.0.0/10 and the IPv6 unique-local
+    and link-local ranges. Teredo, NAT64, 6to4 and documentation ranges are
+    not in it, although the standard library calls some of them non-global.
+    """
+    mapped = getattr(address, "ipv4_mapped", None)
+    address = mapped or address
+    b = address.packed
+    blocks: tuple[tuple[Any, str], ...]
+    if address.version == 4:
+        blocks = (
+            (b[0] == 127, "loopback"),  # 127.0.0.0/8
+            (b[0] == 10, "10/8"),  # 10.0.0.0/8
+            (b[0] == 172 and 16 <= b[1] <= 31, "172.16/12"),  # 172.16.0.0/12
+            (b[0] == 192 and b[1] == 168, "192.168/16"),  # 192.168.0.0/16
+            (b[0] == 169 and b[1] == 254, "169.254/16"),  # 169.254.0.0/16
+            (b[0] == 100 and 64 <= b[1] <= 127, "100.64/10"),  # 100.64.0.0/10
+        )
+    else:
+        blocks = (
+            (address.is_loopback, "loopback"),  # ::1/128
+            ((b[0] & 0xFE) == 0xFC, "fc00::/7"),  # unique local
+            (b[0] == 0xFE and (b[1] & 0xC0) == 0x80, "fe80::/10"),  # link-local
+        )
+    return next((name for matched, name in blocks if matched), None)
 
 
 def _not_routable(network: Any) -> bool:
-    """Whether no address of the network is globally routable.
+    """Whether the whole network lies in one non-routable block.
 
-    Uses the standard library's IANA special-purpose registry (loopback,
-    private, shared 100.64.0.0/10, unique local, link-local) instead of a
-    hand-kept list. Within the minimum prefix both ends lie in one
-    special-purpose block exactly when the whole network does.
+    The blocks are contiguous, so a network lies in one exactly when its first
+    and last address fall in the same block.
     """
-    return (
-        network.prefixlen >= _MIN_PREFIX[network.version]
-        and not network.is_multicast
-        and not network.network_address.is_global
-        and not network.broadcast_address.is_global
-    )
+    first = _private_block(network.network_address)
+    return first is not None and first == _private_block(network.broadcast_address)
 
 
 def _holds_loopback(network: Any) -> bool:
     return (
-        network.network_address.is_loopback
-        or network.broadcast_address.is_loopback
-        or (network.version == 6 and ipaddress.IPv6Address(1) in network)
+        _private_block(network.network_address) == "loopback"
+        or _private_block(network.broadcast_address) == "loopback"
     )
 
 

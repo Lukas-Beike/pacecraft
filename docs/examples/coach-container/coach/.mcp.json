@@ -5,10 +5,11 @@
       "args": [
         "/opt/pacecraft/pacecraft_mcp_bridge.py",
         "--url",
-        "${PACECRAFT_URL}",
-        "--token-file",
-        "/home/coach/.claude/pacecraft-mcp-token"
-      ]
+        "${PACECRAFT_URL}"
+      ],
+      "env": {
+        "PACECRAFT_MCP_TOKEN_FILE": "/home/coach/.claude/pacecraft-mcp-token"
+      }
     }
   }
 }

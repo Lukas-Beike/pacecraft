@@ -14,7 +14,7 @@ The system SHALL serve MCP revision 2026-07-28 (stateless Streamable HTTP; legac
 - **THEN** `/mcp` answers 404 and executes nothing
 
 #### Scenario: Refused allowlist entries
-- **WHEN** `MCP_ALLOWED_NETWORKS` holds an entry with a globally routable address, wider than `/8` (IPv4) or `/7` (IPv6), contains a `TRUSTED_PROXY_IPS` address, contains loopback while a trusted proxy is configured, or contains the container's readable default gateway
+- **WHEN** `MCP_ALLOWED_NETWORKS` holds an entry outside a single allowed block (loopback, RFC 1918, link-local, `100.64.0.0/10`, IPv6 unique-local or link-local; never Teredo, 6to4 or NAT64), contains a `TRUSTED_PROXY_IPS` address, contains loopback while a trusted proxy is configured, or contains the container's readable default gateway
 - **THEN** MCP stays off (404), the Settings card names the reason, and the app keeps running
 
 #### Scenario: Address outside the list
@@ -130,10 +130,10 @@ Evidence:
 - `tests/test_mcp.py:EndpointTests.test_network_origin_bearer_and_shape_checks`
 
 ### Requirement: MD7 Client bridge
-The repository SHALL provide a stdlib-only stdio bridge that takes the app's base URL as configuration, contacts only hosts resolving to addresses that are not globally routable, accepts plain HTTP only for IP literals and requires verified HTTPS for hostnames, reads the token from a file only its user can read, sends the standard MCP headers derived from each message, sends no cookies, follows no redirects and never prints the token or bodies.
+The repository SHALL provide a stdlib-only stdio bridge that takes the app's base URL as configuration, contacts only hosts in the allowed blocks of MD1, accepts plain HTTP only for IP literals, reads its token from `~/.pacecraft/mcp-token` or `PACECRAFT_MCP_TOKEN_FILE` in the home directory, owned and readable by its user only, sends the standard MCP headers, no cookies and no redirects, and never prints the token or bodies.
 
 #### Scenario: Public endpoint
-- **WHEN** the configured host resolves to any globally routable address
+- **WHEN** the configured host resolves to any address outside the allowed blocks
 - **THEN** the bridge refuses the connection with an error before sending anything
 
 #### Scenario: Hostname over plain HTTP

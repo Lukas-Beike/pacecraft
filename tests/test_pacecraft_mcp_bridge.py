@@ -86,12 +86,13 @@ def run_bridge(url, lines, *, token=FAKE_TOKEN, addresses=("192.168.1.20",), con
             token_file.chmod(0o600)
         with (
             resolved(*addresses),
+            mock.patch.dict(os.environ, {bridge.TOKEN_FILE_ENV: str(token_file)}),
             mock.patch.object(bridge, "PinnedConnection", conn),
             mock.patch.object(sys, "stdin", io.StringIO("\n".join(lines) + "\n")),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):
-            code = bridge.main(["--url", url, "--token-file", str(token_file)])
+            code = bridge.main(["--url", url])
     return code, out.getvalue(), err.getvalue()
 
 
@@ -186,18 +187,46 @@ class UrlPolicyTests(unittest.TestCase):
         with resolved("::ffff:93.184.216.34"), self.assertRaises(bridge.Refused):
             bridge.vet_address("host", 443)
 
-    def test_shared_ula_loopback_and_link_local_addresses_are_accepted(self):
-        for address in ("100.64.0.9", "fd00::1", "::1", "127.0.0.1", "169.254.1.1"):
+    def test_loopback_private_shared_and_link_local_addresses_are_accepted(self):
+        for address in (
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "172.31.255.254",
+            "192.168.1.20",
+            "169.254.1.1",
+            "100.64.0.9",
+            "100.127.255.254",
+            "fd00::1",
+            "fe80::1",
+            "::1",
+        ):
             with self.subTest(address=address), resolved(address):
                 self.assertEqual(bridge.vet_address("host", 443), address)
 
-    def test_global_multicast_and_unspecified_addresses_are_refused(self):
+    def test_mapped_private_address_is_judged_as_ipv4(self):
+        with resolved("::ffff:10.0.0.1"):
+            self.assertEqual(bridge.vet_address("host", 443), "10.0.0.1")
+
+    def test_other_addresses_are_refused(self):
         for address in (
             "8.8.8.8",
             "2606:4700::1111",
             "224.0.0.1",
             "ff02::1",
             "0.0.0.0",
+            "172.15.0.1",
+            "172.32.0.1",
+            "100.63.255.255",
+            "100.128.0.1",
+            "192.0.0.9",
+            "192.169.0.1",
+            "2001:0::1",  # Teredo, inside 2001::/23
+            "64:ff9b:1::1",  # local-use NAT64
+            "64:ff9b::808:808",  # well-known NAT64 of a public IPv4 address
+            "2002::1",  # 6to4
+            "::",
+            "fec0::1",
         ):
             with (
                 self.subTest(address=address),
@@ -325,6 +354,56 @@ class TokenFileTests(unittest.TestCase):
                 token_file.chmod(0o600)
             self.assertEqual(bridge.read_token(str(token_file)), FAKE_TOKEN)
 
+    def run_main(self, argv, env=None):
+        err = io.StringIO()
+        with (
+            resolved("192.168.1.20"),
+            mock.patch.object(sys, "stdin", io.StringIO("")),
+            mock.patch.dict(os.environ, env or {}),
+            contextlib.redirect_stderr(err),
+        ):
+            return bridge.main(argv), err.getvalue()
+
+    def test_default_token_path_is_used_without_the_environment_variable(self):
+        with home_tmp() as home:
+            folder = Path(home) / ".pacecraft"
+            folder.mkdir()
+            token_file = folder / "mcp-token"
+            token_file.write_text(FAKE_TOKEN, encoding="utf-8")
+            if os.name != "nt":
+                token_file.chmod(0o600)
+            os.environ.pop(bridge.TOKEN_FILE_ENV, None)
+            self.assertEqual(self.run_main(["--url", "http://192.168.1.20"]), (0, ""))
+
+    def test_environment_variable_path_is_used_over_the_default(self):
+        with home_tmp() as home:
+            token_file = Path(home) / "elsewhere"
+            token_file.write_text(FAKE_TOKEN, encoding="utf-8")
+            if os.name != "nt":
+                token_file.chmod(0o600)
+            env = {bridge.TOKEN_FILE_ENV: str(token_file)}
+            self.assertEqual(
+                self.run_main(["--url", "http://192.168.1.20"], env), (0, "")
+            )
+
+    def test_environment_path_outside_home_is_refused(self):
+        with tempfile.TemporaryDirectory() as outside, home_tmp():
+            token_file = Path(outside) / "token"
+            token_file.write_text(FAKE_TOKEN, encoding="utf-8")
+            env = {bridge.TOKEN_FILE_ENV: str(token_file)}
+            code, err = self.run_main(["--url", "http://192.168.1.20"], env)
+        self.assertEqual(code, 2)
+        self.assertIn("home directory", err)
+        self.assertNotIn(FAKE_TOKEN, err)
+
+    def test_token_file_option_no_longer_exists(self):
+        with (
+            self.assertRaises(SystemExit) as caught,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            bridge.main(["--url", "http://192.168.1.20", "--token-file", "x"])
+        self.assertEqual(caught.exception.code, 2)
+
     def test_windows_skips_mode_and_owner_checks(self):
         token, refusal, _ = self.check_token_file(
             stat.S_IFREG | 0o666, st_uid=1001, posix=False
@@ -353,10 +432,12 @@ class TokenFileTests(unittest.TestCase):
             token_file.write_text(FAKE_TOKEN, encoding="utf-8")
             token_file.chmod(0o644)
             err = io.StringIO()
-            with resolved("192.168.1.20"), contextlib.redirect_stderr(err):
-                code = bridge.main(
-                    ["--url", "http://192.168.1.20", "--token-file", str(token_file)]
-                )
+            with (
+                resolved("192.168.1.20"),
+                mock.patch.dict(os.environ, {bridge.TOKEN_FILE_ENV: str(token_file)}),
+                contextlib.redirect_stderr(err),
+            ):
+                code = bridge.main(["--url", "http://192.168.1.20"])
         self.assertEqual(code, 2)
         self.assertIn("permission", err.getvalue())
         self.assertNotIn(FAKE_TOKEN, err.getvalue())
@@ -504,14 +585,13 @@ class ForwardingTests(unittest.TestCase):
             out = io.StringIO()
             with (
                 mock.patch.object(socket, "getaddrinfo", side_effect=infos),
+                mock.patch.dict(os.environ, {bridge.TOKEN_FILE_ENV: str(token_file)}),
                 mock.patch.object(bridge, "PinnedConnection", conn),
                 mock.patch.object(sys, "stdin", io.StringIO(REQUEST + "\n")),
                 contextlib.redirect_stdout(out),
                 contextlib.redirect_stderr(io.StringIO()),
             ):
-                code = bridge.main(
-                    ["--url", "http://192.168.1.20", "--token-file", str(token_file)]
-                )
+                code = bridge.main(["--url", "http://192.168.1.20"])
         self.assertEqual((code, calls), (0, []))
         self.assertEqual(json.loads(out.getvalue())["id"], 7)
 

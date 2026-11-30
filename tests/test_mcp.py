@@ -168,6 +168,16 @@ class NetworkConfigTests(unittest.TestCase):
             (_networks("224.0.0.0/8"), (), 0, None, True),
             (_networks("100.64.0.0/10"), (), 0, None, False),
             (_networks("fd00::/8"), (), 0, None, False),
+            (_networks("fe80::/10"), (), 0, None, False),
+            (_networks("169.254.0.0/16"), (), 0, None, False),
+            (_networks("172.16.0.0/12"), (), 0, None, False),
+            (_networks("172.0.0.0/11"), (), 0, None, True),
+            # Teredo, 6to4, NAT64 and 192.0.0.0/24 reach public hosts (#4391 review).
+            (_networks("2001::/23"), (), 0, None, True),
+            (_networks("2001::/32"), (), 0, None, True),
+            (_networks("2002::/16"), (), 0, None, True),
+            (_networks("64:ff9b:1::/48"), (), 0, None, True),
+            (_networks("192.0.0.0/24"), (), 0, None, True),
             (_networks("2001:db8::/32", "2a00::/16"), (), 0, None, True),
             (_networks("::/0"), (), 0, None, True),
             (_networks("192.168.1.0/24"), proxy, 0, None, True),
@@ -808,7 +818,8 @@ class ExampleTests(unittest.TestCase):
         )["mcpServers"]
         self.assertEqual(set(servers), {"pacecraft"})
         self.assertIn(
-            "/home/coach/.claude/pacecraft-mcp-token", servers["pacecraft"]["args"]
+            "/home/coach/.claude/pacecraft-mcp-token",
+            servers["pacecraft"]["env"]["PACECRAFT_MCP_TOKEN_FILE"],
         )
 
     def test_the_container_has_one_volume_and_no_privileges(self) -> None:

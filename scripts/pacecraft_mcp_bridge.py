@@ -6,17 +6,18 @@ with the bearer token; the JSON response is written to stdout as one line.
 
 Usage::
 
-    python pacecraft_mcp_bridge.py --url http://<lan-ip>:8080 \
-        --token-file ~/.pacecraft/mcp-token
+    python pacecraft_mcp_bridge.py --url http://<lan-ip>:8080
 
 Rules: stdlib only (Python 3.10+). The token comes from a regular file inside
-your home directory that only you can read (POSIX). The URL is rebuilt from a
-validated scheme, host and port; its path is always ``/mcp``. Plain ``http://``
-needs an IP literal; a hostname needs ``https://`` with certificate
-verification. Before every connection the host is resolved and refused unless
-every address is non-global (loopback, private, shared or link-local); the
-connection goes to the vetted address itself. No cookies, no redirects, and
-neither the token nor message bodies are ever printed.
+your home directory that only you can read (POSIX): ``~/.pacecraft/mcp-token``,
+or the path in the environment variable ``PACECRAFT_MCP_TOKEN_FILE``. There is
+no command-line option for it. The URL is rebuilt from a validated scheme, host
+and port; its path is always ``/mcp``. Plain ``http://`` needs an IP literal; a
+hostname needs ``https://`` with certificate verification. Before every
+connection the host is resolved and refused unless every address is in an
+explicit allowlist (loopback, private, shared 100.64/10, link-local, unique
+local); the connection goes to the vetted address itself. No cookies, no
+redirects, and neither the token nor message bodies are ever printed.
 """
 
 from __future__ import annotations
@@ -40,6 +41,8 @@ HOSTNAME_PATTERN = re.compile(
     r"(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
 )
 MCP_PATH = "/mcp"
+TOKEN_FILE_ENV = "PACECRAFT_MCP_TOKEN_FILE"
+DEFAULT_TOKEN_FILE = "~/.pacecraft/mcp-token"
 POSIX = os.name != "nt"  # mode and owner checks of the token file
 TIMEOUT_SECONDS = 60
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
@@ -114,6 +117,41 @@ def parse_url(url: str) -> tuple[bool, str, int, str]:
     return tls, host, port, MCP_PATH
 
 
+def ipv4_block(b: bytes) -> str | None:
+    """The allowlisted block of a packed IPv4 address, else None."""
+    if b[0] == 127:  # 127.0.0.0/8 loopback
+        return "loopback"
+    if b[0] == 10:  # 10.0.0.0/8
+        return "10/8"
+    if b[0] == 172 and 16 <= b[1] <= 31:  # 172.16.0.0/12
+        return "172.16/12"
+    if b[0] == 192 and b[1] == 168:  # 192.168.0.0/16
+        return "192.168/16"
+    if b[0] == 169 and b[1] == 254:  # 169.254.0.0/16 link-local
+        return "169.254/16"
+    if b[0] == 100 and 64 <= b[1] <= 127:  # 100.64.0.0/10 shared (CGNAT, tailnet)
+        return "100.64/10"
+    return None
+
+
+def private_block(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | None:
+    """Name the loopback or private block an address lies in, else None.
+
+    An explicit allowlist on the packed bytes; IPv4-mapped IPv6 counts as IPv4.
+    """
+    address = getattr(address, "ipv4_mapped", None) or address
+    b = address.packed
+    if address.version == 4:
+        return ipv4_block(b)
+    if address == ipaddress.IPv6Address(1):  # ::1/128 loopback
+        return "loopback"
+    if (b[0] & 0xFE) == 0xFC:  # fc00::/7 unique local
+        return "fc00::/7"
+    if b[0] == 0xFE and (b[1] & 0xC0) == 0x80:  # fe80::/10 link-local
+        return "fe80::/10"
+    return None
+
+
 def vet_address(host: str, port: int) -> str:
     """Resolve the host; return one address if all are loopback or private."""
     try:
@@ -123,11 +161,8 @@ def vet_address(host: str, port: int) -> str:
     addresses = []
     for info in infos:
         address = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
-        mapped = getattr(address, "ipv4_mapped", None)
-        addresses.append(mapped or address)
-    if not addresses or any(
-        a.is_global or a.is_multicast or a.is_unspecified for a in addresses
-    ):
+        addresses.append(getattr(address, "ipv4_mapped", None) or address)
+    if not addresses or any(private_block(a) is None for a in addresses):
         raise Refused("host resolves to a non-private address")
     return str(addresses[0])
 
@@ -269,14 +304,11 @@ def run(target: tuple[bool, str, int, str], token: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Pacecraft MCP stdio bridge")
     parser.add_argument("--url", required=True, help="base URL of the Pacecraft app")
-    parser.add_argument(
-        "--token-file", required=True, help="file holding the MCP token"
-    )
     args = parser.parse_args(argv)
     try:
         target = parse_url(args.url)
         vet_address(target[1], target[2])
-        token = read_token(args.token_file)
+        token = read_token(os.environ.get(TOKEN_FILE_ENV) or DEFAULT_TOKEN_FILE)
     except Refused as exc:
         print(f"pacecraft-mcp-bridge: {exc}", file=sys.stderr)
         return 2
