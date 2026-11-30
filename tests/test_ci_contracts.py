@@ -716,7 +716,8 @@ class WorkflowSourceTests(unittest.TestCase):
                     re.compile(r"^\s*(run: +)?npm (ci|install)\b", re.MULTILINE),
                 )
                 installs += workflow.count("run: bash .github/scripts/npm_ci_retry.sh")
-        self.assertEqual(installs, 5)  # the pinned weekdays' own job (#4210)
+        # The pinned weekdays' own job (#4210) and the calendar edge days' (#4291).
+        self.assertEqual(installs, 6)
         script = (root / ".github/scripts/npm_ci_retry.sh").read_text(encoding="utf-8")
         self.assertIn("ci --ignore-scripts", script)
         self.assertIn('attempts="${NPM_CI_ATTEMPTS:-3}"', script)
