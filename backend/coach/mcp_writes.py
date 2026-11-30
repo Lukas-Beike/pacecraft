@@ -373,12 +373,7 @@ class McpWriteService:
     def recent_turns(self, limit: int = 10) -> list[dict[str, Any]]:
         """The newest MCP turns with their change summaries, for the MCP card."""
         with self._database_manager().reader() as db:
-            rows = db.execute(
-                "SELECT client_turn_id, receipt, created_at, updated_at "
-                "FROM coach_commands WHERE client_turn_id LIKE ? "
-                "ORDER BY created_at DESC LIMIT ?",
-                (MCP_TURN_PREFIX + "%", limit),
-            ).fetchall()
+            rows = coach_store.turns_with_prefix(db, MCP_TURN_PREFIX, limit)
         turns = []
         for row in rows:
             receipt = command_receipt(row["receipt"])
