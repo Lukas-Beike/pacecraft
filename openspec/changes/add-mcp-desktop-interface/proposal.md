@@ -24,7 +24,8 @@ address or its tailnet name, whichever the athlete uses, never a public one.
   Docker container (docs and an example compose file only; no CI image).
   Cloud sessions cannot reach the private network and are out of scope.
 - A dedicated MCP credential: created in Settings after APP_PASSWORD re-entry,
-  shown once, stored only as a SHA-256 hash in the encrypted database, scoped
+  shown once, stored only as an HMAC digest keyed by APP_PASSWORD in the
+  encrypted database, expiring after 90 unused days, scoped
   `read` or `read_write`, revocable, and accepted on `/mcp` only. The login
   session cookie and CSRF token are neither accepted nor issued on `/mcp`.
 - The MCP tool surface is a filtered view of the existing Coach dialogue tool
@@ -35,8 +36,12 @@ address or its tailnet name, whichever the athlete uses, never a public one.
   that depends on the athlete's own words or on the impact classifier fails
   closed. Deletes, archives, whole-plan commits/replacements, bulk changes,
   every remote write (Intervals.icu sync, Garmin push), adaptive-replan approval
-  and undo previews stay in the Pacecraft app. Tools that could only ever be
-  denied are not offered.
+  and undo previews stay in the Pacecraft app; body entries over MCP are saved
+  locally without the Garmin/Wahoo push. Only tools with a reviewed MCP scope
+  are offered. A later, separate stage adds an in-app confirmation for these
+  effects (athlete decision 2026-11-30).
+- One MCP turn for all credentials with the Coach's turn bounds plus a daily
+  write and record budget; MCP writes are tagged `mcp` in the history.
 - Per-request logging with tool names and outcomes, without bodies; rate limits
   per credential and per client address; counts in diagnostics.
 - Delivery in two slices after the design review: slice 1 read tools, the
@@ -55,8 +60,9 @@ unchanged; no Tailscale Funnel or other public exposure; no schema change.
 
 ### Modified Capabilities
 
-None. The Coach tool authority, session and CSRF requirements stay as they are;
-the new capability states how MCP sits beside them without changing them.
+- `coach-tool-authority`: CA20 adds the MCP origin authority (named exception,
+  athlete decision 2026-11-30, #4389); existing CA requirements are unchanged.
+  Session and CSRF requirements stay as they are.
 
 ## Impact
 
@@ -65,8 +71,9 @@ the new capability states how MCP sits beside them without changing them.
   the auth owner (`backend/http_api/auth.py` or a cohesive helper next to it),
   `scripts/pacecraft_mcp_bridge.py` (desktop stdio bridge), a Settings section,
   tests, `docs/setup.md`, `README.md`, `docs/api-routes.md` (generated).
-- Configuration: optional `MCP_ALLOWED_NETWORKS` (default: loopback and the
-  private ranges `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
-  `100.64.0.0/10`, `fc00::/7`; public ranges are refused even if configured).
+- Configuration: optional `MCP_ALLOWED_NETWORKS`, empty by default, so LAN
+  access is opt-in and `/mcp` stays off; public ranges, catch-all ranges and
+  trusted-proxy addresses are refused at startup.
+- AGENTS.md: a named exception for MCP-origin local writes (slice 1).
 - No new server runtime dependency, no schema change (credentials live in the
   existing key-value store, MCP turns in `coach_commands` rows).
