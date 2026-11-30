@@ -217,7 +217,7 @@ class McpWriteTests(unittest.TestCase):
         self.assertIs(result["ok"], False)
         self.assertIn("reason", result)
         with server.database_manager().reader() as db:
-            state = json.loads(server.APP.key_values.get(db, "mcp_write_state"))
+            state = json.loads(server.APP.key_values.get(db, "mcp_write_state") or "{}")
             row = db.execute(
                 "SELECT receipt FROM coach_commands WHERE client_turn_id = ?",
                 (state["turn_id"],),

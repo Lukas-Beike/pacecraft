@@ -22,7 +22,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
@@ -59,6 +59,10 @@ DAILY_WRITES = 25
 DAILY_RECORDS = 15
 _STATE_KEY = "mcp_write_state"
 _RATE_LIMITS = {"food": (30, 3600), "refresh": (12, 3600)}
+_RATE_KINDS = {
+    **dict.fromkeys(EXTERNAL_FOOD_LOOKUP_TOOLS, "food"),
+    "start_provider_refresh": "refresh",
+}
 _REPLAYED_NOTICE = (
     "This identical call already ran earlier in this MCP turn; nothing new was "
     "saved. Report the change once."
@@ -170,13 +174,7 @@ class McpWriteService:
     # -- limits ------------------------------------------------------------
 
     def _rate_limited(self, name: str) -> bool:
-        kind = (
-            "food"
-            if name in EXTERNAL_FOOD_LOOKUP_TOOLS
-            else "refresh"
-            if name == "start_provider_refresh"
-            else None
-        )
+        kind = _RATE_KINDS.get(name)
         if kind is None:
             return False
         limit, window = _RATE_LIMITS[kind]
@@ -304,17 +302,20 @@ class McpWriteService:
     ) -> dict[str, Any]:
         name = metadata["name"]
         gated = name in TOOL_DOMAIN
-        recorder = (
+        recorder: AbstractContextManager[list[dict[str, str]]] = (
             change_history.collect_changes(MCP_TURN_PREFIX + credential_id)
             if gated
             else nullcontext([])
         )
         local = name not in {"start_provider_refresh", *EXTERNAL_FOOD_LOOKUP_TOOLS}
+        transaction: AbstractContextManager[Any] = (
+            self._database_manager().unit_of_work() if local else nullcontext()
+        )
         with (
             self._profile_mutation_coordinator
             if name in PROFILE_MUTATING_TOOLS
             else nullcontext(),
-            self._database_manager().unit_of_work() if local else nullcontext() as db,
+            transaction as db,
             recorder as changes,
             _as_mcp_call(credential_id),
             # No athlete message, no classifier: an illness finding is never
