@@ -7,7 +7,7 @@ Pacecraft is a private, mobile-first PWA for one athlete, using Python
 output-only target, and OpenAI Responses or the Claude API (Anthropic Messages),
 explicitly selected.
 Keep it standalone on a trusted LAN/private VPN, never directly on the internet.
-Use [README.md](README.md) for the overview and [docs/setup.md](docs/setup.md) and [docs/operations.md](docs/operations.md) for setup and operational commands.
+Overview, setup and operations: [README.md](README.md).
 
 ## Release and database compatibility contract
 
@@ -111,6 +111,10 @@ Use [README.md](README.md) for the overview and [docs/setup.md](docs/setup.md) a
   writes need the athlete to name the sync (by Intervals.icu or a sync verb). A
   named Intervals.icu or Garmin sync runs without a card and covers the remote
   deletions it carries; an explicit Garmin removal keeps its card (#2342).
+  Named exception (athlete, 2026-11-30, #4389): a read_write MCP credential
+  replaces the stored message for budgeted local writes and the #3403/#3559 body
+  push only; no deletes, archives, bulk, whole plans, approvals, illness override,
+  other syncs; read credentials never write; no guard trusts the client.
 - Explicit current-data requests refresh through existing sync before coaching
   where supported; do not refresh every chat unconditionally.
 - Preserve explicit model selection; verify options/defaults against provider code
@@ -139,9 +143,7 @@ scans outgoing commits for secrets and runs the quality ratchet; never bypass ei
 - Work in a dedicated task worktree; leave the primary checkout unchanged. Check
   the branch and existing diff before editing and preserve prior work; keep
   runtime files and worktrees out of commits.
-  `python scripts/prepare_worktree.py` installs Node dependencies, Graphify and the
-  hash-locked Ruff and mypy, then reports newer versions (advisory, online);
-  the SessionStart hook keeps the graph current. Targeted lookups may use Grep
+  `python scripts/prepare_worktree.py` prepares it. Targeted lookups may use Grep
   directly; Graphify (`python scripts/graphify_local.py query`) is optional, for
   wide caller or dependency maps. Verify graph results in source.
 - Skills live only in [`.agents/skills/`](.agents/skills/README.md); read the
@@ -165,9 +167,7 @@ scans outgoing commits for secrets and runs the quality ratchet; never bypass ei
   its line balance: production and test lines added and removed. Exception
   (athlete, 2026-11-11, #2275): skills and their scripts may be split into
   more files, one base skill per operation.
-- OpenSpec is optional, for larger features; see the
-  [OpenSpec runbook](docs/openspec.md) and use
-  `npm run openspec -- <arguments>`.
+- OpenSpec is optional, for larger features ([runbook](docs/openspec.md)).
 - Requested local security scans use `.agents/skills/pacecraft-codex-security/SKILL.md`
   with the Codex Security plugin or `--auth chatgpt`; no API key or GitHub
   Actions workflow for it.

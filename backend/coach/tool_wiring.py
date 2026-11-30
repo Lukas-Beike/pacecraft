@@ -21,6 +21,11 @@ from backend.coach import structured_tool_round
 from backend.coach.adaptive_apply import CoachAdaptiveApplyService
 from backend.coach.athlete_record_tools import CoachAthleteRecordToolService
 from backend.coach.library_plan_tools import CoachLibraryPlanToolService
+from backend.coach.mcp_credentials import McpCredentialStore
+from backend.coach.mcp_writes import (
+    McpWriteLimits,
+    McpWriteService,
+)
 from backend.coach.plan_artifact_tools import CoachPlanArtifactToolService
 from backend.coach.planning_action_tools import CoachPlanningActionToolService
 from backend.coach.planning_change_tools import CoachPlanningChangeToolService
@@ -75,6 +80,7 @@ class CoachToolDispatchServices:
 @dataclass(frozen=True)
 class CoachToolRoundServices:
     service: Callable[[], CoachStructuredToolRoundService]
+    mcp_writes: Callable[[], McpWriteService]
 
 
 def build_coach_planning_tools(
@@ -316,4 +322,25 @@ def build_coach_tool_rounds(
             ctx.profile_mutation_coordinator,
         )
 
-    return CoachToolRoundServices(service)
+    limits_state = McpWriteLimits(
+        McpCredentialStore(
+            ctx.database, ctx.key_values, lambda: ctx.config().app_password
+        ).may_write
+    )
+
+    def mcp_writes() -> McpWriteService:
+        return McpWriteService(
+            ctx.database,
+            ctx.key_values,
+            lambda: ctx.coach_dialogue_tools,
+            preparation_service(),
+            replay_service(),
+            execution_service(),
+            failure_service(),
+            write_gate_service(),
+            ctx.profile_mutation_coordinator,
+            lambda: athlete_today(ctx)().isoformat(),
+            limits_state,
+        )
+
+    return CoachToolRoundServices(service, mcp_writes)

@@ -113,6 +113,36 @@ class CoachStructuredToolRoundLimits:
     long_plan_max_output_tokens: int
 
 
+def command_step(
+    metadata: dict[str, Any],
+    action: dict[str, Any],
+    result: dict[str, Any],
+    changes: list[dict[str, str]],
+) -> dict[str, Any]:
+    """The receipt step of one executed call; the Coach and MCP keep the same."""
+    name = metadata["name"]
+    return {
+        "call_id": metadata["call_id"],
+        "tool": name,
+        "effect_key": metadata["effect_key"],
+        "step_key": metadata["step_key"],
+        "repair_key": metadata["repair_key"],
+        "scope_repair_key": metadata["scope_repair_key"],
+        "request_binding_key": metadata["request_binding_key"],
+        "plan_effect_key": metadata["plan_effect_key"],
+        "request": action.get("request"),
+        "result": result,
+        "changes": changes,
+        # The gate's own count, so a resumed turn adds it up as fresh
+        # calls do instead of counting history rows.
+        "record_count": record_count(name, metadata.get("arguments"))
+        if name in TOOL_DOMAIN
+        else 0,
+        # The record ids, so a resumed turn counts a product once.
+        "record_ids": sorted(record_ids(name, metadata.get("arguments"))),
+    }
+
+
 def _log_context_reload(
     state: StructuredCoachRoundState,
     result: dict[str, Any],
@@ -349,26 +379,7 @@ class CoachStructuredToolRoundService:
                     cancel_event=state.cancel_event,
                 )
             state.command_receipts.append(
-                {
-                    "call_id": metadata["call_id"],
-                    "tool": name,
-                    "effect_key": metadata["effect_key"],
-                    "step_key": metadata["step_key"],
-                    "repair_key": metadata["repair_key"],
-                    "scope_repair_key": metadata["scope_repair_key"],
-                    "request_binding_key": metadata["request_binding_key"],
-                    "plan_effect_key": metadata["plan_effect_key"],
-                    "request": action.get("request"),
-                    "result": result,
-                    "changes": changes,
-                    # The gate's own count, so a resumed turn adds it up as fresh
-                    # calls do instead of counting history rows.
-                    "record_count": record_count(name, metadata.get("arguments"))
-                    if name in TOOL_DOMAIN
-                    else 0,
-                    # The record ids, so a resumed turn counts a product once.
-                    "record_ids": sorted(record_ids(name, metadata.get("arguments"))),
-                }
+                command_step(metadata, action, result, changes)
             )
             self._jobs.merge_receipt(
                 state.client_turn_id,
