@@ -123,7 +123,8 @@ class CredentialStoreTests(unittest.TestCase):
         with self.store._database_manager().unit_of_work() as db:
             stored = KeyValueRepository(lambda: "x").get(db, MCP_CREDENTIALS_KEY) or ""
         self.assertNotIn(token, stored)
-        self.assertNotIn(token.rsplit("_", 1)[1], stored)
+        # The whole secret: base64url may itself hold "_" (pcmcp_<id>_<secret>).
+        self.assertNotIn(token.split("_", 2)[2], stored)
         self.assertNotIn("digest", json.dumps(self.store.list()))
 
     def test_failures_share_one_answer(self) -> None:
