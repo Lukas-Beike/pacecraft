@@ -12,8 +12,10 @@ history and the receipt.
 All MCP writes share one server-owned turn, a ``coach_commands`` row with the
 ``client_turn_id`` ``mcp:<uuid>``. It opens with a write and closes after
 30 minutes without one or once its whole-turn undo ran. Inside it the Coach's
-own limits hold (25 writes, 7 counted records, per-tool bulk thresholds); a
-daily budget of 25 writes and 15 counted records holds across turns.
+own limits hold (25 writes, 7 counted records, per-tool bulk thresholds);
+daily budgets per domain hold across turns, sized for MCP as the only
+coaching path (#4401): a normal day of meal logging and plan edits fits,
+while bulk and remote writes stay closed or tightly capped.
 """
 
 from __future__ import annotations
@@ -62,8 +64,16 @@ TURN_IDLE_SECONDS = 30 * 60
 # An identical call within this window is a client retry and is replayed; a
 # later identical call (a second coffee) is a new entry (#4397 review).
 REPLAY_SECONDS = 120
-DAILY_WRITES = 25
-DAILY_RECORDS = 15
+# Writes and counted records per local day and domain, across credentials
+# (orchestrator decision 2026-11-30, #4401); another domain gets DEFAULT_BUDGET.
+DOMAIN_BUDGETS = {
+    "nutrition": (60, 40),
+    "checkin": (20, 20),
+    "planning": (20, 15),
+    "body": (10, 10),
+    "competition": (5, 5),
+}
+DEFAULT_BUDGET = (10, 10)
 _STATE_KEY = "mcp_write_state"
 _RATE_LIMITS = {"food": (30, 3600)}
 _RATE_KINDS = dict.fromkeys(EXTERNAL_FOOD_LOOKUP_TOOLS, "food")
@@ -169,11 +179,20 @@ class McpWriteService:
             return False
         return today - timedelta(days=BODY_DAYS - 1) <= day <= today
 
-    def _daily(self, state: dict[str, Any]) -> tuple[int, int]:
+    def _daily(self, state: dict[str, Any]) -> dict[str, dict[str, int]]:
+        """Today's writes and records per domain; another day starts at zero."""
         daily = state.get("daily") or {}
-        if daily.get("day") != self._local_day():
-            return 0, 0
-        return int(daily.get("writes") or 0), int(daily.get("records") or 0)
+        domains = daily.get("domains")
+        if daily.get("day") != self._local_day() or not isinstance(domains, dict):
+            return {}
+        return {
+            str(domain): {
+                "writes": int(used.get("writes") or 0),
+                "records": int(used.get("records") or 0),
+            }
+            for domain, used in domains.items()
+            if isinstance(used, dict)
+        }
 
     # -- limits ------------------------------------------------------------
 
@@ -234,8 +253,11 @@ class McpWriteService:
         with self._database_manager().reader() as db:
             state = self._state(db)
             turn_id, receipts = self._open_turn(db, state)
-        writes, records = self._daily(state)
         gated = name in TOOL_DOMAIN
+        domain = str(TOOL_DOMAIN.get(name))
+        used = self._daily(state).get(domain, {})
+        writes, records = used.get("writes", 0), used.get("records", 0)
+        write_budget, record_budget = DOMAIN_BUDGETS.get(domain, DEFAULT_BUDGET)
         if name in BODY_TOOLS and not self._recent_day(arguments.get("date")):
             return _denied(
                 "body_date_outside_window",
@@ -276,9 +298,9 @@ class McpWriteService:
             )
             gate = self._write_gate.open_mcp_turn(receipts)
             added = record_count(name, metadata["arguments"]) if gated else 0
-            if gated and writes >= DAILY_WRITES:
+            if gated and writes >= write_budget:
                 return _denied("cap_exceeded", MCP_CAP_GUIDANCE)
-            if gated and records + added > DAILY_RECORDS:
+            if gated and records + added > record_budget:
                 return _denied("impact_not_confirmed", MCP_GUIDANCE)
             denial = gate.denial(
                 name, {**metadata["arguments"], "_request": action.get("request")}
@@ -418,23 +440,38 @@ class McpWriteService:
                 db, turn_id, receipt, stamp, only=(), repair=False
             )
         state = self._state(db)
-        writes, records = self._daily(state)
-        writes += 1  # a failed write counts toward the cap, as in a Coach turn
+        domains = self._daily(state)
+        used = domains.setdefault(
+            str(TOOL_DOMAIN.get(metadata["name"])), {"writes": 0, "records": 0}
+        )
+        used["writes"] += 1  # a failed write counts, as in a Coach turn
         if result.get("ok") is not False:
-            records += record_count(metadata["name"], metadata["arguments"])
+            used["records"] += record_count(metadata["name"], metadata["arguments"])
         state.update(
             {
                 "turn_id": turn_id,
                 "last_write_at": now,
-                "daily": {
-                    "day": self._local_day(),
-                    "writes": writes,
-                    "records": records,
-                },
+                "daily": {"day": self._local_day(), "domains": domains},
             }
         )
         self._key_values.set(db, _STATE_KEY, json.dumps(state))
         return turn_id, summary
+
+    def budget_use(self, db: Any) -> dict[str, Any]:
+        """Today's use of each domain budget, counts only (#4401)."""
+        used = self._daily(self._state(db))
+        return {
+            domain: {
+                "writes": used.get(domain, {}).get("writes", 0),
+                "write_budget": budget[0],
+                "records": used.get(domain, {}).get("records", 0),
+                "record_budget": budget[1],
+            }
+            for domain, budget in {
+                **DOMAIN_BUDGETS,
+                **dict.fromkeys(set(used) - set(DOMAIN_BUDGETS), DEFAULT_BUDGET),
+            }.items()
+        }
 
     def recent_turns(self, limit: int = 10) -> list[dict[str, Any]]:
         """The newest MCP turns with their change summaries, for the MCP card."""

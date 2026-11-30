@@ -274,7 +274,7 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_server_sets_provenance_and_never_a_remote_write`
 
 ### Requirement: MD5 One MCP turn, budgets, receipts and undo
-The system SHALL group all MCP writes into one server-owned turn that opens with a write and closes after 30 minutes without one or when its whole-turn undo runs, stored as a `coach_commands` row with the Coach's 25 writes, 7 counted records, effect-key replay and change summary, plus a daily budget of 25 writes and 15 counted records.
+The system SHALL group all MCP writes into one server-owned turn that opens with a write and closes after 30 minutes without one or when its whole-turn undo runs, stored as a `coach_commands` row with the Coach's 25 writes, 7 counted records, effect-key replay and change summary, plus daily budgets per domain (writes/records: nutrition 60/40, checkin 20/20, planning 20/15, body 10/10, competition 5/5, other 10/10).
 
 #### Scenario: Receipt per write
 - **WHEN** an MCP write commits
@@ -282,7 +282,7 @@ The system SHALL group all MCP writes into one server-owned turn that opens with
 
 #### Scenario: Budgets across credentials
 - **WHEN** several credentials write, or writes continue after a turn closed
-- **THEN** they share the one open turn and the daily budget, and a call over a budget is denied without effect
+- **THEN** they share the one open turn and each domain's daily budget, a call over its domain's budget is denied without effect while other domains stay open, and the state of an older release starts the day at zero
 
 #### Scenario: Replay
 - **WHEN** a call repeats an earlier successful effect of the turn within 120 seconds (a client retry); a later identical call is a new entry
@@ -402,3 +402,23 @@ Evidence:
 - `backend/coach/mcp_surface.py:SKILL_VERSION`
 - `tests/test_mcp.py:SurfaceTests.test_playbooks_are_the_coach_texts_without_athlete_data`
 - `tests/test_mcp.py:SurfaceTests.test_skills_and_prompts_name_only_offered_tools`
+
+### Requirement: MD18 MCP diagnostics
+The system SHALL report MCP use in the app diagnostics as counts only (#4401): calls per known tool, result sizes in character buckets, denials by reason, cap hits and protocol revisions since start, plus today's use of each domain budget and the skill version; never an argument, a result, a credential or text.
+
+#### Scenario: Counted calls
+- **WHEN** MCP clients list, call and are denied tools
+- **THEN** the diagnostics `mcp` section counts each call under its tool name (an unknown name as `unknown`), its result size bucket, a denial under its reason and the request's protocol revision
+
+#### Scenario: Budget use
+- **WHEN** the diagnostics are read during a day with MCP writes
+- **THEN** the `mcp` section names per domain the writes and records used and their budgets, read from `mcp_write_state`
+
+Evidence:
+- `backend/coach/mcp_writes.py:McpWriteService.budget_use`
+- `backend/diagnostics/report.py:DiagnosticReportService`
+- `backend/http_api/mcp.py:McpRoutes._counted`
+- `backend/observability.py:McpUsageCounts`
+- `tests/test_diagnostic_report.py:DiagnosticReportServiceTests.test_report_shape_counts_redaction_and_privacy`
+- `tests/test_mcp.py:EndpointTests.test_initialize_lists_and_calls_read_tools`
+- `tests/test_mcp_writes.py:McpWriteTests.test_the_daily_budget_holds_across_turns`

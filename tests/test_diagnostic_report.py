@@ -234,6 +234,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "garmin_body_push",
                 "garmin_history_refetch",
                 "wahoo_weight_push",
+                "mcp",
                 "competition_sync",
                 "garmin_strength_push",
                 "recovery_copies",

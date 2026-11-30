@@ -776,6 +776,56 @@ class RouteTimings:
         ]
 
 
+class McpUsageCounts:
+    """MCP use since start (#4401): calls per tool, result-size buckets,
+    denials by reason, cap hits and protocol revisions. Counts only: no
+    argument, result, credential or text.
+    """
+
+    # Characters of a tool result; the MCP budget is 60,000 (#4401).
+    BUCKETS = (15_000, 30_000, 45_000, 60_000)
+    CAP_REASONS = frozenset({"cap_exceeded", "rate_limited", "write_cap_exceeded"})
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._calls: Counter[str] = Counter()
+        self._sizes: Counter[str] = Counter()
+        self._denials: Counter[str] = Counter()
+        self._revisions: Counter[str] = Counter()
+
+    def _bucket(self, size: int) -> str:
+        for limit in self.BUCKETS:
+            if size <= limit:
+                return f"<={limit}"
+        return f">{self.BUCKETS[-1]}"
+
+    def call(self, tool: str, size: int, reason: str | None) -> None:
+        """One tool call: its known name, result size and denial reason."""
+        with self._lock:
+            self._calls[tool] += 1
+            self._sizes[self._bucket(size)] += 1
+            if reason:
+                self._denials[reason] += 1
+
+    def revision(self, revision: str) -> None:
+        with self._lock:
+            self._revisions[revision] += 1
+
+    def summary(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "calls_by_tool": dict(sorted(self._calls.items())),
+                "result_size_chars": dict(sorted(self._sizes.items())),
+                "denials_by_reason": dict(sorted(self._denials.items())),
+                "cap_hits": sum(
+                    count
+                    for reason, count in self._denials.items()
+                    if reason in self.CAP_REASONS
+                ),
+                "protocol_revisions": dict(sorted(self._revisions.items())),
+            }
+
+
 class SessionReportCounts:
     """Session reports built since start, their checks by verdict, and how the
     Coach's session references resolved (#3084). Counts only: no id, date or value.
