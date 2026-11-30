@@ -367,10 +367,10 @@ The system SHALL offer every MCP credential the read tool `read_context_pack` wi
 
 #### Scenario: Week planning pack
 - **WHEN** a client reads the `week_planning` pack, with a day of the week or none for next week
-- **THEN** it gets the week's Monday to Sunday, the planning brief, planned units, competitions, plans, calendar, current performance, recovery and daily planning context
+- **THEN** it gets the week's Monday to Sunday with the planned units of exactly that week, and as of today the planning brief, competitions, plans, calendar, current performance, recovery and daily planning context
 
 #### Scenario: Meals and check-in packs
-- **WHEN** a client reads the `meals` or `checkin` pack of a day, or of today
+- **WHEN** a client reads the `meals` pack of a day or of today, or the `checkin` pack of today (another day answers an error)
 - **THEN** the meals pack holds the day's diary, its energy card and the saved products, and the check-in pack holds recovery, the daily planning context, the day's planned units, recent feedback and weather
 
 #### Scenario: Unknown task

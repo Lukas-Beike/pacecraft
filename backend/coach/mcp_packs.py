@@ -15,6 +15,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from backend.coach.activity_read_tools import NAMED_ACTIVITY_ID
+from backend.coach.limits import COACH_TRAINING_CHANGE_LIMIT
 from backend.coach.read_tools import CoachReadToolService
 from backend.errors import AppError
 
@@ -109,8 +110,10 @@ def pack_schema() -> dict[str, Any]:
                 **day,
                 "description": (
                     "session_analysis: the session's local day (none: the newest "
-                    "session); meals and checkin: the day (none: today); "
-                    "week_planning: any day of the week (none: next Monday's week)."
+                    "session); meals: the day (none: today); checkin: today only; "
+                    "week_planning: any day of the week (none: next Monday's "
+                    "week), whose planned units it lists; its other context is as "
+                    "of today."
                 ),
             },
             "activity_id": {"type": "string", "minLength": 1, "maxLength": 200},
@@ -160,39 +163,24 @@ class McpContextPacks:
             raise AppError(400, "Unbekannte Aufgabe.", reason="unknown_pack")
         reads = self._read_tools()
         day = self._day(arguments.get("date"))
-        facts: dict[str, Any]
         if task == "session_analysis":
             facts = self._session(reads, arguments)
             if "session" not in facts:
                 # Ambiguous or not found: the candidates to ask about.
                 return {"ok": True, "pack": task, "pack_version": PACK_VERSION, **facts}
-            started = str(facts["session"].get("started_at_local") or "")[:10]
-            day = self._day(started or None)
-            facts["nutrition"] = self._session_intake(
-                reads, day, facts["session"].get("activity_id")
-            )
         elif task == "meals":
-            day = day or self._today()
-            facts = {
-                "diary": _read(reads, "read_nutrition", {"date": day.isoformat()}),
-                "energy": _read(
-                    reads,
-                    "read_nutrition",
-                    {"energy": True, "date": min(day, self._today()).isoformat()},
-                ),
-            }
+            facts = self._meals(reads, day or self._today())
         elif task == "week_planning":
-            start = day or self._today() + timedelta(days=7 - self._today().weekday())
-            start -= timedelta(days=start.weekday())
-            facts = {
-                "week": {
-                    "start": start.isoformat(),
-                    "end": (start + timedelta(days=6)).isoformat(),
-                }
-            }
+            facts = {"week": self._week(reads, day)}
         else:
-            day = day or self._today()
-            facts = {"day": day.isoformat()}
+            # A check-in is about today; its recovery and plan are today's.
+            if day not in (None, self._today()):
+                raise AppError(
+                    400,
+                    "Der Check-in-Kontext gilt nur für heute.",
+                    reason="invalid_pack_request",
+                )
+            facts = {"day": self._today().isoformat()}
         facts["context"] = _read(
             reads, "read_coach_context", {"sections": list(_CONTEXT[task])}
         )["context"]
@@ -203,6 +191,37 @@ class McpContextPacks:
             "as_of": self._today().isoformat(),
             "facts": facts,
             "more": _MORE[task],
+        }
+
+    def _meals(self, reads: CoachReadToolService, day: date) -> dict[str, Any]:
+        return {
+            "diary": _read(reads, "read_nutrition", {"date": day.isoformat()}),
+            "energy": _read(
+                reads,
+                "read_nutrition",
+                {"energy": True, "date": min(day, self._today()).isoformat()},
+            ),
+        }
+
+    def _week(self, reads: CoachReadToolService, day: date | None) -> dict[str, Any]:
+        """The week of ``day`` (none: next week) with exactly its planned units;
+        the pack's other context is the current state (as_of)."""
+        today = self._today()
+        start = day or today + timedelta(days=7 - today.weekday())
+        start -= timedelta(days=start.weekday())
+        first, last = start.isoformat(), (start + timedelta(days=6)).isoformat()
+        planned = _read(
+            reads, "list_planned_workouts", {"limit": COACH_TRAINING_CHANGE_LIMIT}
+        )
+        return {
+            "start": first,
+            "end": last,
+            "planned_units": [
+                unit
+                for unit in planned.get("local") or []
+                if isinstance(unit, dict)
+                and first <= str(unit.get("date") or "") <= last
+            ],
         }
 
     def _day(self, value: Any) -> date | None:
@@ -231,7 +250,12 @@ class McpContextPacks:
         )
         if "session" not in detail:
             return {key: value for key, value in detail.items() if key != "ok"}
-        return {key: detail[key] for key in _SESSION_KEYS if key in detail}
+        facts = {key: detail[key] for key in _SESSION_KEYS if key in detail}
+        started = str(facts["session"].get("started_at_local") or "")[:10]
+        facts["nutrition"] = self._session_intake(
+            reads, self._day(started or None), facts["session"].get("activity_id")
+        )
+        return facts
 
     def _session_intake(
         self, reads: CoachReadToolService, day: date | None, session_id: Any

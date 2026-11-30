@@ -1159,7 +1159,26 @@ class ResultSizeTests(unittest.TestCase):
         planning = surface.call("read", "read_context_pack", {"task": "week_planning"})[
             "facts"
         ]
-        self.assertEqual(planning["week"], {"start": "2026-09-14", "end": "2026-09-20"})
+        self.assertEqual(
+            (planning["week"]["start"], planning["week"]["end"]),
+            ("2026-09-14", "2026-09-20"),
+        )
+        # The week's own units; the checkin pack refuses another day (#4408).
+        this_week = surface.call(
+            "read", "read_context_pack", {"task": "week_planning", "date": "2026-09-09"}
+        )["facts"]["week"]
+        self.assertEqual(this_week["start"], "2026-09-07")
+        self.assertTrue(this_week["planned_units"])
+        self.assertTrue(
+            all(
+                "2026-09-07" <= unit["date"] <= "2026-09-13"
+                for unit in this_week["planned_units"]
+            )
+        )
+        with self.assertRaises(AppError):
+            surface.call(
+                "read", "read_context_pack", {"task": "checkin", "date": "2026-09-01"}
+            )
         for key in ("planning_brief", "local_planned_workouts", "current_performance"):
             self.assertIn(key, planning["context"])
         with self.assertRaises(AppError):
