@@ -429,7 +429,9 @@ class EndpointTests(unittest.TestCase):
             self._status(call, token, headers={"Origin": "http://evil"}), 403
         )
         self.assertEqual(self._status(call, None), 401)
-        self.assertEqual(self._status(call, token[:-1] + "A"), 401)
+        self.assertEqual(
+            self._status(call, token[:-1] + ("B" if token.endswith("A") else "A")), 401
+        )
         self.assertEqual(
             self._status(call, token, headers={"Content-Type": "text/plain"}), 415
         )
