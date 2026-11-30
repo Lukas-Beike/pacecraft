@@ -553,15 +553,11 @@ def audit_diff(
     }
 
 
-def mcp_written_records(db: Any, limit: int = 50) -> list[str]:
-    """``entity_type:entity_id`` of the records whose newest change came via MCP."""
+def mcp_written_records(db: Any) -> list[str]:
+    """``entity_type:entity_id`` of every record with an MCP change still in history."""
     rows = db.execute(
-        "SELECT entity_type, entity_id FROM change_history AS c "
-        "WHERE substr(source, 1, 4) = 'mcp:' AND created_at = ("
-        "SELECT MAX(created_at) FROM change_history "
-        "WHERE entity_type = c.entity_type AND entity_id = c.entity_id) "
-        "ORDER BY created_at DESC LIMIT ?",
-        (int(limit),),
+        "SELECT DISTINCT entity_type, entity_id FROM change_history "
+        "WHERE substr(source, 1, 4) = 'mcp:' ORDER BY entity_type, entity_id"
     ).fetchall()
     return [f"{row['entity_type']}:{row['entity_id']}" for row in rows]
 

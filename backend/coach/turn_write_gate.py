@@ -115,7 +115,17 @@ _DEFAULT_GUIDANCE = (
 )
 
 
-def _guidance(decision: GateDecision) -> str:
+# An MCP client cannot ask the athlete in this chat: it names the app (#4397).
+MCP_GUIDANCE = "Nicht über MCP möglich; in der Pacecraft-App erledigen."
+MCP_CAP_GUIDANCE = (
+    "Das MCP-Budget dieser Runde oder des Tages ist aufgebraucht; in der "
+    "Pacecraft-App weitermachen."
+)
+
+
+def _guidance(decision: GateDecision, *, mcp: bool = False) -> str:
+    if mcp:
+        return MCP_CAP_GUIDANCE if decision.reason == "cap_exceeded" else MCP_GUIDANCE
     if decision.reason in REMOTE_DENIALS:
         return _REMOTE_GUIDANCE.get(
             decision.domain or "", _REMOTE_GUIDANCE[REMOTE_INTERVALS]
@@ -288,7 +298,8 @@ class CoachTurnWriteGate:
             if decision.reason == "cap_exceeded"
             else "write_not_authorized",
             "gate_reason": decision.reason,
-            "message": f"{_NOT_PERFORMED} " + _guidance(decision),
+            "message": f"{_NOT_PERFORMED} "
+            + _guidance(decision, mcp=self._authority.mcp_origin),
         }
 
     def settle(self, result: Any) -> None:

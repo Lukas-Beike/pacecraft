@@ -54,7 +54,7 @@ _READ_WRITE = {
     "save_nutrition_entry",
     "save_nutrition_product",
     "save_nutrition_template",
-    "start_provider_refresh",
+    "save_skinfolds",
     "update_nutrition_entry",
     "update_training_plan",
 }
@@ -157,6 +157,14 @@ class CredentialStoreTests(unittest.TestCase):
         self.clock.value += 91 * 86400
         self.assertIsNone(self.store.verify(token))
         self.assertFalse(self.store.any_active())
+
+    def test_only_a_valid_read_write_credential_may_write(self) -> None:
+        reader = self.store.create("Phone", "read")["credential"]["id"]
+        writer = self.store.create("Desktop", "read_write")["credential"]["id"]
+        self.assertFalse(self.store.may_write(reader))
+        self.assertTrue(self.store.may_write(writer))
+        self.store.revoke(writer)
+        self.assertFalse(self.store.may_write(writer))
 
     def test_a_revoke_between_read_and_write_authenticates_nothing(self) -> None:
         token = self.store.create("Desktop", "read")["token"]
@@ -360,15 +368,18 @@ class SurfaceTests(unittest.TestCase):
                     "_named_x": 1,
                     "_wait_for_completion": True,
                     "_food_calculation": {},
-                    "_request": {"target": "local"},
-                    "payload": {},
+                    "_request": {"target": "local", "_named_y": 1},
+                    "payload": {"units": [{"name": "Run", "_computed_hard": False}]},
                 },
                 "c1",
             ),
             {"ok": True},
         )
+        # Nested private keys (a unit's _computed_hard) are dropped too.
         writes.call.assert_called_once_with(
-            "c1", "save_checkin", {"_request": {"target": "local"}, "payload": {}}
+            "c1",
+            "save_checkin",
+            {"_request": {"target": "local"}, "payload": {"units": [{"name": "Run"}]}},
         )
         self.assertEqual(
             {item["name"] for item in surface.tools("read")},

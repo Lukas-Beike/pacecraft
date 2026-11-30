@@ -1,10 +1,11 @@
 """Coach writes over MCP (#4389): the Coach's own path under the MCP authority.
 
 An MCP call has no stored athlete message. The athlete's MCP credential stands
-in for it, but only for ordinary local writes: the turn's write gate uses the
-MCP authority (no classifier, no named sync, never ``athlete_started``), so
-deletes, archives, bulk and whole-plan changes, remote writes, approvals and
-the illness override stay denied. Every other step is the Coach's: request
+in for it, but only for ordinary local writes and the app's own body push
+(#3403/#3559): the turn's write gate uses the MCP authority (no classifier, no
+named sync, never ``athlete_started``), so deletes, archives, bulk and
+whole-plan changes, other remote writes, approvals and the illness override
+stay denied. Every other step is the Coach's: request
 validation, preparation, replay, the plan guard, the transaction, the change
 history and the receipt.
 
@@ -23,7 +24,7 @@ import time
 import uuid
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from backend import change_history
@@ -41,7 +42,11 @@ from backend.coach.tool_specs import (
     READ_ONLY_TOOLS,
     TOOL_DOMAIN,
 )
-from backend.coach.turn_write_gate import CoachWriteGateService
+from backend.coach.turn_write_gate import (
+    MCP_CAP_GUIDANCE,
+    MCP_GUIDANCE,
+    CoachWriteGateService,
+)
 from backend.coach.write_gate import record_count
 from backend.db import coach_store
 from backend.db.manager import DatabaseManager
@@ -60,11 +65,12 @@ REPLAY_SECONDS = 120
 DAILY_WRITES = 25
 DAILY_RECORDS = 15
 _STATE_KEY = "mcp_write_state"
-_RATE_LIMITS = {"food": (30, 3600), "refresh": (12, 3600)}
-_RATE_KINDS = {
-    **dict.fromkeys(EXTERNAL_FOOD_LOOKUP_TOOLS, "food"),
-    "start_provider_refresh": "refresh",
-}
+_RATE_LIMITS = {"food": (30, 3600)}
+_RATE_KINDS = dict.fromkeys(EXTERNAL_FOOD_LOOKUP_TOOLS, "food")
+# A body push is undone on Garmin by the pending retry, which covers 30 days:
+# over MCP only those days, so every push stays undoable (#4397 review).
+BODY_TOOLS = frozenset({"save_body_entry", "save_skinfolds"})
+BODY_DAYS = 30
 _REPLAYED_NOTICE = (
     "This identical call already ran earlier in this MCP turn; nothing new was "
     "saved. Report the change once."
@@ -72,10 +78,12 @@ _REPLAYED_NOTICE = (
 
 
 class McpWriteLimits:
-    """Process-wide: one MCP write at a time, and the hourly call counts."""
+    """Process-wide: one gated MCP write at a time, checked against the
+    credential store under its lock, and the hourly call counts."""
 
-    def __init__(self) -> None:
+    def __init__(self, may_write: Callable[[str], bool]) -> None:
         self.lock = threading.Lock()
+        self.may_write = may_write
         self.calls: dict[str, list[float]] = {}
 
 
@@ -152,6 +160,15 @@ class McpWriteService:
             return None, []
         return turn_id, list(receipt.get("command_receipts") or [])
 
+    def _recent_day(self, value: Any) -> bool:
+        """Whether ``value`` is one of the last ``BODY_DAYS`` days up to today."""
+        today = date.fromisoformat(self._local_day())
+        try:
+            day = date.fromisoformat(str(value))
+        except ValueError:
+            return False
+        return today - timedelta(days=BODY_DAYS - 1) <= day <= today
+
     def _daily(self, state: dict[str, Any]) -> tuple[int, int]:
         daily = state.get("daily") or {}
         if daily.get("day") != self._local_day():
@@ -181,10 +198,18 @@ class McpWriteService:
     ) -> dict[str, Any]:
         """Run one offered non-read tool; denials return a not-performed result."""
         with self._limits.lock:
-            if self._rate_limited(name):
-                raise AppError(
-                    429, "Zu viele Aufrufe dieses Werkzeugs.", reason="rate_limited"
-                )
+            limited = self._rate_limited(name)
+        if limited:
+            raise AppError(
+                429, "Zu viele Aufrufe dieses Werkzeugs.", reason="rate_limited"
+            )
+        if name not in TOOL_DOMAIN:
+            # A food lookup writes nothing: no lock around its network call.
+            return self._call(credential_id, name, arguments)
+        with self._limits.lock:
+            # Revoked or downgraded since the request was admitted.
+            if not self._limits.may_write(credential_id):
+                raise AppError(401, "Anmeldung erforderlich.", reason="mcp_credential")
             return self._call(credential_id, name, arguments)
 
     def _request(self, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -211,6 +236,12 @@ class McpWriteService:
             turn_id, receipts = self._open_turn(db, state)
         writes, records = self._daily(state)
         gated = name in TOOL_DOMAIN
+        if name in BODY_TOOLS and not self._recent_day(arguments.get("date")):
+            return _denied(
+                "body_date_outside_window",
+                f"Körperwerte über MCP nur für die letzten {BODY_DAYS} Tage bis "
+                "heute; ältere Tage in der Pacecraft-App eintragen.",
+            )
         # Every non-read Coach tool carries the request envelope (refreshes too).
         if name not in READ_ONLY_TOOLS:
             arguments = {**arguments, "_request": self._request(arguments)}
@@ -246,13 +277,9 @@ class McpWriteService:
             gate = self._write_gate.open_mcp_turn(receipts)
             added = record_count(name, metadata["arguments"]) if gated else 0
             if gated and writes >= DAILY_WRITES:
-                return _denied("cap_exceeded", "The daily MCP write budget is spent.")
+                return _denied("cap_exceeded", MCP_CAP_GUIDANCE)
             if gated and records + added > DAILY_RECORDS:
-                return _denied(
-                    "impact_not_confirmed",
-                    "This would change more records today than MCP may; use the "
-                    "Pacecraft app for larger changes.",
-                )
+                return _denied("impact_not_confirmed", MCP_GUIDANCE)
             denial = gate.denial(
                 name, {**metadata["arguments"], "_request": action.get("request")}
             )
@@ -301,7 +328,7 @@ class McpWriteService:
             if gated
             else nullcontext([])
         )
-        local = name not in {"start_provider_refresh", *EXTERNAL_FOOD_LOOKUP_TOOLS}
+        local = name not in EXTERNAL_FOOD_LOOKUP_TOOLS
         transaction: AbstractContextManager[Any] = (
             self._database_manager().unit_of_work() if local else nullcontext()
         )

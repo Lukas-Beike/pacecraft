@@ -398,6 +398,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=BODY,
         done="Hautfalten gespeichert",
         action="Hautfalten speichern",
+        mcp=MCP_READ_WRITE,
         requirements=(BODY_ENTRIES,),
     ),
     ToolSpec(
@@ -603,7 +604,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         PROVIDER_READ_JOB,
         done="Datenabruf beauftragt",
         action="Datenabruf starten",
-        mcp=MCP_READ_WRITE,
         requirements=("coach-context-and-provenance/CP6",),
     ),
     ToolSpec(

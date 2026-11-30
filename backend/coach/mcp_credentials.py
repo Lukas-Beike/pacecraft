@@ -176,6 +176,14 @@ class McpCredentialStore:
                 raise AppError(404, "Zugang nicht gefunden.")
             self._save(db, kept)
 
+    def may_write(self, credential_id: str) -> bool:
+        """Whether the credential is still valid with the ``read_write`` scope."""
+        records, _stale = self._read()
+        return any(
+            record["id"] == credential_id and record["scope"] == "read_write"
+            for record in records
+        )
+
     def verify(self, token: Any) -> dict[str, Any] | None:
         """The credential view for a valid token, else None, on one path."""
         text = token if isinstance(token, str) else ""

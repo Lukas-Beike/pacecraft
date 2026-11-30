@@ -79,6 +79,8 @@ class McpWriteTests(unittest.TestCase):
         self.clock = Clock()
         service = server.APP.coach_tool_rounds.mcp_writes()
         service._now = self.clock
+        # The credential store is tested in test_mcp; here it stays valid.
+        service._limits = mcp_writes.McpWriteLimits(lambda _credential: True)
         self.service = service
 
     def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -143,6 +145,54 @@ class McpWriteTests(unittest.TestCase):
         )
         self.assertEqual(replaced["status"], "not_performed")
         self.assertEqual(replaced["gate_reason"], "impact_not_confirmed")
+        # MCP guidance names the app, not a question in this chat.
+        self.assertIn("Pacecraft-App", replaced["message"])
+        self.assertNotIn("clarify_coach_request", replaced["message"])
+
+    def test_skinfolds_are_saved_and_pushed_like_the_app(self) -> None:
+        folds = {
+            "date": "2026-09-07",
+            "folds_mm": {"chest": 8, "abdomen": 14, "thigh": 11},
+            "replace": False,
+            "_request": _request(["local_body"]),
+        }
+        saved = self.call("save_skinfolds", folds)
+        self.assertTrue(saved["ok"], saved)
+        self.assertEqual(saved["remote"], "scheduled")
+        replaced = self.call("save_skinfolds", {**folds, "replace": True})
+        self.assertEqual(replaced["gate_reason"], "impact_not_confirmed")
+
+    def test_body_dates_outside_the_last_30_days_are_refused(self) -> None:
+        # Today is 2026-09-07: 2026-08-09 is the 30th day back, 08-08 the 31st.
+        cases = {
+            "2026-08-08": False,
+            "2026-08-09": True,
+            "2026-09-08": False,
+            "not-a-date": False,
+        }
+        for day, allowed in cases.items():
+            with self.subTest(day=day):
+                result = self.call(
+                    "save_body_entry",
+                    {
+                        "kind": "weight",
+                        "date": day,
+                        "value": 80.4,
+                        "replace": False,
+                        "_request": _request(["local_body"]),
+                    },
+                )
+                refused = result.get("gate_reason") == "body_date_outside_window"
+                self.assertEqual(refused, not allowed, result)
+                if refused:
+                    self.assertIn("30 Tage", result["message"])
+
+    def test_a_revoked_credential_writes_nothing(self) -> None:
+        self.service._limits = mcp_writes.McpWriteLimits(lambda _credential: False)
+        with self.assertRaises(AppError) as raised:
+            self.call("save_nutrition_entry", _meal())
+        self.assertEqual(raised.exception.status, 401)
+        self.assertEqual(self.history_sources(), [])
 
     def test_tools_that_commit_on_their_own_keep_their_receipt(self) -> None:
         template = {
@@ -310,18 +360,14 @@ class McpWriteTests(unittest.TestCase):
         )
         self.assertTrue(undone["undone_at"])
 
-    def test_external_food_and_refresh_calls_are_limited_per_hour(self) -> None:
-        limits = mcp_writes.McpWriteLimits()
+    def test_external_food_calls_are_limited_per_hour(self) -> None:
+        limits = mcp_writes.McpWriteLimits(lambda _credential: True)
         self.service._limits = limits
         food = [self.service._rate_limited("lookup_food") for _ in range(31)]
         self.assertEqual(food.count(False), 30)
         self.assertTrue(food[-1])
         # calculate_food_nutrition shares the food budget.
         self.assertTrue(self.service._rate_limited("calculate_food_nutrition"))
-        refresh = [
-            self.service._rate_limited("start_provider_refresh") for _ in range(13)
-        ]
-        self.assertEqual(refresh.count(False), 12)
         self.assertFalse(self.service._rate_limited("save_checkin"))
         self.clock.value += 3601
         self.assertFalse(self.service._rate_limited("lookup_food"))

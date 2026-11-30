@@ -21,6 +21,7 @@ from backend.coach import structured_tool_round
 from backend.coach.adaptive_apply import CoachAdaptiveApplyService
 from backend.coach.athlete_record_tools import CoachAthleteRecordToolService
 from backend.coach.library_plan_tools import CoachLibraryPlanToolService
+from backend.coach.mcp_credentials import McpCredentialStore
 from backend.coach.mcp_writes import (
     McpWriteLimits,
     McpWriteService,
@@ -321,7 +322,11 @@ def build_coach_tool_rounds(
             ctx.profile_mutation_coordinator,
         )
 
-    limits_state = McpWriteLimits()
+    limits_state = McpWriteLimits(
+        McpCredentialStore(
+            ctx.database, ctx.key_values, lambda: ctx.config().app_password
+        ).may_write
+    )
 
     def mcp_writes() -> McpWriteService:
         return McpWriteService(

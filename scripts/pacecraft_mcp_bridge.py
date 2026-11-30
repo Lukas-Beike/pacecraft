@@ -44,7 +44,12 @@ MCP_PATH = "/mcp"
 TOKEN_FILE_ENV = "PACECRAFT_MCP_TOKEN_FILE"
 DEFAULT_TOKEN_FILE = "~/.pacecraft/mcp-token"
 POSIX = os.name != "nt"  # mode and owner checks of the token file
-TIMEOUT_SECONDS = 60
+# A write with a food lookup can take long; a timeout leaves its outcome open.
+TIMEOUT_SECONDS = 180
+TIMEOUT_MESSAGE = (
+    "Bridge error: timeout; the outcome is unknown. Read the current state "
+    "before retrying a write."
+)
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 VERSION_META_KEY = "io.modelcontextprotocol/protocolVersion"
 NAMED_METHODS = ("tools/call", "prompts/get", "resources/read", "skills/get")
@@ -290,7 +295,12 @@ def handle(target: tuple[bool, str, int, str], token: str, line: str) -> str | N
         if "id" not in message:
             return None
         code = -32600 if isinstance(exc, BadHeader) else -32000
-        return rpc_error(message["id"], code, f"Bridge error: {label}")
+        text = (
+            TIMEOUT_MESSAGE
+            if isinstance(exc, TimeoutError)
+            else f"Bridge error: {label}"
+        )
+        return rpc_error(message["id"], code, text)
 
 
 def run(target: tuple[bool, str, int, str], token: str) -> None:

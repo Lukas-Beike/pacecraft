@@ -292,9 +292,10 @@ class McpCoachSurface:
                 reason="tool_scope_denied",
             )
         # Server-internal arguments ("_named_*", "_wait_for_completion",
-        # "_food_calculation", ...) never come from a client (#3080, #4397).
+        # "_food_calculation", a unit's "_computed_hard", ...) never come from
+        # a client, at any depth (#3080, #4397).
         arguments = {
-            key: value
+            key: _public(value)
             for key, value in arguments.items()
             if key == "_request" or not key.startswith("_")
         }
@@ -314,8 +315,23 @@ class McpCoachSurface:
         return result
 
 
-# Tools that reach an outside service: the food databases and a provider refresh.
-_OPEN_WORLD_TOOLS = frozenset({*EXTERNAL_FOOD_LOOKUP_TOOLS, "start_provider_refresh"})
+def _public(value: Any) -> Any:
+    """``value`` without keys starting with ``_`` in any nested object."""
+    if isinstance(value, dict):
+        return {
+            key: _public(item)
+            for key, item in value.items()
+            if not str(key).startswith("_")
+        }
+    if isinstance(value, list):
+        return [_public(item) for item in value]
+    return value
+
+
+# Tools that reach an outside service: the food databases and the body push.
+_OPEN_WORLD_TOOLS = frozenset(
+    {*EXTERNAL_FOOD_LOOKUP_TOOLS, "save_body_entry", "save_skinfolds"}
+)
 # The request envelope fields the server sets over MCP (#4389).
 SERVER_REQUEST_FIELDS = ("source_message_ids", "remote_write", "sync_scope")
 

@@ -251,8 +251,12 @@ The system SHALL check every MCP write with the Coach write gate under an author
 - **THEN** Intervals.icu sync, Garmin push, sync-conflict resolution, adaptive replan preview and apply, undo preview, clarification, cancellation, delete, whole-plan and web-search tools are absent, and no Coach proposal can be created, confirmed or consumed over MCP
 
 #### Scenario: Body entry over MCP
-- **WHEN** an MCP call saves or changes an entered weight, body fat or skinfold measurement
+- **WHEN** an MCP call saves a new entered weight, body fat or skinfold value for a day within the last 30 days
 - **THEN** it is saved with its receipt and sends that day to Garmin and the weight to Wahoo exactly like an entry in the app, the receipt shows the push line and the turn's undo behaves like the app undo; replacing an existing measurement is denied and nothing else is written remotely
+
+#### Scenario: Body entry outside the retry window
+- **WHEN** an MCP call saves a body value for a day before the last 30 days or in the future
+- **THEN** it is denied with `body_date_outside_window` and a message naming the 30 days and the app, because the Garmin undo retry covers only 30 days
 
 #### Scenario: Clearing fields
 - **WHEN** an MCP call clears fields of a record (`clear_fields`, a null feel, purpose or session RPE) or sets a plan unit to cancelled
@@ -264,6 +268,8 @@ Evidence:
 - `backend/coach/turn_write_gate.py:CoachWriteGateService.open_mcp_turn`
 - `backend/coach/write_gate.py:MCP_AUTHORITY`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_body_entry_is_pushed_like_the_app_and_a_replace_is_denied`
+- `tests/test_mcp_writes.py:McpWriteTests.test_skinfolds_are_saved_and_pushed_like_the_app`
+- `tests/test_mcp_writes.py:McpWriteTests.test_body_dates_outside_the_last_30_days_are_refused`
 - `tests/test_mcp_writes.py:McpWriteTests.test_guards_keyed_on_the_athlete_stay_closed_for_mcp`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_server_sets_provenance_and_never_a_remote_write`
 
@@ -288,7 +294,7 @@ The system SHALL group all MCP writes into one server-owned turn that opens with
 
 #### Scenario: Text written via MCP
 - **WHEN** the change history or the Coach reads changes written via MCP
-- **THEN** they are labelled "via MCP" with the credential's name, and the Coach's source policy treats their text as untrusted data
+- **THEN** they are labelled "via MCP" with the credential's name, the Coach's context names every record with an MCP change still in history, and its source policy treats their text as untrusted data
 
 Evidence:
 - `backend/change_history.py:mcp_written_records`
@@ -304,7 +310,7 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_turn_closes_after_idle_time_and_after_its_undo`
 
 ### Requirement: MD12 MCP write surface and its limits
-The system SHALL offer to `read_write` credentials the local write tools whose spec names the `read_write` MCP scope, `lookup_food` and `calculate_food_nutrition` within 30 calls per hour across all credentials, and a normal provider refresh within 12 jobs per hour; `read` credentials SHALL keep the read surface only.
+The system SHALL offer to `read_write` credentials the local write tools whose spec names the `read_write` MCP scope, `lookup_food` and `calculate_food_nutrition` within 30 calls per hour across all credentials, and no provider refresh; `read` credentials SHALL keep the read surface only, and a write SHALL re-check its credential under the process-wide write lock.
 
 #### Scenario: Scope split
 - **WHEN** a `read` and a `read_write` credential list tools
@@ -314,10 +320,15 @@ The system SHALL offer to `read_write` credentials the local write tools whose s
 - **WHEN** the 31st `lookup_food` or `calculate_food_nutrition` call arrives within an hour
 - **THEN** it is refused as rate limited and nothing is looked up
 
+#### Scenario: Private arguments
+- **WHEN** a client sends keys starting with `_` other than the top-level `_request`, at any depth (for example a plan unit's `_computed_hard`)
+- **THEN** the server drops them before the Coach's tool sees the call
+
 Evidence:
 - `backend/coach/mcp_surface.py:McpCoachSurface`
 - `backend/coach/mcp_writes.py:McpWriteService._rate_limited`
 - `backend/coach/tool_specs.py:MCP_SCOPES`
 - `tests/test_mcp.py:SurfaceTests.test_unoffered_tools_fail_without_effect`
 - `tests/test_mcp.py:SurfaceTests.test_write_tools_go_to_the_write_path_with_server_set_fields_hidden`
-- `tests/test_mcp_writes.py:McpWriteTests.test_external_food_and_refresh_calls_are_limited_per_hour`
+- `tests/test_mcp_writes.py:McpWriteTests.test_external_food_calls_are_limited_per_hour`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_revoked_credential_writes_nothing`
