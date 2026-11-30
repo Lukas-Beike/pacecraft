@@ -201,7 +201,7 @@ Until then `/mcp` answers 404. MCP clients connect to the app's port directly, o
 
 **Context packs.** `read_context_pack` returns in one call the facts a task needs, computed by the app: `session_analysis` (a session, or the newest), `week_planning` (a day of the week, or next week), `meals` and `checkin` (a day, or today). Each pack names the tools that read more; start every coaching task with it.
 
-**Result size.** Each tool result stays under about 15,000 tokens, below Claude Code's default `MAX_MCP_OUTPUT_TOKENS` of 25,000, so a locked-down session never needs `Read` for a spilled result. Activity streams are left out by default, and a larger part only when a result would pass the limit; a result names each left-out part in `mcp_paging`, and the same tool with `section` (and `page` for a list) reads it.
+**Result size.** Each tool result stays under about 20,000 tokens (60,000 characters), below Claude Code's default `MAX_MCP_OUTPUT_TOKENS` of 25,000, so a locked-down session never needs `Read` for a spilled result. Activity streams are left out by default, and a larger part only when a result would pass the limit; a result names each left-out part in `mcp_paging`, and the same tool with `section` (and `page` for a list) reads it.
 
 **Limits and logs.** 120 requests per minute per credential; 10 failed authentications per 15 minutes per address. During a restore `/mcp` answers 503. Each request is logged with credential id, method, tool, outcome and duration, never with arguments, results or the token.
 

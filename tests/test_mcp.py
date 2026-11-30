@@ -1166,13 +1166,18 @@ class ResultSizeTests(unittest.TestCase):
                 "nutrition",
             ),
             "week_planning": ("week", "context"),
-            "meals": ("diary", "energy", "context"),
+            "meals": ("diary", "energy", "last_7_days", "context"),
             "checkin": ("day", "context"),
         }
         for task, keys in required.items():
             with self.subTest(pack=task):
                 pack = surface.call("read", "read_context_pack", {"task": task})
-                self.assertLessEqual(_chars(pack), 40_000)
+                # At most 20,000 estimated tokens (3 characters each, below
+                # Claude Code's 25,000-token cap; athlete decision, #4401).
+                chars = _chars(pack)
+                tokens = -(-chars // 3)
+                self.assertLessEqual(tokens, 20_000, f"{task}: {chars} chars")
+                self.assertLessEqual(chars, mcp_surface.RESULT_CHARS)
                 self.assertNotIn("mcp_paging", pack)
                 self.assertEqual(pack["pack_version"], 1)
                 self.assertTrue(set(keys) <= set(pack["facts"]), pack["facts"].keys())
@@ -1194,6 +1199,7 @@ class ResultSizeTests(unittest.TestCase):
         )["facts"]["week"]
         self.assertEqual(this_week["start"], "2026-09-07")
         self.assertTrue(this_week["planned_units"])
+        self.assertIn("planned", this_week["recent_block"]["compliance"])
         self.assertTrue(
             all(
                 "2026-09-07" <= unit["date"] <= "2026-09-13"
@@ -1204,6 +1210,8 @@ class ResultSizeTests(unittest.TestCase):
             surface.call(
                 "read", "read_context_pack", {"task": "checkin", "date": "2026-09-01"}
             )
+        checkin = surface.call("read", "read_context_pack", {"task": "checkin"})
+        self.assertIn("activities", checkin["facts"]["context"])
         for key in ("planning_brief", "local_planned_workouts", "current_performance"):
             self.assertIn(key, planning["context"])
         with self.assertRaises(AppError):
