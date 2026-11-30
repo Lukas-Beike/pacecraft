@@ -1446,6 +1446,8 @@ output.planned-move-status { display: block; }
 .credential-source { flex: 0 0 auto; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--subtle); font-size: .72rem; font-weight: 600; white-space: nowrap; }
 .credential-source.is-db { border-color: var(--accent-bright); color: var(--accent-bright); }
 .credential-source.is-env { color: var(--ink); }
+.credential-source.is-full { border-color: var(--warning-border); background: var(--warning-surface); color: var(--ink); }
+.mcp-full-fields { display: grid; gap: 6px; }
 .credential-source.is-none { color: var(--orange); }
 .credential-current { color: var(--subtle); font-size: .72rem; overflow-wrap: anywhere; }
 .credential-current:empty { display: none; }

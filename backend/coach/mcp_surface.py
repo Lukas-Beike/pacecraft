@@ -44,7 +44,12 @@ CORE_KIND = "coach"
 NUTRITION_KIND = "nutrition"
 PLAYBOOK_KINDS = (CORE_KIND, NUTRITION_KIND, *sorted(REQUEST_KINDS - {"block_review"}))
 SPORTS = ("run", "ride")
-_SCOPE_TOOLS = {MCP_READ: {MCP_READ}, MCP_READ_WRITE: {MCP_READ, MCP_READ_WRITE}}
+_SCOPE_TOOLS = {
+    MCP_READ: {MCP_READ},
+    MCP_READ_WRITE: {MCP_READ, MCP_READ_WRITE},
+    # Vollzugriff (#4402); its own tools follow with its authority.
+    "full": {MCP_READ, MCP_READ_WRITE},
+}
 
 MCP_NOTE = """
 <mcp_note>

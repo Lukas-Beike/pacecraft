@@ -20,13 +20,14 @@ import binascii
 import ipaddress
 import json
 import re
+import socket
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Any
 
-from backend.coach.mcp_credentials import McpCredentialStore
+from backend.coach.mcp_credentials import McpCredentialStore, McpWrongPeer
 from backend.coach.mcp_surface import (
     INSTRUCTIONS,
     PACK_TOOL,
@@ -122,6 +123,15 @@ def _ipv6_gateways(route_file: Path) -> list[Any]:
     return gateways
 
 
+def local_addresses() -> set[str]:
+    """This host's own addresses, never a full credential's client (#4402)."""
+    try:
+        infos = socket.getaddrinfo(socket.gethostname(), None)
+    except OSError:
+        return set()
+    return {str(info[4][0]).split("%")[0] for info in infos}
+
+
 def default_gateways(
     route_file: Path = Path("/proc/net/route"),
     ipv6_route_file: Path = Path("/proc/net/ipv6_route"),
@@ -199,7 +209,10 @@ class McpRoutes:
         read_gate: Callable[[], AbstractContextManager[Any]] = nullcontext,
         turns: Callable[[], list[dict[str, Any]]] = list,
         usage: McpUsageCounts | None = None,
+        own_addresses: Callable[[], set[str]] = local_addresses,
     ) -> None:
+        # This server's own addresses, never a full credential's client.
+        self._own_addresses = own_addresses
         # Counts for the diagnostics (#4401).
         self._usage = usage or McpUsageCounts()
         # The newest MCP turns with their receipts, for the MCP card (#4389).
@@ -306,11 +319,17 @@ class McpRoutes:
             )
         header = str(handler.headers.get("Authorization") or "")
         scheme, _, token = header.partition(" ")
-        credential = (
-            self._credentials.verify(token.strip())
-            if scheme.casefold() == "bearer"
-            else self._credentials.verify("")
-        )
+        peer = _peer(handler)
+        try:
+            credential = self._credentials.verify(
+                token.strip() if scheme.casefold() == "bearer" else "",
+                str(peer) if peer is not None else None,
+            )
+        except McpWrongPeer:
+            # A valid full token from another machine (#4402): the same
+            # answer and failed-auth bucket as a bad token, counted.
+            self._usage.wrong_peer()
+            credential = None
         if credential is None:
             self._log(_REJECTED, reason="credential")
             raise AppError(401, "Anmeldung erforderlich.", reason="mcp_credential")
@@ -597,18 +616,31 @@ class McpRoutes:
         """Create an MCP credential and show its token once.
 
         Request: JSON `{label, scope, app_password}`: label 1 to 60 characters,
-        scope `read` or `read_write`, and the APP_PASSWORD entered again (checked
-        in constant time, 10 attempts per 15 minutes and client address).
+        scope `read`, `read_write` or `full`, and the APP_PASSWORD entered again
+        (checked in constant time, 10 attempts per 15 minutes and client
+        address). `full` ("Vollzugriff", #4402) also needs `confirm_full: true`
+        and `client_address`: one address inside `MCP_ALLOWED_NETWORKS` that is
+        no default gateway, trusted proxy, loopback or address of this server.
 
         Response: 201 `{token, credential}` with `Cache-Control: no-store`; the
-        token is never shown again.
+        token is never shown again. A full credential names its
+        `client_address`; its token works only from that socket peer.
 
-        Errors: 403 for a missing or wrong APP_PASSWORD; 400 for the label or
-        scope; 409 when 5 credentials exist; 429 when rate limited.
+        Errors: 403 for a missing or wrong APP_PASSWORD; 400 for the label,
+        scope, a missing confirmation or a refused client address; 409 when 5
+        credentials or a full credential already exist; 429 when rate limited.
         """
         body = handler.read_json()
         self._auth().require_password(handler, body.get("app_password"))
-        created = self._credentials.create(body.get("label"), body.get("scope"))
+        client = None
+        if body.get("scope") == "full":
+            client = self._client_address(body.get("client_address"))
+        created = self._credentials.create(
+            body.get("label"),
+            body.get("scope"),
+            confirm_full=body.get("confirm_full"),
+            client_address=client,
+        )
         self._logger.info(
             "MCP credential created",
             extra={
@@ -617,6 +649,39 @@ class McpRoutes:
             },
         )
         handler.send_json(201, created)
+
+    def _client_address(self, value: Any) -> str:
+        """The one client a full credential is bound to (#4402): an address in
+        MCP_ALLOWED_NETWORKS that is no gateway, trusted proxy, loopback or
+        address of this server."""
+        try:
+            address = ipaddress.ip_address(str(value or "").strip())
+        except ValueError:
+            raise AppError(
+                400, "Die Client-Adresse ist ungültig.", reason="mcp_client_address"
+            ) from None
+        address = getattr(address, "ipv4_mapped", None) or address
+        config = self._config()
+        refused = (
+            address.is_loopback
+            or address in self._gateways
+            or str(address) in self._own_addresses()
+            or any(
+                address.version == proxy.version and address in proxy
+                for proxy in config.trusted_proxies
+            )
+            or not any(
+                address.version == network.version and address in network
+                for network in config.mcp_allowed_networks
+            )
+        )
+        if refused:
+            raise AppError(
+                400,
+                "Diese Adresse ist kein erlaubter MCP-Client.",
+                reason="mcp_client_address",
+            )
+        return str(address)
 
     def _revoke(self, handler: Any, request: RouteRequest) -> None:
         """Revoke an MCP credential; its next request is refused.

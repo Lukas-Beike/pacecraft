@@ -88,6 +88,7 @@ ERROR_KIND = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,63}")
 MCP_FIELDS = (
     r"status",
     r"cap_hits",
+    r"wrong_peer",
     r"skill_version",
     r"calls_by_tool\.[a-z_]+",
     r"denials_by_reason\.[a-z_]+",

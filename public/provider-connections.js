@@ -556,7 +556,7 @@ async function loadYazioStatus() {
 
 // MCP access tokens (#4389): the list shows no secret; a new token lives only in
 // the card's one input until the card closes, never in state or the device snapshot.
-const MCP_SCOPE_LABELS = { read: "Lesen", read_write: "Schreiben" };
+const MCP_SCOPE_LABELS = { read: "Lesen", read_write: "Schreiben", full: "Vollzugriff" };
 let mcpGeneration = 0;
 
 function mcpCredentialRow(credential) {
@@ -565,8 +565,8 @@ function mcpCredentialRow(credential) {
   remove.addEventListener("click", () => void revokeMcpCredential(credential));
   return h("li", "mcp-credential",
     h("div", null,
-      h("div", "credential-row-head", h("strong", null, credential.label), h("span", "credential-source", MCP_SCOPE_LABELS[credential.scope] || credential.scope)),
-      h("small", "credential-current", `Erstellt ${formatTime(credential.created_at)} · ${used}`)),
+      h("div", "credential-row-head", h("strong", null, credential.label), h("span", credential.scope === "full" ? "credential-source is-full" : "credential-source", MCP_SCOPE_LABELS[credential.scope] || credential.scope)),
+      h("small", "credential-current", [`Erstellt ${formatTime(credential.created_at)}`, used, credential.client_address].filter(Boolean).join(" · "))),
     remove);
 }
 
@@ -616,6 +616,10 @@ async function createMcpCredential(event) {
   const scope = $("#mcp-credential-form input[name=mcpScope]:checked")?.value || "read";
   const submit = $("#mcpCredentialSubmit");
   const payload = { label: label.value.trim(), scope, app_password: password.value };
+  if (scope === "full") {
+    payload.client_address = $("#mcpClientAddress").value.trim();
+    payload.confirm_full = $("#mcpFullConfirm").checked;
+  }
   // The password is sent once and never kept in the form.
   password.value = "";
   setCredentialError("mcpCredentialError", "");
@@ -634,6 +638,13 @@ async function createMcpCredential(event) {
     submit.disabled = false;
     await loadMcpCredentials();
   }
+}
+
+// Vollzugriff (#4402) names its one client and is confirmed when created.
+function syncMcpScopeFields() {
+  const full = $("#mcp-credential-form input[name=mcpScope]:checked")?.value === "full";
+  $("#mcpFullFields").hidden = !full;
+  if (!full) $("#mcpFullConfirm").checked = false;
 }
 
 async function copyMcpToken() {
