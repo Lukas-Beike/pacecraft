@@ -1,53 +1,49 @@
 ## ADDED Requirements
 
 ### Requirement: MD14 Full-access MCP credential
-The system SHALL offer a third MCP credential scope `full` ("Vollzugriff", athlete decision 2026-11-30, #4402), created only with `APP_PASSWORD`, `confirm_full: true` and one bound client address, at most one at a time, expiring after 30 idle days and never upgraded in place; it SHALL add the whole-plan, adaptive, Intervals.icu, Garmin send/remove and normal refresh tools to the `read_write` surface, and no delete or archive.
+The system SHALL offer a third MCP credential scope `full` ("Vollzugriff", athlete decision 2026-11-30, #4402): created with `APP_PASSWORD`, `confirm_full: true` and one bound client address, at most one at a time, expiring after 30 idle days, never upgraded in place, and checked against its bound socket peer at admission and again under the write lock.
 
 #### Scenario: Creating a full credential
-- **WHEN** the athlete creates a `full` credential with the app password and the confirmation
-- **THEN** it is stored with scope `full`, the card shows it with the marked "Vollzugriff" chip, and a create without `confirm_full`, without the password or while another full credential exists fails with 400, 401 or 409 and stores nothing
+- **WHEN** the athlete creates a `full` credential with the app password, the confirmation and a client address
+- **THEN** it is stored with scope `full` and the card shows the marked "Vollzugriff" chip; a create without `confirm_full` or the password, while another full credential exists, or with an address that is a default gateway, a trusted proxy, loopback or one of the server's own addresses fails with 400, 401 or 409 and stores nothing
 
 #### Scenario: Bound to one client
 - **WHEN** the full token is presented from a socket peer other than its bound /32 or /128 address
-- **THEN** it is refused with the same 401 answer and failed-auth bucket as a bad token, and nothing runs
+- **THEN** it is refused with the same 401 answer and failed-auth bucket as a bad token, before the refund and the last-used touch, the attempt is counted and notified, and nothing runs
 
-#### Scenario: No upgrade in place
-- **WHEN** a client or the UI tries to change an existing credential's scope
-- **THEN** no route does so; a wider scope needs a new credential
+#### Scenario: No upgrade in place, revoke cancels jobs
+- **WHEN** a client or the UI tries to change a credential's scope, or the athlete revokes the full credential
+- **THEN** no route changes a scope, and the revoke cancels its queued MCP-started jobs
 
 #### Scenario: Full surface
 - **WHEN** a `full` credential lists tools
-- **THEN** it sees the `read_write` tools plus `stage_training_plan`, `commit_training_plan`, `replace_training_plan`, `apply_training_changes`, `preview_adaptive_replan`, `apply_adaptive_replan`, `start_intervals_plan_sync`, `sync_competitions`, `push_strength_to_garmin` and `start_provider_refresh`, and no delete, archive, connection check, conflict resolution, undo preview or web search tool
-
-#### Scenario: Full resync and Wahoo writes
-- **WHEN** a `full` credential asks for a full resync or a Wahoo workout write
-- **THEN** it is denied without effect, and a normal refresh runs within the sync cap
+- **THEN** it sees the `read_write` tools plus `stage_training_plan`, `commit_training_plan`, `replace_training_plan`, `apply_training_changes`, `preview_adaptive_replan`, `apply_adaptive_replan`, `start_intervals_plan_sync`, `sync_competitions`, `push_strength_to_garmin` and `start_provider_refresh`, and no delete, archive, connection check, conflict resolution, undo or web search tool
 
 Evidence:
-- unverified: implementation pending the security review of this design
+- unverified: implementation pending
 
-### Requirement: MD15 Full-scope caps and visibility
-The system SHALL cap full-scope operations per local day across credentials, persisted in `mcp_write_state`: 3 bulk or whole-plan operations, 3 approvals and 6 syncs and refreshes, besides the 25 writes; a bulk or whole-plan call SHALL first store an undo snapshot, every full-scope call SHALL be a receipted step of the MCP turn, and a remote sync or approval SHALL send an informational push.
+### Requirement: MD15 Full-scope caps, bounded syncs and visibility
+The system SHALL cap full-scope operations over a rolling 24 hours across credentials, reserved under the write lock before a call or its job runs and never refunded for a remote call: 3 bulk operations, 3 approvals, 4 remote syncs and 4 refreshes; SHALL bound every sync; SHALL store an undo snapshot before each bulk call; and SHALL send an always-on informational push while a full credential exists.
 
 #### Scenario: Cap reached
-- **WHEN** a full-scope call would exceed one of its daily caps
-- **THEN** it is denied before it runs with `cap_exceeded` and guidance naming the spent budget, and the caps survive a restart
+- **WHEN** a full-scope call would exceed a rolling cap, counting every call whose impact contains bulk as a bulk operation and no job retry as a new write
+- **THEN** it is denied before it runs with `cap_exceeded` and guidance naming the spent budget, the caps survive a restart, and a push and a diagnostics count record the hit
+
+#### Scenario: Bounded sync
+- **WHEN** a full-scope sync names `all_pending` or `repair`, reaches outside today to today+28 days, carries more than 14 remote deletions, or a Garmin removal names more than 7 or foreign or past workouts
+- **THEN** it is refused with guidance naming the app; an allowed sync lists its created, changed and deleted counts in the receipt and the push
 
 #### Scenario: Undo snapshot
-- **WHEN** a full-scope bulk or whole-plan call runs
-- **THEN** a snapshot of the plan units and plans it may touch is stored in its transaction first, the whole-turn undo restores from it where tracked changes are incomplete, and a call whose snapshot cannot be stored is refused
+- **WHEN** a full-scope bulk call runs
+- **THEN** a snapshot of the plan units and plans it may touch is stored first under `mcp_snapshot:<turn>` (the receipt keeps its reference and sha256, at most 2 MiB per call and 4 MiB per turn, kept 30 days with the newest 3), a call over the limit or with a failed store is refused before any write, and its undo restores all-or-nothing, refusing when a unit's revision changed since
 
 #### Scenario: Visible afterwards
 - **WHEN** a full-scope call commits
-- **THEN** its receipt is in "Änderungen über MCP", marked "Vollzugriff", its whole-turn undo restores local changes as the Coach's does, and a remote sync is not reversed remotely
+- **THEN** its receipt is in "Änderungen über MCP" marked "Vollzugriff", a remote sync, approval or bulk call sends an `mcp_action` push, the card warns when no push subscription exists, and a remote sync is not reversed by undo
 
-#### Scenario: Informational push
-- **WHEN** a full-scope remote sync or approval runs
-- **THEN** the athlete's devices get a push of type `mcp_action` naming the action, as information, not as a confirmation
-
-#### Scenario: Trusted clients only
+#### Scenario: Conditions in the docs
 - **WHEN** the athlete reads the setup docs
-- **THEN** they recommend "Vollzugriff" only for the athlete's own computer or a container pinned by digest, "Lesen" for third-party images, egress restricted where feasible and two-factor login on the Claude account
+- **THEN** a full credential is tied to a client pinned by digest without automatic updates, with a fixed IP, no Docker socket or host mounts, an egress allowlist and two-factor login on the Claude account, with the macvlan fixed IPv4 and host-access note
 
 Evidence:
-- unverified: implementation pending the security review of this design
+- unverified: implementation pending

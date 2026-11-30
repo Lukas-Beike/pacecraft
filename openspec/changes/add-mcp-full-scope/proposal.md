@@ -39,14 +39,23 @@ security review of the code before merge.
 - **Undo snapshot.** Before each bulk or whole-plan call, the server stores an
   undo snapshot of the affected plan, so the MCP turn's undo restores it
   completely.
-- **Daily caps.** Persisted in `mcp_write_state`: 3 bulk or whole-plan
-  operations, 3 approvals, and 6 syncs and refreshes. The 25 writes and the
+- **Allowlist.** An explicit allowlist inside `check_write` (deny matrix
+  generated from `TOOL_SPECS`); every full-scope call through the write lock
+  with scope and peer re-check; `remote_write` forced off outside the three
+  sync tools.
+- **Caps.** Rolling 24 hours, persisted in `mcp_write_state`, reserved before
+  the call or job runs and never refunded for remote calls: 3 bulk operations,
+  3 approvals, 4 remote syncs, 4 refreshes. The 25 writes per turn and the
   per-domain budgets of #4401 stay.
+- **Bounded syncs.** `created` or `selected` only, today to today+28 days, at
+  most 14 remote deletions; Garmin removal of at most 7 own future workouts.
+- **Illness.** An MCP check-in never clears or shortens a reported illness, and
+  an MCP replan apply never ends an approved illness pause.
 - **Visibility.**
   - Every full-scope action appears in "Änderungen über MCP" with its receipt
     and a "Vollzugriff" mark.
-  - A remote sync or an approval sends an informational push to the athlete's
-    devices.
+  - While a full credential exists, an always-on informational push goes out
+    for syncs, approvals, bulk calls, cap hits and wrong-peer attempts.
   - Undo works where the in-app Coach's undo works.
 - **AGENTS.md.** A named exception (word-neutral) that also names the Remote
   Control path.
