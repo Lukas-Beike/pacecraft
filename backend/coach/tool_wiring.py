@@ -21,6 +21,11 @@ from backend.coach import structured_tool_round
 from backend.coach.adaptive_apply import CoachAdaptiveApplyService
 from backend.coach.athlete_record_tools import CoachAthleteRecordToolService
 from backend.coach.library_plan_tools import CoachLibraryPlanToolService
+from backend.coach.mcp_writes import (
+    McpWriteLimits,
+    McpWriteService,
+    mcp_call_active,
+)
 from backend.coach.plan_artifact_tools import CoachPlanArtifactToolService
 from backend.coach.planning_action_tools import CoachPlanningActionToolService
 from backend.coach.planning_change_tools import CoachPlanningChangeToolService
@@ -75,6 +80,7 @@ class CoachToolDispatchServices:
 @dataclass(frozen=True)
 class CoachToolRoundServices:
     service: Callable[[], CoachStructuredToolRoundService]
+    mcp_writes: Callable[[], McpWriteService]
 
 
 def build_coach_planning_tools(
@@ -160,6 +166,11 @@ def build_coach_command_tools(
         turn commits: Garmin Connect (#3403) and, for a weight, Wahoo (#3559)."""
 
         def changed(day: date) -> str:
+            # An MCP client's entry stays local: the named exceptions cover the
+            # athlete's own entry in the app or the Coach only (#4389).
+            if mcp_call_active():
+                return "local_only"
+
             def push() -> None:
                 if kind == "weight":
                     ctx.wahoo.weight_push_service().start()
@@ -316,4 +327,20 @@ def build_coach_tool_rounds(
             ctx.profile_mutation_coordinator,
         )
 
-    return CoachToolRoundServices(service)
+    limits_state = McpWriteLimits()
+
+    def mcp_writes() -> McpWriteService:
+        return McpWriteService(
+            ctx.database,
+            ctx.key_values,
+            lambda: ctx.coach_dialogue_tools,
+            preparation_service(),
+            replay_service(),
+            execution_service(),
+            write_gate_service(),
+            ctx.profile_mutation_coordinator,
+            lambda: athlete_today(ctx)().isoformat(),
+            limits_state,
+        )
+
+    return CoachToolRoundServices(service, mcp_writes)

@@ -1,0 +1,214 @@
+"""Coach writes over MCP (#4389, mcp-desktop-interface MD4, MD5, MD12; CA20)."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+from support import (
+    canonical_backfill_stopped,
+    isolated_server,
+    metric_export_stopped,
+    reset_application_state,
+)
+
+import server
+from backend.coach import mcp_writes
+from backend.coach.turn_undo import CoachTurnUndoService
+from backend.coach.write_gate import MCP_AUTHORITY, check_write
+
+CREDENTIAL = "a1b2c3d4"
+
+
+def _request(scope: list[str], **extra: Any) -> dict[str, Any]:
+    return {
+        "target": "local",
+        "summary": "Synthetic MCP request",
+        "scope": scope,
+        "constraints": [],
+        "period": None,
+        **extra,
+    }
+
+
+def _meal(description: str = "Synthetic pasta", kcal: int = 620) -> dict[str, Any]:
+    return {
+        "payload": {
+            "meal_date": "2026-09-07",
+            "meal_type": "lunch",
+            "description": description,
+            "kcal": kcal,
+            "carbs_g": 80,
+        },
+        "_request": _request(["local_nutrition"]),
+    }
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.value = datetime(2026, 9, 7, 12, tzinfo=UTC).timestamp()
+
+    def __call__(self) -> float:
+        return self.value
+
+
+class McpWriteTests(unittest.TestCase):
+    def setUp(self) -> None:
+        root = Path(
+            self.enterContext(tempfile.TemporaryDirectory(prefix="mcp-writes-"))
+        )
+        self.enterContext(isolated_server(server, root))
+        self.enterContext(canonical_backfill_stopped(server))
+        self.enterContext(metric_export_stopped(server))
+        reset_application_state(server)
+        fixed = patch.object(
+            server.ATHLETE_CLOCK,
+            "now",
+            return_value=datetime(2026, 9, 7, 12, tzinfo=UTC),
+        )
+        fixed.start()
+        self.addCleanup(fixed.stop)
+        self.clock = Clock()
+        service = server.APP.coach_tool_rounds.mcp_writes()
+        service._now = self.clock
+        self.service = service
+
+    def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        return self.service.call(CREDENTIAL, name, arguments)
+
+    def history_sources(self) -> list[str]:
+        with server.database_manager().reader() as db:
+            rows = db.execute("SELECT source FROM change_history").fetchall()
+        return [row["source"] for row in rows]
+
+    def test_a_local_write_runs_with_a_receipt_and_its_mcp_source(self) -> None:
+        result = self.call("save_nutrition_entry", _meal())
+        self.assertTrue(result["ok"], result)
+        receipt = result["receipt"]
+        self.assertTrue(receipt["mcp_turn_id"].startswith("mcp:"))
+        self.assertTrue(receipt["labels"])
+        self.assertTrue(receipt["undoable"])
+        self.assertIn("mcp:" + CREDENTIAL, self.history_sources())
+        turns = self.service.recent_turns()
+        self.assertEqual(turns[0]["client_turn_id"], receipt["mcp_turn_id"])
+        self.assertEqual(turns[0]["credentials"], [CREDENTIAL])
+
+    def test_the_server_sets_provenance_and_never_a_remote_write(self) -> None:
+        arguments = _meal()
+        arguments["_request"] = _request(
+            ["local_nutrition"],
+            remote_write=True,
+            sync_scope="all_pending",
+            source_message_ids=[1, 2],
+        )
+        result = self.call("save_nutrition_entry", arguments)
+        self.assertTrue(result["ok"], result)
+        with server.database_manager().reader() as db:
+            receipt = json.loads(
+                db.execute(
+                    "SELECT receipt FROM coach_commands WHERE client_turn_id = ?",
+                    (result["receipt"]["mcp_turn_id"],),
+                ).fetchone()["receipt"]
+            )
+        request = receipt["command_receipts"][0]["request"]
+        self.assertEqual(
+            request["source_message_ids"], [mcp_writes.MCP_SOURCE_MESSAGE_ID]
+        )
+        self.assertIs(request["remote_write"], False)
+        self.assertIsNone(request["sync_scope"])
+
+    def test_a_replacing_body_entry_is_denied_and_a_new_one_stays_local(self) -> None:
+        body = {
+            "kind": "weight",
+            "date": "2026-09-07",
+            "value": 80.4,
+            "replace": False,
+            "_request": _request(["local_body"]),
+        }
+        saved = self.call("save_body_entry", body)
+        self.assertTrue(saved["ok"], saved)
+        # No Garmin or Wahoo write is scheduled for an MCP client's entry.
+        self.assertIn("local_only", json.dumps(saved))
+        self.assertNotIn("scheduled", json.dumps(saved))
+        replaced = self.call(
+            "save_body_entry", {**body, "value": 80.1, "replace": True}
+        )
+        self.assertEqual(replaced["status"], "not_performed")
+        self.assertEqual(replaced["gate_reason"], "impact_not_confirmed")
+
+    def test_an_identical_call_is_replayed_within_the_turn(self) -> None:
+        first = self.call("save_nutrition_entry", _meal())
+        second = self.call("save_nutrition_entry", _meal())
+        self.assertTrue(first["ok"])
+        self.assertTrue(second["replayed"])
+        with server.database_manager().reader() as db:
+            count = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()["n"]
+        self.assertEqual(count, 1)
+
+    def test_the_turn_closes_after_idle_time_and_after_its_undo(self) -> None:
+        first = self.call("save_nutrition_entry", _meal("A"))["receipt"]["mcp_turn_id"]
+        same = self.call("save_nutrition_entry", _meal("B"))["receipt"]["mcp_turn_id"]
+        self.assertEqual(first, same)
+        self.clock.value += mcp_writes.TURN_IDLE_SECONDS + 1
+        later = self.call("save_nutrition_entry", _meal("C"))["receipt"]["mcp_turn_id"]
+        self.assertNotEqual(first, later)
+        CoachTurnUndoService(
+            server.database_manager, server.APP.history.undo_service
+        ).undo(later)
+        after_undo = self.call("save_nutrition_entry", _meal("D"))["receipt"][
+            "mcp_turn_id"
+        ]
+        self.assertNotEqual(later, after_undo)
+
+    def test_the_daily_budget_holds_across_turns(self) -> None:
+        with server.database_manager().unit_of_work() as db:
+            server.APP.key_values.set(
+                db,
+                "mcp_write_state",
+                json.dumps(
+                    {"daily": {"day": "2026-09-07", "writes": 25, "records": 3}}
+                ),
+            )
+        denied = self.call("save_nutrition_entry", _meal())
+        self.assertEqual(denied["gate_reason"], "cap_exceeded")
+        with server.database_manager().unit_of_work() as db:
+            server.APP.key_values.set(
+                db,
+                "mcp_write_state",
+                json.dumps(
+                    {"daily": {"day": "2026-09-07", "writes": 3, "records": 15}}
+                ),
+            )
+        denied = self.call("save_nutrition_entry", _meal())
+        self.assertEqual(denied["gate_reason"], "impact_not_confirmed")
+        with server.database_manager().reader() as db:
+            count = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()["n"]
+        self.assertEqual(count, 0)
+
+    def test_a_full_resync_is_denied(self) -> None:
+        decision = check_write(
+            "start_provider_refresh",
+            MCP_AUTHORITY,
+            arguments={"full_resync": True, "_request": {"target": "garmin"}},
+        )
+        self.assertEqual(decision.reason, "full_resync_not_requested")
+
+    def test_guards_keyed_on_the_athlete_stay_closed_for_mcp(self) -> None:
+        for tool, reason in (
+            ("check_provider_connection", "no_athlete_message"),
+            ("delete_competition", "impact_not_confirmed"),
+            ("sync_competitions", "remote_not_requested"),
+        ):
+            with self.subTest(tool=tool):
+                decision = check_write(tool, MCP_AUTHORITY, arguments={})
+                self.assertFalse(decision.allowed)
+                self.assertEqual(decision.reason, reason)
+
+
+if __name__ == "__main__":
+    unittest.main()

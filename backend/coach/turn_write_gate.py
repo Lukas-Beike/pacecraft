@@ -11,6 +11,7 @@ from backend.coach.tool_specs import TOOL_DOMAIN, UNGATED_TOOLS
 from backend.coach.write_gate import (
     CLASSIFIER_INSTRUCTIONS,
     CLASSIFIER_SCHEMA,
+    MCP_AUTHORITY,
     REMOTE_DENIALS,
     REMOTE_GARMIN,
     REMOTE_INTERVALS,
@@ -19,6 +20,7 @@ from backend.coach.write_gate import (
     ImpactClassifier,
     ImpactVerdict,
     PendingOrigin,
+    TurnAuthority,
     TurnGateState,
     build_turn_authority,
     check_write,
@@ -196,11 +198,12 @@ class CoachTurnWriteGate:
         read_only_tools: frozenset[str],
         classifier_factory: Callable[[str], ImpactClassifier],
         logger: logging.Logger,
+        authority: TurnAuthority | None = None,
     ) -> None:
         self._message = message
         self._previous = _previous_assistant_text(context)
         current_id = context.get("current_user_message_id")
-        self._authority = build_turn_authority(
+        self._authority = authority or build_turn_authority(
             current_id if isinstance(current_id, int) else 0,
             message,
             self._previous,
@@ -346,4 +349,20 @@ class CoachWriteGateService:
             read_only_tools=self._read_only_tools,
             classifier_factory=self._classifier_factory,
             logger=self._logger,
+        )
+
+    def open_mcp_turn(
+        self, command_receipts: list[dict[str, Any]]
+    ) -> CoachTurnWriteGate:
+        """The gate of an MCP turn (#4389): no athlete text, no model, so no
+        classifier verdict and no named sync; only plain local writes pass."""
+        return CoachTurnWriteGate(
+            message="",
+            context={},
+            model=None,
+            command_receipts=command_receipts,
+            read_only_tools=self._read_only_tools,
+            classifier_factory=self._classifier_factory,
+            logger=self._logger,
+            authority=MCP_AUTHORITY,
         )

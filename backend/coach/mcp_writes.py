@@ -1,0 +1,399 @@
+"""Coach writes over MCP (#4389): the Coach's own path under the MCP authority.
+
+An MCP call has no stored athlete message. The athlete's MCP credential stands
+in for it, but only for ordinary local writes: the turn's write gate uses the
+MCP authority (no classifier, no named sync, never ``athlete_started``), so
+deletes, archives, bulk and whole-plan changes, remote writes, approvals and
+the illness override stay denied. Every other step is the Coach's: request
+validation, preparation, replay, the plan guard, the transaction, the change
+history and the receipt.
+
+All MCP writes share one server-owned turn, a ``coach_commands`` row with the
+``client_turn_id`` ``mcp:<uuid>``. It opens with a write and closes after
+30 minutes without one or once its whole-turn undo ran. Inside it the Coach's
+own limits hold (25 writes, 7 counted records, per-tool bulk thresholds); a
+daily budget of 25 writes and 15 counted records holds across turns.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
+from datetime import UTC, datetime
+from typing import Any
+
+from backend import change_history
+from backend.coach.change_receipts import change_summary
+from backend.coach.service import command_receipt
+from backend.coach.structured_tool_round import command_step
+from backend.coach.tool_call_metadata import structured_tool_call_metadata
+from backend.coach.tool_execution_service import CoachStructuredToolExecutionService
+from backend.coach.tool_preparation import CoachStructuredToolPreparationService
+from backend.coach.tool_replay import CoachStructuredToolReplayService
+from backend.coach.tool_specs import (
+    EXTERNAL_FOOD_LOOKUP_TOOLS,
+    PROFILE_MUTATING_TOOLS,
+    READ_ONLY_TOOLS,
+    TOOL_DOMAIN,
+)
+from backend.coach.turn_write_gate import CoachWriteGateService
+from backend.coach.write_gate import record_count
+from backend.db import coach_store
+from backend.db.manager import DatabaseManager
+from backend.db.repositories import KeyValueRepository
+from backend.errors import AppError
+
+MCP_TURN_PREFIX = "mcp:"
+MCP_TURN_INTENT = "mcp_turn"
+# The stored-message id an MCP request names: no athlete message has it.
+MCP_SOURCE_MESSAGE_ID = -1
+TURN_IDLE_SECONDS = 30 * 60
+DAILY_WRITES = 25
+DAILY_RECORDS = 15
+_STATE_KEY = "mcp_write_state"
+_RATE_LIMITS = {"food": (30, 3600), "refresh": (12, 3600)}
+_REPLAYED_NOTICE = (
+    "This identical call already ran earlier in this MCP turn; nothing new was "
+    "saved. Report the change once."
+)
+_mcp_call: ContextVar[str | None] = ContextVar("mcp_call", default=None)
+
+
+class McpWriteLimits:
+    """Process-wide: one MCP write at a time, and the hourly call counts."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.calls: dict[str, list[float]] = {}
+
+
+def mcp_call_active() -> bool:
+    """Whether the current write runs for an MCP client (body entries stay local)."""
+    return _mcp_call.get() is not None
+
+
+@contextmanager
+def _as_mcp_call(credential_id: str) -> Iterator[None]:
+    token = _mcp_call.set(credential_id)
+    try:
+        yield
+    finally:
+        _mcp_call.reset(token)
+
+
+def _iso(seconds: float) -> str:
+    return datetime.fromtimestamp(seconds, UTC).isoformat(timespec="seconds")
+
+
+def _denied(reason: str, message: str) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "status": "not_performed",
+        "reason": "write_not_authorized",
+        "gate_reason": reason,
+        "message": message,
+    }
+
+
+class McpWriteService:
+    """Run one MCP tool call that is not a plain read through the Coach's path."""
+
+    def __init__(
+        self,
+        database_manager: Callable[[], DatabaseManager],
+        key_values: KeyValueRepository,
+        dialogue_tools: Callable[[], list[dict[str, Any]]],
+        preparation: CoachStructuredToolPreparationService,
+        replay: CoachStructuredToolReplayService,
+        execution: CoachStructuredToolExecutionService,
+        write_gate: CoachWriteGateService,
+        profile_mutation_coordinator: Any,
+        local_day: Callable[[], str],
+        limits: McpWriteLimits,
+        *,
+        now: Callable[[], float] = time.time,
+        new_id: Callable[[], str] = lambda: uuid.uuid4().hex,
+    ) -> None:
+        self._database_manager = database_manager
+        self._key_values = key_values
+        self._dialogue_tools = dialogue_tools
+        self._preparation = preparation
+        self._replay = replay
+        self._execution = execution
+        self._write_gate = write_gate
+        self._profile_mutation_coordinator = profile_mutation_coordinator
+        self._local_day = local_day
+        self._now = now
+        self._new_id = new_id
+        self._limits = limits
+
+    # -- state -------------------------------------------------------------
+
+    def _state(self, db: Any) -> dict[str, Any]:
+        try:
+            state = json.loads(self._key_values.get(db, _STATE_KEY) or "{}")
+        except ValueError:
+            state = {}
+        return state if isinstance(state, dict) else {}
+
+    def _open_turn(
+        self, db: Any, state: dict[str, Any]
+    ) -> tuple[str | None, list[Any]]:
+        """The open turn's id and receipts, or (None, []) when none is open."""
+        turn_id = state.get("turn_id")
+        last = float(state.get("last_write_at") or 0)
+        if not isinstance(turn_id, str) or self._now() - last >= TURN_IDLE_SECONDS:
+            return None, []
+        row = coach_store.command_row(db, turn_id, "status, receipt")
+        if row is None:
+            return None, []
+        receipt = command_receipt(row["receipt"])
+        if (receipt.get("change_summary") or {}).get("undone_at"):
+            return None, []
+        return turn_id, list(receipt.get("command_receipts") or [])
+
+    def _daily(self, state: dict[str, Any]) -> tuple[int, int]:
+        daily = state.get("daily") or {}
+        if daily.get("day") != self._local_day():
+            return 0, 0
+        return int(daily.get("writes") or 0), int(daily.get("records") or 0)
+
+    # -- limits ------------------------------------------------------------
+
+    def _rate_limited(self, name: str) -> bool:
+        kind = (
+            "food"
+            if name in EXTERNAL_FOOD_LOOKUP_TOOLS
+            else "refresh"
+            if name == "start_provider_refresh"
+            else None
+        )
+        if kind is None:
+            return False
+        limit, window = _RATE_LIMITS[kind]
+        now = self._now()
+        calls = self._limits.calls
+        recent = [stamp for stamp in calls.get(kind, []) if now - stamp < window]
+        if len(recent) >= limit:
+            calls[kind] = recent
+            return True
+        calls[kind] = [*recent, now]
+        return False
+
+    # -- the call ----------------------------------------------------------
+
+    def call(
+        self, credential_id: str, name: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Run one offered non-read tool; denials return a not-performed result."""
+        with self._limits.lock:
+            if self._rate_limited(name):
+                raise AppError(
+                    429, "Zu viele Aufrufe dieses Werkzeugs.", reason="rate_limited"
+                )
+            return self._call(credential_id, name, arguments)
+
+    def _request(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        """The Coach's request envelope; the server sets provenance and sync."""
+        given = arguments.get("_request")
+        given = given if isinstance(given, dict) else {}
+        return {
+            "source_message_ids": [MCP_SOURCE_MESSAGE_ID],
+            "target": given.get("target", "local"),
+            "summary": given.get("summary", ""),
+            "scope": given.get("scope", []),
+            "constraints": given.get("constraints", []),
+            "period": given.get("period"),
+            "remote_write": False,
+            "sync_scope": None,
+        }
+
+    def _call(
+        self, credential_id: str, name: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        with self._database_manager().reader() as db:
+            state = self._state(db)
+            turn_id, receipts = self._open_turn(db, state)
+        writes, records = self._daily(state)
+        gated = name in TOOL_DOMAIN
+        # Every non-read Coach tool carries the request envelope (refreshes too).
+        if name not in READ_ONLY_TOOLS:
+            arguments = {**arguments, "_request": self._request(arguments)}
+        item = {
+            "name": name,
+            "call_id": "mcp-" + self._new_id(),
+            "arguments": json.dumps(arguments),
+        }
+        metadata = structured_tool_call_metadata(item, self._dialogue_tools(), receipts)
+        cached = self._replay.lookup(metadata, receipts)
+        if cached:
+            return cached["result"] | {"replayed": True, "notice": _REPLAYED_NOTICE}
+        context = {
+            "messages": [{"id": MCP_SOURCE_MESSAGE_ID, "role": "user", "content": ""}],
+            "current_user_message_id": MCP_SOURCE_MESSAGE_ID,
+        }
+        action = self._preparation.prepare(
+            metadata,
+            receipts,
+            question="",
+            cancelled=False,
+            context=context,
+            allow_mutations=True,
+        )
+        gate = self._write_gate.open_mcp_turn(receipts)
+        added = record_count(name, metadata["arguments"]) if gated else 0
+        if gated and writes >= DAILY_WRITES:
+            return _denied("cap_exceeded", "The daily MCP write budget is spent.")
+        if gated and records + added > DAILY_RECORDS:
+            return _denied(
+                "impact_not_confirmed",
+                "This would change more records today than MCP may; use the "
+                "Pacecraft app for larger changes.",
+            )
+        denial = gate.denial(
+            name, {**metadata["arguments"], "_request": action.get("request")}
+        )
+        if denial is not None:
+            return denial
+        result = self._execute(
+            credential_id, metadata, action, context, turn_id, receipts
+        )
+        gate.settle(result)
+        return result
+
+    def _execute(
+        self,
+        credential_id: str,
+        metadata: dict[str, Any],
+        action: dict[str, Any],
+        context: dict[str, Any],
+        turn_id: str | None,
+        receipts: list[Any],
+    ) -> dict[str, Any]:
+        name = metadata["name"]
+        gated = name in TOOL_DOMAIN
+        turn_id = turn_id or MCP_TURN_PREFIX + self._new_id()
+        recorder = (
+            change_history.collect_changes(MCP_TURN_PREFIX + credential_id)
+            if gated
+            else nullcontext([])
+        )
+        local = name not in {"start_provider_refresh", *EXTERNAL_FOOD_LOOKUP_TOOLS}
+        with (
+            self._profile_mutation_coordinator
+            if name in PROFILE_MUTATING_TOOLS
+            else nullcontext(),
+            self._database_manager().unit_of_work() if local else nullcontext(),
+            recorder as changes,
+            _as_mcp_call(credential_id),
+        ):
+            result = self._execution.execute(
+                metadata,
+                action=action,
+                context=context,
+                conversation_id="",
+                client_turn_id=turn_id,
+                session_csrf_hash=MCP_TURN_PREFIX + credential_id,
+                sync_job_ids=[],
+                cancel_event=None,
+            )
+        if not gated:
+            return result
+        steps = [*receipts, command_step(metadata, action, result, changes)]
+        summary = change_summary(steps)
+        self._record(turn_id, steps, summary, result, metadata, credential_id)
+        return result | {
+            "receipt": {
+                "mcp_turn_id": turn_id,
+                "labels": (summary or {}).get("labels", []),
+                "undoable": bool((summary or {}).get("undoable")),
+            }
+        }
+
+    def _record(
+        self,
+        turn_id: str,
+        steps: list[Any],
+        summary: dict[str, Any] | None,
+        result: dict[str, Any],
+        metadata: dict[str, Any],
+        credential_id: str,
+    ) -> None:
+        """Keep the turn's receipt and spend the budgets of a successful write."""
+        now = self._now()
+        stamp = _iso(now)
+        with self._database_manager().unit_of_work() as db:
+            row = coach_store.command_row(db, turn_id, "receipt")
+            known = command_receipt(row["receipt"]).get("credentials") if row else []
+            receipt = {
+                "command_receipts": steps,
+                "change_summary": summary,
+                "credentials": sorted({*(known or []), credential_id}),
+            }
+            if row is None:
+                coach_store.insert_command(
+                    db,
+                    self._new_id(),
+                    turn_id,
+                    None,
+                    {"intent": MCP_TURN_INTENT},
+                    target_system="local",
+                    status="completed",
+                    receipt=receipt,
+                    created_at=stamp,
+                    updated_at=stamp,
+                )
+            else:
+                coach_store.merge_command_receipt(
+                    db, turn_id, receipt, stamp, only=(), repair=False
+                )
+            state = self._state(db)
+            writes, records = self._daily(state)
+            if result.get("ok") is not False:
+                writes += 1
+                records += record_count(metadata["name"], metadata["arguments"])
+            state.update(
+                {
+                    "turn_id": turn_id,
+                    "last_write_at": now,
+                    "daily": {
+                        "day": self._local_day(),
+                        "writes": writes,
+                        "records": records,
+                    },
+                }
+            )
+            self._key_values.set(db, _STATE_KEY, json.dumps(state))
+
+    def recent_turns(self, limit: int = 5) -> list[dict[str, Any]]:
+        """The newest MCP turns with their change summaries, for the MCP card."""
+        with self._database_manager().reader() as db:
+            rows = db.execute(
+                "SELECT client_turn_id, receipt, created_at, updated_at "
+                "FROM coach_commands WHERE client_turn_id LIKE ? "
+                "ORDER BY created_at DESC LIMIT ?",
+                (MCP_TURN_PREFIX + "%", limit),
+            ).fetchall()
+        turns = []
+        for row in rows:
+            receipt = command_receipt(row["receipt"])
+            summary = receipt.get("change_summary")
+            if not isinstance(summary, dict):
+                continue
+            turns.append(
+                {
+                    "client_turn_id": row["client_turn_id"],
+                    "started_at": row["created_at"],
+                    "changed_at": row["updated_at"],
+                    "labels": summary.get("labels") or [],
+                    "undoable": summary.get("undoable") is True,
+                    "undone_at": summary.get("undone_at"),
+                    "credentials": list(receipt.get("credentials") or []),
+                }
+            )
+        return turns

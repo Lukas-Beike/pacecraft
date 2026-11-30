@@ -699,6 +699,7 @@ def _mcp_routes(ctx: Any, session_auth_service: Callable[[], Any]) -> McpRoutes:
     surface = McpCoachSurface(
         lambda: ctx.coach_dialogue_tools,
         lambda: ctx.coach_read_tools.read_service(),
+        lambda: ctx.coach_tool_rounds.mcp_writes(),
     )
     return McpRoutes(
         ctx.config,
@@ -710,6 +711,7 @@ def _mcp_routes(ctx: Any, session_auth_service: Callable[[], Any]) -> McpRoutes:
         ctx.app_version,
         default_gateways(),
         ctx.heavy_read_gate.held,
+        lambda: ctx.coach_tool_rounds.mcp_writes().recent_turns(),
     )
 
 

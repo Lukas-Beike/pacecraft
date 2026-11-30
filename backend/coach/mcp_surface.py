@@ -22,7 +22,12 @@ from backend.coach.auto_turns import MORNING_MESSAGE
 from backend.coach.playbooks import REQUEST_KINDS, nutrition_playbook, playbook_for
 from backend.coach.prompt import COACH_PROMPT
 from backend.coach.read_tools import CoachReadToolService
-from backend.coach.tool_specs import MCP_READ, MCP_READ_WRITE, MCP_SCOPES
+from backend.coach.tool_specs import (
+    EXTERNAL_FOOD_LOOKUP_TOOLS,
+    MCP_READ,
+    MCP_READ_WRITE,
+    MCP_SCOPES,
+)
 from backend.errors import AppError
 
 PLAYBOOK_TOOL = "get_coaching_playbook"
@@ -223,9 +228,12 @@ class McpCoachSurface:
         self,
         dialogue_tools: Callable[[], list[dict[str, Any]]],
         read_tools: Callable[[], CoachReadToolService],
+        writes: Callable[[], Any] | None = None,
     ) -> None:
         self._dialogue_tools = dialogue_tools
         self._read_tools = read_tools
+        # The Coach's write path under the MCP authority (McpWriteService).
+        self._writes = writes
 
     def offered(self, scope: str) -> set[str]:
         allowed = _SCOPE_TOOLS.get(scope, set())
@@ -242,10 +250,11 @@ class McpCoachSurface:
             {
                 "name": tool["name"],
                 "description": tool.get("description", ""),
-                "inputSchema": deepcopy(tool["parameters"]),
+                "inputSchema": _mcp_schema(tool["parameters"]),
                 "annotations": {
                     "readOnlyHint": MCP_SCOPES[tool["name"]] == MCP_READ,
-                    "openWorldHint": False,
+                    "destructiveHint": False,
+                    "openWorldHint": tool["name"] in _OPEN_WORLD_TOOLS,
                 },
             }
             for tool in self._dialogue_tools()
@@ -265,7 +274,9 @@ class McpCoachSurface:
         )
         return sorted(tools, key=lambda tool: tool["name"])
 
-    def call(self, scope: str, name: str, arguments: Any) -> dict[str, Any]:
+    def call(
+        self, scope: str, name: str, arguments: Any, credential_id: str = ""
+    ) -> dict[str, Any]:
         if not isinstance(arguments, dict):
             raise AppError(
                 400, "Ungültige Werkzeugargumente.", reason="invalid_tool_call"
@@ -282,9 +293,17 @@ class McpCoachSurface:
                 reason="tool_scope_denied",
             )
         # What only the athlete's own message names stays unnamed (#3080).
-        arguments = {**arguments, NAMED_ACTIVITY_ID: None}
-        if name != "get_activity_details":
-            arguments.pop(NAMED_ACTIVITY_ID)
+        arguments = {
+            key: value
+            for key, value in arguments.items()
+            if not key.startswith("_named")
+        }
+        if MCP_SCOPES[name] != MCP_READ:
+            if self._writes is None:
+                raise AppError(503, "MCP-Schreibzugriff ist nicht verfügbar.")
+            return self._writes().call(credential_id, name, arguments)
+        if name == "get_activity_details":
+            arguments[NAMED_ACTIVITY_ID] = None
         result = self._read_tools().execute(name, arguments)
         if result is None:
             raise AppError(
@@ -293,3 +312,24 @@ class McpCoachSurface:
                 reason="tool_scope_denied",
             )
         return result
+
+
+# Tools that reach an outside service: the food databases and a provider refresh.
+_OPEN_WORLD_TOOLS = frozenset({*EXTERNAL_FOOD_LOOKUP_TOOLS, "start_provider_refresh"})
+# The request envelope fields the server sets over MCP (#4389).
+SERVER_REQUEST_FIELDS = ("source_message_ids", "remote_write", "sync_scope")
+
+
+def _mcp_schema(parameters: dict[str, Any]) -> dict[str, Any]:
+    """The Coach's schema, without the envelope fields the server sets."""
+    schema = deepcopy(parameters)
+    request = schema.get("properties", {}).get("_request")
+    if isinstance(request, dict):
+        for field in SERVER_REQUEST_FIELDS:
+            request.get("properties", {}).pop(field, None)
+        request["required"] = [
+            field
+            for field in request.get("required", [])
+            if field not in SERVER_REQUEST_FIELDS
+        ]
+    return schema

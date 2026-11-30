@@ -39,6 +39,25 @@ from backend.http_api.route_table import Access, Route
 from backend.provider_credentials import CREDENTIAL_KV_KEYS, MCP_CREDENTIALS_KEY
 
 PASSWORD = "fake-app-password-1234"
+_READ_WRITE = {
+    "apply_training_patch",
+    "apply_workout_library_plan",
+    "calculate_food_nutrition",
+    "confirm_activity_session",
+    "log_nutrition_template",
+    "lookup_food",
+    "manage_training_templates",
+    "save_activity_feedback",
+    "save_body_entry",
+    "save_checkin",
+    "save_competition",
+    "save_nutrition_entry",
+    "save_nutrition_product",
+    "save_nutrition_template",
+    "start_provider_refresh",
+    "update_nutrition_entry",
+    "update_training_plan",
+}
 _LOCAL_READS = {
     "read_coach_context",
     "read_profile",
@@ -235,14 +254,25 @@ class SurfaceTests(unittest.TestCase):
 
     def test_a_tool_without_an_mcp_scope_is_never_offered(self) -> None:
         self.assertIsNone(ToolSpec("brand_new_tool", "Owner").mcp)
-        offered = {name for name, _ in MCP_SCOPES.items()}
-        self.assertEqual(offered, _LOCAL_READS)
-        self.assertLessEqual(offered, READ_ONLY_TOOLS)
+        reads = {name for name, level in MCP_SCOPES.items() if level == "read"}
+        self.assertEqual(reads, _LOCAL_READS)
+        self.assertLessEqual(reads, READ_ONLY_TOOLS)
+        self.assertEqual(
+            {name for name, level in MCP_SCOPES.items() if level == "read_write"},
+            _READ_WRITE,
+        )
         for spec in TOOL_SPECS:
             with self.subTest(tool=spec.name):
-                if spec.mcp is not None:
-                    self.assertFalse(spec.external_food_lookup)
-                    self.assertNotIn(spec.name, {"get_sync_job"})
+                if spec.mcp is None:
+                    continue
+                # No delete, whole-plan, approval, remote or control effect (D6).
+                self.assertFalse(spec.deletes or spec.whole_plan or spec.needs_approval)
+                self.assertNotIn(
+                    spec.effect, {"remote_write", "conditional_remote_write", "control"}
+                )
+                self.assertNotEqual(spec.name, "search_web_for_product_values")
+                if spec.external_food_lookup:
+                    self.assertEqual(spec.mcp, "read_write")
 
     def test_read_scope_lists_the_coach_schemas_plus_the_playbook_tool(self) -> None:
         tools = self.surface.tools("read")
@@ -258,16 +288,79 @@ class SurfaceTests(unittest.TestCase):
         )
 
     def test_unoffered_tools_fail_without_effect(self) -> None:
-        for name in (
-            "save_nutrition_entry",
-            "lookup_food",
-            "delete_competition",
-            "unknown",
+        for scope, name in (
+            ("read", "save_nutrition_entry"),
+            ("read", "lookup_food"),
+            ("read_write", "delete_competition"),
+            ("read_write", "search_web_for_product_values"),
+            ("read_write", "sync_competitions"),
+            ("read_write", "unknown"),
         ):
-            with self.subTest(tool=name), self.assertRaises(AppError) as raised:
-                self.surface.call("read_write", name, {})
+            with (
+                self.subTest(scope=scope, tool=name),
+                self.assertRaises(AppError) as raised,
+            ):
+                self.surface.call(scope, name, {})
             self.assertEqual(raised.exception.reason, "tool_scope_denied")
         self.read_tools.execute.assert_not_called()
+
+    def test_write_tools_go_to_the_write_path_with_server_set_fields_hidden(
+        self,
+    ) -> None:
+        writes = Mock()
+        writes.call.return_value = {"ok": True}
+        dialogue = [
+            {
+                "name": "save_checkin",
+                "description": "",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "_request": {
+                            "type": "object",
+                            "properties": {
+                                field: {}
+                                for field in (
+                                    "source_message_ids",
+                                    "target",
+                                    "summary",
+                                    "remote_write",
+                                    "sync_scope",
+                                )
+                            },
+                            "required": [
+                                "source_message_ids",
+                                "target",
+                                "summary",
+                                "remote_write",
+                                "sync_scope",
+                            ],
+                        }
+                    },
+                },
+            }
+        ]
+        surface = mcp_surface.McpCoachSurface(
+            lambda: dialogue, lambda: self.read_tools, lambda: writes
+        )
+        tool = next(
+            item
+            for item in surface.tools("read_write")
+            if item["name"] == "save_checkin"
+        )
+        request = tool["inputSchema"]["properties"]["_request"]
+        self.assertEqual(set(request["properties"]), {"target", "summary"})
+        self.assertEqual(request["required"], ["target", "summary"])
+        self.assertFalse(tool["annotations"]["readOnlyHint"])
+        self.assertEqual(
+            surface.call("read_write", "save_checkin", {"_named_x": 1}, "c1"),
+            {"ok": True},
+        )
+        writes.call.assert_called_once_with("c1", "save_checkin", {})
+        self.assertEqual(
+            {item["name"] for item in surface.tools("read")},
+            {mcp_surface.PLAYBOOK_TOOL},
+        )
 
     def test_a_model_cannot_name_the_analysed_session(self) -> None:
         self.surface.call(
