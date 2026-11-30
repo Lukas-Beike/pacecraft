@@ -2,7 +2,8 @@
 
 ## Why
 
-The athlete wants to coach with Claude Desktop (and Claude Code) on their Claude
+The athlete wants to coach with an MCP client such as Claude Desktop or Claude
+Code on their Claude
 subscription instead of paying API usage for the in-app Coach (#4389). Claude
 Desktop reaches local tools through the Model Context Protocol (MCP). Pacecraft
 stays on the trusted LAN / private VPN: a claude.ai or phone-app connector would
@@ -12,6 +13,14 @@ address or its tailnet name, whichever the athlete uses, never a public one.
 
 ## What Changes
 
+- Generic MCP (athlete, 2026-11-30): any MCP client may connect; Claude
+  Desktop, Claude Code and a container are tested examples. MCP revision
+  2026-07-28 (stateless, `server/discover`), dual-era for legacy `initialize`
+  clients. Security never relies on a client's per-call approval.
+- Skills through the official extension `io.modelcontextprotocol/skills`
+  (`skills/list`, `skills/get`, `skill://` resources with digests), generated
+  from the Coach's playbooks; prompts and `get_coaching_playbook` stay as the
+  fallback.
 - A private-network-only MCP endpoint `POST /mcp` in the existing app server (MCP
   streamable HTTP, JSON responses only), plus a stdlib-only stdio bridge script
   for Claude Desktop and Claude Code on the athlete's computer.
@@ -66,8 +75,8 @@ unchanged; no Tailscale Funnel or other public exposure; no schema change.
 
 ## Impact
 
-- New: `backend/coach/mcp_surface.py` (tool surface and MCP authority, slice 1/2),
-  `backend/http_api/mcp_post.py` (JSON-RPC transport), MCP credential handling in
+- New: `backend/coach/mcp_surface.py` (tool surface, playbooks, skills; MCP
+  authority in slice 2), `backend/http_api/mcp.py` (JSON-RPC transport), MCP credential handling in
   the auth owner (`backend/http_api/auth.py` or a cohesive helper next to it),
   `scripts/pacecraft_mcp_bridge.py` (desktop stdio bridge), a Settings section,
   tests, `docs/setup.md`, `README.md`, `docs/api-routes.md` (generated).

@@ -11,7 +11,8 @@
 
 - [ ] 2.1 Credential create/list/revoke with password re-entry, keyed digest, same-path failures, 90-day expiry, `no-store`, deletion inside the restore transaction, on APP_PASSWORD change and on purge, allowlist test for settings reads and exports (MD2)
 - [ ] 2.2 `POST /mcp` transport: opt-in allowlist with startup refusals, 404 until enabled, request shape checks, bearer, separate failed-bearer bucket, rate limits, maintenance gate, request logging (MD1, MD6)
-- [ ] 2.3a Coaching knowledge as MCP prompts and `get_coaching_playbook` from the Coach functions, with the equality and no-athlete-data tests (MD9)
+- [ ] 2.3a Coaching knowledge as MCP prompts, `get_coaching_playbook` and four skills (Skills extension, `skill://` resources with digests) from the Coach functions, with the equality and no-athlete-data tests (MD9)
+- [ ] 2.3c MCP revision 2026-07-28 request rules and `server/discover`, legacy `initialize` kept (MD11)
 - [ ] 2.3b Verify the session-analysis, nutrition and planning reads against the app screens and list gaps in the PR (MD10)
 - [ ] 2.3 `mcp` field on tool specs with the excluded-by-default test; local read surface with the schema-equality test (MD3)
 - [ ] 2.4 Client bridge with private-address, HTTPS-for-hostnames and token-file checks, and its tests (MD7)
