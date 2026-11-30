@@ -353,10 +353,23 @@ class SurfaceTests(unittest.TestCase):
         self.assertEqual(request["required"], ["target", "summary"])
         self.assertFalse(tool["annotations"]["readOnlyHint"])
         self.assertEqual(
-            surface.call("read_write", "save_checkin", {"_named_x": 1}, "c1"),
+            surface.call(
+                "read_write",
+                "save_checkin",
+                {
+                    "_named_x": 1,
+                    "_wait_for_completion": True,
+                    "_food_calculation": {},
+                    "_request": {"target": "local"},
+                    "payload": {},
+                },
+                "c1",
+            ),
             {"ok": True},
         )
-        writes.call.assert_called_once_with("c1", "save_checkin", {})
+        writes.call.assert_called_once_with(
+            "c1", "save_checkin", {"_request": {"target": "local"}, "payload": {}}
+        )
         self.assertEqual(
             {item["name"] for item in surface.tools("read")},
             {mcp_surface.PLAYBOOK_TOOL},

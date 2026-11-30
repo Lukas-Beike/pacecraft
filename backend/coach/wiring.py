@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 
+from backend import change_history
 from backend.app.context import AppContext
 from backend.athlete.body_records import read_current_body
 from backend.coach import context as coach_context
@@ -281,6 +282,10 @@ def build_coach_context(
     def lt1_session_records(days: int) -> Any:
         return ctx.performance.curve_records(days)
 
+    def mcp_written() -> list[str]:
+        with ctx.database().reader() as db:
+            return change_history.mcp_written_records(db)
+
     def structured_context_service() -> CoachStructuredContextService:
         athlete, planning, garmin = ctx.athlete, ctx.planning, ctx.garmin
         return CoachStructuredContextService(
@@ -334,6 +339,7 @@ def build_coach_context(
             total_char_limit=limits["total_char_limit"],
             activity_limit_per_sport=limits["activity_limit_per_sport"],
             planned_event_limit=limits["planned_event_limit"],
+            mcp_written=mcp_written,
         )
 
     def request_payload_service() -> CoachRequestPayloadService:

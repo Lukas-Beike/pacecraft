@@ -111,9 +111,10 @@ Overview, setup and operations: [README.md](README.md).
   writes need the athlete to name the sync (by Intervals.icu or a sync verb). A
   named Intervals.icu or Garmin sync runs without a card and covers the remote
   deletions it carries; an explicit Garmin removal keeps its card (#2342).
-  Named exception (athlete, 2026-11-30, #4389): an MCP credential stands in for
-  the stored message only for local writes within its budgets; never deletes,
-  bulk, remote writes or provider pushes, and no guard trusts the client.
+  Named exception (athlete, 2026-11-30, #4389): a read_write MCP credential
+  replaces the stored message for budgeted local writes and the #3403/#3559 body
+  push only; no deletes, archives, bulk, whole plans, approvals, illness override,
+  other syncs; read credentials never write; no guard trusts the client.
 - Explicit current-data requests refresh through existing sync before coaching
   where supported; do not refresh every chat unconditionally.
 - Preserve explicit model selection; verify options/defaults against provider code
@@ -166,9 +167,7 @@ scans outgoing commits for secrets and runs the quality ratchet; never bypass ei
   its line balance: production and test lines added and removed. Exception
   (athlete, 2026-11-11, #2275): skills and their scripts may be split into
   more files, one base skill per operation.
-- OpenSpec is optional, for larger features; see the
-  [OpenSpec runbook](docs/openspec.md) and use
-  `npm run openspec -- <arguments>`.
+- OpenSpec is optional, for larger features ([runbook](docs/openspec.md)).
 - Requested local security scans use `.agents/skills/pacecraft-codex-security/SKILL.md`
   with the Codex Security plugin or `--auth chatgpt`; no API key or GitHub
   Actions workflow for it.

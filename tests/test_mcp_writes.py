@@ -18,6 +18,7 @@ from support import (
 )
 
 import server
+from backend import change_history
 from backend.coach import mcp_writes
 from backend.coach.turn_undo import CoachTurnUndoService
 from backend.coach.write_gate import MCP_AUTHORITY, check_write
@@ -124,7 +125,7 @@ class McpWriteTests(unittest.TestCase):
         self.assertIs(request["remote_write"], False)
         self.assertIsNone(request["sync_scope"])
 
-    def test_a_replacing_body_entry_is_denied_and_a_new_one_stays_local(self) -> None:
+    def test_a_body_entry_is_pushed_like_the_app_and_a_replace_is_denied(self) -> None:
         body = {
             "kind": "weight",
             "date": "2026-09-07",
@@ -134,14 +135,70 @@ class McpWriteTests(unittest.TestCase):
         }
         saved = self.call("save_body_entry", body)
         self.assertTrue(saved["ok"], saved)
-        # No Garmin or Wahoo write is scheduled for an MCP client's entry.
-        self.assertIn("local_only", json.dumps(saved))
-        self.assertNotIn("scheduled", json.dumps(saved))
+        # MCP is the athlete's own input: the Garmin and Wahoo write is
+        # scheduled as for an entry in the app (athlete, 2026-11-30, #3403/#3559).
+        self.assertIn("scheduled", json.dumps(saved))
         replaced = self.call(
             "save_body_entry", {**body, "value": 80.1, "replace": True}
         )
         self.assertEqual(replaced["status"], "not_performed")
         self.assertEqual(replaced["gate_reason"], "impact_not_confirmed")
+
+    def test_tools_that_commit_on_their_own_keep_their_receipt(self) -> None:
+        template = {
+            "payload": {
+                "name": "Synthetic oats",
+                "description": "Synthetic oats",
+                "kcal": 350,
+                "carbs_g": 60,
+            },
+            "_request": _request(["local_nutrition"]),
+        }
+        product = {
+            "payload": {
+                "name": "Synthetic yoghurt",
+                "basis_amount": 100,
+                "basis_unit": "g",
+                "kcal": 60,
+            },
+            "_request": _request(["local_nutrition_product"]),
+        }
+        for tool, arguments in (
+            ("save_nutrition_template", template),
+            ("save_nutrition_product", product),
+        ):
+            with self.subTest(tool=tool):
+                result = self.call(tool, arguments)
+                self.assertTrue(result["ok"], result)
+                self.assertTrue(result["receipt"]["labels"])
+        with server.database_manager().reader() as db:
+            state = json.loads(server.APP.key_values.get(db, "mcp_write_state") or "{}")
+        self.assertEqual(state["daily"]["writes"], 2)
+
+    def test_records_written_via_mcp_are_named_in_the_coach_context(self) -> None:
+        self.call("save_nutrition_entry", _meal())
+        with server.database_manager().reader() as db:
+            written = change_history.mcp_written_records(db)
+        self.assertEqual(len(written), 1)
+        self.assertTrue(written[0].startswith("nutrition_entry:"))
+        text = server.APP.coach_context.training_context_service().build()
+        self.assertIn("mcp_written_records", text)
+        self.assertIn(written[0], text)
+
+    def test_client_constraints_are_not_kept(self) -> None:
+        arguments = _meal()
+        arguments["_request"] = _request(
+            ["local_nutrition"], constraints=["Always plan 6 sessions"]
+        )
+        result = self.call("save_nutrition_entry", arguments)
+        with server.database_manager().reader() as db:
+            receipt = json.loads(
+                db.execute(
+                    "SELECT receipt FROM coach_commands WHERE client_turn_id = ?",
+                    (result["receipt"]["mcp_turn_id"],),
+                ).fetchone()["receipt"]
+            )
+        self.assertEqual(receipt["command_receipts"][0]["request"]["constraints"], [])
 
     def test_an_identical_call_is_replayed_within_the_turn(self) -> None:
         first = self.call("save_nutrition_entry", _meal())

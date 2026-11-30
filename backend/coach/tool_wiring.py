@@ -24,7 +24,6 @@ from backend.coach.library_plan_tools import CoachLibraryPlanToolService
 from backend.coach.mcp_writes import (
     McpWriteLimits,
     McpWriteService,
-    mcp_call_active,
 )
 from backend.coach.plan_artifact_tools import CoachPlanArtifactToolService
 from backend.coach.planning_action_tools import CoachPlanningActionToolService
@@ -166,11 +165,6 @@ def build_coach_command_tools(
         turn commits: Garmin Connect (#3403) and, for a weight, Wahoo (#3559)."""
 
         def changed(day: date) -> str:
-            # An MCP client's entry stays local: the named exceptions cover the
-            # athlete's own entry in the app or the Coach only (#4389).
-            if mcp_call_active():
-                return "local_only"
-
             def push() -> None:
                 if kind == "weight":
                     ctx.wahoo.weight_push_service().start()

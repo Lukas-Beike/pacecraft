@@ -21,9 +21,8 @@ import json
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager, nullcontext
-from contextvars import ContextVar
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from typing import Any
 
@@ -70,7 +69,6 @@ _REPLAYED_NOTICE = (
     "This identical call already ran earlier in this MCP turn; nothing new was "
     "saved. Report the change once."
 )
-_mcp_call: ContextVar[str | None] = ContextVar("mcp_call", default=None)
 
 
 class McpWriteLimits:
@@ -79,20 +77,6 @@ class McpWriteLimits:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.calls: dict[str, list[float]] = {}
-
-
-def mcp_call_active() -> bool:
-    """Whether the current write runs for an MCP client (body entries stay local)."""
-    return _mcp_call.get() is not None
-
-
-@contextmanager
-def _as_mcp_call(credential_id: str) -> Iterator[None]:
-    token = _mcp_call.set(credential_id)
-    try:
-        yield
-    finally:
-        _mcp_call.reset(token)
 
 
 def _iso(seconds: float) -> str:
@@ -212,7 +196,8 @@ class McpWriteService:
             "target": given.get("target", "local"),
             "summary": given.get("summary", ""),
             "scope": given.get("scope", []),
-            "constraints": given.get("constraints", []),
+            # Constraints would persist as plan constraints: none over MCP.
+            "constraints": [],
             "period": given.get("period"),
             "remote_write": False,
             "sync_scope": None,
@@ -326,7 +311,6 @@ class McpWriteService:
             else nullcontext(),
             transaction as db,
             recorder as changes,
-            _as_mcp_call(credential_id),
             # No athlete message, no classifier: an illness finding is never
             # overridden over MCP, whatever accept_plan_findings says.
             illness_confirmation(lambda: False),
@@ -343,11 +327,17 @@ class McpWriteService:
             )
             if not gated:
                 return result
-            # The receipt and the budgets commit with the write, or neither does.
+            # The receipt and the budgets commit with the write, or neither does;
+            # a tool that commits on its own (a food lookup inside) gets its own.
             steps = [*receipts, command_step(metadata, action, result, changes)]
-            turn_id, summary = self._record(
-                db, turn_id, steps, result, metadata, credential_id
-            )
+            with (
+                nullcontext(db)
+                if db is not None
+                else self._database_manager().unit_of_work()
+            ) as record_db:
+                turn_id, summary = self._record(
+                    record_db, turn_id, steps, result, metadata, credential_id
+                )
         return result | {
             "receipt": {
                 "mcp_turn_id": turn_id,

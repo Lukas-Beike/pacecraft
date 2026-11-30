@@ -291,11 +291,12 @@ class McpCoachSurface:
                 "Dieses Werkzeug ist für diesen Zugang nicht freigegeben.",
                 reason="tool_scope_denied",
             )
-        # What only the athlete's own message names stays unnamed (#3080).
+        # Server-internal arguments ("_named_*", "_wait_for_completion",
+        # "_food_calculation", ...) never come from a client (#3080, #4397).
         arguments = {
             key: value
             for key, value in arguments.items()
-            if not key.startswith("_named")
+            if key == "_request" or not key.startswith("_")
         }
         if MCP_SCOPES[name] != MCP_READ:
             if self._writes is None:

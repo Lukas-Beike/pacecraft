@@ -232,7 +232,7 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests`
 
 ### Requirement: MD4 Guard tiers over MCP
-The system SHALL check every MCP write with the Coach write gate under an authority marked `mcp_origin` with `athlete_started` false, no remote request and no classifier, admitting only offered local writes without delete or bulk impact; deletes, archives, whole-plan, bulk and remote writes, provider pushes, approvals and illness overrides SHALL be denied.
+The system SHALL check every MCP write with the Coach write gate under an authority marked `mcp_origin` with `athlete_started` false, no remote request and no classifier, admitting only offered local writes without delete or bulk impact and the #3403/#3559 body push (athlete decision 2026-11-30); deletes, archives, whole-plan and bulk writes, other remote writes or syncs, approvals and illness overrides SHALL be denied.
 
 #### Scenario: Ordinary local write
 - **WHEN** a `read_write` credential calls an offered local write with valid scope, objects and period
@@ -252,14 +252,18 @@ The system SHALL check every MCP write with the Coach write gate under an author
 
 #### Scenario: Body entry over MCP
 - **WHEN** an MCP call saves or changes an entered weight, body fat or skinfold measurement
-- **THEN** it is saved locally and the call writes nothing to Garmin or Wahoo; a later entry of that day in the app sends the day to Garmin and a later app weight sends the newest weight to Wahoo, as the named exceptions describe
+- **THEN** it is saved with its receipt and sends that day to Garmin and the weight to Wahoo exactly like an entry in the app, the receipt shows the push line and the turn's undo behaves like the app undo; replacing an existing measurement is denied and nothing else is written remotely
+
+#### Scenario: Clearing fields
+- **WHEN** an MCP call clears fields of a record (`clear_fields`, a null feel, purpose or session RPE) or sets a plan unit to cancelled
+- **THEN** it counts as a tracked edit with its receipt and undo, not as a delete
 
 Evidence:
 - `backend/coach/mcp_writes.py:McpWriteService.call`
 - `backend/coach/tool_wiring.py:build_coach_command_tools`
 - `backend/coach/turn_write_gate.py:CoachWriteGateService.open_mcp_turn`
 - `backend/coach/write_gate.py:MCP_AUTHORITY`
-- `tests/test_mcp_writes.py:McpWriteTests.test_a_replacing_body_entry_is_denied_and_a_new_one_stays_local`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_body_entry_is_pushed_like_the_app_and_a_replace_is_denied`
 - `tests/test_mcp_writes.py:McpWriteTests.test_guards_keyed_on_the_athlete_stay_closed_for_mcp`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_server_sets_provenance_and_never_a_remote_write`
 
@@ -287,6 +291,7 @@ The system SHALL group all MCP writes into one server-owned turn that opens with
 - **THEN** they are labelled "via MCP" with the credential's name, and the Coach's source policy treats their text as untrusted data
 
 Evidence:
+- `backend/change_history.py:mcp_written_records`
 - `backend/coach/context.py:CoachTrainingContextService`
 - `backend/coach/mcp_writes.py:McpWriteService.recent_turns`
 - `backend/coach/structured_tool_round.py:command_step`
@@ -294,6 +299,7 @@ Evidence:
 - `tests/provider-connections.test.cjs:the MCP card lists recent operations with the Coach receipt line and names`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_local_write_runs_with_a_receipt_and_its_mcp_source`
 - `tests/test_mcp_writes.py:McpWriteTests.test_an_identical_call_is_replayed_within_the_turn`
+- `tests/test_mcp_writes.py:McpWriteTests.test_records_written_via_mcp_are_named_in_the_coach_context`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_daily_budget_holds_across_turns`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_turn_closes_after_idle_time_and_after_its_undo`
 
