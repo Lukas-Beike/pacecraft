@@ -10,10 +10,11 @@ import json
 import tempfile
 import unittest
 from contextlib import nullcontext
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from support import dispatch_route, make_config, temp_database
 
@@ -78,6 +79,10 @@ _LOCAL_READS = {
 
 def _networks(*entries: str) -> tuple[Any, ...]:
     return tuple(ipaddress.ip_network(entry) for entry in entries)
+
+
+def _chars(value: Any) -> int:
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
 
 
 class Clock:
@@ -289,7 +294,15 @@ class SurfaceTests(unittest.TestCase):
         schema = {tool["name"]: tool["inputSchema"] for tool in tools}
         by_name = {tool["name"]: tool["parameters"] for tool in self.dialogue}
         for name in _LOCAL_READS:
-            self.assertEqual(schema[name], by_name[name])
+            # The Coach's own schema plus the MCP-only section and page (#4401).
+            properties = dict(schema[name]["properties"])
+            self.assertEqual(properties.pop("page")["minimum"], 1)
+            self.assertEqual(properties.pop("section")["type"], "string")
+            own = cast(dict[str, Any], by_name[name])
+            self.assertEqual(
+                {**schema[name], "properties": properties},
+                {**own, "properties": own.get("properties", {})},
+            )
         self.assertEqual(
             {tool["name"] for tool in self.surface.tools("admin")},
             {mcp_surface.PLAYBOOK_TOOL},
@@ -402,17 +415,22 @@ class SurfaceTests(unittest.TestCase):
     def test_playbooks_are_the_coach_texts_without_athlete_data(self) -> None:
         self.assertEqual(
             mcp_surface.coaching_text("session_analysis", "ride"),
-            playbook_for("session_analysis", "ride") + mcp_surface.MCP_NOTE,
+            playbook_for("session_analysis", "ride")
+            + mcp_surface.MCP_NOTE
+            + mcp_surface.MCP_SIZE_NOTE,
         )
         self.assertEqual(
             mcp_surface.coaching_text("nutrition"),
-            nutrition_playbook(True) + mcp_surface.MCP_NOTE,
+            nutrition_playbook(True) + mcp_surface.MCP_NOTE + mcp_surface.MCP_SIZE_NOTE,
         )
         result = self.surface.call(
             "read", mcp_surface.PLAYBOOK_TOOL, {"kind": "plan_week"}
         )
         self.assertEqual(
-            result["text"], playbook_for("plan_week") + mcp_surface.MCP_NOTE
+            result["text"],
+            playbook_for("plan_week")
+            + mcp_surface.MCP_NOTE
+            + mcp_surface.MCP_SIZE_NOTE,
         )
         prompt = mcp_surface.prompt("coach", None)["messages"][0]["content"]["text"]
         self.assertIn("<coaching_rules>", prompt)
@@ -439,7 +457,10 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(rules, mcp_surface.coaching_text("coach"))
         run = mcp_surface.read_skill_file("skill://session-analysis/run.md")["text"]
         self.assertEqual(
-            run, playbook_for("session_analysis", "run") + mcp_surface.MCP_NOTE
+            run,
+            playbook_for("session_analysis", "run")
+            + mcp_surface.MCP_NOTE
+            + mcp_surface.MCP_SIZE_NOTE,
         )
 
 
@@ -974,3 +995,125 @@ class RestoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResultSizeTests(unittest.TestCase):
+    """Every MCP read result stays under the client's output cap (#4401)."""
+
+    def test_large_parts_become_sections_with_pages(self) -> None:
+        samples = list(range(20_000))
+        result = {
+            "ok": True,
+            "analysis": {"drift_pct": 3.1},
+            "streams": {"time_s": samples, "channels": {"heart_rate": samples}},
+            "laps": [{"n": n, "note": "x" * 2_000} for n in range(40)],
+        }
+        bounded = mcp_surface.bounded_result("get_activity_details", result, None, None)
+        self.assertLessEqual(_chars(bounded), mcp_surface.RESULT_CHARS)
+        self.assertEqual(bounded["analysis"], {"drift_pct": 3.1})
+        self.assertEqual(
+            bounded["streams"],
+            {"omitted": True, "section": "streams", "keys": ["channels", "time_s"]},
+        )
+        self.assertEqual(bounded["laps"]["section"], "laps")
+        self.assertEqual(bounded["mcp_paging"]["omitted"], ["streams", "laps"])
+        self.assertIn("section=<path>", bounded["mcp_paging"]["how"])
+        streams = mcp_surface.bounded_result("x", result, "streams", None)
+        self.assertEqual(streams["value"]["time_s"]["section"], "streams.time_s")
+        first = mcp_surface.bounded_result(
+            "x", result, "streams.channels.heart_rate", 1
+        )
+        self.assertLessEqual(_chars(first), mcp_surface.RESULT_CHARS)
+        self.assertEqual(first["range"][0], 0)
+        self.assertEqual(first["next_page"], 2)
+        pages = [
+            mcp_surface.bounded_result("x", result, "streams.channels.heart_rate", page)
+            for page in range(1, first["pages"] + 1)
+        ]
+        self.assertEqual([item for page in pages for item in page["items"]], samples)
+        self.assertIsNone(pages[-1]["next_page"])
+        # A time page covers the same samples as the heart-rate page.
+        self.assertEqual(
+            mcp_surface.bounded_result("x", result, "streams.time_s", 2)["range"],
+            pages[1]["range"],
+        )
+        small = {"ok": True, "entries": [{"id": "e1", "kcal": 400}]}
+        self.assertIs(
+            mcp_surface.bounded_result("read_profile", small, None, None), small
+        )
+        for section, page in (("nope", None), ("laps.99", None), ("laps", 99)):
+            with self.subTest(section=section), self.assertRaises(AppError):
+                mcp_surface.bounded_result("x", result, section, page)
+
+    def test_a_session_analysis_reads_every_fact_under_the_cap(self) -> None:
+        import coach_live_eval
+        from support import (
+            canonical_backfill_stopped,
+            isolated_server,
+            metric_export_stopped,
+            reset_application_state,
+        )
+
+        import server
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="mcp-size-")))
+        self.enterContext(isolated_server(server, root))
+        self.enterContext(canonical_backfill_stopped(server))
+        self.enterContext(metric_export_stopped(server))
+        reset_application_state(server)
+        self.enterContext(
+            patch.object(
+                server.ATHLETE_CLOCK,
+                "now",
+                return_value=datetime(2026, 9, 7, 12, tzinfo=UTC),
+            )
+        )
+        # The live evaluation's long run: 86 minutes of streams, laps, the
+        # comparison runs, a plan unit with its cap, weather and the diary.
+        coach_live_eval._seed(server, {"setup": {"long_run": True}})
+        surface = mcp_surface.McpCoachSurface(
+            lambda: server.APP.coach_dialogue_tools,
+            lambda: server.APP.coach_read_tools.read_service(),
+        )
+        calls: dict[str, dict[str, Any]] = {
+            "read_coach_context": {
+                "sections": ["durable_profile", "recovery", "current_performance"]
+            },
+            "get_activity_details": {
+                "activity_id": None,
+                "date": "2026-09-06",
+                "sport": "run",
+                "start_time": None,
+            },
+            "read_nutrition": {"date": "2026-09-06"},
+            "get_training_report": {},
+        }
+        results = {
+            name: surface.call("read", name, args) for name, args in calls.items()
+        }
+        for name, result in results.items():
+            with self.subTest(tool=name):
+                # About 2.8 characters per token for this JSON: under 15,000.
+                self.assertLessEqual(_chars(result), mcp_surface.RESULT_CHARS)
+        detail = results["get_activity_details"]
+        self.assertEqual(detail["mcp_paging"]["omitted"], ["streams"])
+        for key in (
+            "analysis",
+            "zones",
+            "comparable_sessions",
+            "fuelling_advice",
+            "laps",
+        ):
+            self.assertNotIn(
+                "omitted", detail[key] if isinstance(detail[key], dict) else {}
+            )
+        self.assertTrue(detail["comparable_sessions"])
+        intake = results["read_nutrition"]["session_intake"]
+        self.assertIn("carbs_g", intake[0]["during"])
+        heart = next(iter(detail["streams"]["keys"]))
+        page = surface.call(
+            "read",
+            "get_activity_details",
+            {**calls["get_activity_details"], "section": f"streams.{heart}", "page": 1},
+        )
+        self.assertLessEqual(_chars(page), mcp_surface.RESULT_CHARS)
