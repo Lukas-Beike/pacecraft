@@ -199,7 +199,7 @@ Evidence:
 - `tests/test_mcp.py:SurfaceTests.test_skills_are_built_from_the_coach_texts`
 
 ### Requirement: MD10 Planning, session analysis and nutrition over MCP
-The system SHALL let an MCP client analyse sessions, read nutrition and read planning through the Coach's own read tools and playbooks; no MCP credential can write, look up foods externally or start a provider job.
+The system SHALL let an MCP client analyse sessions, read nutrition and read planning through the Coach's own read tools and playbooks, and let a `read_write` credential log and edit meals, give session feedback and create or edit single future plan units through the Coach's write tools and gate; week plans, whole-plan changes and deletes SHALL wait for the in-app confirmation stage.
 
 #### Scenario: Session analysis
 - **WHEN** a `read` credential analyses a completed session
@@ -213,7 +213,147 @@ The system SHALL let an MCP client analyse sessions, read nutrition and read pla
 - **WHEN** a `read` credential reads planning
 - **THEN** it gets the planned units, the library, the training plans, the competitions, the profile and the planning brief
 
+#### Scenario: Meal logging
+- **WHEN** a `read_write` credential logs or edits a meal within the budgets
+- **THEN** it may look up foods within 30 calls per hour, the entry is saved with its receipt, and a delete of an entry, template or product is denied
+
+#### Scenario: Single future unit
+- **WHEN** a `read_write` credential creates or edits one future unit within the budgets
+- **THEN** the plan guard checks it and it is saved with its receipt
+
+#### Scenario: Week plan
+- **WHEN** an MCP client tries to write a week plan beyond 7 counted records or to commit or replace a whole plan
+- **THEN** it is denied without effect, and the guidance names the app until the confirmation stage exists
+
 Evidence:
 - `backend/coach/mcp_surface.py:McpCoachSurface.call`
 - `backend/coach/tool_specs.py:MCP_SCOPES`
 - `tests/test_mcp.py:SurfaceTests.test_read_scope_lists_the_coach_schemas_plus_the_playbook_tool`
+- `tests/test_mcp_writes.py:McpWriteTests`
+
+### Requirement: MD4 Guard tiers over MCP
+The system SHALL check every MCP write with the Coach write gate under an authority marked `mcp_origin` with `athlete_started` false, no remote request and no classifier, admitting only offered local writes without delete or bulk impact and the #3403/#3559 body push (athlete decision 2026-11-30); deletes, archives, whole-plan and bulk writes, other remote writes or syncs, approvals and illness overrides SHALL be denied.
+
+#### Scenario: Ordinary local write
+- **WHEN** a `read_write` credential calls an offered local write with valid scope, objects and period
+- **THEN** it runs in the Coach's transaction with the plan guard and returns the Coach result with a receipt
+
+#### Scenario: Removing or bulk call
+- **WHEN** an offered tool's call archives, deletes or replaces records, or would exceed a turn or daily budget or a tool's own bulk threshold
+- **THEN** it is denied with `impact_not_confirmed` or `cap_exceeded`, nothing is written, and the guidance names the Pacecraft app
+
+#### Scenario: Guards keyed on an athlete-started turn
+- **WHEN** a guard decides by `athlete_started` (connection check, full resync, illness override, approval)
+- **THEN** an MCP call is denied by it
+
+#### Scenario: Remote write and approvals
+- **WHEN** the MCP tool list is built for a `read_write` credential
+- **THEN** Intervals.icu sync, Garmin push, sync-conflict resolution, adaptive replan preview and apply, undo preview, clarification, cancellation, delete, whole-plan and web-search tools are absent, and no Coach proposal can be created, confirmed or consumed over MCP
+
+#### Scenario: Body entry over MCP
+- **WHEN** an MCP call saves a new entered weight, body fat or skinfold value for a day within the last 30 days
+- **THEN** it is saved with its receipt and sends that day to Garmin and the weight to Wahoo exactly like an entry in the app, the receipt shows the push line and the turn's undo behaves like the app undo; replacing an existing measurement is denied and nothing else is written remotely
+
+#### Scenario: Body entry outside the retry window
+- **WHEN** an MCP call saves a body value for a day before the last 30 days or in the future
+- **THEN** it is denied with `body_date_outside_window` and a message naming the 30 days and the app, because the Garmin undo retry covers only 30 days
+
+#### Scenario: Clearing fields
+- **WHEN** an MCP call clears fields of a record (`clear_fields`, a null feel, purpose or session RPE) or sets a plan unit to cancelled
+- **THEN** it counts as a tracked edit with its receipt and undo, not as a delete
+
+Evidence:
+- `backend/coach/mcp_writes.py:McpWriteService.call`
+- `backend/coach/tool_wiring.py:build_coach_command_tools`
+- `backend/coach/turn_write_gate.py:CoachWriteGateService.open_mcp_turn`
+- `backend/coach/write_gate.py:MCP_AUTHORITY`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_body_entry_is_pushed_like_the_app_and_a_replace_is_denied`
+- `tests/test_mcp_writes.py:McpWriteTests.test_skinfolds_are_saved_and_pushed_like_the_app`
+- `tests/test_mcp_writes.py:McpWriteTests.test_body_dates_outside_the_last_30_days_are_refused`
+- `tests/test_mcp_writes.py:McpWriteTests.test_guards_keyed_on_the_athlete_stay_closed_for_mcp`
+- `tests/test_mcp_writes.py:McpWriteTests.test_the_server_sets_provenance_and_never_a_remote_write`
+
+### Requirement: MD5 One MCP turn, budgets, receipts and undo
+The system SHALL group all MCP writes into one server-owned turn that opens with a write and closes after 30 minutes without one or when its whole-turn undo runs, stored as a `coach_commands` row with the Coach's 25 writes, 7 counted records, effect-key replay and change summary, plus a daily budget of 25 writes and 15 counted records.
+
+#### Scenario: Receipt per write
+- **WHEN** an MCP write commits
+- **THEN** its result carries `receipt` with the MCP turn id, the change labels and `undoable`, and its change history rows carry the source `mcp:<credential id>`
+
+#### Scenario: Budgets across credentials
+- **WHEN** several credentials write, or writes continue after a turn closed
+- **THEN** they share the one open turn and the daily budget, and a call over a budget is denied without effect
+
+#### Scenario: Replay
+- **WHEN** a call repeats an earlier successful effect of the turn within 120 seconds (a client retry); a later identical call is a new entry
+- **THEN** the stored result is returned with `replayed: true`
+
+#### Scenario: Undo in the app closes the turn
+- **WHEN** the athlete runs the whole-turn undo of an MCP turn from the MCP card
+- **THEN** the changes are restored in one transaction or none, and the next MCP write opens a new turn
+
+#### Scenario: Text written via MCP
+- **WHEN** the change history or the Coach reads changes written via MCP
+- **THEN** they are labelled "via MCP" with the credential's name, the Coach's context names every record with an MCP change still in history, and its source policy treats their text as untrusted data
+
+Evidence:
+- `backend/change_history.py:mcp_written_records`
+- `backend/coach/context.py:CoachTrainingContextService`
+- `backend/coach/mcp_writes.py:McpWriteService.recent_turns`
+- `backend/coach/structured_tool_round.py:command_step`
+- `public/provider-connections.js:mcpTurnRow`
+- `tests/provider-connections.test.cjs:the MCP card lists recent operations with the Coach receipt line and names`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_local_write_runs_with_a_receipt_and_its_mcp_source`
+- `tests/test_mcp_writes.py:McpWriteTests.test_an_identical_call_is_replayed_within_the_turn`
+- `tests/test_mcp_writes.py:McpWriteTests.test_records_written_via_mcp_are_named_in_the_coach_context`
+- `tests/test_mcp_writes.py:McpWriteTests.test_the_daily_budget_holds_across_turns`
+- `tests/test_mcp_writes.py:McpWriteTests.test_the_turn_closes_after_idle_time_and_after_its_undo`
+
+### Requirement: MD12 MCP write surface and its limits
+The system SHALL offer to `read_write` credentials the local write tools whose spec names the `read_write` MCP scope, `lookup_food` and `calculate_food_nutrition` within 30 calls per hour across all credentials, and no provider refresh; `read` credentials SHALL keep the read surface only, and a write SHALL re-check its credential under the process-wide write lock.
+
+#### Scenario: Scope split
+- **WHEN** a `read` and a `read_write` credential list tools
+- **THEN** only the `read_write` credential sees the write and external food tools, and a `read` credential's write call fails with `tool_scope_denied` without effect
+
+#### Scenario: External food limit
+- **WHEN** the 31st `lookup_food` or `calculate_food_nutrition` call arrives within an hour
+- **THEN** it is refused as rate limited and nothing is looked up
+
+#### Scenario: Private arguments
+- **WHEN** a client sends keys starting with `_` other than the top-level `_request`, at any depth (for example a plan unit's `_computed_hard`)
+- **THEN** the server drops them before the Coach's tool sees the call
+
+Evidence:
+- `backend/coach/mcp_surface.py:McpCoachSurface`
+- `backend/coach/mcp_writes.py:McpWriteService._rate_limited`
+- `backend/coach/tool_specs.py:MCP_SCOPES`
+- `tests/test_mcp.py:SurfaceTests.test_unoffered_tools_fail_without_effect`
+- `tests/test_mcp.py:SurfaceTests.test_write_tools_go_to_the_write_path_with_server_set_fields_hidden`
+- `tests/test_mcp_writes.py:McpWriteTests.test_external_food_calls_are_limited_per_hour`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_revoked_credential_writes_nothing`
+
+### Requirement: MD13 MCP results under the client's output cap
+The system SHALL keep every MCP read result under 42,000 characters (about 15,000 tokens, below Claude Code's default `MAX_MCP_OUTPUT_TOKENS` of 25,000), so a locked-down client that may not read spill files gets the whole answer; per-sample streams SHALL be omitted by default, every omitted part SHALL name the section and page that read it, and the in-app Coach's results SHALL stay unchanged (#4401).
+
+#### Scenario: Session analysis under the cap
+- **WHEN** an MCP client reads the coaching context, the activity detail, the nutrition day and the training report of a long run with laps and fuelling
+- **THEN** each result stays under 42,000 characters, the activity detail omits only its streams, and the analysis, zones, laps, comparable sessions, fuelling advice and the session intake's carbohydrates are in the results
+
+#### Scenario: Omitted part
+- **WHEN** a result would exceed the budget or holds a part read only on request
+- **THEN** that part is replaced by `{"omitted": true, "section": "<path>"}` and listed in `mcp_paging` with how to read it: the same tool and arguments plus `section` and, for a list, `page`
+
+#### Scenario: Pages of a list
+- **WHEN** a client reads a list section page by page
+- **THEN** each page stays under the budget, names its item `range`, `pages` and `next_page`, pages split by item count so parallel streams align, and an unknown section or page answers an error
+
+#### Scenario: Call order
+- **WHEN** a client loads a coaching text over MCP
+- **THEN** it names the session-analysis calls in the order that keeps each result small and says to read an omitted part only when the answer needs it
+
+Evidence:
+- `backend/coach/mcp_surface.py:bounded_result`
+- `backend/coach/mcp_surface.py:MCP_SIZE_NOTE`
+- `tests/test_mcp.py:ResultSizeTests.test_a_session_analysis_reads_every_fact_under_the_cap`
+- `tests/test_mcp.py:ResultSizeTests.test_large_parts_become_sections_with_pages`

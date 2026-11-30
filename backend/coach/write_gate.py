@@ -528,6 +528,10 @@ class TurnAuthority:
     # The providers whose full resync the athlete's own text asks for; a yes
     # never does (#3960).
     resync_requests: frozenset[str] = frozenset()
+    # An MCP call (#4389): the athlete's MCP credential stands in for a stored
+    # message for ordinary local writes only. It is never athlete_started, so a
+    # guard that decides by the athlete's own words stays closed for it.
+    mcp_origin: bool = False
 
 
 def build_turn_authority(
@@ -991,7 +995,7 @@ def check_write(
     state = state if state is not None else TurnGateState()
     if state.writes_count >= WRITE_CAP:
         return GateDecision(False, domain, "cap_exceeded", state.classifier_used)
-    if not authority.athlete_started:
+    if not (authority.athlete_started or authority.mcp_origin):
         return GateDecision(False, domain, "no_athlete_message", state.classifier_used)
     if domain == REMOTE_GARMIN:
         return _check_garmin_write(tool_name, authority, state, arguments)
@@ -1137,3 +1141,11 @@ def parse_verdict(text: str) -> ImpactVerdict:
         return _verdict(json.loads(text))
     except ValueError:
         return NO_IMPACT
+
+
+MCP_AUTHORITY = TurnAuthority(
+    allowed_message_ids=frozenset(),
+    athlete_started=False,
+    remote_requested=False,
+    mcp_origin=True,
+)

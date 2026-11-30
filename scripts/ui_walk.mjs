@@ -235,7 +235,7 @@ const OPENERS = [
   /(^|\s)summary$/,
   /^a\[data-(analysis|more|nutrition|plan)-segment="[a-z]+"\]$/,
   /^\.planned-view-switch button\[data-view="(week|month)"\]$/,
-  /^\.planned-month-day:not\(\[disabled\]\)(:has\(\.planned-month-mark\.is-[a-z]+\))?$/,
+  /^\.planned-month-day:not\(\[disabled\]\)(:has\(\.planned-month-mark(\.is-[a-z]+|:is\(\.is-[a-z]+(, \.is-[a-z]+)*\))\))?$/,
   /^button\[aria-label="(Nächste Woche|Vorherige Woche|Nächster Monat|Vorheriger Monat)"\]$/,
   // The library card's "Einplanen" only unfolds and folds the day strip; no day is pressed (#4081).
   /^#library \.library-card \.planned-activity-actions \.secondary-button\[aria-expanded="(false|true)"\]$/,
@@ -303,7 +303,7 @@ export const STEPS = [
   // Only a planned running step test carries its precondition note, so the step is optional (#3833).
   { view: "plan", name: "Kalender: Stufentest geplant", covers: "#3833 running step test", each: ".planned-entry:is(.is-planned, .is-today)[data-sport='Laufen'] > summary", ...LATER, ready: ".planned-entry[open] [data-step-test-note]", kind: "text", optional: true, saw: [STILL_LOADING, ["no planned step test", null]] },
   // Choosing a past day narrows the month's range, so the planned day comes first.
-  { view: "plan", name: "Monat: geplante Einheit", covers: "#2189 month", pre: [MONTH], each: ".planned-month-day:not([disabled]):has(.planned-month-mark.is-planned)", opens: [PLANNED], ready: ".planned-entry[open] .planned-entry-details", kind: "text", optional: true, saw: [STILL_LOADING, ["no planned day in the month", null]] },
+  { view: "plan", name: "Monat: geplante Einheit", covers: "#2189 month", pre: [MONTH], each: ".planned-month-day:not([disabled]):has(.planned-month-mark:is(.is-planned, .is-today))", opens: [PLANNED], ready: ".planned-entry[open] .planned-entry-details", kind: "text", optional: true, saw: [STILL_LOADING, ["no planned day in the month", null]] },
   { view: "plan", name: "Monat: absolvierte Einheit", covers: "#2189 month", pre: [MONTH], each: ".planned-month-day:not([disabled]):has(.planned-month-mark.is-completed)", ...EARLIER_MONTH, opens: [DONE], ready: ".planned-entry[open] .planned-entry-details", kind: "text" },
   { view: "plan", name: "Kalender: Wochenansicht", covers: "#2189 week and month switch", pre: ['.planned-view-switch button[data-view="week"]'], ready: ".planned-week .planned-day", kind: "text" },
   // Read-only as well: the library card offers "Einplanen" and "Archivieren"; the walk presses neither (#3028).

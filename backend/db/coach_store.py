@@ -59,6 +59,15 @@ def command_row(db: Any, client_turn_id: str, columns: str = "receipt") -> Any:
     ).fetchone()
 
 
+def turns_with_prefix(db: Any, prefix: str, limit: int) -> list[Any]:
+    """The newest commands whose client turn id starts with ``prefix`` (MCP turns)."""
+    return db.execute(
+        "SELECT client_turn_id, receipt, created_at, updated_at FROM coach_commands "
+        "WHERE substr(client_turn_id, 1, ?) = ? ORDER BY created_at DESC LIMIT ?",
+        (len(prefix), prefix, int(limit)),
+    ).fetchall()
+
+
 def command_rows(
     db: Any,
     columns: str,

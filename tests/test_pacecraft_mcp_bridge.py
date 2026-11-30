@@ -562,6 +562,13 @@ class ForwardingTests(unittest.TestCase):
         self.assertEqual(reply["id"], 7)
         self.assertIn("302", reply["error"]["message"])
 
+    def test_timeout_says_the_outcome_is_unknown(self):
+        conn, _ = fake_connection(error=TimeoutError("timed out"))
+        _, out, _ = run_bridge("http://192.168.1.20", [REQUEST], conn=conn)
+        reply = json.loads(out)
+        self.assertEqual((reply["id"], bridge.TIMEOUT_SECONDS), (7, 180))
+        self.assertIn("outcome is unknown", reply["error"]["message"])
+
     def test_network_error_becomes_error_response_and_token_stays_private(self):
         conn, _ = fake_connection(error=ConnectionRefusedError(f"boom {FAKE_TOKEN}"))
         _, out, err = run_bridge("http://192.168.1.20", [REQUEST], conn=conn)

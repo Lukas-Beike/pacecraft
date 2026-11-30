@@ -29,6 +29,7 @@ from typing import Any
 from backend.coach.mcp_credentials import McpCredentialStore
 from backend.coach.mcp_surface import (
     INSTRUCTIONS,
+    PLAYBOOK_TOOL,
     SKILLS_EXTENSION,
     McpCoachSurface,
     prompt,
@@ -38,6 +39,7 @@ from backend.coach.mcp_surface import (
     skill_resources,
     skills,
 )
+from backend.coach.tool_specs import MCP_READ, MCP_SCOPES
 from backend.config import Config, mcp_network_error
 from backend.errors import AppError
 from backend.http_api.auth import SessionAuthService
@@ -193,7 +195,10 @@ class McpRoutes:
         app_version: str,
         gateways: tuple[Any, ...] = (),
         read_gate: Callable[[], AbstractContextManager[Any]] = nullcontext,
+        turns: Callable[[], list[dict[str, Any]]] = list,
     ) -> None:
+        # The newest MCP turns with their receipts, for the MCP card (#4389).
+        self._turns = turns
         # Tool reads run one at a time with the app's heavy view reads (#3029).
         self._read_gate = read_gate
         reason = mcp_network_error(config(), gateways)
@@ -514,9 +519,15 @@ class McpRoutes:
         self, credential: dict[str, Any], name: str, params: dict[str, Any]
     ) -> dict[str, Any]:
         try:
-            with self._read_gate():
+            # Only reads share the heavy view gate; a write or an outside
+            # lookup must not hold the app's heavy views (#3029).
+            reads = MCP_SCOPES.get(name) == MCP_READ or name == PLAYBOOK_TOOL
+            with self._read_gate() if reads else nullcontext():
                 result = self._surface.call(
-                    credential["scope"], name, params.get("arguments") or {}
+                    credential["scope"],
+                    name,
+                    params.get("arguments") or {},
+                    credential["id"],
                 )
         except AppError as exc:
             reason = getattr(exc, "reason", None) or "tool_failed"
@@ -537,7 +548,9 @@ class McpRoutes:
         Request: none.
 
         Response: 200 `{credentials: [{id, label, scope, created_at,
-        last_used_at}], enabled, disabled_reason}`; never a token or digest.
+        last_used_at}], enabled, disabled_reason, turns: [{client_turn_id,
+        started_at, changed_at, labels, undoable, undone_at, credentials}]}`, the
+        newest ten MCP turns; never a token or digest.
 
         Errors: 401 without a session.
         """
@@ -547,6 +560,7 @@ class McpRoutes:
                 "credentials": self._credentials.list(),
                 "enabled": self.disabled_reason() is None,
                 "disabled_reason": self.disabled_reason(),
+                "turns": self._turns(),
             },
         )
 

@@ -553,6 +553,15 @@ def audit_diff(
     }
 
 
+def mcp_written_records(db: Any) -> list[str]:
+    """``entity_type:entity_id`` of every record with an MCP change still in history."""
+    rows = db.execute(
+        "SELECT DISTINCT entity_type, entity_id FROM change_history "
+        "WHERE substr(source, 1, 4) = 'mcp:' ORDER BY entity_type, entity_id"
+    ).fetchall()
+    return [f"{row['entity_type']}:{row['entity_id']}" for row in rows]
+
+
 def cleanup(db: Any, *, current_time: datetime | None = None, reserve: int = 0) -> None:
     """Drop expired rows and keep at most ``MAX_ROWS - reserve`` of the newest."""
     now = current_time or datetime.now(UTC)
