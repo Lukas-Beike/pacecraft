@@ -332,3 +332,28 @@ Evidence:
 - `tests/test_mcp.py:SurfaceTests.test_write_tools_go_to_the_write_path_with_server_set_fields_hidden`
 - `tests/test_mcp_writes.py:McpWriteTests.test_external_food_calls_are_limited_per_hour`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_revoked_credential_writes_nothing`
+
+### Requirement: MD13 MCP results under the client's output cap
+The system SHALL keep every MCP read result under 42,000 characters (about 15,000 tokens, below Claude Code's default `MAX_MCP_OUTPUT_TOKENS` of 25,000), so a locked-down client that may not read spill files gets the whole answer; per-sample streams SHALL be omitted by default, every omitted part SHALL name the section and page that read it, and the in-app Coach's results SHALL stay unchanged (#4401).
+
+#### Scenario: Session analysis under the cap
+- **WHEN** an MCP client reads the coaching context, the activity detail, the nutrition day and the training report of a long run with laps and fuelling
+- **THEN** each result stays under 42,000 characters, the activity detail omits only its streams, and the analysis, zones, laps, comparable sessions, fuelling advice and the session intake's carbohydrates are in the results
+
+#### Scenario: Omitted part
+- **WHEN** a result would exceed the budget or holds a part read only on request
+- **THEN** that part is replaced by `{"omitted": true, "section": "<path>"}` and listed in `mcp_paging` with how to read it: the same tool and arguments plus `section` and, for a list, `page`
+
+#### Scenario: Pages of a list
+- **WHEN** a client reads a list section page by page
+- **THEN** each page stays under the budget, names its item `range`, `pages` and `next_page`, pages split by item count so parallel streams align, and an unknown section or page answers an error
+
+#### Scenario: Call order
+- **WHEN** a client loads a coaching text over MCP
+- **THEN** it names the session-analysis calls in the order that keeps each result small and says to read an omitted part only when the answer needs it
+
+Evidence:
+- `backend/coach/mcp_surface.py:bounded_result`
+- `backend/coach/mcp_surface.py:MCP_SIZE_NOTE`
+- `tests/test_mcp.py:ResultSizeTests.test_a_session_analysis_reads_every_fact_under_the_cap`
+- `tests/test_mcp.py:ResultSizeTests.test_large_parts_become_sections_with_pages`
