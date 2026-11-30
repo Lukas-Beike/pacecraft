@@ -39,12 +39,17 @@ and can be set to "always allow".
   and without public exposure. No dependency on Tailscale.
 - One Coach contract: MCP tools are Coach tools; MCP opens no write path the
   Coach lacks and loosens no guard.
-- Read in slice 1; ordinary local writes with receipts in slice 2.
+- Serve the athlete's three goals (orchestrator, 2026-11-30): planning,
+  session analysis and nutrition, with the Coach's own coaching knowledge
+  (D9) and the slice split of D10.
+- Read and coaching knowledge in slice 1; ordinary local writes with receipts
+  in slice 2; the in-app confirmation stage, plan approval first, right after.
 
 **Non-Goals:**
 - claude.ai web or phone-app connectors, cloud Claude Code sessions,
   Tailscale Funnel, OAuth, public TLS.
-- MCP resources, prompts, sampling, elicitation, server-sent events, sessions.
+- MCP resources, sampling, elicitation, server-sent events, sessions (MCP
+  prompts are used only for the static coaching knowledge of D9).
 - Deletes, archives, whole-plan or bulk changes, remote writes and provider
   pushes over MCP in slices 1 and 2 (see the follow-up stage).
 - Replacing unattended turns (morning check-in, session analysis) or the
@@ -58,7 +63,8 @@ The app serves MCP streamable HTTP at `POST /mcp` on its existing listener:
 one JSON-RPC 2.0 request per POST, answered with `application/json`; no SSE
 stream (`GET /mcp` answers 405), no `Mcp-Session-Id`, no JSON-RPC batches.
 Supported methods: `initialize`, `notifications/initialized`, `ping`,
-`tools/list`, `tools/call`; others answer `-32601`. This fits `http.server`,
+`tools/list`, `tools/call`, `prompts/list`, `prompts/get` (D9); others answer
+`-32601`. This fits `http.server`,
 needs no new dependency, and lets Claude Code connect directly.
 
 Claude Desktop connects to remote MCP servers only as connectors, which are
@@ -364,14 +370,58 @@ network; it does not work with `ANTHROPIC_BASE_URL` or
 - The `coach-tool-authority` spec gets the MCP origin requirement (spec delta
   in this change).
 
+### D9 Coaching knowledge over MCP: one source, no copy
+
+The in-app Coach's knowledge is static text in code: `COACH_PROMPT`
+(`backend/coach/prompt.py`), the dialogue `INSTRUCTIONS`
+(`backend/coach/dialogue.py`), the request playbooks `playbook_for(kind,
+sport)` (session analysis with its run and ride blocks, progress review, plan
+week, plan block, adjust week) and `nutrition_playbook` (rule 6i) in
+`backend/coach/playbooks.py`. MCP exposes exactly these strings:
+
+- **MCP prompts** (`prompts/list`, `prompts/get`) for the athlete to pick in
+  the client: `pacecraft_coach` (core rules), `session_analysis` (argument
+  `sport`: run, ride or none), `progress_review`, `plan_week`, `plan_block`,
+  `adjust_week`, `nutrition`.
+- **A static read tool** `get_coaching_playbook(kind, sport?)`, so the model
+  can load the matching playbook itself; `initialize` instructions tell it to
+  load the playbook before any session analysis, planning or nutrition answer,
+  and to call `read_coach_context` for the current snapshot. This is the one
+  MCP-only tool; it reads constants only, never the database.
+- **One source:** each text is produced by calling the Coach's own functions;
+  a test asserts the MCP text equals `playbook_for(...)`,
+  `nutrition_playbook(True)` and the core prompt, plus one fixed MCP note.
+  The note maps Coach-only mechanics: ask the athlete directly instead of
+  `clarify_coach_request`; tools not offered over MCP (`preview_adaptive_replan`,
+  syncs, deletes) are done in the app; the `_request` envelope fields the
+  server sets are omitted. The playbooks themselves are not copied or edited
+  for MCP, so an analysis over MCP follows the same playbook as in the app.
+- **No athlete data:** the texts are module constants; a test builds them
+  without a database and asserts they contain no value from a seeded
+  athlete fixture.
+
+### D10 The three goals per slice
+
+| Goal | Slice 1 (read) | Slice 2 (write) | Confirmation stage |
+| --- | --- | --- | --- |
+| Session analysis | `get_activity_details` (laps, per-lap derivations, `session_report` with every deterministic check, comparable sessions, weather, planned units), `get_training_report`, `list_recent_activities`, `read_coach_context` sections `current_performance` (thresholds in effect), `recovery`, `activities`; playbook `session_analysis` with the sport block. Parity by construction: the in-app analysis calls the same tools. | `save_activity_feedback`, `confirm_activity_session` within the budgets. No Coach tool stores an analysis text today, so MCP stores none. | none |
+| Nutrition | `read_nutrition` (diary, saved products and templates, targets, `energy: true` for the energy card), `list_incomplete_nutrition_products`; nutrition playbook. | `save_nutrition_entry`, `update_nutrition_entry`, `log_nutrition_template`, `save_nutrition_template`, `save_nutrition_product`; `lookup_food` and `calculate_food_nutrition` with 30 calls per hour (R2), never under `read`. | deletes of entries, templates and products; product archive and cleanup |
+| Planning | `list_planned_workouts`, `read_training_state`, `list_workout_library`, `list_training_plans`, `list_competitions`, `read_profile`, `read_coach_context` sections `planning_brief`, `calendar`, `daily_planning_context`; plan playbooks. | single future units: `apply_training_patch`, `apply_workout_library_plan`, `manage_training_templates` create/edit, `update_training_plan` non-archiving edits, `save_competition`; plan guard applies; at most 7 counted records per turn. | first: plan approval: Claude proposes a week, the athlete approves the preview in the app; then whole-plan commit/replace, deletes, syncs |
+
+Slice 1 verifies each read row against the app's own screen (session report,
+energy card, plan view) and lists any field the app shows that no read tool
+returns as a gap in its PR, without adding a tool unless a Coach tool already
+owns the data. The guards stay unchanged until the confirmation stage.
+
 ## Follow-up stage: confirmation in the app (athlete decision, 2026-11-30)
 
 Deletes, archives, bulk changes, whole-plan commits and replacements, syncs,
 and the Garmin/Wahoo push of MCP body entries (R3) come later through a
 confirmation in the app: Claude only proposes, and the app shows a card or a
-push notification that the athlete confirms in an authenticated session. This
-is a separate stage after slice 2 with its own design and review; slices 1
-and 2 contain none of it.
+push notification that the athlete confirms in an authenticated session. It
+comes right after slice 2, with plan approval first, because a week plan
+usually exceeds the bulk limit and a whole-plan replace is CA4. It has its own
+design and review; slices 1 and 2 contain none of it.
 
 ## Risks / Trade-offs
 
