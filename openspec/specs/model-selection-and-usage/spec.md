@@ -377,3 +377,22 @@ The system SHALL let the athlete choose one model and one thinking level for eac
 - **THEN** one block per task shows a model and a thinking select and, behind an info button beside its heading, a popover naming when that model is used (conversation: chat, morning check-in and the calendar's "Mit Coach besprechen" on a planned unit; planning: the "Analyse & Plan" quick actions, their copies in the "+" menu and the calendar's "Mit Coach besprechen" on a completed session; nutrition: "Nährwerttabelle fotografieren" and the web search for missing nutrition values the Coach starts), the speed select stays below them while any task uses an OpenAI model and offers the speeds those models support (each request keeps only the speeds its own model supports), each task block shows the notice of its own rejected Claude model, a task whose provider has no key disables only its entry points (planning: the "Analyse & Plan" quick actions and the calendar's "Mit Coach besprechen", which also stay usable while only the conversation lacks its key; nutrition: the label photo; conversation: the chat), and each Coach answer shows the model that wrote it (`coach_model`)
 
 Evidence: `backend/settings.py:SettingsService.task_settings`, `backend/coach/job_submission.py:CoachJobSubmissionService._model_settings`, `backend/nutrition/wiring.py:build_nutrition`, `backend/db/repositories.py:_message_view`, `public/views.js:renderModel`, `public/coach.js:renderMessageNode`; `tests/test_settings.py:test_each_task_has_its_own_choice_and_falls_back_to_the_conversation`, `tests/test_coach_playbooks.py:test_quick_actions_use_the_planning_model_and_the_rest_the_conversation`, `tests/test_nutrition_wiring.py:test_label_photo_uses_the_nutrition_model_and_thinking`, `tests/test_coach_turn_failures.py:test_reloaded_reply_names_the_model_that_wrote_it`, `tests/settings-hub.test.cjs:a quick action needs the planning model's key, the morning check-in the chat's (#2639)`, `tests/frontend-cleanup.test.cjs:the three Coach model blocks name their entry points in an info popover`, `e2e/model-settings.spec.js`, `e2e/contracts.spec.js`.
+
+### Requirement: MU18 No provider call while the in-app Coach is off
+While `IN_APP_COACH` is not `on`, the server SHALL send no request to OpenAI or Anthropic from any path: chat, worker, impact classifier, packaging-label photo, product web search and connection checks. The model transport refuses with 409 `coach_off` before any network access. The only exception is the remote conversation delete of the athlete-confirmed local purge: the athlete's own erasure, not coaching (#4404).
+
+#### Scenario: Every model caller is refused without traffic
+- **WHEN** the Coach is off and the chat, the label photo route, the product web search, the impact classifier or an OpenAI or Anthropic connection check is driven
+- **THEN** no request reaches an OpenAI or Anthropic host, the label photo answers 409 `coach_off`, the web search returns its existing `unavailable` result, and the connection check reports `not_configured`; the purge's remote conversation delete is the one request that still reaches OpenAI
+
+#### Scenario: Stored provider settings stay inert
+- **WHEN** the Coach is off and OpenAI or Anthropic keys, model choices and usage counters are stored
+- **THEN** they are neither used, shown as usable nor changed, and `IN_APP_COACH=on` uses them again
+
+Evidence:
+- `backend/nutrition/photo.py`
+- `backend/nutrition/web_search.py`
+- `backend/providers/connection_check_probes.py`
+- `backend/providers/model_wiring.py` (`build_model_transport`, `coach_off_transport`)
+- `tests/test_model_transport_wiring.py::test_with_the_coach_off_only_the_purge_reaches_a_model_provider`
+- `tests/test_provider_connection_checks.py::test_model_providers_count_as_unconfigured_while_the_coach_is_off`

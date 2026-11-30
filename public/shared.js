@@ -330,9 +330,22 @@ function discardUnsavedChanges() {
 }
 
 
+// The in-app Coach runs only with IN_APP_COACH=on (#4404); while it is off the root carries
+// `coach-off`, which hides every Coach surface, and the model key is no notice.
+function inAppCoach(data = state.data) {
+  return data?.coach?.in_app !== false;
+}
+
+function applyCoachSwitch(data) {
+  document.documentElement?.classList?.toggle("coach-off", !inAppCoach(data));
+  // A Coach route opened before the state arrived gives way once it says the Coach is off.
+  const away = { coach: "plan/overview", "more/coach": "more/connections" }[state.route];
+  if (!inAppCoach(data) && away) globalThis.AppRouter?.navigate(away, { historyMode: "replace", focus: false }).catch(() => {});
+}
+
 function renderStatus(data) {
   const configured = data.configured;
-  const openaiStatus = data.usage?.status || {};
+  const openaiStatus = inAppCoach(data) ? data.usage?.status || {} : {};
   const error = data.sync.last_error || data.library_sync?.last_error
     || (openaiStatus.state === "error" ? openaiStatus.message : null);
   const activePanel = document.querySelector(".nav-item.active")?.dataset.panel || "chatPanel";
@@ -347,7 +360,7 @@ function renderStatus(data) {
   updateStatusSources({
     loading: null,
     load_failure: null,
-    openai: configured.coach ?? configured.openai ? null : modelKeyMissing(data.model?.provider, connections),
+    openai: !inAppCoach(data) || (configured.coach ?? configured.openai) ? null : modelKeyMissing(data.model?.provider, connections),
     coach_error: error && activePanel !== "settingsPanel" ? { level: "critical", title: "Coach benötigt Aufmerksamkeit", detail: error } : null,
     thresholds: thresholdStatusItem(data.threshold_warnings),
   });

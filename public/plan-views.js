@@ -132,7 +132,7 @@ function plannedDescriptionText(text) {
 // A request kind sends the prompt as that quick action, on the planning model (#2744); without a
 // planning key the button is off like the other planning entry points.
 function plannedCoachButton(label, prompt, className = "secondary-button planned-conflict-button", requestKind = null, purpose = null) {
-  const button = h("button", { type: "button", className, dataset: requestKind ? { requestKind } : undefined }, label);
+  const button = h("button", { type: "button", className: `${className} coach-only`, dataset: requestKind ? { requestKind } : undefined }, label);
   // Several hand-over buttons of one card share the label; the name starts with it and says what each is for.
   if (purpose) button.setAttribute("aria-label", `${label}: ${purpose}`);
   setKeyOff(button, Boolean(requestKind) && !coachConfigured(null, requestKind), keyOffTitle(state.data?.model, "planning"));
@@ -589,7 +589,7 @@ function plannedPauseDecorate(notes, dayContext, dateKey) {
   const end = plannedPauseEnd(dateKey, state.data?.daily_planning_context, state.data?.planning?.latest_replan?.illness_pause);
   const status = notes.querySelector(".planned-day-day-status");
   if (status && end > dateKey) status.textContent = `Trainingspause bis ${dateLabel(end)}`;
-  const button = h("button", { type: "button", className: "secondary-button" }, "Mit Coach besprechen");
+  const button = h("button", { type: "button", className: "secondary-button coach-only" }, "Mit Coach besprechen");
   button.addEventListener("click", () => void globalThis.askCoach?.(`Ich bin am ${dateLabel(dateKey)} in der Trainingspause. Wie plane ich die Rückkehr zum Training?`));
   notes.append(button);
 }
@@ -1473,18 +1473,39 @@ function plannedWeekSyncButton(weekKey, weekEntries, leftovers, todayKey) {
   return button;
 }
 
-// One conflict component per planned session; its single action hands the conflict to the Coach.
+// One conflict component per planned session; its single action hands the conflict to the Coach, or,
+// while the in-app Coach is off (#4404), opens the card's own day strip ("Verschieben", #2194).
 function plannedConflict(entry, dateKey) {
   const labels = plannedConflictLabels(entry.conflicts);
   if (!labels.length) return null;
   const texts = plannedConflictTexts(entry.conflicts);
-  const button = h("button", { type: "button", className: "secondary-button planned-conflict-button", dataset: { action: "conflict" } }, "Mit Coach besprechen");
-  button.setAttribute("aria-label", "Mit Coach besprechen: Konflikt");
+  const label = globalThis.inAppCoach?.() !== false ? "Mit Coach besprechen" : "Verschieben";
+  // Only a local unit with its stored version has the day strip (plannedUnitActions); otherwise the hint stands alone.
+  if (label === "Verschieben" && (!entry.local_id || !entry.payload_hash || entry.is_completed_activity)) {
+    return h("span", "planned-conflict", h("span", null, `⚠ ${texts.join(" · ")}`));
+  }
+  const button = h("button", { type: "button", className: "secondary-button planned-conflict-button", dataset: { action: "conflict" } }, label);
+  button.setAttribute("aria-label", `${label}: Konflikt`);
   button.addEventListener("click", () => {
+    if (label === "Verschieben") { plannedConflictMove(button); return; }
     const session = [activitySportLabel(calendarSportType(entry)), plannedEntryDurationLabel(null, entry)].filter(Boolean).join(", ");
     void globalThis.askCoach?.(`Die geplante Einheit am ${dateLabel(dateKey)} (${session}) kollidiert mit: ${labels.join(", ")}. Schlage eine Anpassung vor.`);
   });
   return h("span", "planned-conflict", h("span", null, `⚠ ${texts.join(" · ")}`), button);
+}
+
+// Opens the unit's card and its day strip; the card builds its actions when it opens.
+function plannedConflictMove(button) {
+  const card = button.closest(".planned-card")?.querySelector("details");
+  if (!card) return;
+  const openStrip = () => requestAnimationFrame(() => {
+    const toggle = [...card.querySelectorAll(".planned-move-group > button")].find((item) => item.getAttribute("aria-expanded") === "false");
+    toggle?.click();
+    toggle?.focus();
+  });
+  if (card.open) { openStrip(); return; }
+  card.addEventListener("toggle", openStrip, { once: true });
+  card.open = true;
 }
 
 // Why a strength or run unit cannot reach the watch, with the action that fixes it:
@@ -1761,7 +1782,7 @@ function plannedDiscussButton(entry, dateKey) {
     plannedEntryDurationLabel(null, entry),
     /^[\w:.-]{1,80}$/.test(id) ? `ID ${id}` : null,
   ].filter(Boolean).join(", ");
-  const button = h("button", { type: "button", className: "secondary-button" }, "Mit Coach besprechen");
+  const button = h("button", { type: "button", className: "secondary-button coach-only" }, "Mit Coach besprechen");
   button.addEventListener("click", () => void globalThis.askCoach?.(`Zur geplanten Einheit am ${dateLabel(dateKey)} (${reference}): `));
   return button;
 }
@@ -3157,7 +3178,7 @@ function renderPlanned(trainingCalendar) {
   plannedLastDateKey = lastDateKey;
   keepPlannedSelection(todayKey, lastDateKey);
   dropDeleteReceiptsOutsideWeek();
-  const snapshot = JSON.stringify([calendar, todayKey, selectedWeekKey, calendarView, calendarSport, selectedDayKey, plannedSourceConnected(), state.data?.daily_planning_context, state.data?.planning_compliance, state.data?.competitions, state.data?.weather, (state.data?.external_calendar?.events || []).map((event) => [event?.uid, event?.start_local, event?.impact, event?.name]), state.data?.external_calendar?.undecided_upcoming, ...replanSnapshot()]);
+  const snapshot = JSON.stringify([calendar, todayKey, selectedWeekKey, calendarView, calendarSport, selectedDayKey, plannedSourceConnected(), state.data?.daily_planning_context, state.data?.planning_compliance, state.data?.competitions, state.data?.weather, (state.data?.external_calendar?.events || []).map((event) => [event?.uid, event?.start_local, event?.impact, event?.name]), state.data?.external_calendar?.undecided_upcoming, globalThis.inAppCoach?.(), ...replanSnapshot()]);
   if (snapshot === plannedRenderSnapshot && root.childElementCount) {
     if (state.plannedTodayFocusPending) requestAnimationFrame(() => focusPlannedToday());
     refreshWeekReview(root);
@@ -3576,7 +3597,7 @@ function renderLibrary(workouts, archivedFresh = false) {
     return;
   }
   if (!visible.length) {
-    root.append(h("p", "context-empty", "Noch keine Einheiten in der Bibliothek. Der Coach legt hier Einheiten ab, wenn du sie planst."));
+    root.append(h("p", "context-empty", "Noch keine Einheiten in der Bibliothek."));
     return;
   }
   const groups = new Map();

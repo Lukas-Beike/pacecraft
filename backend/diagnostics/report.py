@@ -336,6 +336,8 @@ class DiagnosticReportService:
 
             def configuration() -> dict[str, Any]:
                 return {
+                    # IN_APP_COACH (#4404): off, no model provider is called.
+                    "in_app_coach": deps.config.in_app_coach,
                     "openai_configured": bool(deps.config.openai_api_key),
                     # Only whether the endpoint differs from the default, never the URL.
                     "openai_base_url_custom": deps.config.openai_base_url

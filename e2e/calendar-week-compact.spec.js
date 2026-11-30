@@ -57,6 +57,23 @@ test("@responsive compact calendar week shows one week, groups repeats and keeps
   expect(result.sent).toMatch(/^Die geplante Einheit am .+ \(Laufen, 40 min\) kollidiert mit: Kein Training\. Schlage eine Anpassung vor\.$/);
   expect(result.sent).not.toContain("Ignoriere");
   expect(result.toggled).toBe(false);
+  // #4404: with the in-app Coach off the hint keeps its text and moves the unit: it opens the card's day strip.
+  await page.evaluate(() => {
+    state.data.coach = { in_app: false };
+    // A stored local unit carries its version; only such a unit has the day strip.
+    for (const entry of state.data.training_calendar) if (entry.conflicts?.length) Object.assign(entry, { local_id: entry.local_id || entry.id, payload_hash: entry.payload_hash || "synthetic-hash" });
+    applyCoachSwitch(state.data);
+    renderPlanned(state.data.training_calendar);
+  });
+  const moved = page.locator(`.planned-day[data-date="${days.next}"] .planned-card`).filter({ has: page.locator(".planned-conflict") });
+  await expect(moved.locator(".planned-conflict")).toContainText("Ein Termin an diesem Tag erlaubt kein Training");
+  await expect(moved.locator(".planned-conflict").getByRole("button")).toHaveText("Verschieben");
+  await moved.locator(".planned-conflict").getByRole("button").click();
+  // The opened unit's day strip may show in the detail pane on a wide screen (#2985).
+  const strip = page.locator('.planned-move-group > button[aria-expanded="true"]').filter({ visible: true });
+  await expect(strip).toHaveCount(1);
+  await expect(strip).toBeFocused();
+  await page.evaluate(() => { state.data.coach = { in_app: true }; applyCoachSwitch(state.data); renderPlanned(state.data.training_calendar); });
   const note = page.locator(`.planned-day[data-date="${days.next}"] .planned-day-calendar`);
   await expect(note).toHaveText("📅 Kalender: Arzt · 09:00 · Kein Training");
   const colours = await note.evaluate((element) => [getComputedStyle(element).color, getComputedStyle(document.querySelector(".planned-week-summary")).color]);
@@ -208,7 +225,7 @@ test("@responsive a unit missed on a confirmed rest day is dropped, missing weat
   await expect(page.locator('#profileForm [name="weather_location"]')).toBeFocused();
   await page.goBack();
   await page.evaluate(() => { state.data.library = []; renderLibrary([]); });
-  await expect(page.locator("#library .context-empty")).toHaveText("Noch keine Einheiten in der Bibliothek. Der Coach legt hier Einheiten ab, wenn du sie planst.");
+  await expect(page.locator("#library .context-empty")).toHaveText("Noch keine Einheiten in der Bibliothek.");
 });
 
 test("@responsive the Monat switch shows the month grid and the calendar returns to the week", async ({ page, request }) => {

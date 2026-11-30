@@ -16,6 +16,9 @@ NOT_FOUND_ERROR = "Nicht gefunden."
 INTERNAL_SERVER_ERROR = "Interner Serverfehler."
 COMPETITION_NOT_FOUND_ERROR = "Wettkampf nicht gefunden."
 COACH_ABORTED_ERROR = "Die Coach-Anfrage wurde abgebrochen."
+# The in-app Coach is off unless IN_APP_COACH=on (athlete 2026-11-30, #4404).
+COACH_OFF_ERROR = "Der In-App-Coach ist ausgeschaltet."
+COACH_OFF_REASON = "coach_off"
 STRUCTURED_AUTHORIZATION_ERROR = (
     "Die strukturierte Coach-Autorisierung erlaubt diesen Schritt nicht."
 )
@@ -51,6 +54,11 @@ class AppError(Exception):
         self.reason = reason
         self.upstream_status: int | None = upstream_status
         self.retry_after_seconds: int | None = retry_after_seconds
+
+
+def coach_off_error() -> AppError:
+    """The refusal of every in-app Coach and model path while it is off (#4404)."""
+    return AppError(409, COACH_OFF_ERROR, reason=COACH_OFF_REASON)
 
 
 def upstream_public_status(upstream_status: int) -> tuple[int, str]:

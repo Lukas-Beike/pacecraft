@@ -777,6 +777,27 @@ class PushChecksTests(unittest.TestCase):
             "Morgenwerte", "Die Werte der Nacht sind da.", "#analysis/recovery"
         )
 
+    def test_with_the_coach_off_stored_automatic_turns_hold_back_no_push(self):
+        # #4404: no automatic turn runs while the in-app Coach is off, so the
+        # night values and a new session are announced at once.
+        self.service._coach_turns = lambda: False
+        self.connection.execute(
+            "INSERT OR REPLACE INTO kv VALUES ('coach_automatic_turns', ?, '')",
+            ('{"morning": true, "sessions": true}',),
+        )
+        self.connection.execute(
+            "INSERT INTO observations (metric, observed_on, state) "
+            "VALUES ('sleep_duration', '2026-11-22', 'active')"
+        )
+        self._at(9)
+        self._announced(
+            "Morgenwerte", "Die Werte der Nacht sind da.", "#analysis/recovery"
+        )
+        self._session("act_run", 100)
+        self._announced(
+            "Neue Einheit", "Eine neue Einheit ist synchronisiert.", "#plan/overview"
+        )
+
     def test_the_check_in_reminder_follows_tonights_sleep_and_never_a_stored_check_in(
         self,
     ):

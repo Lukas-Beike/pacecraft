@@ -21,7 +21,7 @@ function element(dataset = {}) {
 }
 
 // State and navigation run in one context, with a small page of five nav items and their panels.
-function router({ hash = "" } = {}) {
+function router({ hash = "", coachOff = false } = {}) {
   const panels = new Map(["chatPanel", "workoutsPanel", "nutritionPanel", "dataPanel", "settingsPanel", "profilePanel"].map((id) => [id, element()]));
   const items = new Map([["coach", "chatPanel"], ["plan", "workoutsPanel"], ["nutrition", "nutritionPanel"], ["analysis", "dataPanel"], ["more", "settingsPanel"]]
     .map(([route, panel]) => [route, element({ route, panel })]));
@@ -29,6 +29,8 @@ function router({ hash = "" } = {}) {
   const history = [];
   const location = { hash };
   const document = {
+    // `coach-off` on the root while the in-app Coach is off (#4404).
+    documentElement: { classList: { contains: (name) => coachOff && name === "coach-off" } },
     querySelectorAll(selector) {
       if (selector === ".nav-item, .panel") return [...items.values(), ...panels.values()];
       if (selector === ".nav-item") return [...items.values()];
@@ -112,6 +114,22 @@ test("a hash names a known route in any case, and a removed route falls back to 
     assert.equal(hashContainsKnownRoute(removed), false, removed);
   }
   assert.equal(hashContainsKnownRoute("#more"), true);
+});
+
+test("while the in-app Coach is off its routes and the fallback open the Kalender and the connections", () => {
+  // #4404: old links, bookmarks and push targets to the Coach still land somewhere useful.
+  const { context } = router({ coachOff: true });
+  const { routeFromHash, baseRoute } = context.AppRouter;
+  // Before the state arrives the routes stay as they are; the state decides.
+  assert.equal(routeFromHash("#coach"), "coach");
+  context.AppState.state.data = { coach: { in_app: false } };
+  for (const hash of ["#coach", "#Coach", "", "#unknown"]) assert.equal(routeFromHash(hash), "plan/overview", hash);
+  assert.equal(routeFromHash("#more/coach"), "more/connections");
+  assert.equal(routeFromHash("#more/app"), "more/app");
+  assert.equal(baseRoute(null), "plan");
+  // The redirect replaces the hash, so the address names the view that shows.
+  assert.equal(context.AppRouter.hashContainsKnownRoute("#coach"), false);
+  assert.equal(context.AppRouter.hashContainsKnownRoute("#plan/overview"), true);
 });
 
 test("the route parts fall back to the first plan segment and the connections section", () => {

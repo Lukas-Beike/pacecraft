@@ -104,7 +104,14 @@ class PublicBootstrapService:
             state = {
                 "state_versions": state_version_values,
                 "app": {"name": deps.app_name, "version": deps.app_version},
-                "messages": deps.coach_message_service().list(limit=100),
+                # While the in-app Coach is off its conversation stays stored but
+                # unread; the model settings stay inert and hidden (#4404).
+                "coach": {"in_app": deps.config.in_app_coach},
+                "messages": (
+                    deps.coach_message_service().list(limit=100)
+                    if deps.config.in_app_coach
+                    else []
+                ),
                 "messages_next_cursor": None,
                 "library": [],
                 "activities": [],

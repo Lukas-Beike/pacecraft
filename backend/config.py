@@ -192,6 +192,8 @@ class Config:
     # The MCP clients' addresses (#4389); empty keeps /mcp off.
     mcp_allowed_networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
     invalid_mcp_networks: int = 0
+    # ``IN_APP_COACH=on`` runs the in-app Coach; off by default (#4404).
+    in_app_coach: bool = False
 
     @property
     def wahoo_configured(self) -> bool:
@@ -452,4 +454,5 @@ def load_config(
         invalid_trusted_proxies=invalid_trusted_proxies,
         mcp_allowed_networks=mcp_networks,
         invalid_mcp_networks=invalid_mcp_networks,
+        in_app_coach=_env_bool(target, "IN_APP_COACH"),
     )
