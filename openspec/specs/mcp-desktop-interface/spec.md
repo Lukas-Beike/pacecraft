@@ -334,11 +334,11 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_revoked_credential_writes_nothing`
 
 ### Requirement: MD13 MCP results under the client's output cap
-The system SHALL keep every MCP read result under 42,000 characters (about 15,000 tokens, below Claude Code's default `MAX_MCP_OUTPUT_TOKENS` of 25,000), so a locked-down client that may not read spill files gets the whole answer; per-sample streams SHALL be omitted by default, every omitted part SHALL name the section and page that read it, and the in-app Coach's results SHALL stay unchanged (#4401).
+The system SHALL keep every MCP read result under 60,000 characters (about 20,000 tokens at 3 characters each, below Claude Code's default `MAX_MCP_OUTPUT_TOKENS` of 25,000), so a locked-down client that may not read spill files gets the whole answer; per-sample streams SHALL be omitted by default, every omitted part SHALL name the section and page that read it, and the in-app Coach's results SHALL stay unchanged (#4401).
 
 #### Scenario: Session analysis under the cap
 - **WHEN** an MCP client reads the coaching context, the activity detail, the nutrition day and the training report of a long run with laps and fuelling
-- **THEN** each result stays under 42,000 characters, the activity detail omits only its streams, and the analysis, zones, laps, comparable sessions, fuelling advice and the session intake's carbohydrates are in the results
+- **THEN** each result stays under 60,000 characters, the activity detail omits only its streams, and the analysis, zones, laps, comparable sessions, fuelling advice and the session intake's carbohydrates are in the results
 
 #### Scenario: Omitted part
 - **WHEN** a result would exceed the budget or holds a part read only on request
@@ -359,7 +359,7 @@ Evidence:
 - `tests/test_mcp.py:ResultSizeTests.test_large_parts_become_sections_with_pages`
 
 ### Requirement: MD16 Task-keyed context packs
-The system SHALL offer every MCP credential the read tool `read_context_pack` with the tasks `session_analysis`, `week_planning`, `meals` and `checkin` (#4401, epic #4403): one deterministic pack per task from the app's local reads, with `pack_version`, the facts that task needs, and the tools that read more, under 40,000 characters for a typical day, without an in-app Coach turn, request classification or `_request` envelope.
+The system SHALL offer every MCP credential the read tool `read_context_pack` with the tasks `session_analysis`, `week_planning`, `meals` and `checkin` (#4401, epic #4403): one deterministic pack per task from the app's local reads, with `pack_version`, the facts that task needs, and the tools that read more, at most 20,000 estimated tokens (60,000 characters at 3 per token) for a typical day, without an in-app Coach turn, request classification or `_request` envelope.
 
 #### Scenario: Session analysis pack
 - **WHEN** a client reads the `session_analysis` pack of a session, or of the newest one without a reference
@@ -367,11 +367,11 @@ The system SHALL offer every MCP credential the read tool `read_context_pack` wi
 
 #### Scenario: Week planning pack
 - **WHEN** a client reads the `week_planning` pack, with a day of the week or none for next week
-- **THEN** it gets the week's Monday to Sunday with the planned units of exactly that week, and as of today the planning brief, competitions, plans, calendar, current performance, recovery and daily planning context
+- **THEN** it gets the week's Monday to Sunday with the planned units of exactly that week and the last 4 whole weeks' block review (planned versus done, intensity, key sessions), and as of today the planning brief, competitions, plans, calendar, current performance, recovery and daily planning context
 
 #### Scenario: Meals and check-in packs
 - **WHEN** a client reads the `meals` pack of a day or of today, or the `checkin` pack of today (another day answers an error)
-- **THEN** the meals pack holds the day's diary, its energy card and the saved products, and the check-in pack holds recovery, the daily planning context, the day's planned units, recent feedback and weather
+- **THEN** the meals pack holds the day's diary, its energy card, the last 7 days' summaries and the saved products, and the check-in pack holds recovery, the daily planning context, the day's planned units, recent sessions, recent feedback and weather
 
 #### Scenario: Unknown task
 - **WHEN** a client names another task or an invalid date
@@ -381,3 +381,24 @@ Evidence:
 - `backend/coach/mcp_packs.py:McpContextPacks`
 - `backend/coach/mcp_surface.py:McpCoachSurface.call`
 - `tests/test_mcp.py:ResultSizeTests.test_a_session_analysis_reads_every_fact_under_the_cap`
+
+### Requirement: MD17 MCP-native skills and coaching texts
+The system SHALL serve the four skills as version 2 (`metadata.version` in the frontmatter, each file with its sha256 digest), each starting with its context pack, and SHALL keep the skills, prompts and playbooks free of tools MCP does not offer and of the in-app envelope: a Coach rule naming such a tool is left out, or reworded where it still holds over MCP (#4401).
+
+#### Scenario: Offered tools only
+- **WHEN** any skill file, prompt or playbook text is read over MCP
+- **THEN** every Coach tool it names is offered over MCP (or is `get_coaching_playbook` or `read_context_pack`), and it never names `clarify_coach_request`, `cancel_coach_request` or `source_message_ids`
+
+#### Scenario: Pack first
+- **WHEN** a client reads a skill's SKILL.md
+- **THEN** it starts with `read_context_pack` and that skill's task, and the frontmatter carries version 2
+
+#### Scenario: Rule kept in MCP wording
+- **WHEN** a playbook rule asks the athlete via the in-app clarification tool
+- **THEN** the MCP text asks the athlete directly with the same rule
+
+Evidence:
+- `backend/coach/mcp_surface.py:_offered_rules`
+- `backend/coach/mcp_surface.py:SKILL_VERSION`
+- `tests/test_mcp.py:SurfaceTests.test_playbooks_are_the_coach_texts_without_athlete_data`
+- `tests/test_mcp.py:SurfaceTests.test_skills_and_prompts_name_only_offered_tools`

@@ -79,6 +79,7 @@ _CONTEXT = {
         "local_planned_workouts",
         "local_feedback",
         "activity_feedback",
+        "activities",
         "weather",
     ),
 }
@@ -201,6 +202,15 @@ class McpContextPacks:
                 "read_nutrition",
                 {"energy": True, "date": min(day, self._today()).isoformat()},
             ),
+            # The week before, for the trend of intake against the targets.
+            "last_7_days": _read(
+                reads,
+                "read_nutrition",
+                {
+                    "start": (day - timedelta(days=6)).isoformat(),
+                    "end": day.isoformat(),
+                },
+            ).get("summaries"),
         }
 
     def _week(self, reads: CoachReadToolService, day: date | None) -> dict[str, Any]:
@@ -222,6 +232,11 @@ class McpContextPacks:
                 if isinstance(unit, dict)
                 and first <= str(unit.get("date") or "") <= last
             ],
+            # Planned versus done, intensity and key sessions of the last
+            # 4 whole weeks, the base the next week builds on.
+            "recent_block": _read(
+                reads, "get_training_report", {"sections": ["block_review"]}
+            ).get("block_review"),
         }
 
     def _day(self, value: Any) -> date | None:
