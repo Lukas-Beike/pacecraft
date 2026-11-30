@@ -462,6 +462,12 @@ class SurfaceTests(unittest.TestCase):
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
             self.assertEqual(entry["frontmatter"]["metadata"], {"version": "2"})
+        # No orphaned follow-up of a dropped sentence, no empty rule number
+        # (Gitar on #4411).
+        core = mcp_surface.coaching_text("coach")
+        for orphan in ("days=30", "current-data refresh", "very next Coach Chat"):
+            self.assertNotIn(orphan, core)
+        self.assertEqual(re.findall(r"(?m)^\d+[a-z]?\.\s+\d+[a-z]?\.\s", core), [])
 
     def test_skills_are_built_from_the_coach_texts(self) -> None:
         sources = {

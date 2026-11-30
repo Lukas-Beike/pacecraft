@@ -102,7 +102,8 @@ def _offered_rules(text: str) -> str:
         if set(re.findall(r"[a-z_]{4,}", sentence)) & _NOT_OFFERED:
             continue
         kept.append(sentence + (parts[index + 1] if index + 1 < len(parts) else ""))
-    return "".join(kept)
+    # A rule whose every sentence was left out leaves no empty number behind.
+    return re.sub(r"(?m)^\d+[a-z]?\.\s+(?=\d+[a-z]?\.\s)", "", "".join(kept))
 
 
 # Rules that hold over MCP once the in-app tool is not named (#4401).
@@ -111,6 +112,19 @@ _MCP_WORDING = {
     "adopt via save_zones (offer: adopt) only on request": (
         "the athlete adopts one in the app"
     ),
+    # Follow-ups of a dropped sentence about a tool MCP does not offer: the
+    # provider refresh (rule 6c) and the adaptive replan (rule 6e).
+    "For a Garmin catch-up after an outage or when the athlete asks for the "
+    "30-day history, pass days=30; normal automatic Garmin refreshes cover only "
+    "the latest two days. ": "",
+    "A current-data refresh covers Garmin and Wahoo and waits for them before "
+    "you answer. ": "",
+    "Only the athlete's very next Coach Chat message after the preview, if it "
+    "clearly asks to apply it, may apply the latest proposal to future local "
+    "workouts; after any other message, create a fresh preview and ask again. ": "",
+    "Synchronizing illness-pause events to Intervals.icu requires an explicit "
+    "named synchronization request in the same Coach Chat request and must set "
+    "sync_illness_to_intervals.": "",
 }
 
 
