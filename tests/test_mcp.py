@@ -619,6 +619,54 @@ class EndpointTests(unittest.TestCase):
                 _status, missing = self._modern("resources/read", token, {"uri": uri})
                 self.assertEqual(missing["error"]["code"], -32602)
 
+    def test_review_edge_cases_answer_protocol_errors(self) -> None:
+        token = self.store.create("Desktop", "read")["token"]
+        failed = self._post(
+            {"jsonrpc": "2.0", "id": 1, "method": "ping"}, "pcmcp_00000000_" + "A" * 43
+        )
+        status, _body, headers = failed.send_json.call_args.args
+        self.assertEqual(
+            (status, headers), (401, {"WWW-Authenticate": 'Bearer realm="pacecraft"'})
+        )
+        broken = _handler({}, {"Authorization": f"Bearer {token}"})
+        broken.read_body = Mock(return_value=b'{"jsonrpc": "2.0", "id": 1')
+        dispatch_route(self.routes, broken, "/mcp", method="POST")
+        status, body = broken.send_json.call_args.args[:2]
+        self.assertEqual((status, body["error"]["code"]), (400, -32700))
+        prompt = self._post(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "prompts/get",
+                "params": {"name": "session_analysis", "arguments": "x"},
+            },
+            token,
+        )
+        self.assertIn("result", prompt.send_json.call_args.args[1])
+        self._post(
+            {"jsonrpc": "2.0", "id": 3, "method": {"secret": "s3cret-value"}}, token
+        )
+        logged = json.dumps(
+            [
+                call.kwargs
+                for call in self.logger.warning.call_args_list
+                + self.logger.info.call_args_list
+            ]
+        )
+        self.assertNotIn("s3cret-value", logged)
+
+    def test_ipv6_default_gateways_are_read_too(self) -> None:
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (folder / "ipv6_route").write_text(
+            "00000000000000000000000000000000 00 00000000000000000000000000000000 00 "
+            "fd000000000000000000000000000001 00000400 00000000 00000000 00000003 eth0\n",
+            encoding="ascii",
+        )
+        self.assertEqual(
+            default_gateways(folder / "route", folder / "ipv6_route"),
+            (ipaddress.ip_address("fd00::1"),),
+        )
+
     def test_maintenance_refuses_mcp_during_a_restore(self) -> None:
         token = self.store.create("Desktop", "read")["token"]
 

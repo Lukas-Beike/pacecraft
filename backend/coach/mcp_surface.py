@@ -99,7 +99,7 @@ def prompts() -> list[dict[str, Any]]:
 def prompt(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
     if name not in PLAYBOOK_KINDS:
         raise AppError(400, "Unbekannter Prompt.", reason="unknown_prompt")
-    sport = (arguments or {}).get("sport")
+    sport = arguments.get("sport") if isinstance(arguments, dict) else None
     text = coaching_text(name, sport if isinstance(sport, str) else None)
     return {
         "description": f"Pacecraft {name}",
@@ -242,7 +242,10 @@ class McpCoachSurface:
                 "name": tool["name"],
                 "description": tool.get("description", ""),
                 "inputSchema": deepcopy(tool["parameters"]),
-                "annotations": {"readOnlyHint": True, "openWorldHint": False},
+                "annotations": {
+                    "readOnlyHint": MCP_SCOPES[tool["name"]] == MCP_READ,
+                    "openWorldHint": False,
+                },
             }
             for tool in self._dialogue_tools()
             if tool["name"] in offered

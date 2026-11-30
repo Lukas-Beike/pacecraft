@@ -84,18 +84,33 @@ class McpCredentialStore:
             str(record.get("check", "")), self._mac(str(record.get("id", "")))
         )
 
-    def _records(self, db: Any) -> list[dict[str, Any]]:
-        """The valid records; expired or foreign-key ones are deleted here."""
+    def _stored(self, db: Any) -> list[Any]:
         try:
             stored = json.loads(self._key_values.get(db, MCP_CREDENTIALS_KEY) or "[]")
         except ValueError:
             stored = []
-        stored = stored if isinstance(stored, list) else []
+        return stored if isinstance(stored, list) else []
+
+    def _records(self, db: Any) -> list[dict[str, Any]]:
+        """The valid records; expired or foreign-key ones are deleted here."""
+        stored = self._stored(db)
         now = self._now()
         records = [record for record in stored if self._valid(record, now)]
         if len(records) != len(stored):
             self._save(db, records)
         return records
+
+    def _read(self) -> tuple[list[dict[str, Any]], bool]:
+        """The valid records from a read snapshot, and whether any must go.
+
+        Reads take no writer lease, so MCP traffic does not wait behind a sync;
+        the writer is taken only when a record must be deleted or touched.
+        """
+        with self._database_manager().reader() as db:
+            stored = self._stored(db)
+        now = self._now()
+        records = [record for record in stored if self._valid(record, now)]
+        return records, len(records) != len(stored)
 
     def _save(self, db: Any, records: list[dict[str, Any]]) -> None:
         if records:
@@ -103,13 +118,21 @@ class McpCredentialStore:
         else:
             self._key_values.delete(db, MCP_CREDENTIALS_KEY)
 
-    def any_active(self) -> bool:
+    def _prune(self) -> None:
         with self._database_manager().unit_of_work() as db:
-            return bool(self._records(db))
+            self._records(db)
+
+    def any_active(self) -> bool:
+        records, stale = self._read()
+        if stale:
+            self._prune()
+        return bool(records)
 
     def list(self) -> list[dict[str, Any]]:
-        with self._database_manager().unit_of_work() as db:
-            return [_view(record) for record in self._records(db)]
+        records, stale = self._read()
+        if stale:
+            self._prune()
+        return [_view(record) for record in records]
 
     def create(self, label: Any, scope: Any) -> dict[str, Any]:
         text = label.strip() if isinstance(label, str) else ""
@@ -159,16 +182,24 @@ class McpCredentialStore:
         match = _TOKEN.fullmatch(text)
         credential_id = match.group(1) if match else ""
         digest = self._mac(text)
-        with self._database_manager().unit_of_work() as db:
-            records = self._records(db)
-            found = next(
-                (record for record in records if record["id"] == credential_id), None
-            )
-            expected = found["digest"] if found else _DUMMY_DIGEST
-            if not hmac.compare_digest(digest, expected) or found is None:
-                return None
-            now = self._now()
-            if now - float(found.get("last_used_at") or 0) >= _LAST_USED_STEP:
-                found["last_used_at"] = now
-                self._save(db, records)
+        records, stale = self._read()
+        found = next(
+            (record for record in records if record["id"] == credential_id), None
+        )
+        expected = found["digest"] if found else _DUMMY_DIGEST
+        if not hmac.compare_digest(digest, expected) or found is None:
+            if stale:
+                self._prune()
+            return None
+        if (
+            stale
+            or self._now() - float(found.get("last_used_at") or 0) >= _LAST_USED_STEP
+        ):
+            with self._database_manager().unit_of_work() as db:
+                current = self._records(db)
+                for record in current:
+                    if record["id"] == credential_id:
+                        record["last_used_at"] = self._now()
+                        found = record
+                self._save(db, current)
         return _view(found)

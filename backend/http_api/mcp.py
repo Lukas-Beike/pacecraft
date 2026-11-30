@@ -19,8 +19,10 @@ import base64
 import binascii
 import ipaddress
 import json
+import re
 import time
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +57,7 @@ _LIST_TTL_MS = 300_000
 _REQUESTS_PER_MINUTE = 120
 _FAILED_AUTH = (10, 900)
 _NOT_FOUND = "Nicht gefunden."
+_LOG_NAME = re.compile(r"[a-z][a-z0-9_/]{0,63}")
 
 
 class _RpcError(Exception):
@@ -86,13 +89,35 @@ def _header_value(raw: Any) -> str | None:
     return text
 
 
-def default_gateways(route_file: Path = Path("/proc/net/route")) -> tuple[Any, ...]:
-    """The host's IPv4 default gateways, through which NAT clients appear."""
+def _ipv6_gateways(route_file: Path) -> list[Any]:
+    """IPv6 default routes (destination ::/0) with a next hop."""
+    try:
+        lines = route_file.read_text(encoding="ascii").splitlines()
+    except OSError:
+        return []
+    gateways = []
+    for line in lines:
+        fields = line.split()
+        if len(fields) > 4 and fields[0] == "0" * 32 and fields[1] == "00":
+            try:
+                hop = ipaddress.IPv6Address(bytes.fromhex(fields[4]))
+            except ValueError:
+                continue
+            if not hop.is_unspecified:
+                gateways.append(hop)
+    return gateways
+
+
+def default_gateways(
+    route_file: Path = Path("/proc/net/route"),
+    ipv6_route_file: Path = Path("/proc/net/ipv6_route"),
+) -> tuple[Any, ...]:
+    """The host's default gateways, through which NAT clients appear."""
+    gateways: list[Any] = _ipv6_gateways(ipv6_route_file)
     try:
         lines = route_file.read_text(encoding="ascii").splitlines()[1:]
     except OSError:
-        return ()
-    gateways = []
+        return tuple(gateways)
     for line in lines:
         fields = line.split()
         if len(fields) > 2 and fields[1] == "00000000":
@@ -102,6 +127,14 @@ def default_gateways(route_file: Path = Path("/proc/net/route")) -> tuple[Any, .
             except ValueError:
                 continue
     return tuple(gateways)
+
+
+def _log_name(value: Any) -> str | None:
+    """A method or tool name for the log; anything else is not logged as sent."""
+    if value is None:
+        return None
+    text = str(value) if isinstance(value, str) else ""
+    return text if _LOG_NAME.fullmatch(text) else "other"
 
 
 def _rpc_result(request_id: Any, result: Any) -> dict[str, Any]:
@@ -140,7 +173,10 @@ class McpRoutes:
         logger: Any,
         app_version: str,
         gateways: tuple[Any, ...] = (),
+        read_gate: Callable[[], AbstractContextManager[Any]] = nullcontext,
     ) -> None:
+        # Tool reads run one at a time with the app's heavy view reads (#3029).
+        self._read_gate = read_gate
         self._config = config
         self._auth = session_auth_service
         self._credentials = credentials
@@ -260,8 +296,8 @@ class McpRoutes:
             raise AppError(413, "Anfrage zu groß.")
         try:
             return json.loads(handler.read_body(MCP_MAX_BODY_BYTES))
-        except ValueError, RecursionError:
-            return None
+        except (ValueError, RecursionError) as exc:
+            raise _RpcError(400, None, -32700, "Parse error") from exc
 
     def _post(self, handler: Any, _request: RouteRequest) -> None:
         """Answer one MCP JSON-RPC request from an allowed client.
@@ -292,9 +328,21 @@ class McpRoutes:
         with self._maintenance_gate.operation():
             if not self._credentials.any_active():
                 raise AppError(404, _NOT_FOUND)
-            credential = self._credential(handler)
-            message = self._message(handler)
             try:
+                credential = self._credential(handler)
+            except AppError as exc:
+                if exc.reason != "mcp_credential":
+                    raise
+                # A bearer challenge, not the login session's (MCP clients read it).
+                handler.send_json(
+                    401,
+                    {"error": exc.message, "reason": exc.reason},
+                    {"WWW-Authenticate": 'Bearer realm="pacecraft"'},
+                )
+                return
+            message: Any = None
+            try:
+                message = self._message(handler)
                 status, answer, tool = self._dispatch(handler, credential, message)
                 outcome = "ok"
             except _RpcError as error:
@@ -305,8 +353,10 @@ class McpRoutes:
         self._log(
             outcome,
             credential=credential["id"],
-            method=message.get("method") if isinstance(message, dict) else None,
-            tool=tool,
+            method=_log_name(
+                message.get("method") if isinstance(message, dict) else None
+            ),
+            tool=_log_name(tool),
             duration_ms=round((time.perf_counter() - started) * 1000, 1),
         )
         if answer is None:
@@ -443,9 +493,10 @@ class McpRoutes:
         self, credential: dict[str, Any], name: str, params: dict[str, Any]
     ) -> dict[str, Any]:
         try:
-            result = self._surface.call(
-                credential["scope"], name, params.get("arguments") or {}
-            )
+            with self._read_gate():
+                result = self._surface.call(
+                    credential["scope"], name, params.get("arguments") or {}
+                )
         except AppError as exc:
             reason = getattr(exc, "reason", None) or "tool_failed"
             return _tool_result(

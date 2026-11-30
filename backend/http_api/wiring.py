@@ -709,6 +709,7 @@ def _mcp_routes(ctx: Any, session_auth_service: Callable[[], Any]) -> McpRoutes:
         ctx.logger,
         ctx.app_version,
         default_gateways(),
+        ctx.heavy_read_gate.held,
     )
 
 
