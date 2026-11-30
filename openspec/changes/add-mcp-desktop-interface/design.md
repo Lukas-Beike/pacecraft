@@ -142,6 +142,64 @@ relays to the session, and only the session talks to Pacecraft.
   cloud) and the phone app's own connectors cannot reach the private network
   and are not supported.
 
+### D2b Preferred isolation: the phone session in its own container
+
+The phone session preferably runs as a headless Claude Code CLI in its own
+Docker container (for example on the Unraid host). The container is a real
+boundary; folder permissions and deny rules are not (the Claude Code docs say
+a deny rule removes a tool from the context but is no security boundary).
+D2a stays the fallback for a plain VM.
+
+This variant is documentation plus an example `Dockerfile` and
+`compose.yaml` under `docs/examples/coach-container/`, built locally by the
+athlete. CI builds and publishes no image for it.
+
+Facts from the Claude Code documentation (remote-control, authentication,
+permissions), as relayed by the orchestrator on 2026-11-30:
+- `claude remote-control` is the server mode and asks a one-time y/n
+  confirmation.
+- A `claude setup-token` / `CLAUDE_CODE_OAUTH_TOKEN` login cannot establish
+  Remote Control sessions; it needs `/login` with claude.ai, and the
+  credentials live in `~/.claude/.credentials.json`.
+- It exits after about 10 minutes without network.
+- It does not work with `ANTHROPIC_BASE_URL` or
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`; the example sets neither.
+
+Design:
+- **Image:** a small local build with Node (pinned Claude Code version),
+  Python and `scripts/pacecraft_mcp_bridge.py` copied in at build time; a
+  non-root user `coach`; the coaching folder of D2a baked in
+  (`/home/coach/pacecraft-coach` with `.mcp.json`, `.claude/settings.json`).
+- **Settings:** allow only `mcp__pacecraft__*`; deny `Bash`, `Edit`, `Write`,
+  `NotebookEdit`, `Read`, `Glob`, `Grep`, `WebFetch`, `WebSearch` and `Agent`;
+  start with `--strict-mcp-config --mcp-config .mcp.json`. The deny rules
+  keep these tools out of the context; the container is the boundary.
+- **One volume, nothing else from the host:** a named volume mounted at
+  `/home/coach/.claude` holds only the Claude Code login and the MCP token
+  file (`/home/coach/.claude/pacecraft-mcp-token`, mode 600). No bind mounts,
+  no Docker socket, no other host paths.
+- **One-time setup:** `docker run -it` (or `docker compose run`) with the
+  volume for `/login` with claude.ai, the remote-control y/n confirmation, and
+  writing the MCP token into the token file from stdin (never as a build
+  argument or environment variable).
+- **Run:** `command: claude remote-control` in the coaching folder with the
+  strict MCP flags, `restart: unless-stopped`, `read_only: true` root
+  filesystem with a small `tmpfs` for `/tmp`, `cap_drop: [ALL]`,
+  `security_opt: [no-new-privileges:true]`, `stdin_open` and `tty: true` only
+  if a TTY turns out to be needed.
+- **Network:** the bridge already contacts only private addresses and the app
+  can narrow `MCP_ALLOWED_NETWORKS` to the container's address. Restricting
+  egress to the app and Anthropic is added only if Unraid allows it simply
+  (for example a dedicated Docker network plus `DOCKER-USER` firewall rules);
+  otherwise the docs state that egress is not restricted and the container
+  boundary, the tool lockdown and the server gate remain the controls.
+
+Unverified, to be confirmed only by a live test by the athlete after slice 1
+ships: whether `claude remote-control` needs a TTY in a container, whether it
+runs unattended there after the one-time confirmation, and whether it
+reconnects after a container restart without a new `/login`. The docs mark
+these points as unverified until then.
+
 ### D3 Credential
 
 - Created only by an authenticated browser session with CSRF token and

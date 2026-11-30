@@ -14,6 +14,7 @@
 - [ ] 2.4 Desktop bridge script with URL policy and tests (MD7)
 - [ ] 2.5 Settings section; `docs/setup.md`, `README.md`, regenerated `docs/api-routes.md`
 - [ ] 2.5a Phone setup in `docs/setup.md` (MD8): separate OS user, coaching folder, token file permissions, lockdown settings and strict MCP config as a checked example, base URL (LAN or tailnet name), Remote Control start verified against current Claude Code docs, machine-on and cloud-session notes
+- [ ] 2.5b Preferred container variant (design D2b): `docs/examples/coach-container/Dockerfile` and `compose.yaml` (non-root, read-only, one `~/.claude` volume, no other host mount, restart policy, lockdown settings), one-time `/login` steps, egress note, TTY and unattended Remote Control marked unverified; run `docker compose config` on the example where available and record it otherwise as a gap; no CI build
 - [ ] 2.6 Focused tests, Ruff, mypy, affected browser tests; record unavailable checks as gaps
 
 ## 3. Slice 2: write tools under the gate
