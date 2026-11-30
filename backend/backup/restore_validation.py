@@ -11,6 +11,7 @@ from typing import Any
 
 from backend.db.migrations import OlderSchemaError, migrate_schema
 from backend.errors import AppError
+from backend.provider_credentials import MCP_CREDENTIALS_KEY
 
 
 @dataclass(frozen=True)
@@ -135,8 +136,10 @@ class DatabaseRestoreValidationService:
                 )
             # A restored database needs the same invariants as a started one.
             self._config.startup_invariants(connection)
-            # Sessions from the backup must never survive a restore.
+            # Sessions and MCP credentials from the backup must never survive a
+            # restore; both go in this one transaction (#4389).
             connection.execute("DELETE FROM sessions")
+            connection.execute("DELETE FROM kv WHERE key = ?", (MCP_CREDENTIALS_KEY,))
             connection.commit()
         except Exception:
             connection.rollback()

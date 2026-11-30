@@ -22,6 +22,9 @@ class Access(StrEnum):
     PUBLIC = "public"
     SESSION = "session"
     SESSION_CSRF = "session+csrf"
+    # The MCP endpoint (#4389): its own network and bearer checks, never a
+    # session cookie or CSRF token.
+    MCP_BEARER = "mcp-bearer"
 
 
 # The reviewed list of API routes that answer without a session: health,
@@ -71,9 +74,12 @@ PUBLIC_API_ROUTES = frozenset(
     }
 )
 
+# The reviewed MCP routes; no other route may take the MCP bearer access.
+MCP_ROUTES = frozenset({("GET", "/mcp"), ("POST", "/mcp")})
+
 _METHOD_ACCESS = {
-    "GET": {Access.PUBLIC, Access.SESSION},
-    "POST": {Access.PUBLIC, Access.SESSION_CSRF},
+    "GET": {Access.PUBLIC, Access.SESSION, Access.MCP_BEARER},
+    "POST": {Access.PUBLIC, Access.SESSION_CSRF, Access.MCP_BEARER},
     "PUT": {Access.SESSION_CSRF},
 }
 # "{name}" matches one path segment; "{name:regex}" matches the regex.
@@ -121,6 +127,10 @@ class Route:
             (self.method, self.path) in PUBLIC_API_ROUTES
         ):
             raise ValueError(f"{self.method} {self.path} public status is not reviewed")
+        if (self.access is Access.MCP_BEARER) != (
+            (self.method, self.path) in MCP_ROUTES
+        ):
+            raise ValueError(f"{self.method} {self.path} MCP status is not reviewed")
         if self.heavy != (self.method == "GET" and self.path in HEAVY_READ_ROUTES):
             raise ValueError(f"{self.method} {self.path} heavy status is not decided")
         if self.replayable != ((self.method, self.path) in REPLAYABLE_ROUTES):
@@ -170,6 +180,7 @@ _ACCESS_LABELS = {
     Access.PUBLIC: "Public",
     Access.SESSION: "Session",
     Access.SESSION_CSRF: "Session + CSRF",
+    Access.MCP_BEARER: "MCP bearer",
 }
 # Where the request handler enters the maintenance operation gate.
 _GATE_LABELS = {"GET": "no", "PUT": "before access"}
@@ -184,6 +195,8 @@ def _handler(route: Route) -> Any:
 def _gate(route: Route) -> str:
     if route.method in _GATE_LABELS:
         return _GATE_LABELS[route.method]
+    if route.access is Access.MCP_BEARER:
+        return "inside, after the network check"
     return "after access" if route.gated and route.access is not Access.PUBLIC else "no"
 
 

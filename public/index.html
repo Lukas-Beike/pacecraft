@@ -515,6 +515,29 @@
                 <div class="connection-actions"><button data-check-button="anthropic" class="secondary-button" type="button">Verbindung prüfen</button></div>
               </div>
             </details>
+            <details id="connection-mcp" class="connection-card">
+              <summary><strong>MCP</strong><span id="mcpConnectionStatus" class="connection-chip is-unchecked" data-state="unchecked">Nicht geprüft</span></summary>
+              <div class="connection-card-body">
+                <div class="connection-card-status">
+                  <small id="mcpConnectionDetail" hidden></small>
+                  <ul id="mcpCredentialList" class="connection-lines mcp-credentials"></ul>
+                </div>
+                <section id="mcpTokenOnce" class="credential-form" aria-label="Neuer Zugang" hidden>
+                  <div class="credential-row-head"><strong id="mcpTokenLabel"></strong><span id="mcpTokenScope" class="credential-source"></span></div>
+                  <input id="mcpTokenValue" type="text" readonly autocomplete="off" spellcheck="false" aria-label="Zugangsschlüssel">
+                  <button id="mcpTokenCopy" class="secondary-button" type="button">Kopieren</button>
+                </section>
+                <form id="mcp-credential-form" class="credential-form" autocomplete="off" aria-label="MCP-Zugang erstellen">
+                  <label for="mcpCredentialLabel">Name</label>
+                  <input id="mcpCredentialLabel" type="text" maxlength="60" autocomplete="off" spellcheck="false">
+                  <fieldset class="chip-field"><legend>Rechte</legend><div class="chip-group"><label class="chip"><input type="radio" name="mcpScope" value="read" checked><span>Lesen</span></label><label class="chip"><input type="radio" name="mcpScope" value="read_write"><span>Schreiben</span></label></div></fieldset>
+                  <label for="mcpCredentialPassword">App-Passwort</label>
+                  <input id="mcpCredentialPassword" type="password" autocomplete="current-password" spellcheck="false">
+                  <p id="mcpCredentialError" class="credential-error" role="alert" hidden></p>
+                  <button id="mcpCredentialSubmit" class="push-button" type="submit">Zugang erstellen</button>
+                </form>
+              </div>
+            </details>
             <details id="connection-yazio" class="connection-card">
               <summary><strong>Yazio</strong><span id="yazioConnectionStatus" class="connection-chip">Status wird geladen…</span></summary>
               <div class="connection-card-body">

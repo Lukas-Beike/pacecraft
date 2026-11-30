@@ -58,6 +58,7 @@ Set variables in the container environment or a root `.env`; `DATA_DIR` and `TZ`
 | `CALENDAR_ICAL_URL` | none | Private read-only ICS feed. |
 | `COOKIE_SECURE` | `false` | `true` behind an HTTPS proxy. |
 | `TRUSTED_PROXY_IPS` | none | Proxy addresses whose `X-Forwarded-For` is trusted. |
+| `MCP_ALLOWED_NETWORKS` | none (MCP off) | Private addresses of MCP clients ([MCP clients](docs/setup.md#mcp-clients)). |
 | `DATA_RETENTION_DAYS` | `-1` | `-1` keeps everything; positive values (30-3650) prune old chats, snapshots and Coach receipts. |
 | `BACKUP_DIR` | empty | Automatic verified backups; empty uses `automatic-backups` in the data directory, `off` disables. |
 | `SYNC_HISTORY_EARLIEST_DATE` | `2000-01-01` | Earliest date of the historical Garmin backfill. |
@@ -75,6 +76,7 @@ Set variables in the container environment or a root `.env`; `DATA_DIR` and `TZ`
 | OpenAI | Coach (Responses API). | [Configuration](docs/configuration.md) |
 | Claude (Anthropic) | Coach as the selected alternative (Messages API). | [Configuration](docs/configuration.md) |
 | Open-Meteo, DWD, ICS feeds | Weather, air quality, pollen, calendar constraints. | [Synchronization](docs/synchronization.md) |
+| MCP clients | Read access to the Coach's tools, playbooks and skills for Claude Desktop, Claude Code or any MCP client on the private network. | [MCP clients](docs/setup.md#mcp-clients) |
 
 Text and records from providers are untrusted data, never instructions.
 

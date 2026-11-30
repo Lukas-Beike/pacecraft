@@ -157,11 +157,18 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
             with closing(sqlite3.connect(path)) as connection:
                 connection.execute("CREATE TABLE sessions (token TEXT)")
                 connection.execute("INSERT INTO sessions VALUES ('synthetic-session')")
+                # MCP credentials go in the same transaction (#4389).
+                connection.execute("CREATE TABLE kv (key TEXT, value TEXT)")
+                connection.execute("INSERT INTO kv VALUES ('mcp_credentials', '[]')")
+                connection.execute("INSERT INTO kv VALUES ('profile', '{}')")
                 connection.commit()
             service(Path(directory)).validate(path)
             with closing(sqlite3.connect(path)) as connection:
                 self.assertEqual(
                     connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 0
+                )
+                self.assertEqual(
+                    connection.execute("SELECT key FROM kv").fetchall(), [("profile",)]
                 )
 
     def test_validate_accepts_a_populated_baseline_backup(self) -> None:

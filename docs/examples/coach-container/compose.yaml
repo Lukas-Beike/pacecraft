@@ -1,0 +1,30 @@
+# Phone coaching session (#4389); see docs/setup.md, "Coaching from the phone".
+# Build and start from the repository root:
+#   docker compose -f docs/examples/coach-container/compose.yaml build --build-arg CLAUDE_CODE_VERSION=<version>
+services:
+  pacecraft-coach:
+    build:
+      context: ../../..
+      dockerfile: docs/examples/coach-container/Dockerfile
+    image: pacecraft-coach:local
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      # The app's base URL as this container reaches it: its LAN address, or a
+      # tailnet name over HTTPS. Never a public address.
+      PACECRAFT_URL: http://192.168.1.20:8090
+    volumes:
+      # The only mount: the Claude Code login and the MCP token file.
+      - coach-claude:/home/coach/.claude
+    # Unverified: only if Remote Control turns out to need a terminal.
+    # tty: true
+    # stdin_open: true
+
+volumes:
+  coach-claude:

@@ -14,6 +14,10 @@ from dataclasses import dataclass
 # Effect classes (backend/coach/capabilities.py).
 READ = "read"
 CONTROL = "control"
+# The MCP credential scope that offers a tool (#4389); a tool without one is
+# never offered over MCP, so a new tool stays excluded until reviewed.
+MCP_READ = "read"
+MCP_READ_WRITE = "read_write"
 PROVIDER_READ_JOB = "provider_read_job"
 REMOTE_WRITE = "remote_write"
 CONDITIONAL_REMOTE_WRITE = "conditional_remote_write"
@@ -84,6 +88,7 @@ class ToolSpec:
     self_guarded: bool = False  # the plan check runs inside the tool
     mutates_profile: bool = False  # runs under the profile coordinator
     external_food_lookup: bool = False  # may call the food database
+    mcp: str | None = None  # the lowest MCP scope offering it; None: not offered
     # The specification requirements the tool serves, as
     # "<capability>/<requirement id>" or "<capability>/<requirement title>".
     requirements: tuple[str, ...] = ()
@@ -94,6 +99,7 @@ def _read(
     owner: str = READS,
     *,
     external_food_lookup: bool = False,
+    mcp: str | None = None,
     requirements: tuple[str, ...] = (),
 ) -> ToolSpec:
     return ToolSpec(
@@ -101,24 +107,31 @@ def _read(
         owner,
         READ,
         external_food_lookup=external_food_lookup,
+        mcp=mcp,
         requirements=requirements,
     )
 
 
 TOOL_SPECS: tuple[ToolSpec, ...] = (
-    _read("read_coach_context", requirements=("coach-context-and-provenance/CP4",)),
+    _read(
+        "read_coach_context",
+        mcp=MCP_READ,
+        requirements=("coach-context-and-provenance/CP4",),
+    ),
     _read(
         "read_profile",
+        mcp=MCP_READ,
         requirements=(
             "athlete-profile-and-checkins/AP1",
             "athlete-profile-and-checkins/AP2",
         ),
     ),
-    _read("read_training_state", requirements=(TL6,)),
-    _read("list_recent_activities", requirements=(CP7,)),
-    _read("get_activity_details", requirements=(CP7,)),
+    _read("read_training_state", mcp=MCP_READ, requirements=(TL6,)),
+    _read("list_recent_activities", mcp=MCP_READ, requirements=(CP7,)),
+    _read("get_activity_details", mcp=MCP_READ, requirements=(CP7,)),
     _read(
         "get_training_report",
+        mcp=MCP_READ,
         requirements=(
             CP7,
             "competitions-and-seasons/CS7",
@@ -126,26 +139,37 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ),
     _read(
         "read_training_records",
+        mcp=MCP_READ,
         requirements=(
             "athlete-profile-and-checkins/AP8",
             AP9,
             "athlete-profile-and-checkins/AP10",
         ),
     ),
-    _read("list_workout_library", requirements=(TL6,)),
+    _read("list_workout_library", mcp=MCP_READ, requirements=(TL6,)),
     _read(
         "list_planned_workouts",
+        mcp=MCP_READ,
         requirements=("training-library/TL5", TL6),
     ),
-    _read("list_change_history", requirements=("change-history-and-undo/HU2",)),
+    _read(
+        "list_change_history",
+        mcp=MCP_READ,
+        requirements=("change-history-and-undo/HU2",),
+    ),
     _read(
         "list_competitions",
+        mcp=MCP_READ,
         requirements=(
             "competitions-and-seasons/CS2",
             "coach-context-and-provenance/CP1",
         ),
     ),
-    _read("list_training_plans", requirements=("training-plans-and-adaptation/TP4",)),
+    _read(
+        "list_training_plans",
+        mcp=MCP_READ,
+        requirements=("training-plans-and-adaptation/TP4",),
+    ),
     _read("get_sync_job", SYNC, requirements=("coach-context-and-provenance/CP6",)),
     # It contacts the provider (a Garmin check logs in), so it is no plain read:
     # only a turn started by the athlete's own message offers it.
@@ -159,10 +183,12 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ),
     _read(
         "read_nutrition",
+        mcp=MCP_READ,
         requirements=(CA1, CA2),
     ),
     _read(
         "list_incomplete_nutrition_products",
+        mcp=MCP_READ,
         requirements=(
             "food-catalog-and-meal-library/Coach fills empty product fields",
             CA1,
@@ -711,3 +737,4 @@ EXTERNAL_FOOD_LOOKUP_TOOLS = _names(lambda spec: spec.external_food_lookup)
 SYNC_TOOL_NAMES = _names(lambda spec: spec.owner == SYNC)
 OPERATION_LABELS = {spec.name: spec.done for spec in TOOL_SPECS if spec.done}
 ACTION_LABELS = {spec.name: spec.action for spec in TOOL_SPECS if spec.action}
+MCP_SCOPES = {spec.name: spec.mcp for spec in TOOL_SPECS if spec.mcp}

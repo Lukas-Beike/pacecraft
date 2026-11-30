@@ -12,6 +12,8 @@ function showLogin() {
   // Another session reads its own equipment (#2809).
   updateStatusSources({ equipment: null });
   clearStateSnapshot();
+  // A new MCP token is shown once; a logout or expired session never leaves it on screen.
+  globalThis.hideMcpToken?.();
   state.chatGeneration += 1;
   state.loadSequence += 1;
   state.pendingLoads.clear();

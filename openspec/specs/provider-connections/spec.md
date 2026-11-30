@@ -659,6 +659,10 @@ Evidence: `public/sync-status.js::providerRequiresManualAttention`; `public/sync
 
 Each credential field SHALL state its source ("In der App gespeichert", "Server-Einstellung", "Nicht eingerichtet"), show its current value only for the base URLs of OpenAI and Anthropic, the Intervals.icu athlete id, the Wahoo client id and the Garmin key expiry, and offer "Entfernen" only for a value stored in the app.
 
+#### Scenario: MCP card
+- **WHEN** Anbindungen shows the "MCP" card
+- **THEN** it lists each MCP credential's name, rights, creation and last use with a trash icon at the row's end (`Widerrufen: <Name>`, confirmed as "Zugang widerrufen?"), creates one with name, rights and the APP_PASSWORD, shows the new token once in the card until it closes, and names why MCP is off (mcp-desktop-interface)
+
 #### Scenario: Garmin login
 - **WHEN** the login answers `mfa_required`, or the code step answers 409
 - **THEN** the code form is shown, or the login form returns with the server message; both requests use a 55-second deadline

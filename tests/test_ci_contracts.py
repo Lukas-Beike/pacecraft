@@ -13,6 +13,7 @@ import tempfile
 import textwrap
 import tomllib
 import unittest
+from datetime import date
 from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from unittest import mock
@@ -448,6 +449,43 @@ class WorkflowSourceTests(unittest.TestCase):
         self.assertIn("needs: [source, e2e, e2e_weekdays]\n", aggregate)
         self.assertIn('if [[ "$WEEKDAYS_RESULT" != "success" ]]; then', aggregate)
 
+    def test_calendar_edge_days_run_daily_and_on_request_never_on_a_pull_request(self):
+        # #4291: the days of e2e/clock-days.json run in a workflow of their own, so no PR pays
+        # their minutes and no required check changes; a failure opens or updates one issue.
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/calendar-edges.yml").read_text(
+            encoding="utf-8"
+        )
+        trigger = workflow.split("\njobs:\n", 1)[0]
+        self.assertIn("schedule:", trigger)
+        self.assertIn("workflow_dispatch:", trigger)
+        self.assertNotIn("pull_request", trigger)
+        self.assertNotIn("push:", trigger)
+        # Every job hangs on "days", which only the develop ref passes (a dispatch elsewhere skips all).
+        self.assertIn("if: github.ref == 'refs/heads/develop'", workflow)
+        self.assertIn("needs: [days, image]", workflow)
+        self.assertIn("matrix: ${{ fromJSON(needs.days.outputs.matrix) }}", workflow)
+        self.assertIn("fail-fast: false\n", workflow)
+        self.assertIn('--project desktop --today "$DAY" --clock-pinned', workflow)
+        self.assertIn("issues: write", workflow.split("  report:\n", 1)[1])
+        self.assertNotIn("issues: write", workflow.split("  report:\n", 1)[0])
+        days = json.loads((root / "e2e/clock-days.json").read_text(encoding="utf-8"))
+        dates = [day["date"] for day in days]
+        self.assertEqual(len(dates), len(set(dates)))
+        parsed = [date.fromisoformat(value) for value in dates]
+        self.assertIn(date(2026, 11, 30), parsed)  # the regression day (#4392)
+        self.assertTrue(any(day.month == 2 and day.day == 29 for day in parsed))
+        self.assertTrue(any(day.month == 2 and day.day == 28 for day in parsed))
+        self.assertTrue(any(day.month == 12 and day.day == 31 for day in parsed))
+        self.assertTrue(any(day.day == 31 and day.month != 12 for day in parsed))
+        self.assertTrue(any(day.day == 30 for day in parsed))
+        # Both Europe/Berlin switches: the last Sundays of March and October.
+        for month in (3, 10):
+            sundays = [
+                day for day in parsed if day.month == month and day.weekday() == 6
+            ]
+            self.assertTrue(any(day.day + 7 > 31 for day in sundays), month)
+
     def test_e2e_fixtures_reuse_slot_networks_created_before_the_browser(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github/workflows/publish-container.yml").read_text(
@@ -678,7 +716,8 @@ class WorkflowSourceTests(unittest.TestCase):
                     re.compile(r"^\s*(run: +)?npm (ci|install)\b", re.MULTILINE),
                 )
                 installs += workflow.count("run: bash .github/scripts/npm_ci_retry.sh")
-        self.assertEqual(installs, 5)  # the pinned weekdays' own job (#4210)
+        # The pinned weekdays' own job (#4210) and the calendar edge days' (#4291).
+        self.assertEqual(installs, 6)
         script = (root / ".github/scripts/npm_ci_retry.sh").read_text(encoding="utf-8")
         self.assertIn("ci --ignore-scripts", script)
         self.assertIn('attempts="${NPM_CI_ATTEMPTS:-3}"', script)

@@ -5,7 +5,7 @@ const { test } = require("node:test");
 const { babelParse, traverse, extractFunctions } = require("./frontend-harness.cjs");
 
 const PUBLIC = path.join(__dirname, "../public");
-const DANGER_LABELS = new Set(["Löschen", "Entfernen", "Ausmustern", "Zurücksetzen", "Verwerfen", "Trennen", "Endgültig löschen", "Wiederherstellen"]);
+const DANGER_LABELS = new Set(["Löschen", "Entfernen", "Ausmustern", "Zurücksetzen", "Verwerfen", "Trennen", "Endgültig löschen", "Wiederherstellen", "Widerrufen"]);
 
 // Every confirmation names its question in a title and its action as a verb (#3934 G-02): no
 // "Aktion bestätigen" and no "Bestätigen" button, and the text is not the title again.
