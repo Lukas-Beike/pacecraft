@@ -6,13 +6,15 @@ with the bearer token; the JSON response is written to stdout as one line.
 
 Usage::
 
-    python pacecraft_mcp_bridge.py --url http://192.168.1.20:8080 \
+    python pacecraft_mcp_bridge.py --url http://<lan-ip>:8080 \
         --token-file ~/.pacecraft/mcp-token
 
-Rules: stdlib only (Python 3.10+). The token comes from a file only its user
-can read (POSIX). Plain ``http://`` needs an IP literal; a hostname needs
-``https://`` with certificate verification. Before every connection the host is
-resolved and refused unless every address is loopback or private; the
+Rules: stdlib only (Python 3.10+). The token comes from a regular file inside
+your home directory that only you can read (POSIX). The URL is rebuilt from a
+validated scheme, host and port; its path is always ``/mcp``. Plain ``http://``
+needs an IP literal; a hostname needs ``https://`` with certificate
+verification. Before every connection the host is resolved and refused unless
+every address is non-global (loopback, private, shared or link-local); the
 connection goes to the vetted address itself. No cookies, no redirects, and
 neither the token nor message bodies are ever printed.
 """
@@ -33,18 +35,11 @@ import sys
 import urllib.parse
 
 TOKEN_PATTERN = re.compile(r"^pcmcp_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$")
-ALLOWED_NETWORKS = tuple(
-    ipaddress.ip_network(net)
-    for net in (
-        "127.0.0.0/8",
-        "::1/128",
-        "10.0.0.0/8",
-        "172.16.0.0/12",
-        "192.168.0.0/16",
-        "100.64.0.0/10",
-        "fc00::/7",
-    )
+HOSTNAME_PATTERN = re.compile(
+    r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)"
+    r"(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
 )
+MCP_PATH = "/mcp"
 POSIX = os.name != "nt"  # mode and owner checks of the token file
 TIMEOUT_SECONDS = 60
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
@@ -83,10 +78,20 @@ def is_ip_literal(host: str) -> bool:
     return True
 
 
+def check_host(host: str, tls: bool) -> None:
+    """An IP literal, or over https a strictly formed host name."""
+    if is_ip_literal(host):
+        return
+    if not tls:
+        raise Refused("a hostname requires https://")
+    if not HOSTNAME_PATTERN.match(host):
+        raise Refused("invalid host name")
+
+
 def parse_url(url: str) -> tuple[bool, str, int, str]:
     """Return (tls, host, port, path) or raise Refused."""
-    parts = urllib.parse.urlsplit(url)
     try:
+        parts = urllib.parse.urlsplit(url)
         port = parts.port
         host = parts.hostname
     except ValueError as exc:
@@ -97,13 +102,16 @@ def parse_url(url: str) -> tuple[bool, str, int, str]:
         raise Refused("URL must not contain user information")
     if parts.query or parts.fragment:
         raise Refused("URL must not contain a query or fragment")
+    if parts.path.rstrip("/") not in ("", MCP_PATH):
+        raise Refused("URL path must be empty or /mcp")
     tls = parts.scheme == "https"
-    if not tls and not is_ip_literal(host):
-        raise Refused("a hostname requires https://")
-    path = parts.path.rstrip("/")
-    if not path.endswith("/mcp"):
-        path += "/mcp"
-    return tls, host, port or (443 if tls else 80), path
+    host = host.lower()
+    check_host(host, tls)
+    if port is None:
+        port = 443 if tls else 80
+    if not 1 <= port <= 65535:
+        raise Refused("invalid port")
+    return tls, host, port, MCP_PATH
 
 
 def vet_address(host: str, port: int) -> str:
@@ -117,18 +125,26 @@ def vet_address(host: str, port: int) -> str:
         address = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
         mapped = getattr(address, "ipv4_mapped", None)
         addresses.append(mapped or address)
-    if not addresses or not all(
-        any(a in net for net in ALLOWED_NETWORKS) for a in addresses
+    if not addresses or any(
+        a.is_global or a.is_multicast or a.is_unspecified for a in addresses
     ):
         raise Refused("host resolves to a non-private address")
     return str(addresses[0])
 
 
 def read_token(path: str) -> str:
-    """Open first, check the open descriptor, then read from that same one."""
+    """Open a file inside the home directory, check the descriptor, then read it."""
+    home = os.path.normcase(os.path.realpath(os.path.expanduser("~")))
+    resolved = os.path.realpath(os.path.expanduser(path))
+    try:
+        inside = os.path.commonpath([home, os.path.normcase(resolved)]) == home
+    except ValueError:
+        inside = False
+    if not inside:
+        raise Refused("token file must be inside your home directory")
     fd = None
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(resolved, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise Refused("token file is not a regular file")

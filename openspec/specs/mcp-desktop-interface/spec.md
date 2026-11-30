@@ -14,7 +14,7 @@ The system SHALL serve MCP revision 2026-07-28 (stateless Streamable HTTP; legac
 - **THEN** `/mcp` answers 404 and executes nothing
 
 #### Scenario: Refused allowlist entries
-- **WHEN** `MCP_ALLOWED_NETWORKS` holds an entry that is not loopback or private, is `0.0.0.0/0` or `::/0`, contains a `TRUSTED_PROXY_IPS` address, contains loopback while a trusted proxy is configured, or contains the container's readable default gateway
+- **WHEN** `MCP_ALLOWED_NETWORKS` holds an entry with a globally routable address, wider than `/8` (IPv4) or `/7` (IPv6), contains a `TRUSTED_PROXY_IPS` address, contains loopback while a trusted proxy is configured, or contains the container's readable default gateway
 - **THEN** MCP stays off (404), the Settings card names the reason, and the app keeps running
 
 #### Scenario: Address outside the list
@@ -130,10 +130,10 @@ Evidence:
 - `tests/test_mcp.py:EndpointTests.test_network_origin_bearer_and_shape_checks`
 
 ### Requirement: MD7 Client bridge
-The repository SHALL provide a stdlib-only stdio bridge that takes the app's base URL as configuration, contacts only hosts resolving to loopback or private addresses, accepts plain HTTP only for IP literals and requires verified HTTPS for hostnames, reads the token from a file only its user can read, sends the standard MCP headers derived from each message, sends no cookies, follows no redirects and never prints the token or bodies.
+The repository SHALL provide a stdlib-only stdio bridge that takes the app's base URL as configuration, contacts only hosts resolving to addresses that are not globally routable, accepts plain HTTP only for IP literals and requires verified HTTPS for hostnames, reads the token from a file only its user can read, sends the standard MCP headers derived from each message, sends no cookies, follows no redirects and never prints the token or bodies.
 
 #### Scenario: Public endpoint
-- **WHEN** the configured host resolves to any address that is not loopback or private
+- **WHEN** the configured host resolves to any globally routable address
 - **THEN** the bridge refuses the connection with an error before sending anything
 
 #### Scenario: Hostname over plain HTTP

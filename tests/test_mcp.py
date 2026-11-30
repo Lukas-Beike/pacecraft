@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import inspect
 import ipaddress
 import json
 import tempfile
@@ -16,6 +17,7 @@ from unittest.mock import Mock
 
 from support import dispatch_route, make_config, temp_database
 
+from backend.backup import restore_validation
 from backend.backup.export import application_state
 from backend.coach import mcp_surface
 from backend.coach.auto_turns import MORNING_MESSAGE
@@ -161,6 +163,12 @@ class NetworkConfigTests(unittest.TestCase):
             (_networks("10.0.0.0/8"), (), 0, None, False),
             (_networks("8.8.8.8/32"), (), 0, None, True),
             (_networks("0.0.0.0/0"), (), 0, None, True),
+            (_networks("0.0.0.0/1"), (), 0, None, True),
+            (_networks("10.0.0.0/7"), (), 0, None, True),
+            (_networks("224.0.0.0/8"), (), 0, None, True),
+            (_networks("100.64.0.0/10"), (), 0, None, False),
+            (_networks("fd00::/8"), (), 0, None, False),
+            (_networks("2001:db8::/32", "2a00::/16"), (), 0, None, True),
             (_networks("::/0"), (), 0, None, True),
             (_networks("192.168.1.0/24"), proxy, 0, None, True),
             (_networks("127.0.0.1/32"), proxy, 0, None, True),
@@ -770,7 +778,7 @@ class EndpointTests(unittest.TestCase):
 class ExampleTests(unittest.TestCase):
     """The phone container example stays locked down (MD8)."""
 
-    folder = Path("docs/examples/coach-container")
+    folder = Path(__file__).resolve().parents[1] / "docs/examples/coach-container"
 
     def test_the_coaching_folder_offers_only_the_pacecraft_server(self) -> None:
         settings = json.loads(
@@ -826,9 +834,7 @@ class ExampleTests(unittest.TestCase):
 
 class RestoreTests(unittest.TestCase):
     def test_restore_validation_deletes_credentials_with_the_sessions(self) -> None:
-        source = Path("backend/backup/restore_validation.py").read_text(
-            encoding="utf-8"
-        )
+        source = inspect.getsource(restore_validation)
         sessions = source.index('connection.execute("DELETE FROM sessions")')
         credentials = source.index("MCP_CREDENTIALS_KEY,)")
         commit = source.index("connection.commit()", sessions)

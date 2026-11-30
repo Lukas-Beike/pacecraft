@@ -17,7 +17,8 @@ from pathlib import Path
 from unittest import mock
 
 _SPEC = importlib.util.spec_from_file_location(
-    "pacecraft_mcp_bridge", "scripts/pacecraft_mcp_bridge.py"
+    "pacecraft_mcp_bridge",
+    Path(__file__).resolve().parents[1] / "scripts/pacecraft_mcp_bridge.py",
 )
 assert _SPEC is not None and _SPEC.loader is not None
 bridge = importlib.util.module_from_spec(_SPEC)
@@ -32,6 +33,16 @@ NOTIFICATION = '{"jsonrpc":"2.0","method":"notifications/initialized"}'
 def resolved(*addresses: str):
     infos = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, 0)) for a in addresses]
     return mock.patch.object(socket, "getaddrinfo", return_value=infos)
+
+
+@contextlib.contextmanager
+def home_tmp():
+    """A temporary directory that is also the home directory (token files live there)."""
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        mock.patch.dict(os.environ, {"HOME": tmp, "USERPROFILE": tmp}),
+    ):
+        yield tmp
 
 
 def fake_connection(
@@ -68,7 +79,7 @@ def run_bridge(url, lines, *, token=FAKE_TOKEN, addresses=("192.168.1.20",), con
     """Run main() with a temporary token file; return (exit code, stdout, stderr)."""
     out, err = io.StringIO(), io.StringIO()
     conn = conn or fake_connection(200, b"{}")[0]
-    with tempfile.TemporaryDirectory() as tmp:
+    with home_tmp() as tmp:
         token_file = Path(tmp) / "token"
         token_file.write_text(token + "\n", encoding="utf-8")
         if os.name != "nt":
@@ -93,10 +104,40 @@ class UrlPolicyTests(unittest.TestCase):
         self.assertEqual(calls[0]["path"], "/mcp")
         self.assertEqual((calls[0]["ip"], calls[0]["port"]), ("192.168.1.20", 8080))
 
-    def test_mcp_suffix_is_not_doubled(self):
-        conn, calls = fake_connection(200, b"{}")
-        run_bridge("http://10.0.0.5/mcp/", [REQUEST], conn=conn)
-        self.assertEqual(calls[0]["path"], "/mcp")
+    def test_path_is_always_mcp_and_other_paths_are_refused(self):
+        for url in ("http://10.0.0.5", "http://10.0.0.5/", "http://10.0.0.5/mcp/"):
+            with self.subTest(url=url):
+                self.assertEqual(bridge.parse_url(url)[3], "/mcp")
+        for url in (
+            "http://10.0.0.5/admin",
+            "http://10.0.0.5/mcp/x",
+            "http://10.0.0.5//mcp",
+        ):
+            with self.subTest(url=url), self.assertRaises(bridge.Refused):
+                bridge.parse_url(url)
+
+    def test_host_is_validated_and_lowercased_and_port_defaults(self):
+        self.assertEqual(
+            bridge.parse_url("https://Pacecraft.Example.TS.net"),
+            (True, "pacecraft.example.ts.net", 443, "/mcp"),
+        )
+        self.assertEqual(bridge.parse_url("http://10.0.0.5")[2], 80)
+        self.assertEqual(
+            bridge.parse_url("http://[::1]:9000"), (False, "::1", 9000, "/mcp")
+        )
+
+    def test_malformed_hosts_and_ports_are_refused(self):
+        for url in (
+            "https://-bad.example.net",
+            "https://bad_name.example.net",
+            "https://exa mple.net",
+            "https://" + "a" * 64 + ".example.net",
+            "http://10.0.0.5:0",
+            "http://10.0.0.5:65536",
+            "http://10.0.0.5:abc",
+        ):
+            with self.subTest(url=url), self.assertRaises(bridge.Refused):
+                bridge.parse_url(url)
 
     def test_http_hostname_is_refused_before_sending(self):
         conn, calls = fake_connection()
@@ -145,6 +186,26 @@ class UrlPolicyTests(unittest.TestCase):
         with resolved("::ffff:93.184.216.34"), self.assertRaises(bridge.Refused):
             bridge.vet_address("host", 443)
 
+    def test_shared_ula_loopback_and_link_local_addresses_are_accepted(self):
+        for address in ("100.64.0.9", "fd00::1", "::1", "127.0.0.1", "169.254.1.1"):
+            with self.subTest(address=address), resolved(address):
+                self.assertEqual(bridge.vet_address("host", 443), address)
+
+    def test_global_multicast_and_unspecified_addresses_are_refused(self):
+        for address in (
+            "8.8.8.8",
+            "2606:4700::1111",
+            "224.0.0.1",
+            "ff02::1",
+            "0.0.0.0",
+        ):
+            with (
+                self.subTest(address=address),
+                resolved(address),
+                self.assertRaises(bridge.Refused),
+            ):
+                bridge.vet_address("host", 443)
+
     def test_url_with_userinfo_query_or_fragment_is_refused(self):
         for url in (
             "http://user:pw@192.168.1.20",
@@ -188,7 +249,7 @@ class TokenFileTests(unittest.TestCase):
         """Run read_token on a real file whose fstat result is patched.
 
         Returns (token or None, refusal message or None, fdopen mock)."""
-        with tempfile.TemporaryDirectory() as tmp:
+        with home_tmp() as tmp:
             token_file = Path(tmp) / "token"
             token_file.write_text(FAKE_TOKEN, encoding="utf-8")
             fstat = types.SimpleNamespace(st_mode=st_mode, st_uid=st_uid)
@@ -235,6 +296,35 @@ class TokenFileTests(unittest.TestCase):
                     self.assertIn("regular file", refusal)
                     fdopen.assert_not_called()
 
+    def test_token_file_outside_home_is_refused_unread(self):
+        with tempfile.TemporaryDirectory() as outside, home_tmp():
+            token_file = Path(outside) / "token"
+            token_file.write_text(FAKE_TOKEN, encoding="utf-8")
+            with (
+                mock.patch.object(os, "open", side_effect=AssertionError("opened")),
+                self.assertRaises(bridge.Refused) as caught,
+            ):
+                bridge.read_token(str(token_file))
+        self.assertIn("home directory", str(caught.exception))
+        self.assertNotIn(FAKE_TOKEN, str(caught.exception))
+
+    def test_dot_dot_escape_out_of_home_is_refused(self):
+        with tempfile.TemporaryDirectory() as outside, home_tmp() as home:
+            (Path(outside) / "token").write_text(FAKE_TOKEN, encoding="utf-8")
+            escape = os.path.join(home, "..", os.path.relpath(outside, home), "token")
+            with self.assertRaises(bridge.Refused):
+                bridge.read_token(escape)
+
+    def test_token_file_in_a_home_subfolder_is_accepted(self):
+        with home_tmp() as home:
+            folder = Path(home) / ".pacecraft"
+            folder.mkdir()
+            token_file = folder / "mcp-token"
+            token_file.write_text(FAKE_TOKEN, encoding="utf-8")
+            if os.name != "nt":
+                token_file.chmod(0o600)
+            self.assertEqual(bridge.read_token(str(token_file)), FAKE_TOKEN)
+
     def test_windows_skips_mode_and_owner_checks(self):
         token, refusal, _ = self.check_token_file(
             stat.S_IFREG | 0o666, st_uid=1001, posix=False
@@ -242,7 +332,7 @@ class TokenFileTests(unittest.TestCase):
         self.assertEqual((token, refusal), (FAKE_TOKEN, None))
 
     def test_check_uses_the_open_descriptor_not_the_path(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with home_tmp() as tmp:
             token_file = Path(tmp) / "token"
             token_file.write_text(FAKE_TOKEN, encoding="utf-8")
             if os.name != "nt":
@@ -258,7 +348,7 @@ class TokenFileTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "POSIX permission bits")
     def test_real_group_readable_file_is_refused(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with home_tmp() as tmp:
             token_file = Path(tmp) / "token"
             token_file.write_text(FAKE_TOKEN, encoding="utf-8")
             token_file.chmod(0o644)
@@ -406,7 +496,7 @@ class ForwardingTests(unittest.TestCase):
             [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.20", 0))],
             [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
         ]
-        with tempfile.TemporaryDirectory() as tmp:
+        with home_tmp() as tmp:
             token_file = Path(tmp) / "token"
             token_file.write_text(FAKE_TOKEN, encoding="utf-8")
             if os.name != "nt":

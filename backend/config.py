@@ -316,25 +316,32 @@ def proxy_list_warning(invalid_entries: int) -> str | None:
     )
 
 
-_PRIVATE_NETWORKS = tuple(
-    ipaddress.ip_network(entry)
-    for entry in (
-        "127.0.0.0/8",
-        "::1/128",
-        "10.0.0.0/8",
-        "172.16.0.0/12",
-        "192.168.0.0/16",
-        "100.64.0.0/10",
-        "fc00::/7",
+# The narrowest prefix an MCP network may have: wide enough for a LAN, narrow
+# enough that both of its ends decide whether it holds a routable address.
+_MIN_PREFIX = {4: 8, 6: 7}
+
+
+def _not_routable(network: Any) -> bool:
+    """Whether no address of the network is globally routable.
+
+    Uses the standard library's IANA special-purpose registry (loopback,
+    private, shared 100.64.0.0/10, unique local, link-local) instead of a
+    hand-kept list. Within the minimum prefix both ends lie in one
+    special-purpose block exactly when the whole network does.
+    """
+    return (
+        network.prefixlen >= _MIN_PREFIX[network.version]
+        and not network.is_multicast
+        and not network.network_address.is_global
+        and not network.broadcast_address.is_global
     )
-)
-_LOOPBACK_NETWORKS = _PRIVATE_NETWORKS[:2]
 
 
-def _within(network: Any, others: tuple[Any, ...]) -> bool:
-    return any(
-        network.version == other.version and network.subnet_of(other)
-        for other in others
+def _holds_loopback(network: Any) -> bool:
+    return (
+        network.network_address.is_loopback
+        or network.broadcast_address.is_loopback
+        or (network.version == 6 and ipaddress.IPv6Address(1) in network)
     )
 
 
@@ -347,10 +354,10 @@ def _overlaps(network: Any, others: tuple[Any, ...]) -> bool:
 def mcp_network_error(config: Config, gateways: tuple[Any, ...] = ()) -> str | None:
     """Why MCP_ALLOWED_NETWORKS keeps /mcp off, or None (#4389).
 
-    LAN access is opt-in: only loopback or private networks that contain no
-    trusted proxy, no loopback behind a proxy and no default gateway (through
-    which every client of a NAT would appear) are accepted. The message stays
-    static, so no configured value reaches the log.
+    LAN access is opt-in: only networks without a globally routable address
+    that contain no trusted proxy, no loopback while a proxy is configured and
+    no default gateway (through which every client of a NAT would appear) are
+    accepted. The message stays static, so no configured value reaches the log.
     """
     if config.invalid_mcp_networks:
         return "MCP_ALLOWED_NETWORKS enthält ungültige Einträge; MCP bleibt aus."
@@ -360,10 +367,9 @@ def mcp_network_error(config: Config, gateways: tuple[Any, ...] = ()) -> str | N
             for gateway in gateways
         )
         if (
-            network.prefixlen == 0
-            or not _within(network, _PRIVATE_NETWORKS)
+            not _not_routable(network)
             or _overlaps(network, config.trusted_proxies)
-            or (config.trusted_proxies and _overlaps(network, _LOOPBACK_NETWORKS))
+            or (config.trusted_proxies and _holds_loopback(network))
             or gateway_inside
         ):
             return (
