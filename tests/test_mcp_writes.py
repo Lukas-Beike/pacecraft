@@ -153,6 +153,15 @@ class McpWriteTests(unittest.TestCase):
                 "n"
             ]
         self.assertEqual(count, 1)
+        # Later, the same meal again is a new entry, not a retry.
+        self.clock.value += mcp_writes.REPLAY_SECONDS + 1
+        third = self.call("save_nutrition_entry", _meal())
+        self.assertNotIn("replayed", third)
+        with server.database_manager().reader() as db:
+            count = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()[
+                "n"
+            ]
+        self.assertEqual(count, 2)
 
     def test_the_turn_closes_after_idle_time_and_after_its_undo(self) -> None:
         first = self.call("save_nutrition_entry", _meal("A"))["receipt"]["mcp_turn_id"]

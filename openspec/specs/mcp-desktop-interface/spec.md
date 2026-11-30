@@ -275,7 +275,7 @@ The system SHALL group all MCP writes into one server-owned turn that opens with
 - **THEN** they share the one open turn and the daily budget, and a call over a budget is denied without effect
 
 #### Scenario: Replay
-- **WHEN** a call repeats an earlier successful effect of the turn
+- **WHEN** a call repeats an earlier successful effect of the turn within 120 seconds (a client retry); a later identical call is a new entry
 - **THEN** the stored result is returned with `replayed: true`
 
 #### Scenario: Undo in the app closes the turn

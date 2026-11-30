@@ -55,6 +55,9 @@ MCP_TURN_INTENT = "mcp_turn"
 # The stored-message id an MCP request names: no athlete message has it.
 MCP_SOURCE_MESSAGE_ID = -1
 TURN_IDLE_SECONDS = 30 * 60
+# An identical call within this window is a client retry and is replayed; a
+# later identical call (a second coffee) is a new entry (#4397 review).
+REPLAY_SECONDS = 120
 DAILY_WRITES = 25
 DAILY_RECORDS = 15
 _STATE_KEY = "mcp_write_state"
@@ -232,7 +235,13 @@ class McpWriteService:
             "arguments": json.dumps(arguments),
         }
         metadata = structured_tool_call_metadata(item, self._dialogue_tools(), receipts)
-        cached = self._replay.lookup(metadata, receipts)
+        now = self._now()
+        recent = [
+            step
+            for step in receipts
+            if now - float(step.get("at") or 0) < REPLAY_SECONDS
+        ]
+        cached = self._replay.lookup(metadata, recent)
         if cached:
             return cached["result"] | {"replayed": True, "notice": _REPLAYED_NOTICE}
         context = {
@@ -366,6 +375,8 @@ class McpWriteService:
             row, known, steps = None, {}, steps[-1:]
             turn_id = None
         turn_id = turn_id or MCP_TURN_PREFIX + self._new_id()
+        # When the step ran, for the replay window.
+        steps = [*steps[:-1], {**steps[-1], "at": now}]
         summary = change_summary(steps)
         receipt = {
             "command_receipts": steps,
