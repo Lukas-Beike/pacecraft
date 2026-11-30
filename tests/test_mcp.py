@@ -23,6 +23,7 @@ from backend.backup.export import application_state
 from backend.coach import mcp_surface
 from backend.coach.auto_turns import MORNING_MESSAGE
 from backend.coach.mcp_credentials import McpCredentialStore
+from backend.coach.mcp_packs import McpContextPacks
 from backend.coach.playbooks import nutrition_playbook, playbook_for
 from backend.coach.tool_specs import (
     MCP_SCOPES,
@@ -1079,9 +1080,13 @@ class ResultSizeTests(unittest.TestCase):
         # The live evaluation's long run: 86 minutes of streams, laps, the
         # comparison runs, a plan unit with its cap, weather and the diary.
         coach_live_eval._seed(server, {"setup": {"long_run": True}})
+        reads = server.APP.coach_read_tools.read_service
         surface = mcp_surface.McpCoachSurface(
             lambda: server.APP.coach_dialogue_tools,
-            lambda: server.APP.coach_read_tools.read_service(),
+            lambda: reads(),
+            packs=lambda: McpContextPacks(
+                lambda: reads(), lambda: datetime(2026, 9, 7, tzinfo=UTC).date()
+            ),
         )
         calls: dict[str, dict[str, Any]] = {
             "read_coach_context": {
@@ -1125,6 +1130,64 @@ class ResultSizeTests(unittest.TestCase):
             {**calls["get_activity_details"], "section": f"streams.{heart}", "page": 1},
         )
         self.assertLessEqual(_chars(page), mcp_surface.RESULT_CHARS)
+        # One pack per task: under the budget, complete, without streams.
+        required = {
+            "session_analysis": (
+                "analysis",
+                "zones",
+                "comparable_sessions",
+                "fuelling_advice",
+                "session_report",
+                "nutrition",
+            ),
+            "week_planning": ("week", "context"),
+            "meals": ("diary", "energy", "context"),
+            "checkin": ("day", "context"),
+        }
+        for task, keys in required.items():
+            with self.subTest(pack=task):
+                pack = surface.call("read", "read_context_pack", {"task": task})
+                self.assertLessEqual(_chars(pack), 40_000)
+                self.assertNotIn("mcp_paging", pack)
+                self.assertEqual(pack["pack_version"], 1)
+                self.assertTrue(set(keys) <= set(pack["facts"]), pack["facts"].keys())
+                self.assertNotIn("streams", pack["facts"])
+        session = surface.call(
+            "read", "read_context_pack", {"task": "session_analysis"}
+        )["facts"]
+        self.assertIn("carbs_g", session["nutrition"]["session_intake"][0]["during"])
+        planning = surface.call("read", "read_context_pack", {"task": "week_planning"})[
+            "facts"
+        ]
+        self.assertEqual(
+            (planning["week"]["start"], planning["week"]["end"]),
+            ("2026-09-14", "2026-09-20"),
+        )
+        # The week's own units; the checkin pack refuses another day (#4408).
+        this_week = surface.call(
+            "read", "read_context_pack", {"task": "week_planning", "date": "2026-09-09"}
+        )["facts"]["week"]
+        self.assertEqual(this_week["start"], "2026-09-07")
+        self.assertTrue(this_week["planned_units"])
+        self.assertTrue(
+            all(
+                "2026-09-07" <= unit["date"] <= "2026-09-13"
+                for unit in this_week["planned_units"]
+            )
+        )
+        with self.assertRaises(AppError):
+            surface.call(
+                "read", "read_context_pack", {"task": "checkin", "date": "2026-09-01"}
+            )
+        for key in ("planning_brief", "local_planned_workouts", "current_performance"):
+            self.assertIn(key, planning["context"])
+        with self.assertRaises(AppError):
+            surface.call("read", "read_context_pack", {"task": "nope"})
+        names = {tool["name"] for tool in surface.tools("read")}
+        self.assertIn("read_context_pack", names)
+        self.assertNotIn(
+            "read_context_pack", {tool["name"] for tool in surface.tools("admin")}
+        )
 
 
 if __name__ == "__main__":
