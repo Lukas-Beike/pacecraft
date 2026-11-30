@@ -17,6 +17,8 @@ from backend.canonical.records import Observation
 from backend.canonical.vocabulary import ProviderId
 from backend.coach import attachments as coach_attachments
 from backend.coach import streams as coach_streams
+from backend.coach.mcp_credentials import McpCredentialStore
+from backend.coach.mcp_surface import McpCoachSurface
 from backend.coach.turn_undo import CoachTurnUndoService
 from backend.diagnostics.readiness_probe import ReadinessProbeService
 from backend.errors import INTERNAL_SERVER_ERROR
@@ -55,6 +57,7 @@ from backend.http_api.history_undo_post import HistoryUndoPostRoutes
 from backend.http_api.idempotency import IdempotencyStore
 from backend.http_api.library_page import LibraryPageService
 from backend.http_api.library_post import LibraryPostRoutes
+from backend.http_api.mcp import McpRoutes, default_gateways
 from backend.http_api.metric_export_post import MetricExportPostRoutes
 from backend.http_api.nutrition import (
     NutritionGetRoutes,
@@ -688,6 +691,28 @@ def _domain_routes(
     )
 
 
+def _mcp_routes(ctx: Any, session_auth_service: Callable[[], Any]) -> McpRoutes:
+    """The MCP endpoint over the Coach's own read tools (#4389)."""
+    credentials = McpCredentialStore(
+        ctx.database, ctx.key_values, lambda: ctx.config().app_password
+    )
+    surface = McpCoachSurface(
+        lambda: ctx.coach_dialogue_tools,
+        lambda: ctx.coach_read_tools.read_service(),
+    )
+    return McpRoutes(
+        ctx.config,
+        session_auth_service,
+        credentials,
+        surface,
+        runtime_maintenance.MAINTENANCE_GATE,
+        ctx.logger,
+        ctx.app_version,
+        default_gateways(),
+        ctx.heavy_read_gate.held,
+    )
+
+
 def build_http_api(
     # The application context (backend.app.context.AppContext). This layer may
     # not import backend.app, so the parameter stays untyped here.
@@ -780,9 +805,11 @@ def build_http_api(
     ) = _domain_routes(
         ctx, session_auth_service, export_stream_transport, sync_command_endpoint
     )
+    mcp_routes = _mcp_routes(ctx, session_auth_service)
     route_table = RouteTable(
         route
         for owner in (
+            mcp_routes,
             public_get,
             planning_get,
             sync_get,

@@ -89,6 +89,9 @@ for (const provider of Object.keys(CREDENTIAL_FORMS)) {
     $("#" + credentialFieldIds(field).clear).addEventListener("click", () => clearProviderCredential(field, provider));
   }
 }
+$("#mcp-credential-form").addEventListener("submit", createMcpCredential);
+$("#mcpTokenCopy").addEventListener("click", copyMcpToken);
+$("#connection-mcp").addEventListener("toggle", (event) => { if (!event.currentTarget.open) hideMcpToken(); });
 $("#garmin-login-form").addEventListener("submit", submitGarminLogin);
 $("#garmin-mfa-form").addEventListener("submit", submitGarminMfa);
 $("#garmin-mfa-cancel").addEventListener("click", cancelGarminMfa);

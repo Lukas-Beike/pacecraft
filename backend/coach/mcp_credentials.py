@@ -1,0 +1,210 @@
+"""MCP credentials: created once, stored as keyed digests, revocable (#4389).
+
+A token ``pcmcp_<8-hex id>_<43 base64url chars>`` is shown once. The encrypted
+key/value table keeps per credential its id, label, scope, timestamps and two
+HMAC-SHA256 values under a key derived from APP_PASSWORD: ``digest`` over the
+token and ``check`` over the id. A changed APP_PASSWORD therefore leaves no
+stored digest valid, and ``check`` lets the next access delete those records.
+A credential unused for 90 days is deleted the same way. Unknown ids, wrong
+secrets and malformed tokens take one comparison path and give one answer.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+from backend.db.manager import DatabaseManager
+from backend.db.repositories import KeyValueRepository
+from backend.errors import AppError
+from backend.provider_credentials import MCP_CREDENTIALS_KEY
+
+SCOPES = ("read", "read_write")
+MAX_CREDENTIALS = 5
+IDLE_EXPIRY_SECONDS = 90 * 86400
+_LAST_USED_STEP = 300
+_TOKEN = re.compile(r"pcmcp_([0-9a-f]{8})_([A-Za-z0-9_-]{43})")
+_KEY_CONTEXT = b"pacecraft-mcp-credential-v1"
+_DUMMY_DIGEST = "0" * 64
+
+
+def _iso(seconds: float | None) -> str | None:
+    if seconds is None:
+        return None
+    return datetime.fromtimestamp(seconds, UTC).isoformat(timespec="seconds")
+
+
+def _view(record: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": record["id"],
+        "label": record["label"],
+        "scope": record["scope"],
+        "created_at": _iso(record["created_at"]),
+        "last_used_at": _iso(record.get("last_used_at")),
+    }
+
+
+class McpCredentialStore:
+    """Own the MCP credential records in the encrypted key/value table."""
+
+    def __init__(
+        self,
+        database_manager: Callable[[], DatabaseManager],
+        key_values: KeyValueRepository,
+        app_password: Callable[[], str],
+        *,
+        now: Callable[[], float] = time.time,
+        token_bytes: Callable[[int], bytes] = secrets.token_bytes,
+    ) -> None:
+        self._database_manager = database_manager
+        self._key_values = key_values
+        self._app_password = app_password
+        self._now = now
+        self._token_bytes = token_bytes
+
+    def _mac(self, value: str) -> str:
+        key = hmac.new(
+            self._app_password().encode("utf-8"), _KEY_CONTEXT, hashlib.sha256
+        ).digest()
+        return hmac.new(key, value.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    def _valid(self, record: Any, now: float) -> bool:
+        if not isinstance(record, dict) or record.get("scope") not in SCOPES:
+            return False
+        last = record.get("last_used_at") or record.get("created_at") or 0
+        return now - float(last) < IDLE_EXPIRY_SECONDS and hmac.compare_digest(
+            str(record.get("check", "")), self._mac(str(record.get("id", "")))
+        )
+
+    def _stored(self, db: Any) -> list[Any]:
+        try:
+            stored = json.loads(self._key_values.get(db, MCP_CREDENTIALS_KEY) or "[]")
+        except ValueError:
+            stored = []
+        return stored if isinstance(stored, list) else []
+
+    def _records(self, db: Any) -> list[dict[str, Any]]:
+        """The valid records; expired or foreign-key ones are deleted here."""
+        stored = self._stored(db)
+        now = self._now()
+        records = [record for record in stored if self._valid(record, now)]
+        if len(records) != len(stored):
+            self._save(db, records)
+        return records
+
+    def _read(self) -> tuple[list[dict[str, Any]], bool]:
+        """The valid records from a read snapshot, and whether any must go.
+
+        Reads take no writer lease, so MCP traffic does not wait behind a sync;
+        the writer is taken only when a record must be deleted or touched.
+        """
+        with self._database_manager().reader() as db:
+            stored = self._stored(db)
+        now = self._now()
+        records = [record for record in stored if self._valid(record, now)]
+        return records, len(records) != len(stored)
+
+    def _save(self, db: Any, records: list[dict[str, Any]]) -> None:
+        if records:
+            self._key_values.set(db, MCP_CREDENTIALS_KEY, json.dumps(records))
+        else:
+            self._key_values.delete(db, MCP_CREDENTIALS_KEY)
+
+    def _prune(self) -> None:
+        with self._database_manager().unit_of_work() as db:
+            self._records(db)
+
+    def any_active(self) -> bool:
+        records, stale = self._read()
+        if stale:
+            self._prune()
+        return bool(records)
+
+    def list(self) -> list[dict[str, Any]]:
+        records, stale = self._read()
+        if stale:
+            self._prune()
+        return [_view(record) for record in records]
+
+    def create(self, label: Any, scope: Any) -> dict[str, Any]:
+        text = label.strip() if isinstance(label, str) else ""
+        if not 1 <= len(text) <= 60 or any(ord(char) < 32 for char in text):
+            raise AppError(400, "Der Name muss 1 bis 60 Zeichen lang sein.")
+        if scope not in SCOPES:
+            raise AppError(400, "Unbekannte Rechte.")
+        with self._database_manager().unit_of_work() as db:
+            records = self._records(db)
+            if len(records) >= MAX_CREDENTIALS:
+                raise AppError(
+                    409, "Es gibt schon 5 Zugänge. Widerrufe zuerst einen davon."
+                )
+            used = {record["id"] for record in records}
+            credential_id = self._token_bytes(4).hex()
+            while credential_id in used:
+                credential_id = self._token_bytes(4).hex()
+            secret = (
+                base64.urlsafe_b64encode(self._token_bytes(32))
+                .decode("ascii")
+                .rstrip("=")
+            )
+            token = f"pcmcp_{credential_id}_{secret}"
+            record = {
+                "id": credential_id,
+                "label": text,
+                "scope": scope,
+                "digest": self._mac(token),
+                "check": self._mac(credential_id),
+                "created_at": self._now(),
+                "last_used_at": None,
+            }
+            self._save(db, [*records, record])
+        return {"token": token, "credential": _view(record)}
+
+    def revoke(self, credential_id: Any) -> None:
+        with self._database_manager().unit_of_work() as db:
+            records = self._records(db)
+            kept = [record for record in records if record["id"] != credential_id]
+            if len(kept) == len(records):
+                raise AppError(404, "Zugang nicht gefunden.")
+            self._save(db, kept)
+
+    def verify(self, token: Any) -> dict[str, Any] | None:
+        """The credential view for a valid token, else None, on one path."""
+        text = token if isinstance(token, str) else ""
+        match = _TOKEN.fullmatch(text)
+        credential_id = match.group(1) if match else ""
+        digest = self._mac(text)
+        records, stale = self._read()
+        found = next(
+            (record for record in records if record["id"] == credential_id), None
+        )
+        expected = found["digest"] if found else _DUMMY_DIGEST
+        if not hmac.compare_digest(digest, expected) or found is None:
+            if stale:
+                self._prune()
+            return None
+        if (
+            stale
+            or self._now() - float(found.get("last_used_at") or 0) >= _LAST_USED_STEP
+        ):
+            with self._database_manager().unit_of_work() as db:
+                current = self._records(db)
+                fresh = next(
+                    (record for record in current if record["id"] == credential_id),
+                    None,
+                )
+                # Revoked between the read and this write: it authenticates nothing.
+                if fresh is None:
+                    return None
+                fresh["last_used_at"] = self._now()
+                found = fresh
+                self._save(db, current)
+        return _view(found)

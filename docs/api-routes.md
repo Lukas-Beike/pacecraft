@@ -175,6 +175,9 @@ handler's docstring. Regenerate it with
 | POST | `/api/routes/rename` | Session + CSRF | after access | Rename one recognised activity route; nothing is written remotely. |
 | PUT | `/api/settings/automatic-turns` | Session + CSRF | before access | Switch the automatic Coach turns on or off. |
 | PUT | `/api/settings/credentials` | Session + CSRF | before access | Save or clear provider credentials in the encrypted database. |
+| GET | `/api/settings/mcp` | Session | no | List the MCP credentials and whether MCP is enabled. |
+| POST | `/api/settings/mcp` | Session + CSRF | after access | Create an MCP credential and show its token once. |
+| POST | `/api/settings/mcp/{id}/revoke` | Session + CSRF | after access | Revoke an MCP credential; its next request is refused. |
 | PUT | `/api/settings/model` | Session + CSRF | before access | Select the Coach model of one task. |
 | PUT | `/api/settings/service-tier` | Session + CSRF | before access | Select the OpenAI service tier. |
 | PUT | `/api/settings/thinking-level` | Session + CSRF | before access | Select the thinking level. |
@@ -199,6 +202,8 @@ handler's docstring. Regenerate it with
 | POST | `/api/zones/lt2/adopt` | Session + CSRF | after access | Adopt one value of a local LT2 estimate as the threshold in effect. |
 | PUT | `/api/zones/remove` | Session + CSRF | before access | Remove one local zone configuration. |
 | POST | `/api/zones/threshold-offers/dismiss` | Session + CSRF | after access | Dismiss one open LT1 or LT2 offer for its exact value (#4135). |
+| GET | `/mcp` | MCP bearer | no | Refuse the MCP event stream; this server answers in JSON only. |
+| POST | `/mcp` | MCP bearer | inside, after the network check | Answer one MCP JSON-RPC request from an allowed client. |
 
 ## Route contracts
 
@@ -2552,6 +2557,35 @@ non-string value, an over-long one or one with control characters; 400
 Zugangsdaten sein." (also for a local host or a bad port); 400 "OPENAI_BASE_URL muss HTTPS oder HTTP auf
 Loopback verwenden." (`ANTHROPIC_BASE_URL` for the other field).
 
+### `GET /api/settings/mcp`
+
+Request: none.
+
+Response: 200 `{credentials: [{id, label, scope, created_at,
+last_used_at}], enabled, disabled_reason}`; never a token or digest.
+
+Errors: 401 without a session.
+
+### `POST /api/settings/mcp`
+
+Request: JSON `{label, scope, app_password}`: label 1 to 60 characters,
+scope `read` or `read_write`, and the APP_PASSWORD entered again (checked
+in constant time, 10 attempts per 15 minutes and client address).
+
+Response: 201 `{token, credential}` with `Cache-Control: no-store`; the
+token is never shown again.
+
+Errors: 403 for a missing or wrong APP_PASSWORD; 400 for the label or
+scope; 409 when 5 credentials exist; 429 when rate limited.
+
+### `POST /api/settings/mcp/{id}/revoke`
+
+Request: none; the path names the credential id.
+
+Response: 200 `{status: "revoked"}`.
+
+Errors: 404 for an unknown id.
+
 ### `PUT /api/settings/model`
 
 Request: JSON body `{"model": string, "task": string}`. `task` is
@@ -2855,6 +2889,40 @@ that value; a different value of the same source is a new offer.
 Response: 200 `{"threshold_offers": array}`, the offers still open.
 
 Errors: 409 with reason `offer_unknown` when the key names no open offer.
+
+### `GET /mcp`
+
+Request: none.
+
+Response: 405 with `Allow: POST`.
+
+Errors: 404 while MCP is off, no credential exists or the peer is a
+trusted proxy; 403 for an address outside `MCP_ALLOWED_NETWORKS` or a
+request with an `Origin` header; 503 `maintenance` during a restore.
+
+### `POST /mcp`
+
+Request: one JSON-RPC 2.0 object (`Content-Type: application/json`,
+`Content-Length` at most 256 KiB) with `Authorization: Bearer <token>`.
+MCP revision 2026-07-28: `params._meta` names the protocol version and
+the client capabilities, matched by the `MCP-Protocol-Version`,
+`Mcp-Method` and (for `tools/call`, `prompts/get`, `resources/read`)
+`Mcp-Name` headers. Methods: `server/discover`, `tools/list`,
+`tools/call`, `prompts/list`, `prompts/get`, `resources/list`,
+`resources/read`, `skills/list`, `skills/get`. A client of revision
+2025-11-25 or 2025-06-18 opens with `initialize` instead.
+
+Response: 200 with the JSON-RPC response; 202 without a body for a
+notification. A tool's denial or failure is a result with `isError`.
+
+Errors: 404 while MCP is off or no credential exists; 403 for an address
+outside `MCP_ALLOWED_NETWORKS` or an `Origin` header; 401 for a missing
+or invalid credential; 429 when rate limited; 415, 411 or 413 for the
+body; 400 with JSON-RPC `-32022` for an unsupported version, `-32020`
+for a missing or mismatched header, `-32602` for missing `_meta` fields;
+404 with `-32601` for an unknown method; 503 `maintenance` during a
+restore. The client is the socket peer; `X-Forwarded-For` is never read,
+and a peer in `TRUSTED_PROXY_IPS` gets 404.
 <!-- END GENERATED ROUTES -->
 
 The former `/api/logs/clear` and `/api/diagnostics/clear` aliases are not

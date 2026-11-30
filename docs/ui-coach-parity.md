@@ -114,6 +114,7 @@ added a row conflicted on it (#4092).
 | Settings | Turn GPS-track storage on or off | Datenschutz `POST /api/privacy/gps` | — | athlete decision #3960 | UI by rule | |
 | Settings | Reset the Coach conversation | Coach & Modell `POST /api/chat/reset` | — | confirmation; athlete decision #3960 | UI by rule | |
 | Settings | Save or clear provider credentials | Anbindungen `PUT /api/settings/credentials` | — | secrets stay server-side | UI by rule | |
+| Settings | Create, list or revoke MCP credentials | Anbindungen › MCP `POST /api/settings/mcp`, `POST /api/settings/mcp/{id}/revoke` | — | APP_PASSWORD re-entry; the token is shown once | UI by rule | |
 | Settings | Connect or disconnect Garmin | Anbindungen `POST /api/garmin/login`, `POST /api/garmin/login/mfa`, `POST /api/garmin/disconnect` | — | credentials | UI by rule | |
 | Settings | Connect or disconnect Wahoo | Anbindungen `POST /api/wahoo/connect`, `POST /api/wahoo/disconnect` | — | OAuth | UI by rule | |
 | Privacy | Download or restore a backup | Datenschutz `GET /api/privacy/backup`, `POST /api/privacy/restore` | — | backup contents never reach the Coach | UI by rule | |

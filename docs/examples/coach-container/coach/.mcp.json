@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "pacecraft": {
+      "command": "python3",
+      "args": [
+        "/opt/pacecraft/pacecraft_mcp_bridge.py",
+        "--url",
+        "${PACECRAFT_URL}"
+      ],
+      "env": {
+        "PACECRAFT_MCP_TOKEN_FILE": "/home/coach/.claude/pacecraft-mcp-token"
+      }
+    }
+  }
+}

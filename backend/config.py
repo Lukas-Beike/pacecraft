@@ -13,6 +13,7 @@ from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from backend.errors import AppError, SchemaRefusedError
@@ -188,6 +189,9 @@ class Config:
     backup_dir: str = ""
     trusted_proxies: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
     invalid_trusted_proxies: int = 0
+    # The MCP clients' addresses (#4389); empty keeps /mcp off.
+    mcp_allowed_networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
+    invalid_mcp_networks: int = 0
 
     @property
     def wahoo_configured(self) -> bool:
@@ -312,6 +316,87 @@ def proxy_list_warning(invalid_entries: int) -> str | None:
     )
 
 
+def _private_block(address: Any) -> str | None:
+    """The non-routable block an address belongs to, or None (#4389).
+
+    An explicit allowlist, read from the address bytes: loopback, the RFC 1918
+    networks, link-local, the shared 100.64.0.0/10 and the IPv6 unique-local
+    and link-local ranges. Teredo, NAT64, 6to4 and documentation ranges are
+    not in it, although the standard library calls some of them non-global.
+    """
+    mapped = getattr(address, "ipv4_mapped", None)
+    address = mapped or address
+    b = address.packed
+    blocks: tuple[tuple[Any, str], ...]
+    if address.version == 4:
+        blocks = (
+            (b[0] == 127, "loopback"),  # 127.0.0.0/8
+            (b[0] == 10, "10/8"),  # 10.0.0.0/8
+            (b[0] == 172 and 16 <= b[1] <= 31, "172.16/12"),  # 172.16.0.0/12
+            (b[0] == 192 and b[1] == 168, "192.168/16"),  # 192.168.0.0/16
+            (b[0] == 169 and b[1] == 254, "169.254/16"),  # 169.254.0.0/16
+            (b[0] == 100 and 64 <= b[1] <= 127, "100.64/10"),  # 100.64.0.0/10
+        )
+    else:
+        blocks = (
+            (address.is_loopback, "loopback"),  # ::1/128
+            ((b[0] & 0xFE) == 0xFC, "fc00::/7"),  # unique local
+            (b[0] == 0xFE and (b[1] & 0xC0) == 0x80, "fe80::/10"),  # link-local
+        )
+    return next((name for matched, name in blocks if matched), None)
+
+
+def _not_routable(network: Any) -> bool:
+    """Whether the whole network lies in one non-routable block.
+
+    The blocks are contiguous, so a network lies in one exactly when its first
+    and last address fall in the same block.
+    """
+    first = _private_block(network.network_address)
+    return first is not None and first == _private_block(network.broadcast_address)
+
+
+def _holds_loopback(network: Any) -> bool:
+    return (
+        _private_block(network.network_address) == "loopback"
+        or _private_block(network.broadcast_address) == "loopback"
+    )
+
+
+def _overlaps(network: Any, others: tuple[Any, ...]) -> bool:
+    return any(
+        network.version == other.version and network.overlaps(other) for other in others
+    )
+
+
+def mcp_network_error(config: Config, gateways: tuple[Any, ...] = ()) -> str | None:
+    """Why MCP_ALLOWED_NETWORKS keeps /mcp off, or None (#4389).
+
+    LAN access is opt-in: only networks without a globally routable address
+    that contain no trusted proxy, no loopback while a proxy is configured and
+    no default gateway (through which every client of a NAT would appear) are
+    accepted. The message stays static, so no configured value reaches the log.
+    """
+    if config.invalid_mcp_networks:
+        return "Die freigegebenen Client-Adressen enthalten ungültige Einträge."
+    for network in config.mcp_allowed_networks:
+        gateway_inside = any(
+            gateway.version == network.version and gateway in network
+            for gateway in gateways
+        )
+        if (
+            not _not_routable(network)
+            or _overlaps(network, config.trusted_proxies)
+            or (config.trusted_proxies and _holds_loopback(network))
+            or gateway_inside
+        ):
+            return (
+                "Die freigegebenen Client-Adressen dürfen nur private Adressen "
+                "enthalten, keinen Proxy und kein Gateway."
+            )
+    return None
+
+
 def load_config(
     root: Path, data_dir: Path, environ: MutableMapping[str, str] | None = None
 ) -> Config:
@@ -322,6 +407,7 @@ def load_config(
     trusted_proxies, invalid_trusted_proxies = _env_networks(
         target, "TRUSTED_PROXY_IPS"
     )
+    mcp_networks, invalid_mcp_networks = _env_networks(target, "MCP_ALLOWED_NETWORKS")
     return Config(
         port=_env_int(target, "PORT", 8090),
         openai_api_key=value("OPENAI_API_KEY", ""),
@@ -364,4 +450,6 @@ def load_config(
         ),
         trusted_proxies=trusted_proxies,
         invalid_trusted_proxies=invalid_trusted_proxies,
+        mcp_allowed_networks=mcp_networks,
+        invalid_mcp_networks=invalid_mcp_networks,
     )

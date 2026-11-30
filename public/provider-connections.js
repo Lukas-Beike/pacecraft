@@ -554,6 +554,93 @@ async function loadYazioStatus() {
   if (generation === yazioStatusGeneration) renderYazioStatus(result);
 }
 
+// MCP access tokens (#4389): the list shows no secret; a new token lives only in
+// the card's one input until the card closes, never in state or the device snapshot.
+const MCP_SCOPE_LABELS = { read: "Lesen", read_write: "Schreiben" };
+let mcpGeneration = 0;
+
+function mcpCredentialRow(credential) {
+  const used = credential.last_used_at ? `zuletzt ${formatTime(credential.last_used_at)}` : "noch nicht benutzt";
+  const remove = messageActionButton("trash", `Widerrufen: ${credential.label}`);
+  remove.addEventListener("click", () => void revokeMcpCredential(credential));
+  return h("li", "mcp-credential",
+    h("div", null,
+      h("div", "credential-row-head", h("strong", null, credential.label), h("span", "credential-source", MCP_SCOPE_LABELS[credential.scope] || credential.scope)),
+      h("small", "credential-current", `Erstellt ${formatTime(credential.created_at)} · ${used}`)),
+    remove);
+}
+
+function renderMcpCredentials(result) {
+  const detail = $("#mcpConnectionDetail");
+  const credentials = Array.isArray(result?.credentials) ? result.credentials : [];
+  // The shared chip words: on with an access, off, or a failed read.
+  let chip = "error";
+  if (result) chip = result.enabled && credentials.length ? "ok" : "off";
+  setConnectionChip("#mcpConnectionStatus", chip);
+  detail.textContent = result?.disabled_reason || "";
+  detail.hidden = !result?.disabled_reason;
+  $("#mcpCredentialList").replaceChildren(...credentials.map(mcpCredentialRow));
+}
+
+async function loadMcpCredentials() {
+  const generation = ++mcpGeneration;
+  let result = null;
+  try { result = await api("/api/settings/mcp"); }
+  catch { /* Show an unavailable status without exposing an error body. */ }
+  if (generation === mcpGeneration) renderMcpCredentials(result);
+}
+
+function hideMcpToken() {
+  $("#mcpTokenValue").value = "";
+  $("#mcpTokenOnce").hidden = true;
+}
+
+async function createMcpCredential(event) {
+  event.preventDefault();
+  const label = $("#mcpCredentialLabel");
+  const password = $("#mcpCredentialPassword");
+  const scope = $("#mcp-credential-form input[name=mcpScope]:checked")?.value || "read";
+  const submit = $("#mcpCredentialSubmit");
+  const payload = { label: label.value.trim(), scope, app_password: password.value };
+  // The password is sent once and never kept in the form.
+  password.value = "";
+  setCredentialError("mcpCredentialError", "");
+  submit.disabled = true;
+  try {
+    const created = await api("/api/settings/mcp", { method: "POST", body: JSON.stringify(payload) });
+    label.value = "";
+    $("#mcpTokenLabel").textContent = created.credential.label;
+    $("#mcpTokenScope").textContent = MCP_SCOPE_LABELS[created.credential.scope] || created.credential.scope;
+    $("#mcpTokenValue").value = created.token;
+    $("#mcpTokenOnce").hidden = false;
+    toast("Zugang erstellt");
+  } catch (error) {
+    setCredentialError("mcpCredentialError", error.message);
+  } finally {
+    submit.disabled = false;
+    await loadMcpCredentials();
+  }
+}
+
+async function copyMcpToken() {
+  try {
+    await navigator.clipboard.writeText($("#mcpTokenValue").value);
+    toast("Zugang kopiert");
+  } catch { toast("Zugang konnte nicht kopiert werden", true); }
+}
+
+async function revokeMcpCredential(credential) {
+  const confirmed = await requestConfirmation(`„${credential.label}“ wird sofort gesperrt.`, {
+    title: "Zugang widerrufen?", danger: true, confirmLabel: "Widerrufen",
+  });
+  if (!confirmed) return;
+  try {
+    await api(`/api/settings/mcp/${encodeURIComponent(credential.id)}/revoke`, { method: "POST", body: "{}" });
+    toast(`${credential.label} widerrufen`);
+  } catch (error) { toast(error.message, true); }
+  await loadMcpCredentials();
+}
+
 async function checkYazioConnection() {
   if (providerCredentialBusy.has("yazio")) return;
   const generation = ++yazioStatusGeneration;
