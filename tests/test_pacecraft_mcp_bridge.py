@@ -8,8 +8,10 @@ import io
 import json
 import os
 import socket
+import stat
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -182,20 +184,86 @@ class TokenFileTests(unittest.TestCase):
         self.assertEqual((code, out), (2, ""))
         self.assertNotIn("SECRETCONTENT", err)
 
-    @unittest.skipIf(os.name == "nt", "POSIX permission bits")
+    def check_token_file(self, st_mode, st_uid=1000, uid=1000, posix=True):
+        """Run read_token on a real file whose fstat result is patched.
+
+        Returns (token or None, refusal message or None, fdopen mock)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            token_file = Path(tmp) / "token"
+            token_file.write_text(FAKE_TOKEN, encoding="utf-8")
+            fstat = types.SimpleNamespace(st_mode=st_mode, st_uid=st_uid)
+            with (
+                mock.patch.object(bridge, "POSIX", posix),
+                mock.patch.object(os, "fstat", return_value=fstat),
+                mock.patch.object(os, "getuid", return_value=uid, create=True),
+                mock.patch.object(os, "fdopen", wraps=os.fdopen) as fdopen,
+            ):
+                try:
+                    return bridge.read_token(str(token_file)), None, fdopen
+                except bridge.Refused as exc:
+                    return None, str(exc), fdopen
+
+    def test_private_file_owned_by_the_user_is_read(self):
+        token, refusal, _ = self.check_token_file(stat.S_IFREG | 0o600)
+        self.assertEqual((token, refusal), (FAKE_TOKEN, None))
+
     def test_group_readable_token_file_is_refused_unread(self):
+        for mode in (0o644, 0o640, 0o604):
+            with self.subTest(mode=oct(mode)):
+                token, refusal, fdopen = self.check_token_file(stat.S_IFREG | mode)
+                self.assertIsNone(token)
+                self.assertIn("permission", refusal)
+                self.assertNotIn(FAKE_TOKEN, refusal)
+                fdopen.assert_not_called()
+
+    def test_token_file_of_another_owner_is_refused_unread(self):
+        token, refusal, fdopen = self.check_token_file(
+            stat.S_IFREG | 0o600, st_uid=1001, uid=1000
+        )
+        self.assertIsNone(token)
+        self.assertIn("owner", refusal)
+        fdopen.assert_not_called()
+
+    def test_non_regular_token_file_is_refused_unread(self):
+        for kind in (stat.S_IFDIR, stat.S_IFIFO, stat.S_IFCHR):
+            with self.subTest(kind=kind):
+                for posix in (True, False):
+                    token, refusal, fdopen = self.check_token_file(
+                        kind | 0o600, posix=posix
+                    )
+                    self.assertIsNone(token)
+                    self.assertIn("regular file", refusal)
+                    fdopen.assert_not_called()
+
+    def test_windows_skips_mode_and_owner_checks(self):
+        token, refusal, _ = self.check_token_file(
+            stat.S_IFREG | 0o666, st_uid=1001, posix=False
+        )
+        self.assertEqual((token, refusal), (FAKE_TOKEN, None))
+
+    def test_check_uses_the_open_descriptor_not_the_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token_file = Path(tmp) / "token"
+            token_file.write_text(FAKE_TOKEN, encoding="utf-8")
+            if os.name != "nt":
+                token_file.chmod(0o600)
+            real_fstat = os.fstat
+            with (
+                mock.patch.object(os, "stat", side_effect=AssertionError("stat")),
+                mock.patch.object(os, "fstat", wraps=real_fstat) as fstat,
+            ):
+                token = bridge.read_token(str(token_file))
+        self.assertEqual(token, FAKE_TOKEN)
+        fstat.assert_called_once()
+
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits")
+    def test_real_group_readable_file_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             token_file = Path(tmp) / "token"
             token_file.write_text(FAKE_TOKEN, encoding="utf-8")
             token_file.chmod(0o644)
             err = io.StringIO()
-            with (
-                resolved("192.168.1.20"),
-                mock.patch(
-                    "builtins.open", side_effect=AssertionError("file was read")
-                ),
-                contextlib.redirect_stderr(err),
-            ):
+            with resolved("192.168.1.20"), contextlib.redirect_stderr(err):
                 code = bridge.main(
                     ["--url", "http://192.168.1.20", "--token-file", str(token_file)]
                 )

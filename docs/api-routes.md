@@ -2896,8 +2896,9 @@ Request: none.
 
 Response: 405 with `Allow: POST`.
 
-Errors: 404 while MCP is off; 403 for an address outside
-`MCP_ALLOWED_NETWORKS` or a request with an `Origin` header.
+Errors: 404 while MCP is off, no credential exists or the peer is a
+trusted proxy; 403 for an address outside `MCP_ALLOWED_NETWORKS` or a
+request with an `Origin` header; 503 `maintenance` during a restore.
 
 ### `POST /mcp`
 
@@ -2920,7 +2921,8 @@ or invalid credential; 429 when rate limited; 415, 411 or 413 for the
 body; 400 with JSON-RPC `-32022` for an unsupported version, `-32020`
 for a missing or mismatched header, `-32602` for missing `_meta` fields;
 404 with `-32601` for an unknown method; 503 `maintenance` during a
-restore.
+restore. The client is the socket peer; `X-Forwarded-For` is never read,
+and a peer in `TRUSTED_PROXY_IPS` gets 404.
 <!-- END GENERATED ROUTES -->
 
 The former `/api/logs/clear` and `/api/diagnostics/clear` aliases are not

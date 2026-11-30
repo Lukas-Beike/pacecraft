@@ -28,6 +28,7 @@ import os
 import re
 import socket
 import ssl
+import stat
 import sys
 import urllib.parse
 
@@ -44,6 +45,7 @@ ALLOWED_NETWORKS = tuple(
         "fc00::/7",
     )
 )
+POSIX = os.name != "nt"  # mode and owner checks of the token file
 TIMEOUT_SECONDS = 60
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 VERSION_META_KEY = "io.modelcontextprotocol/protocolVersion"
@@ -123,15 +125,26 @@ def vet_address(host: str, port: int) -> str:
 
 
 def read_token(path: str) -> str:
+    """Open first, check the open descriptor, then read from that same one."""
+    fd = None
     try:
-        if os.name != "nt" and os.stat(path).st_mode & 0o077:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise Refused("token file is not a regular file")
+        if POSIX and (info.st_mode & 0o077 or info.st_uid != os.getuid()):
             raise Refused(
-                "token file permissions allow group or other access; chmod 600"
+                "token file permission or owner problem: it must belong to the"
+                " current user with no group or other access; chmod 600"
             )
-        with open(path, encoding="utf-8") as handle:
-            token = handle.read().strip()
+        with os.fdopen(fd, encoding="utf-8") as handle:
+            fd = None
+            token = handle.read(256).strip()
     except OSError as exc:
         raise Refused("token file cannot be read") from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
     if not TOKEN_PATTERN.match(token):
         raise Refused("token file does not contain a valid token")
     return token

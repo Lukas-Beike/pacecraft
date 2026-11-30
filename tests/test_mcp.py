@@ -137,6 +137,13 @@ class CredentialStoreTests(unittest.TestCase):
         self.assertIsNone(self.store.verify(token))
         self.assertFalse(self.store.any_active())
 
+    def test_a_revoke_between_read_and_write_authenticates_nothing(self) -> None:
+        token = self.store.create("Desktop", "read")["token"]
+        snapshot = self.store._read()
+        self.store.revoke(self.store.list()[0]["id"])
+        self.store._read = lambda: snapshot  # type: ignore[method-assign]
+        self.assertIsNone(self.store.verify(token))
+
     def test_records_never_leave_through_export_or_state_reads(self) -> None:
         self.store.create("Desktop", "read")
         self.assertIn(MCP_CREDENTIALS_KEY, CREDENTIAL_KV_KEYS)
@@ -668,6 +675,67 @@ class EndpointTests(unittest.TestCase):
             default_gateways(folder / "route", folder / "ipv6_route"),
             (ipaddress.ip_address("fd00::1"),),
         )
+
+    def test_forwarded_addresses_never_admit_or_move_the_bucket(self) -> None:
+        # The session service would trust a proxy's header; MCP must not ask it.
+        self.auth.client_ip = lambda handler: "192.168.1.30"
+        token = self.store.create("Desktop", "read")["token"]
+        call = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+        forged = {"X-Forwarded-For": "192.168.1.30"}
+        self.assertEqual(
+            self._status(call, token, peer="10.9.9.9", headers=forged), 403
+        )
+        self.config = make_config(
+            app_password=PASSWORD,
+            mcp_allowed_networks=_networks("192.168.1.30/32"),
+            trusted_proxies=_networks("192.168.1.6/32"),
+        )
+        self.assertEqual(
+            self._status(call, token, peer="192.168.1.6", headers=forged), 404
+        )
+        self.config = make_config(
+            app_password=PASSWORD, mcp_allowed_networks=_networks("192.168.1.30/32")
+        )
+        bad = "pcmcp_00000000_" + "A" * 43
+        statuses = [
+            self._status(call, bad, headers={"X-Forwarded-For": f"10.0.0.{n}"})
+            for n in range(11)
+        ]
+        self.assertEqual(statuses[10], 429)
+
+    def test_get_is_gated_like_post(self) -> None:
+        handler = _handler(None)
+        with self.assertRaises(AppError) as raised:
+            dispatch_route(self.routes, handler, "/mcp")
+        self.assertEqual(raised.exception.status, 404)
+        self.store.create("Desktop", "read")
+        dispatch_route(self.routes, handler, "/mcp")
+        self.assertEqual(handler.send_json.call_args.args[0], 405)
+
+        def restoring() -> Any:
+            raise AppError(503, "Wartung", reason="maintenance")
+
+        self.gate.operation = restoring
+        with self.assertRaises(AppError) as raised:
+            dispatch_route(self.routes, _handler(None), "/mcp")
+        self.assertEqual(raised.exception.status, 503)
+
+    def test_a_refused_network_list_is_logged_once_at_startup(self) -> None:
+        logger = Mock()
+        McpRoutes(
+            lambda: make_config(mcp_allowed_networks=_networks("0.0.0.0/0")),
+            lambda: cast(Any, self.auth),
+            self.store,
+            mcp_surface.McpCoachSurface(list, lambda: self.read_tools),
+            self.gate,
+            logger,
+            "9.9.9",
+        )
+        logger.warning.assert_called_once()
+        self.assertEqual(
+            logger.warning.call_args.kwargs["extra"]["event"], "mcp_config_refused"
+        )
+        self.assertNotIn("0.0.0.0", json.dumps(logger.warning.call_args.kwargs))
 
     def test_maintenance_refuses_mcp_during_a_restore(self) -> None:
         token = self.store.create("Desktop", "read")["token"]

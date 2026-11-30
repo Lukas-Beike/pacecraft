@@ -139,6 +139,15 @@ def default_gateways(
     return tuple(gateways)
 
 
+def _peer(handler: Any) -> Any:
+    """The socket peer's address, IPv4-mapped IPv6 unwrapped; None if unknown."""
+    try:
+        address = ipaddress.ip_address(str(handler.client_address[0]))
+    except IndexError, TypeError, ValueError:
+        return None
+    return getattr(address, "ipv4_mapped", None) or address
+
+
 def _log_name(value: Any) -> str | None:
     """A method or tool name for the log; anything else is not logged as sent."""
     if value is None:
@@ -187,6 +196,13 @@ class McpRoutes:
     ) -> None:
         # Tool reads run one at a time with the app's heavy view reads (#3029).
         self._read_gate = read_gate
+        reason = mcp_network_error(config(), gateways)
+        if reason is not None:
+            # Once at startup; the reason is static text without addresses.
+            logger.warning(
+                "MCP stays off",
+                extra={"event": "mcp_config_refused", "context": {"reason": reason}},
+            )
         self._config = config
         self._auth = session_auth_service
         self._credentials = credentials
@@ -229,13 +245,15 @@ class McpRoutes:
         """Network checks before any credential or body is read."""
         if self.disabled_reason() is not None:
             raise AppError(404, _NOT_FOUND)
-        client = self._auth().client_ip(handler)
-        try:
-            address = ipaddress.ip_address(client)
-        except ValueError:
-            address = None
-        mapped = getattr(address, "ipv4_mapped", None)
-        address = mapped or address
+        address = _peer(handler)
+        if address is not None and any(
+            address.version == proxy.version and address in proxy
+            for proxy in self._config().trusted_proxies
+        ):
+            # MCP clients connect directly; a proxy's forwarded address is no
+            # access proof, so a request through a trusted proxy finds nothing.
+            self._log(_REJECTED, reason="proxy")
+            raise AppError(404, _NOT_FOUND)
         if address is None or not any(
             address.version == network.version and address in network
             for network in self._config().mcp_allowed_networks
@@ -253,15 +271,20 @@ class McpRoutes:
 
         Response: 405 with `Allow: POST`.
 
-        Errors: 404 while MCP is off; 403 for an address outside
-        `MCP_ALLOWED_NETWORKS` or a request with an `Origin` header.
+        Errors: 404 while MCP is off, no credential exists or the peer is a
+        trusted proxy; 403 for an address outside `MCP_ALLOWED_NETWORKS` or a
+        request with an `Origin` header; 503 `maintenance` during a restore.
         """
         self._admit(handler)
+        with self._maintenance_gate.operation():
+            if not self._credentials.any_active():
+                raise AppError(404, _NOT_FOUND)
         handler.send_json(405, {"error": "Nur POST."}, {"Allow": "POST"})
 
     def _credential(self, handler: Any) -> dict[str, Any]:
         auth = self._auth()
-        key = f"mcp-auth:{auth.client_ip(handler)}"
+        # The socket peer, never a forwarded header (#4391 review).
+        key = f"mcp-auth:{_peer(handler)}"
         allowed, retry_after = auth.rate_limiter.allow(key, *_FAILED_AUTH)
         if not allowed:
             self._log(_REJECTED, reason="auth_rate_limited")
@@ -331,7 +354,8 @@ class McpRoutes:
         body; 400 with JSON-RPC `-32022` for an unsupported version, `-32020`
         for a missing or mismatched header, `-32602` for missing `_meta` fields;
         404 with `-32601` for an unknown method; 503 `maintenance` during a
-        restore.
+        restore. The client is the socket peer; `X-Forwarded-For` is never read,
+        and a peer in `TRUSTED_PROXY_IPS` gets 404.
         """
         self._admit(handler)
         started = time.perf_counter()

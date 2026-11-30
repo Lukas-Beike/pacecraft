@@ -197,9 +197,14 @@ class McpCredentialStore:
         ):
             with self._database_manager().unit_of_work() as db:
                 current = self._records(db)
-                for record in current:
-                    if record["id"] == credential_id:
-                        record["last_used_at"] = self._now()
-                        found = record
+                fresh = next(
+                    (record for record in current if record["id"] == credential_id),
+                    None,
+                )
+                # Revoked between the read and this write: it authenticates nothing.
+                if fresh is None:
+                    return None
+                fresh["last_used_at"] = self._now()
+                found = fresh
                 self._save(db, current)
         return _view(found)

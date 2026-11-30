@@ -18,7 +18,7 @@ The system SHALL serve MCP revision 2026-07-28 (stateless Streamable HTTP; legac
 - **THEN** MCP stays off (404), the Settings card names the reason, and the app keeps running
 
 #### Scenario: Address outside the list
-- **WHEN** the resolved client address (direct peer, or the client behind one trusted proxy) is not in the list
+- **WHEN** the socket peer's address is not in the list (`X-Forwarded-For` is never read; a peer in `TRUSTED_PROXY_IPS` answers 404 instead)
 - **THEN** the answer is HTTP 403 before the credential or body is read, logged as a warning with its reason only
 
 #### Scenario: Request shape
