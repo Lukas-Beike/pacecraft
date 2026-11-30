@@ -338,8 +338,13 @@ def _section(value: Any, section: str) -> Any:
 
 
 def _page(value: list[Any], section: str, page: int) -> dict[str, Any]:
-    """One page of a list; pages split by item count, so parallel lists align."""
-    per_page = max(1, len(value) * PAGE_CHARS // max(_size(value), 1))
+    """One page of a list; pages split by item count, so parallel lists align.
+
+    The count comes from the largest item (capped at a page, as each item is
+    fitted to one), so no page passes the budget when item sizes vary.
+    """
+    largest = max((min(_size(item), PAGE_CHARS) for item in value), default=1)
+    per_page = max(1, PAGE_CHARS // (largest + 1))
     pages = max(1, -(-len(value) // per_page))
     if page > pages:
         raise AppError(400, "Diese Seite gibt es nicht.", reason="unknown_page")

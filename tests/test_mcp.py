@@ -993,10 +993,6 @@ class RestoreTests(unittest.TestCase):
         self.assertLess(credentials, commit)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ResultSizeTests(unittest.TestCase):
     """Every MCP read result stays under the client's output cap (#4401)."""
 
@@ -1036,6 +1032,18 @@ class ResultSizeTests(unittest.TestCase):
         self.assertEqual(
             mcp_surface.bounded_result("x", result, "streams.time_s", 2)["range"],
             pages[1]["range"],
+        )
+        # Items of very different size: no page passes the budget (Gitar, #4407).
+        mixed = {"notes": [*(["x"] * 3_000), *(["y" * 9_000] * 12)]}
+        first_mixed = mcp_surface.bounded_result("x", mixed, "notes", 1)
+        mixed_pages = [
+            mcp_surface.bounded_result("x", mixed, "notes", page)
+            for page in range(1, first_mixed["pages"] + 1)
+        ]
+        for mixed_page in mixed_pages:
+            self.assertLessEqual(_chars(mixed_page), mcp_surface.RESULT_CHARS)
+        self.assertEqual(
+            [item for page in mixed_pages for item in page["items"]], mixed["notes"]
         )
         small = {"ok": True, "entries": [{"id": "e1", "kcal": 400}]}
         self.assertIs(
@@ -1117,3 +1125,7 @@ class ResultSizeTests(unittest.TestCase):
             {**calls["get_activity_details"], "section": f"streams.{heart}", "page": 1},
         )
         self.assertLessEqual(_chars(page), mcp_surface.RESULT_CHARS)
+
+
+if __name__ == "__main__":
+    unittest.main()
