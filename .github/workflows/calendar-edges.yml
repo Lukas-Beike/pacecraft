@@ -19,6 +19,8 @@ permissions:
 jobs:
   days:
     name: Resolve the edge days
+    # A dispatch from another branch skips every job: the issue it would file says "on develop".
+    if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -37,6 +39,7 @@ jobs:
           echo "matrix=$(jq -c '{include: .}' e2e/clock-days.json)" >> "$GITHUB_OUTPUT"
 
   image:
+    needs: days
     name: Build CI image
     runs-on: ubuntu-latest
     timeout-minutes: 20

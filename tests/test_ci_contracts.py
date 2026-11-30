@@ -461,6 +461,9 @@ class WorkflowSourceTests(unittest.TestCase):
         self.assertIn("workflow_dispatch:", trigger)
         self.assertNotIn("pull_request", trigger)
         self.assertNotIn("push:", trigger)
+        # Every job hangs on "days", which only the develop ref passes (a dispatch elsewhere skips all).
+        self.assertIn("if: github.ref == 'refs/heads/develop'", workflow)
+        self.assertIn("needs: [days, image]", workflow)
         self.assertIn("matrix: ${{ fromJSON(needs.days.outputs.matrix) }}", workflow)
         self.assertIn("fail-fast: false\n", workflow)
         self.assertIn('--project desktop --today "$DAY" --clock-pinned', workflow)
