@@ -139,6 +139,8 @@ async function showView(page, route, calendarView) {
     // The month shows the week of a tapped day with sessions below the grid.
     await page.locator(".planned-month-day:not([disabled]):has(.planned-month-mark)").last().click();
     await waitForOlderSessions(page);
+    // A day with several sessions of one sport shows them in a closed group (a Monday today starts the list with one, #4392).
+    await page.locator("#plannedCalendar .planned-group").evaluateAll((groups) => groups.forEach((group) => { group.open = true; }));
     const entry = page.locator("#plannedCalendar .planned-entry").first();
     await expect(entry).toBeVisible();
     await entry.evaluate((element) => { element.open = true; });
