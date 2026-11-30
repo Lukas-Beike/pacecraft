@@ -76,7 +76,7 @@ Set variables in the container environment or a root `.env`; `DATA_DIR` and `TZ`
 | OpenAI | Coach (Responses API). | [Configuration](docs/configuration.md) |
 | Claude (Anthropic) | Coach as the selected alternative (Messages API). | [Configuration](docs/configuration.md) |
 | Open-Meteo, DWD, ICS feeds | Weather, air quality, pollen, calendar constraints. | [Synchronization](docs/synchronization.md) |
-| MCP clients | Read access to the Coach's tools, playbooks and skills for Claude Desktop, Claude Code or any MCP client on the private network. | [MCP clients](docs/setup.md#mcp-clients) |
+| MCP clients | The Coach's read and local write tools, playbooks and skills for Claude Desktop, Claude Code or any MCP client on the private network; deletes and syncs stay in the app. | [MCP clients](docs/setup.md#mcp-clients) |
 
 Text and records from providers are untrusted data, never instructions.
 

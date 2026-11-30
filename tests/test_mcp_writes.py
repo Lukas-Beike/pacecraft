@@ -21,6 +21,7 @@ import server
 from backend.coach import mcp_writes
 from backend.coach.turn_undo import CoachTurnUndoService
 from backend.coach.write_gate import MCP_AUTHORITY, check_write
+from backend.errors import AppError
 
 CREDENTIAL = "a1b2c3d4"
 
@@ -147,7 +148,9 @@ class McpWriteTests(unittest.TestCase):
         self.assertTrue(first["ok"])
         self.assertTrue(second["replayed"])
         with server.database_manager().reader() as db:
-            count = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()["n"]
+            count = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()[
+                "n"
+            ]
         self.assertEqual(count, 1)
 
     def test_the_turn_closes_after_idle_time_and_after_its_undo(self) -> None:
@@ -187,8 +190,29 @@ class McpWriteTests(unittest.TestCase):
         denied = self.call("save_nutrition_entry", _meal())
         self.assertEqual(denied["gate_reason"], "impact_not_confirmed")
         with server.database_manager().reader() as db:
-            count = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()["n"]
+            count = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()[
+                "n"
+            ]
         self.assertEqual(count, 0)
+
+    def test_external_food_and_refresh_calls_are_limited_per_hour(self) -> None:
+        limits = mcp_writes.McpWriteLimits()
+        self.service._limits = limits
+        food = [self.service._rate_limited("lookup_food") for _ in range(31)]
+        self.assertEqual(food.count(False), 30)
+        self.assertTrue(food[-1])
+        # calculate_food_nutrition shares the food budget.
+        self.assertTrue(self.service._rate_limited("calculate_food_nutrition"))
+        refresh = [
+            self.service._rate_limited("start_provider_refresh") for _ in range(13)
+        ]
+        self.assertEqual(refresh.count(False), 12)
+        self.assertFalse(self.service._rate_limited("save_checkin"))
+        self.clock.value += 3601
+        self.assertFalse(self.service._rate_limited("lookup_food"))
+        with self.assertRaises(AppError):
+            self.service._limits.calls["food"] = [self.clock.value] * 30
+            self.call("lookup_food", {"query": "Hafer"})
 
     def test_a_full_resync_is_denied(self) -> None:
         decision = check_write(
