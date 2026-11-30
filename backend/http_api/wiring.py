@@ -18,6 +18,7 @@ from backend.canonical.vocabulary import ProviderId
 from backend.coach import attachments as coach_attachments
 from backend.coach import streams as coach_streams
 from backend.coach.mcp_credentials import McpCredentialStore
+from backend.coach.mcp_packs import McpContextPacks
 from backend.coach.mcp_surface import McpCoachSurface
 from backend.coach.turn_undo import CoachTurnUndoService
 from backend.diagnostics.readiness_probe import ReadinessProbeService
@@ -700,6 +701,9 @@ def _mcp_routes(ctx: Any, session_auth_service: Callable[[], Any]) -> McpRoutes:
         lambda: ctx.coach_dialogue_tools,
         lambda: ctx.coach_read_tools.read_service(),
         lambda: ctx.coach_tool_rounds.mcp_writes(),
+        lambda: McpContextPacks(
+            lambda: ctx.coach_read_tools.read_service(), lambda: _local_today(ctx)
+        ),
     )
     return McpRoutes(
         ctx.config,

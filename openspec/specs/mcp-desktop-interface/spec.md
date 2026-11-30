@@ -357,3 +357,27 @@ Evidence:
 - `backend/coach/mcp_surface.py:MCP_SIZE_NOTE`
 - `tests/test_mcp.py:ResultSizeTests.test_a_session_analysis_reads_every_fact_under_the_cap`
 - `tests/test_mcp.py:ResultSizeTests.test_large_parts_become_sections_with_pages`
+
+### Requirement: MD16 Task-keyed context packs
+The system SHALL offer every MCP credential the read tool `read_context_pack` with the tasks `session_analysis`, `week_planning`, `meals` and `checkin` (#4401, epic #4403): one deterministic pack per task from the app's local reads, with `pack_version`, the facts that task needs, and the tools that read more, under 40,000 characters for a typical day, without an in-app Coach turn, request classification or `_request` envelope.
+
+#### Scenario: Session analysis pack
+- **WHEN** a client reads the `session_analysis` pack of a session, or of the newest one without a reference
+- **THEN** it gets the session's analysis, zones, laps, report checks, comparable sessions, planned targets and units, weather, fuelling advice, recovery before and that session's intake with its carbohydrates, the profile and recovery, and no streams; an ambiguous or unknown reference returns the candidates
+
+#### Scenario: Week planning pack
+- **WHEN** a client reads the `week_planning` pack, with a day of the week or none for next week
+- **THEN** it gets the week's Monday to Sunday, the planning brief, planned units, competitions, plans, calendar, current performance, recovery and daily planning context
+
+#### Scenario: Meals and check-in packs
+- **WHEN** a client reads the `meals` or `checkin` pack of a day, or of today
+- **THEN** the meals pack holds the day's diary, its energy card and the saved products, and the check-in pack holds recovery, the daily planning context, the day's planned units, recent feedback and weather
+
+#### Scenario: Unknown task
+- **WHEN** a client names another task or an invalid date
+- **THEN** the call answers an error and reads nothing
+
+Evidence:
+- `backend/coach/mcp_packs.py:McpContextPacks`
+- `backend/coach/mcp_surface.py:McpCoachSurface.call`
+- `tests/test_mcp.py:ResultSizeTests.test_a_session_analysis_reads_every_fact_under_the_cap`
