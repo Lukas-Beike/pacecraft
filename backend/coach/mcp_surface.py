@@ -108,6 +108,7 @@ def prompt(name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
 
 
 SKILLS_EXTENSION = "io.modelcontextprotocol/skills"
+_NOT_FOUND = "Resource not found"
 _RULES_FILE = "coach-rules.md"
 _SKILL_NOTE = (
     "Read coach-rules.md in this skill for the Coach's general rules. This "
@@ -163,9 +164,9 @@ def _split_uri(uri: Any) -> tuple[str, str]:
     text = uri if isinstance(uri, str) else ""
     name, _, file = text.removeprefix("skill://").partition("/")
     if not text.startswith("skill://") or name not in _SKILLS:
-        raise AppError(404, "Resource not found")
+        raise AppError(404, _NOT_FOUND)
     if file not in _skill_files(name):
-        raise AppError(404, "Resource not found")
+        raise AppError(404, _NOT_FOUND)
     return name, file
 
 
@@ -192,7 +193,7 @@ def skills() -> list[dict[str, Any]]:
 def skill(uri: Any) -> dict[str, Any]:
     name, file = _split_uri(uri)
     if file != "SKILL.md":
-        raise AppError(404, "Resource not found")
+        raise AppError(404, _NOT_FOUND)
     return _skill_entry(name)
 
 

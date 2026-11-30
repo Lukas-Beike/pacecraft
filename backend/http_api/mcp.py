@@ -52,9 +52,19 @@ LEGACY_VERSIONS = ("2025-11-25", "2025-06-18")
 SUPPORTED_VERSIONS = (MODERN_VERSION, *LEGACY_VERSIONS)
 _VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
 _CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities"
-_NAMED_METHODS = frozenset({"tools/call", "prompts/get", "resources/read"})
+_RESOURCES_READ = "resources/read"
+_NAMED_METHODS = frozenset({"tools/call", "prompts/get", _RESOURCES_READ})
 _LIST_TTL_MS = 300_000
 _REQUESTS_PER_MINUTE = 120
+_REJECTED = "rejected"
+_RATE_LIMITED = "rate_limited"
+_CACHE: dict[str, Any] = {"ttlMs": _LIST_TTL_MS, "cacheScope": "private"}
+_CAPABILITIES: dict[str, Any] = {
+    "tools": {},
+    "prompts": {},
+    "resources": {},
+    "extensions": {SKILLS_EXTENSION: {}},
+}
 _FAILED_AUTH = (10, 900)
 _NOT_FOUND = "Nicht gefunden."
 _LOG_NAME = re.compile(r"[a-z][a-z0-9_/]{0,63}")
@@ -230,10 +240,10 @@ class McpRoutes:
             address.version == network.version and address in network
             for network in self._config().mcp_allowed_networks
         ):
-            self._log("rejected", reason="network")
+            self._log(_REJECTED, reason="network")
             raise AppError(403, "Nicht erlaubt.", reason="mcp_network")
         if handler.headers.get("Origin") is not None:
-            self._log("rejected", reason="origin")
+            self._log(_REJECTED, reason="origin")
             raise AppError(403, "Nicht erlaubt.", reason="mcp_origin")
 
     def _stream(self, handler: Any, _request: RouteRequest) -> None:
@@ -254,11 +264,11 @@ class McpRoutes:
         key = f"mcp-auth:{auth.client_ip(handler)}"
         allowed, retry_after = auth.rate_limiter.allow(key, *_FAILED_AUTH)
         if not allowed:
-            self._log("rejected", reason="auth_rate_limited")
+            self._log(_REJECTED, reason="auth_rate_limited")
             raise AppError(
                 429,
                 "Zu viele Versuche.",
-                reason="rate_limited",
+                reason=_RATE_LIMITED,
                 retry_after_seconds=retry_after,
             )
         header = str(handler.headers.get("Authorization") or "")
@@ -269,18 +279,18 @@ class McpRoutes:
             else self._credentials.verify("")
         )
         if credential is None:
-            self._log("rejected", reason="credential")
+            self._log(_REJECTED, reason="credential")
             raise AppError(401, "Anmeldung erforderlich.", reason="mcp_credential")
         auth.rate_limiter.refund(key)
         allowed, retry_after = auth.rate_limiter.allow(
             f"mcp:{credential['id']}", _REQUESTS_PER_MINUTE, 60
         )
         if not allowed:
-            self._log("rejected", reason="rate_limited", credential=credential["id"])
+            self._log(_REJECTED, reason=_RATE_LIMITED, credential=credential["id"])
             raise AppError(
                 429,
                 "Zu viele Anfragen.",
-                reason="rate_limited",
+                reason=_RATE_LIMITED,
                 retry_after_seconds=retry_after,
             )
         return credential
@@ -391,7 +401,7 @@ class McpRoutes:
         expected = {"MCP-Protocol-Version": version, "Mcp-Method": method}
         if method in _NAMED_METHODS:
             expected["Mcp-Name"] = params.get(
-                "uri" if method == "resources/read" else "name"
+                "uri" if method == _RESOURCES_READ else "name"
             )
         for header, value in expected.items():
             if _header_value(handler.headers.get(header)) != value:
@@ -438,47 +448,35 @@ class McpRoutes:
         modern: bool,
         request_id: Any,
     ) -> dict[str, Any] | None:
-        cache: dict[str, Any] = {"ttlMs": _LIST_TTL_MS, "cacheScope": "private"}
-        capabilities: dict[str, Any] = {
-            "tools": {},
-            "prompts": {},
-            "resources": {},
-            "extensions": {SKILLS_EXTENSION: {}},
+        if method == "initialize" and not modern:
+            requested = params.get("protocolVersion")
+            version = requested if requested in LEGACY_VERSIONS else LEGACY_VERSIONS[0]
+            return {
+                "protocolVersion": version,
+                "capabilities": _CAPABILITIES,
+                "serverInfo": self._server_info(),
+                "instructions": INSTRUCTIONS,
+            }
+        handlers: dict[str, Callable[[], dict[str, Any]]] = {
+            "server/discover": lambda: {
+                "supportedVersions": list(SUPPORTED_VERSIONS),
+                "capabilities": _CAPABILITIES,
+                "instructions": INSTRUCTIONS,
+            },
+            "tools/list": lambda: {"tools": self._surface.tools(credential["scope"])},
+            "prompts/list": lambda: {"prompts": prompts()},
+            "resources/list": lambda: {"resources": skill_resources()},
+            _RESOURCES_READ: lambda: {"contents": [read_skill_file(params.get("uri"))]},
+            "skills/list": lambda: {"skills": skills()},
+            "skills/get": lambda: {"skill": skill(params.get("uri"))},
         }
         try:
-            if method == "server/discover":
-                return {
-                    "supportedVersions": list(SUPPORTED_VERSIONS),
-                    "capabilities": capabilities,
-                    "instructions": INSTRUCTIONS,
-                    **cache,
-                }
-            if method == "initialize" and not modern:
-                requested = params.get("protocolVersion")
-                return {
-                    "protocolVersion": requested
-                    if requested in LEGACY_VERSIONS
-                    else LEGACY_VERSIONS[0],
-                    "capabilities": capabilities,
-                    "serverInfo": self._server_info(),
-                    "instructions": INSTRUCTIONS,
-                }
             if method == "ping":
                 return {}
-            if method == "tools/list":
-                return {"tools": self._surface.tools(credential["scope"]), **cache}
-            if method == "prompts/list":
-                return {"prompts": prompts(), **cache}
             if method == "prompts/get":
                 return prompt(str(params.get("name")), params.get("arguments"))
-            if method == "resources/list":
-                return {"resources": skill_resources(), **cache}
-            if method == "resources/read":
-                return {"contents": [read_skill_file(params.get("uri"))], **cache}
-            if method == "skills/list":
-                return {"skills": skills(), **cache}
-            if method == "skills/get":
-                return {"skill": skill(params.get("uri")), **cache}
+            handler = handlers.get(method)
+            return {**handler(), **_CACHE} if handler else None
         except AppError as exc:
             raise _RpcError(
                 200,
@@ -487,7 +485,6 @@ class McpRoutes:
                 str(exc.message),
                 {"uri": params.get("uri")} if "uri" in params else None,
             ) from exc
-        return None
 
     def _call(
         self, credential: dict[str, Any], name: str, params: dict[str, Any]

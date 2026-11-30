@@ -574,7 +574,9 @@ function renderMcpCredentials(result) {
   const detail = $("#mcpConnectionDetail");
   const credentials = Array.isArray(result?.credentials) ? result.credentials : [];
   // The shared chip words: on with an access, off, or a failed read.
-  setConnectionChip("#mcpConnectionStatus", !result ? "error" : result.enabled && credentials.length ? "ok" : "off");
+  let chip = "error";
+  if (result) chip = result.enabled && credentials.length ? "ok" : "off";
+  setConnectionChip("#mcpConnectionStatus", chip);
   detail.textContent = result?.disabled_reason || "";
   detail.hidden = !result?.disabled_reason;
   $("#mcpCredentialList").replaceChildren(...credentials.map(mcpCredentialRow));

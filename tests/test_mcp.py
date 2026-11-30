@@ -11,7 +11,7 @@ import unittest
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import Mock
 
 from support import dispatch_route, make_config, temp_database
@@ -89,9 +89,11 @@ class CredentialStoreTests(unittest.TestCase):
         created = self.store.create("Claude Desktop", "read")
         token = created["token"]
         self.assertRegex(token, r"^pcmcp_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$")
-        self.assertEqual(self.store.verify(token)["scope"], "read")
+        verified = self.store.verify(token)
+        assert verified is not None
+        self.assertEqual(verified["scope"], "read")
         with self.store._database_manager().unit_of_work() as db:
-            stored = KeyValueRepository(lambda: "x").get(db, MCP_CREDENTIALS_KEY)
+            stored = KeyValueRepository(lambda: "x").get(db, MCP_CREDENTIALS_KEY) or ""
         self.assertNotIn(token, stored)
         self.assertNotIn(token.rsplit("_", 1)[1], stored)
         self.assertNotIn("digest", json.dumps(self.store.list()))
@@ -350,7 +352,7 @@ class EndpointTests(unittest.TestCase):
         self.logger = Mock()
         self.routes = McpRoutes(
             lambda: self.config,
-            lambda: self.auth,
+            lambda: cast(Any, self.auth),
             self.store,
             mcp_surface.McpCoachSurface(lambda: dialogue, lambda: self.read_tools),
             self.gate,
@@ -539,7 +541,7 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(
             result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "pacecraft"
         )
-        cases = (
+        cases: tuple[tuple[dict[str, Any], dict[str, str], int, int], ...] = (
             (
                 {"_meta": {"io.modelcontextprotocol/protocolVersion": "1900-01-01"}},
                 {},
