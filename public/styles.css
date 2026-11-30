@@ -1418,6 +1418,9 @@ output.planned-move-status { display: block; }
 .equipment-card .connection-card-status :is(p, ul) { margin: 0; color: var(--muted); font-size: .8rem; }
 .equipment-card .connection-card-status ul { padding-left: 18px; }
 .connection-lines { display: grid; gap: 2px; margin: 0; padding: 0; color: var(--muted); font-size: .72rem; list-style: none; }
+.mcp-credentials { gap: 8px; font-size: inherit; }
+.mcp-credential { display: flex; align-items: center; gap: 8px; }
+.mcp-credential > div { flex: 1; min-width: 0; }
 .connection-actions .secondary-button { width: 100%; min-height: 44px; display: grid; place-items: center; text-align: center; }
 .connection-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); gap: 8px; }
 .connection-actions[hidden], .connection-card .sync-period[hidden], .connection-actions .secondary-button[hidden] { display: none; }

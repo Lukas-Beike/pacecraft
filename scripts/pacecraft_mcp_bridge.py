@@ -1,0 +1,261 @@
+"""Stdio-to-HTTP bridge between an MCP client and the Pacecraft MCP endpoint.
+
+Claude Desktop starts this script as a local stdio MCP server; Claude Code can
+use it too. Each stdin line is one JSON-RPC message, POSTed to ``<base>/mcp``
+with the bearer token; the JSON response is written to stdout as one line.
+
+Usage::
+
+    python pacecraft_mcp_bridge.py --url http://192.168.1.20:8080 \
+        --token-file ~/.pacecraft/mcp-token
+
+Rules: stdlib only (Python 3.10+). The token comes from a file only its user
+can read (POSIX). Plain ``http://`` needs an IP literal; a hostname needs
+``https://`` with certificate verification. Before every connection the host is
+resolved and refused unless every address is loopback or private; the
+connection goes to the vetted address itself. No cookies, no redirects, and
+neither the token nor message bodies are ever printed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import http.client
+import ipaddress
+import json
+import os
+import re
+import socket
+import ssl
+import sys
+import urllib.parse
+
+TOKEN_PATTERN = re.compile(r"^pcmcp_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$")
+ALLOWED_NETWORKS = tuple(
+    ipaddress.ip_network(net)
+    for net in (
+        "127.0.0.0/8",
+        "::1/128",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "100.64.0.0/10",
+        "fc00::/7",
+    )
+)
+TIMEOUT_SECONDS = 60
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+VERSION_META_KEY = "io.modelcontextprotocol/protocolVersion"
+NAMED_METHODS = ("tools/call", "prompts/get", "resources/read", "skills/get")
+
+
+class Refused(Exception):
+    """A configuration or address the bridge will not use."""
+
+
+class BadHeader(ValueError):
+    """A message field that would have to be sent as a header contains CR or LF."""
+
+
+class PinnedConnection(http.client.HTTPConnection):
+    """Connects to a vetted address; TLS verifies the original hostname."""
+
+    def __init__(self, host: str, port: int, ip: str, tls: bool) -> None:
+        super().__init__(host, port, timeout=TIMEOUT_SECONDS)
+        self._ip = ip
+        self._context = ssl.create_default_context() if tls else None
+
+    def connect(self) -> None:
+        sock = socket.create_connection((self._ip, self.port), self.timeout)
+        if self._context is not None:
+            sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        self.sock = sock
+
+
+def is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def parse_url(url: str) -> tuple[bool, str, int, str]:
+    """Return (tls, host, port, path) or raise Refused."""
+    parts = urllib.parse.urlsplit(url)
+    try:
+        port = parts.port
+        host = parts.hostname
+    except ValueError as exc:
+        raise Refused("invalid URL") from exc
+    if parts.scheme not in ("http", "https") or not host:
+        raise Refused("URL must be http:// or https:// with a host")
+    if parts.username is not None or parts.password is not None or "@" in parts.netloc:
+        raise Refused("URL must not contain user information")
+    if parts.query or parts.fragment:
+        raise Refused("URL must not contain a query or fragment")
+    tls = parts.scheme == "https"
+    if not tls and not is_ip_literal(host):
+        raise Refused("a hostname requires https://")
+    path = parts.path.rstrip("/")
+    if not path.endswith("/mcp"):
+        path += "/mcp"
+    return tls, host, port or (443 if tls else 80), path
+
+
+def vet_address(host: str, port: int) -> str:
+    """Resolve the host; return one address if all are loopback or private."""
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise Refused("host does not resolve") from exc
+    addresses = []
+    for info in infos:
+        address = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
+        mapped = getattr(address, "ipv4_mapped", None)
+        addresses.append(mapped or address)
+    if not addresses or not all(
+        any(a in net for net in ALLOWED_NETWORKS) for a in addresses
+    ):
+        raise Refused("host resolves to a non-private address")
+    return str(addresses[0])
+
+
+def read_token(path: str) -> str:
+    try:
+        if os.name != "nt" and os.stat(path).st_mode & 0o077:
+            raise Refused(
+                "token file permissions allow group or other access; chmod 600"
+            )
+        with open(path, encoding="utf-8") as handle:
+            token = handle.read().strip()
+    except OSError as exc:
+        raise Refused("token file cannot be read") from exc
+    if not TOKEN_PATTERN.match(token):
+        raise Refused("token file does not contain a valid token")
+    return token
+
+
+def rpc_error(msg_id: object, code: int, message: str) -> str:
+    error = {"code": code, "message": message}
+    return json.dumps({"jsonrpc": "2.0", "id": msg_id, "error": error})
+
+
+def header_value(value: str) -> str:
+    """Plain visible ASCII as is, anything else Base64-wrapped; CR/LF refused."""
+    if "\r" in value or "\n" in value:
+        raise BadHeader("line break in header value")
+    if all(0x20 <= ord(char) <= 0x7E for char in value):
+        return value
+    return "=?base64?" + base64.b64encode(value.encode("utf-8")).decode("ascii") + "?="
+
+
+def request_headers(message: dict, token: str) -> dict[str, str]:
+    """Headers for one POST; the Mcp-* ones mirror the message (MCP 2026-07-28)."""
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "Authorization": f"Bearer {token}",
+    }
+    method = message.get("method")
+    params = message.get("params")
+    params = params if isinstance(params, dict) else {}
+    if isinstance(method, str):
+        headers["Mcp-Method"] = header_value(method)
+    if method in NAMED_METHODS:
+        names = (params.get("name"), params.get("uri"))
+        name = next((value for value in names if isinstance(value, str)), None)
+        if name is not None:
+            headers["Mcp-Name"] = header_value(name)
+    meta = params.get("_meta")
+    version = meta.get(VERSION_META_KEY) if isinstance(meta, dict) else None
+    if isinstance(version, str):
+        headers["MCP-Protocol-Version"] = header_value(version)
+    return headers
+
+
+def post(
+    target: tuple[bool, str, int, str], line: str, headers: dict[str, str]
+) -> str | None:
+    """POST one message; return the response line, or None for 202/204."""
+    tls, host, port, path = target
+    conn = PinnedConnection(host, port, vet_address(host, port), tls)
+    try:
+        conn.request("POST", path, body=line.encode("utf-8"), headers=headers)
+        response = conn.getresponse()
+        body = response.read(MAX_RESPONSE_BYTES + 1)
+        if response.status in (202, 204):
+            return None
+        content_type = (
+            (response.getheader("Content-Type") or "").split(";")[0].strip().lower()
+        )
+        if content_type == "text/event-stream":
+            raise Refused("unsupported content type text/event-stream")
+        if len(body) > MAX_RESPONSE_BYTES:
+            raise Refused("response too large")
+        text = body.decode("utf-8", "replace").strip()
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+        if parsed is not None and "\n" in text:
+            text = json.dumps(parsed, ensure_ascii=False)
+        if response.status == 200 and parsed is None:
+            raise Refused("response is not JSON")
+        if response.status == 200 or (isinstance(parsed, dict) and "jsonrpc" in parsed):
+            return text
+        raise Refused(f"HTTP {response.status}")
+    finally:
+        conn.close()
+
+
+def handle(target: tuple[bool, str, int, str], token: str, line: str) -> str | None:
+    """Return the stdout line for one input line, or None to write nothing."""
+    try:
+        message = json.loads(line)
+    except ValueError:
+        message = None
+    if not isinstance(message, dict):
+        return rpc_error(None, -32700, "Parse error")
+    try:
+        return post(target, line, request_headers(message, token))
+    except (OSError, http.client.HTTPException, ValueError, Refused) as exc:
+        label = str(exc) if isinstance(exc, Refused) else type(exc).__name__
+        print(f"pacecraft-mcp-bridge: {label}", file=sys.stderr, flush=True)
+        if "id" not in message:
+            return None
+        code = -32600 if isinstance(exc, BadHeader) else -32000
+        return rpc_error(message["id"], code, f"Bridge error: {label}")
+
+
+def run(target: tuple[bool, str, int, str], token: str) -> None:
+    for raw in sys.stdin:
+        line = raw.strip()
+        reply = handle(target, token, line) if line else None
+        if reply is not None:
+            print(reply, flush=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Pacecraft MCP stdio bridge")
+    parser.add_argument("--url", required=True, help="base URL of the Pacecraft app")
+    parser.add_argument(
+        "--token-file", required=True, help="file holding the MCP token"
+    )
+    args = parser.parse_args(argv)
+    try:
+        target = parse_url(args.url)
+        vet_address(target[1], target[2])
+        token = read_token(args.token_file)
+    except Refused as exc:
+        print(f"pacecraft-mcp-bridge: {exc}", file=sys.stderr)
+        return 2
+    for stream in (sys.stdin, sys.stdout):
+        getattr(stream, "reconfigure", lambda **_: None)(encoding="utf-8")
+    run(target, token)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

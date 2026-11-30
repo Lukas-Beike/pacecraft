@@ -165,6 +165,7 @@ async function checkProviderConnection(provider) {
 function refreshOpenProviderChecks() {
   if (!connectionsShown()) return;
   void loadYazioStatus();
+  void loadMcpCredentials();
   void loadProviderChecks();
 }
 

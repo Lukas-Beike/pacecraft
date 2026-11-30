@@ -232,7 +232,7 @@ The restore endpoint SHALL require authentication and CSRF, delete sessions from
 
 #### Scenario: Successful restore
 - **WHEN** an authorized backup passes validation and promotion succeeds
-- **THEN** backup sessions are absent, the previous active file has a distinct recovery copy, and the athlete must authenticate again
+- **THEN** backup sessions and MCP credentials are absent (deleted in one transaction), the previous active file has a distinct recovery copy, and the athlete must authenticate again
 
 #### Scenario: Repeated restores
 - **WHEN** two valid backups are restored in quick succession

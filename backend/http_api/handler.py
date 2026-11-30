@@ -301,6 +301,10 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
         route, params = found
         session: dict[str, Any] = {}
+        if route.access is Access.MCP_BEARER:
+            # Its own network and bearer checks; never the session (#4389).
+            route.handle(self, self._request(path, params, {}))
+            return
         if route.access is not Access.PUBLIC:
             session = self.auth_service.require_auth(self)
         gate = self.dependencies.heavy_read_gate.held() if route.heavy else None
@@ -313,7 +317,9 @@ class RequestHandler(BaseHTTPRequestHandler):
 
     def _post(self, path: str) -> None:
         route, params = self.dependencies.route_table.match("POST", path) or (None, {})
-        if route is not None and route.access is Access.PUBLIC:
+        if route is not None and route.access in {Access.PUBLIC, Access.MCP_BEARER}:
+            # MCP runs its own network and bearer checks, never a session or
+            # CSRF token, and enters the maintenance gate for tools/call (#4389).
             route.handle(self, self._request(path, params, {}))
             return
         # An unknown path gets the same checks as a registered one before its 404.

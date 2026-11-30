@@ -226,7 +226,7 @@ Evidence: `backend/http_api/route_table.py::RouteTable`; `backend/http_api/handl
 
 ### Requirement: Registered route surface
 
-The server SHALL register exactly the API routes of `docs/api-routes.md`, each with one method and one access class (public, session, session with CSRF), and SHALL answer every other `/api/` path with HTTP 404 "Nicht gefunden." after the checks of its method. Domain specifications name the routes they own; the table gives each route's fields and errors.
+The server SHALL register exactly the API routes of `docs/api-routes.md`, each with one method and one access class (public, session, session with CSRF, or MCP bearer for `GET` and `POST /mcp` only), and SHALL answer every other `/api/` path with HTTP 404 "Nicht gefunden." after the checks of its method. Domain specifications name the routes they own; the table gives each route's fields and errors.
 
 #### Scenario: Documented and registered routes agree
 - **WHEN** the registered route table and the generated table of `docs/api-routes.md` are compared
@@ -240,7 +240,7 @@ Evidence: `backend/http_api/route_table.py::RouteTable`; `backend/http_api/handl
 
 ### Requirement: Check order per method
 
-The request handler SHALL check each method in a fixed order: GET matches its route, then checks the session; POST serves login first, otherwise checks session and CSRF (also for an unknown path) before the maintenance gate; PUT enters the gate first. `docs/api-routes.md` gives each route's gate. A gated route answers HTTP 503 `maintenance` during a restore.
+The request handler SHALL check each method in a fixed order: GET matches its route, then checks the session; POST serves login first, otherwise checks session and CSRF (also for an unknown path) before the maintenance gate; PUT enters the gate first; an MCP bearer route skips session and CSRF and runs its own checks (mcp-desktop-interface). `docs/api-routes.md` gives each route's gate. A gated route answers HTTP 503 `maintenance` during a restore.
 
 #### Scenario: Unknown POST without a session
 - **WHEN** an unauthenticated client posts to an unregistered API path

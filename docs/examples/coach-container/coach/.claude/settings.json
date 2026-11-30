@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__pacecraft"
+    ],
+    "deny": [
+      "Agent",
+      "Bash",
+      "Edit",
+      "Glob",
+      "Grep",
+      "NotebookEdit",
+      "PowerShell",
+      "Read",
+      "Read(/home/coach/.claude/**)",
+      "WebFetch",
+      "WebSearch",
+      "Write"
+    ]
+  },
+  "enableAllProjectMcpServers": false,
+  "enabledMcpjsonServers": [
+    "pacecraft"
+  ]
+}

@@ -47,9 +47,16 @@ WAHOO_SECRET_KEYS = frozenset({WAHOO_TOKENS_KEY, WAHOO_STATE_KEY})
 PUSH_PRIVATE_KEY = "push_vapid_private_key"
 PUSH_SUBSCRIPTIONS_KEY = "push_subscriptions"
 PUSH_SECRET_KEYS = frozenset({PUSH_PRIVATE_KEY, PUSH_SUBSCRIPTIONS_KEY})
+# The MCP credential digests (#4389, backend/coach/mcp_credentials.py).
+MCP_CREDENTIALS_KEY = "mcp_credentials"
 CREDENTIAL_KV_KEYS = (
     frozenset(
-        {PROVIDER_CREDENTIALS_KEY, GARMIN_TOKENS_KEY, GARMIN_TOKENSTORE_STATE_KEY}
+        {
+            PROVIDER_CREDENTIALS_KEY,
+            GARMIN_TOKENS_KEY,
+            GARMIN_TOKENSTORE_STATE_KEY,
+            MCP_CREDENTIALS_KEY,
+        }
     )
     | WAHOO_SECRET_KEYS
     | PUSH_SECRET_KEYS

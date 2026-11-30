@@ -1,0 +1,722 @@
+"""MCP endpoint, credentials and Coach surface (#4389, mcp-desktop-interface)."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import ipaddress
+import json
+import tempfile
+import unittest
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import Mock
+
+from support import dispatch_route, make_config, temp_database
+
+from backend.backup.export import application_state
+from backend.coach import mcp_surface
+from backend.coach.auto_turns import MORNING_MESSAGE
+from backend.coach.mcp_credentials import McpCredentialStore
+from backend.coach.playbooks import nutrition_playbook, playbook_for
+from backend.coach.tool_specs import (
+    MCP_SCOPES,
+    READ_ONLY_TOOLS,
+    SPECS,
+    TOOL_SPECS,
+    ToolSpec,
+)
+from backend.config import mcp_network_error
+from backend.db.repositories import KeyValueRepository
+from backend.errors import AppError
+from backend.http_api.mcp import McpRoutes, default_gateways
+from backend.http_api.rate_limit import RateLimiter
+from backend.http_api.route_table import Access, Route
+from backend.provider_credentials import CREDENTIAL_KV_KEYS, MCP_CREDENTIALS_KEY
+
+PASSWORD = "fake-app-password-1234"
+_LOCAL_READS = {
+    "read_coach_context",
+    "read_profile",
+    "read_training_state",
+    "list_recent_activities",
+    "get_activity_details",
+    "get_training_report",
+    "read_training_records",
+    "list_workout_library",
+    "list_planned_workouts",
+    "list_change_history",
+    "list_competitions",
+    "list_training_plans",
+    "read_nutrition",
+    "list_incomplete_nutrition_products",
+}
+
+
+def _networks(*entries: str) -> tuple[Any, ...]:
+    return tuple(ipaddress.ip_network(entry) for entry in entries)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.value = 1_800_000_000.0
+
+    def __call__(self) -> float:
+        return self.value
+
+
+def _store(
+    case: unittest.TestCase, password: list[str], clock: Clock
+) -> McpCredentialStore:
+    manager = temp_database(case, schema=True)
+    return McpCredentialStore(
+        lambda: manager,
+        KeyValueRepository(lambda: "2027-01-15T00:00:00+00:00"),
+        lambda: password[0],
+        now=clock,
+    )
+
+
+class CredentialStoreTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.password = [PASSWORD]
+        self.clock = Clock()
+        self.store = _store(self, self.password, self.clock)
+
+    def test_token_is_shown_once_and_only_a_keyed_digest_is_stored(self) -> None:
+        created = self.store.create("Claude Desktop", "read")
+        token = created["token"]
+        self.assertRegex(token, r"^pcmcp_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$")
+        self.assertEqual(self.store.verify(token)["scope"], "read")
+        with self.store._database_manager().unit_of_work() as db:
+            stored = KeyValueRepository(lambda: "x").get(db, MCP_CREDENTIALS_KEY)
+        self.assertNotIn(token, stored)
+        self.assertNotIn(token.rsplit("_", 1)[1], stored)
+        self.assertNotIn("digest", json.dumps(self.store.list()))
+
+    def test_failures_share_one_answer(self) -> None:
+        token = self.store.create("Claude Desktop", "read")["token"]
+        other_secret = token[:15] + ("A" if token[15] != "A" else "B") + token[16:]
+        unknown_id = "pcmcp_00000000_" + token[15:]
+        for candidate in ("", "nonsense", other_secret, unknown_id, token + "x"):
+            with self.subTest(candidate=candidate[:12]):
+                self.assertIsNone(self.store.verify(candidate))
+
+    def test_revoke_limit_and_validation(self) -> None:
+        tokens = [self.store.create(f"Client {n}", "read")["token"] for n in range(5)]
+        with self.assertRaises(AppError) as raised:
+            self.store.create("Sixth", "read")
+        self.assertEqual(raised.exception.status, 409)
+        first = self.store.list()[0]["id"]
+        self.store.revoke(first)
+        self.assertIsNone(self.store.verify(tokens[0]))
+        self.assertIsNotNone(self.store.verify(tokens[1]))
+        with self.assertRaises(AppError):
+            self.store.revoke(first)
+        for label, scope in (("", "read"), ("x" * 61, "read"), ("ok", "admin")):
+            with (
+                self.subTest(label=label[:5], scope=scope),
+                self.assertRaises(AppError),
+            ):
+                self.store.create(label, scope)
+
+    def test_a_changed_app_password_and_idle_expiry_remove_credentials(self) -> None:
+        token = self.store.create("Desktop", "read")["token"]
+        self.password[0] = "another-fake-password-5678"
+        self.assertIsNone(self.store.verify(token))
+        self.password[0] = PASSWORD
+        self.assertEqual(self.store.list(), [])
+        token = self.store.create("Desktop", "read")["token"]
+        self.clock.value += 89 * 86400
+        self.assertIsNotNone(self.store.verify(token))
+        self.clock.value += 91 * 86400
+        self.assertIsNone(self.store.verify(token))
+        self.assertFalse(self.store.any_active())
+
+    def test_records_never_leave_through_export_or_state_reads(self) -> None:
+        self.store.create("Desktop", "read")
+        self.assertIn(MCP_CREDENTIALS_KEY, CREDENTIAL_KV_KEYS)
+        with self.store._database_manager().unit_of_work() as db:
+            state = application_state(db, excluded_keys=set(CREDENTIAL_KV_KEYS))
+        self.assertNotIn(MCP_CREDENTIALS_KEY, state)
+
+
+class NetworkConfigTests(unittest.TestCase):
+    def test_only_narrow_private_client_networks_enable_mcp(self) -> None:
+        proxy = _networks("192.168.1.6/32")
+        cases = (
+            ((), (), 0, None, True),
+            (_networks("192.168.1.30/32"), (), 0, None, False),
+            (_networks("10.0.0.0/8"), (), 0, None, False),
+            (_networks("8.8.8.8/32"), (), 0, None, True),
+            (_networks("0.0.0.0/0"), (), 0, None, True),
+            (_networks("::/0"), (), 0, None, True),
+            (_networks("192.168.1.0/24"), proxy, 0, None, True),
+            (_networks("127.0.0.1/32"), proxy, 0, None, True),
+            (_networks("127.0.0.1/32"), (), 0, None, False),
+            (
+                _networks("172.17.0.0/16"),
+                (),
+                0,
+                ipaddress.ip_address("172.17.0.1"),
+                True,
+            ),
+            ((), (), 1, None, True),
+        )
+        for allowed, proxies, invalid, gateway, refused in cases:
+            with self.subTest(allowed=allowed, proxies=proxies, gateway=gateway):
+                config = make_config(
+                    mcp_allowed_networks=allowed,
+                    trusted_proxies=proxies,
+                    invalid_mcp_networks=invalid,
+                )
+                error = mcp_network_error(config, (gateway,) if gateway else ())
+                if not allowed and not invalid:
+                    continue  # empty: off, decided by the route (disabled_reason)
+                self.assertEqual(error is not None, refused)
+
+    def test_default_gateway_is_read_from_the_route_table(self) -> None:
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        table = folder / "route"
+        table.write_text(
+            "Iface\tDestination\tGateway\tFlags\n"
+            "eth0\t00000000\t010011AC\t0003\n"
+            "eth0\t000011AC\t00000000\t0001\n",
+            encoding="ascii",
+        )
+        self.assertEqual(default_gateways(table), (ipaddress.ip_address("172.17.0.1"),))
+        self.assertEqual(default_gateways(folder / "missing"), ())
+
+
+class SurfaceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.read_tools = Mock()
+        self.read_tools.execute.return_value = {"ok": True}
+        self.dialogue = [
+            {
+                "name": name,
+                "description": f"{name} text",
+                "parameters": {"type": "object", "properties": {}},
+            }
+            for name in sorted(SPECS)
+        ]
+        self.surface = mcp_surface.McpCoachSurface(
+            lambda: self.dialogue, lambda: self.read_tools
+        )
+
+    def test_a_tool_without_an_mcp_scope_is_never_offered(self) -> None:
+        self.assertIsNone(ToolSpec("brand_new_tool", "Owner").mcp)
+        offered = {name for name, _ in MCP_SCOPES.items()}
+        self.assertEqual(offered, _LOCAL_READS)
+        self.assertLessEqual(offered, READ_ONLY_TOOLS)
+        for spec in TOOL_SPECS:
+            with self.subTest(tool=spec.name):
+                if spec.mcp is not None:
+                    self.assertFalse(spec.external_food_lookup)
+                    self.assertNotIn(spec.name, {"get_sync_job"})
+
+    def test_read_scope_lists_the_coach_schemas_plus_the_playbook_tool(self) -> None:
+        tools = self.surface.tools("read")
+        names = {tool["name"] for tool in tools}
+        self.assertEqual(names, _LOCAL_READS | {mcp_surface.PLAYBOOK_TOOL})
+        schema = {tool["name"]: tool["inputSchema"] for tool in tools}
+        by_name = {tool["name"]: tool["parameters"] for tool in self.dialogue}
+        for name in _LOCAL_READS:
+            self.assertEqual(schema[name], by_name[name])
+        self.assertEqual(
+            {tool["name"] for tool in self.surface.tools("admin")},
+            {mcp_surface.PLAYBOOK_TOOL},
+        )
+
+    def test_unoffered_tools_fail_without_effect(self) -> None:
+        for name in (
+            "save_nutrition_entry",
+            "lookup_food",
+            "delete_competition",
+            "unknown",
+        ):
+            with self.subTest(tool=name), self.assertRaises(AppError) as raised:
+                self.surface.call("read_write", name, {})
+            self.assertEqual(raised.exception.reason, "tool_scope_denied")
+        self.read_tools.execute.assert_not_called()
+
+    def test_a_model_cannot_name_the_analysed_session(self) -> None:
+        self.surface.call(
+            "read",
+            "get_activity_details",
+            {"activity_id": "a1", "_named_activity_id": "a2"},
+        )
+        arguments = self.read_tools.execute.call_args.args[1]
+        self.assertIsNone(arguments["_named_activity_id"])
+        self.surface.call("read", "read_profile", {"_named_activity_id": "a2"})
+        self.assertNotIn(
+            "_named_activity_id", self.read_tools.execute.call_args.args[1]
+        )
+
+    def test_playbooks_are_the_coach_texts_without_athlete_data(self) -> None:
+        self.assertEqual(
+            mcp_surface.coaching_text("session_analysis", "ride"),
+            playbook_for("session_analysis", "ride") + mcp_surface.MCP_NOTE,
+        )
+        self.assertEqual(
+            mcp_surface.coaching_text("nutrition"),
+            nutrition_playbook(True) + mcp_surface.MCP_NOTE,
+        )
+        result = self.surface.call(
+            "read", mcp_surface.PLAYBOOK_TOOL, {"kind": "plan_week"}
+        )
+        self.assertEqual(
+            result["text"], playbook_for("plan_week") + mcp_surface.MCP_NOTE
+        )
+        prompt = mcp_surface.prompt("coach", None)["messages"][0]["content"]["text"]
+        self.assertIn("<coaching_rules>", prompt)
+        for kind in mcp_surface.PLAYBOOK_KINDS:
+            self.assertNotIn("fake-athlete-name", mcp_surface.coaching_text(kind))
+        with self.assertRaises(AppError):
+            mcp_surface.coaching_text("unknown")
+
+    def test_skills_are_built_from_the_coach_texts(self) -> None:
+        sources = {
+            "session-analysis": playbook_for("session_analysis"),
+            "week-planning": playbook_for("plan_week"),
+            "meal-logging": nutrition_playbook(True),
+            "morning-checkin": MORNING_MESSAGE,
+        }
+        for name, source in sources.items():
+            with self.subTest(skill=name):
+                text = mcp_surface.read_skill_file(f"skill://{name}/SKILL.md")["text"]
+                self.assertTrue(text.startswith(f"---\nname: {name}\ndescription: "))
+                self.assertIn(source, text)
+                rules = mcp_surface.read_skill_file(f"skill://{name}/coach-rules.md")[
+                    "text"
+                ]
+                self.assertEqual(rules, mcp_surface.coaching_text("coach"))
+        run = mcp_surface.read_skill_file("skill://session-analysis/run.md")["text"]
+        self.assertEqual(
+            run, playbook_for("session_analysis", "run") + mcp_surface.MCP_NOTE
+        )
+
+
+class Headers(dict):
+    def get(self, key: str, default: Any = None) -> Any:  # case-insensitive like http
+        for name, value in self.items():
+            if name.lower() == key.lower():
+                return value
+        return default
+
+
+def _handler(
+    body: Any, headers: dict[str, str] | None = None, peer: str = "192.168.1.30"
+) -> SimpleNamespace:
+    raw = json.dumps(body).encode()
+    base = {"Content-Type": "application/json", "Content-Length": str(len(raw))}
+    return SimpleNamespace(
+        headers=Headers({**base, **(headers or {})}),
+        client_address=(peer, 50000),
+        read_body=Mock(return_value=raw),
+        read_json=Mock(return_value=body),
+        send_json=Mock(),
+        send_response=Mock(),
+        send_header=Mock(),
+        end_headers=Mock(),
+    )
+
+
+class EndpointTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.password = [PASSWORD]
+        self.store = _store(self, self.password, Clock())
+        self.limiter = RateLimiter()
+        self.auth = SimpleNamespace(
+            client_ip=lambda handler: handler.client_address[0],
+            rate_limiter=self.limiter,
+            require_password=Mock(),
+        )
+        self.config = make_config(
+            app_password=PASSWORD, mcp_allowed_networks=_networks("192.168.1.30/32")
+        )
+        self.read_tools = Mock()
+        self.read_tools.execute.return_value = {"ok": True, "profile": {}}
+        dialogue = [
+            {
+                "name": "read_profile",
+                "description": "",
+                "parameters": {"type": "object", "properties": {}},
+            }
+        ]
+        self.gate = SimpleNamespace(operation=nullcontext)
+        self.logger = Mock()
+        self.routes = McpRoutes(
+            lambda: self.config,
+            lambda: self.auth,
+            self.store,
+            mcp_surface.McpCoachSurface(lambda: dialogue, lambda: self.read_tools),
+            self.gate,
+            self.logger,
+            "9.9.9",
+        )
+
+    def _post(self, body: Any, token: str | None, **options: Any) -> SimpleNamespace:
+        headers = dict(options.pop("headers", {}))
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token}"
+        handler = _handler(body, headers, **options)
+        dispatch_route(self.routes, handler, "/mcp", method="POST")
+        return handler
+
+    def _status(self, body: Any, token: str | None, **options: Any) -> int:
+        try:
+            handler = self._post(body, token, **options)
+        except AppError as exc:
+            return exc.status
+        return handler.send_json.call_args.args[0] if handler.send_json.called else 202
+
+    def test_routes_declare_mcp_access_only_for_mcp(self) -> None:
+        access = {
+            (route.method, route.path): route.access for route in self.routes.routes()
+        }
+        self.assertEqual(access[("POST", "/mcp")], Access.MCP_BEARER)
+        self.assertEqual(access[("POST", "/api/settings/mcp")], Access.SESSION_CSRF)
+        with self.assertRaises(ValueError):
+            Route("POST", "/api/other", Access.MCP_BEARER, Mock())
+
+    def test_off_until_networks_and_a_credential_exist(self) -> None:
+        call = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+        self.assertEqual(self._status(call, "x"), 404)
+        token = self.store.create("Desktop", "read")["token"]
+        self.config = make_config(app_password=PASSWORD)
+        self.assertEqual(self._status(call, token), 404)
+        self.config = make_config(
+            app_password=PASSWORD, mcp_allowed_networks=_networks("0.0.0.0/0")
+        )
+        self.assertEqual(self._status(call, token), 404)
+
+    def test_network_origin_bearer_and_shape_checks(self) -> None:
+        token = self.store.create("Desktop", "read")["token"]
+        call = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+        self.assertEqual(self._status(call, token), 200)
+        self.assertEqual(self._status(call, token, peer="192.168.1.31"), 403)
+        self.assertEqual(
+            self._status(call, token, headers={"Origin": "http://evil"}), 403
+        )
+        self.assertEqual(self._status(call, None), 401)
+        self.assertEqual(self._status(call, token[:-1] + "A"), 401)
+        self.assertEqual(
+            self._status(call, token, headers={"Content-Type": "text/plain"}), 415
+        )
+        self.assertEqual(
+            self._status(call, token, headers={"Content-Length": str(300 * 1024)}), 413
+        )
+        batch = self._post([call], token).send_json.call_args.args[1]
+        self.assertEqual(batch["error"]["code"], -32600)
+        self.assertEqual(
+            self._status(
+                {"jsonrpc": "2.0", "method": "notifications/initialized"}, token
+            ),
+            202,
+        )
+        logged = json.dumps(
+            [
+                call.kwargs
+                for call in self.logger.info.call_args_list
+                + self.logger.warning.call_args_list
+            ]
+        )
+        self.assertNotIn(token, logged)
+
+    def test_failed_bearer_checks_are_limited_per_address(self) -> None:
+        self.store.create("Desktop", "read")
+        call = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+        statuses = [self._status(call, "pcmcp_00000000_" + "A" * 43) for _ in range(11)]
+        self.assertEqual(statuses[:10], [401] * 10)
+        self.assertEqual(statuses[10], 429)
+
+    def test_initialize_lists_and_calls_read_tools(self) -> None:
+        token = self.store.create("Desktop", "read")["token"]
+        init = self._post(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18"},
+            },
+            token,
+        )
+        result = init.send_json.call_args.args[1]["result"]
+        self.assertEqual(result["protocolVersion"], "2025-06-18")
+        self.assertIn("prompts", result["capabilities"])
+        listed = self._post({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, token)
+        names = {
+            tool["name"]
+            for tool in listed.send_json.call_args.args[1]["result"]["tools"]
+        }
+        self.assertEqual(names, {"read_profile", mcp_surface.PLAYBOOK_TOOL})
+        called = self._post(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "read_profile", "arguments": {}},
+            },
+            token,
+        )
+        answer = called.send_json.call_args.args[1]["result"]
+        self.assertFalse(answer["isError"])
+        self.assertEqual(answer["structuredContent"], {"ok": True, "profile": {}})
+        denied = self._post(
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "save_checkin", "arguments": {}},
+            },
+            token,
+        )
+        answer = denied.send_json.call_args.args[1]["result"]
+        self.assertTrue(answer["isError"])
+        self.assertEqual(answer["structuredContent"]["reason"], "tool_scope_denied")
+        prompts = self._post(
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "prompts/get",
+                "params": {"name": "nutrition"},
+            },
+            token,
+        )
+        self.assertIn("mcp_note", json.dumps(prompts.send_json.call_args.args[1]))
+        unknown = self._post(
+            {"jsonrpc": "2.0", "id": 6, "method": "resources/subscribe"}, token
+        )
+        self.assertEqual(unknown.send_json.call_args.args[1]["error"]["code"], -32601)
+
+    def _modern(
+        self,
+        method: str,
+        token: str,
+        params: dict[str, Any] | None = None,
+        **headers: str,
+    ) -> tuple[int, Any]:
+        meta = {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }
+        params = {
+            **(params or {}),
+            "_meta": {**meta, **(params or {}).get("_meta", {})},
+        }
+        sent = {
+            "MCP-Protocol-Version": params["_meta"][
+                "io.modelcontextprotocol/protocolVersion"
+            ],
+            "Mcp-Method": method,
+        }
+        name = params.get("uri" if method == "resources/read" else "name")
+        if isinstance(name, str):
+            sent["Mcp-Name"] = name
+        handler = self._post(
+            {"jsonrpc": "2.0", "id": 7, "method": method, "params": params},
+            token,
+            headers={**sent, **headers},
+        )
+        status, body = handler.send_json.call_args.args[:2]
+        return status, body
+
+    def test_revision_2026_07_28_discover_and_header_rules(self) -> None:
+        token = self.store.create("Desktop", "read")["token"]
+        status, body = self._modern("server/discover", token)
+        self.assertEqual(status, 200)
+        result = body["result"]
+        self.assertEqual(result["resultType"], "complete")
+        self.assertEqual(result["supportedVersions"][0], "2026-07-28")
+        self.assertIn(
+            "io.modelcontextprotocol/skills", result["capabilities"]["extensions"]
+        )
+        self.assertIn("resources", result["capabilities"])
+        self.assertEqual((result["cacheScope"], result["ttlMs"] > 0), ("private", True))
+        self.assertEqual(
+            result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "pacecraft"
+        )
+        cases = (
+            (
+                {"_meta": {"io.modelcontextprotocol/protocolVersion": "1900-01-01"}},
+                {},
+                400,
+                -32022,
+            ),
+            (
+                {"_meta": {"io.modelcontextprotocol/clientCapabilities": None}},
+                {},
+                400,
+                -32602,
+            ),
+            ({}, {"Mcp-Method": "tools/call"}, 400, -32020),
+            ({}, {"MCP-Protocol-Version": "2025-11-25"}, 400, -32020),
+        )
+        for params, headers, expected_status, code in cases:
+            with self.subTest(params=params, headers=headers):
+                status, body = self._modern("tools/list", token, params, **headers)
+                self.assertEqual(
+                    (status, body["error"]["code"]), (expected_status, code)
+                )
+        status, body = self._modern(
+            "tools/list",
+            token,
+            {"_meta": {"io.modelcontextprotocol/protocolVersion": "1900-01-01"}},
+        )
+        self.assertIn("2026-07-28", body["error"]["data"]["supported"])
+        status, body = self._modern(
+            "tools/call",
+            token,
+            {"name": "read_profile", "arguments": {}},
+            **{"Mcp-Name": "other"},
+        )
+        self.assertEqual((status, body["error"]["code"]), (400, -32020))
+        encoded = "=?base64?" + base64.b64encode(b"read_profile").decode() + "?="
+        status, body = self._modern(
+            "tools/call",
+            token,
+            {"name": "read_profile", "arguments": {}},
+            **{"Mcp-Name": encoded},
+        )
+        self.assertFalse(body["result"]["isError"])
+        status, body = self._modern("resources/subscribe", token)
+        self.assertEqual((status, body["error"]["code"]), (404, -32601))
+
+    def test_skills_are_served_with_digests_and_read_as_resources(self) -> None:
+        token = self.store.create("Desktop", "read")["token"]
+        _status, body = self._modern("skills/list", token)
+        listed = {
+            entry["frontmatter"]["name"]: entry for entry in body["result"]["skills"]
+        }
+        self.assertEqual(
+            set(listed),
+            {"session-analysis", "week-planning", "meal-logging", "morning-checkin"},
+        )
+        for name, entry in listed.items():
+            self.assertEqual(entry["uri"], f"skill://{name}/SKILL.md")
+            for item in entry["resources"]:
+                _status, read = self._modern(
+                    "resources/read", token, {"uri": item["uri"]}
+                )
+                data = read["result"]["contents"][0]["text"].encode("utf-8")
+                self.assertEqual(item["size"], len(data))
+                self.assertEqual(
+                    item["digest"], "sha256:" + hashlib.sha256(data).hexdigest()
+                )
+        _status, got = self._modern(
+            "skills/get", token, {"uri": "skill://meal-logging/SKILL.md"}
+        )
+        self.assertEqual(got["result"]["skill"], listed["meal-logging"])
+        for uri in (
+            "skill://unknown/SKILL.md",
+            "skill://meal-logging/../x",
+            "file:///etc/passwd",
+        ):
+            with self.subTest(uri=uri):
+                _status, missing = self._modern("resources/read", token, {"uri": uri})
+                self.assertEqual(missing["error"]["code"], -32602)
+
+    def test_maintenance_refuses_mcp_during_a_restore(self) -> None:
+        token = self.store.create("Desktop", "read")["token"]
+
+        def restoring() -> Any:
+            raise AppError(503, "Wartung", reason="maintenance")
+
+        self.gate.operation = restoring
+        self.assertEqual(
+            self._status({"jsonrpc": "2.0", "id": 1, "method": "ping"}, token), 503
+        )
+
+    def test_settings_routes_create_list_and_revoke(self) -> None:
+        handler = _handler(
+            {"label": "Desktop", "scope": "read", "app_password": PASSWORD}
+        )
+        dispatch_route(self.routes, handler, "/api/settings/mcp", method="POST")
+        self.auth.require_password.assert_called_once_with(handler, PASSWORD)
+        status, created = handler.send_json.call_args.args[:2]
+        self.assertEqual(status, 201)
+        listing = _handler(None)
+        dispatch_route(self.routes, listing, "/api/settings/mcp")
+        listed = listing.send_json.call_args.args[1]
+        self.assertTrue(listed["enabled"])
+        self.assertNotIn(created["token"], json.dumps(listed))
+        revoke = _handler(None)
+        path = f"/api/settings/mcp/{created['credential']['id']}/revoke"
+        dispatch_route(self.routes, revoke, path, method="POST")
+        self.assertIsNone(self.store.verify(created["token"]))
+
+
+class ExampleTests(unittest.TestCase):
+    """The phone container example stays locked down (MD8)."""
+
+    folder = Path("docs/examples/coach-container")
+
+    def test_the_coaching_folder_offers_only_the_pacecraft_server(self) -> None:
+        settings = json.loads(
+            (self.folder / "coach/.claude/settings.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(settings["permissions"]["allow"], ["mcp__pacecraft"])
+        denied = set(settings["permissions"]["deny"])
+        required = {
+            "Agent",
+            "Bash",
+            "Edit",
+            "Glob",
+            "Grep",
+            "NotebookEdit",
+            "PowerShell",
+            "Read",
+            "WebFetch",
+            "WebSearch",
+            "Write",
+        }
+        self.assertLessEqual(required, denied)
+        self.assertIn("Read(/home/coach/.claude/**)", denied)
+        self.assertEqual(settings["enabledMcpjsonServers"], ["pacecraft"])
+        self.assertFalse(settings["enableAllProjectMcpServers"])
+        servers = json.loads(
+            (self.folder / "coach/.mcp.json").read_text(encoding="utf-8")
+        )["mcpServers"]
+        self.assertEqual(set(servers), {"pacecraft"})
+        self.assertIn(
+            "/home/coach/.claude/pacecraft-mcp-token", servers["pacecraft"]["args"]
+        )
+
+    def test_the_container_has_one_volume_and_no_privileges(self) -> None:
+        compose = (self.folder / "compose.yaml").read_text(encoding="utf-8")
+        mounts = [
+            line.strip()
+            for line in compose.splitlines()
+            if line.strip().startswith("- ") and ":" in line and "/" in line
+        ]
+        self.assertEqual(mounts, ["- coach-claude:/home/coach/.claude"])
+        for setting in (
+            "read_only: true",
+            "- ALL",
+            "no-new-privileges:true",
+            "restart: unless-stopped",
+        ):
+            self.assertIn(setting, compose)
+        self.assertNotIn("docker.sock", compose)
+        dockerfile = (self.folder / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("USER coach", dockerfile)
+        self.assertIn('test -n "$CLAUDE_CODE_VERSION"', dockerfile)
+
+
+class RestoreTests(unittest.TestCase):
+    def test_restore_validation_deletes_credentials_with_the_sessions(self) -> None:
+        source = Path("backend/backup/restore_validation.py").read_text(
+            encoding="utf-8"
+        )
+        sessions = source.index('connection.execute("DELETE FROM sessions")')
+        credentials = source.index("MCP_CREDENTIALS_KEY,)")
+        commit = source.index("connection.commit()", sessions)
+        self.assertLess(sessions, credentials)
+        self.assertLess(credentials, commit)
+
+
+if __name__ == "__main__":
+    unittest.main()

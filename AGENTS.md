@@ -63,6 +63,13 @@ Use [README.md](README.md) for the overview and [docs/setup.md](docs/setup.md) a
   writes, updates or deletes that day's Garmin entry; nothing else is written.
   Named exception (athlete, 2026-11-18, #3559): saving, changing or removing an
   entered weight also updates the Wahoo profile weight; nothing else is written to Wahoo.
+- Named exception (athlete, 2026-11-30, #4389): any MCP client on an address in
+  `MCP_ALLOWED_NETWORKS` (empty: off) may call the offered Coach tools with a
+  revocable MCP credential instead of the login session; its token never
+  authorizes another route. An MCP call has no stored athlete message: it may
+  make ordinary local Coach writes within the MCP budgets once they ship, never
+  deletes, archives, bulk or whole-plan changes, remote writes or provider
+  pushes, and no guard trusts a client's own approval of a call.
 - Adaptive replanning may update future local library entries only after its preview is
   explicitly approved (the athlete's own Intervals.icu sync request for an
   illness pause approves it, #2342); it must not silently overwrite, delete, or

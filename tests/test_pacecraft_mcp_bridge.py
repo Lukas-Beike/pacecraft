@@ -1,0 +1,362 @@
+"""Tests for the stdio-to-HTTP MCP bridge (MD7); no real network is used."""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import socket
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+_SPEC = importlib.util.spec_from_file_location(
+    "pacecraft_mcp_bridge", "scripts/pacecraft_mcp_bridge.py"
+)
+assert _SPEC is not None and _SPEC.loader is not None
+bridge = importlib.util.module_from_spec(_SPEC)
+sys.modules["pacecraft_mcp_bridge"] = bridge
+_SPEC.loader.exec_module(bridge)
+
+FAKE_TOKEN = "pcmcp_0123abcd_" + "x" * 43
+REQUEST = '{"jsonrpc":"2.0","id":7,"method":"tools/list"}'
+NOTIFICATION = '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+
+
+def resolved(*addresses: str):
+    infos = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, 0)) for a in addresses]
+    return mock.patch.object(socket, "getaddrinfo", return_value=infos)
+
+
+def fake_connection(
+    status: int = 200,
+    body: bytes = b"",
+    error: Exception | None = None,
+    content_type: str = "application/json",
+):
+    """Return a PinnedConnection stand-in and the list of calls it received."""
+    calls: list[dict] = []
+
+    class FakeConnection:
+        def __init__(self, host, port, ip, tls):
+            calls.append({"host": host, "port": port, "ip": ip, "tls": tls})
+
+        def request(self, method, path, body=None, headers=None):
+            if error is not None:
+                raise error
+            calls[-1].update(method=method, path=path, body=body, headers=headers)
+
+        def getresponse(self):
+            response = mock.Mock(status=status)
+            response.read.return_value = body
+            response.getheader.return_value = content_type
+            return response
+
+        def close(self):
+            pass
+
+    return FakeConnection, calls
+
+
+def run_bridge(url, lines, *, token=FAKE_TOKEN, addresses=("192.168.1.20",), conn=None):
+    """Run main() with a temporary token file; return (exit code, stdout, stderr)."""
+    out, err = io.StringIO(), io.StringIO()
+    conn = conn or fake_connection(200, b"{}")[0]
+    with tempfile.TemporaryDirectory() as tmp:
+        token_file = Path(tmp) / "token"
+        token_file.write_text(token + "\n", encoding="utf-8")
+        if os.name != "nt":
+            token_file.chmod(0o600)
+        with (
+            resolved(*addresses),
+            mock.patch.object(bridge, "PinnedConnection", conn),
+            mock.patch.object(sys, "stdin", io.StringIO("\n".join(lines) + "\n")),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            code = bridge.main(["--url", url, "--token-file", str(token_file)])
+    return code, out.getvalue(), err.getvalue()
+
+
+class UrlPolicyTests(unittest.TestCase):
+    def test_http_ip_literal_is_accepted(self):
+        conn, calls = fake_connection(200, b'{"ok":1}')
+        code, out, _ = run_bridge("http://192.168.1.20:8080", [REQUEST], conn=conn)
+        self.assertEqual(code, 0)
+        self.assertEqual(out, '{"ok":1}\n')
+        self.assertEqual(calls[0]["path"], "/mcp")
+        self.assertEqual((calls[0]["ip"], calls[0]["port"]), ("192.168.1.20", 8080))
+
+    def test_mcp_suffix_is_not_doubled(self):
+        conn, calls = fake_connection(200, b"{}")
+        run_bridge("http://10.0.0.5/mcp/", [REQUEST], conn=conn)
+        self.assertEqual(calls[0]["path"], "/mcp")
+
+    def test_http_hostname_is_refused_before_sending(self):
+        conn, calls = fake_connection()
+        code, out, err = run_bridge("http://pacecraft.local", [REQUEST], conn=conn)
+        self.assertEqual((code, out, calls), (2, "", []))
+        self.assertIn("https", err)
+
+    def test_https_hostname_with_private_address_is_accepted(self):
+        conn, calls = fake_connection(200, b"{}")
+        code, _, _ = run_bridge(
+            "https://pacecraft.example.ts.net",
+            [REQUEST],
+            addresses=("100.64.0.9",),
+            conn=conn,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[0]["host"], "pacecraft.example.ts.net")
+        self.assertEqual(
+            (calls[0]["ip"], calls[0]["port"], calls[0]["tls"]),
+            ("100.64.0.9", 443, True),
+        )
+
+    def test_https_hostname_resolving_public_is_refused(self):
+        conn, calls = fake_connection()
+        code, out, _ = run_bridge(
+            "https://pacecraft.example.org",
+            [REQUEST],
+            addresses=("93.184.216.34",),
+            conn=conn,
+        )
+        self.assertEqual((code, out, calls), (2, "", []))
+
+    def test_one_public_address_among_several_is_refused(self):
+        conn, calls = fake_connection()
+        code, _, _ = run_bridge(
+            "https://pacecraft.example.org",
+            [REQUEST],
+            addresses=("192.168.1.20", "93.184.216.34"),
+            conn=conn,
+        )
+        self.assertEqual((code, calls), (2, []))
+
+    def test_ipv4_mapped_private_address_is_accepted(self):
+        with resolved("::ffff:192.168.1.20"):
+            self.assertEqual(bridge.vet_address("host", 443), "192.168.1.20")
+        with resolved("::ffff:93.184.216.34"), self.assertRaises(bridge.Refused):
+            bridge.vet_address("host", 443)
+
+    def test_url_with_userinfo_query_or_fragment_is_refused(self):
+        for url in (
+            "http://user:pw@192.168.1.20",
+            "http://192.168.1.20?x=1",
+            "http://192.168.1.20#frag",
+            "ftp://192.168.1.20",
+        ):
+            with self.subTest(url=url), self.assertRaises(bridge.Refused):
+                bridge.parse_url(url)
+
+    def test_connection_is_pinned_to_the_vetted_address(self):
+        with mock.patch.object(socket, "create_connection") as create:
+            bridge.PinnedConnection(
+                "pacecraft.example.ts.net", 443, "100.64.0.9", False
+            ).connect()
+        create.assert_called_once_with(("100.64.0.9", 443), bridge.TIMEOUT_SECONDS)
+        context = mock.Mock()
+        with (
+            mock.patch.object(socket, "create_connection"),
+            mock.patch.object(
+                bridge.ssl, "create_default_context", return_value=context
+            ),
+        ):
+            bridge.PinnedConnection(
+                "pacecraft.example.ts.net", 443, "100.64.0.9", True
+            ).connect()
+        self.assertEqual(
+            context.wrap_socket.call_args.kwargs,
+            {"server_hostname": "pacecraft.example.ts.net"},
+        )
+
+
+class TokenFileTests(unittest.TestCase):
+    def test_bad_token_is_refused_without_echoing_content(self):
+        bad = "not-a-token-SECRETCONTENT"
+        code, out, err = run_bridge("http://192.168.1.20", [REQUEST], token=bad)
+        self.assertEqual((code, out), (2, ""))
+        self.assertNotIn("SECRETCONTENT", err)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits")
+    def test_group_readable_token_file_is_refused_unread(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            token_file = Path(tmp) / "token"
+            token_file.write_text(FAKE_TOKEN, encoding="utf-8")
+            token_file.chmod(0o644)
+            err = io.StringIO()
+            with (
+                resolved("192.168.1.20"),
+                mock.patch(
+                    "builtins.open", side_effect=AssertionError("file was read")
+                ),
+                contextlib.redirect_stderr(err),
+            ):
+                code = bridge.main(
+                    ["--url", "http://192.168.1.20", "--token-file", str(token_file)]
+                )
+        self.assertEqual(code, 2)
+        self.assertIn("permission", err.getvalue())
+        self.assertNotIn(FAKE_TOKEN, err.getvalue())
+
+
+class ForwardingTests(unittest.TestCase):
+    def test_200_is_forwarded_verbatim_with_bearer_header(self):
+        body = b'{"jsonrpc":"2.0","id":7,"result":{"tools":[]}}'
+        conn, calls = fake_connection(200, body)
+        code, out, _ = run_bridge("http://192.168.1.20", [REQUEST], conn=conn)
+        self.assertEqual((code, out), (0, body.decode() + "\n"))
+        headers = calls[0]["headers"]
+        self.assertEqual(headers["Authorization"], f"Bearer {FAKE_TOKEN}")
+        self.assertEqual(headers["Content-Type"], "application/json")
+        self.assertEqual(headers["Accept"], "application/json, text/event-stream")
+        self.assertEqual(headers["Mcp-Method"], "tools/list")
+        self.assertNotIn("Mcp-Name", headers)
+        self.assertNotIn("MCP-Protocol-Version", headers)
+        self.assertEqual(calls[0]["body"], REQUEST.encode())
+
+    def test_202_writes_nothing(self):
+        conn, _ = fake_connection(202)
+        code, out, err = run_bridge("http://192.168.1.20", [NOTIFICATION], conn=conn)
+        self.assertEqual((code, out, err), (0, "", ""))
+
+    def test_blank_lines_are_skipped_and_garbage_is_a_parse_error(self):
+        conn, calls = fake_connection(200, b"{}")
+        _, out, _ = run_bridge(
+            "http://192.168.1.20", ["", "not json", "[1]"], conn=conn
+        )
+        self.assertEqual(calls, [])
+        errors = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual(len(errors), 2)
+        for reply in errors:
+            self.assertEqual(reply["error"]["code"], -32700)
+            self.assertIsNone(reply["id"])
+
+    def test_401_with_id_becomes_error_without_body_text(self):
+        conn, _ = fake_connection(401, b"LEAKEDBODY")
+        _, out, err = run_bridge("http://192.168.1.20", [REQUEST], conn=conn)
+        reply = json.loads(out)
+        self.assertEqual((reply["id"], reply["error"]["code"]), (7, -32000))
+        self.assertIn("401", reply["error"]["message"])
+        self.assertNotIn("LEAKEDBODY", out + err)
+
+    def test_tools_call_headers_wrap_non_ascii_name_and_use_meta_version(self):
+        message = {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "énergie_ü",
+                "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"},
+            },
+        }
+        conn, calls = fake_connection(200, b"{}")
+        run_bridge("http://192.168.1.20", [json.dumps(message)], conn=conn)
+        headers = calls[0]["headers"]
+        self.assertEqual(headers["Mcp-Method"], "tools/call")
+        self.assertEqual(headers["Mcp-Name"], "=?base64?w6luZXJnaWVfw7w=?=")
+        self.assertEqual(headers["MCP-Protocol-Version"], "2026-07-28")
+
+    def test_plain_ascii_name_is_sent_as_is(self):
+        message = {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "prompts/get",
+            "params": {"name": "plan"},
+        }
+        conn, calls = fake_connection(200, b"{}")
+        run_bridge("http://192.168.1.20", [json.dumps(message)], conn=conn)
+        self.assertEqual(calls[0]["headers"]["Mcp-Name"], "plan")
+
+    def test_line_break_in_header_value_is_rejected_without_sending(self):
+        message = {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "a\r\nX-Evil: 1"},
+        }
+        conn, calls = fake_connection(200, b"{}")
+        _, out, err = run_bridge(
+            "http://192.168.1.20", [json.dumps(message)], conn=conn
+        )
+        self.assertEqual(calls, [])
+        reply = json.loads(out)
+        self.assertEqual((reply["id"], reply["error"]["code"]), (4, -32600))
+        self.assertNotIn("X-Evil", out + err)
+
+    def test_json_rpc_error_body_on_400_is_forwarded_verbatim(self):
+        body = b'{"jsonrpc":"2.0","id":7,"error":{"code":-32022,"message":"Unsupported protocol version"}}'
+        conn, _ = fake_connection(400, body)
+        _, out, _ = run_bridge("http://192.168.1.20", [REQUEST], conn=conn)
+        self.assertEqual(out, body.decode() + "\n")
+
+    def test_non_json_401_body_becomes_own_error(self):
+        conn, _ = fake_connection(401, b"<html>LEAKEDBODY</html>")
+        _, out, err = run_bridge("http://192.168.1.20", [REQUEST], conn=conn)
+        reply = json.loads(out)
+        self.assertEqual(reply["error"]["code"], -32000)
+        self.assertIn("401", reply["error"]["message"])
+        self.assertNotIn("LEAKEDBODY", out + err)
+
+    def test_event_stream_response_is_an_error(self):
+        conn, _ = fake_connection(
+            200, b"data: {}", content_type="text/event-stream; charset=utf-8"
+        )
+        _, out, _ = run_bridge("http://192.168.1.20", [REQUEST], conn=conn)
+        reply = json.loads(out)
+        self.assertEqual(reply["error"]["code"], -32000)
+        self.assertIn("text/event-stream", reply["error"]["message"])
+
+    def test_error_without_id_writes_nothing_to_stdout(self):
+        conn, _ = fake_connection(500)
+        _, out, _ = run_bridge("http://192.168.1.20", [NOTIFICATION], conn=conn)
+        self.assertEqual(out, "")
+
+    def test_redirect_is_an_error(self):
+        conn, _ = fake_connection(302, b"")
+        _, out, _ = run_bridge("http://192.168.1.20", [REQUEST], conn=conn)
+        reply = json.loads(out)
+        self.assertEqual(reply["id"], 7)
+        self.assertIn("302", reply["error"]["message"])
+
+    def test_network_error_becomes_error_response_and_token_stays_private(self):
+        conn, _ = fake_connection(error=ConnectionRefusedError(f"boom {FAKE_TOKEN}"))
+        _, out, err = run_bridge("http://192.168.1.20", [REQUEST], conn=conn)
+        reply = json.loads(out)
+        self.assertEqual(reply["id"], 7)
+        self.assertIn("ConnectionRefusedError", reply["error"]["message"])
+        self.assertNotIn(FAKE_TOKEN, out + err)
+        self.assertEqual(len(err.splitlines()), 1)
+
+    def test_address_change_to_public_refuses_the_message(self):
+        conn, calls = fake_connection(200, b"{}")
+        infos = [
+            [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.20", 0))],
+            [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            token_file = Path(tmp) / "token"
+            token_file.write_text(FAKE_TOKEN, encoding="utf-8")
+            if os.name != "nt":
+                token_file.chmod(0o600)
+            out = io.StringIO()
+            with (
+                mock.patch.object(socket, "getaddrinfo", side_effect=infos),
+                mock.patch.object(bridge, "PinnedConnection", conn),
+                mock.patch.object(sys, "stdin", io.StringIO(REQUEST + "\n")),
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                code = bridge.main(
+                    ["--url", "http://192.168.1.20", "--token-file", str(token_file)]
+                )
+        self.assertEqual((code, calls), (0, []))
+        self.assertEqual(json.loads(out.getvalue())["id"], 7)
+
+
+if __name__ == "__main__":
+    unittest.main()

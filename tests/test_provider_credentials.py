@@ -424,6 +424,8 @@ class ProviderCredentialTests(unittest.TestCase):
                     # The Web Push private key and subscriptions (#3914).
                     "push_vapid_private_key",
                     "push_subscriptions",
+                    # The MCP credential digests (#4389).
+                    "mcp_credentials",
                 }
             ),
         )

@@ -13,6 +13,7 @@ from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from backend.errors import AppError, SchemaRefusedError
@@ -188,6 +189,9 @@ class Config:
     backup_dir: str = ""
     trusted_proxies: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
     invalid_trusted_proxies: int = 0
+    # The MCP clients' addresses (#4389); empty keeps /mcp off.
+    mcp_allowed_networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
+    invalid_mcp_networks: int = 0
 
     @property
     def wahoo_configured(self) -> bool:
@@ -312,6 +316,63 @@ def proxy_list_warning(invalid_entries: int) -> str | None:
     )
 
 
+_PRIVATE_NETWORKS = tuple(
+    ipaddress.ip_network(entry)
+    for entry in (
+        "127.0.0.0/8",
+        "::1/128",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "100.64.0.0/10",
+        "fc00::/7",
+    )
+)
+_LOOPBACK_NETWORKS = _PRIVATE_NETWORKS[:2]
+
+
+def _within(network: Any, others: tuple[Any, ...]) -> bool:
+    return any(
+        network.version == other.version and network.subnet_of(other)
+        for other in others
+    )
+
+
+def _overlaps(network: Any, others: tuple[Any, ...]) -> bool:
+    return any(
+        network.version == other.version and network.overlaps(other) for other in others
+    )
+
+
+def mcp_network_error(config: Config, gateways: tuple[Any, ...] = ()) -> str | None:
+    """Why MCP_ALLOWED_NETWORKS keeps /mcp off, or None (#4389).
+
+    LAN access is opt-in: only loopback or private networks that contain no
+    trusted proxy, no loopback behind a proxy and no default gateway (through
+    which every client of a NAT would appear) are accepted. The message stays
+    static, so no configured value reaches the log.
+    """
+    if config.invalid_mcp_networks:
+        return "MCP_ALLOWED_NETWORKS enthält ungültige Einträge; MCP bleibt aus."
+    for network in config.mcp_allowed_networks:
+        gateway_inside = any(
+            gateway.version == network.version and gateway in network
+            for gateway in gateways
+        )
+        if (
+            network.prefixlen == 0
+            or not _within(network, _PRIVATE_NETWORKS)
+            or _overlaps(network, config.trusted_proxies)
+            or (config.trusted_proxies and _overlaps(network, _LOOPBACK_NETWORKS))
+            or gateway_inside
+        ):
+            return (
+                "MCP_ALLOWED_NETWORKS darf nur private Adressen der MCP-Clients "
+                "enthalten, keinen Proxy und kein Gateway; MCP bleibt aus."
+            )
+    return None
+
+
 def load_config(
     root: Path, data_dir: Path, environ: MutableMapping[str, str] | None = None
 ) -> Config:
@@ -322,6 +383,7 @@ def load_config(
     trusted_proxies, invalid_trusted_proxies = _env_networks(
         target, "TRUSTED_PROXY_IPS"
     )
+    mcp_networks, invalid_mcp_networks = _env_networks(target, "MCP_ALLOWED_NETWORKS")
     return Config(
         port=_env_int(target, "PORT", 8090),
         openai_api_key=value("OPENAI_API_KEY", ""),
@@ -364,4 +426,6 @@ def load_config(
         ),
         trusted_proxies=trusted_proxies,
         invalid_trusted_proxies=invalid_trusted_proxies,
+        mcp_allowed_networks=mcp_networks,
+        invalid_mcp_networks=invalid_mcp_networks,
     )
