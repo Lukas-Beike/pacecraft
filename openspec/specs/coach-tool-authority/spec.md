@@ -765,3 +765,24 @@ The system SHALL apply `update_profile`, `apply_training_patch`, `manage_trainin
 - **THEN** the adjustment must be the latest stored preview (409 "Bitte zuerst die aktuelle adaptive Planungsvorschau erstellen.") and the current athlete message the first athlete message after the one that published it and among the source ids (403 `adaptive_approval_required`); an illness sync without the named Intervals.icu target and `intervals_sync` fails with 403 `intent_scope_denied`; the plan check wraps only the local apply, where findings a unit already had stay notes; an undo of an update or delete with `apply: true` returns the service result (`status: undone`), the undo of a creation or a call without `apply` returns the preview and an `undo_change` card
 
 Evidence: `backend/coach/profile_update.py:CoachProfileUpdateService.apply`, `backend/coach/training_patch.py:CoachTrainingPatchService.apply`, `backend/coach/training_template_tools.py`, `backend/coach/library_plan_tools.py:require_complete_template`, `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService.apply`, `backend/coach/planning_action_tools.py:CoachPlanningActionToolService._undo_training_change`; `tests/test_coach_dialogue.py:test_profile_patch_conflict_is_atomic_and_can_be_repaired`, `tests/test_coach_training_patch.py:test_named_plan_stores_constraints_only_under_that_plan`, `tests/test_coach_adaptive_apply.py:test_only_the_first_athlete_message_after_the_preview_can_approve`, `tests/test_coach_planning_action_tools.py:CoachPlanningActionToolServiceTests.test_create_undo_with_apply_is_only_offered_as_a_card`.
+
+### Requirement: CA20 MCP origin authority
+The system SHALL treat a Coach tool call over MCP as its own origin (athlete decision 2026-11-30, #4389): the athlete's MCP credential replaces the stored athlete message only for offered ordinary local writes without delete or bulk impact; the authority is marked `mcp_origin`, never `athlete_started`, and has no classifier, remote request or approval.
+
+#### Scenario: Ordinary local write over MCP
+- **WHEN** an MCP call with a `read_write` credential makes an offered local write within the MCP budgets
+- **THEN** `check_write` admits it under the MCP authority and the Coach's scope, object, period and plan checks still apply
+
+#### Scenario: Guard that does not know MCP
+- **WHEN** a guard decides by `athlete_started`, the impact classifier, the athlete's sync wording or an approval
+- **THEN** the MCP call is denied, so a guard added later fails closed for MCP
+
+#### Scenario: Tool without an MCP scope
+- **WHEN** a tool spec names no MCP scope
+- **THEN** the tool is not offered over MCP
+
+Evidence:
+- `backend/coach/tool_specs.py:MCP_SCOPES`
+- `backend/coach/write_gate.py:check_write`
+- `tests/test_mcp.py:SurfaceTests.test_a_tool_without_an_mcp_scope_is_never_offered`
+- `tests/test_mcp_writes.py:McpWriteTests.test_guards_keyed_on_the_athlete_stay_closed_for_mcp`
