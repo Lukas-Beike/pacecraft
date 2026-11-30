@@ -2,12 +2,16 @@
 
 ## Purpose
 
-Let the athlete coach with Claude Desktop or Claude Code on their own computer through a tailnet-only MCP endpoint that exposes the existing Coach tools under the existing server-side guards, authenticated by a dedicated, revocable credential.
+Let the athlete coach with Claude Desktop or Claude Code on their own computer through a private-network-only MCP endpoint that exposes the existing Coach tools under the existing server-side guards, authenticated by a dedicated, revocable credential.
 
 ## ADDED Requirements
 
-### Requirement: MD1 Tailnet-only MCP endpoint
-The system SHALL serve MCP streamable HTTP at `POST /mcp` with one JSON-RPC 2.0 request per POST and a JSON response, support `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`, and answer only clients whose resolved address is in `MCP_ALLOWED_NETWORKS` (default `100.64.0.0/10`, `fd7a:115c:a1e0::/48`).
+### Requirement: MD1 Private-network-only MCP endpoint
+The system SHALL serve MCP streamable HTTP at `POST /mcp`, one JSON-RPC 2.0 request per POST with a JSON response, support `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`, and answer only clients whose resolved address is in `MCP_ALLOWED_NETWORKS` (default loopback and the private ranges), which SHALL hold only loopback or private networks.
+
+#### Scenario: Public network configured
+- **WHEN** `MCP_ALLOWED_NETWORKS` contains a network that is not loopback or private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `fc00::/7`)
+- **THEN** startup stops with a configuration error and the endpoint is never served to it
 
 #### Scenario: Address outside the allowed networks
 - **WHEN** a request to `/mcp` comes from a resolved client address outside `MCP_ALLOWED_NETWORKS`
@@ -127,11 +131,15 @@ Evidence:
 - missing: added by slice 1
 
 ### Requirement: MD7 Desktop bridge
-The repository SHALL provide a stdlib-only stdio bridge that forwards JSON-RPC messages to `/mcp` with a bearer token read from a file, refuses plain HTTP except for loopback and tailnet addresses or `*.ts.net` names, sends no cookies, follows no redirects and never prints the token or bodies.
+The repository SHALL provide a stdlib-only stdio bridge that takes the app's base URL as configuration (LAN address or tailnet name), forwards JSON-RPC messages to `/mcp` with a bearer token read from a file only its user can read, contacts only hosts that resolve to loopback or private addresses, sends no cookies, follows no redirects and never prints the token or bodies.
 
-#### Scenario: Insecure URL
-- **WHEN** the bridge is started with `http://` to a non-tailnet, non-loopback host
-- **THEN** it exits with an error before sending anything
+#### Scenario: Public endpoint
+- **WHEN** the configured host resolves to any address that is not loopback or private, over `http://` or `https://`
+- **THEN** the bridge refuses the connection with an error before sending anything
+
+#### Scenario: Readable token file
+- **WHEN** the token file is readable by other users (POSIX group or other permission bits)
+- **THEN** the bridge exits with an error naming the file permission, without reading the token
 
 #### Scenario: Forwarding
 - **WHEN** Claude Desktop writes a JSON-RPC request to the bridge
@@ -141,14 +149,18 @@ Evidence:
 - missing: added by slice 1 (`scripts/pacecraft_mcp_bridge.py`, its tests)
 
 ### Requirement: MD8 Phone coaching through a local Claude Code session
-The setup documentation SHALL describe coaching from the phone through a Claude Code session on the athlete's computer reached by Remote Control: a dedicated empty folder, permissions that allow only the Pacecraft MCP tools and deny shell, file, web, subagent and other MCP access, how to start it, that the computer must stay on, and that cloud sessions are unsupported.
+The setup documentation SHALL describe phone coaching through a Claude Code session on a private-network machine reached by Remote Control: a dedicated empty folder, permissions allowing only the Pacecraft MCP tools and denying shell, file, web, subagent and other MCP access, a token readable only by that session (separate OS user recommended), how to start it, that the machine stays on, and no cloud sessions.
 
 #### Scenario: Locked-down folder
 - **WHEN** the athlete follows the phone setup
 - **THEN** the session loads only the `pacecraft` MCP server (strict MCP config) and denies `Bash`, `PowerShell`, `Read`, `Edit`, `Write`, `NotebookEdit`, `Glob`, `Grep`, `WebFetch`, `WebSearch` and `Agent`, so provider text in tool results reaches no agent with shell, file, web or other MCP access
 
-#### Scenario: Computer offline
-- **WHEN** the computer sleeps, leaves the tailnet or the session ends
+#### Scenario: Shared development machine
+- **WHEN** the coaching session runs on a machine that also hosts development work
+- **THEN** the docs place the folder and the token file under a separate OS user, or, without one, warn that every process of that user can read the token
+
+#### Scenario: Machine offline
+- **WHEN** the machine is off or asleep, loses the network or the session ends
 - **THEN** the docs state that phone coaching stops until the session is restarted, and that a cloud session is no substitute
 
 Evidence:

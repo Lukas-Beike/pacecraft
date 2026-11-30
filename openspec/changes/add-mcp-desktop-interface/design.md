@@ -30,7 +30,9 @@ to "always allow".
 
 **Goals:**
 - Coach from Claude Desktop and Claude Code on the athlete's computer, over the
-  tailnet, without APP_PASSWORD on the desktop and without public exposure.
+  private network (LAN or private VPN, whichever the athlete uses), without
+  APP_PASSWORD on the client and without public exposure. No dependency on
+  Tailscale.
 - One Coach contract: MCP tools are Coach tools; MCP opens no write path the
   Coach lacks and loosens no guard.
 - Read in slice 1; ordinary local writes with receipts in slice 2.
@@ -61,11 +63,17 @@ Its local configuration starts stdio servers. So the desktop side is a
 stdlib-only Python script `scripts/pacecraft_mcp_bridge.py` (Python 3.10+):
 it reads JSON-RPC lines on stdin, POSTs each to the configured `/mcp` URL with
 the bearer token, and writes the response to stdout. It reads the token from a
-file (`--token-file`) so the token never sits in a client configuration file,
-refuses plain `http://` except for loopback, Tailscale addresses
-(`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) and `*.ts.net` names (WireGuard
-encrypts tailnet traffic), sends no cookies, follows no redirects, and never
-prints the token or request bodies to stderr.
+file (`--token-file`) so the token never sits in a client configuration file.
+The app's base URL is configuration (`--url`): the LAN address or the tailnet
+name, whichever the athlete uses. The bridge resolves the host before every
+connection and refuses it unless every resolved address is loopback or private
+(`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`,
+`fc00::/7`), for `http://` and `https://` alike, so a public endpoint is never
+contacted. It sends no cookies, follows no redirects, and never prints the
+token or request bodies to stderr. Plain `http://` on the LAN carries the
+token unencrypted, at the same trust level as the app's own login over that
+LAN today; the docs recommend `https://` where the athlete's reverse proxy
+offers it.
 
 Alternatives: a third-party `mcp-remote` npm bridge was rejected (outside code
 would hold the credential, Node on the desktop); a stdio server running the
@@ -79,8 +87,8 @@ documented as an alternative.
 - Settings → "Claude Desktop (MCP)": create a credential (label, scope), copy
   the token once, save it in a file readable only by the desktop user.
 - Claude Desktop `claude_desktop_config.json`: a `pacecraft` server with
-  `command` `python`, `args` the bridge path, `--url https://<host>/mcp` (or the
-  tailnet address) and `--token-file <path>`.
+  `command` `python`, `args` the bridge path, `--url <base URL>/mcp` (LAN
+  address or tailnet name) and `--token-file <path>`.
 - Claude Code on the computer: `.mcp.json` with the same bridge command in the
   coaching folder below; the same lockdown applies.
 - Docs recommend keeping Claude Desktop's per-call approval ("ask") for the
@@ -89,17 +97,28 @@ documented as an alternative.
 ### D2a Second client: coaching from the phone via Claude Code Remote Control
 
 The athlete coaches from the phone through a Claude Code session that runs on
-their own computer and is reached from the Claude phone app through Claude
-Code Remote Control. The session runs locally, so it reaches the tailnet MCP
-endpoint, and it runs on the subscription. No Funnel, no connector, no public
-port: the phone talks to Anthropic, Anthropic relays to the local session, and
-only the local session talks to Pacecraft.
+a machine in their private network (today a VM in the same LAN as the app,
+which may also host development work) and is reached from the Claude phone app
+through Claude Code Remote Control. The session reaches the app over the LAN
+(or a private VPN; the base URL decides), and it runs on the subscription. No
+Funnel, no connector, no public port: the phone talks to Anthropic, Anthropic
+relays to the session, and only the session talks to Pacecraft.
 
-- **Dedicated folder:** an otherwise empty working folder (for example
-  `%USERPROFILE%\pacecraft-coach`) outside any repository, holding only
-  `.mcp.json` (the `pacecraft` bridge server), `.claude/settings.json` and an
-  optional short `CLAUDE.md` that says to coach with the Pacecraft tools. The
-  token file stays outside this folder.
+- **Separate OS user (recommended):** a dedicated user (for example
+  `pacecraft-coach`) on the VM runs the coaching session and owns its folder,
+  its Claude Code login and the token file. Development sessions under other
+  users then cannot read the token or the coaching configuration. Setup is a
+  `useradd` and a Claude Code login as that user; the docs give the commands.
+- **Dedicated folder:** an otherwise empty working folder in that user's home
+  (for example `~/pacecraft-coach`), outside any repository, holding only
+  `.mcp.json` (the `pacecraft` bridge server with the base URL),
+  `.claude/settings.json` and an optional short `CLAUDE.md` that says to coach
+  with the Pacecraft tools.
+- **Credential file:** outside the folder, owned by the session's user and
+  readable only by it (`chmod 600`, directory `700`; `icacls` on Windows). The
+  bridge refuses a token file that other users can read (POSIX mode check)
+  and says why. Without a separate user, the docs warn that every process of
+  that user, including development agents, can read it.
 - **Lockdown:** `.claude/settings.json` allows `mcp__pacecraft__*` and denies
   `Bash`, `PowerShell`, `Read`, `Edit`, `Write`, `NotebookEdit`, `Glob`,
   `Grep`, `WebFetch`, `WebSearch` and `Agent`, with
@@ -116,13 +135,12 @@ only the local session talks to Pacecraft.
   command and flags against the current Claude Code documentation before it
   writes them into `docs/setup.md`). The session then appears in the Claude
   phone app; the athlete approves Pacecraft write calls there.
-- **Computer stays on:** the session, the bridge and the tailnet connection
-  live on the computer. When it sleeps, loses the tailnet or the session ends,
-  the phone cannot coach until the session is restarted; the docs say so and
-  recommend disabling sleep while coaching from the phone.
+- **Machine stays on:** the session and the bridge live on the VM. When it
+  is off, asleep, loses the network or the session ends, the phone cannot
+  coach until the session is restarted; the docs say so.
 - **Out of scope:** cloud sessions (claude.ai/code running in Anthropic's
-  cloud) and the phone app's own connectors cannot reach the tailnet and are
-  not supported.
+  cloud) and the phone app's own connectors cannot reach the private network
+  and are not supported.
 
 ### D3 Credential
 
@@ -229,8 +247,11 @@ that every catalog tool is either offered or excluded with a named reason.
   jobs per hour per credential; the existing request body size limit. Answers
   429 with `Retry-After`. Limits are in memory like the existing ones.
 - Network: `/mcp` answers 403 unless the resolved client address (honouring
-  `TRUSTED_PROXY_IPS`) is in `MCP_ALLOWED_NETWORKS` (default the Tailscale
-  ranges). Diagnostics count rejections by reason.
+  `TRUSTED_PROXY_IPS`) is in `MCP_ALLOWED_NETWORKS` (default loopback and the
+  private ranges of D1). A configured entry that is not loopback or private
+  stops startup with a configuration error, so the endpoint can never be
+  opened to public addresses. The athlete may narrow the list, for example to
+  the coaching VM's address. Diagnostics count rejections by reason.
 - Maintenance: `tools/call` enters the maintenance gate; during a restore it
   answers 503 `maintenance`.
 - Untrusted text: `initialize` instructions and each read tool description
@@ -245,7 +266,8 @@ that every catalog tool is either offered or excluded with a named reason.
 - The credential replaces the stored athlete message as provenance for ordinary
   local writes. A stolen token with `read_write` can make bounded local edits
   (at most 25 per 30 minutes, none removing, none remote), all in history and
-  undoable; mitigations: tailnet-only, hash at rest, revocation, scope `read`
+  undoable; mitigations: private networks only, a token file readable only by
+  the coaching user, hash at rest, revocation, scope `read`
   as default, logs per call.
 - Prompt injection through provider text in Claude Desktop can steer the model
   to other MCP servers or tools on the desktop. The server cannot prevent that;
