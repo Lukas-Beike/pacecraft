@@ -33,6 +33,7 @@ from backend.coach.service import command_receipt
 from backend.coach.structured_tool_round import command_step
 from backend.coach.tool_call_metadata import structured_tool_call_metadata
 from backend.coach.tool_execution_service import CoachStructuredToolExecutionService
+from backend.coach.tool_failures import CoachStructuredToolFailureService
 from backend.coach.tool_preparation import CoachStructuredToolPreparationService
 from backend.coach.tool_replay import CoachStructuredToolReplayService
 from backend.coach.tool_specs import (
@@ -47,6 +48,7 @@ from backend.db import coach_store
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
+from backend.planning.plan_guard_service import illness_confirmation
 
 MCP_TURN_PREFIX = "mcp:"
 MCP_TURN_INTENT = "mcp_turn"
@@ -111,6 +113,7 @@ class McpWriteService:
         preparation: CoachStructuredToolPreparationService,
         replay: CoachStructuredToolReplayService,
         execution: CoachStructuredToolExecutionService,
+        failure: CoachStructuredToolFailureService,
         write_gate: CoachWriteGateService,
         profile_mutation_coordinator: Any,
         local_day: Callable[[], str],
@@ -125,6 +128,7 @@ class McpWriteService:
         self._preparation = preparation
         self._replay = replay
         self._execution = execution
+        self._failure = failure
         self._write_gate = write_gate
         self._profile_mutation_coordinator = profile_mutation_coordinator
         self._local_day = local_day
@@ -237,34 +241,57 @@ class McpWriteService:
             "messages": [{"id": MCP_SOURCE_MESSAGE_ID, "role": "user", "content": ""}],
             "current_user_message_id": MCP_SOURCE_MESSAGE_ID,
         }
-        action = self._preparation.prepare(
-            metadata,
-            receipts,
-            question="",
-            cancelled=False,
-            context=context,
-            allow_mutations=True,
-        )
-        gate = self._write_gate.open_mcp_turn(receipts)
-        added = record_count(name, metadata["arguments"]) if gated else 0
-        if gated and writes >= DAILY_WRITES:
-            return _denied("cap_exceeded", "The daily MCP write budget is spent.")
-        if gated and records + added > DAILY_RECORDS:
-            return _denied(
-                "impact_not_confirmed",
-                "This would change more records today than MCP may; use the "
-                "Pacecraft app for larger changes.",
+        action: dict[str, Any] = {"operation": name}
+        try:
+            action = self._preparation.prepare(
+                metadata,
+                receipts,
+                question="",
+                cancelled=False,
+                context=context,
+                allow_mutations=True,
             )
-        denial = gate.denial(
-            name, {**metadata["arguments"], "_request": action.get("request")}
-        )
-        if denial is not None:
-            return denial
-        result = self._execute(
-            credential_id, metadata, action, context, turn_id, receipts
-        )
-        gate.settle(result)
-        return result
+            gate = self._write_gate.open_mcp_turn(receipts)
+            added = record_count(name, metadata["arguments"]) if gated else 0
+            if gated and writes >= DAILY_WRITES:
+                return _denied("cap_exceeded", "The daily MCP write budget is spent.")
+            if gated and records + added > DAILY_RECORDS:
+                return _denied(
+                    "impact_not_confirmed",
+                    "This would change more records today than MCP may; use the "
+                    "Pacecraft app for larger changes.",
+                )
+            denial = gate.denial(
+                name, {**metadata["arguments"], "_request": action.get("request")}
+            )
+            if denial is not None:
+                return denial
+            result = self._execute(
+                credential_id, metadata, action, context, turn_id, receipts
+            )
+            gate.settle(result)
+            return result
+        except (AppError, ValueError, TypeError, KeyError) as exc:
+            # The Coach's own failure result (with plan findings); a failed
+            # write keeps its step on the turn, as in a Coach turn.
+            steps = list(receipts)
+            result = self._failure.project(
+                exc,
+                name=name,
+                call_id=metadata["call_id"],
+                effect_key=metadata["effect_key"],
+                step_key=metadata["step_key"],
+                repair_key=metadata["repair_key"],
+                scope_repair_key=metadata["scope_repair_key"],
+                request_binding_key=metadata["request_binding_key"],
+                plan_effect_key=metadata["plan_effect_key"],
+                action=action,
+                command_receipts=steps,
+            )
+            if gated:
+                with self._database_manager().unit_of_work() as db:
+                    self._record(db, turn_id, steps, result, metadata, credential_id)
+            return result
 
     def _execute(
         self,
@@ -277,7 +304,6 @@ class McpWriteService:
     ) -> dict[str, Any]:
         name = metadata["name"]
         gated = name in TOOL_DOMAIN
-        turn_id = turn_id or MCP_TURN_PREFIX + self._new_id()
         recorder = (
             change_history.collect_changes(MCP_TURN_PREFIX + credential_id)
             if gated
@@ -288,25 +314,30 @@ class McpWriteService:
             self._profile_mutation_coordinator
             if name in PROFILE_MUTATING_TOOLS
             else nullcontext(),
-            self._database_manager().unit_of_work() if local else nullcontext(),
+            self._database_manager().unit_of_work() if local else nullcontext() as db,
             recorder as changes,
             _as_mcp_call(credential_id),
+            # No athlete message, no classifier: an illness finding is never
+            # overridden over MCP, whatever accept_plan_findings says.
+            illness_confirmation(lambda: False),
         ):
             result = self._execution.execute(
                 metadata,
                 action=action,
                 context=context,
                 conversation_id="",
-                client_turn_id=turn_id,
+                client_turn_id=turn_id or "",
                 session_csrf_hash=MCP_TURN_PREFIX + credential_id,
                 sync_job_ids=[],
                 cancel_event=None,
             )
-        if not gated:
-            return result
-        steps = [*receipts, command_step(metadata, action, result, changes)]
-        summary = change_summary(steps)
-        self._record(turn_id, steps, summary, result, metadata, credential_id)
+            if not gated:
+                return result
+            # The receipt and the budgets commit with the write, or neither does.
+            steps = [*receipts, command_step(metadata, action, result, changes)]
+            turn_id, summary = self._record(
+                db, turn_id, steps, result, metadata, credential_id
+            )
         return result | {
             "receipt": {
                 "mcp_turn_id": turn_id,
@@ -317,58 +348,64 @@ class McpWriteService:
 
     def _record(
         self,
-        turn_id: str,
+        db: Any,
+        turn_id: str | None,
         steps: list[Any],
-        summary: dict[str, Any] | None,
         result: dict[str, Any],
         metadata: dict[str, Any],
         credential_id: str,
-    ) -> None:
-        """Keep the turn's receipt and spend the budgets of a successful write."""
+    ) -> tuple[str, dict[str, Any] | None]:
+        """Keep the turn's receipt and spend the budgets, in the caller's transaction."""
         now = self._now()
         stamp = _iso(now)
-        with self._database_manager().unit_of_work() as db:
-            row = coach_store.command_row(db, turn_id, "receipt")
-            known = command_receipt(row["receipt"]).get("credentials") if row else []
-            receipt = {
-                "command_receipts": steps,
-                "change_summary": summary,
-                "credentials": sorted({*(known or []), credential_id}),
-            }
-            if row is None:
-                coach_store.insert_command(
-                    db,
-                    self._new_id(),
-                    turn_id,
-                    None,
-                    {"intent": MCP_TURN_INTENT},
-                    target_system="local",
-                    status="completed",
-                    receipt=receipt,
-                    created_at=stamp,
-                    updated_at=stamp,
-                )
-            else:
-                coach_store.merge_command_receipt(
-                    db, turn_id, receipt, stamp, only=(), repair=False
-                )
-            state = self._state(db)
-            writes, records = self._daily(state)
-            if result.get("ok") is not False:
-                writes += 1
-                records += record_count(metadata["name"], metadata["arguments"])
-            state.update(
-                {
-                    "turn_id": turn_id,
-                    "last_write_at": now,
-                    "daily": {
-                        "day": self._local_day(),
-                        "writes": writes,
-                        "records": records,
-                    },
-                }
+        row = coach_store.command_row(db, turn_id, "receipt") if turn_id else None
+        known = command_receipt(row["receipt"]) if row else {}
+        if row is not None and (known.get("change_summary") or {}).get("undone_at"):
+            # Undone since this call read the turn: the step opens a new turn.
+            row, known, steps = None, {}, steps[-1:]
+            turn_id = None
+        turn_id = turn_id or MCP_TURN_PREFIX + self._new_id()
+        summary = change_summary(steps)
+        receipt = {
+            "command_receipts": steps,
+            "change_summary": summary,
+            "credentials": sorted({*(known.get("credentials") or []), credential_id}),
+        }
+        if row is None:
+            coach_store.insert_command(
+                db,
+                self._new_id(),
+                turn_id,
+                None,
+                {"intent": MCP_TURN_INTENT},
+                target_system="local",
+                status="completed",
+                receipt=receipt,
+                created_at=stamp,
+                updated_at=stamp,
             )
-            self._key_values.set(db, _STATE_KEY, json.dumps(state))
+        else:
+            coach_store.merge_command_receipt(
+                db, turn_id, receipt, stamp, only=(), repair=False
+            )
+        state = self._state(db)
+        writes, records = self._daily(state)
+        writes += 1  # a failed write counts toward the cap, as in a Coach turn
+        if result.get("ok") is not False:
+            records += record_count(metadata["name"], metadata["arguments"])
+        state.update(
+            {
+                "turn_id": turn_id,
+                "last_write_at": now,
+                "daily": {
+                    "day": self._local_day(),
+                    "writes": writes,
+                    "records": records,
+                },
+            }
+        )
+        self._key_values.set(db, _STATE_KEY, json.dumps(state))
+        return turn_id, summary
 
     def recent_turns(self, limit: int = 10) -> list[dict[str, Any]]:
         """The newest MCP turns with their change summaries, for the MCP card."""

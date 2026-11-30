@@ -22,6 +22,7 @@ from backend.coach import mcp_writes
 from backend.coach.turn_undo import CoachTurnUndoService
 from backend.coach.write_gate import MCP_AUTHORITY, check_write
 from backend.errors import AppError
+from backend.planning import plan_guard_service
 
 CREDENTIAL = "a1b2c3d4"
 
@@ -194,6 +195,54 @@ class McpWriteTests(unittest.TestCase):
                 "n"
             ]
         self.assertEqual(count, 0)
+
+    def test_an_illness_finding_is_never_overridden_over_mcp(self) -> None:
+        seen = []
+        execution = self.service._execution
+        original = execution.execute
+
+        def spy(*args: Any, **kwargs: Any) -> Any:
+            confirm = plan_guard_service._ILLNESS_CONFIRMATION.get()
+            seen.append(confirm() if confirm else None)
+            return original(*args, **kwargs)
+
+        with patch.object(execution, "execute", side_effect=spy):
+            self.call("save_nutrition_entry", _meal())
+        self.assertEqual(seen, [False])
+
+    def test_a_failed_write_answers_the_coach_failure_and_keeps_its_step(self) -> None:
+        broken = _meal()
+        broken["payload"]["kcal"] = -5
+        result = self.call("save_nutrition_entry", broken)
+        self.assertIs(result["ok"], False)
+        self.assertIn("reason", result)
+        with server.database_manager().reader() as db:
+            state = json.loads(server.APP.key_values.get(db, "mcp_write_state"))
+            row = db.execute(
+                "SELECT receipt FROM coach_commands WHERE client_turn_id = ?",
+                (state["turn_id"],),
+            ).fetchone()
+        steps = json.loads(row["receipt"])["command_receipts"]
+        self.assertIs(steps[-1]["result"]["ok"], False)
+        self.assertEqual(state["daily"]["writes"], 1)
+        self.assertEqual(state["daily"]["records"], 0)
+
+    def test_a_write_after_a_concurrent_undo_opens_a_new_turn(self) -> None:
+        first = self.call("save_nutrition_entry", _meal("A"))["receipt"]["mcp_turn_id"]
+        with server.database_manager().reader() as db:
+            stale = self.service._open_turn(db, self.service._state(db))
+        CoachTurnUndoService(
+            server.database_manager, server.APP.history.undo_service
+        ).undo(first)
+        with patch.object(self.service, "_open_turn", return_value=stale):
+            later = self.call("save_nutrition_entry", _meal("B"))["receipt"]
+        self.assertNotEqual(later["mcp_turn_id"], first)
+        undone = next(
+            turn
+            for turn in self.service.recent_turns()
+            if turn["client_turn_id"] == first
+        )
+        self.assertTrue(undone["undone_at"])
 
     def test_external_food_and_refresh_calls_are_limited_per_hour(self) -> None:
         limits = mcp_writes.McpWriteLimits()

@@ -1795,6 +1795,7 @@ async function undoCoachTurn(clientTurnId, button, onUndone = null) {
       renderMessages(state.data?.messages || [], false, true);
     }
     toast(error.message, true);
+    onUndone?.();
   }
 }
 

@@ -252,7 +252,7 @@ The system SHALL check every MCP write with the Coach write gate under an author
 
 #### Scenario: Body entry over MCP
 - **WHEN** an MCP call saves or changes an entered weight, body fat or skinfold measurement
-- **THEN** it is saved locally only, with no Garmin or Wahoo write
+- **THEN** it is saved locally and the call writes nothing to Garmin or Wahoo; a later entry of that day in the app sends the day to Garmin and a later app weight sends the newest weight to Wahoo, as the named exceptions describe
 
 Evidence:
 - `backend/coach/mcp_writes.py:McpWriteService.call`

@@ -253,7 +253,6 @@ class McpCoachSurface:
                 "inputSchema": _mcp_schema(tool["parameters"]),
                 "annotations": {
                     "readOnlyHint": MCP_SCOPES[tool["name"]] == MCP_READ,
-                    "destructiveHint": False,
                     "openWorldHint": tool["name"] in _OPEN_WORLD_TOOLS,
                 },
             }

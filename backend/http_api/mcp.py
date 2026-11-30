@@ -29,6 +29,7 @@ from typing import Any
 from backend.coach.mcp_credentials import McpCredentialStore
 from backend.coach.mcp_surface import (
     INSTRUCTIONS,
+    PLAYBOOK_TOOL,
     SKILLS_EXTENSION,
     McpCoachSurface,
     prompt,
@@ -38,6 +39,7 @@ from backend.coach.mcp_surface import (
     skill_resources,
     skills,
 )
+from backend.coach.tool_specs import MCP_READ, MCP_SCOPES
 from backend.config import Config, mcp_network_error
 from backend.errors import AppError
 from backend.http_api.auth import SessionAuthService
@@ -517,7 +519,10 @@ class McpRoutes:
         self, credential: dict[str, Any], name: str, params: dict[str, Any]
     ) -> dict[str, Any]:
         try:
-            with self._read_gate():
+            # Only reads share the heavy view gate; a write or an outside
+            # lookup must not hold the app's heavy views (#3029).
+            reads = MCP_SCOPES.get(name) == MCP_READ or name == PLAYBOOK_TOOL
+            with self._read_gate() if reads else nullcontext():
                 result = self._surface.call(
                     credential["scope"],
                     name,

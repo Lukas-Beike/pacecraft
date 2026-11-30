@@ -337,6 +337,7 @@ def build_coach_tool_rounds(
             preparation_service(),
             replay_service(),
             execution_service(),
+            failure_service(),
             write_gate_service(),
             ctx.profile_mutation_coordinator,
             lambda: athlete_today(ctx)().isoformat(),
