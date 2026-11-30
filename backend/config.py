@@ -378,7 +378,7 @@ def mcp_network_error(config: Config, gateways: tuple[Any, ...] = ()) -> str | N
     accepted. The message stays static, so no configured value reaches the log.
     """
     if config.invalid_mcp_networks:
-        return "MCP_ALLOWED_NETWORKS enthält ungültige Einträge; MCP bleibt aus."
+        return "Die freigegebenen Client-Adressen enthalten ungültige Einträge."
     for network in config.mcp_allowed_networks:
         gateway_inside = any(
             gateway.version == network.version and gateway in network
@@ -391,8 +391,8 @@ def mcp_network_error(config: Config, gateways: tuple[Any, ...] = ()) -> str | N
             or gateway_inside
         ):
             return (
-                "MCP_ALLOWED_NETWORKS darf nur private Adressen der MCP-Clients "
-                "enthalten, keinen Proxy und kein Gateway; MCP bleibt aus."
+                "Die freigegebenen Client-Adressen dürfen nur private Adressen "
+                "enthalten, keinen Proxy und kein Gateway."
             )
     return None
 

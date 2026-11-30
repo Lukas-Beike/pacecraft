@@ -231,7 +231,7 @@ class McpRoutes:
     def disabled_reason(self) -> str | None:
         config = self._config()
         if not config.mcp_allowed_networks and not config.invalid_mcp_networks:
-            return "MCP_ALLOWED_NETWORKS ist leer; MCP ist aus."
+            return "Keine Client-Adressen freigegeben."
         return mcp_network_error(config, self._gateways)
 
     def _log(self, outcome: str, **context: Any) -> None:

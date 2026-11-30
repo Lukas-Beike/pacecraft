@@ -556,7 +556,7 @@ async function loadYazioStatus() {
 
 // MCP access tokens (#4389): the list shows no secret; a new token lives only in
 // the card's one input until the card closes, never in state or the device snapshot.
-const MCP_SCOPE_LABELS = { read: "Lesen", read_write: "Lesen und Schreiben" };
+const MCP_SCOPE_LABELS = { read: "Lesen", read_write: "Schreiben" };
 let mcpGeneration = 0;
 
 function mcpCredentialRow(credential) {
