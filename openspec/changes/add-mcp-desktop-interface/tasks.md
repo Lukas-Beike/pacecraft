@@ -13,6 +13,7 @@
 - [ ] 2.3 Read-tool surface derived from the dialogue catalog with the schema-equality test (MD3)
 - [ ] 2.4 Desktop bridge script with URL policy and tests (MD7)
 - [ ] 2.5 Settings section; `docs/setup.md`, `README.md`, regenerated `docs/api-routes.md`
+- [ ] 2.5a Phone setup in `docs/setup.md` (MD8): coaching folder, lockdown settings and strict MCP config as a checked example, Remote Control start verified against current Claude Code docs, computer-on and cloud-session notes
 - [ ] 2.6 Focused tests, Ruff, mypy, affected browser tests; record unavailable checks as gaps
 
 ## 3. Slice 2: write tools under the gate

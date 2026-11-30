@@ -36,7 +36,8 @@ to "always allow".
 - Read in slice 1; ordinary local writes with receipts in slice 2.
 
 **Non-Goals:**
-- claude.ai web or phone-app connectors, Tailscale Funnel, OAuth, public TLS.
+- claude.ai web or phone-app connectors, cloud Claude Code sessions,
+  Tailscale Funnel, OAuth, public TLS.
 - MCP resources, prompts, sampling, elicitation, server-sent events, sessions.
 - Remote writes, deletes, archives, whole-plan or bulk changes over MCP.
 - Replacing unattended turns (morning check-in, session analysis) or the
@@ -80,14 +81,48 @@ documented as an alternative.
 - Claude Desktop `claude_desktop_config.json`: a `pacecraft` server with
   `command` `python`, `args` the bridge path, `--url https://<host>/mcp` (or the
   tailnet address) and `--token-file <path>`.
-- Claude Code: `.mcp.json` with the same command in a dedicated folder. For use
-  from the phone through Remote Control, that folder's `.claude/settings.json`
-  allows only `mcp__pacecraft__*` and denies `Bash`, `Edit`, `Write`,
-  `NotebookEdit`, `WebFetch` and `WebSearch`, so injected provider text cannot
-  reach a shell, a file or the web. Cloud sessions cannot reach the tailnet
-  and are out of scope.
+- Claude Code on the computer: `.mcp.json` with the same bridge command in the
+  coaching folder below; the same lockdown applies.
 - Docs recommend keeping Claude Desktop's per-call approval ("ask") for the
   write tools; read tools carry `readOnlyHint` so the athlete may allow them.
+
+### D2a Second client: coaching from the phone via Claude Code Remote Control
+
+The athlete coaches from the phone through a Claude Code session that runs on
+their own computer and is reached from the Claude phone app through Claude
+Code Remote Control. The session runs locally, so it reaches the tailnet MCP
+endpoint, and it runs on the subscription. No Funnel, no connector, no public
+port: the phone talks to Anthropic, Anthropic relays to the local session, and
+only the local session talks to Pacecraft.
+
+- **Dedicated folder:** an otherwise empty working folder (for example
+  `%USERPROFILE%\pacecraft-coach`) outside any repository, holding only
+  `.mcp.json` (the `pacecraft` bridge server), `.claude/settings.json` and an
+  optional short `CLAUDE.md` that says to coach with the Pacecraft tools. The
+  token file stays outside this folder.
+- **Lockdown:** `.claude/settings.json` allows `mcp__pacecraft__*` and denies
+  `Bash`, `PowerShell`, `Read`, `Edit`, `Write`, `NotebookEdit`, `Glob`,
+  `Grep`, `WebFetch`, `WebSearch` and `Agent`, with
+  `enabledMcpjsonServers: ["pacecraft"]`. The session is started with
+  `--strict-mcp-config --mcp-config .mcp.json`, so user-level or other MCP
+  servers are not loaded at all (a deny rule for `mcp__*` would also deny
+  Pacecraft, because deny wins over allow). Untrusted provider text in tool
+  results therefore never reaches an agent with shell, file, web or other MCP
+  access; the worst an injection can do is call Pacecraft tools, which the
+  server gate of D6 bounds.
+- **Start:** in that folder the athlete starts Claude Code with the strict MCP
+  flags and enables Remote Control (the `claude remote-control` entry point or
+  `/remote-control` inside a running session; slice 1 checks the exact
+  command and flags against the current Claude Code documentation before it
+  writes them into `docs/setup.md`). The session then appears in the Claude
+  phone app; the athlete approves Pacecraft write calls there.
+- **Computer stays on:** the session, the bridge and the tailnet connection
+  live on the computer. When it sleeps, loses the tailnet or the session ends,
+  the phone cannot coach until the session is restarted; the docs say so and
+  recommend disabling sleep while coaching from the phone.
+- **Out of scope:** cloud sessions (claude.ai/code running in Anthropic's
+  cloud) and the phone app's own connectors cannot reach the tailnet and are
+  not supported.
 
 ### D3 Credential
 
@@ -214,7 +249,9 @@ that every catalog tool is either offered or excluded with a named reason.
   as default, logs per call.
 - Prompt injection through provider text in Claude Desktop can steer the model
   to other MCP servers or tools on the desktop. The server cannot prevent that;
-  the docs recommend the dedicated Claude Code folder and per-call approval.
+  the docs recommend the locked-down Claude Code folder (D2a) and per-call
+  approval. The phone setup depends on that lockdown; a weakened folder
+  configuration is outside what the server can enforce.
 - Functionality gap by design: deletes, syncs and plan commits need the app.
   A later change could route them through an app-side confirmation (an MCP
   call creates a proposal the athlete confirms in the PWA); not part of this

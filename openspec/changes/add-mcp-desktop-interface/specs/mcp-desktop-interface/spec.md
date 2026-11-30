@@ -139,3 +139,17 @@ The repository SHALL provide a stdlib-only stdio bridge that forwards JSON-RPC m
 
 Evidence:
 - missing: added by slice 1 (`scripts/pacecraft_mcp_bridge.py`, its tests)
+
+### Requirement: MD8 Phone coaching through a local Claude Code session
+The setup documentation SHALL describe coaching from the phone through a Claude Code session on the athlete's computer reached by Remote Control: a dedicated empty folder, permissions that allow only the Pacecraft MCP tools and deny shell, file, web, subagent and other MCP access, how to start it, that the computer must stay on, and that cloud sessions are unsupported.
+
+#### Scenario: Locked-down folder
+- **WHEN** the athlete follows the phone setup
+- **THEN** the session loads only the `pacecraft` MCP server (strict MCP config) and denies `Bash`, `PowerShell`, `Read`, `Edit`, `Write`, `NotebookEdit`, `Glob`, `Grep`, `WebFetch`, `WebSearch` and `Agent`, so provider text in tool results reaches no agent with shell, file, web or other MCP access
+
+#### Scenario: Computer offline
+- **WHEN** the computer sleeps, leaves the tailnet or the session ends
+- **THEN** the docs state that phone coaching stops until the session is restarted, and that a cloud session is no substitute
+
+Evidence:
+- missing: added by slice 1 (`docs/setup.md`, an example settings file checked by a test)

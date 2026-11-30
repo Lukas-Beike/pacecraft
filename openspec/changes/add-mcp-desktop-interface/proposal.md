@@ -13,6 +13,11 @@ need public reachability and was not chosen (athlete decision 1, 2026-11-30).
 - A tailnet-only MCP endpoint `POST /mcp` in the existing app server (MCP
   streamable HTTP, JSON responses only), plus a stdlib-only stdio bridge script
   for Claude Desktop and Claude Code on the athlete's computer.
+- A second client setup for coaching from the phone: a locked-down Claude Code
+  session in a dedicated folder on the athlete's computer, reached through
+  Claude Code Remote Control (only the Pacecraft MCP tools; no shell, files,
+  web or other MCP servers). Cloud sessions cannot reach the tailnet and are
+  out of scope.
 - A dedicated MCP credential: created in Settings after APP_PASSWORD re-entry,
   shown once, stored only as a SHA-256 hash in the encrypted database, scoped
   `read` or `read_write`, revocable, and accepted on `/mcp` only. The login
