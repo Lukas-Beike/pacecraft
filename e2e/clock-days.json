@@ -6,6 +6,6 @@
   {"date": "2028-02-29", "name": "leap day"},
   {"date": "2026-12-31", "name": "year end"},
   {"date": "2027-01-01", "name": "year start"},
-  {"date": "2027-03-28", "name": "DST starts in Europe/Berlin"},
-  {"date": "2026-10-25", "name": "DST ends in Europe/Berlin"}
+  {"date": "2027-03-28", "name": "day of 23 hours, DST starts in Europe/Berlin"},
+  {"date": "2026-10-25", "name": "day of 25 hours, DST ends in Europe/Berlin"}
 ]

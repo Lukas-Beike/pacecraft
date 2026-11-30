@@ -30,6 +30,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           sparse-checkout: e2e/clock-days.json
+          sparse-checkout-cone-mode: false
       - name: Read the day list
         id: days
         run: |

@@ -237,8 +237,8 @@ job per weekday, "Browser checks (pinned Mon)" to "(pinned Sun)", runs every
 spec that imports the helper (`--clock-pinned`) on its day, beside the shards;
 today's job skips, and the aggregate "Browser checks" fails when one fails
 (#4210, #4249). The days a month, a year or the clock ends (`e2e/clock-days.json`:
-month ends, 28 February, the leap day, the year change, both Europe/Berlin clock
-switches and the day #4392 failed on) run in the workflow "Calendar edge days":
+month ends, 28 February, the leap day, the year change, the two Europe/Berlin clock-switch days as
+days of 23 and 25 hours (the clock starts at noon UTC, after the switch) and the day #4392 failed on) run in the workflow "Calendar edge days":
 the same pinned specs plus the calendar group of the contrast sweep on each day.
 It runs daily on develop and on `workflow_dispatch`, never on a pull request, and
 is no required check; a failure opens or updates the issue labelled
