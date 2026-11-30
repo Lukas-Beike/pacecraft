@@ -716,6 +716,7 @@ def _mcp_routes(ctx: Any, session_auth_service: Callable[[], Any]) -> McpRoutes:
         default_gateways(),
         ctx.heavy_read_gate.held,
         lambda: ctx.coach_tool_rounds.mcp_writes().recent_turns(),
+        ctx.mcp_usage,
     )
 
 

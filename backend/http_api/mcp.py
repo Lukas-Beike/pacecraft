@@ -46,6 +46,7 @@ from backend.errors import AppError
 from backend.http_api.auth import SessionAuthService
 from backend.http_api.responses import response_headers
 from backend.http_api.route_table import Access, Route, RouteRequest
+from backend.observability import McpUsageCounts
 
 MCP_PATH = "/mcp"
 SETTINGS_PATH = "/api/settings/mcp"
@@ -197,7 +198,10 @@ class McpRoutes:
         gateways: tuple[Any, ...] = (),
         read_gate: Callable[[], AbstractContextManager[Any]] = nullcontext,
         turns: Callable[[], list[dict[str, Any]]] = list,
+        usage: McpUsageCounts | None = None,
     ) -> None:
+        # Counts for the diagnostics (#4401).
+        self._usage = usage or McpUsageCounts()
         # The newest MCP turns with their receipts, for the MCP card (#4389).
         self._turns = turns
         # Tool reads run one at a time with the app's heavy view reads (#3029).
@@ -447,6 +451,7 @@ class McpRoutes:
         params = message.get("params")
         params = params if isinstance(params, dict) else {}
         modern = self._modern(handler, message, params)
+        self._usage.revision(MODERN_VERSION if modern else "legacy")
         if "id" not in message:
             return 202, None, None
         meta = {"io.modelcontextprotocol/serverInfo": self._server_info()}
@@ -535,16 +540,36 @@ class McpRoutes:
                 )
         except AppError as exc:
             reason = getattr(exc, "reason", None) or "tool_failed"
-            return _tool_result(
-                {"ok": False, "reason": reason, "error": str(exc.message)}, error=True
+            return self._counted(
+                name,
+                {"ok": False, "reason": reason, "error": str(exc.message)},
+                error=True,
             )
         except Exception:  # no tool failure may leak details
             self._logger.exception(
                 "MCP tool failed",
                 extra={"event": "mcp_tool_failed", "context": {"tool": name}},
             )
-            return _tool_result({"ok": False, "reason": "internal_error"}, error=True)
-        return _tool_result(result, error=False)
+            return self._counted(
+                name, {"ok": False, "reason": "internal_error"}, error=True
+            )
+        return self._counted(name, result, error=False)
+
+    def _counted(
+        self, name: str, payload: dict[str, Any], *, error: bool
+    ) -> dict[str, Any]:
+        """The tool result, counted by known tool, size and denial reason."""
+        result = _tool_result(payload, error=error)
+        known = name in MCP_SCOPES or name in {PLAYBOOK_TOOL, PACK_TOOL}
+        reason = None
+        if payload.get("ok") is False:
+            reason = str(
+                payload.get("gate_reason") or payload.get("reason") or "failed"
+            )
+        self._usage.call(
+            name if known else "unknown", len(result["content"][0]["text"]), reason
+        )
+        return result
 
     def _list(self, handler: Any, _request: RouteRequest) -> None:
         """List the MCP credentials and whether MCP is enabled.

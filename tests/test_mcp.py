@@ -691,6 +691,24 @@ class EndpointTests(unittest.TestCase):
             {"jsonrpc": "2.0", "id": 6, "method": "resources/subscribe"}, token
         )
         self.assertEqual(unknown.send_json.call_args.args[1]["error"]["code"], -32601)
+        # Counts only for the diagnostics (#4401): no argument or result text.
+        usage = self.routes._usage.summary()
+        self.assertEqual(usage["calls_by_tool"]["read_profile"], 1)
+        self.assertEqual(usage["denials_by_reason"], {"tool_scope_denied": 1})
+        self.assertEqual(sum(usage["result_size_chars"].values()), 2)
+        self.assertEqual(usage["result_size_chars"].get("<=15000"), 2)
+        self.assertEqual(usage["protocol_revisions"], {"legacy": 6})
+        self.assertEqual(usage["cap_hits"], 0)
+        self.assertEqual(
+            set(usage),
+            {
+                "calls_by_tool",
+                "result_size_chars",
+                "denials_by_reason",
+                "cap_hits",
+                "protocol_revisions",
+            },
+        )
 
     def _modern(
         self,

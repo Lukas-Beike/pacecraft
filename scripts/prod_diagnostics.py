@@ -84,6 +84,17 @@ STUCK_HOURS = 2
 OPEN_JOB = {"queued", "running", "pending"}
 WORD = re.compile(r"[a-z][a-z_]{0,31}")
 ERROR_KIND = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,63}")
+# MCP use, budgets and skill version, counts only (#4401).
+MCP_FIELDS = (
+    r"status",
+    r"cap_hits",
+    r"skill_version",
+    r"calls_by_tool\.[a-z_]+",
+    r"denials_by_reason\.[a-z_]+",
+    r"result_size_chars\.[<>=0-9]+",
+    r"protocol_revisions\.[a-z0-9-]+",
+    r"budget_use\.[a-z_]+\.[a-z_]+",
+)
 # What `--section` prints of a section: dotted paths of numbers and flags, and
 # state words from STATES; nothing else of the section is printed (#2779, #2781).
 SECTION_FIELDS = {
@@ -234,6 +245,8 @@ SECTION_FIELDS = {
     # The Wahoo profile-weight write, counts only (#3559), and why the last push
     # ended as it did, an enum (#3677).
     "wahoo_weight_push": re.compile(r"status|sent|failed|retried|pending|last_outcome"),
+    # MCP use, budgets and skill version, counts only (#4401).
+    "mcp": re.compile("|".join(MCP_FIELDS)),
     # The competition sync's current failure: its step and kind as a count (#3838).
     "competition_sync": re.compile(
         r"status|failures|failed_hours|last_success_hours"

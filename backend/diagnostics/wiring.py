@@ -73,6 +73,10 @@ def build_diagnostics(ctx: AppContext) -> DiagnosticsServices:
                 diagnostic_capture=ctx.diagnostic_capture,
                 slowest_routes=ctx.route_timings.summary,
                 session_reports=ctx.session_report_counts.summary,
+                mcp_usage=ctx.mcp_usage.summary,
+                mcp_budget_use=lambda db: ctx.coach_tool_rounds.mcp_writes().budget_use(
+                    db
+                ),
                 heavy_read_gate=ctx.heavy_read_gate.summary,
                 coach_performance_sizes=lambda: (
                     ctx.coach_context.structured_context_service().performance_section_sizes()
