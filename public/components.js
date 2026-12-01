@@ -35,28 +35,33 @@ function setSaving(button, busy, label = button?.classList.contains("message-act
   else button.removeAttribute("aria-busy");
 }
 
-// A save the browser refuses says why (#4450): the first invalid field of a form takes focus (its collapsed
-// row opens) and its message stays in the form's status line after the browser's bubble is gone; typing clears it.
+// A save the browser refuses says why (#4450), in every form of the app: the first invalid field takes focus (its
+// collapsed row opens) and its message stays in the form's status line, or in one next to its save button, after the
+// browser's bubble is gone; the next input clears it.
+let invalidNote = null;
 document.addEventListener("invalid", (event) => {
   const field = event.target;
   const form = field.form;
-  if (!form?.closest("dialog") || field !== [...form.elements].find((control) => !control.validity.valid)) return;
-  const status = [...form.querySelectorAll("output.tab-sync-detail[aria-live]")].pop();
-  if (status) {
+  if (!form || field !== [...form.elements].find((control) => !control.validity.valid)) return;
+  const actions = [...form.elements].find((control) => control.type === "submit")?.parentElement;
+  const note = actions?.nextElementSibling;
+  invalidNote = [...form.querySelectorAll("output.tab-sync-detail[aria-live]")].pop()
+    || (note?.matches("output.tab-sync-detail") ? note : actions?.insertAdjacentElement("afterend", h("output", { className: "tab-sync-detail", "aria-live": "polite" })));
+  if (invalidNote) {
     const label = field.getAttribute("aria-label") || field.labels?.[0]?.firstChild?.textContent?.trim();
-    status.textContent = [label, field.validationMessage].filter(Boolean).join(": ");
-    status.dataset.invalid = status.textContent;
+    invalidNote.textContent = [label, field.validationMessage].filter(Boolean).join(": ");
+    invalidNote.dataset.invalid = invalidNote.textContent;
   }
   const row = field.closest("details");
   if (row) row.open = true;
   field.scrollIntoView({ block: "center" });
   field.focus({ preventScroll: true });
 }, true);
-document.addEventListener("input", (event) => {
-  const status = event.target.form?.querySelector("output[data-invalid]");
-  if (!status) return;
-  if (status.textContent === status.dataset.invalid) status.textContent = "";
-  delete status.dataset.invalid;
+document.addEventListener("input", () => {
+  if (!invalidNote) return;
+  if (invalidNote.textContent === invalidNote.dataset.invalid) invalidNote.textContent = "";
+  delete invalidNote.dataset.invalid;
+  invalidNote = null;
 });
 // On a touch screen a press on a dialog's save keeps the focus on the field being typed in, so the soft keyboard
 // stays and the layout does not move under the finger before the click (#4450).

@@ -6,6 +6,8 @@ const { test, expect } = require("@playwright/test");
 // at the button's position. The writes are answered here, so the fixture keeps its state.
 test.use({ serviceWorkers: "block" });
 
+const { expandConnections } = require("./helpers/connections");
+
 const DAY = "2026-11-05";
 const component = (name, amount, unit, kcal) => ({ kind: "database", name, amount, unit, kcal, carbs_g: 10, protein_g: 5, fat_g: 1, nutrition_basis: { kind: "database", food: { id: `bls:${name}`, name, source: "BLS 4.0" } } });
 const COMPONENTS = [component("Basmatireis, gekocht", 280, "g", 364), component("Tofu natur", 150, "g", 180), component("Olivenöl", 15, "g", 125)].map((item, index) => ({ index, ...item }));
@@ -37,6 +39,19 @@ async function searchFirst(dialog, query) {
   await dialog.getByLabel("Datenbank durchsuchen").fill(query);
   await dialog.getByRole("button", { name: "Suchen" }).click();
   await dialog.locator(".swap-result").first().click();
+}
+
+// The saved meals of the products tab, answered here; opens the dialog of the named button of the first card.
+async function openSavedMeals(page, button) {
+  await page.route("**/api/nutrition/templates", (route) => (route.request().method() === "GET"
+    ? route.fulfill({ json: { ok: true, templates: [{ id: "t1", name: "Gespeichert", description: "Haferflocken", kcal: 300, carbs_g: 40, protein_g: 10, fat_g: 8 }] } })
+    : route.fallback()));
+  await page.goto("/#nutrition/products");
+  const section = page.locator("#nutritionTemplates details");
+  await expect(section).toBeVisible();
+  if (!(await section.evaluate((node) => node.open))) await section.locator("summary").click();
+  await section.getByRole("button", { name: button }).first().click();
+  return page.locator("#nutritionTemplateDialog");
 }
 
 // Each case: where its write goes, how the dialog opens and is filled, and the button that saves.
@@ -147,6 +162,86 @@ const CASES = [
     },
   },
   {
+    name: "body fat dialog: Speichern",
+    write: ["PUT", /\/api\/body\/body-fat$/],
+    async open(page) {
+      await page.goto("/#nutrition/body");
+      await page.getByRole("button", { name: "Körperfett eintragen" }).first().click();
+      const field = page.locator("#bodyFatDialogPct");
+      await field.fill("23.7");
+      return { field, button: page.locator("#bodyFatDialogSave") };
+    },
+  },
+  {
+    name: "competition dialog: Speichern",
+    write: ["PUT", /\/api\/competitions$/],
+    async open(page) {
+      await page.goto("/#plan/season");
+      await page.locator("#competitionAdd").click();
+      const dialog = page.locator("#competitionDialog");
+      const field = dialog.getByLabel("Name");
+      await field.fill("Einmal-Rennen");
+      await dialog.getByLabel("Datum").fill(new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10));
+      return { field, button: dialog.getByRole("button", { name: "Speichern" }) };
+    },
+  },
+  {
+    name: "energy goal dialog: Speichern",
+    write: ["PUT", /\/api\/profile$/],
+    async open(page) {
+      await page.goto("/#nutrition/diary");
+      await page.locator("#nutritionEnergy [data-energy-goal]").getByRole("button", { name: "Ziel festlegen" }).click();
+      const dialog = page.locator("#energyGoalDialog");
+      await dialog.getByText("Abnehmen").click();
+      const field = dialog.getByLabel("Defizit pro Tag (kcal)");
+      await field.fill("500");
+      return { field, button: dialog.getByRole("button", { name: "Speichern" }) };
+    },
+  },
+  {
+    name: "saved meal: Eintragen",
+    write: ["POST", /\/api\/nutrition\/templates\/log$/],
+    async open(page) {
+      const dialog = await openSavedMeals(page, "Eintragen");
+      const field = dialog.getByLabel("Portionen");
+      await field.fill("2");
+      return { field, button: dialog.getByRole("button", { name: "Eintragen" }) };
+    },
+  },
+  {
+    name: "saved meal: Speichern (name and description)",
+    write: ["POST", /\/api\/nutrition\/templates$/],
+    async open(page) {
+      const dialog = await openSavedMeals(page, "Gespeicherte Mahlzeit bearbeiten: Gespeichert");
+      const field = dialog.getByLabel("Name");
+      await field.fill("Gespeichert 2");
+      return { field, button: dialog.getByRole("button", { name: "Speichern" }) };
+    },
+  },
+  {
+    name: "connection credentials: Speichern",
+    write: ["PUT", /\/api\/settings\/credentials$/],
+    async open(page) {
+      await page.goto("/#more/connections");
+      await expect(page.locator("#appShell")).toBeVisible();
+      await expandConnections(page, ["openai"]);
+      const field = page.locator("#cred-openai_api_key");
+      await field.fill("sk-fixture-key");
+      return { field, button: page.locator("#cred-submit-openai") };
+    },
+  },
+  {
+    name: "profile: Profil speichern",
+    write: ["PUT", /\/api\/profile$/],
+    async open(page) {
+      await page.goto("/#more/profile");
+      await page.locator("#profileForm > details.profile-section").first().locator(":scope > summary").click();
+      const field = page.locator("#profileForm").getByLabel("Name", { exact: true });
+      await field.fill("Einmal-Athlet");
+      return { field, button: page.getByRole("button", { name: "Profil speichern", exact: true }) };
+    },
+  },
+  {
     name: "unit editor: Speichern",
     write: ["POST", /\/api\/library$/],
     async open(page) {
@@ -227,6 +322,25 @@ test("@responsive a hidden invalid field opens its row and still names the probl
   await pressOnce(page, dialog.getByRole("button", { name: "Speichern" }), Boolean(testInfo.project.use.hasTouch));
   await expect(dialog.locator("details").first()).toHaveJSProperty("open", true);
   await expect(dialog.locator("output.tab-sync-detail")).toContainText("Pflichtwert");
+});
+
+// A form outside a dialog, such as the zone form of Mehr › Profil (its fields sit elsewhere, tied by form=""), has no
+// status line: the refusal gets one beside the save button.
+test("@responsive a refused save outside a dialog names the field beside its button", async ({ page }, testInfo) => {
+  await page.goto("/#more/profile");
+  await expect(page.locator("#appShell")).toBeVisible();
+  await page.evaluate(() => {
+    const host = document.createElement("section");
+    host.id = "oneFormHost";
+    host.innerHTML = '<input id="oneFormField" form="oneForm" aria-label="Zonenobergrenzen" required><div id="oneFormActions"><button id="oneFormSave" form="oneForm" type="submit">Lokal speichern</button></div><form id="oneForm"></form>';
+    document.querySelector("main").prepend(host);
+    document.querySelector("#oneForm").addEventListener("submit", (event) => event.preventDefault());
+  });
+  await pressOnce(page, page.locator("#oneFormSave"), Boolean(testInfo.project.use.hasTouch));
+  await expect(page.locator("#oneFormField")).toBeFocused();
+  await expect(page.locator("#oneFormActions + output")).toContainText("Zonenobergrenzen");
+  await page.locator("#oneFormField").fill("55");
+  await expect(page.locator("#oneFormActions + output")).toHaveText("");
 });
 
 // The press does not take the focus off the field, so the keyboard stays and nothing moves before the click.
