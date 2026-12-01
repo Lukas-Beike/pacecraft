@@ -1646,12 +1646,6 @@
     },
     {
       "tool": "eslint",
-      "path": "scripts/prod_diagnostics.py",
-      "code": "sonarjs/regex-complexity",
-      "message_sha256": "c5896be3e93ba8ce97599da7571835d01a643ad759c5ab0c159f43ad9a733347"
-    },
-    {
-      "tool": "eslint",
       "path": "backend/coach/write_gate.py",
       "code": "sonarjs/regex-complexity",
       "message_sha256": "cf91c4ab550de4b64f53b5642f8a2a3e434a948ea7284e379e9aa43e012ac621"

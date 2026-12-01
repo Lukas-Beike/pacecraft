@@ -66,6 +66,8 @@ function renderNutritionSegments(route) {
   const week = route === "nutrition/week";
   const products = route === "nutrition/products";
   const body = route === "nutrition/body";
+  // A failed skinfold read is read again on the next visit of Körper (#4455).
+  if (body) forgetFailedSkinfolds();
   const names = { "nutrition/diary": "Tagebuch", "nutrition/week": "Verlauf", "nutrition/body": "Körper", "nutrition/products": "Produkte" };
   document.querySelector("#nutritionRefreshButton").setAttribute("aria-label", `Ernährung aktualisieren: ${names[route] || "Tagebuch"}`);
   document.querySelector("#nutritionDiary").hidden = week || products || body;

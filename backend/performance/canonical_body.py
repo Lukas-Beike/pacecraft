@@ -18,7 +18,9 @@ from datetime import UTC, date, timedelta
 from types import MappingProxyType
 from typing import Any
 
-from backend.athlete.profile import profile_body_fat_history
+from backend.athlete.body_records import skinfold_body_fats
+from backend.athlete.profile import profile_body_fat_history, stored_profile_json
+from backend.athlete.skinfolds import read_measurements
 from backend.canonical.ordering import observation_order
 from backend.canonical.records import Observation
 from backend.canonical.vocabulary import MetricKind, ProviderId
@@ -38,7 +40,8 @@ class CanonicalBodyInputs:
 
     ``entered_weight_kg`` and ``entered_body_fat_pct`` hold the athlete's own
     entries (#3252, #3402); ``skinfold_body_fat_pct`` the profile's earlier
-    body fat values, 3-site skinfolds, on days without an entry (#3557, #3569).
+    body fat values, 3-site skinfolds, on days without an entry (#3557, #3569),
+    and the body fat of each skinfold measurement, which wins its day (#4455).
     """
 
     garmin_weight_kg: Mapping[date, float]
@@ -71,10 +74,15 @@ def read_body_inputs(
         end=today,
     )
     # Earlier profile values are dated skinfolds; an entry of that day wins
-    # (athlete decisions, #3477, #3557). Only a database holds the change history.
-    profile = (
-        profile_body_fat_history(db, today - timedelta(days=fat_days))
-        if hasattr(db, "execute")
+    # (athlete decisions, #3477, #3557). Only a database holds the change history
+    # and the skinfold measurements, which win their day over both, as the
+    # body fat in effect does (#4455).
+    since = today - timedelta(days=fat_days)
+    history = hasattr(db, "execute")
+    profile = profile_body_fat_history(db, since) if history else {}
+    measured = (
+        skinfold_body_fats(read_measurements(db, stored_profile_json(db), today), since)
+        if history
         else {}
     )
     entered_fat = _daily(body_fat, None, today, BODY_FAT_BOUNDS)
@@ -82,11 +90,16 @@ def read_body_inputs(
         garmin_weight_kg=_daily(weights, ProviderId.GARMIN, today, WEIGHT_BOUNDS),
         garmin_body_fat_pct=_daily(body_fat, ProviderId.GARMIN, today, BODY_FAT_BOUNDS),
         entered_weight_kg=_daily(weights, None, today, WEIGHT_BOUNDS),
-        entered_body_fat_pct=entered_fat,
+        entered_body_fat_pct={
+            day: value for day, value in entered_fat.items() if day not in measured
+        },
         skinfold_body_fat_pct={
-            day: value
-            for day, value in profile.items()
-            if day <= today and day not in entered_fat
+            **{
+                day: value
+                for day, value in profile.items()
+                if day <= today and day not in entered_fat
+            },
+            **measured,
         },
     )
 
