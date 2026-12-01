@@ -266,25 +266,32 @@ def _place(
     elsewhere: list[tuple[datetime, datetime]],
 ) -> tuple[str | None, bool]:
     """Where a time lies around a session (``before``, ``during``, ``after`` or
-    None) and whether another session's report lists it too."""
+    None) and whether another session's report places it too (``shared``)."""
+    side = _side(moment, window, elsewhere)
+    shared = bool(side) and any(
+        _side(moment, other, [window, *(w for w in elsewhere if w is not other)])
+        for other in elsewhere
+    )
+    return side, shared
+
+
+def _side(
+    moment: datetime,
+    window: tuple[datetime, datetime],
+    elsewhere: list[tuple[datetime, datetime]],
+) -> str | None:
     start, end = window
     # Without a known duration nothing is known to lie during or after it.
     known = end > start
     if known and start <= moment <= end:
-        return "during", False
+        return "during"
     if any(w[0] <= moment <= w[1] for w in elsewhere):
-        return None, False
+        return None
     if start - PRE_SESSION_WINDOW <= moment < start:
-        # Also after another session that ended within two hours of it.
-        return "before", any(
-            w[1] < moment <= w[1] + POST_SESSION_WINDOW for w in elsewhere
-        )
+        return "before"
     if known and end < moment <= end + POST_SESSION_WINDOW:
-        # Also before another session that starts within four hours.
-        return "after", any(
-            w[0] - PRE_SESSION_WINDOW <= moment < w[0] for w in elsewhere
-        )
-    return None, False
+        return "after"
+    return None
 
 
 def session_intake(

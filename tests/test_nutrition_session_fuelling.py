@@ -603,6 +603,33 @@ class SessionIntakeTests(unittest.TestCase):
         self.store(brief("act_d", "2026-11-14T10:00:00", 3600))
         self.assertEqual(1, self.intake("act_d")["during"]["entries"])
 
+    def test_an_entry_two_reports_place_is_shared_exactly_then(self):
+        # A gel at 10:00 lies within four hours before both sessions.
+        self.store(
+            brief("act_e", "2026-11-14T11:00:00", 1800),
+            brief("act_f", "2026-11-14T13:00:00", 1800, "run"),
+        )
+        self.log("snack", "10:00")
+        for session_id in ("act_e", "act_f"):
+            self.assertEqual(
+                [True], [e.get("shared") for e in self.intake(session_id)["before"]]
+            )
+
+    def test_a_session_without_a_duration_shares_nothing_after_it(self):
+        # No end is known, so no "after" lists the 12:30 snack: not shared.
+        self.store(
+            brief("act_g", "2026-11-14T12:00:00", None),
+            brief("act_f", "2026-11-14T13:00:00", 1800, "run"),
+        )
+        self.log("snack", "12:30")
+        self.assertEqual(
+            [(30.0, None)],
+            [
+                (e["minutes_before"], e.get("shared"))
+                for e in self.intake("act_f")["before"]
+            ],
+        )
+
     def test_a_slot_entry_keeps_its_session_and_counts_once(self):
         self.store(RIDE, RUN)
         self.log("pre_session", "17:00")
