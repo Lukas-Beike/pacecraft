@@ -24,7 +24,7 @@ from backend.coach.mcp_credentials import McpCredentialStore
 from backend.coach.mcp_snapshots import McpSnapshotStore
 from backend.coach.turn_undo import CoachTurnUndoService
 from backend.coach.write_gate import MCP_AUTHORITY, check_write
-from backend.db import planning_store
+from backend.db import snapshot_rows
 from backend.errors import AppError
 from backend.planning import plan_guard_service
 
@@ -451,7 +451,12 @@ class McpWriteTests(unittest.TestCase):
         self.assertTrue(self.service.recent_turns()[0]["full_access"])
         self.assertEqual(
             [(push.type, push.body) for push in self.pushes],
-            [("mcp_action", "Über MCP: Trainingsplan ersetzt")],
+            [
+                (
+                    "mcp_action",
+                    "Über MCP: Trainingsplan ersetzt (1 Einheit entfernt, 1 Plan archiviert)",
+                )
+            ],
         )
         self.assertEqual(len(_state()["full_caps"]["bulk"]), 1)
         with server.database_manager().reader() as db:
@@ -1182,6 +1187,209 @@ class McpWriteTests(unittest.TestCase):
             [("mcp:" + CREDENTIAL, unit["id"])],
         )
 
+    def test_a_named_meal_delete_runs_alone_and_undoes_only_from_its_snapshot(
+        self,
+    ) -> None:
+        # #4432: own turn, snapshot, counts in receipt and push, no daily cap.
+        _full(self)
+        saved = self.call("save_nutrition_entry", _meal())
+        with server.database_manager().reader() as db:
+            entry = dict(db.execute("SELECT * FROM nutrition_logs").fetchone())
+        delete = {"id": entry["id"], "_request": _request(["local_nutrition"])}
+        self.service._limits = _limits(self, "read_write")
+        self.assertEqual(
+            self.call("delete_nutrition_entry", delete)["status"], "not_performed"
+        )
+        _full(self)
+        deleted = self.call("delete_nutrition_entry", delete)
+        self.assertTrue(deleted["ok"], deleted)
+        self.assertEqual(deleted["removed"], {"meal": 1})
+        turn = deleted["receipt"]["mcp_turn_id"]
+        self.assertNotEqual(turn, saved["receipt"]["mcp_turn_id"])
+        self.assertTrue(deleted["receipt"]["undoable"])
+        self.assertEqual(
+            [push.body for push in self.pushes], ["Über MCP: 1 Mahlzeit gelöscht"]
+        )
+        self.assertEqual(
+            _state()["removed"], {"day": "2026-09-07", "counts": {"meal": 1}}
+        )
+        self.assertNotIn("bulk", _state().get("full_caps", {}))
+        # The next write opens a new turn; the card still lists the delete.
+        self.clock.value += 5
+        later = self.call("save_nutrition_entry", _meal("Rice"))
+        self.assertNotEqual(later["receipt"]["mcp_turn_id"], turn)
+        listed = {item["client_turn_id"] for item in self.service.recent_turns(1)}
+        self.assertEqual(listed, {later["receipt"]["mcp_turn_id"], turn})
+        with server.database_manager().reader() as db:
+            change = db.execute(
+                "SELECT id, after_hash FROM change_history "
+                "WHERE entity_id = ? AND action = 'delete'",
+                (entry["id"],),
+            ).fetchone()
+        # Undone from the snapshot alone: its change history is not applied too.
+        self.assertEqual(_undo(turn)["status"], "undone")
+        with server.database_manager().reader() as db:
+            rows = [dict(row) for row in db.execute("SELECT * FROM nutrition_logs")]
+        self.assertIn(entry, rows)
+        self.assertEqual(len(rows), 2)
+        with self.assertRaises(AppError):
+            server.APP.history.undo_service().apply(
+                {
+                    "change_id": change["id"],
+                    "expected_current_hash": change["after_hash"],
+                }
+            )
+        with server.database_manager().reader() as db:
+            again = [dict(row) for row in db.execute("SELECT * FROM nutrition_logs")]
+        self.assertEqual(again, rows)
+
+    def test_a_competition_delete_restores_its_links_without_tombstone_or_label(
+        self,
+    ) -> None:
+        _full(self)
+        server.PLANNING_DATA.competition().save(
+            {
+                "name": "Synthetic race",
+                "event_date": "2026-10-03",
+                "sport": "Ride",
+                "priority": "A",
+            }
+        )
+        competition = server.PLANNING_DATA.competition().list()[0]["id"]
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "UPDATE competitions SET intervals_event_id='evt-1', "
+                "sync_state='synced', sync_dirty=0 WHERE id=?",
+                (competition,),
+            )
+            db.execute(
+                "INSERT INTO remote_links(entity_kind, local_id, provider, "
+                "remote_id, sync_state) VALUES ('competition', ?, 'intervals', "
+                "'evt-1', 'synced')",
+                (competition,),
+            )
+        with server.database_manager().reader() as db:
+            before = snapshot_rows.snapshot_rows(db, snapshot_rows.COMPETITION_TABLES)
+        deleted = self.call(
+            "delete_competition",
+            {
+                "competition_id": competition,
+                "_request": _request([f"competition:{competition}"]),
+            },
+        )
+        self.assertTrue(deleted["ok"], deleted)
+        self.assertEqual(deleted["removed"], {"competition": 1})
+        with server.database_manager().reader() as db:
+            during = snapshot_rows.snapshot_rows(db, snapshot_rows.COMPETITION_TABLES)
+        self.assertEqual(during["competitions"], {})
+        self.assertEqual(len(during["competition_sync_tombstones"]), 1)
+        self.assertEqual(len(during["kv"]), 1)
+        self.assertEqual(_undo(deleted["receipt"]["mcp_turn_id"])["status"], "undone")
+        with server.database_manager().reader() as db:
+            after = snapshot_rows.snapshot_rows(db, snapshot_rows.COMPETITION_TABLES)
+        # The row and its link are back; no tombstone or label deletes it later.
+        self.assertEqual(after, before)
+
+    def test_named_plan_removals_count_by_kind_and_other_spellings_stay_denied(
+        self,
+    ) -> None:
+        _full(self)
+        plan = _old_plan()
+        with server.database_manager().reader() as db:
+            unit = db.execute("SELECT local_id FROM planned_units").fetchone()[
+                "local_id"
+            ]
+        before = _planning_rows()
+        period = {"start": "2026-09-07", "end": "2026-09-30"}
+        revision = server.PLANNING_WORKFLOWS.structured_training_state_service().read()[
+            "planning_revision"
+        ]
+        hard = self.call(
+            "update_training_plan",
+            {
+                "payload": {"plan_id": plan, "action": "delete"},
+                "_request": _request([f"training_plan:{plan}"]),
+            },
+        )
+        self.assertEqual(hard["gate_reason"], "impact_not_confirmed")
+        state = server.PLANNING_WORKFLOWS.structured_training_state_service().read()
+        current = next(
+            item for item in state["planned_units"] if item["local_id"] == unit
+        )
+        removed = self.call(
+            "apply_training_patch",
+            {
+                "changes": [
+                    {
+                        "local_id": unit,
+                        "action": "delete",
+                        "expected_payload_hash": current["expected_payload_hash"],
+                    }
+                ],
+                "workouts": [],
+                "expected_revision": revision,
+                "_request": _request([f"planned_unit:{unit}"], period=period),
+            },
+        )
+        self.assertTrue(removed["ok"], removed)
+        self.assertEqual(removed["removed"], {"plan_unit": 1})
+        archived = self.call(
+            "update_training_plan",
+            {
+                "payload": {"plan_id": plan, "status": "archived"},
+                "_request": _request([f"training_plan:{plan}"]),
+            },
+        )
+        self.assertTrue(archived["ok"], archived)
+        self.assertEqual(archived["removed"], {"plan": 1})
+        self.assertNotEqual(
+            archived["receipt"]["mcp_turn_id"], removed["receipt"]["mcp_turn_id"]
+        )
+        for receipt in (archived["receipt"], removed["receipt"]):
+            _undo(receipt["mcp_turn_id"])
+        self.assertEqual(_planning_rows(), before)
+
+    def test_an_archived_template_purged_meanwhile_comes_back_from_the_snapshot(
+        self,
+    ) -> None:
+        # #3141 purges an archived never-synced template after 30 days; the
+        # snapshot of its archiving still restores it (#4432).
+        _full(self)
+        template = _swim("2026-09-10")["template_id"]
+        with server.database_manager().reader() as db:
+            before = dict(
+                db.execute(
+                    "SELECT * FROM workout_library WHERE local_id = ?", (template,)
+                ).fetchone()
+            )
+        archived = self.call(
+            "manage_training_templates",
+            {
+                "templates": [{"local_id": template, "action": "archive"}],
+                "_request": _request(["local_template", f"library_workout:{template}"]),
+            },
+        )
+        self.assertTrue(archived["ok"], archived)
+        self.assertEqual(archived["removed"], {"library": 1})
+        deleting = self.call(
+            "manage_training_templates",
+            {
+                "templates": [{"local_id": template, "action": "delete"}],
+                "_request": _request(["local_template", f"library_workout:{template}"]),
+            },
+        )
+        self.assertEqual(deleting["gate_reason"], "impact_not_confirmed")
+        with server.database_manager().unit_of_work() as db:
+            db.execute("DELETE FROM workout_library WHERE local_id = ?", (template,))
+        _undo(archived["receipt"]["mcp_turn_id"])
+        with server.database_manager().reader() as db:
+            restored = dict(
+                db.execute(
+                    "SELECT * FROM workout_library WHERE local_id = ?", (template,)
+                ).fetchone()
+            )
+        self.assertEqual(restored, before)
+
 
 def _checkin_illness() -> str:
     """The stored illness text of the check-in of 07.09."""
@@ -1267,7 +1475,7 @@ def _plans() -> dict[str, str]:
 
 def _planning_rows() -> dict[str, Any]:
     with server.database_manager().reader() as db:
-        rows = planning_store.snapshot_rows(db)
+        rows = snapshot_rows.snapshot_rows(db)
     return {table: rows[table] for table in ("planned_units", "training_plans")}
 
 

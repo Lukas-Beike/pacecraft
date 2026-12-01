@@ -24,7 +24,7 @@ from backend.db import canonical_store, planning_store
 from backend.planning.calendar import workout_is_rest
 from backend.planning.library import library_workout_duration_minutes
 from backend.planning.sport import planned_sport_environment
-from backend.push.service import Notification
+from backend.push.service import Notification, mcp_action, removed_label
 from backend.weather.recommendations import day_warning, is_outdoor_activity
 
 _OVERVIEW: Final = "#plan/overview"
@@ -397,6 +397,27 @@ def threshold_offer_events(offers: Any, since_day: date) -> list[Notification]:
         if event is not None:
             events.append(event)
     return events
+
+
+# After this local hour a day's MCP deletes and archives are summed up (#4432),
+# from the MCP write state backend/coach/mcp_writes.py keeps.
+MCP_DIGEST_HOUR: Final = 20
+MCP_STATE_KEY: Final = "mcp_write_state"
+
+
+def mcp_digest_event(state: Any, today: date) -> Notification | None:
+    """One evening push on a day a full MCP credential removed records: the
+    counts per kind, linking to the MCP card with its revoke (#4432)."""
+    removed = state.get("removed") if isinstance(state, dict) else None
+    if not isinstance(removed, dict) or removed.get("day") != today.isoformat():
+        return None
+    label = removed_label(removed.get("counts") or {})
+    if not label:
+        return None
+    return mcp_action(
+        f"digest:{today.isoformat()}",
+        f"Über MCP heute: {label}. Prüfen oder den Zugang widerrufen.",
+    )
 
 
 def missing_feedback_event(session_ids: Any, today: date) -> Notification | None:

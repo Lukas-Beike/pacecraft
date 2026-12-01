@@ -788,7 +788,7 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_guards_keyed_on_the_athlete_stay_closed_for_mcp`
 
 ### Requirement: CA21 MCP full authority
-The system SHALL decide a `full` MCP credential's calls as `mcp_origin` and `mcp_full`, never `athlete_started`, without classifier (#4402), against `MCP_FULL_ALLOWED` inside `check_write`: bulk only for planning tools, approval only for `apply_adaptive_replan`, remote only for the 3 sync tools and the illness sync, refresh only for a normal refresh; an unoffered tool is denied, `remote_write` is off elsewhere, no delete, archive or unnamed illness decision passes (`illness_action`, #4432).
+The system SHALL decide a `full` MCP credential's calls as `mcp_origin` and `mcp_full`, never `athlete_started`, without classifier (#4402), against `MCP_FULL_ALLOWED` inside `check_write`: bulk only for planning tools, approval only for `apply_adaptive_replan`, remote only for the 3 sync tools and the illness sync, refresh only for a normal refresh; an unoffered tool is denied, `remote_write` is off elsewhere, a delete, archive or illness decision passes only as named (#4432).
 
 #### Scenario: Allowlist from the tool specs
 - **WHEN** the deny matrix is generated from `TOOL_SPECS`
@@ -837,7 +837,7 @@ Evidence:
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_a_full_refresh_is_a_normal_one_never_a_full_resync`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_an_illness_sync_only_for_full_and_never_athlete_started`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_bounded_syncs_pass_only_for_the_full_credential`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_every_removing_action_and_archived_status_is_denied`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_only_the_named_removing_pairs_pass_and_only_for_full`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_records_counted_in_the_turn_never_make_an_approval_bulk`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_the_deny_matrix_follows_the_tool_specs`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_the_full_remote_authority_never_reaches_another_tool`
@@ -848,3 +848,21 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_an_mcp_check_in_never_ends_a_reported_illness`
 - `tests/test_mcp_writes.py:McpWriteTests.test_only_a_full_credential_names_an_illness_action_on_its_tools`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_server_sets_provenance_and_never_a_remote_write`
+
+### Requirement: CA22 Full authority for named removing pairs and illness actions
+The system SHALL let the full MCP authority confirm DELETE impact only for the (tool, action) pairs `MCP_FULL_DELETES` names, and an illness decision only when `illness_action` matches the server-derived effect (#4432). Every other removing spelling or illness decision stays denied for every MCP scope, and a new tool or spelling is denied by default.
+
+#### Scenario: Pair matrix
+- **WHEN** the matrix runs every named pair and every removing alias of the gate (`_REMOVING_ACTIONS`, `_ARCHIVED_STATUSES`, the delete tools, replace, forget, cleanup) against `read_write` and `full`
+- **THEN** only the named pairs pass, and only for `full`; `read` offers no write tool
+
+#### Scenario: read_write unchanged
+- **WHEN** a `read_write` MCP credential calls a delete, an archive or an illness action
+- **THEN** it is denied as before
+
+Evidence:
+- `backend/coach/tool_specs.py:MCP_SCOPES`
+- `backend/coach/write_gate.py:MCP_FULL_DELETES`
+- `backend/coach/write_gate.py:MCP_FULL_ILLNESS_ACTIONS`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_only_the_named_removing_pairs_pass_and_only_for_full`
+- `tests/test_mcp_writes.py:McpWriteTests.test_only_a_full_credential_names_an_illness_action_on_its_tools`

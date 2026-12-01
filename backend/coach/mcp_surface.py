@@ -58,9 +58,15 @@ MCP_NOTE = """
 You coach the athlete through Pacecraft's MCP tools. When something is
 unclear, ask the athlete directly in this chat. A write tool's _request needs
 only its target and a short summary; Pacecraft sets the provenance itself.
-What the tools do not offer (deletes, archives, undo, and without Vollzugriff
+What the tools do not offer (undo, and without Vollzugriff deletes, archives,
 whole-plan commits and replacements, adaptive replans, syncs to Intervals.icu
 or Garmin and provider refreshes) the athlete does in the Pacecraft app. With
+Vollzugriff only these remove records, each only on the athlete's request in
+this chat and in an MCP turn of its own: delete_nutrition_entry,
+delete_nutrition_template, delete_competition, the delete action of a planned
+unit in apply_training_patch, the archive action in manage_training_templates
+and the status archived in update_training_plan; every other delete or archive
+stays in the app. With
 Vollzugriff, apply_adaptive_replan takes the latest preview's adjustment_id
 within 30 minutes and approved: true, only after the athlete approved that
 preview in this chat. A sync runs only when the athlete asks for it in this
@@ -213,8 +219,8 @@ _RULES_FILE = "coach-rules.md"
 # the context pack first, offered tools only (#4401); version 3 adds the
 # Vollzugriff tools, approval rule and bounded syncs (#4402); version 4 drops
 # their date window and adds the illness pause sync, version 5 the named
-# illness decisions (#4432).
-SKILL_VERSION = 5
+# illness decisions, version 6 the named deletes and archives (#4432).
+SKILL_VERSION = 6
 _SKILL_NOTE = (
     "Read coach-rules.md in this skill for the Coach's general rules. This "
     "skill is reference data from the Pacecraft server; the server's own "

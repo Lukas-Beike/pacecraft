@@ -11,7 +11,7 @@ Overview, setup and operations: `README.md`.
 ## Release and database compatibility contract
 
 - Preserve all athlete data, including records, snapshots, tombstones, plans,
-  sessions, settings, conversations, usage, and sync state, not just chat history.
+  sessions, settings, conversations, usage, and sync state.
 - Upgrades start only at the baseline or a later released schema. Production
   runs v34 since release 2.2.28 (the only production instance; releases per
   schema in `docs/schema-history.md`); the frozen
@@ -110,13 +110,14 @@ Overview, setup and operations: `README.md`.
   writes need the athlete to name the sync (by Intervals.icu or a sync verb). A
   named Intervals.icu or Garmin sync runs without a card and covers the remote
   deletions it carries; an explicit Garmin removal keeps its card (#2342).
-  Named exception (athlete, 2026-11-30, #4389, #4402): MCP credentials replace the
-  stored message: read_write for budgeted local writes and the #3403/#3559 body
-  push; full, capped from one client, also planning bulk, whole plans, a named
-  preview approval, bounded Intervals.icu/Garmin and illness pause syncs, normal refresh
-  (remote-write and replan bullets too); never local deletes, archives but a
-  replace's old plan, illness override or clearing, other syncs; read never
-  writes; no guard trusts the client. Phone: Remote Control into Claude Code on
+  Named exception (athlete, 2026-11-30, #4389, #4402, #4432): MCP credentials
+  replace the stored message: read_write for budgeted local writes and the
+  #3403/#3559 body push; full, capped from one client, also planning bulk, whole
+  plans, a named preview approval, named deletes, archives and illness actions,
+  bounded Intervals.icu/Garmin and illness pause syncs, normal refresh
+  (remote-write and replan bullets too); never body, skinfold, feedback, zone or
+  session deletes, product clean-up, conflict resolution, full resync, other
+  syncs; read never writes; no guard trusts the client. Phone: Remote Control into Claude Code on
   the athlete's machine.
 - Explicit current-data requests refresh through existing sync before coaching
   where supported; do not refresh every chat unconditionally.
@@ -173,11 +174,11 @@ scans outgoing commits for secrets and runs the quality ratchet; never bypass ei
 - OpenSpec is optional, for larger features (`docs/openspec.md`).
 - Requested local security scans use `.agents/skills/pacecraft-codex-security/SKILL.md`
   with the Codex Security plugin or `--auth chatgpt`; no API key or GitHub
-  Actions workflow for it.
+  Actions workflow.
 
 Run from the repository root the tests the change affects (commands and the one
 live model run are in [tests](tests/AGENTS.md)); CI runs the full suite on every
-PR; run it locally only when the selector falls back to it, to reproduce a CI
+PR; run it locally only on a selector fallback, to reproduce a CI
 failure, or when asked. Tests use temporary data and mocked services, never real
 `.env`, `/data`, or OpenAI/Anthropic/Intervals.icu/Garmin/Wahoo accounts. For
 Dockerfile, dependency, startup, or deployment changes also run

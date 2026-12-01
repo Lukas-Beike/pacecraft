@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from support import FakeManager, dispatch_route
@@ -20,7 +20,12 @@ from backend.provider_credentials import (
 )
 from backend.push import web_push
 from backend.push.checks import PushChecks
-from backend.push.events import coach_answer_event, morning_plan_event, unit_line
+from backend.push.events import (
+    coach_answer_event,
+    mcp_digest_event,
+    morning_plan_event,
+    unit_line,
+)
 from backend.push.service import (
     MCP_ACTION,
     TYPES,
@@ -292,6 +297,35 @@ class PushServiceTests(unittest.TestCase):
             diagnostics(self.key_values, self.connection),
             {"subscriptions": 1, "per_type": {"upcoming": {"sent": 1, "failed": 0}}},
         )
+
+    def test_the_evening_digest_names_the_days_mcp_removals_by_kind(self):
+        # #4432: one push a day with any MCP delete or archive, linking to the
+        # MCP card with its revoke.
+        today = date(2026, 9, 7)
+        state = {
+            "removed": {
+                "day": "2026-09-07",
+                "counts": {"meal": 2, "competition": 1, "plan_unit": 1},
+            }
+        }
+        event = mcp_digest_event(state, today)
+        assert event is not None
+        self.assertEqual(event.type, MCP_ACTION)
+        self.assertEqual(event.key, "mcp_action:digest:2026-09-07")
+        self.assertEqual(event.url, "#more/connections")
+        self.assertEqual(
+            event.body,
+            "Über MCP heute: 1 Einheit entfernt, 1 Wettkampf gelöscht, "
+            "2 Mahlzeiten gelöscht. Prüfen oder den Zugang widerrufen.",
+        )
+        for other in (
+            {"removed": {**state["removed"], "day": "2026-09-06"}},
+            {"removed": {"day": "2026-09-07", "counts": {}}},
+            {},
+            None,
+        ):
+            with self.subTest(state=other):
+                self.assertIsNone(mcp_digest_event(other, today))
 
     def test_the_mcp_action_push_has_no_switch_and_is_always_sent(self):
         # A full MCP credential's actions are told whatever the switches (#4402).
@@ -1075,6 +1109,23 @@ class PushChecksTests(unittest.TestCase):
         self.state["unrated"] = ["act_2"]
         self.checks.check()
         self.assertEqual(len(self._titled("Feedback")), 2)  # tomorrow's own key
+
+    def test_the_mcp_digest_is_checked_once_in_the_evening(self):
+        # The day's MCP removals from the state MCP writes keep (#4432).
+        self.key_values.set(
+            self.connection,
+            "mcp_write_state",
+            json.dumps({"removed": {"day": "2026-11-22", "counts": {"meal": 1}}}),
+        )
+        self._at(19)
+        self.checks.check()
+        self.assertEqual(self._titled("Vollzugriff"), [])
+        self._at(20)
+        self.checks.check()
+        self.checks.check()
+        (message,) = self._titled("Vollzugriff")
+        self.assertEqual(message["url"], "#more/connections")
+        self.assertIn("1 Mahlzeit gelöscht", message["body"])
 
     def test_server_problems_are_announced_once_per_problem_and_day(self):
         healthy = {

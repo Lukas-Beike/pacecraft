@@ -256,12 +256,14 @@ def change_summary(command_receipts: list[dict[str, Any]]) -> dict[str, Any] | N
 
 
 def turn_changes(command_receipts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Undo references of a turn's tracked changes, in the order recorded."""
+    """Undo references of a turn's tracked changes, in the order recorded; a
+    call with an MCP snapshot is undone from it alone, never twice (#4432)."""
     return [
         change
         for entry in command_receipts
         if isinstance(entry, dict)
         and entry.get("tool") in _FULLY_TRACKED_TOOLS
+        and not isinstance(entry.get("snapshot"), dict)
         and isinstance(entry.get("changes"), list)
         for change in entry["changes"]
     ]
