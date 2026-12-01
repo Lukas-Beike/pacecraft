@@ -2330,28 +2330,42 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             (latest["entity_type"], latest["entity_id"]),
             ("food_database_entry", food["id"]),
         )
-        # Its name, EAN and basis stay the database's.
-        for field, value in (
-            ("name", "Mein Haferdrink"),
-            ("barcode", "4000000000024"),
-            ("basis_amount", 250),
-            ("basis_unit", "g"),
+        # Its name, EAN and basis stay the database's; a size counts in the basis unit.
+        own_edit = {
+            key: updated[key]
+            for key in ("id", "name", "basis_amount", "basis_unit", "source")
+        }
+        fixed = "food_database_field_fixed"
+        for label, payload, reason in (
+            ("name", {**edit, "name": "Mein Haferdrink"}, fixed),
+            ("barcode", {**edit, "barcode": "4000000000024"}, fixed),
+            ("basis amount", {**edit, "basis_amount": 250}, fixed),
+            ("basis unit", {**edit, "basis_unit": "g"}, fixed),
+            (
+                "database size in another unit",
+                {**edit, "portion_amount": 200, "portion_unit": "g"},
+                "invalid_product_size",
+            ),
+            (
+                "own size in another unit",
+                {**own_edit, "package_amount": 500, "package_unit": "ml"},
+                "invalid_product_size",
+            ),
         ):
-            with self.subTest(field):
+            with self.subTest(label):
                 receipt, _ = self.turn(
-                    "Ändere beim Haferdrink das Produkt.",
+                    "Ändere beim Produkt die Angaben.",
                     [
-                        lambda _, field=field, value=value: self.call(
+                        lambda _, payload=payload: self.call(
                             "save_nutrition_product",
-                            {"payload": {**edit, field: value}},
-                            [f"nutrition_product:{food['id']}"],
+                            {"payload": payload},
+                            [f"nutrition_product:{payload['id']}"],
                         ),
                         {"output_text": "Synthetischer Ergebnistext."},
                     ],
                 )
                 self.assertEqual(
-                    receipt["command_receipts"][0]["result"].get("reason"),
-                    "food_database_field_fixed",
+                    receipt["command_receipts"][0]["result"].get("reason"), reason
                 )
         stored = server.NUTRITION_SERVICES.food_mirror().get(food["id"])
         self.assertEqual(
