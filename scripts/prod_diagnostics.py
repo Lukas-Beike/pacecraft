@@ -128,6 +128,11 @@ SECTION_FIELDS = {
         r"status|garmin\.(units|changed_since_push|without_structure|one_exercise"
         r"|several_exercises|with_kg)|intervals\.(units|without_structure)"
     ),
+    # The app's own Garmin workouts by day, and their orphans (#4456).
+    "garmin_own_workouts": re.compile(
+        r"status|total|past|future|without_day|orphans"
+        r"|future_days\.days_(0_6|7_13|14_27|28_plus)"
+    ),
     # Past Garmin days without daily calories (#3157).
     "garmin_daily_calories": re.compile(
         r"status|days|complete|partial|without_calories|without_summary"

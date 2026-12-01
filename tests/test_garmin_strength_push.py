@@ -29,6 +29,7 @@ from backend.coach.proposal_creation import (
 from backend.db import DatabaseManager, row_factory
 from backend.db.remote_links import RemoteLink, RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
+from backend.diagnostics.plan_sync import summarize_garmin_own_workouts
 from backend.errors import AppError
 from backend.planning import planned_units, session_focus, strength_structure
 from backend.planning.garmin_orphans import find_orphans, removal_entries
@@ -993,6 +994,24 @@ class PushTests(PushHarness):
             db.execute("UPDATE planned_units SET tombstone=1 WHERE local_id=?", (U1,))
             db.execute("DELETE FROM planned_units WHERE local_id=?", (U2,))
         self.assertEqual({U1, U2}, set(self.orphan_ids()))
+        # #4456: the diagnostics count both links, the deleted one without a day.
+        with self.database_manager.reader() as db:
+            self.assertEqual(
+                {
+                    "total": 2,
+                    "past": 0,
+                    "future": 1,
+                    "without_day": 1,
+                    "orphans": 2,
+                    "future_days": {
+                        "days_0_6": 1,
+                        "days_7_13": 0,
+                        "days_14_27": 0,
+                        "days_28_plus": 0,
+                    },
+                },
+                summarize_garmin_own_workouts(db, TODAY),
+            )
 
         result = self.service.sync(
             {"entries": removal_entries(find_orphans_listed(self.database_manager))}
