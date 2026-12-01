@@ -238,15 +238,18 @@ def _device_neat_so_far(
     their own sport, and one spanning its end leaves it unknown (#4457).
     """
     key = window.end.isoformat()
-    holds = {
-        id(s): summary_holds(session_span(s), health.get(key, {}))
+    garmin_day = health.get(key, {})
+    # Another day's session is in its own summary.
+    holds = [
+        summary_holds(session_span(s), garmin_day)
+        if str(s.get("started_at_local") or "").startswith(key)
+        else True
         for s in sessions
-        if str(s.get("started_at_local") or "")[:10] == key
-    }
+    ]
     # A session spanning the summary's end is only partly in it (#4457).
-    if projected_resting is None or None in holds.values():
+    if projected_resting is None or None in holds:
         return None
-    held = [s for s in sessions if holds.get(id(s), True)]
+    held = [s for s, hold in zip(sessions, holds, strict=True) if hold]
     return _device_split(health, held, window, projected_resting)[0]
 
 
