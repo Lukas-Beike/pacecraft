@@ -853,8 +853,13 @@ function nutritionProductForm(product = {}) {
   form.elements.basis_amount.required = true;
   form.elements.basis_unit.required = true;
   setNutritionProductBasis(form, product);
+  form.dataset.sizeUnit = form.elements.basis_unit.value;
   form.elements.basis_unit.addEventListener("change", () => {
-    for (const name of ["portion_amount", "package_amount"]) form.elements[name].value = "";
+    // A size counts in the unit it was typed in: it stays when the first unit is chosen and goes when the unit changes
+    // or becomes a portion, which takes none; a hidden value could fail validation where no one sees it.
+    const unit = form.elements.basis_unit.value;
+    if ((form.dataset.sizeUnit && form.dataset.sizeUnit !== unit) || unit === "portion") for (const name of ["portion_amount", "package_amount"]) form.elements[name].value = "";
+    form.dataset.sizeUnit = unit;
     syncNutritionProductSizes(form);
   });
   syncNutritionProductSizes(form);
@@ -893,14 +898,15 @@ function setNutritionProductBasis(form, product) {
   form.elements.basis_unit.value = "";
 }
 
-// A size counts in the basis unit; a product counted per portion takes none (#3452).
+// A size counts in the basis unit; a product counted per portion takes none (#3452). Before a unit
+// is chosen the sizes show with "g/ml", so a new product never hides them (#4440).
 function syncNutritionProductSizes(form) {
   const unit = form.elements.basis_unit.value;
   for (const label of form.querySelectorAll("[data-product-size]")) {
-    label.hidden = form.dataset.database === "true" || !["g", "ml"].includes(unit);
+    label.hidden = form.dataset.database === "true" || unit === "portion";
     // One text node: a label that is a grid would put the name, the unit and the bracket on three lines.
     const name = label.querySelector("[data-size-label]");
-    name.textContent = `${name.dataset.sizeLabel} (${unit})`;
+    name.textContent = `${name.dataset.sizeLabel} (${unit || "g/ml"})`;
   }
 }
 
