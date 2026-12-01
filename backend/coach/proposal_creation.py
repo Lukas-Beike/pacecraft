@@ -33,7 +33,11 @@ from backend.errors import AppError
 from backend.planning import library as planning_library
 from backend.planning import planned_units
 from backend.planning.garmin_orphans import find_orphans, removal_entries
-from backend.planning.intervals_orphans import find_intervals_orphans, sync_entries
+from backend.planning.intervals_orphans import (
+    find_intervals_orphans,
+    leftover_ids,
+    sync_entries,
+)
 from backend.planning.push_state import skips_intervals
 from backend.planning.repository import parse_payload
 from backend.planning.workout_export import past_export_horizon
@@ -168,7 +172,8 @@ class CoachProposalCreationService:
         """Refuse a full MCP credential's sync beyond its bounds before anything
         is queued, else count what it creates, changes and deletes (#4402).
 
-        ``arguments`` are the bound ones, the leftovers a sync carries included.
+        ``arguments`` are the bound ones, the leftovers a sync carries included;
+        ``left_for_app`` counts those it leaves to a sync in the app (#4424).
         """
         today = self._today()
         window = (today, today + timedelta(days=MCP_SYNC_DAYS))
@@ -180,9 +185,10 @@ class CoachProposalCreationService:
                 counts = _garmin_counts(db, arguments.get("entries") or [], window)
             else:
                 counts = _plan_sync_counts(db, arguments.get("entries") or [], window)
+            left = _left_for_app(db, tool, arguments, today)
         if counts is None:
             raise AppError(409, MCP_SYNC_GUIDANCE, reason="mcp_sync_bounds")
-        return counts
+        return {**counts, "left_for_app": left}
 
     def prepare_remote_write(
         self,
@@ -321,13 +327,44 @@ def _approved_remote_arguments(
     if tool == "start_intervals_plan_sync":
         return _approved_plan_sync_arguments(arguments, intent, database_manager, today)
     if tool == "push_strength_to_garmin":
-        return _approved_garmin_arguments(arguments, database_manager, today)
+        return _approved_garmin_arguments(arguments, intent, database_manager, today)
     if tool == "sync_competitions":
         with database_manager.reader() as db:
             return {**arguments, "_approval_manifest": competition_push_manifest(db)}
     if tool == "apply_adaptive_replan":
         return _adaptive_approval_arguments(arguments, database_manager)
     return dict(arguments)
+
+
+def _carried(
+    intent: dict[str, Any], today: date, items: list[Any], budget: int, room: int
+) -> list[Any]:
+    """The leftovers a sync carries besides what it names, up to ``room``. A
+    full MCP credential's sync carries only those dated today to
+    ``MCP_SYNC_DAYS`` ahead, the nearest ``budget`` of them; the rest waits
+    for a sync in the app (#4424)."""
+    if intent.get("mcp_full") is True:
+        window = (today, today + timedelta(days=MCP_SYNC_DAYS))
+        items = [item for item in items if _in_window(item.date, window)]
+        room = min(room, budget)
+    return items[: max(room, 0)]
+
+
+def _left_for_app(db: Any, tool: str, arguments: dict[str, Any], today: date) -> int:
+    """The provider leftovers a full MCP sync does not carry (#4424)."""
+    if tool == "start_intervals_plan_sync":
+        known = {
+            item.local_id for item in find_intervals_orphans(db, today, limit=None)[0]
+        }
+    elif tool == "push_strength_to_garmin":
+        known = {item.local_id for item in find_orphans(db, today, limit=None)[0]}
+    else:
+        return 0
+    carried = {
+        str(entry.get("library_workout_id") or "")
+        for entry in arguments.get("entries") or []
+    }
+    return len(known - carried)
 
 
 def _in_window(value: Any, window: tuple[date, date]) -> bool:
@@ -601,8 +638,15 @@ def _with_intervals_leftovers(
     }
     with database_manager.reader() as db:
         orphans, _total = find_intervals_orphans(db, today)
-    room = planning_library.LIBRARY_BULK_MAX_ENTRIES - len(given)
-    extra = [item for item in orphans if item.local_id not in chosen][: max(room, 0)]
+        # The deletions a full MCP sync has left after the hidden units it names.
+        budget = MCP_MAX_DELETIONS - len(leftover_ids(db, chosen))
+    extra = _carried(
+        intent,
+        today,
+        [item for item in orphans if item.local_id not in chosen],
+        budget,
+        planning_library.LIBRARY_BULK_MAX_ENTRIES - len(given),
+    )
     return {**approved, "entries": [*given, *sync_entries(extra)]}
 
 
@@ -624,7 +668,10 @@ def _remote_write_approval_details(
 
 
 def _approved_garmin_arguments(
-    arguments: dict[str, Any], database_manager: DatabaseManager, today: date
+    arguments: dict[str, Any],
+    intent: dict[str, Any],
+    database_manager: DatabaseManager,
+    today: date,
 ) -> dict[str, Any]:
     """Bind each selected unit to its stored payload when the card is created.
 
@@ -669,10 +716,11 @@ def _approved_garmin_arguments(
     with database_manager.reader() as db:
         orphans, _total = find_orphans(db, today)
     chosen = {entry["library_workout_id"] for entry in entries}
-    room = _MAX_GARMIN_ENTRIES - len(entries)
+    budget = MCP_MAX_GARMIN_REMOVALS - sum(remove for _local_id, remove in selected)
+    extra = [item for item in orphans if item.local_id not in chosen]
     entries.extend(
         removal_entries(
-            [item for item in orphans if item.local_id not in chosen][:room]
+            _carried(intent, today, extra, budget, _MAX_GARMIN_ENTRIES - len(entries))
         )
     )
     return {"entries": entries, "reason": str(arguments.get("reason") or "")[:200]}

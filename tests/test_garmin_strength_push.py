@@ -1059,6 +1059,7 @@ class PushTests(PushHarness):
 
         arguments = _approved_garmin_arguments(
             {"entries": [{"local_id": U1, "remove": False}]},
+            {},
             self.database_manager,
             TODAY,
         )
@@ -1139,6 +1140,7 @@ class PushTests(PushHarness):
 
         arguments = _approved_garmin_arguments(
             {"entries": [{"local_id": U2, "remove": False}]},
+            {},
             self.database_manager,
             TODAY,
         )

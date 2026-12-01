@@ -575,10 +575,13 @@ class McpWriteService:
             return
         if kind == REMOTE:
             counts = result.get("sync_counts") or {}
+            # What a full sync leaves to the app is named too (#4424).
+            left = counts.get("left_for_app") or 0
             label = (
                 f"{_SYNC_LABELS.get(name, name)} ({counts.get('created', 0)} neu, "
                 f"{counts.get('changed', 0)} geändert, "
-                f"{counts.get('deleted', 0)} gelöscht)"
+                f"{counts.get('deleted', 0)} gelöscht"
+                + (f", {left} für die App)" if left else ")")
             )
         elif kind == "approval":
             label = "Vorschlag übernommen"
