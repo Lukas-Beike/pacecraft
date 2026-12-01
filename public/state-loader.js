@@ -230,9 +230,7 @@ function rememberViewCache(path, value, epoch) {
 
 function loadStateRequests(areas, query) {
   const requests = [];
-  // The chat history is read only once the state says the in-app Coach is on (#4404): a cold start
-  // gets its messages with the bootstrap, and a read while the Coach is off is a 409 the browser logs.
-  if (areas.has("chat") && state.data?.coach?.in_app === true) requests.push(["chat", api("/api/chat/history?limit=100")]);
+  if (areas.has("chat")) requests.push(["chat", api("/api/chat/history?limit=100")]);
   if (areas.has("plan")) requests.push(["plan", api(`/api/plan${query}`)]);
   if (areas.has("weather") && !areas.has("plan")) requests.push(["weather", api(`/api/weather${query}`)]);
   if (areas.has("library")) requests.push(["library", api("/api/library?limit=100")]);
@@ -348,12 +346,17 @@ function showStateLoadFailure(error, requestedAreas = [], bootstrapRead = true) 
 
 function stateLoadRequest(path, requestedAreas) {
   const liveAreasOnly = path === LIVE_AREA_REFRESH;
+  const areas = new Set(requestedAreas || ["chat", "plan", "library", "performance", "feedback", "profile"]);
+  // The chat history is read only once the state says the in-app Coach is on (#4404): a cold start gets its
+  // messages with the bootstrap, and a read while the Coach is off is a 409 the browser logs. An unread chat
+  // area is no pending area, so it neither holds back the Stand time nor counts as failed.
+  if (state.data?.coach?.in_app !== true) areas.delete("chat");
   return {
     liveAreasOnly,
     // A version requested after this point is read by the follow-up load, not this one.
     liveVersions: liveAreasOnly ? { ...state.requestedStateVersions } : null,
     query: path.includes("local=1") ? "?local=1" : "",
-    areas: new Set(requestedAreas || ["chat", "plan", "library", "performance", "feedback", "profile"]),
+    areas,
   };
 }
 

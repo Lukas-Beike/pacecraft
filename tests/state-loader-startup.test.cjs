@@ -108,6 +108,19 @@ test("a load without arguments reads the full bootstrap and the areas of the ope
   await loading;
 });
 
+test("a cold start that does not read the chat still settles and sets the Stand time", async () => {
+  // Gitar on #4435: an unread chat area is no pending area, so the load settles without a failed area.
+  const { context, state, calls, respond } = loader();
+  const loading = context.load("/api/bootstrap", ["chat", "plan"]);
+  await Promise.resolve();
+  assert.deepEqual(plain(calls), ["/api/plan", "/api/bootstrap"]);
+  respond("/api/plan", {});
+  respond("/api/bootstrap", { state_versions: {}, coach: { in_app: false } });
+  await loading;
+  assert.equal(typeof state.dataStandAt, "number");
+  assert.deepEqual(plain(vm.runInContext("stateSnapshotFailedAreas", context)), []);
+});
+
 test("a chat read refused because the Coach was switched off loads without a failure", async () => {
   // #4404: a shown state from before the switch-off still says the Coach is on, so the chat is read once.
   const { context, state, renders, respond, refuse } = loader();
