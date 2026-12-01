@@ -521,22 +521,31 @@ are not tracked:
 
 ## Migration Plan
 
-1. **Phase 1:** the `switch-off-in-app-coach` change, about +350/+450 lines.
+1. **Phase 1:** done. #4413 shipped the switch-off in 2.2.48 (`IN_APP_COACH`,
+   CC16, MU18). The purge keeps a real OpenAI client built outside the
+   off-transport (`PROVIDER_MODEL_TRANSPORT`), and its remote delete is the one
+   provider call the recorder test allows.
 2. **Phase 4, UI parity.** Two to three PRs, with nothing removed, about
    +1,100 production and +900 test lines. It needs the athlete's decisions
    and the mockups.
    - Kalender: G1, G4, G5, G9, G10, G21.
    - Session and analysis: G2, G3, G6–G8, G11.
    - Ernährung G22, the re-keyed parity check and the import-graph test.
-3. **Phase 6, code removal.** Three PRs:
+3. **Phase 6, code removal, release 2.3.0** (athlete, 2026-12-01). The PRs are
+   prepared with auto-merge **off**. The orchestrator merges them as one batch,
+   outside the daily release window (10:30–12:30 UTC), and dispatches 2.3.0
+   right after, so no 2.2.x patch ships a partial removal. Stacked PRs follow
+   the stacked auto-merge rule: auto-merge only after the retarget to
+   `develop`, and here not at all, because the batch is merged by hand. Each PR
+   carries the spec deltas of the capabilities it changes. Three PRs:
    - Chat UI, automations and push: about −4,000 production and −6,000 test
      lines.
    - Providers, settings and the turn machinery, including the eight moves of
      D1: about −8,000 production and −14,000 test lines.
    - The write gate's single authority model with its Fable review, plus the
      AGENTS.md and README rewrite.
-4. **Phase 7, the data deletion migration.** Its own release, about +200/+500
-   lines, with full evidence.
+4. **Phase 7, the data deletion migration.** A later release of its own,
+   after 2.3.0, about +200/+500 lines, with full evidence.
 
 Until phase 7, each PR can be undone with a plain revert.
 

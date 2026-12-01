@@ -38,7 +38,23 @@ None.
 - `notifications`: the Coach answer event and the Coach links go (phase 6).
 - `mcp-desktop-interface`: MD13, MCP is the only coaching path and the app
   works without it; parity is checked (phase 4).
-- `backup-restore-and-privacy`: BR-R1, the deletion migration (phase 7).
+- `backup-restore-and-privacy`: BR-R1, the deletion migration (phase 7); the
+  privacy export, purge and diagnostics requirements that name OpenAI or the
+  chat are changed in phase 6.
+- Phase 6 also changes, each in the PR that removes the code (their deltas are
+  written there, against the specs as they stand then):
+  - `web-pwa-and-accessibility`: four-tab navigation, unknown hashes resolve
+    to `#plan/overview`, manifest name without "AI Coach", no OpenAI-key or
+    Coach-error notices in the status strip, no Coach messages in the outbox,
+    no composer requirements;
+  - `runtime-and-configuration`, `authentication-and-http`,
+    `provider-connections`, `diagnostics-and-observability`: the OpenAI and
+    Anthropic settings, routes, credential fields, connection probes and
+    diagnostics sections go, and so do `IN_APP_COACH` and the CC16/MU18
+    switch requirements;
+  - `nutrition-photo-analysis`: removed or kept per the athlete's G13 decision;
+  - `coach-tool-authority`: the classifier and the in-app turn authority go,
+    leaving the MCP credential scope as the one authority (D2).
 
 ## Impact
 

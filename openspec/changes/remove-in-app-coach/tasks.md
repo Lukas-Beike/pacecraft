@@ -12,7 +12,10 @@
 - [ ] 2.4 Parity test re-keyed to `MCP_SCOPES` without `Coach only`/`neither`, the two finding-map checks, and the import-graph test with its allowlist
 - [ ] 2.5 Browser specs for each new UI path; run the affected browser selection
 
-## 3. Phase 6 – code removal
+## 3. Phase 6 – code removal (release 2.3.0)
+
+- [ ] 3.0 Prepare every phase 6 PR with auto-merge off; report to the orchestrator when all are green; the orchestrator merges them as one batch outside 10:30–12:30 UTC and dispatches 2.3.0
+- [ ] 3.0a Each PR writes the deltas of the capabilities it changes (proposal, phase 6 list) and archives them with its change
 
 - [ ] 3.1 Chat UI, automations and Coach push removed; the switch-off's `IN_APP_COACH`, CC16 and MU18 removed with them
 - [ ] 3.2 The eight moves of D1 first, each with its test; then providers, settings, conversation, jobs, streams, attachments, the model loop and the live eval removed; the import-graph allowlist is empty
