@@ -120,3 +120,15 @@ test("@responsive a product without a unit shows the sizes, keeps them for the f
   await expect.poll(() => requests.length).toBe(1);
   expect(requests[0].body).toMatchObject({ basis_unit: "g", package_amount: 500, portion_amount: null });
 });
+
+test("@responsive a size typed before a unit per portion is chosen is dropped, so it cannot block the save unseen", async ({ page }) => {
+  const requests = await coachOffWithProducts(page);
+  await page.evaluate(() => saveNutritionProduct({ source: "packaging_label", name: "Fotoprodukt", kcal: 100, basis_amount: 100 }));
+  const editor = page.locator("#nutritionExtraction");
+  await editor.locator('[name="package_amount"]').fill("12000");
+  await editor.locator('[name="basis_unit"]').selectOption("portion");
+  await expect(editor.locator('[name="package_amount"]')).toHaveValue("");
+  await editor.getByRole("button", { name: "Produkt lokal speichern" }).click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0].body).toMatchObject({ basis_unit: "portion", package_amount: null });
+});

@@ -855,9 +855,10 @@ function nutritionProductForm(product = {}) {
   setNutritionProductBasis(form, product);
   form.dataset.sizeUnit = form.elements.basis_unit.value;
   form.elements.basis_unit.addEventListener("change", () => {
-    // A size counts in the unit it was typed in: it stays when the first unit is chosen and goes when the unit changes.
+    // A size counts in the unit it was typed in: it stays when the first unit is chosen and goes when the unit changes
+    // or becomes a portion, which takes none; a hidden value could fail validation where no one sees it.
     const unit = form.elements.basis_unit.value;
-    if (form.dataset.sizeUnit && form.dataset.sizeUnit !== unit) for (const name of ["portion_amount", "package_amount"]) form.elements[name].value = "";
+    if ((form.dataset.sizeUnit && form.dataset.sizeUnit !== unit) || unit === "portion") for (const name of ["portion_amount", "package_amount"]) form.elements[name].value = "";
     form.dataset.sizeUnit = unit;
     syncNutritionProductSizes(form);
   });
