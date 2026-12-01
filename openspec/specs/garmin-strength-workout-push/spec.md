@@ -219,3 +219,20 @@ After each Garmin `refresh` job and its removal, the system SHALL send the stren
 - **THEN** `garmin_auto_send` shows the last run's time and outcome, sends by kind (created, updated, reconciled, left off, failed), the units left by reason, today's sends and the number of units removed on purpose; never ids or names.
 
 Evidence: `backend/sync/garmin_strength_push.py:GarminStrengthPushService.auto_send`, `backend/sync/garmin_strength_push.py:GarminStrengthPushService._reconcile`, `backend/sync/executor.py:GarminJobAdapter`, `backend/sync/garmin_wiring.py:build_garmin`, `backend/diagnostics/plan_sync.py:summarize_garmin_auto_send`; `tests/test_garmin_strength_push.py:AutoSendTests`, `tests/test_diagnostic_report.py:test_report_shape_counts_redaction_and_privacy`, `tests/test_prod_checks.py`.
+
+### Requirement: One-time clean-up of the app's own surplus Garmin workouts
+The Garmin card SHALL let the athlete check the app's own Garmin workouts and remove exactly the surplus of one check after an explicit confirmation, in the app only (athlete decisions 2026-12-01, #4456). Only workouts whose description starts with "Pacecraft" SHALL ever be removed.
+
+#### Scenario: Check
+- **WHEN** the athlete presses "Eigene Workouts prüfen"
+- **THEN** a Garmin refresh is queued, after which the library and the calendar are read without any write and the card shows counts only: the planned units, the surplus split into vergangen, doppelt and ohne Einheit, and workouts without the marker that look like Intervals.icu uploads of the same units with the hint to switch off that upload; the one linked workout per live unit inside the horizon, and an unlinked own workout of a unit inside the horizon that has none (the next send takes it), are not surplus.
+
+#### Scenario: Confirm
+- **WHEN** the athlete presses "N entfernen" for a check younger than 24 hours
+- **THEN** exactly that check's workouts are confirmed; another or older check is refused ("Diese Prüfung ist nicht mehr gültig; bitte neu prüfen.") and a second confirmation while one runs is refused ("Die Bereinigung läuft noch.").
+
+#### Scenario: Clean-up
+- **WHEN** a Garmin refresh runs with confirmed workouts left
+- **THEN** at most 20 are handled, each read again and kept when it is gone, not the app's or the linked workout of a live unit inside the horizon; each other is unscheduled from every calendar entry first, then deleted, and its link dropped; the rest follow on the next refreshes without a new confirmation, the card shows "Läuft noch · X von Y", and when none is left a check runs at once, so the card shows "Sauber · N geplant"; a check asked for meanwhile never adds to the confirmed workouts.
+
+Evidence: `backend/sync/garmin_own_cleanup.py:GarminOwnCleanup`, `backend/sync/garmin_strength_push.py:GarminStrengthPushService.own_cleanup`, `backend/http_api/garmin_post.py:GarminOwnWorkoutRoutes`, `public/provider-connections.js:garminOwnWorkoutsView`; `tests/test_garmin_strength_push.py:PastWorkoutRemovalTests` (`test_the_check_sorts_the_apps_surplus_and_counts_intervals_copies`, `test_only_a_fresh_check_is_confirmed_and_exactly_its_ids_go`, `test_a_clean_up_runs_20_per_refresh_and_ends_clean`, `test_the_card_routes_check_confirm_and_name_no_workout`), `tests/provider-connections.test.cjs`.

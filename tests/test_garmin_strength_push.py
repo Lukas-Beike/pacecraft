@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 import unittest
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
 
-from support import temp_database
+from support import dispatch_route, temp_database
 
 from backend.activities.hr_cap import (
     HR_CAP_PERCENT,
@@ -35,6 +35,13 @@ from backend.diagnostics.plan_sync import (
     summarize_garmin_own_workouts,
 )
 from backend.errors import AppError
+from backend.http_api.garmin_post import (
+    OWN_WORKOUTS_CHECK_PATH,
+    OWN_WORKOUTS_CLEANUP_PATH,
+    OWN_WORKOUTS_PATH,
+    GarminOwnWorkoutRoutes,
+)
+from backend.http_api.route_table import Access
 from backend.planning import planned_units, session_focus, strength_structure
 from backend.planning.garmin_orphans import find_orphans, removal_entries
 from backend.planning.push_state import (
@@ -47,6 +54,7 @@ from backend.planning.push_state import (
 from backend.planning.run_lthr import RunLthr
 from backend.providers import garmin_strength_workout as mapping
 from backend.sync.executor import GarminJobAdapter
+from backend.sync.garmin_own_cleanup import GarminOwnCleanup
 from backend.sync.garmin_strength_push import (
     APP_WORKOUT_CLEANUP_KEY,
     AUTO_OFF_KEY,
@@ -646,6 +654,8 @@ class FakeGarmin:
 
     def get_workout_by_id(self, workout_id):
         self.calls.append(("get", workout_id))
+        if workout_id not in self.workouts:
+            raise _not_found()
         return self.workouts[workout_id]
 
     def delete_workout(self, workout_id):
@@ -663,7 +673,11 @@ class FakeGarmin:
     def get_scheduled_workouts_by_period(self, start, end):
         self.calls.append(("period", start))
         return [
-            {"workoutScheduleId": int(sid), "workout": {"workoutId": int(wid)}}
+            {
+                "workoutScheduleId": int(sid),
+                "date": day,
+                "workout": {"workoutId": int(wid)},
+            }
             for sid, (wid, day) in self.schedules.items()
             if start <= day <= end
         ]
@@ -2244,6 +2258,181 @@ class PastWorkoutRemovalTests(unittest.TestCase):
         )
         self.assertEqual(1, self.service.remove_past())
         self.assertTrue(self.cleanup()["done"])
+
+    def own_cleanup(self, now: datetime = NOW) -> GarminOwnCleanup:
+        return GarminOwnCleanup(
+            database_manager=lambda: self.database_manager,
+            today=lambda: TODAY,
+            now=lambda: now,
+        )
+
+    def own(self, workout_id: str, *, name: str = "Kraft A", token: str = "") -> str:
+        """An unlinked workout the app sent: marker first, the token last."""
+        lines = [
+            "Pacecraft",
+            "Kniebeuge 4x5",
+            *([f"pacecraft:{token}"] if token else []),
+        ]
+        self.garmin.workouts[workout_id] = {
+            "workoutName": name,
+            "description": "\n".join(lines),
+        }
+        return workout_id
+
+    def test_the_check_sorts_the_apps_surplus_and_counts_intervals_copies(
+        self,
+    ) -> None:
+        # Athlete decision 2026-12-01 (#4456): the check reads only and counts.
+        planned = self.linked(U1, "2026-11-09")
+        unlinked = self.linked(U2, "2026-11-10")
+        with self.database_manager.unit_of_work() as db:
+            db.execute("DELETE FROM remote_links WHERE local_id=?", (U2,))
+        del self.garmin.workouts[unlinked]
+        self.own("901", token=U1)  # a second copy of a planned unit
+        self.own("902")  # an old one, scheduled on a past day
+        self.garmin.schedules["951"] = ("902", "2026-10-20")
+        self.own("903", token="deleted-unit")  # its unit is gone
+        self.own("904", token=U2)  # U2 waits without a workout: the send takes it
+        # Not the app's: an Intervals.icu upload of U1 and the athlete's own.
+        self.garmin.workouts["905"] = {"workoutName": "Kraft A", "description": ""}
+        self.garmin.schedules["952"] = ("905", "2026-11-09")
+        self.garmin.workouts["906"] = {"workoutName": "Eigenes", "description": ""}
+        cleanup = self.own_cleanup()
+
+        self.assertEqual("checking", cleanup.request_check()["status"])
+        cleanup.run(self.garmin)
+        view = cleanup.view()
+
+        self.assertEqual(
+            {
+                "status": "preview",
+                "planned": 1,
+                "surplus": 3,
+                "counts": {"vergangen": 1, "doppelt": 1, "ohne_einheit": 1},
+                "intervals_copies": 1,
+            },
+            {
+                key: view[key]
+                for key in (
+                    "status",
+                    "planned",
+                    "surplus",
+                    "counts",
+                    "intervals_copies",
+                )
+            },
+        )
+        self.assertNotIn("901", json.dumps(view))
+        self.assertNotIn(
+            "delete", [call[0] for call in self.garmin.calls]
+        )  # reading only
+        self.assertIn(planned, self.garmin.workouts)
+
+    def test_only_a_fresh_check_is_confirmed_and_exactly_its_ids_go(self) -> None:
+        planned = self.linked(U1, "2026-11-09")
+        self.own("901", token=U1)
+        self.own("902")
+        self.garmin.schedules["951"] = ("902", "2026-10-20")
+        cleanup = self.own_cleanup()
+        cleanup.request_check()
+        cleanup.run(self.garmin)
+        check_id = cleanup.view()["check_id"]
+        for stale in (
+            ("other", cleanup),
+            (check_id, self.own_cleanup(NOW + timedelta(hours=25))),
+        ):
+            with self.subTest(stale=stale[0]), self.assertRaises(AppError) as raised:
+                stale[1].confirm(stale[0])
+            self.assertEqual("garmin_cleanup_stale", raised.exception.reason)
+        # A workout sent after the check is never part of the confirmed set.
+        self.own("907")
+
+        self.assertEqual("running", cleanup.confirm(check_id)["status"])
+        # A new check while it runs neither extends it nor starts.
+        self.assertEqual("running", cleanup.request_check()["status"])
+        with self.assertRaises(AppError) as raised:
+            cleanup.confirm(check_id)
+        self.assertEqual("garmin_cleanup_running", raised.exception.reason)
+        cleanup.run(self.garmin)
+
+        # The schedule went first, then the workout; the re-check found 907.
+        self.assertLess(
+            self.garmin.calls.index(("unschedule", "951")),
+            self.garmin.calls.index(("delete", "902")),
+        )
+        self.assertEqual({planned, "907"}, set(self.garmin.workouts))
+        self.assertEqual(
+            ("preview", 1, 1),
+            tuple(cleanup.view()[k] for k in ("status", "planned", "surplus")),
+        )
+
+    def test_a_clean_up_runs_20_per_refresh_and_ends_clean(self) -> None:
+        planned = self.linked(U1, "2026-11-09")
+        for index in range(25):
+            self.own(str(700 + index), name=f"Alt {index}")
+        cleanup = self.own_cleanup()
+        cleanup.request_check()
+        cleanup.run(self.garmin)
+        cleanup.confirm(cleanup.view()["check_id"])
+        # Refresh jobs run it through the push service, which holds the lock.
+        self.service._own_cleanup = cleanup
+        adapter = GarminJobAdapter(jobs=Mock(), plan_push=self.service)
+
+        adapter.execute({"id": "j"}, {}, "r", job_type="refresh")
+        self.assertEqual(
+            ("running", 20, 25),
+            tuple(cleanup.view()[k] for k in ("status", "done", "total")),
+        )
+        adapter.execute({"id": "j"}, {}, "r", job_type="refresh")
+
+        self.assertEqual({planned}, set(self.garmin.workouts))
+        self.assertEqual(
+            ("clean", 1, 0),
+            tuple(cleanup.view()[k] for k in ("status", "planned", "surplus")),
+        )
+
+    def test_the_card_routes_check_confirm_and_name_no_workout(self) -> None:
+        self.linked(U1, "2026-11-09")
+        self.own("902")
+        cleanup = self.own_cleanup()
+        queued: list[str] = []
+
+        def enqueue() -> dict:
+            queued.append("r")
+            return {"type": "refresh"}
+
+        routes = GarminOwnWorkoutRoutes(lambda: cleanup, enqueue)
+        sent: list[tuple[int, dict]] = []
+        body: dict = {}
+
+        class Handler:
+            def read_json(self) -> dict:
+                return body
+
+            def send_json(self, status: int, payload: dict) -> None:
+                sent.append((status, payload))
+
+        # Reading is a session route; both writes need the CSRF token too.
+        self.assertEqual(
+            {
+                ("GET", OWN_WORKOUTS_PATH): Access.SESSION,
+                ("POST", OWN_WORKOUTS_CHECK_PATH): Access.SESSION_CSRF,
+                ("POST", OWN_WORKOUTS_CLEANUP_PATH): Access.SESSION_CSRF,
+            },
+            {(r.method, r.path): r.access for r in routes.routes()},
+        )
+        dispatch_route(routes, Handler(), OWN_WORKOUTS_CHECK_PATH, method="POST")
+        self.assertEqual(
+            (202, "checking", ["r"]), (sent[-1][0], sent[-1][1]["status"], queued)
+        )
+        cleanup.run(self.garmin)
+        dispatch_route(routes, Handler(), OWN_WORKOUTS_PATH, method="GET")
+        self.assertEqual((1, 1), (sent[-1][1]["surplus"], sent[-1][1]["planned"]))
+        self.assertNotIn("902", json.dumps(sent[-1][1]))
+        body["check_id"] = sent[-1][1]["check_id"]
+        dispatch_route(routes, Handler(), OWN_WORKOUTS_CLEANUP_PATH, method="POST")
+        self.assertEqual((202, "running"), (sent[-1][0], sent[-1][1]["status"]))
+        self.assertEqual(2, len(queued))
 
     def test_a_busy_or_unconfigured_garmin_removes_nothing(self) -> None:
         self.linked(U1, "2026-11-05")

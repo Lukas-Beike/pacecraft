@@ -65,3 +65,84 @@ class GarminPostRoutes:
         else:
             result = service.disconnect()
         handler.send_json(200, result)
+
+
+OWN_WORKOUTS_PATH = "/api/garmin/own-workouts"
+OWN_WORKOUTS_CHECK_PATH = "/api/garmin/own-workouts/check"
+OWN_WORKOUTS_CLEANUP_PATH = "/api/garmin/own-workouts/cleanup"
+
+
+class GarminOwnWorkoutRoutes:
+    """The Garmin card's check and one-time clean-up of the app's own workouts
+    (#4456): counts only, never workout ids or names."""
+
+    def __init__(
+        self,
+        cleanup: Callable[[], Any],
+        enqueue_refresh: Callable[[], dict[str, Any]],
+    ) -> None:
+        self._cleanup = cleanup
+        self._enqueue_refresh = enqueue_refresh
+
+    def routes(self) -> list[Route]:
+        return [
+            Route("GET", OWN_WORKOUTS_PATH, Access.SESSION, self._view),
+            Route("POST", OWN_WORKOUTS_CHECK_PATH, Access.SESSION_CSRF, self._check),
+            Route(
+                "POST", OWN_WORKOUTS_CLEANUP_PATH, Access.SESSION_CSRF, self._confirm
+            ),
+        ]
+
+    def _view(self, handler: Any, _request: RouteRequest) -> None:
+        """The state of the app's own Garmin workouts for the Garmin card.
+
+        Request: `GET /api/garmin/own-workouts`, no query.
+
+        Response: 200 `{"status", "planned", "horizon_days", "check_id",
+        "surplus", "counts", "intervals_copies", "done", "removed", "total"}`.
+        `status` is `idle`, `checking` (a check waits for the next Garmin
+        refresh), `preview` (a check younger than 24 hours found `surplus`
+        workouts; `check_id` names it), `running` (`done` of `total` confirmed
+        workouts handled) or `clean`. `counts` splits the surplus into
+        `vergangen`, `doppelt` and `ohne_einheit`; `intervals_copies` counts
+        workouts that look like Intervals.icu uploads of the same units.
+
+        Errors: none beyond the session check; it reads local state only.
+        """
+        handler.send_json(200, self._cleanup().view())
+
+    def _check(self, handler: Any, _request: RouteRequest) -> None:
+        """Ask for a check of the app's own Garmin workouts.
+
+        Request: `POST /api/garmin/own-workouts/check`, no body. It queues a
+        Garmin refresh, after which the check reads Garmin; while a confirmed
+        clean-up runs, the check follows it and never adds to it.
+
+        Response: 202 with the view of `GET /api/garmin/own-workouts`.
+
+        Errors: 409 `not_configured` when Garmin is not set up.
+        """
+        # An unconfigured Garmin refuses before the request is stored.
+        self._enqueue_refresh()
+        handler.send_json(202, self._cleanup().request_check())
+
+    def _confirm(self, handler: Any, _request: RouteRequest) -> None:
+        """Remove exactly the surplus workouts one check found.
+
+        Request: `POST /api/garmin/own-workouts/cleanup` with `{"check_id":
+        string}` from the view's `preview`.
+
+        Response: 202 with the view (`running`); a Garmin refresh is queued and
+        each refresh removes at most 20 until all are handled.
+
+        Errors: 409 `garmin_cleanup_stale` "Diese Prüfung ist nicht mehr gültig;
+        bitte neu prüfen." for another, older than 24 hours or empty check; 409
+        `garmin_cleanup_running` "Die Bereinigung läuft noch." while one runs;
+        409 `not_configured` when Garmin is not set up.
+        """
+        body = handler.read_json()
+        view = self._cleanup().confirm(
+            body.get("check_id") if isinstance(body, dict) else None
+        )
+        self._enqueue_refresh()
+        handler.send_json(202, view)

@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-116 keys and 26 key patterns; `<value>` stands for a value the code computes.
+117 keys and 26 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -74,6 +74,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `garmin_metric_export_enabled` | backend/sync/metric_export_consent.py:store_fields | - | yes | - | - |
 | `garmin_metric_export_fields` | backend/sync/metric_export_consent.py:store_fields | - | yes | - | - |
 | `garmin_oauth_tokens` | backend/sync/garmin_login.py:GarminTokenStore.store<br>backend/sync/garmin_login.py:GarminTokenStore.write_back | backend/sync/garmin_login.py:GarminTokenStore.clear | no | - | - |
+| `garmin_own_cleanup` | backend/sync/garmin_own_cleanup.py:GarminOwnCleanup._save | - | yes | - | - |
 | `garmin_personal_key_rejected` | backend/sync/garmin.py:GarminSyncStateService.record_personal_key_result | backend/provider_credentials.py:ProviderCredentialService._reset_replaced_personal_key | yes | - | - |
 | `garmin_rating_backfill_state` | - | backend/sync/rating_backfill_removal.py:RatingBackfillRemoval.run_batch | yes | - | - |
 | `garmin_run_sent:<value>` | backend/sync/garmin_strength_push.py:GarminStrengthPushService._save_link | - | yes | - | - |

@@ -522,6 +522,8 @@ class GarminStrengthPushOwner(Protocol):
 
     def auto_send(self) -> int: ...
 
+    def own_cleanup(self) -> None: ...
+
 
 class GarminBodyPushOwner(Protocol):
     """Retries the entered body days whose Garmin write is pending (#3403)."""
@@ -566,6 +568,8 @@ class GarminJobAdapter:
             self._plan_push.remove_past()
             # Then the units Garmin waits for inside the horizon (#4456).
             self._plan_push.auto_send()
+            # And the athlete's check or confirmed clean-up (#4456).
+            self._plan_push.own_cleanup()
         if job_type == "refresh" and self._body_push is not None:
             self._body_push.retry_pending()
         return result

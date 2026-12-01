@@ -12,6 +12,7 @@ const {
   credentialSavePayload,
   credentialSourceView,
   garminCardView,
+  garminOwnWorkoutsView,
 } = require("../public/provider-connections.js");
 
 // Loads the real provider-connections.js into a vm context. Every element is created on
@@ -595,4 +596,27 @@ test("a Vollzugriff turn is marked and the card warns without a push device", ()
   assert.equal(element("mcpPushWarning").hidden, true);
   fn("renderMcpCredentials")({ enabled: true, push_subscribed: false, credentials: [{ ...full, scope: "read_write" }], turns: [] });
   assert.equal(element("mcpPushWarning").hidden, true);
+});
+
+test("the Garmin card shows its own workouts by state, counts only (#4456)", () => {
+  const base = { planned: 12, horizon_days: 14, surplus: 37, intervals_copies: 0, done: 0, total: 0 };
+  const idle = garminOwnWorkoutsView({ ...base, status: "idle" });
+  assert.equal(idle.planned, "12 geplant · 14 Tage");
+  assert.equal(idle.check, true);
+  assert.equal(idle.preview, false);
+  assert.equal(garminOwnWorkoutsView({ ...base, status: "checking" }).line, "Prüfe …");
+  const counts = { vergangen: 21, doppelt: 9, ohne_einheit: 7 };
+  const preview = garminOwnWorkoutsView({ ...base, status: "preview", check_id: "c1", counts });
+  assert.equal(preview.surplus, "37 eigene Workouts überzählig");
+  assert.deepEqual(preview.counts, ["21 vergangen", "9 doppelt", "7 ohne Einheit"]);
+  assert.equal(preview.remove, "37 entfernen");
+  assert.equal(preview.check, false);
+  // "Abbrechen" hides that check's preview; a new check shows its own.
+  assert.equal(garminOwnWorkoutsView({ ...base, status: "preview", check_id: "c1", counts }, "c1").check, true);
+  const running = garminOwnWorkoutsView({ ...base, status: "running", done: 20, total: 37 });
+  assert.equal(running.line, "Läuft noch · 20 von 37");
+  assert.equal(running.check, false);
+  const clean = garminOwnWorkoutsView({ ...base, status: "clean", surplus: 0, intervals_copies: 4 });
+  assert.equal(clean.line, "Sauber · 12 geplant");
+  assert.ok(clean.intervals.startsWith("4 sehen nach Intervals.icu-Uploads aus"));
 });

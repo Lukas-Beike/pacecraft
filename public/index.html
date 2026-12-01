@@ -391,6 +391,17 @@
                 <label class="sync-period">Zeitraum (Tage)<input id="garminSyncDays" type="number" min="-1" max="90" step="1" value="84"></label>
                 <div class="connection-actions"><button data-check-button="garmin" data-check-group="garmin-login" class="secondary-button" type="button">Verbindung prüfen</button><button id="garminSyncButton" class="secondary-button" type="button">Garmin synchronisieren</button><button id="garminFullResyncButton" class="secondary-button danger-button" type="button">Lokale Daten neu laden</button></div>
                 <small id="garminFullResyncStatus" class="connection-resync-status"></small>
+                <section id="garmin-own-workouts" class="credential-form" aria-labelledby="garminOwnWorkoutsTitle" hidden>
+                  <div class="credential-row-head"><h4 id="garminOwnWorkoutsTitle" aria-level="3">Garmin-Workouts</h4><span id="garminOwnPlanned" class="credential-source"></span></div>
+                  <p id="garminOwnStatus" class="credential-current" role="status"></p>
+                  <div id="garminOwnPreview" class="library-card" hidden>
+                    <h4 id="garminOwnSurplus"></h4>
+                    <ul id="garminOwnCounts" class="connection-lines"></ul>
+                    <div class="planned-activity-actions"><button id="garminOwnRemove" class="secondary-button danger-button" type="button"></button><button id="garminOwnCancel" class="secondary-button" type="button">Abbrechen</button></div>
+                  </div>
+                  <p id="garminOwnIntervals" class="credential-current" hidden></p>
+                  <button id="garminOwnCheck" class="secondary-button" type="button">Eigene Workouts prüfen</button>
+                </section>
                 <p id="garminSetupHint" class="provider-setup-hint" hidden>Garmin ist nicht verbunden. Melde dich unter „Garmin-Konto“ an oder hinterlege unter „API-Schlüssel“ den Schlüssel.</p>
               </div>
             </details>

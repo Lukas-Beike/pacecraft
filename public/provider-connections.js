@@ -519,7 +519,88 @@ if (typeof module !== "undefined") {
     credentialSavePayload,
     credentialSourceView,
     garminCardView,
+    garminOwnWorkoutsView,
   };
+}
+
+// The app's own Garmin workouts (#4456): a read-only check, the surplus by kind and
+// "N entfernen" for exactly that check; the clean-up then runs with the Garmin refreshes.
+const GARMIN_OWN_KINDS = [["vergangen", "vergangen"], ["doppelt", "doppelt"], ["ohne_einheit", "ohne Einheit"]];
+let garminOwnView = null;
+let garminOwnDismissed = null;
+
+// Pure: what the section shows for one view of GET /api/garmin/own-workouts.
+function garminOwnWorkoutsView(view, dismissed = null) {
+  const status = view?.status || "idle";
+  const preview = status === "preview" && view.check_id !== dismissed;
+  const copies = Number(view?.intervals_copies) || 0;
+  let line = "";
+  if (status === "checking") line = "Prüfe …";
+  else if (status === "running") line = `Läuft noch · ${view.done} von ${view.total}`;
+  else if (status === "clean") line = `Sauber · ${view.planned} geplant`;
+  return {
+    planned: `${Number(view?.planned) || 0} geplant · ${view?.horizon_days || 14} Tage`,
+    line,
+    preview,
+    surplus: preview ? `${view.surplus} eigene Workouts überzählig` : "",
+    counts: preview ? GARMIN_OWN_KINDS.filter(([key]) => view.counts?.[key]).map(([key, label]) => `${view.counts[key]} ${label}`) : [],
+    remove: preview ? `${view.surplus} entfernen` : "",
+    intervals: copies && status !== "running"
+      ? `${copies} sehen nach Intervals.icu-Uploads aus: dort „Geplante Workouts zu Garmin hochladen“ ausschalten.`
+      : "",
+    check: status !== "checking" && status !== "running" && !preview,
+  };
+}
+
+function renderGarminOwnWorkouts(view) {
+  const section = $("#garmin-own-workouts");
+  if (!section) return;
+  garminOwnView = view;
+  section.hidden = !view;
+  if (!view) return;
+  const shown = garminOwnWorkoutsView(view, garminOwnDismissed);
+  $("#garminOwnPlanned").textContent = shown.planned;
+  $("#garminOwnStatus").textContent = shown.line;
+  $("#garminOwnPreview").hidden = !shown.preview;
+  $("#garminOwnSurplus").textContent = shown.surplus;
+  $("#garminOwnCounts").replaceChildren(...shown.counts.map((text) => h("li", null, text)));
+  $("#garminOwnRemove").textContent = shown.remove;
+  $("#garminOwnIntervals").textContent = shown.intervals;
+  $("#garminOwnIntervals").hidden = !shown.intervals;
+  $("#garminOwnCheck").hidden = !shown.check;
+}
+
+async function loadGarminOwnWorkouts() {
+  let view = null;
+  try { view = await api("/api/garmin/own-workouts"); }
+  catch { /* Garmin unset or offline: the section stays hidden. */ }
+  renderGarminOwnWorkouts(view);
+}
+
+async function sendGarminOwnWorkouts(path, body, button) {
+  button.disabled = true;
+  try {
+    renderGarminOwnWorkouts(await api(path, { method: "POST", body: JSON.stringify(body) }));
+  } catch (error) {
+    toast(error.message || "Garmin-Workouts konnten nicht bearbeitet werden.", true);
+    await loadGarminOwnWorkouts();
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function checkGarminOwnWorkouts(event) {
+  garminOwnDismissed = null;
+  void sendGarminOwnWorkouts("/api/garmin/own-workouts/check", {}, event.currentTarget);
+}
+
+function removeGarminOwnWorkouts(event) {
+  void sendGarminOwnWorkouts("/api/garmin/own-workouts/cleanup", { check_id: garminOwnView?.check_id }, event.currentTarget);
+}
+
+function cancelGarminOwnWorkouts() {
+  garminOwnDismissed = garminOwnView?.check_id || null;
+  renderGarminOwnWorkouts(garminOwnView);
 }
 
 let yazioStatusGeneration = 0;
