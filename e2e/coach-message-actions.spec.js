@@ -25,8 +25,9 @@ async function openCoach(page) {
     }
     clearTimeout(state.chatStatusTimer);
   });
+  // The status poll in flight is a token object, not a promise (#4339): wait until it has settled.
+  await expect.poll(() => page.evaluate(() => state.chatStatusPollInFlight === null)).toBe(true);
   await page.evaluate(async () => {
-    await state.chatStatusPollInFlight?.catch(() => {});
     await state.loadPromise?.catch(() => {});
     state.pendingLoads.clear();
   });
