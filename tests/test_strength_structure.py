@@ -78,6 +78,8 @@ class ValidationTests(unittest.TestCase):
             [{"name": "x", "sets": 3, "seconds": 4}],
             [{"name": "x", "sets": 3, "seconds": 601}],
             [{"name": "x", "sets": 3, "seconds": 30, "per_side": "ja"}],
+            [{"name": "x", "sets": 3, "seconds": 30, "per_side": 1}],
+            [{"name": "x", "sets": 3, "seconds": 30, "warmup": {"sets": 1, "reps": 5}}],
             [{"name": "x", "sets": 3}],
         ]
         for value in bad:
@@ -136,6 +138,12 @@ class ValidationTests(unittest.TestCase):
             "Split Squat: 3x8 pro Seite @ 12 kg",
         )
         self.assertEqual(stored["strength_structure"], [plank, copenhagen, split])
+        # The warm-up of a per-side exercise is per side too, as on the watch.
+        warm = planned([{**split, "warmup": {"sets": 1, "reps": 10}}])
+        self.assertEqual(
+            warm["description"],
+            "Split Squat: Aufwärmen 1x10 pro Seite, dann 3x8 pro Seite @ 12 kg",
+        )
         # Null fields from a strict tool call or the editor are not stored.
         nulls = planned([{**ROW, "seconds": None, "per_side": None}])
         self.assertEqual(nulls["strength_structure"], [ROW])

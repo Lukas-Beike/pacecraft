@@ -258,14 +258,15 @@ function unitExerciseList(editor, redraw) {
     const mode = unitChips(`Zählung ${editor.exercises.indexOf(row) + 1}`, [["reps", "Wdh."], ["seconds", "Sek."]], key, (value) => { row.timed = value === "seconds"; redraw(); });
     const side = h("input", { type: "checkbox", checked: Boolean(row.base.per_side) });
     side.addEventListener("change", () => { row.base.per_side = side.checked; });
-    mode.append(h("label", "chip", side, h("span", null, "pro Seite")));
+    // The side is its own choice, beside the reps/seconds radio group rather than in it.
+    const choices = h("div", "chip-group", mode, h("label", "chip", side, h("span", null, "pro Seite")));
     const load = h("select", { "aria-label": "Last" }, UNIT_LOADS.map(([value, label]) => h("option", { value, selected: value === row.load }, label)));
     const amount = h("input", { type: "number", min: 0, step: "any", inputmode: "decimal", value: row.amount, disabled: !row.load, "aria-label": "Wert der Last" });
     load.addEventListener("change", () => { row.load = load.value; amount.disabled = !row.load; if (!row.load) { amount.value = ""; } row.amount = amount.value; });
     amount.addEventListener("input", () => { row.amount = amount.value; });
     const remove = messageActionButton("trash", "Übung entfernen");
     remove.addEventListener("click", () => { editor.exercises.splice(editor.exercises.indexOf(row), 1); redraw(); });
-    list.append(h("li", "unit-exercise", name, h("div", "unit-row", sets, count, remove), mode, h("div", "unit-row", load, amount)));
+    list.append(h("li", "unit-exercise", name, h("div", "unit-row", sets, count, remove), choices, h("div", "unit-row", load, amount)));
   }
   return list;
 }

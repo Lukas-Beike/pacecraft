@@ -105,16 +105,21 @@ def _exercise(item: Any, stored: bool) -> dict[str, Any]:
 
 
 def _amount(item: Mapping[str, Any]) -> dict[str, Any]:
-    """Reps or the seconds of a hold, never both, and the per-side flag (#4453)."""
+    """Reps or the seconds of a hold, never both, and the per-side flag (#4453).
+
+    Warm-up sets count reps, so a hold takes none.
+    """
     per_side = item.get("per_side")
-    if per_side not in (None, False, True):
+    if per_side is not None and not isinstance(per_side, bool):
         raise _invalid("Ungültiger Wert für pro Seite in der Kraftstruktur.")
     side = {"per_side": True} if per_side else {}
     if item.get("seconds") in (None, ""):
         reps = _bounded(item.get("reps"), "Wiederholungen", 1, MAX_REPS, whole=True)
         return {"reps": reps, **side}
-    if item.get("reps") not in (None, ""):
-        raise _invalid("Pro Übung entweder Wiederholungen oder Sekunden.")
+    if item.get("reps") not in (None, "") or item.get("warmup") not in (None, "", {}):
+        raise _invalid(
+            "Pro Übung entweder Wiederholungen oder Sekunden; Aufwärmsätze nur mit Wiederholungen."
+        )
     seconds = _bounded(
         item["seconds"], "Sekunden", MIN_SECONDS, MAX_SECONDS, whole=True
     )
@@ -245,7 +250,9 @@ def render(exercises: Sequence[Mapping[str, Any]]) -> str:
         line = f"{item['name']}: "
         warmup = item.get("warmup")
         if warmup:
-            line += f"Aufwärmen {warmup['sets']}x{warmup['reps']}"
+            # A per-side exercise warms up per side too, as on the watch.
+            side = {"per_side": item.get("per_side")}
+            line += f"Aufwärmen {amount_text({**warmup, **side})}"
             if "kg" in warmup:
                 line += f" @ {_kg_text(warmup['kg'])}"
             line += ", dann "
