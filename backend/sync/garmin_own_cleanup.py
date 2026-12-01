@@ -226,11 +226,13 @@ class GarminOwnCleanup:
         except _Missing:
             pass
         with self._database_manager().unit_of_work() as db:
-            db.execute(
-                "DELETE FROM remote_links WHERE provider=? AND entity_kind=? "
-                "AND remote_id=?",
-                (_GARMIN, RemoteEntityKind.PLANNED_UNIT.value, workout_id),
+            link = _REMOTE_LINKS.get_by_remote_id(
+                db, RemoteEntityKind.PLANNED_UNIT, _GARMIN, workout_id
             )
+            if link is not None:
+                _REMOTE_LINKS.delete(
+                    db, RemoteEntityKind.PLANNED_UNIT, link.local_id, _GARMIN
+                )
         return True
 
     def _check(self, client: Any) -> dict[str, Any]:
@@ -309,19 +311,26 @@ class GarminOwnCleanup:
 
     def _unit_days(self) -> dict[str, tuple[str, str]]:
         """unit id -> (name, day) of the stored live units from today on."""
-        today = self._today().isoformat()
+        today = self._today()
         with self._database_manager().unit_of_work() as db:
-            rows = db.execute(
-                "SELECT local_id, payload FROM planned_units WHERE tombstone=0"
-            ).fetchall()
+            ids = [
+                str(row["local_id"])
+                for row in planning_store.planned_unit_rows_between(
+                    db, today, today + timedelta(days=_CALENDAR_BACK)
+                )
+            ]
+            rows = planning_store.planned_unit_rows_by_ids(db, ids) if ids else []
         units: dict[str, tuple[str, str]] = {}
         for row in rows:
             payload = parse_payload(row["payload"])
-            if not isinstance(payload, dict) or payload.get("local_deleted"):
+            if (
+                row["tombstone"]
+                or not isinstance(payload, dict)
+                or payload.get("local_deleted")
+            ):
                 continue
             day = str(payload.get("date") or "")[:10]
-            if day >= today:
-                units[str(row["local_id"])] = (str(payload.get("name") or ""), day)
+            units[str(row["local_id"])] = (str(payload.get("name") or ""), day)
         return units
 
     def _fresh(self, check: dict[str, Any]) -> bool:
