@@ -30,6 +30,7 @@ from backend.coach.turn_undo import CoachTurnUndoService
 from backend.coach.write_gate import MCP_AUTHORITY, check_write
 from backend.db import snapshot_rows
 from backend.db.remote_links import RemoteLinkRepository
+from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
 from backend.planning import plan_guard_service
 from backend.planning.competitions import COMPETITION_EXTERNAL_PREFIX
@@ -1534,27 +1535,7 @@ class McpWriteTests(unittest.TestCase):
         # Fable on #4442: a sync that leaves the remote event alone (here
         # paired with an activity) still consumes the tombstone; the undo
         # restores the race with its ids and link, not unlinked.
-        _full(self)
-        competition = _linked_race()
-        deleted = self.call(
-            "delete_competition",
-            {
-                "competition_id": competition,
-                "_request": _request([f"competition:{competition}"]),
-            },
-        )
-        turn = deleted["receipt"]["mcp_turn_id"]
-        client = _PairedEventClient()
-        service = server.PROVIDER_RESYNC.competition_sync_service()
-        with (
-            patch.object(service, "_config", SimpleNamespace(intervals_api_key="k")),
-            patch.object(service, "_client_factory", lambda: client),
-        ):
-            result = service.sync()
-        self.assertEqual(client.deleted, [])
-        self.assertEqual(
-            [item["reason"] for item in result["skipped_deletions"]], ["paired"]
-        )
+        competition, turn = _skipped_race_delete(self)
         undone = _undo(turn)
         self.assertNotIn("pending_sync", undone)
         with server.database_manager().reader() as db:
@@ -1566,6 +1547,22 @@ class McpWriteTests(unittest.TestCase):
             ["evt-1"],
         )
         self.assertEqual((rows["competition_sync_tombstones"], rows["kv"]), ({}, {}))
+
+    def test_a_skipped_deletion_label_goes_with_its_pruned_snapshot(self) -> None:
+        # Orchestrator on #4442: no race name or date stays in kv beyond the
+        # snapshot that kept it.
+        _competition, turn = _skipped_race_delete(self)
+        label = "SELECT key FROM kv WHERE substr(key, 1, 22) = 'competition_tombstone:'"
+        with server.database_manager().unit_of_work() as db:
+            self.assertEqual(len(db.execute(label).fetchall()), 1)
+            # The retention dropped the turn's snapshot; the next store prunes.
+            db.execute(
+                "DELETE FROM kv WHERE key = ?", (mcp_snapshots.SNAPSHOT_PREFIX + turn,)
+            )
+            McpSnapshotStore(KeyValueRepository(lambda: "2026-09-08")).store(
+                db, "mcp:later", {}, "2026-08-01"
+            )
+            self.assertEqual(db.execute(label).fetchall(), [])
 
     def test_a_failed_sync_of_a_unit_delete_is_not_told_as_removed_there(
         self,
@@ -1715,6 +1712,32 @@ def _linked_race() -> str:
             (competition,),
         )
     return competition
+
+
+def _skipped_race_delete(case: McpWriteTests) -> tuple[str, str]:
+    """A full credential's delete of a linked race whose sync then leaves the
+    paired event alone; the race and the delete's MCP turn (#4438)."""
+    _full(case)
+    competition = _linked_race()
+    deleted = case.call(
+        "delete_competition",
+        {
+            "competition_id": competition,
+            "_request": _request([f"competition:{competition}"]),
+        },
+    )
+    client = _PairedEventClient()
+    service = server.PROVIDER_RESYNC.competition_sync_service()
+    with (
+        patch.object(service, "_config", SimpleNamespace(intervals_api_key="k")),
+        patch.object(service, "_client_factory", lambda: client),
+    ):
+        result = service.sync()
+    case.assertEqual(client.deleted, [])
+    case.assertEqual(
+        [item["reason"] for item in result["skipped_deletions"]], ["paired"]
+    )
+    return competition, deleted["receipt"]["mcp_turn_id"]
 
 
 def _delete_linked_unit(case: McpWriteTests) -> tuple[str, dict[str, Any]]:

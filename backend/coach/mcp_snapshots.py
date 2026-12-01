@@ -230,6 +230,8 @@ class McpSnapshotStore:
             self._key_values.delete_prefix_before(
                 db, SNAPSHOT_PREFIX, cutoff, KEEP_NEWEST
             )
+            # A race label kept for a pruned snapshot goes with it.
+            rows_store.drop_unnamed_labels(db)
         except Exception as exc:  # no snapshot, no write
             raise AppError(
                 500,

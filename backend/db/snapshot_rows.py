@@ -44,6 +44,7 @@ KNOWN_TABLES = frozenset(_TABLES)
 SNAPSHOT_LINKS = "_links"
 # The key/value prefix of an MCP turn's undo snapshot (#4432).
 SNAPSHOT_PREFIX = "mcp_snapshot:"
+_LABEL_PREFIX = "competition_tombstone:"
 
 Rows = dict[str, dict[str, dict[str, Any]]]
 
@@ -136,6 +137,18 @@ def snapshot_names(db: Any, row_id: str) -> bool:
         ).fetchone()
         is not None
     )
+
+
+def drop_unnamed_labels(db: Any) -> None:
+    """Delete the labels kept for skipped competition deletions that no kept
+    MCP undo snapshot names any more (#4438)."""
+    rows = db.execute(
+        "SELECT key FROM kv WHERE substr(key, 1, ?) = ? AND instr(value, ?) > 0",
+        (len(_LABEL_PREFIX), _LABEL_PREFIX, json.dumps("skipped")),
+    ).fetchall()
+    for row in rows:
+        if not snapshot_names(db, str(row["key"])[len(_LABEL_PREFIX) :]):
+            db.execute("DELETE FROM kv WHERE key = ?", (row["key"],))
 
 
 def mirror_intervals_link(db: Any, table: str, row: dict[str, Any]) -> None:
