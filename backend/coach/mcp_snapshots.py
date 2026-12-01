@@ -33,6 +33,7 @@ import hashlib
 import json
 from typing import Any
 
+from backend.canonical.vocabulary import ProviderId
 from backend.db import coach_store
 from backend.db import snapshot_rows as rows_store
 from backend.db.repositories import KeyValueRepository
@@ -43,7 +44,7 @@ from backend.sync.jobs import PROVIDERS, has_active_job
 SNAPSHOT_PREFIX = rows_store.SNAPSHOT_PREFIX
 # The MCP write state; its "removed" feeds the evening digest (#4432).
 MCP_STATE_KEY = "mcp_write_state"
-_GARMIN = "garmin"
+_GARMIN = ProviderId.GARMIN.value
 CALL_LIMIT = 2 * 1024 * 1024
 TURN_LIMIT = 4 * 1024 * 1024
 RETENTION_SECONDS = 30 * 86400
