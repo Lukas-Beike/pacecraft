@@ -143,12 +143,19 @@ def drop_unnamed_labels(db: Any) -> None:
     """Delete the labels kept for skipped competition deletions that no kept
     MCP undo snapshot names any more (#4438)."""
     rows = db.execute(
-        "SELECT key FROM kv WHERE substr(key, 1, ?) = ? AND instr(value, ?) > 0",
-        (len(_LABEL_PREFIX), _LABEL_PREFIX, json.dumps("skipped")),
+        "SELECT substr(key, ?) AS label_id FROM kv "
+        "WHERE substr(key, 1, ?) = ? AND instr(value, ?) > 0",
+        (
+            len(_LABEL_PREFIX) + 1,
+            len(_LABEL_PREFIX),
+            _LABEL_PREFIX,
+            json.dumps("skipped"),
+        ),
     ).fetchall()
     for row in rows:
-        if not snapshot_names(db, str(row["key"])[len(_LABEL_PREFIX) :]):
-            db.execute("DELETE FROM kv WHERE key = ?", (row["key"],))
+        label_id = str(row["label_id"])
+        if not snapshot_names(db, label_id):
+            db.execute("DELETE FROM kv WHERE key = ?", (_LABEL_PREFIX + label_id,))
 
 
 def mirror_intervals_link(db: Any, table: str, row: dict[str, Any]) -> None:
