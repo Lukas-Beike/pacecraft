@@ -95,6 +95,7 @@ def build_diagnostics(ctx: AppContext) -> DiagnosticsServices:
                         )
                     }
                 ),
+                garmin_day_steps=ctx.nutrition.garmin_day_steps,
                 expenditure_gaps=lambda db: (
                     ctx.nutrition.diary_service().sync_status.expenditure_gaps(db)
                 ),

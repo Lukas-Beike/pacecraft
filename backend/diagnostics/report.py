@@ -151,6 +151,8 @@ class DiagnosticReportDependencies:
     heavy_read_gate: Callable[[], dict[str, Any]] | None = None
     # The adaptive expenditure's basis in the read snapshot, counts only (#3100).
     energy_balance: Callable[[Any], dict[str, Any]] | None = None
+    # Garmin day steps of the last week and today's state, counts only (#4457).
+    garmin_day_steps: Callable[[Any], dict[str, Any]] = lambda _db: {}
     # The characters of each current_performance block a Coach turn carries (#4323).
     coach_performance_sizes: Callable[[], dict[str, int]] | None = None
     # Why closed days lack a Verlauf expenditure, counts only (#3157).
@@ -455,6 +457,10 @@ class DiagnosticReportService:
                 "energy_balance": section(
                     "energy_balance",
                     lambda: deps.energy_balance(db) if deps.energy_balance else {},
+                ),
+                "garmin_day_steps": section(
+                    "garmin_day_steps",
+                    lambda: deps.garmin_day_steps(db),
                 ),
                 ProviderId.WAHOO.value: section(
                     ProviderId.WAHOO.value,

@@ -643,8 +643,11 @@ test("the usage card names each part, its note and what has no data yet, with th
   assert.equal(lines(synced)[1], "Schritte & Treppen610");
   assert.match(info(synced), /Aktivität: Schritte & Treppen nach dem letzten Garmin-Abruf, Stand 12:18/);
   const waiting = usage({ ...device, pending_parts: ["neat"] }, { wellness: { as_of: "12:18", behind: true } });
-  assert.equal(lines(waiting)[1], "Schritte & Treppennoch keine Daten");
+  // #4457: the row itself names Garmin's stand while it has no steps yet or lags a session.
+  assert.equal(lines(waiting)[1], "Schritte & Treppennoch keine Daten · Stand 12:18");
   assert.match(info(waiting), /Stand 12:18, Garmin hängt hinterher/);
+  assert.equal(lines(usage(device, { wellness: { as_of: "12:18", behind: true } }))[1], "Schritte & Treppen610 · Stand 12:18");
+  assert.equal(lines(usage({ ...device, pending_parts: ["neat"] }, { wellness: null }))[1], "Schritte & Treppennoch keine Daten");
   // #3784: the bar draws no segment for a part whose row says "noch keine Daten", and spreads only
   // the counted parts; its spoken label still names the pending one.
   const segments = [...waiting.children[1].children];
