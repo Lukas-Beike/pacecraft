@@ -146,6 +146,35 @@ class PublicPlanStateServiceTests(unittest.TestCase):
         self.assertEqual(services["daily"].build.call_args.args[-1], external_window)
         self.assertEqual(state["external_calendar"]["events"], external_1000[:300])
 
+    def test_the_calendar_alone_is_the_local_reads_calendar_without_the_rest(self):
+        # #4452: the training report reads only the calendar, not the plans, context or season.
+        service, services, projection, *_ = self.make_service()
+        services["external"].list_events.side_effect = None
+        services["external"].list_events.return_value = []
+        with patch(
+            "backend.http_api.public_plan.calendar_read_model.project_planning_calendar",
+            projection,
+        ):
+            calendar = service.read_calendar()
+            for skipped in (
+                services["plans"].list,
+                services["checkins"].list,
+                services["daily"].build,
+                services["adaptive"].latest_preview,
+                services["quick_actions"].state,
+                services["external"].state,
+                services["external"].list_events_in_window,
+                services["followup"].check,
+            ):
+                skipped.assert_not_called()
+            services["weather"].state.assert_called_once_with(
+                unittest.mock.ANY, refresh=False
+            )
+            self.assertEqual(
+                calendar["training_calendar"],
+                service.read(local_only=True)["training_calendar"],
+            )
+
     def test_internal_read_keeps_stored_metrics_and_public_read_translates(self):
         service, services, *_ = self.make_service()
         services["external"].list_events.side_effect = None

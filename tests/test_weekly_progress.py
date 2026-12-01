@@ -122,6 +122,73 @@ class WeeklyProgressTests(unittest.TestCase):
         self.assertIsNone(strength["intensity_3zone"]["seconds"])
         self.assertEqual(0, week["sports"]["run"]["session_rpe_load"]["rated_sessions"])
 
+    def test_the_week_review_reads_the_calendar_and_its_window_of_sessions_once(self):
+        # #4452: the review read the whole plan twice and every session of the history twice.
+        class Windowed(_Rows):
+            def __init__(self, rows, calls):
+                super().__init__(rows)
+                self.calls = calls
+
+            def activity_summaries(self, db, *, start=None, end=None, limit=None):
+                self.calls.append((start, end))
+                return tuple(
+                    row
+                    for row in self._rows
+                    if (
+                        start is None
+                        or row["started_at_local"][:10] >= start.isoformat()
+                    )
+                    and (end is None or row["started_at_local"][:10] <= end.isoformat())
+                )
+
+        rows = [
+            _summary("old", "2020-03-01T08:00:00", sport="run", moving_duration_s=900),
+            # The days the window's padding reaches: before the week before, and after its Sunday.
+            _summary(
+                "pad-start", "2026-09-20T23:30:00", sport="run", moving_duration_s=600
+            ),
+            _summary(
+                "pad-end", "2026-10-05T00:30:00", sport="run", moving_duration_s=600
+            ),
+            _summary(
+                "before", "2026-09-22T08:00:00", sport="run", moving_duration_s=1800
+            ),
+            _summary(
+                "week",
+                "2026-09-30T08:00:00",
+                sport="run",
+                moving_duration_s=3600,
+                training_load=40,
+            ),
+        ]
+        calendar = {"training_calendar": []}
+        calls, plans, calendars = [], [], []
+
+        def service(reader, **plan):
+            return TrainingReportReadService(
+                read_plan=lambda: plans.append(1) or calendar,
+                read_checkins=list,
+                read_feedback=lambda keys: [],
+                today=lambda: self.TODAY,
+                canonical=CanonicalPerformanceSource(
+                    database_manager=_FakeDatabaseManager,
+                    observation_reader=_EmptyReader,
+                    activity_summaries=lambda: reader,
+                ),
+                **plan,
+            )
+
+        windowed = service(
+            Windowed(rows, calls), read_calendar=lambda: calendars.append(1) or calendar
+        ).week_review("current", "UTC")
+        # One read of the calendar alone and one of the sessions: from the week before (Monday 2026-09-21) less a day to this week's Sunday (2026-10-04) plus a day.
+        self.assertEqual(([], [1]), (plans, calendars))
+        self.assertEqual([(date(2026, 9, 20), date(2026, 10, 5))], calls)
+        # The same review as over the whole history.
+        self.assertEqual(windowed, service(_Rows(rows)).week_review("current", "UTC"))
+        self.assertEqual(1, windowed["load"]["this_week"]["sessions"])
+        self.assertEqual(1, windowed["load"]["week_before"]["sessions"])
+
     def test_incomplete_and_empty_weeks_are_unknown_not_rest(self):
         rows = [_summary("a", "2026-09-29T08:00:00", moving_duration_s=600)]
         weeks = {w["week_start"]: w for w in self._progress(rows=rows)["week_list"]}

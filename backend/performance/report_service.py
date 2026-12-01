@@ -609,8 +609,12 @@ class TrainingReportReadService:
             [Mapping[str, Any]], tuple[bool | None, bool | None] | None
         ]
         | None = None,
+        read_calendar: Callable[[], Any] | None = None,
     ) -> None:
         self._strength_sides = strength_sides
+        # Progress and the week review read only the plan's ``training_calendar``: the
+        # calendar alone when it is wired, else the whole plan (#4452).
+        self._read_calendar = read_calendar or read_plan
         self._block_review = block_review
         self._training_model = training_model
         self._curve_records = curve_records
@@ -634,6 +638,21 @@ class TrainingReportReadService:
         ``with_curves=False`` skips the mean-max curve read for callers that
         never use it.
         """
+        return self._progress(
+            values, timezone, with_curves=with_curves, calendar=self._read_calendar()
+        )
+
+    def _progress(
+        self,
+        values: dict[str, Any],
+        timezone: str,
+        *,
+        with_curves: bool,
+        calendar: Any,
+        read: tuple[Any, Any, Any] | None = None,
+    ) -> dict[str, Any]:
+        """``progress`` over a plan already read; ``read`` is the summaries, their
+        sync time and the load days when the caller has them for the window."""
         today = self._today()
         try:
             days = int(values.get("days", 42))
@@ -652,8 +671,11 @@ class TrainingReportReadService:
         ):
             raise AppError(400, "Ungültiger Berichtszeitraum oder Sportfilter.")
         # One read: the fitness load days belong to the same revision as the summaries.
-        summaries, observed_at, load_days = activity_summaries_with_load_days(
-            self._canonical
+        # Only the window's days are read, a day wider on each side for the time zone.
+        summaries, observed_at, load_days = read or activity_summaries_with_load_days(
+            self._canonical,
+            start=start - timedelta(days=1),
+            end=today + timedelta(days=1),
         )
         period = [
             row
@@ -670,7 +692,7 @@ class TrainingReportReadService:
             timezone=timezone,
             activity_summaries=summaries,
             session_feedback=feedback_by_session(period, self._session_feedback),
-            plan=self._read_plan(),
+            plan=calendar,
             local_load_days=load_days,
             # Session curves cover the longest profile window only; read them
             # only when the window needs the mean-max comparison.
@@ -758,11 +780,23 @@ class TrainingReportReadService:
         monday = review_monday(week, today)
         as_of = min(monday + timedelta(days=6), today)
         before = monday - timedelta(days=7)
-        # One read from the week before; its first two weeks are compared.
-        progress = self.progress(
-            {"days": 28, "start": before.isoformat()}, timezone, with_curves=False
+        # One read of the plan's calendar and of the sessions from the week before (a day wider
+        # on each side for the time zone), shared by the progress and the review (#4452);
+        # its first two weeks are compared.
+        calendar = self._read_calendar()
+        read = activity_summaries_with_load_days(
+            self._canonical,
+            start=before - timedelta(days=1),
+            end=max(monday + timedelta(days=6), today) + timedelta(days=1),
         )
-        summaries, _ = activity_summaries_with_sync_time(self._canonical)
+        progress = self._progress(
+            {"days": 28, "start": before.isoformat()},
+            timezone,
+            with_curves=False,
+            calendar=calendar,
+            read=read,
+        )
+        summaries = read[0]
         canonical = self._canonical
         with canonical.database_manager().read_snapshot() as db:
             recovery_inputs = read_recovery_inputs(
@@ -774,7 +808,7 @@ class TrainingReportReadService:
             monday=monday,
             today=today,
             progress=progress,
-            calendar=(self._read_plan() or {}).get("training_calendar") or [],
+            calendar=(calendar or {}).get("training_calendar") or [],
             summaries=summaries,
             recovery=personal_recovery({}, as_of, canonical=recovery_inputs),
             checkins=self._read_checkins(),
