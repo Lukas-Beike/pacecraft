@@ -1200,7 +1200,7 @@ class McpFullTierTests(unittest.TestCase):
         for tool, arguments in (
             ("commit_training_plan", _plan_request()),
             ("replace_training_plan", _plan_request()),
-            ("apply_training_changes", changes),
+            ("apply_training_patch", changes),
         ):
             with self.subTest(tool=tool):
                 self.assertTrue(
@@ -1213,6 +1213,12 @@ class McpFullTierTests(unittest.TestCase):
                         tool, gate.MCP_AUTHORITY, arguments=arguments
                     ).allowed
                 )
+        # MCP does not offer apply_training_changes, so its bulk stays denied (#4443).
+        self.assertFalse(
+            gate.check_write(
+                "apply_training_changes", gate.MCP_FULL_AUTHORITY, arguments=changes
+            ).allowed
+        )
         # A bulk change of a tool not named in the allowlist stays denied.
         meals = {"templates": [{"name": f"T{index}"} for index in range(8)]}
         decision = gate.check_write(

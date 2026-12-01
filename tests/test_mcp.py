@@ -65,7 +65,6 @@ _READ_WRITE = {
 # Vollzugriff's own tools (#4402).
 _FULL = {
     "apply_adaptive_replan",
-    "apply_training_changes",
     "commit_training_plan",
     # The three named delete tools (#4432).
     "delete_competition",
@@ -392,7 +391,6 @@ class SurfaceTests(unittest.TestCase):
         self.assertEqual(
             {name for name, values in full.items() if values == ["override"]},
             {
-                "apply_training_changes",
                 "apply_training_patch",
                 "apply_workout_library_plan",
                 "commit_training_plan",
