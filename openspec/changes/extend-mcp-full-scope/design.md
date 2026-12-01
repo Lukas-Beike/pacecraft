@@ -1,154 +1,200 @@
 ## Context
 
-The full scope (#4402, merged as E1 #4415, E2 #4419, E3 #4422, plus #4428 and
-#4430) runs planning bulk changes, whole plans, a named approval, bounded syncs
-and a refresh, all bound to one client, under the write lock, with the
-authority re-read from the store. It still excludes deletes and archives
-(except the superseded plan inside a replace), every illness decision,
-competition syncs beyond 28 days and syncs outside today to +28 days. The
-athlete reversed those four exclusions on 2026-12-01 (#4432). The safeguards in
-the issue stay.
+The full scope (#4402: E1 #4415, E2 #4419, E3 #4422, plus #4428 and #4430)
+runs planning bulk changes, whole plans, a named approval, bounded syncs and a
+refresh. All of it is bound to one client, runs under the write lock, and
+re-reads its authority from the store. It still excludes:
+- deletes and archives (except the superseded plan inside a replace);
+- every illness decision;
+- competition syncs beyond 28 days;
+- syncs outside today to +28 days.
+
+The athlete reversed these exclusions on 2026-12-01 (#4432) and answered the
+review's open questions:
+- the illness sync to Intervals.icu is allowed with the sync bounds;
+- there is no daily cap on deletes or archives;
+- body values, skinfolds and feedback stay excluded.
+
+This revision folds in the Fable design review of #4433 (GO with required
+changes).
 
 ## Goals / Non-Goals
 
 **Goals**
 
-- The four capabilities, for the full scope only.
-- Every one of them explicit, capped, receipted, pushed and undoable where the
-  app's undo is.
+- The four capabilities and the illness sync, for the full scope only.
+- Each one explicit, receipted, pushed, and undoable where the app's undo is.
+- A restored item is never deleted remotely by a later sync.
 
 **Non-Goals**
 
 - No change to `read`, `read_write` or the in-app Coach.
-- No full resync, Wahoo workout write, conflict resolution, profile, zone or
-  equipment write, local data purge, or MCP credential management over MCP.
+- None of the following over MCP:
+  - deleting body entries, skinfolds or activity feedback;
+  - deleting zones or sessions;
+  - the product clean-up;
+  - a full resync;
+  - Wahoo workout writes;
+  - sync-conflict resolution;
+  - profile, zone or equipment writes;
+  - the local data purge;
+  - MCP credential management.
 
 ## Decisions
 
-1. **Which deletes and archives.** `MCP_FULL_ALLOWED` gains the kind DELETE,
-   only for these tool and action pairs; any other removing call stays denied:
-   - plan units: the removing actions of `apply_training_changes` and
-     `apply_training_patch`;
-   - library entries: the archive action of `manage_training_templates`;
-   - plans: `update_training_plan` with an archived status;
-   - meals: `delete_nutrition_entry`;
-   - meal templates: `delete_nutrition_template`;
-   - competitions: `delete_competition`.
+1. **An allowlist of (tool, action) pairs (review 1).** `MCP_FULL_DELETES`
+   names each allowed removing spelling exactly:
 
-   These delete tools get `MCP_FULL`:
-   - `delete_nutrition_entry`;
-   - `delete_nutrition_template`;
-   - `delete_competition`.
+   | Tool | Allowed removing spelling | Kind |
+   |---|---|---|
+   | `apply_training_changes`, `apply_training_patch` | change `action` `delete` on a planned unit | plan unit |
+   | `manage_training_templates` | `action` `archive` | library entry |
+   | `update_training_plan` | `status` `archived` | plan |
+   | `delete_nutrition_entry` | (the tool) | meal |
+   | `delete_nutrition_template` | (the tool) | meal template |
+   | `delete_competition` | (the tool) | competition |
 
-   These stay denied:
-   - `delete_body_entry` and `delete_skinfolds`: they would also delete the
-     day's Garmin entry (#3403);
-   - `delete_zones`;
-   - `delete_activity_session` and `delete_activity_feedback`;
-   - the nutrition product clean-up.
+   Every other removing spelling stays denied for every MCP scope, for example:
+   - a hard plan `delete` on `update_training_plan`;
+   - a template `delete`;
+   - aliases such as `archiviert`, `remove` or `cancel`-to-delete;
+   - `forget` and `cleanup`;
+   - `replace: true` on body, zones or skinfolds.
 
-   The deny matrix test is extended by name, and a new tool stays denied by
-   default.
-2. **Delete safeguards.**
-   - Each deleting or archiving call runs in its own MCP turn, closed before
-     and after, like a bulk call (#4419).
-   - A snapshot of every row the call removes or archives is stored first,
-     under `mcp_snapshot:<turn>`. The kinds are plan units, library entries,
-     plans, nutrition logs, meal templates and competitions, with their
-     tombstones.
-   - Limits as before: 2 MiB per call and 4 MiB per turn, kept 30 days with
-     the newest 3. A call whose snapshot is too large or fails is refused.
-   - The undo restores from the snapshot all-or-nothing, and refuses when a row
-     changed since.
-   - Cap: 10 deleted or archived records per rolling 24 hours, counted per
-     record and reserved before the call. A call over the cap is denied as a
-     whole.
-   - The receipt and an `mcp_action` push name the counts.
-   - A removed competition or unit that is already synced remotely is deleted
-     remotely only by a later sync, which counts against the sync caps and the
-     deletion limits. Removing a meal writes nothing remotely.
-3. **Illness actions.** A new argument `illness_action` is offered only to the
-   full scope, on these tools:
-   - `override` on a plan write that produces a blocking `illness_hard`
-     finding. `illness_confirmation` returns `True` for that call only.
-   - `end` or `shorten` on `save_checkin`, when the check-in ends or shortens
-     an illness the plan guard reads as reported. Without the argument it is
-     refused as today (`illness_clear_denied`).
-   - `end_pause` or `approve_return` on `apply_adaptive_replan`, for a preview
-     that ends an approved illness pause or approves a pending illness-return
-     stage. Without the argument it is refused as today
-     (`illness_return_denied`).
+   A matrix test runs every pair and every removing alias found in the gate
+   (`_REMOVING_ACTIONS`, `_ARCHIVED_STATUSES`, the delete tools) against
+   `read`, `read_write` and `full`. Only the named pairs pass, and only for
+   `full`; a new tool or spelling is denied by default. The three delete tools
+   get `MCP_FULL`.
+2. **One undo mechanism per kind (review 2, 6).**
 
-   Each action is capped at 3 per rolling 24 hours, reserved before the call.
-   It always sends a push, for example "Über MCP: Krankheit beendet", and its
-   change history carries the `mcp:<id>` source. The argument never widens
-   anything else. The illness sync to Intervals.icu (`sync_illness_to_intervals`)
-   stays locked. *Review point.*
-4. **Competition sync without the window.** `sync_competitions` sends the
-   complete manifest, so `mark_competitions_authoritative` and the reconciler
-   keep working (#4430). The rules that stay:
-   - the remote deletions in the manifest are limited to 14;
-   - the remote cap is 4 per 24 hours;
-   - the receipt and push carry the counts.
-5. **Plan syncs and Garmin pushes without the window.**
-   `mcp_sync_bounds` drops the today-to-+28-days check for a full credential.
-   Kept:
-   - the scopes `created` and `selected` only (`all_pending` and `repair` stay
-     denied);
+   | Kind | Undo mechanism | Restores |
+   |---|---|---|
+   | plan unit, library entry, plan | the MCP snapshot (`mcp_snapshots`, #4419) | the row, its `remote_links`, and removes the tombstone and the deletion label |
+   | competition | the MCP snapshot, extended to competitions | the row, its `remote_links`/`intervals_event_id`, and removes the tombstone label (`tombstone_label`) |
+   | meal, meal template | the MCP snapshot, extended to `nutrition_logs` and meal templates | the row (no remote link) |
+
+   - The whole-turn undo of a turn with a snapshot restores ONLY from the
+     snapshot, and skips the change-history entries of that call, so nothing
+     is applied twice.
+   - A single undo of such an entry refuses, as in E2.
+   - The removed rows are counted from the snapshot's before/after diff inside
+     the call's transaction. The receipt and the push carry these counts.
+3. **No daily cap on deletes (athlete b).** There is no record cap for deletes
+   and archives. Protection comes from:
+   - an own MCP turn per deleting or archiving call, closed before and after;
+   - the snapshot, refused before any write when it is too large or fails
+     (2 MiB per call, 4 MiB per turn);
+   - the all-or-nothing undo;
+   - the immediate push with counts;
+   - the domain budgets of #4401, which still apply.
+4. **Delete plus sync (review 3).** A later sync can carry a deletion that an
+   MCP delete caused remotely.
+   - The receipt and the push of that sync name how many of its carried
+     deletions come from MCP deletes, and from which turns.
+   - Undoing an MCP delete turn after such a sync restores the rows as
+     unlinked and pending: the remote links are cleared and the sync state is
+     set pending. The next sync then re-creates them remotely instead of
+     refusing for good.
+   - The undo receipt says so.
+5. **Competition full-manifest sync (review 4).** `sync_competitions` over MCP
+   sends the complete manifest, races beyond 28 days included. It refuses with
+   app guidance while any competition is in `conflict`. There is no silent
+   keep-local conflict resolution. The deletion limit stays at 14, and the
+   remote cap at 4 per 24 hours.
+6. **Plan syncs and Garmin pushes without the window.** `mcp_sync_bounds`
+   drops the today-to-+28-days check for a full credential. These stay:
+   - the `created` and `selected` scopes (`all_pending` and `repair` denied);
    - 14 Intervals.icu deletions and 7 Garmin removals per sync;
-   - own linked workouts only for a Garmin removal.
+   - own linked workouts only for a Garmin removal;
+   - server-added leftovers and orphans carried nearest first, the rest in
+     `left_for_app` (#4430);
+   - the 4 + 4 caps and the counts.
+7. **Illness actions (review 5).** Only the full scope may name
+   `illness_action`, on these calls:
+   - `override` on a plan write that produces a blocking `illness_hard`
+     finding;
+   - `end` on `save_checkin`, when the reported illness ends on or before the
+     check-in day;
+   - `shorten` on `save_checkin`, when the illness's end date moves earlier
+     but stays after the check-in day. The illness stays reported until the
+     new end;
+   - `end_pause` on `apply_adaptive_replan`, for a preview that ends an
+     approved illness pause;
+   - `approve_return` on `apply_adaptive_replan`, for a preview that approves
+     a pending illness-return stage.
 
-   The server-added leftovers and orphans are carried nearest first up to the
-   limits; the rest stays for the app (`left_for_app`, #4430). A client that
-   names more deletions than the limit is refused. Every new or changed unit
-   counts against the plan-sync owner's own limits.
-6. **AGENTS.md.** The named exception is rewritten word-neutrally:
-   - a read_write MCP credential replaces the stored message for budgeted
-     local writes and the #3403/#3559 body push;
-   - a full one (#4402, #4432), bound to one client and capped, also for
-     planning bulk, whole plans, named approvals, named deletes, archives and
-     illness actions, and Intervals.icu and Garmin syncs;
-   - never body, zone or session deletes, a full resync, conflict resolution
-     or other syncs;
-   - read credentials never write.
+   Rules:
+   - The server derives the effect from the stored before and after state
+     inside the call's transaction. It refuses, and rolls back, a missing
+     `illness_action`, one that does not match the derived effect, or one with
+     no illness effect (`illness_action_mismatch`). Without the argument the
+     refusals are unchanged (`illness_hard`, `illness_clear_denied`,
+     `illness_return_denied`).
+   - One shared cap: 3 illness actions per rolling 24 hours, reserved before
+     the call and never refunded.
+   - Every action sends an `mcp_action` push naming the action and the dates,
+     for example "Über MCP: Krankheit beendet (12.–15.12.)". Its change
+     history carries `mcp:<id>`.
+   - The receipt notes when an illness pause that is already synced to
+     Intervals.icu is affected (review 9).
+8. **Illness sync to Intervals.icu (athlete a).** `apply_adaptive_replan` with
+   `sync_illness_to_intervals` is allowed for the full scope as a remote sync,
+   with the same bounds:
+   - a `created` or `selected` scope;
+   - the 14-deletion limit;
+   - the remote cap of 4 per 24 hours, reserved before the call and never
+     refunded.
 
-   It keeps covering the remote-write and replan bullets and the Remote Control
-   path.
-7. **Docs.** `docs/setup.md` lists the new capabilities and their caps. It
-   repeats the conditions for a full credential (pinned client, fixed IP, no
-   socket or host mounts, egress allowlist, two-factor login), now that the
-   scope can delete, end an illness and sync without a window.
+   A push names the action and the dates. A test covers it.
+9. **The MCP card (review 7).** "Änderungen über MCP" lists every undoable
+   destructive turn within the snapshot retention (30 days, newest 3 always
+   kept), not only the last 10.
+10. **Evening digest (review 10).** On a day with any destructive MCP action,
+    one evening push summarises the counts per kind and links to the MCP card
+    with its revoke action. The immediate pushes stay.
+11. **AGENTS.md (review 8).** The named exception is rewritten word-neutrally:
+    - a read_write MCP credential replaces the stored message for budgeted
+      local writes and the #3403/#3559 body push;
+    - a full one (#4402, #4432), bound to one client, also for planning bulk,
+      whole plans, named approvals, named deletes and archives, named illness
+      actions and capped Intervals.icu/Garmin syncs;
+    - never body, skinfold, feedback, zone or session deletes, the product
+      clean-up, conflict resolution, a full resync or other syncs;
+    - read credentials never write.
+
+    It keeps the remote-write, replan and Remote Control references.
+12. **Docs (review 11).** `docs/setup.md` lists the new capabilities, their
+    caps and the conditions for a full credential. It explains that an
+    archived never-synced library template is purged after 30 days (#3141),
+    while the MCP snapshot of its archiving is kept 30 days: an undo after the
+    purge restores it from the snapshot.
 
 ## Risks / Trade-offs
 
-- **Prompt injection or a stolen bound token** can now:
-  - delete or archive up to 10 records a day;
-  - end an illness up to 3 times a day;
-  - sync far-future plans.
+- **Unlimited deletes.** A stolen bound token or a prompt injection can delete
+  or archive any number of the named records in a day.
 
   Mitigations:
-  - the explicit `illness_action` argument;
-  - the caps;
-  - the always-on push;
-  - snapshots and all-or-nothing undo;
+  - an own turn and a snapshot per call;
+  - all-or-nothing undo;
+  - an immediate push with counts and an evening digest with a revoke link;
   - the /32 binding;
-  - the excluded record kinds.
+  - the excluded kinds.
 
-  Residual: a remote deletion by a later sync is not reversed by undo.
-- **Ending an illness lifts the illness block on hard sessions.** It is capped,
-  pushed and receipted, and the athlete can restore the illness in the app.
-- **Syncs without the window can send many future units.** The plan-sync
-  owner's limits and the 4 daily syncs bound them, and the receipt counts them.
+  Residual: the athlete must notice and undo, and remote deletions are
+  reversed only by re-creation on the next sync (decision 4).
+- **Illness actions** lift the illness block. They are explicit, server-checked
+  against their effect, capped at 3 a day and pushed with dates.
+- **Syncs without the window** can send many future units. The plan-sync
+  owner's limits, the 4 syncs a day and the counts in the receipt bound them.
 
 ## Migration Plan
 
 There is no schema change. The changes apply only to an existing full
-credential; `read` and `read_write` are unchanged. Rollback: revoke the full
-credential, or deploy the earlier release.
+credential. Rollback: revoke the full credential, or deploy the earlier
+release.
 
 ## Open Questions
 
-- Should the illness sync to Intervals.icu stay locked (decision 3)?
-- Is a delete cap of 10 records per 24 hours right?
-- Should `delete_body_entry`, `delete_skinfolds` and `delete_activity_feedback`
-  stay excluded, or does the athlete want them too?
+None. The athlete answered (a), (b) and (c) on 2026-12-01.

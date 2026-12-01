@@ -1,22 +1,25 @@
 ## 1. Design gate
 
-- [ ] 1.1 Fold the independent security review (Fable) of this design into it before any code
+- [x] 1.1 Fold the Fable design review of #4433 and the athlete's answers into the design
 
-## 2. Syncs without the window (smallest first)
+## 2. PR A: syncs without the window
 
-- [ ] 2.1 Drop the date window for full plan syncs, Garmin pushes and the competition manifest; keep scopes, deletion limits, caps and counts; update MD15/MD21, tests
+- [ ] 2.1 Drop the window for full plan syncs, Garmin pushes and the complete competition manifest (refused while a competition is in conflict); keep scopes, limits, caps, counts; tests
+- [ ] 2.2 Illness sync to Intervals.icu as a bounded remote sync with a push naming action and dates; test
 
-## 3. Illness actions
+## 3. PR B: illness actions
 
-- [ ] 3.1 `illness_action` on plan writes, `save_checkin` and `apply_adaptive_replan` for full only; cap 3 per 24 h, push, history; tests per action and per refusal
+- [ ] 3.1 `illness_action` (override, end, shorten, end_pause, approve_return) for full only; server-derived effect, mismatch refusal and rollback; one shared cap of 3 per 24 h; push with action and dates; receipt note on a synced pause; tests per action and refusal
 
-## 4. Deletes and archives
+## 4. PR C: deletes and archives
 
-- [ ] 4.1 DELETE kind for the named tools and actions; `MCP_FULL` on the three delete tools; deny matrix extended
-- [ ] 4.2 Snapshots of nutrition, template and competition rows; own turn per delete call; all-or-nothing undo; cap 10 records per 24 h; push with counts; tests
+- [ ] 4.1 `MCP_FULL_DELETES` (tool, action) pairs; `MCP_FULL` on the three delete tools; pair matrix against read, read_write and full
+- [ ] 4.2 Snapshots of competitions, meals and meal templates with remote links, tombstones and labels; one undo mechanism per kind; removed rows counted from the snapshot diff; own turn per call
+- [ ] 4.3 Delete plus sync: undo restores unlinked and pending after a sync; sync receipt and push count MCP-caused deletions
+- [ ] 4.4 MCP card lists every undoable destructive turn within retention; evening digest push with a revoke link
 
 ## 5. Contracts and docs
 
-- [ ] 5.1 AGENTS.md exception rewritten word-neutral
-- [ ] 5.2 docs/setup.md, MD14/MD15/CA21 modified, regenerate docs, `npm run openspec -- validate --all --strict`; unavailable checks recorded as gaps
+- [ ] 5.1 AGENTS.md exception rewritten word-neutral (never-list: body, skinfold, feedback, zone, session deletes, product clean-up, conflict resolution, full resync)
+- [ ] 5.2 docs/setup.md (capabilities, caps, conditions, #3141 purge versus snapshot retention), main specs modified, regenerate docs, `npm run openspec -- validate --all --strict`
 - [ ] 5.3 Fable code review per PR before merge

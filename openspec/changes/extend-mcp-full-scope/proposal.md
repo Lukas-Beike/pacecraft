@@ -15,12 +15,13 @@ PR gets its own review.
 
 ## What Changes
 
-- **Deletes and archives** of plan units, library entries, plans, meals, meal
+- **Deletes and archives** (no daily cap, athlete 2026-12-01) of plan units, library entries, plans, meals, meal
   templates and competitions. The full scope is allowed to delete or archive
   these record kinds and nothing else.
   - Each such call runs in its own MCP turn, after a snapshot of the rows it
     touches, so its undo is all-or-nothing.
-  - Rolling 24-hour cap: 10 deleted or archived records.
+  - No daily cap; the domain budgets of #4401 still apply. The illness sync to
+    Intervals.icu is allowed as a bounded remote sync (athlete 2026-12-01).
   - Receipt and push name the counts.
   - Body entries, skinfolds, zones, activity sessions and activity feedback
     stay excluded.
@@ -31,8 +32,9 @@ PR gets its own review.
   - end an approved illness pause, or approve the illness-return stage, in a
     replan apply.
 
-  Each one is capped at 3 per rolling 24 hours, always sends a push, and
-  records a change-history entry with the MCP source.
+  All illness actions share one cap of 3 per rolling 24 hours. The server
+  derives the effect and refuses a mismatch. Each always sends a push naming
+  the action and dates, and records a change-history entry with the MCP source.
 - **Competition sync:** the complete manifest, races beyond 28 days included.
   The deletion limit stays at 14.
 - **Plan syncs and Garmin pushes** have no date window any more, and the
