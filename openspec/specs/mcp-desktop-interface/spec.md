@@ -572,6 +572,7 @@ The system SHALL let a `full` MCP credential override an illness block, end or s
 - **THEN** a later or equal end is no illness effect, an end no later than the check-in day is `end`, and an earlier end still after it is `shorten`
 
 Evidence:
+- `backend/change_history.py:record_change`
 - `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService._illness_effects`
 - `backend/coach/mcp_surface.py:_mcp_schema`
 - `backend/coach/mcp_writes.py:McpWriteService._admit`
@@ -579,6 +580,7 @@ Evidence:
 - `backend/planning/adaptive_preview_service.py:AdaptiveReplanPreviewService.pause_synced`
 - `backend/planning/plan_guard_service.py:reported_until`
 - `tests/test_adaptive_preview_service.py:AdaptiveReplanPreviewServiceTests.test_a_synced_pause_is_marked_and_found_by_its_window`
+- `tests/test_change_history.py:ChangeHistoryTests.test_an_mcp_collection_stamps_every_source_it_records`
 - `tests/test_coach_adaptive_apply.py:CoachAdaptiveApplyTests.test_a_named_illness_action_lifts_only_its_own_refusal`
 - `tests/test_mcp.py:SurfaceTests.test_only_vollzugriff_is_offered_the_illness_action`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_named_end_ends_the_illness_once_capped_pushed_and_recorded`

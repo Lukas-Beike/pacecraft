@@ -328,6 +328,26 @@ class ChangeHistoryTests(unittest.TestCase):
         ]
         self.assertEqual(sources, ["coach", "undo", "local"])
 
+    def test_an_mcp_collection_stamps_every_source_it_records(self):
+        # #4432: a service's own source (an adaptive replan, a replacement)
+        # never hides that an MCP call wrote the record.
+        with change_history.collect_changes("mcp:a1b2c3d4"):
+            for index, source in enumerate(("adaptive_replan", "coach_replacement")):
+                change_history.record_change(
+                    self.db,
+                    "profile",
+                    str(index),
+                    "update",
+                    {"name": "a"},
+                    {"name": f"b{index}"},
+                    source=source,
+                )
+        sources = {
+            row["source"]
+            for row in self.db.execute("SELECT source FROM change_history")
+        }
+        self.assertEqual(sources, {"mcp:a1b2c3d4"})
+
     def test_earlier_profile_body_fat_values_are_dated_measurements(self):
         # #3477: each saved profile body fat counts as an entered measurement
         # on the athlete-local day of its save (#3617); text and out-of-range

@@ -1063,11 +1063,21 @@ class McpWriteTests(unittest.TestCase):
             {**long_swim("2026-09-20"), "illness_action": "override"},
         )
         self.assertEqual(no_finding["reason"], "illness_action_mismatch")
+        with server.database_manager().reader() as db:
+            known = {row["id"] for row in db.execute("SELECT id FROM change_history")}
         overridden = self.call(
             "apply_training_patch",
             {**long_swim("2026-09-08"), "illness_action": "override"},
         )
         self.assertTrue(overridden["ok"], overridden)
+        with server.database_manager().reader() as db:
+            sources = [
+                row["source"]
+                for row in db.execute("SELECT id, source FROM change_history")
+                if row["id"] not in known
+            ]
+        self.assertTrue(sources)
+        self.assertEqual(set(sources), {"mcp:" + CREDENTIAL})
         self.assertEqual(overridden["mcp_illness_action"]["action"], "override")
         # The next call of the same turn is refused again.
         later = self.call("apply_training_patch", long_swim("2026-09-09"))
@@ -1080,37 +1090,92 @@ class McpWriteTests(unittest.TestCase):
     def test_a_replan_illness_decision_is_capped_pushed_and_notes_a_synced_pause(
         self,
     ) -> None:
+        # A real applied pause 05.09.-10.09., synced to Intervals.icu; a new
+        # preview without an illness ends it (#4432).
         _full(self)
+        previews = server.PLANNING_WORKFLOWS.adaptive_replan_preview_service()
+        pause = {
+            "start_date": "2026-09-05",
+            "end_date": "2026-09-10",
+            "illness": "Erkältung",
+            "approved": True,
+            "status": "approved",
+        }
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "INSERT INTO plan_adjustments(id, payload, status, created_at, "
+                "applied_at) VALUES ('applied-pause', ?, 'applied', ?, ?)",
+                (
+                    json.dumps({"illness_pause": pause, "changes": []}),
+                    "2026-09-05T08:00:00+00:00",
+                    "2026-09-05T08:00:00+00:00",
+                ),
+            )
+        previews.mark_pause_synced("applied-pause")
+        unit = server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
+            [_swim("2026-09-07")], plan_name="Pause"
+        )[0]
+        # Today's check-in leaves 15 minutes, so the replan shortens the unit.
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "INSERT INTO athlete_checkins(checkin_date, available_minutes, "
+                "created_at, updated_at) VALUES ('2026-09-07', 15, ?, ?)",
+                ("2026-09-07T07:00:00+00:00", "2026-09-07T07:00:00+00:00"),
+            )
         preview = self.call(
             "preview_adaptive_replan", {"_request": _request(["adaptive_replan"])}
         )
+        self.assertTrue(preview["ok"], preview)
         apply = {
             "adjustment_id": preview["id"],
             "approved": True,
-            "illness_action": "end_pause",
             "_request": _request([f"adaptive_replan:{preview['id']}"]),
         }
-        # No pause to end: the named decision has no illness effect.
-        mismatch = self.call("apply_adaptive_replan", apply)
-        self.assertEqual(mismatch["reason"], "illness_action_mismatch")
-        self.assertEqual(len(_state()["full_caps"]["illness"]), 1)
-        decision = {
-            "action": "end_pause",
-            "dates": ["2026-09-05", "2026-09-10"],
-            "synced": True,
-        }
+        missing = self.call("apply_adaptive_replan", apply)
+        self.assertEqual(missing["reason"], "illness_pause_end_denied")
         self.clock.value += mcp_writes.REPLAY_SECONDS + 1
-        with patch.object(
-            self.service._execution,
-            "execute",
-            return_value={"ok": True, "mcp_illness_action": decision},
-        ):
-            ended = self.call("apply_adaptive_replan", apply)
+        wrong = self.call(
+            "apply_adaptive_replan", {**apply, "illness_action": "approve_return"}
+        )
+        self.assertEqual(wrong["reason"], "illness_action_mismatch")
+        with server.database_manager().reader() as db:
+            known = {row["id"] for row in db.execute("SELECT id FROM change_history")}
+        self.clock.value += mcp_writes.REPLAY_SECONDS + 1
+        ended = self.call(
+            "apply_adaptive_replan", {**apply, "illness_action": "end_pause"}
+        )
         self.assertTrue(ended["ok"], ended)
+        self.assertEqual(
+            ended["mcp_illness_action"],
+            {
+                "action": "end_pause",
+                "dates": ["2026-09-05", "2026-09-10"],
+                "synced": True,
+            },
+        )
         self.assertIn("Intervals.icu", ended["receipt"]["illness_note"])
-        self.assertIn(
-            "Über MCP: Krankheitspause beendet (05.09.–10.09.)",
+        self.assertEqual(
             [push.body for push in self.pushes],
+            [
+                "Über MCP: Krankheitspause beendet (05.09.–10.09.)",
+                "Über MCP: Vorschlag übernommen",
+            ],
+        )
+        # Each attempt spent an approval, each named one the illness cap.
+        caps = _state()["full_caps"]
+        self.assertEqual((len(caps["illness"]), len(caps["approval"])), (2, 3))
+        with server.database_manager().reader() as db:
+            rows = [
+                row
+                for row in db.execute(
+                    "SELECT id, source, entity_id FROM change_history"
+                )
+                if row["id"] not in known
+            ]
+        # The replan's own unit change carries the MCP source, not its own.
+        self.assertEqual(
+            [(row["source"], row["entity_id"]) for row in rows],
+            [("mcp:" + CREDENTIAL, unit["id"])],
         )
 
 
