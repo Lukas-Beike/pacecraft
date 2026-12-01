@@ -44,7 +44,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `coach_automatic_turns` | backend/settings.py:SettingsService.save_automatic_turns | - | yes | - | - |
 | `coach_pending_request` | backend/coach/clarification.py:CoachClarificationService.save_question<br>backend/coach/conversation.py:CoachConversationResetService._reset_local<br>backend/coach/tool_execution_service.py:CoachStructuredToolExecutionService._execute_tool<br>backend/coach/turn_failures.py:CoachTurnFailureService._pending_request<br>backend/coach/turn_outcome.py:CoachStructuredOutcomeService._persist_pending | - | yes | - | - |
 | `coach_plan_constraints:<value>` | backend/coach/training_patch.py:CoachTrainingPatchService._store_constraints<br>backend/planning/replacement_service.py:StructuredTrainingPlanReplacementService._copy_constraints | - | yes | - | - |
-| `competition_tombstone:<value>` | backend/db/repositories.py:CompetitionRepository.add_tombstone | backend/db/repositories.py:CompetitionRepository.clear_tombstone_label | yes | - | - |
+| `competition_tombstone:<value>` | backend/db/repositories.py:CompetitionRepository.add_tombstone<br>backend/db/repositories.py:CompetitionRepository.clear_tombstone_label | backend/db/repositories.py:CompetitionRepository.clear_tombstone_label<br>backend/db/snapshot_rows.py:drop_unnamed_labels | yes | - | - |
 | `competition_weather` | backend/weather/competition_forecast.py:CompetitionWeather.refresh | - | yes | - | - |
 | `database_backup_automatic_failure` | backend/backup/wiring.py:build_backup.record_failure | - | yes | - | - |
 | `database_backup_last` | backend/backup/database.py:DatabaseBackupService.record_delivered | - | yes | - | - |

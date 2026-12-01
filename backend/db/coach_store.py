@@ -76,6 +76,29 @@ _KEPT_UNDOABLE = (
 )
 
 
+def snapshot_keys_naming(db: Any, key_prefix: str, ids: Sequence[str]) -> list[str]:
+    """The snapshot keys under ``key_prefix``, newest first, whose turn is not
+    undone and whose text names one of ``ids`` (#4438)."""
+    if not ids:
+        return []
+    names = " OR ".join("instr(kv.value, ?) > 0" for _ in ids)
+    rows = db.execute(
+        "SELECT kv.key FROM kv LEFT JOIN coach_commands c "
+        "ON kv.key = ? || c.client_turn_id "
+        "WHERE substr(kv.key, 1, ?) = ? AND (c.receipt IS NULL "
+        "OR NOT json_valid(c.receipt) "
+        "OR json_extract(c.receipt, '$.change_summary.undone_at') IS NULL) "
+        f"AND ({names}) ORDER BY kv.updated_at DESC",
+        (
+            key_prefix,
+            len(key_prefix),
+            key_prefix,
+            *(json.dumps(str(value)) for value in ids),
+        ),
+    ).fetchall()
+    return [str(row["key"]) for row in rows]
+
+
 def kept_undoable_turns(db: Any, key_prefix: str, limit: int) -> tuple[list[Any], int]:
     """The newest ``limit`` undoable turns whose undo snapshot is still kept
     under ``key_prefix`` plus the turn id, and how many there are (#4432)."""

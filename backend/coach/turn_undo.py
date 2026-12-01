@@ -14,6 +14,15 @@ from backend.errors import AppError
 from backend.history.undo_service import HistoryUndoService
 from backend.runtime.clock import utc_now
 
+# What an undo says of removals a sync had already carried (#4438).
+_PENDING_SYNC_NOTE = (
+    "{count} {entries} schon bei Intervals.icu oder Garmin gelöscht; "
+    "{they} wieder lokal und noch nicht synchronisiert, die nächste "
+    "Synchronisierung legt {it} dort neu an."
+)
+_ONE = {"entries": "Eintrag war", "they": "er ist", "it": "ihn"}
+_MANY = {"entries": "Einträge waren", "they": "sie sind", "it": "sie"}
+
 
 class CoachTurnUndoService:
     """Restore a turn's changes in one transaction, or none of them.
@@ -65,29 +74,39 @@ class CoachTurnUndoService:
                     "Diese Coach-Änderungen können nicht gesammelt zurückgenommen werden.",
                 )
             now = self._now()
-            self._restore_snapshots(db, turn_id, snapshots, now)
+            unlinked = self._restore_snapshots(db, turn_id, snapshots, now)
             history_undo.apply_many(db, changes)
             summary = {**summary, "undone_at": now}
             coach_store.merge_command_receipt(
                 db, turn_id, {"change_summary": summary}, now, only=(), repair=False
             )
-        return {
+        result = {
             "status": "undone",
             "client_turn_id": turn_id,
             "coach_changes": summary,
             "remote_untouched": True,
         }
+        if unlinked:
+            # A removal a sync already carried comes back unsynced (#4438).
+            result["pending_sync"] = unlinked
+            result["sync_note"] = _PENDING_SYNC_NOTE.format(
+                count=unlinked, **(_ONE if unlinked == 1 else _MANY)
+            )
+        return result
 
     def _restore_snapshots(
         self, db: Any, turn_id: str, references: list[Any], now: str
-    ) -> None:
+    ) -> int:
         """Restore the snapshotted calls newest first; the plan moves on and
-        the turn's removals leave the evening digest."""
+        the turn's removals leave the evening digest. The number of rows that
+        come back unlinked and pending (#4438)."""
         if not references:
-            return
+            return 0
         if self._snapshots is None:
             raise AppError(503, "Die MCP-Sicherung ist nicht verfügbar.")
-        for reference in reversed(references):
-            self._snapshots.restore(db, reference)
+        unlinked = sum(
+            self._snapshots.restore(db, reference) for reference in reversed(references)
+        )
         self._snapshots.forget_removed(db, turn_id)
         planning_store.bump_planning_revision(db, now)
+        return unlinked

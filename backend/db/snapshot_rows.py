@@ -9,8 +9,12 @@ caller's connection; transactions stay with the use case.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
+
+from backend.canonical.vocabulary import ProviderId, RemoteEntityKind
+from backend.db.remote_links import RemoteLinkRepository
 
 # table: (key column, remote-link kind, link column, filter)
 _TABLES: dict[str, tuple[str, str | None, str | None, str]] = {
@@ -32,8 +36,15 @@ PLANNING_TABLES = (
     "coach_plan_artifacts",
 )
 COMPETITION_TABLES = ("competitions", "competition_sync_tombstones", "kv")
+# The planning records a plan sync carries to a provider (#4438).
+PLAN_LINK_TABLES = frozenset({"planned_units", "workout_library"})
+INTERVALS = ProviderId.INTERVALS.value
+_REMOTE_LINKS = RemoteLinkRepository()
 KNOWN_TABLES = frozenset(_TABLES)
 SNAPSHOT_LINKS = "_links"
+# The key/value prefix of an MCP turn's undo snapshot (#4432).
+SNAPSHOT_PREFIX = "mcp_snapshot:"
+_LABEL_PREFIX = "competition_tombstone:"
 
 Rows = dict[str, dict[str, dict[str, Any]]]
 
@@ -113,6 +124,47 @@ def restore_snapshot_row(
         db.execute(
             f"INSERT INTO remote_links({', '.join(fields)}) VALUES ({_marks(fields)})",
             [link[field] for field in fields],
+        )
+
+
+def snapshot_names(db: Any, row_id: str) -> bool:
+    """Whether a kept MCP undo snapshot names the row ``row_id`` (#4438)."""
+    return (
+        db.execute(
+            "SELECT 1 FROM kv WHERE substr(key, 1, ?) = ? AND instr(value, ?) > 0 "
+            "LIMIT 1",
+            (len(SNAPSHOT_PREFIX), SNAPSHOT_PREFIX, json.dumps(str(row_id))),
+        ).fetchone()
+        is not None
+    )
+
+
+def drop_unnamed_labels(db: Any) -> None:
+    """Delete the labels kept for skipped competition deletions that no kept
+    MCP undo snapshot names any more (#4438)."""
+    rows = db.execute(
+        "SELECT substr(key, ?) AS label_id FROM kv "
+        "WHERE substr(key, 1, ?) = ? AND instr(value, ?) > 0",
+        (
+            len(_LABEL_PREFIX) + 1,
+            len(_LABEL_PREFIX),
+            _LABEL_PREFIX,
+            json.dumps("skipped"),
+        ),
+    ).fetchall()
+    for row in rows:
+        label_id = str(row["label_id"])
+        if not snapshot_names(db, label_id):
+            db.execute("DELETE FROM kv WHERE key = ?", (_LABEL_PREFIX + label_id,))
+
+
+def mirror_intervals_link(db: Any, table: str, row: dict[str, Any]) -> None:
+    """Derive a restored record's Intervals.icu link from its slots again, as
+    every write of its remote ids does (#4438)."""
+    _key, kind, link_column, _where = _TABLES[table]
+    if kind is not None and link_column is not None:
+        _REMOTE_LINKS.refresh_from_slots(
+            db, RemoteEntityKind(kind), str(row[link_column])
         )
 
 

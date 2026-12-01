@@ -746,6 +746,10 @@ class CompetitionSyncReconcilerTests(unittest.TestCase):
             ],
         )
         self.assertEqual(self.reconciler.records()[0], [])
+        # No MCP undo snapshot names it, so its label goes too (Gitar on #4442).
+        self.assertIsNone(
+            self.stored_kv("competition_tombstone:00000000-0000-0000-0000-0000000000a1")
+        )
 
     def test_app_owned_past_or_paired_event_is_skipped_with_its_reason(self):
         for event_id, changes, reason in (

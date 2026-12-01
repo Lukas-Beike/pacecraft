@@ -1248,8 +1248,26 @@ class CompetitionRepository:
         }
 
     @staticmethod
-    def clear_tombstone_label(db: Any, tombstone_id: str) -> None:
-        KeyValueRepository(str).delete(db, _TOMBSTONE_LABEL_PREFIX + tombstone_id)
+    def clear_tombstone_label(
+        db: Any, tombstone_id: str, skipped: str | None = None
+    ) -> None:
+        """Drop the label of a consumed tombstone; a deletion the sync skipped
+        keeps it with its reason, so an MCP undo knows the remote event still
+        exists (#4438)."""
+        values = KeyValueRepository(str)
+        key = _TOMBSTONE_LABEL_PREFIX + tombstone_id
+        raw = values.get(db, key) if skipped else None
+        try:
+            label = json.loads(raw or "")
+        except ValueError:
+            label = None
+        if not isinstance(label, dict):
+            values.delete(db, key)
+            return
+        db.execute(
+            "UPDATE kv SET value = ? WHERE key = ?",
+            (json.dumps({**label, "skipped": skipped}, ensure_ascii=False), key),
+        )
 
     def delete(self, db: Any, competition_id: str) -> None:
         db.execute("DELETE FROM competitions WHERE id=?", (competition_id,))
