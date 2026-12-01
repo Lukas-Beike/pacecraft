@@ -608,6 +608,12 @@ GARMIN_ASSEMBLY: GarminServices = build_garmin(
     ),
     tokens=GARMIN_TOKENS,
     run_zones=lambda: RUN_LTHR.zones_resolver(),
+    illness_unit_ids=lambda: {
+        local_id
+        for finding in PLAN_GUARD.plan_guard_service().findings()
+        if finding["code"] == "illness_hard"
+        for local_id in finding["local_ids"]
+    },
 )
 APP.garmin = GARMIN_ASSEMBLY
 

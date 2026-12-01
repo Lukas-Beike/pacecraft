@@ -915,6 +915,15 @@ class ProdChecksTests(unittest.TestCase):
                 "intervals": {"units": 2, "without_structure": 1},
                 "unit_name": "text never printed",
             },
+            "garmin_auto_send": {
+                "last_outcome": "ok",
+                "sent_today": 7,
+                "left_off_units": 1,
+                "created": 5,
+                "reconciled": 1,
+                "skipped": {"budget": 2},
+                "unit_name": "text never printed",
+            },
             "garmin_own_workouts": {
                 "total": 5,
                 "past": 1,
@@ -1035,6 +1044,10 @@ class ProdChecksTests(unittest.TestCase):
             "garmin_strength_push": [
                 "garmin.several_exercises 1", "garmin.units 2", "garmin.with_kg 1",
                 "intervals.units 2", "intervals.without_structure 1",
+            ],
+            "garmin_auto_send": [
+                "created 5", 'last_outcome "ok"', "left_off_units 1",
+                "reconciled 1", "sent_today 7", "skipped.budget 2",
             ],
             "garmin_own_workouts": [
                 "future 3", "future_days.days_0_6 2", "future_days.days_28_plus 1",

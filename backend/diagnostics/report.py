@@ -40,6 +40,7 @@ from backend.diagnostics.canonical_read import (
 from backend.diagnostics.history import CoachDiagnosticHistoryService
 from backend.diagnostics.logs import RecentLogEntriesService
 from backend.diagnostics.plan_sync import (
+    summarize_garmin_auto_send,
     summarize_garmin_own_workouts,
     summarize_garmin_removal,
     summarize_garmin_strength_push,
@@ -527,6 +528,10 @@ class DiagnosticReportService:
                 # The Wahoo profile-weight write, counts only (#3559).
                 "wahoo_weight_push": section(
                     "wahoo_weight_push", lambda: summarize_weight_push(db)
+                ),
+                # The automatic Garmin send after a refresh, counts only (#4456).
+                "garmin_auto_send": section(
+                    "garmin_auto_send", lambda: summarize_garmin_auto_send(db)
                 ),
                 # The app's own Garmin workouts, counts only (#4456).
                 "garmin_own_workouts": section(

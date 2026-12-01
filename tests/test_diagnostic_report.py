@@ -240,6 +240,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "wahoo_weight_push",
                 "mcp",
                 "competition_sync",
+                "garmin_auto_send",
                 "garmin_own_workouts",
                 "garmin_strength_push",
                 "recovery_copies",
@@ -425,8 +426,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # nights once (#4017); the adopted zone maximums add one (#4161); the
         # one-time Garmin store counts its history rows (#4135); the app's own
         # Garmin workouts read their links, and the orphans their links and the
-        # remembered exercises (#4456).
-        self.assertEqual(len(self.db.queries), 56)
+        # remembered exercises, and the automatic send its state and the units
+        # removed on purpose (#4456).
+        self.assertEqual(len(self.db.queries), 58)
         self.assertEqual(
             [query.rsplit("FROM ", 1)[1] for query in count_queries],
             [
@@ -449,6 +451,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 # The Wahoo weight push state (#3559).
                 "kv WHERE key = ?",
                 # The Garmin history re-read marker in the Garmin state (#3729).
+                "kv WHERE key = ?",
+                # The automatic Garmin send and its units left off (#4456).
+                "kv WHERE key = ?",
                 "kv WHERE key = ?",
                 "provider_sync_cursors WHERE provider=? AND stream=?",
                 # The one-time Garmin store's history rows (#4135).

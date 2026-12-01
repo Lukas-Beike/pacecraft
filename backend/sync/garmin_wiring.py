@@ -115,12 +115,14 @@ def build_garmin(
     metric_export: Callable[[], dict[str, Any] | None],
     tokens: Any,
     run_zones: Callable[[], Callable[[Mapping[str, Any]], ZoneSettings | None]],
+    illness_unit_ids: Callable[[], set[str]] = set,
 ) -> GarminServices:
     """Garmin services over the live context.
 
     The composition root passes the data root, the history bounds, the sync state
     and daily marker lookups, the Garmin resync gate, the lock wait, the metric
-    export hook, the token store and the run zone lookup.
+    export hook, the token store, the run zone lookup and the units a plan
+    check flags for an illness, which the automatic send leaves (#4456).
     """
     utc_now = runtime_clock.utc_now
     # One change check and one reader per configuration, so the cadence
@@ -198,6 +200,10 @@ def build_garmin(
             gate=resync_gate,
             write_ready=sdk_write_ready_now,
             run_zones=run_zones,
+            auto_candidates=lambda: ctx.planning.planned_unit().list(
+                1000, future_only=True, push_state=True
+            ),
+            illness_unit_ids=illness_unit_ids,
         )
 
     def body_push_service() -> Any:

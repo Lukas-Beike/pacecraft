@@ -66,6 +66,12 @@ WORKOUT_MARKER: Final = "Pacecraft"
 GARMIN_HORIZON_DAYS: Final = 14
 
 
+def unit_token(local_id: str) -> str:
+    """The last description line naming the unit a Garmin workout was sent for,
+    so an upload whose answer was lost is found again instead of repeated."""
+    return f"pacecraft:{local_id}"
+
+
 def beyond_garmin_horizon(planned_date: Any, today: date) -> bool:
     """Whether a unit's day lies after the last day Garmin holds; ``today``
     ``date.min`` (a caller without a day) sets no horizon."""

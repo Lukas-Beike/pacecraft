@@ -153,6 +153,10 @@ class _Service:
         """The Garmin refresh removes past pushed workouts; the double has none."""
         return 0
 
+    def auto_send(self) -> int:
+        """The Garmin refresh sends the waiting units (#4456); the double has none."""
+        return 0
+
     def retry_pending(self) -> int:
         """The Garmin refresh retries pending body writes (#3403); the double has none."""
         return 0

@@ -23,7 +23,8 @@ from typing import Any, Final
 from backend.errors import AppError
 
 # Bump when the document changes for the same unit, so it shows as changed.
-PAYLOAD_VERSION: Final = 1
+# 2: the unit's token line (#4456).
+PAYLOAD_VERSION: Final = 2
 UNSUPPORTED_RUN_REASON: Final = "garmin_run_unsupported"
 _NAME_LIMIT: Final = 80
 _DESCRIPTION_LIMIT: Final = 1000
