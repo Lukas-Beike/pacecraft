@@ -12,9 +12,11 @@ from backend.db.manager import DatabaseManager
 from backend.db.repositories import (
     MANUAL_ORIGIN,
     NUTRIENT_COLUMNS,
+    PRODUCT_SIZE_FIELDS,
     FoodDatabaseEntryRepository,
     database_origin,
     fill_empty_nutrients,
+    own_size_fields,
 )
 from backend.errors import AppError
 
@@ -30,6 +32,7 @@ def food_history_value(entry: dict[str, Any]) -> dict[str, Any]:
         "basis_amount": entry["basis_amount"],
         "basis_unit": entry["basis_unit"],
         **{key: entry["per_100"].get(key) for key in NUTRIENT_COLUMNS},
+        **{key: entry.get(key) for key in PRODUCT_SIZE_FIELDS},
         "filled_fields": entry.get("filled_fields", {}),
     }
 
@@ -150,7 +153,8 @@ class FoodDatabaseMirror:
             {
                 key: value
                 for key, value in target.items()
-                if key in NUTRIENT_COLUMNS and current.get(key) != value
+                if key in (*NUTRIENT_COLUMNS, *PRODUCT_SIZE_FIELDS)
+                and current.get(key) != value
             },
             target.get("filled_fields"),
         )
@@ -169,11 +173,13 @@ def _filled(food: dict[str, Any], stored: dict[str, Any] | None) -> dict[str, An
     """The fresh record, with stored values where it has none on the same basis."""
     if stored is None:
         return food
+    # The athlete's own sizes stay in their columns, never in the database's.
+    own_sizes = own_size_fields(stored.get("filled_fields", {}))
     filled = {
         **{
             key: value
             for key, value in stored.items()
-            if key not in ("fetched_at", "per_100")
+            if key not in ("fetched_at", "per_100", *own_sizes)
         },
         **{key: value for key, value in food.items() if value not in (None, "")},
     }

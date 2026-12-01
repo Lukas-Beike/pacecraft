@@ -262,12 +262,13 @@ class ProductCatalogService:
     def _update_database_food(
         self, food_id: str, payload: dict[str, Any]
     ) -> dict[str, Any]:
-        """Edit the nutrient values of a stored database food.
+        """Edit the nutrient values and sizes of a stored database food.
 
         It stays a database entry: name, brand, EAN and basis belong to the
         database, so a change of them is refused, not silently dropped. Values
-        are checked like those of an own product. Each changed value counts as
-        the athlete's own, which a re-check keeps. The change is in the history.
+        and sizes are checked like those of an own product. Each changed value
+        or size counts as the athlete's own, which a re-check keeps (#4440).
+        The change is in the history.
         """
         payload = payload if isinstance(payload, dict) else {}
         with self._database_manager.unit_of_work() as db:
@@ -280,7 +281,7 @@ class ProductCatalogService:
             ):
                 raise AppError(
                     400,
-                    "Bei einem Datenbankeintrag sind nur die Nährwerte änderbar.",
+                    "Bei einem Datenbankeintrag sind nur Nährwerte, Portion und Packung änderbar.",
                     reason="food_database_field_fixed",
                 )
             values = {
@@ -293,6 +294,7 @@ class ProductCatalogService:
                 for key, value in values.items()
                 if value != entry["per_100"].get(key)
             }
+            values.update(_changed_sizes(entry, payload))
             if values:
                 self._foods.edit_nutrients(db, food_id, values, self._utc_now())
                 change_history.record_change(
@@ -734,6 +736,29 @@ _DATABASE_OWNED_FIELDS = (
     ("basis_amount", "basis_amount"),
     ("basis_unit", "basis_unit"),
 )
+
+
+def _changed_sizes(entry: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """The sizes an edit of a stored database food changes, checked (#4440).
+
+    A size the edit leaves out keeps its value. A food of unknown basis counts
+    like one per portion: no size can be checked against it.
+    """
+    if not any(key in payload for key in PRODUCT_SIZE_FIELDS):
+        return {}
+    basis_unit = entry.get("basis_unit")
+    sizes = product_sizes(
+        {**{key: entry.get(key) for key in PRODUCT_SIZE_FIELDS}, **payload},
+        basis_unit if basis_unit in {"g", "ml"} else "portion",
+        strict=True,
+    )
+    return {
+        f"{size}_{part}": sizes[f"{size}_{part}"]
+        for size in ("portion", "package")
+        if (sizes[f"{size}_amount"], sizes[f"{size}_unit"])
+        != (entry.get(f"{size}_amount"), entry.get(f"{size}_unit"))
+        for part in ("amount", "unit")
+    }
 
 
 def mass_basis(amount: Any, unit: Any) -> float:

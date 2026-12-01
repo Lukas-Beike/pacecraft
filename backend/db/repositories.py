@@ -82,6 +82,21 @@ def database_origin(food_id: str) -> str:
     return _DATABASE_ORIGINS[food_id.split(":", 1)[0]]
 
 
+def own_size_fields(marks: Mapping[str, Any]) -> tuple[str, ...]:
+    """The size columns of a database food that hold the athlete's own size.
+
+    A stored food keeps its database's sizes in ``details``; an edited size goes
+    to the size columns and is marked ``manual``, so it wins, also when emptied,
+    and a re-check keeps it (#4440).
+    """
+    return tuple(
+        f"{size}_{part}"
+        for size in ("portion", "package")
+        if (marks.get(f"{size}_amount") or {}).get("origin") == MANUAL_ORIGIN
+        for part in ("amount", "unit")
+    )
+
+
 def _store_fills(
     db: Any,
     product_id: str,
@@ -354,10 +369,15 @@ class NutritionProductRepository:
             product["provenance"] = json.loads(product["provenance"])
         except KeyError, TypeError, ValueError:
             product["provenance"] = {"kind": product.get("source", "manual")}
+        details = json.loads(product.pop("details"))
         # Which empty fields a database filled, with origin and fetch time.
-        product["filled_fields"] = json.loads(product.pop("details")).get(
-            "filled_fields", {}
-        )
+        product["filled_fields"] = details.get("filled_fields", {})
+        if product.get("origin", "own") != "own":
+            # A database food's sizes are its database's, unless the athlete's own.
+            own = own_size_fields(product["filled_fields"])
+            product.update(
+                (key, details.get(key)) for key in PRODUCT_SIZE_FIELDS if key not in own
+            )
         return product
 
     @staticmethod
@@ -652,8 +672,9 @@ class FoodDatabaseEntryRepository:
     _SELECT = (
         "SELECT id, barcode, name, brand, basis_amount, basis_unit, "
         + ", ".join(NUTRIENT_COLUMNS)
-        + ", source_url, details, fetched_at FROM nutrition_products "
-        "WHERE origin <> 'own'"
+        + ", source_url, details, fetched_at, "
+        + ", ".join(PRODUCT_SIZE_FIELDS)
+        + " FROM nutrition_products WHERE origin <> 'own'"
     )
     _COLUMN_FIELDS = frozenset(
         {
@@ -693,6 +714,9 @@ class FoodDatabaseEntryRepository:
         }
         for field in missing:
             entry.pop(field, None)
+        entry.update(
+            (key, row[key]) for key in own_size_fields(details.get("filled_fields", {}))
+        )
         if row["barcode"] and str(row["id"]).startswith("yazio:"):
             entry["barcode"] = row["barcode"]
         return entry
@@ -858,9 +882,10 @@ class FoodDatabaseEntryRepository:
     def edit_nutrients(
         self, db: Any, food_id: str, values: Mapping[str, Any], edited_at: str
     ) -> None:
-        """Write the athlete's nutrient values; each one is marked ``manual``.
+        """Write the athlete's nutrient values and sizes; each is marked ``manual``.
 
-        An emptied value is no longer marked.
+        An emptied nutrient is no longer marked; an emptied size stays the
+        athlete's, so the database's size does not return (#4440).
         """
         row = db.execute(
             "SELECT details FROM nutrition_products WHERE id=? AND origin <> 'own'",
@@ -871,7 +896,7 @@ class FoodDatabaseEntryRepository:
         details = json.loads(row["details"])
         marks = details.setdefault("filled_fields", {})
         for key, value in values.items():
-            if value is None:
+            if value is None and key in NUTRIENT_COLUMNS:
                 marks.pop(key, None)
             else:
                 marks[key] = {"origin": MANUAL_ORIGIN, "fetched_at": edited_at}

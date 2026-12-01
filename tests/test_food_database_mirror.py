@@ -366,11 +366,25 @@ class FoodDatabaseServiceMirrorTests(MirrorFixture):
     def test_a_re_check_keeps_the_athletes_edit_and_the_favorite(self):
         catalog = self.library().product_catalog
         food_id = f"off:{BARCODE}"
-        self.mirror.store([food()])
+        sizes = {"portion_unit": "g", "package_unit": "g"}
+        self.mirror.store(
+            [{**food(), **sizes, "portion_amount": 25, "package_amount": 400}]
+        )
+        # Open Food Facts' sizes prefill the stored food (#4440).
+        self.assertEqual(
+            [
+                catalog.get_product(food_id)[key]
+                for key in ("portion_amount", "package_amount")
+            ],
+            [25, 400],
+        )
         self.now += timedelta(days=1)
-        catalog.update_product(food_id, {"kcal": 500, "salt_g": 0.2})
+        catalog.update_product(
+            food_id,
+            {"kcal": 500, "salt_g": 0.2, "portion_amount": 40, "portion_unit": "g"},
+        )
         catalog.set_favorite(food_id, True)
-        fresh = food()
+        fresh = {**food(), **sizes, "portion_amount": 30, "package_amount": 450}
         fresh["per_100"] = {**fresh["per_100"], "salt_g": 0.4, "sugar_g": 6}
         self.off.product = lambda barcode: fresh
         self.now += timedelta(days=1)
@@ -382,7 +396,26 @@ class FoodDatabaseServiceMirrorTests(MirrorFixture):
             {key: refreshed["per_100"][key] for key in ("kcal", "salt_g", "sugar_g")},
             {"kcal": 500, "salt_g": 0.2, "sugar_g": 6},
         )
-        self.assertEqual(sorted(refreshed["filled_fields"]), ["kcal", "salt_g"])
+        # So do the sizes: the athlete's portion stays, the package follows the database.
+        self.assertEqual(
+            [refreshed[key] for key in ("portion_amount", "package_amount")], [40, 450]
+        )
+        # An emptied size stays empty: the database's size does not return.
+        catalog.update_product(food_id, {"package_amount": None, "package_unit": None})
+        self.now += timedelta(days=1)
+        self.service.refresh_stored(food_id)
+        listed = catalog.get_product(food_id)
+        self.assertEqual(
+            [
+                listed[key]
+                for key in ("portion_amount", "portion_unit", "package_amount")
+            ],
+            [40, "g", None],
+        )
+        self.assertEqual(
+            sorted(refreshed["filled_fields"]),
+            ["kcal", "portion_amount", "portion_unit", "salt_g"],
+        )
         self.assertEqual(
             {mark["origin"] for mark in refreshed["filled_fields"].values()},
             {"manual"},

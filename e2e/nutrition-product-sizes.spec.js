@@ -68,6 +68,25 @@ test("@responsive an own product keeps editable sizes with the Coach off", async
   expect(requests[0]).toMatchObject({ method: "PUT", body: { id: "own-sizes", portion_amount: 40, package_amount: 500 } });
 });
 
+test("@responsive a database product shows Open Food Facts' sizes and takes the athlete's own", async ({ page }) => {
+  const stored = { ...OWN, id: HIT.id, name: "Haferdrink", origin: "open_food_facts", source: "open_food_facts", barcode: HIT.barcode, basis_unit: "ml", fetched_at: "2026-11-20", portion_amount: 250, portion_unit: "ml", package_amount: 1000, package_unit: "ml" };
+  const requests = await coachOffWithProducts(page, [stored]);
+  await page.locator("#nutritionProducts details[data-section=\"all\"] summary").click();
+  await page.getByRole("button", { name: /Produkt bearbeiten: Haferdrink/ }).click();
+  const editor = page.locator("#nutritionExtraction");
+  // Name, EAN and basis stay the database's; the prefilled sizes stay editable (#4440).
+  await expect(editor.locator('[name="name"]')).toBeDisabled();
+  await expect(editor.locator('[name="basis_unit"]')).toBeDisabled();
+  await expect(editor.getByLabel("Portion (ml)")).toHaveValue("250");
+  await expect(editor.getByLabel("Packung (ml)")).toHaveValue("1000");
+  await editor.locator('[name="portion_amount"]').fill("200");
+  await editor.locator('[name="package_amount"]').fill("");
+  await editor.getByRole("button", { name: "Nährwerte speichern" }).click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]).toMatchObject({ method: "PUT", body: { id: HIT.id, portion_amount: 200, portion_unit: "ml", package_amount: null, package_unit: null } });
+  expect(requests[0].body).not.toHaveProperty("name");
+});
+
 test("@responsive a barcode hit saved locally takes portion and package size with the Coach off", async ({ page }) => {
   const requests = await coachOffWithProducts(page);
   await page.evaluate(() => lookupNutritionProduct("4006381333931"));

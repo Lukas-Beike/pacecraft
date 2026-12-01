@@ -308,6 +308,8 @@ class NutritionProductHistoryTests(unittest.TestCase):
             "basis_amount": 100,
             "basis_unit": "g",
             "per_100": {"kcal": 60, "carbs_g": 4, "protein_g": 11},
+            "portion_amount": 150,
+            "portion_unit": "g",
         }
         # The product exists first, so only a re-check can fill its gaps.
         own = self.catalog.save_product(
@@ -327,6 +329,16 @@ class NutritionProductHistoryTests(unittest.TestCase):
             (entry["per_100"]["kcal"], entry["per_100"].get("fat_g")), (60, None)
         )
         self.assertEqual(entry["filled_fields"], {})
+        # Undo of a size edit brings the database's size back (#4440).
+        _, size_edit = self.collected(
+            lambda: self.catalog.update_product(
+                food["id"], {"portion_amount": None, "portion_unit": None}
+            )
+        )
+        self.assertIsNone(self.stored_food(food["id"])["portion_amount"])
+        self.undo(size_edit)
+        entry = self.stored_food(food["id"])
+        self.assertEqual((entry["portion_amount"], entry["filled_fields"]), (150, {}))
         # Undo of a second edit keeps the first edit and its mark, so a later
         # re-check still keeps the athlete's value.
         self.catalog.update_product(food["id"], {"kcal": 65})
