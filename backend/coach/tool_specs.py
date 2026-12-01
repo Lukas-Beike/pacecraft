@@ -172,7 +172,13 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         mcp=MCP_READ,
         requirements=("training-plans-and-adaptation/TP4",),
     ),
-    _read("get_sync_job", SYNC, requirements=("coach-context-and-provenance/CP6",)),
+    # Over MCP only a job an MCP call queued, as status and counts (#4402).
+    _read(
+        "get_sync_job",
+        SYNC,
+        mcp=MCP_READ_WRITE,
+        requirements=("coach-context-and-provenance/CP6",),
+    ),
     # It contacts the provider (a Garmin check logs in), so it is no plain read:
     # only a turn started by the athlete's own message offers it.
     ToolSpec(

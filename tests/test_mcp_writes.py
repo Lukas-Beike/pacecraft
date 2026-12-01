@@ -776,19 +776,43 @@ class McpWriteTests(unittest.TestCase):
         turns = {turn["client_turn_id"]: turn for turn in self.service.recent_turns()}
         self.assertTrue(turns[bulk_turn]["undoable"])
         job = synced["sync_job_id"]
+        # Any writing access reads that job, as status and counts only.
+        for authority in ("read_write", "full"):
+            self.service._limits = _limits(self, authority)
+            seen = self.call("get_sync_job", {"job_id": job})["job"]
+            self.assertEqual(
+                {key: seen[key] for key in ("id", "type", "status")},
+                {"id": job, "type": "competition_push", "status": "queued"},
+            )
+            self.assertEqual(
+                set(seen), {"id", "provider", "type", "status", "progress"}
+            )
+        unknown = self.call("get_sync_job", {"job_id": "job-of-the-app"})
+        self.assertEqual(unknown["gate_reason"], "sync_job_unknown")
         step = _steps(synced)[-1]
         self.assertEqual(step["sync_job_ids"], [job])
         self.assertTrue(step["mcp_full"])
         self.assertIs(step["request"]["remote_write"], True)
-        # Outside 28 days: refused before a job, its reservation kept.
+        # Outside 28 days: refused before a job.
         _race("r2", "2026-10-20")
         self.clock.value += mcp_writes.REPLAY_SECONDS + 1
         refused = self.call("sync_competitions", _sync())
         self.assertEqual(refused["reason"], "mcp_sync_bounds")
         self.assertEqual(_jobs(), {job: ("queued", None)})
-        self.assertEqual(len(_state()["full_caps"]["remote"]), 2)
-        # A revoke cancels the queued job of its own credential only.
+        # Its bounds come before its cap: the refusal spends no slot.
+        self.assertEqual(len(_state()["full_caps"]["remote"]), 1)
+        # A revoke cancels the queued job of its own credential only, and keeps
+        # its record when the cancel fails.
         self.assertEqual(self.service.cancel_jobs("other"), 0)
+
+        def unavailable(_jobs: list[str]) -> tuple[int, list[str]]:
+            raise RuntimeError("synthetic queue failure")
+
+        self.service._limits.cancel_queued = unavailable
+        with self.assertRaises(RuntimeError):
+            self.service.cancel_jobs(CREDENTIAL)
+        self.assertEqual([entry["job"] for entry in _state()["full_jobs"]], [job])
+        self.service._limits.cancel_queued = self.cancel_queued
         self.assertEqual(self.service.cancel_jobs(CREDENTIAL), 1)
         self.assertEqual(_jobs(), {job: ("failed", "credential_revoked")})
         self.assertEqual(_state()["full_jobs"], [])

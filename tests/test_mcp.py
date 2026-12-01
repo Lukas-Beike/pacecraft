@@ -47,6 +47,7 @@ _READ_WRITE = {
     "apply_workout_library_plan",
     "calculate_food_nutrition",
     "confirm_activity_session",
+    "get_sync_job",
     "log_nutrition_template",
     "lookup_food",
     "manage_training_templates",

@@ -1501,7 +1501,7 @@ class SyncJobStoreTests(unittest.TestCase):
         cancelled = self.store.cancel_queued(
             [queued["id"], queued["id"], running["id"], "missing"], "credential_revoked"
         )
-        self.assertEqual(cancelled, 1)
+        self.assertEqual(cancelled, (1, [running["id"]]))
         state = self.store.state(queued["id"])
         self.assertEqual(
             (state["status"], state["error_class"]), ("failed", "credential_revoked")
@@ -1510,6 +1510,28 @@ class SyncJobStoreTests(unittest.TestCase):
         self.assertEqual(self.store.state(running["id"])["status"], "running")
         # The athlete may still retry it explicitly.
         self.assertEqual(self.store.resolve(queued["id"])["status"], "queued")
+
+    def test_a_cancelled_running_job_fails_when_it_returns_to_the_queue(self):
+        job, _ = self.enqueue()
+        other, _ = self.enqueue("wahoo")
+        claimed = self.store.claim()
+        self.assertEqual(claimed["id"], job["id"])
+        self.assertEqual(
+            self.store.cancel_queued([job["id"]], "credential_revoked"),
+            (0, [job["id"]]),
+        )
+        # The run in flight is left alone; its retry never runs.
+        self.assertTrue(
+            self.store.requeue(claimed, "network_error", "Retry later.", self.now)
+        )
+        self.assertEqual(self.store.claim()["id"], other["id"])
+        state = self.store.state(job["id"])
+        self.assertEqual(
+            (state["status"], state["error_class"]), ("failed", "credential_revoked")
+        )
+        # The athlete's own retry runs it, as its own requester.
+        self.assertEqual(self.store.resolve(job["id"])["requested_by"], "test")
+        self.assertEqual(self.store.claim()["id"], job["id"])
 
     def test_resolve_rejects_missing_and_nonfailed_jobs(self):
         with self.assertRaises(SyncJobNotFoundError):

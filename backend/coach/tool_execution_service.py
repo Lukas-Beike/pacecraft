@@ -73,6 +73,22 @@ class CoachStructuredToolExecutionService:
             notes = guard.verify(before, accepted)
         return {**result, "plan_check_notes": notes} if notes else result
 
+    def check_mcp_sync(
+        self, name: str, arguments: dict[str, Any], action: dict[str, Any]
+    ) -> None:
+        """Refuse a full MCP credential's sync past its bounds before its cap is
+        spent; its run binds the stored state and checks them again (#4402)."""
+        # Nothing is kept from this check: the run binds its own turn.
+        self._proposal_creation.prepare_remote_write(
+            name,
+            arguments,
+            action,
+            conversation_id="mcp",
+            client_turn_id="mcp",
+            session_csrf_hash="mcp",
+            card=False,
+        )
+
     def _execute_tool(
         self,
         metadata: dict[str, Any],

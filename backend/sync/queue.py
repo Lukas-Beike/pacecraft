@@ -140,9 +140,12 @@ class SyncJobQueueService:
             self._wake_event.set()
         return resumed
 
-    def cancel_queued(self, job_ids: builtins.list[str]) -> int:
-        """Fail the jobs a revoked MCP credential queued that have not started
-        (#4402); the athlete may retry one explicitly."""
+    def cancel_queued(
+        self, job_ids: builtins.list[str]
+    ) -> tuple[int, builtins.list[str]]:
+        """Fail the jobs a revoked MCP credential queued that have not started,
+        and those still running once they return to the queue (#4402); the
+        athlete may retry one explicitly. Returns the count and the running ids."""
         with self._maintenance_gate.operation():
             return self._store.cancel_queued(job_ids, "credential_revoked")
 

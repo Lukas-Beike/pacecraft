@@ -608,6 +608,12 @@ def bounded_progress(items: Sequence[Mapping[str, Any]]) -> tuple[int, int]:
     return completed, total
 
 
+# A running job a cancel reached keeps running; its requester gains this mark
+# and the error class, so it fails at its next claim instead of running again,
+# unless the athlete retries it (#4402).
+_CANCEL_MARK = "!"
+
+
 class SyncJobStore:
     """Durable, provider-independent persistence for resumable sync jobs."""
 
@@ -870,7 +876,7 @@ class SyncJobStore:
         hold_backfill = self._foreground_busy is not None and self._foreground_busy()
         held = tuple(self._held_providers()) if self._held_providers else ()
         due = (
-            "SELECT id FROM sync_jobs WHERE status='queued' "
+            "SELECT id, requested_by FROM sync_jobs WHERE status='queued' "
             "AND (available_at IS NULL OR available_at<=?) "
             + (f"AND type NOT IN {_BACKFILL_TYPES_SQL} " if hold_backfill else "")
             # Placeholders only; the provider names are bound parameters.
@@ -883,6 +889,10 @@ class SyncJobStore:
                 return None
         with self._database_manager.unit_of_work() as db:
             candidate = db.execute(due, (now, *held)).fetchone()
+            while candidate and _CANCEL_MARK in candidate["requested_by"]:
+                error_class = candidate["requested_by"].partition(_CANCEL_MARK)[2]
+                self._fail_queued(db, candidate["id"], error_class, now)
+                candidate = db.execute(due, (now, *held)).fetchone()
             if not candidate:
                 return None
             job_id = candidate["id"]
@@ -1181,34 +1191,49 @@ class SyncJobStore:
             )
             return True
 
-    def cancel_queued(self, job_ids: Collection[str], error_class: str) -> int:
-        """Fail the given jobs that have not started; return how many.
+    def cancel_queued(
+        self, job_ids: Collection[str], error_class: str
+    ) -> tuple[int, builtins.list[str]]:
+        """Fail the given jobs that have not started; return how many, and the
+        ids of those still running.
 
-        A running or finished job is left as it is: its effect may be under way.
+        A running job is left to finish: its effect may be under way. Should it
+        return to the queue (a retry, a deferral or a restart), it fails at the
+        next claim instead of running again (#4402).
         """
         now = self._now()
-        cancelled = 0
+        cancelled, running = 0, []
         with self._database_manager.unit_of_work() as db:
             for job_id in dict.fromkeys(job_ids):
                 job = db.execute(
                     "SELECT status FROM sync_jobs WHERE id=?", (job_id,)
                 ).fetchone()
-                if job is None or job["status"] != "queued":
-                    continue
-                self._transition(
-                    db,
-                    job_id,
-                    "queued",
-                    "failed",
-                    {"finished_at": now, "error_class": error_class, "updated_at": now},
-                )
-                db.execute(
-                    "UPDATE sync_job_items SET status='failed', error_class=?, "
-                    "updated_at=? WHERE job_id=? AND status='queued'",
-                    (error_class, now, job_id),
-                )
-                cancelled += 1
-        return cancelled
+                status = job["status"] if job else None
+                if status == "queued":
+                    self._fail_queued(db, job_id, error_class, now)
+                    cancelled += 1
+                elif status == "running":
+                    running.append(job_id)
+                    db.execute(
+                        "UPDATE sync_jobs SET requested_by=requested_by || ? "
+                        "WHERE id=? AND instr(requested_by, ?)=0",
+                        (_CANCEL_MARK + error_class, job_id, _CANCEL_MARK),
+                    )
+        return cancelled, running
+
+    def _fail_queued(self, db: Any, job_id: str, error_class: str, now: str) -> None:
+        self._transition(
+            db,
+            job_id,
+            "queued",
+            "failed",
+            {"finished_at": now, "error_class": error_class, "updated_at": now},
+        )
+        db.execute(
+            "UPDATE sync_job_items SET status='failed', error_class=?, "
+            "updated_at=? WHERE job_id=? AND status='queued'",
+            (error_class, now, job_id),
+        )
 
     def resolve(self, job_id: str) -> dict[str, Any]:
         now = self._now()
@@ -1224,6 +1249,13 @@ class SyncJobStore:
                 raise SyncJobInvalidStateError(
                     "Only failed or partial sync jobs can be resolved."
                 )
+            # The athlete's own retry runs, a cancel before it notwithstanding.
+            db.execute(
+                "UPDATE sync_jobs SET requested_by="
+                "substr(requested_by, 1, instr(requested_by, ?) - 1) "
+                "WHERE id=? AND instr(requested_by, ?)>0",
+                (_CANCEL_MARK, job_id, _CANCEL_MARK),
+            )
             self._transition(
                 db,
                 job_id,

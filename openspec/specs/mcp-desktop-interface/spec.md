@@ -452,7 +452,7 @@ The system SHALL offer a third MCP credential scope `full` ("Vollzugriff", athle
 
 #### Scenario: Revoke cancels queued jobs
 - **WHEN** the athlete revokes a credential whose calls queued sync or refresh jobs
-- **THEN** under the write lock every such job that has not started fails with `credential_revoked` and can be retried only explicitly; a running or finished job is left as it is, and another credential's jobs stay queued
+- **THEN** under the write lock every such job that has not started fails with `credential_revoked` and can be retried only explicitly; a running job finishes but fails at its next claim if it returns to the queue, a finished one is left as it is, another credential's jobs stay queued, and a failed cancel keeps the record of the jobs
 
 Evidence:
 - `backend/coach/mcp_credentials.py:McpCredentialStore.authority_of`
@@ -472,10 +472,11 @@ Evidence:
 - `tests/test_mcp.py:EndpointTests.test_settings_routes_create_list_and_revoke`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_full_sync_is_bounded_capped_announced_and_cancelled_on_revoke`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_authority_is_read_from_the_store_with_its_bound_client`
+- `tests/test_sync_jobs.py:SyncJobStoreTests.test_a_cancelled_running_job_fails_when_it_returns_to_the_queue`
 - `tests/test_sync_jobs.py:SyncJobStoreTests.test_cancel_fails_only_jobs_that_have_not_started`
 
 ### Requirement: MD15 Full-scope caps, snapshots and visibility
-The system SHALL cap a full credential's operations over a rolling 24 hours across credentials, reserved before the call runs or queues a job and never refunded: 3 bulk, 3 approvals, 4 syncs, 4 refreshes (#4402); SHALL bound its syncs before a job is queued; SHALL snapshot the planning rows each bulk call changes; and SHALL mark its turns "Vollzugriff" and push bulk calls, approvals, syncs with their counts and cap hits as `mcp_action` without a switch.
+The system SHALL cap a full credential's operations over a rolling 24 hours across credentials, reserved before the call runs or queues a job and never refunded: 3 bulk, 3 approvals, 4 syncs, 4 refreshes (#4402); SHALL bound its syncs before their cap is spent; SHALL snapshot the planning rows each bulk call changes; and SHALL mark its turns "Vollzugriff" and push bulk calls, approvals, syncs with their counts and cap hits as `mcp_action` without a switch.
 
 #### Scenario: Cap reached
 - **WHEN** a full credential's bulk call or approval would pass its rolling 24-hour cap
@@ -501,9 +502,13 @@ The system SHALL cap a full credential's operations over a rolling 24 hours acro
 - **WHEN** a full credential runs `start_intervals_plan_sync`, `sync_competitions` or `push_strength_to_garmin`
 - **THEN** it runs without a card only when every unit or competition it sends or deletes is dated today to 28 days ahead, a plan sync is `created` or `selected` and no repair, it carries at most 14 deletions at Intervals.icu and at most 7 removals of the app's own linked Garmin workouts; otherwise it is refused with guidance naming the app before a job is queued, and the receipt and an `mcp_action` push name its created, changed and deleted counts
 
+#### Scenario: Status of a queued job
+- **WHEN** a `read_write` or `full` credential calls `get_sync_job`
+- **THEN** it answers only for a job an MCP call queued (kept for a revoke, or a step of the open MCP turn), with its id, provider, type, status and progress, never its payload or provider text; any other job is refused with `sync_job_unknown`
+
 #### Scenario: Sync and refresh caps
 - **WHEN** a full credential's sync or refresh would pass 4 within 24 rolling hours
-- **THEN** it is denied with `cap_exceeded` before a job is queued; a refused or failed sync still counts, a job retry by the sync worker counts nothing, and a refresh keeps its receipted step without a push or domain budget and never runs a full resync
+- **THEN** it is denied with `cap_exceeded` before a job is queued; a sync its bounds refuse spends nothing, a failed one still counts, a job retry by the sync worker counts nothing, and a refresh keeps its receipted step without a push or domain budget and never runs a full resync
 
 Evidence:
 - `backend/coach/mcp_snapshots.py:McpSnapshotStore.restore`
@@ -511,6 +516,7 @@ Evidence:
 - `backend/coach/mcp_writes.py:McpWriteService._admit`
 - `backend/coach/mcp_writes.py:McpWriteService._announce`
 - `backend/coach/mcp_writes.py:McpWriteService._reserve`
+- `backend/coach/mcp_writes.py:McpWriteService._sync_job`
 - `backend/coach/mcp_writes.py:McpWriteService.recent_turns`
 - `backend/coach/proposal_creation.py:CoachProposalCreationService.mcp_sync_bounds`
 - `backend/coach/turn_undo.py:CoachTurnUndoService.undo`

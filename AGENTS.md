@@ -112,12 +112,12 @@ Overview, setup and operations: `README.md`.
   deletions it carries; an explicit Garmin removal keeps its card (#2342).
   Named exception (athlete, 2026-11-30, #4389, #4402): MCP credentials replace the
   stored message: read_write for budgeted local writes and the #3403/#3559 body
-  push; full, capped from one client, also for planning bulk, whole plans, a named
+  push; full, capped from one client, also planning bulk, whole plans, a named
   preview approval, bounded Intervals.icu/Garmin syncs and a normal refresh
   (remote-write and replan bullets too); never local deletes, archives but a
-  replace's old plan, illness override or clearing; read never writes; no guard
-  trusts the client. Phone path: Remote Control into Claude Code on the athlete's
-  machine.
+  replace's old plan, illness override or clearing, other syncs; read never
+  writes; no guard trusts the client. Phone: Remote Control into Claude Code on
+  the athlete's machine.
 - Explicit current-data requests refresh through existing sync before coaching
   where supported; do not refresh every chat unconditionally.
 - Preserve explicit model selection; verify options/defaults against provider code

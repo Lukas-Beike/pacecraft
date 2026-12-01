@@ -121,6 +121,9 @@ _REPLAYED_NOTICE = (
 _FULL = "full"
 # The jobs full calls queued, kept for a revoke to cancel those not yet run.
 _JOBS_KEPT = 50
+# A queued job over MCP: its status and counts, no payload or provider text.
+_JOB_TOOL = "get_sync_job"
+_JOB_FIELDS = ("id", "provider", "type", "status", "progress")
 
 
 class McpWriteLimits:
@@ -135,7 +138,9 @@ class McpWriteLimits:
         *,
         illness: Callable[[], str],
         notify: Callable[[Notification], Any],
-        cancel_queued: Callable[[list[str]], int] = lambda _jobs: 0,
+        cancel_queued: Callable[[list[str]], tuple[int, list[str]]] = (
+            lambda _jobs: (0, [])
+        ),
     ) -> None:
         self.lock = threading.Lock()
         self.authority_of = authority_of
@@ -405,6 +410,8 @@ class McpWriteService:
             raise AppError(
                 429, "Zu viele Aufrufe dieses Werkzeugs.", reason="rate_limited"
             )
+        if name == _JOB_TOOL:
+            return self._sync_job(credential_id, arguments)
         if name in READ_ONLY_TOOLS:
             # A food lookup writes nothing: no lock around its network call.
             return self._call(credential_id, False, name, arguments)
@@ -416,6 +423,28 @@ class McpWriteService:
             result = self._call(credential_id, authority == _FULL, name, arguments)
         self._deliver()
         return result
+
+    def _sync_job(
+        self, credential_id: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        """A job an MCP call queued (kept for a revoke, or a step of the open
+        turn): its status and counts only, never its payload or provider text."""
+        with self._database_manager().reader() as db:
+            state = self._state(db)
+            _turn_id, receipts = self._open_turn(db, state)
+        known = {str(job.get("job")) for job in _jobs(state)} | {
+            str(job) for step in receipts for job in step.get("sync_job_ids") or []
+        }
+        if str(arguments.get("job_id") or "") not in known:
+            return _denied("sync_job_unknown", MCP_GUIDANCE)
+        result = self._call(credential_id, False, _JOB_TOOL, arguments)
+        job = result.get("job")
+        if not isinstance(job, dict):
+            return result
+        return {
+            "ok": True,
+            "job": {key: job.get(key) for key in _JOB_FIELDS},
+        }
 
     def _request(
         self, name: str, full: bool, arguments: dict[str, Any]
@@ -492,15 +521,16 @@ class McpWriteService:
                 **metadata["arguments"],
                 "_request": action.get("request"),
             }
-            kind, denial = self._admit(name, full, gate, gate_arguments, state)
+            # Read by the adaptive apply's MCP approval rule and the sync
+            # bounds (#4402).
+            action["mcp_full"] = full
+            kind, denial = self._admit(name, full, gate, gate_arguments, action, state)
             if denial is not None:
                 return denial
             if kind == REMOTE and turn_id is None:
                 # A sync binds to the turn it opens, a new one after a bulk
                 # call closed its own (#4402).
                 turn_id = MCP_TURN_PREFIX + self._new_id()
-            # Read by the adaptive apply's MCP approval rule (#4402).
-            action["mcp_full"] = full
             flags = _flags(full, kind)
             if kind == "bulk":
                 # Its own MCP turn, so its snapshot stays the turn's whole undo
@@ -562,6 +592,7 @@ class McpWriteService:
         full: bool,
         gate: CoachTurnWriteGate,
         arguments: dict[str, Any],
+        action: dict[str, Any],
         state: dict[str, Any],
     ) -> tuple[str | None, dict[str, Any] | None]:
         """The call's capped kind and its denial: the day's domain budget, the
@@ -580,6 +611,9 @@ class McpWriteService:
         denial = gate.denial(name, arguments)
         if denial is not None:
             return kind, denial
+        if kind == REMOTE:
+            # The bounds before the cap: a refused sync spends no slot (#4402).
+            self._execution.check_mcp_sync(name, arguments, action)
         if kind is not None and not self._reserve(kind):
             self._push(
                 f"cap:{kind}:{_iso(self._now())[:13]}", "Über MCP: Limit erreicht"
@@ -753,24 +787,30 @@ class McpWriteService:
 
     def cancel_jobs(self, credential_id: str) -> int:
         """Cancel the jobs a revoked credential's calls queued that have not
-        started (#4402); a running or finished job is left as it is. Under the
-        write lock, so a call that was running records its job first."""
+        started (#4402); one still running fails if it returns to the queue.
+        Under the write lock, so a call that was running records its job first.
+        It fails closed: the entries go only after the cancel, and a running
+        job's entry stays."""
         with self._limits.lock:
-            with self._database_manager().unit_of_work() as db:
-                state = self._state(db)
-                entries = _jobs(state)
+            with self._database_manager().reader() as db:
                 jobs = [
                     str(job.get("job"))
-                    for job in entries
+                    for job in _jobs(self._state(db))
                     if job.get("credential") == credential_id
                 ]
-                if not jobs:
-                    return 0
+            if not jobs:
+                return 0
+            cancelled, running = self._limits.cancel_queued(jobs)
+            with self._database_manager().unit_of_work() as db:
+                state = self._state(db)
                 state["full_jobs"] = [
-                    job for job in entries if job.get("credential") != credential_id
+                    job
+                    for job in _jobs(state)
+                    if job.get("credential") != credential_id
+                    or job.get("job") in running
                 ]
                 self._key_values.set(db, _STATE_KEY, json.dumps(state))
-            return self._limits.cancel_queued(jobs)
+            return cancelled
 
     def budget_use(self, db: Any) -> dict[str, Any]:
         """Today's use of each domain budget, counts only (#4401)."""
