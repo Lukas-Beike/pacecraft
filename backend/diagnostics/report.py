@@ -531,7 +531,10 @@ class DiagnosticReportService:
                 ),
                 # The automatic Garmin send after a refresh, counts only (#4456).
                 "garmin_auto_send": section(
-                    "garmin_auto_send", lambda: summarize_garmin_auto_send(db)
+                    "garmin_auto_send",
+                    lambda: summarize_garmin_auto_send(
+                        db, date.fromisoformat(self._local_today(athlete_profile()))
+                    ),
                 ),
                 # The app's own Garmin workouts, counts only (#4456).
                 "garmin_own_workouts": section(

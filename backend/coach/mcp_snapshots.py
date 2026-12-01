@@ -20,9 +20,10 @@ carried to the provider is the one change it accepts (#4438): a unit or
 template it removed that differs only in what a sync writes, or a
 competition whose tombstone the sync consumed, comes back unlinked and
 pending, with only the remote copies that still exist, so the next sync
-creates it there again. A unit the call left linked at Garmin whose link the
-removal after a Garmin refresh has since dropped (#4456) comes back as it was,
-without that link.
+creates it there again. A unit whose Garmin link alone changed since, which the
+removal or the automatic send after a Garmin refresh does (#4456), comes back
+as it was with the Garmin copy Garmin holds now; the undo waits while a Garmin
+refresh is queued or running.
 Snapshots are kept 30 days and the newest 3 always; the confirmed local data
 purge deletes the whole key/value table and with it every snapshot.
 """
@@ -337,10 +338,19 @@ def _put_back(db: Any, current: Rows, rows: list[tuple[str, str, Any, str]]) -> 
     unlinked = 0
     for table, row_id, item, since in rows:
         row = item["before"]
-        if row is not None and since == "garmin_removed":
-            # Its workout is gone at Garmin: the unit comes back without it.
-            rows_store.restore_snapshot_row(db, table, row_id, _without_garmin(row))
-            unlinked += bool(_garmin_links(row))
+        if row is not None and since == "garmin_moved":
+            # The unit comes back as it was with the Garmin copy Garmin holds
+            # now; the next refresh sends it again or removes it (#4456).
+            held = current.get(table, {}).get(row_id) or {}
+            restored = {
+                **_without_garmin(row),
+                rows_store.SNAPSHOT_LINKS: [
+                    *_without_garmin(row)[rows_store.SNAPSHOT_LINKS],
+                    *_garmin_links(held),
+                ],
+            }
+            rows_store.restore_snapshot_row(db, table, row_id, restored)
+            unlinked += _garmin_links(held) != _garmin_links(row)
             continue
         carried = since == "carried" or (consumed and table == "competitions")
         if row is None or not carried:
@@ -370,7 +380,9 @@ def _require_no_sync(db: Any, tables: tuple[str, ...]) -> None:
     """Refuse an undo while a sync job that writes these tables is queued or
     running: its removal at the provider would race the restore (#4432)."""
     types = sorted({_SYNC_JOBS[table] for table in tables if table in _SYNC_JOBS})
-    if any(
+    # A Garmin refresh removes and sends Garmin copies of units (#4456).
+    garmin = "planned_units" in tables and has_active_job(db, _GARMIN, "refresh")
+    if garmin or any(
         has_active_job(db, provider, kind) for kind in types for provider in PROVIDERS
     ):
         raise AppError(
@@ -396,12 +408,8 @@ def _since(current: Rows, table: str, row_id: str, item: Any) -> str:
         return _consumed(now, item)
     if now is not None and _digest(_settled(now)) == item.get("settled"):
         return "carried"
-    if (
-        now is not None
-        and not _garmin_links(now)
-        and _digest(_without_garmin(now)) == item.get("garmin_free")
-    ):
-        return "garmin_removed"
+    if now is not None and _digest(_without_garmin(now)) == item.get("garmin_free"):
+        return "garmin_moved"
     return "changed"
 
 
@@ -491,10 +499,10 @@ def _without_garmin(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _garmin_free(table: str, new: dict[str, Any] | None) -> dict[str, str]:
-    """The digest, without its Garmin link, of a unit the call left linked
-    there: the removal after a Garmin refresh may drop that link (#4456), which
-    the undo then accepts."""
-    if table != "planned_units" or new is None or not _garmin_links(new):
+    """The digest, without its Garmin links, of a unit the call left: the
+    removal and the automatic send after a Garmin refresh change only that
+    link (#4456), which the undo then accepts as one rule."""
+    if table != "planned_units" or new is None:
         return {}
     return {"garmin_free": _digest(_without_garmin(new))}
 

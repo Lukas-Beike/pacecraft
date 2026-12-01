@@ -6,6 +6,7 @@ import json
 import unittest
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
@@ -1419,7 +1420,9 @@ class AutoSendTests(PushHarness):
         self.assertEqual(units[:7], sorted(u for u in units if self.link(u)))
         self.assertEqual({"budget": 2}, self.state()["last"]["skipped"])
         with self.database_manager.reader() as db:
-            report = summarize_garmin_auto_send(db)
+            report = summarize_garmin_auto_send(db, TODAY)
+            # A later day has sent nothing yet.
+            later = summarize_garmin_auto_send(db, date(2026, 11, 7))
         self.assertEqual(
             (7, 7, 2, "ok"),
             (
@@ -1430,6 +1433,7 @@ class AutoSendTests(PushHarness):
             ),
         )
         self.assertNotIn(units[0], json.dumps(report))
+        self.assertEqual(0, later["sent_today"])
         self.assertEqual(2, self.service.auto_send())
         self.assertEqual(0, self.service.auto_send())
         self.assertIsNone(self.link(U1))
@@ -1522,6 +1526,90 @@ class AutoSendTests(PushHarness):
 
         self.assertEqual(2, upload.call_count)
         self.assertEqual({"failed_today": 1}, self.state()["last"]["skipped"])
+
+    def test_a_failing_unit_goes_last_and_backs_off_over_days(self) -> None:
+        # Fable on #4466: failures never starve the others, and a unit that keeps
+        # failing waits 1, 2, 4 ... days.
+        self.insert(U1, {**UNIT, "date": "2026-11-06"})
+        self.insert(U2, {**UNIT, "name": "Kraft B", "date": "2026-11-08"})
+        upload = self.garmin.upload_workout
+
+        def refuse_first(document):
+            if document["workoutName"] == "Kraft A":
+                raise _http_error(400)
+            return upload(document)
+
+        with (
+            patch.object(self.garmin, "upload_workout", side_effect=refuse_first),
+            patch(f"{GarminStrengthPushService.__module__}._AUTO_PER_RUN", 1),
+        ):
+            self.assertEqual(0, self.service.auto_send())  # U1, the nearest, fails
+            self.assertEqual(1, self.service.auto_send())  # U2 goes before it now
+            self.assertEqual(0, self.service.auto_send())  # U1's second attempt
+            self.assertEqual(0, self.service.auto_send())
+            self.assertEqual({"failed_today": 1}, self.state()["last"]["skipped"])
+            # A second failing day makes it wait two days.
+            self.update(U1, {**UNIT, "date": "2026-11-12"})
+            for day, tried in (
+                (date(2026, 11, 7), 2),
+                (date(2026, 11, 8), 0),
+                (date(2026, 11, 9), 2),
+            ):
+                self.service._today = partial(_same, day)
+                with self.subTest(day=day):
+                    calls = len(self.garmin.calls)
+                    self.service.auto_send()
+                    self.service.auto_send()
+                    uploads = [c for c in self.garmin.calls[calls:] if c[0] == "list"]
+                    self.assertEqual(tried, len(uploads))
+
+    def test_the_reconcile_takes_the_newest_copy_of_the_unit(self) -> None:
+        # Fable on #4466: an older copy must not win over the lost upload.
+        digest = self.insert(U1, UNIT)
+        for workout_id in ("300", "950"):
+            self.garmin.workouts[workout_id] = {
+                "workoutName": "Kraft A",
+                "description": f"Pacecraft\nKniebeuge\npacecraft:{U1}",
+            }
+
+        self.assertEqual("ok", self.push((U1, digest))["status"])
+
+        self.assertEqual("950", self.link(U1).remote_id)
+        self.assertNotIn(("get", "300"), self.garmin.calls)
+
+    def test_a_unit_refused_locally_uses_no_send(self) -> None:
+        self.insert(U1, {**UNIT, "date": "2026-11-06"})
+        self.insert(U2, {**UNIT, "name": "Kraft B", "date": "2026-11-08"})
+        stale = self.candidates()
+        for unit in stale:
+            if unit["local_id"] == U1:
+                unit["payload_hash"] = "0" * 64  # changed since the projection
+        self.service._auto_candidates = lambda: stale
+
+        with patch(f"{GarminStrengthPushService.__module__}._AUTO_PER_RUN", 1):
+            self.assertEqual(1, self.service.auto_send())
+
+        self.assertIsNone(self.link(U1))
+        self.assertIsNotNone(self.link(U2))
+
+    def test_a_unit_completed_today_is_not_sent(self) -> None:
+        self.insert(U1, {**UNIT, "date": "2026-11-06"})
+        self.service._completed_unit_ids = lambda: {U1}
+
+        self.assertEqual(0, self.service.auto_send())
+
+        self.assertEqual({"completed": 1}, self.state()["last"]["skipped"])
+
+    def test_left_off_marks_of_gone_units_are_pruned(self) -> None:
+        self.insert(U1, {**UNIT, "date": "2026-11-06"})
+        with self.database_manager.unit_of_work() as db:
+            KeyValueRepository(str).set(db, AUTO_OFF_KEY, json.dumps([U1, U2]))
+
+        self.assertEqual(0, self.service.auto_send())
+
+        with self.database_manager.reader() as db:
+            marks = json.loads(KeyValueRepository(str).get(db, AUTO_OFF_KEY) or "[]")
+        self.assertEqual([U1], marks)
 
     def test_an_outage_uses_no_attempt_of_the_units_it_left_untried(self) -> None:
         self.insert(U1, UNIT)
@@ -1784,6 +1872,10 @@ class RunPushTests(PushHarness):
         self.assertEqual(
             [U1], [i.local_id for i in find_orphans_listed(self.database_manager)]
         )
+
+
+def _same(value: Any) -> Any:
+    return value
 
 
 def find_orphans_listed(database_manager: DatabaseManager) -> list:

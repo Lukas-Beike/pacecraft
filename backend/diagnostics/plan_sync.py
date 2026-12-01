@@ -130,12 +130,14 @@ def summarize_garmin_removal(db: Any) -> dict[str, Any]:
     }
 
 
-def summarize_garmin_auto_send(db: Any) -> dict[str, Any]:
+def summarize_garmin_auto_send(db: Any, today: date) -> dict[str, Any]:
     """Counts only: the automatic Garmin send after a refresh (#4456).
 
     The last run's time, outcome and sends by kind (created, updated, taken
-    from a lost upload, left off after a delete in Garmin Connect, failed), the
-    units it left by reason, today's sends and the units removed on purpose.
+    from a lost upload, left off after a delete in Garmin Connect, failed,
+    stopped by an outage before it was tried), the units it left by reason,
+    the sends of ``today`` (none when the last run was another day), the units
+    waiting after failing on several days and those removed on purpose.
     """
     values = KeyValueRepository(str)
     try:
@@ -151,15 +153,33 @@ def summarize_garmin_auto_send(db: Any) -> dict[str, Any]:
     return {
         "last_run_at": last_run if isinstance(last_run, str) else None,
         "last_outcome": outcome if outcome in _OUTCOMES else None,
-        "sent_today": _count(state.get("sent")),
+        "sent_today": _count(state.get("sent"))
+        if state.get("day") == today.isoformat()
+        else 0,
         "left_off_units": len(left_off) if isinstance(left_off, list) else 0,
+        "backoff_units": len(_mapping(state.get("backoff"))),
         **{
             key: _count(last.get(key))
-            for key in ("created", "updated", "reconciled", "left_off", "failed")
+            for key in (
+                "created",
+                "updated",
+                "reconciled",
+                "left_off",
+                "failed",
+                "stopped",
+            )
         },
         "skipped": {
             key: _count(skipped.get(key))
-            for key in ("blocked", "left_off", "illness", "failed_today", "budget")
+            for key in (
+                "blocked",
+                "left_off",
+                "illness",
+                "completed",
+                "failed_today",
+                "backoff",
+                "budget",
+            )
         },
     }
 

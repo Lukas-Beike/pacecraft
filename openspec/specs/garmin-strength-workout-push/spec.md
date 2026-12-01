@@ -203,8 +203,8 @@ After each Garmin `refresh` job and its removal, the system SHALL send the stren
 - **THEN** a refresh sends the nearest seven, counts two as left for the budget, and the next refresh sends the other two; a day that already sent 28 sends none.
 
 #### Scenario: Units that wait
-- **WHEN** a unit is flagged by a plan check for an illness (`illness_hard`), was removed with an explicit Garmin removal while still sendable, has failed twice today, or cannot be sent (no structure, unmapped exercise)
-- **THEN** it is not sent and counted by reason; an explicit send of a removed unit ends its removal.
+- **WHEN** a unit is flagged by a plan check for an illness (`illness_hard`), lies within the 5 days of a reported illness, was completed today by a recorded activity, was removed with an explicit Garmin removal while still sendable, has failed twice today, keeps failing on several days (it waits 1, 2, 4 ... days), or cannot be sent (no structure, unmapped exercise)
+- **THEN** it is not sent and counted by reason; the units with fewer failed attempts today go first, then the nearest day, and a unit a local check refuses uses none of the run's sends; any explicit send (week sync, Coach or MCP) ends a removal in the transaction that completes it, and the marks of units gone from today on are dropped.
 
 #### Scenario: Deleted in Garmin Connect
 - **WHEN** the automatic send finds a linked workout missing at Garmin
@@ -212,7 +212,7 @@ After each Garmin `refresh` job and its removal, the system SHALL send the stren
 
 #### Scenario: Lost upload answer
 - **WHEN** a unit without a link is sent, automatically or explicitly
-- **THEN** the push first looks among the unlinked library workouts of the same name and sport (at most 3 read) for one whose description ends with the unit's token line `pacecraft:<unit id>`, and links and updates it instead of uploading a second workout.
+- **THEN** the push first looks among the unlinked library workouts of the same name and sport (at most 3 read) for one whose description ends with the unit's token line `pacecraft:<unit id>` (a listed description is used at once, else the newest are read first), and links and updates it instead of uploading a second workout.
 
 #### Scenario: Diagnostics
 - **WHEN** the diagnostics report is generated

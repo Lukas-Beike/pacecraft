@@ -151,9 +151,9 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames] = {
     ),
     # The automatic Garmin send after a refresh (#4456).
     "garmin_auto_send": re.compile(
-        r"status|last_run_hours|last_outcome|sent_today|left_off_units|created"
-        r"|updated|reconciled|left_off|failed"
-        r"|skipped\.(blocked|left_off|illness|failed_today|budget)"
+        r"status|last_run_hours|last_outcome|sent_today|left_off_units"
+        r"|backoff_units|created|updated|reconciled|left_off|failed|stopped"
+        r"|skipped\.(blocked|left_off|illness|completed|failed_today|backoff|budget)"
     ),
     # Past Garmin days without daily calories (#3157).
     "garmin_daily_calories": re.compile(

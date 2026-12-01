@@ -55,11 +55,11 @@ Overview, setup and operations: `README.md`.
   validated, data-preserving migrations; encryption must remain enabled.
 - Coach- or UI-created workouts are local library entries until the
   athlete explicitly syncs them to Intervals.icu. Do not add
-  implicit remote workout writes. Exception: after a Garmin refresh, sending its
-  run and strength units of the next 14 days, bounded, and deleting its own
-  linked workouts whose day has passed (athlete, 2026-11-11, #2185) or whose
-  unit was deleted or archived, or lies beyond it (athlete, 2026-12-01, #4456).
-  Named exception (athlete,
+  implicit remote workout writes. Exceptions after a Garmin refresh: the app
+  sends its run and strength units of the next 14 days, bounded (athlete,
+  2026-12-01, #4456), and deletes its linked workouts whose day has passed
+  (athlete, 2026-11-11, #2185) or whose unit was deleted or archived, or lies
+  beyond those days (athlete, 2026-12-01, #4456). Named exception (athlete,
   2026-11-17, #3403): saving, changing or removing an entered weight or body fat
   writes, updates or deletes that day's Garmin entry; nothing else is written.
   Named exception (athlete, 2026-11-18, #3559): saving, changing or removing an
@@ -129,7 +129,7 @@ Overview, setup and operations: `README.md`.
   and configuration. Only OpenAI Responses (including compatible
   `OPENAI_BASE_URL` endpoints) or the Anthropic Messages API, explicitly
   selected; no Chat Completions and no cross-provider fallback. There is no
-  in-app voice input: the athlete dictates with the phone keyboard (#3045).
+  in-app voice input (#3045).
 - `APP_VERSION` in `server.py` must match the release tag. Daily release version
   changes require a PR, never a direct protected-`main` push; publishing rejects
   version mismatches.

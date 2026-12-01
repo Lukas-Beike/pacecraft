@@ -27,6 +27,12 @@ only linked ids of any sport, never a recorded activity. Once (athlete decision 
 #2373) it also removes the app's own older strength workouts that lost their
 unit: only those whose description starts with ``WORKOUT_MARKER``, that no unit
 of today or later links and that no day from today on schedules.
+
+After the removal (athlete decision 2026-12-01, #4456) ``auto_send`` sends the
+run and strength units Garmin waits for inside the 14-day horizon through the
+same push, bounded per run and day; see its docstring for the units that wait.
+Every workout's description ends with the unit's token line, so an upload whose
+answer was lost is found and linked instead of uploaded twice.
 """
 
 from __future__ import annotations
@@ -177,12 +183,16 @@ class GarminStrengthPushService:
         run_zones: Callable[[], _ZonesFor] | None = None,
         auto_candidates: Callable[[], list[dict[str, Any]]] | None = None,
         illness_unit_ids: Callable[[], set[str]] = set,
+        completed_unit_ids: Callable[[], set[str]] = set,
     ) -> None:
         self._configured = configured
         # The calendar's projection of the upcoming units with their push state,
-        # and the units a plan check flags for an illness (#4456).
+        # the units that wait for an illness (a plan check flags them, or they
+        # lie within 5 days of a reported illness) and today's units a recorded
+        # activity completed (#4456).
         self._auto_candidates = auto_candidates
         self._illness_unit_ids = illness_unit_ids
+        self._completed_unit_ids = completed_unit_ids
         # The Garmin library of one run, read once for the reconcile.
         self._library: list[dict[str, Any]] | None = None
         # False without an SDK login or while the latest refresh could not log it in.
@@ -214,10 +224,6 @@ class GarminStrengthPushService:
         operation = self._gate.operation() if self._gate is not None else nullcontext()
         with operation, self._lock:
             results = self._run(requested)
-        # The athlete's own send ends a removal on purpose (#4456).
-        for item in results:
-            if item.get("action") in {"created", "updated", "reconciled"}:
-                self._set_left_off(item["library_workout_id"], False)
         failed = [
             item["library_workout_id"]
             for item in results
@@ -314,10 +320,14 @@ class GarminStrengthPushService:
 
         Runs after a Garmin refresh and its removal (athlete decision
         2026-12-01, #4456), through the explicit push with the units' stored
-        hashes: at most 7 per run and 28 per local day, nearest day first. A
-        unit a plan check flags for an illness, one removed from Garmin on
-        purpose and one that failed twice today wait. A failure is logged and
-        never fails the refresh; every run stores counts only.
+        hashes: at most 7 sends per run and 28 per local day, the units with
+        fewer failed attempts today first, then the nearest day. A unit a local
+        check refuses uses no send. These wait: a unit a plan check flags for an
+        illness or dated within the days of a reported illness, one a recorded
+        activity completed today, one removed from Garmin on purpose, one that
+        failed twice today, and one that kept failing on earlier days (it waits
+        1, 2, 4 ... days). A failure is logged and never fails the refresh;
+        every run stores counts only.
         """
         if self._auto_candidates is None:
             return 0
@@ -338,8 +348,9 @@ class GarminStrengthPushService:
                         if self._gate is not None
                         else nullcontext()
                     )
+                    room = min(_AUTO_PER_RUN, _AUTO_PER_DAY - state["sent"])
                     with operation, self._lock:
-                        results = self._run(entries, auto=True)
+                        results = self._run(entries, auto=True, limit=room)
                     self._tally_auto(state, results, counts)
         except Exception:  # noqa: BLE001 - the refresh outcome stays unchanged
             outcome = "failed"
@@ -370,16 +381,23 @@ class GarminStrengthPushService:
     def _auto_entries(
         self, state: dict[str, Any], skipped: dict[str, int]
     ) -> list[dict[str, Any]]:
-        """The plan_push entries of this run, nearest day first, and why the
-        others wait."""
+        """Every unit the run may send, fewer failed attempts today first, then
+        the nearest day; why the others wait. The run's budget counts only the
+        units that pass the push's own checks."""
         assert self._auto_candidates is not None
-        with self._database_manager().unit_of_work() as db:
-            left_off = _left_off_ids(db)
+        units = self._auto_candidates()
+        left_off = self._prune_left_off(units)
         illness = self._illness_unit_ids()
-        room = min(_AUTO_PER_RUN, _AUTO_PER_DAY - state["sent"])
+        completed = self._completed_unit_ids()
+        attempts = state["attempts"]
+        today = self._today()
         entries: list[dict[str, Any]] = []
         units = sorted(
-            self._auto_candidates(), key=lambda unit: str(unit.get("date") or "")
+            units,
+            key=lambda unit: (
+                attempts.get(str(unit.get("local_id") or ""), 0),
+                str(unit.get("date") or ""),
+            ),
         )
         for unit in units:
             local_id = str(unit.get("local_id") or "")
@@ -388,11 +406,9 @@ class GarminStrengthPushService:
                 (
                     ("left_off", local_id in left_off),
                     ("illness", local_id in illness),
-                    (
-                        "failed_today",
-                        state["attempts"].get(local_id, 0) >= _AUTO_ATTEMPTS,
-                    ),
-                    ("budget", len(entries) >= room),
+                    ("completed", local_id in completed),
+                    ("failed_today", attempts.get(local_id, 0) >= _AUTO_ATTEMPTS),
+                    ("backoff", _backing_off(state["backoff"].get(local_id), today)),
                 ),
             )
             if reason is None:
@@ -413,19 +429,24 @@ class GarminStrengthPushService:
         counts: dict[str, Any],
     ) -> None:
         """Count each result by its action; a failure uses one of the unit's
-        attempts of the day, a unit an outage left untried none."""
+        attempts of the day, a unit an outage left untried none. A unit that
+        used its attempts today waits longer each further day it does; a send
+        ends that."""
+        skipped = counts["skipped"]
         for item in results:
             key = str(item.get("action") or "updated")
+            local_id = item["library_workout_id"]
             if item.get("error") == _STOPPED:
                 key = "stopped"
             elif item["status"] in {"error", "conflict"}:
                 key = "failed"
-                local_id = item["library_workout_id"]
-                state["attempts"][local_id] = state["attempts"].get(local_id, 0) + 1
-            elif key == "waits":
-                skipped = counts["skipped"]
-                skipped["left_off"] = skipped.get("left_off", 0) + 1
+                _count_failure(state, local_id)
+            elif key in {"waits", "budget"}:
+                reason = "left_off" if key == "waits" else "budget"
+                skipped[reason] = skipped.get(reason, 0) + 1
                 continue
+            elif key in {"created", "updated", "reconciled"}:
+                state["backoff"].pop(local_id, None)
             counts[key] = counts.get(key, 0) + 1
 
     def _auto_state(self) -> dict[str, Any]:
@@ -440,6 +461,7 @@ class GarminStrengthPushService:
         value = value if isinstance(value, dict) else {}
         attempts = value.get("attempts")
         sent = value.get("sent")
+        backoff = value.get("backoff")
         if value.get("day") != day:
             attempts, sent = {}, 0
         return {
@@ -447,7 +469,18 @@ class GarminStrengthPushService:
             "day": day,
             "sent": sent if isinstance(sent, int) and not isinstance(sent, bool) else 0,
             "attempts": dict(attempts) if isinstance(attempts, dict) else {},
+            "backoff": dict(backoff) if isinstance(backoff, dict) else {},
         }
+
+    def _prune_left_off(self, units: list[dict[str, Any]]) -> set[str]:
+        """The units removed on purpose, without those no live unit from today
+        on holds any more (#4456)."""
+        live = {str(unit.get("local_id") or "") for unit in units}
+        with self._database_manager().unit_of_work() as db:
+            marks = _left_off_ids(db)
+            if marks - live:
+                _KEY_VALUES.set(db, AUTO_OFF_KEY, json.dumps(sorted(marks & live)))
+        return marks & live
 
     def _save_auto(self, state: dict[str, Any]) -> None:
         try:
@@ -636,7 +669,11 @@ class GarminStrengthPushService:
             _KEY_VALUES.set(db, APP_WORKOUT_CLEANUP_KEY, json.dumps(state))
 
     def _run(
-        self, requested: list[dict[str, Any]], *, auto: bool = False
+        self,
+        requested: list[dict[str, Any]],
+        *,
+        auto: bool = False,
+        limit: int | None = None,
     ) -> list[dict[str, Any]]:
         results: dict[str, dict[str, Any]] = {}
         prepared: list[_Prepared] = []
@@ -647,6 +684,15 @@ class GarminStrengthPushService:
                 prepared.append(outcome)
             else:
                 results[item["library_workout_id"]] = outcome
+        # Only units that passed the local checks take one of the ``limit`` sends.
+        if limit is not None:
+            for unit in prepared[limit:]:
+                results[unit.local_id] = {
+                    "library_workout_id": unit.local_id,
+                    "status": "skipped",
+                    "action": "budget",
+                }
+            prepared = prepared[:limit]
         if prepared:
             self._library = None
             with self._sdk_session() as client:
@@ -844,7 +890,8 @@ class GarminStrengthPushService:
 
     def _reconcile(self, client: Any, unit: _Prepared) -> str | None:
         """The unlinked Garmin workout an earlier upload of this unit left, found
-        by its token line among the same name and sport, at most 3 read."""
+        by its token line among the same name and sport: one whose listed
+        description names it at once, else at most 3 read, newest first."""
         assert unit.document is not None
         token = unit_token(unit.local_id)
         name = unit.document.get("workoutName")
@@ -859,20 +906,25 @@ class GarminStrengthPushService:
             }
         if self._library is None:
             self._library = _library_rows(client)
-        candidates = [
-            str(row["workoutId"])
-            for row in self._library
-            if row.get("workoutName") == name
-            and (row.get("sportType") or {}).get("sportTypeKey") == sport
-            and str(row["workoutId"]) not in linked
-        ]
-        for workout_id in candidates[:_RECONCILE_READS]:
+        rows = sorted(
+            (
+                row
+                for row in self._library
+                if row.get("workoutName") == name
+                and (row.get("sportType") or {}).get("sportTypeKey") == sport
+                and str(row["workoutId"]) not in linked
+            ),
+            key=_newest_first,
+        )
+        for row in rows:
+            if _names_unit(row, token):
+                return str(row["workoutId"])
+        for workout_id in [str(row["workoutId"]) for row in rows][:_RECONCILE_READS]:
             try:
                 saved = _call(client.get_workout_by_id, workout_id)
             except _Missing:
                 continue
-            lines = str((saved or {}).get("description") or "").splitlines()
-            if _app_created(saved) and lines[-1].strip() == token:
+            if _names_unit(saved, token):
                 return workout_id
         return None
 
@@ -888,10 +940,6 @@ class GarminStrengthPushService:
             "status": "synced",
             "action": "left_off",
         }
-
-    def _set_left_off(self, local_id: str, off: bool) -> None:
-        with self._database_manager().unit_of_work() as db:
-            _mark_left_off(db, local_id, off)
 
     @staticmethod
     def _discard(client: Any, workout_id: str | None, schedule_id: str | None) -> None:
@@ -917,6 +965,10 @@ class GarminStrengthPushService:
         with self._database_manager().unit_of_work() as db:
             if payload_hash and unit.run_digest:
                 _KEY_VALUES.set(db, run_sent_key(unit.local_id), unit.run_digest)
+            if payload_hash and not unit.auto:
+                # Any explicit send (week sync, Coach, MCP) ends a removal on
+                # purpose, in the transaction that completes it (#4456).
+                _mark_left_off(db, unit.local_id, False)
             _REMOTE_LINKS.upsert(
                 db,
                 RemoteLink(
@@ -1061,6 +1113,40 @@ def _app_created(workout: Any) -> bool:
         return False
     lines = str(workout.get("description") or "").splitlines()
     return bool(lines) and lines[0].strip() == WORKOUT_MARKER
+
+
+def _names_unit(workout: Any, token: str) -> bool:
+    """Whether this app sent the workout for the unit ``token`` names."""
+    lines = str((workout or {}).get("description") or "").splitlines()
+    return _app_created(workout) and lines[-1].strip() == token
+
+
+def _newest_first(row: dict[str, Any]) -> tuple[int, str]:
+    """Garmin numbers workouts in upload order: the newest first."""
+    workout_id = str(row["workoutId"])
+    return (-int(workout_id) if workout_id.isdigit() else 0, workout_id)
+
+
+def _count_failure(state: dict[str, Any], local_id: str) -> None:
+    """One failed attempt today; the one that uses the last attempt of the day
+    makes the unit wait one more day than on its previous failing day."""
+    state["attempts"][local_id] = state["attempts"].get(local_id, 0) + 1
+    if state["attempts"][local_id] == _AUTO_ATTEMPTS:
+        days = (state["backoff"].get(local_id) or {}).get("days", 0)
+        state["backoff"][local_id] = {"days": days + 1, "last": state["day"]}
+
+
+def _backing_off(entry: Any, today: date) -> bool:
+    """Whether a unit that kept failing still waits: 1, 2, 4 ... days after
+    its last failing day."""
+    if not isinstance(entry, dict):
+        return False
+    try:
+        last = date.fromisoformat(str(entry.get("last")))
+        days = int(entry.get("days") or 0)
+    except TypeError, ValueError:
+        return False
+    return days > 1 and today < last + timedelta(days=2 ** (days - 1))
 
 
 def _wait_reason(
