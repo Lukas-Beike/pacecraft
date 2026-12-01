@@ -115,7 +115,9 @@ def _amount(item: Mapping[str, Any]) -> dict[str, Any]:
         return {"reps": reps, **side}
     if item.get("reps") not in (None, ""):
         raise _invalid("Pro Übung entweder Wiederholungen oder Sekunden.")
-    seconds = _bounded(item["seconds"], "Sekunden", MIN_SECONDS, MAX_SECONDS, whole=True)
+    seconds = _bounded(
+        item["seconds"], "Sekunden", MIN_SECONDS, MAX_SECONDS, whole=True
+    )
     return {"seconds": seconds, **side}
 
 
