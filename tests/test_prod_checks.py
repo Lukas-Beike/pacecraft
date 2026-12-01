@@ -792,6 +792,15 @@ class ProdChecksTests(unittest.TestCase):
                 "intervals": {"units": 2, "without_structure": 1},
                 "unit_name": "text never printed",
             },
+            "garmin_own_workouts": {
+                "total": 5,
+                "past": 1,
+                "future": 3,
+                "without_day": 1,
+                "orphans": 2,
+                "future_days": {"days_0_6": 2, "days_28_plus": 1},
+                "unit_name": "text never printed",
+            },
             "garmin_body_push": {
                 "sent": 3,
                 "removed": 0,
@@ -903,6 +912,10 @@ class ProdChecksTests(unittest.TestCase):
             "garmin_strength_push": [
                 "garmin.several_exercises 1", "garmin.units 2", "garmin.with_kg 1",
                 "intervals.units 2", "intervals.without_structure 1",
+            ],
+            "garmin_own_workouts": [
+                "future 3", "future_days.days_0_6 2", "future_days.days_28_plus 1",
+                "orphans 2", "past 1", "total 5", "without_day 1",
             ],
             "backup": [
                 "age_hours 3.5", "bytes 4096", "known true", "verified true",

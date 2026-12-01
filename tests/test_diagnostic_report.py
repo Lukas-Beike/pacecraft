@@ -237,6 +237,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "wahoo_weight_push",
                 "mcp",
                 "competition_sync",
+                "garmin_own_workouts",
                 "garmin_strength_push",
                 "recovery_copies",
                 "backup",
@@ -419,8 +420,10 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # the Garmin state (#3729); the competition sync reads its failure
         # record and last success (#3838); the sleep key names read the stored
         # nights once (#4017); the adopted zone maximums add one (#4161); the
-        # one-time Garmin store counts its history rows (#4135).
-        self.assertEqual(len(self.db.queries), 53)
+        # one-time Garmin store counts its history rows (#4135); the app's own
+        # Garmin workouts read their links, and the orphans their links and the
+        # remembered exercises (#4456).
+        self.assertEqual(len(self.db.queries), 56)
         self.assertEqual(
             [query.rsplit("FROM ", 1)[1] for query in count_queries],
             [

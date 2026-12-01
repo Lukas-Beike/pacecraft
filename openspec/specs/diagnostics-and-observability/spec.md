@@ -171,6 +171,10 @@ The diagnostic report SHALL include the state of the local method passes as coun
 - **WHEN** the report is generated
 - **THEN** `garmin_strength_push` counts the active strength units dated today or later: with a Garmin copy, those changed since their push, and of the others their exercise structure (none, one, several) and whether a weight is sent; and the units the app sent only to Intervals.icu, with and without a structure; imports from Intervals.icu are left out; counts only, never names, ids or dates (#2850)
 
+#### Scenario: The app's own Garmin workouts
+- **WHEN** the report is generated
+- **THEN** `garmin_own_workouts` counts the Garmin workouts the app sent and still links, one per unit: in total, of past days, from today on (split into days 0 to 6, 7 to 13, 14 to 27 and 28 or more ahead), without a day (the unit was deleted for good) and the leftovers whose unit can no longer be sent; counts only, never names, ids or dates (#4456)
+
 #### Scenario: All-time curve build
 - **WHEN** the report is generated
 - **THEN** `curve_build` carries the state word of the background all-time session-curve build (`pending`, `building`, `ready`, `failed`), the finished builds and failures, and in seconds the last build's duration, the running build's time so far and the age of a failure (#2852)
@@ -187,7 +191,7 @@ The diagnostic report SHALL include the state of the local method passes as coun
 - **WHEN** reading the local load state fails
 - **THEN** that section reports `{"status": "unavailable"}` and the rest of the report is still returned
 
-Evidence: `backend/diagnostics/report.py::DiagnosticReportService.report`; `backend/sync/local_load.py::summarize_local_load`; `backend/sync/session_metrics.py::summarize_session_metrics`; `backend/sync/session_analysis_stage.py::summarize_session_analysis`. Tests: `tests/test_diagnostic_report.py::test_report_shape_counts_redaction_and_privacy`.
+Evidence: `backend/diagnostics/report.py::DiagnosticReportService.report`; `backend/sync/local_load.py::summarize_local_load`; `backend/sync/session_metrics.py::summarize_session_metrics`; `backend/sync/session_analysis_stage.py::summarize_session_analysis`; `backend/diagnostics/plan_sync.py::summarize_garmin_own_workouts`. Tests: `tests/test_diagnostic_report.py::test_report_shape_counts_redaction_and_privacy`; `tests/test_garmin_strength_push.py::test_deleted_and_vanished_units_are_removed_on_the_next_sync`.
 
 ### Requirement: Diagnostics and log routes
 
