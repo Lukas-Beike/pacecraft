@@ -192,7 +192,10 @@ export async function rendered(page, route, open) {
   return { ms: Date.now() - started, capped: true, open: pending() };
 }
 
-// Views render asynchronously: wait briefly for a visible control.
+// Views render asynchronously: wait briefly for a visible control. A disabled one (the calendar's
+// "Nächste Woche" in the last loaded week, 1.12.2026) is not there: a click on it would wait for it to be
+// enabled until Playwright's timeout. A click that still fails names its control in the stop line.
+const CLICK_CAP_MS = 10000;
 async function clickIfThere(locator) {
   const target = locator.filter({ visible: true }).first();
   try {
@@ -200,8 +203,19 @@ async function clickIfThere(locator) {
   } catch {
     return false;
   }
-  await target.click();
+  if (!(await target.isEnabled().catch(() => false))) return false;
+  await target.click({ timeout: CLICK_CAP_MS }).catch((error) => {
+    throw Object.assign(error, { control: String(locator) });
+  });
   return true;
+}
+
+// The stop line of an error that ends the walk: its name, the walk stage and the control a click waited for.
+export function stoppedAt(error, stage) {
+  // A fixed screenshot name already taken keeps its own stop line (FRESH_OUT_DIR).
+  if (error.code === "EEXIST") return error;
+  const control = error.control ? `, clicking ${error.control}` : "";
+  return Object.assign(error, { stopText: error.stopText ?? `walk stopped (${error.name} at ${stage || "start"}${control})` });
 }
 
 async function walkCalendar(page, shot) {
@@ -678,8 +692,11 @@ export async function logout(page) {
 async function walk({ chromium, url, password, outDir, earlier = {} }) {
   const result = { measure: LOAD_MEASURE, loadMs: {}, notReady: {}, errors: {}, calendar: {}, steps: {}, marks: null, logout: {} };
   const browser = await chromium.launch();
+  // Where the walk is, for the stop line of an error that ends it.
+  let stage = "";
   try {
     for (const [name, viewport] of Object.entries(WIDTHS)) {
+      stage = `${name} login`;
       const context = await browser.newContext({ baseURL: url, viewport });
       const page = await context.newPage();
       const pause = (ms) => page.waitForTimeout(ms);
@@ -705,6 +722,7 @@ async function walk({ chromium, url, password, outDir, earlier = {} }) {
       const shot = async (label) => writeFresh(outDir, `${name}-${label}.png`, await page.screenshot({ fullPage: false }));
       Object.assign(result.steps, unwalkedSteps(name, result.coach));
       for (const route of walkViews(result.coach)) {
+        stage = `${name} view ${route}`;
         const view = await rendered(page, route, open);
         result.loadMs[`${name} ${route}`] = view.ms;
         if (view.capped) result.notReady[`${name} ${route}`] = view.open;
@@ -712,18 +730,23 @@ async function walk({ chromium, url, password, outDir, earlier = {} }) {
         // The steps start in the calendar's initial week; the calendar walk pages away from it.
         for (const step of STEPS.filter((item) => item.view === route)) {
           const key = `${name} ${step.name}`;
+          stage = `${name} step ${step.name}`;
           const run = async () => releaseSkip(step, result.version) ?? coachSkip(step, result.coach) ?? runStep(page, step);
           result.steps[key] = { ...(await retriedStep(run, earlier[key], pause)), covers: step.covers };
         }
+        stage = `${name} calendar`;
         if (route === "plan") result.calendar[name] = await walkCalendar(page, shot);
         result.errors[`${name} ${route}`] = errors.length - counted;
         counted = errors.length;
       }
+      stage = `${name} logout`;
       result.marks ??= releaseMarks(await (await page.request.get("/service-worker.js")).text(), await (await page.request.get("/")).text());
       result.logout[name] = await logout(page);
       result.errors[`${name} other`] = errors.length - counted;
       await context.close();
     }
+  } catch (error) {
+    throw stoppedAt(error, stage);
   } finally {
     await browser.close();
   }

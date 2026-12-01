@@ -195,6 +195,19 @@ test("ui walk leaves out the Coach view and its steps while the in-app Coach is 
   assert.ok(!compared.some((line) => line.startsWith("FAIL")), compared.join("\n"));
 });
 
+test("a walk that stops names its stage and the control it waited for", async () => {
+  const walk = await load();
+  const timeout = () => Object.assign(new Error("private detail"), { name: "TimeoutError" });
+  assert.equal(walk.stoppedAt(timeout(), "phone calendar").stopText, "walk stopped (TimeoutError at phone calendar)");
+  const clicked = Object.assign(timeout(), { control: "getByRole('button', { name: 'Nächste Woche' })" });
+  assert.equal(walk.stoppedAt(clicked, "phone calendar").stopText, "walk stopped (TimeoutError at phone calendar, clicking getByRole('button', { name: 'Nächste Woche' }))");
+  assert.equal(walk.stoppedAt(timeout(), "").stopText, "walk stopped (TimeoutError at start)");
+  // A stop text set earlier (a checkout mismatch) and a taken file name keep their own lines.
+  assert.equal(walk.stoppedAt(Object.assign(timeout(), { stopText: "walk checkout x" }), "phone login").stopText, "walk checkout x");
+  assert.equal(walk.stoppedAt(Object.assign(new Error("exists"), { code: "EEXIST" }), "phone view plan").stopText, undefined);
+  assert.ok(!walk.stoppedAt(timeout(), "phone calendar").stopText.includes("private detail"));
+});
+
 // #4263: a checkout that is not the deployed release stops the walk before its first step.
 test("ui walk stops when its checkout is not the deployed release", async () => {
   const walk = await load();
