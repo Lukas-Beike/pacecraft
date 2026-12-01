@@ -273,7 +273,7 @@ class GarminOwnCleanup:
             "seen": [],
             "counts": {"vergangen": 0, "doppelt": 0, "ohne_einheit": 0},
             "surplus": [],
-            "intervals": 0,
+            "copies": 0,
             "unread": 0,
         }
         seen = set(scan["seen"])
@@ -310,7 +310,7 @@ class GarminOwnCleanup:
             "counts": scan["counts"],
             "surplus": scan["surplus"],
             "complete": len(rows) < _LIBRARY_CAP and not scan["unread"],
-            "intervals_copies": scan["intervals"],
+            "intervals_copies": scan["copies"],
         }
 
     # State and local reads.
@@ -468,7 +468,7 @@ def _sort(
     workout_id = str(row["workoutId"])
     if workout_id in not_own or not _app_created(saved):
         not_own.add(workout_id)
-        scan["intervals"] += _looks_like_copy(row, days, units)
+        scan["copies"] += _looks_like_copy(row, days, units)
         return
     kind = _kind(saved, days, today, live, units)
     if kind is not None:
