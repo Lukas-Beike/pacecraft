@@ -451,13 +451,15 @@ class GarminChangeCheckTests(unittest.TestCase):
         self.assertFalse(self.due())  # 10:10: unchanged
         status = self.check.status()
         self.assertEqual(
-            (1, 1, 0, 0, True, 0, 30, 0),
+            (1, 1, 0, 0, True, 10, 0, 30, 0),
             (
                 status["daytime"],
                 status["daytime_unchanged"],
                 status["daytime_busy"],
                 status["daytime_failed"],
                 status["day_cadence"],
+                # Since the process start at 10:00, after 05:00.
+                status["day_cadence_minutes"],
                 status["today_summary_fetched_minutes"],
                 status["today_wellness_end_lag_minutes"],
                 status["daytime_busy_streak"],
@@ -485,14 +487,32 @@ class GarminChangeCheckTests(unittest.TestCase):
         self.mono += 600
         self.assertFalse(self.due())
         self.assertEqual(1, self.check.status()["daytime_failed"])
+        # A busy streak of the evening ends with the night's first check.
+        self.personal.day_error = None
+        self.assertTrue(coordination.acquire())
+        self.local = self.local.replace(hour=22, minute=0)
+        for _ in range(3):
+            self.mono += 1200
+            self.local += timedelta(minutes=10)
+            self.assertFalse(self.due())
+        coordination.release()
+        self.assertEqual(3, self.check.status()["daytime_busy_streak"])
+        self.local = self.local.replace(hour=23, minute=30)
+        self.mono += 1200
+        self.assertFalse(self.due())
+        self.assertEqual(0, self.check.status()["daytime_busy_streak"])
         # Tomorrow nothing is fresh yet, and at night no daytime read runs.
         self.local = datetime(2026, 11, 13, 1, 0, tzinfo=ZONE)
         status = self.check.status()
         self.assertEqual(
-            (False, None, None),
-            (status["day_cadence"], status["today_summary_fetched_minutes"],
+            (False, None, None, None),
+            (status["day_cadence"], status["day_cadence_minutes"],
+             status["today_summary_fetched_minutes"],
              status["today_wellness_end_lag_minutes"]),
         )  # fmt: skip
+        # From 05:00 the day cadence counts its minutes.
+        self.local = datetime(2026, 11, 13, 5, 25, tzinfo=ZONE)
+        self.assertEqual(25, self.check.status()["day_cadence_minutes"])
 
     def test_a_slow_check_never_delays_a_foreground_write(self) -> None:
         # The check reads remotely outside any database lease (#2287 style):

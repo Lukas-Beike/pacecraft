@@ -348,6 +348,9 @@ FAIL_STATES = {"failed", "unavailable", "blocked"}
 # or 3 reads in a row kept from storing, fails the check (#4471).
 DAYTIME_STALE_MINUTES = 30
 DAYTIME_BUSY_FAIL = 3
+# The day cadence must have run this long (since 05:00 or the restart) before
+# the check judges: one stale window and one read interval (#4471).
+DAYTIME_GRACE_MINUTES = 40
 # Seconds between two reads of `--wait-ready` (#3346).
 WAIT_POLL_S = 15
 # The Analyse view's all-time read, which starts a `pending` curve build.
@@ -705,9 +708,10 @@ def steps_line(result: dict[str, Any]) -> tuple[str, str]:
 
 
 def daytime_line(result: dict[str, Any]) -> tuple[str, str]:
-    """By day with a Personal API key, today's Garmin summary read over 30
-    minutes ago fails, and so do 3 daytime reads in a row that another Garmin
-    read kept from storing, or a failed section (#4471)."""
+    """By day with a Personal API key, once the day cadence ran 40 minutes,
+    today's Garmin summary read over 30 minutes ago or not at all fails, and so
+    do 3 daytime reads in a row that another Garmin read kept from storing,
+    or a failed section (#4471)."""
     daytime = result.get("garmin_daytime")
     if not isinstance(daytime, dict):
         return ("info", "Garmin daytime reads: no section")
@@ -715,16 +719,21 @@ def daytime_line(result: dict[str, Any]) -> tuple[str, str]:
         return mark(False, "Garmin daytime reads: section unavailable")
     if not daytime.get("active"):
         return ("info", "Garmin daytime reads: no Personal API key")
+    minutes = daytime.get("today_summary_fetched_minutes")
+    text = (
+        "Garmin day summary not read today"
+        if minutes is None
+        else f"Garmin day summary fetched {minutes} min ago"
+    )
+    running = daytime.get("day_cadence_minutes")
+    if not daytime.get("day_cadence") or running is None:
+        return ("info", text)
     busy = daytime.get("daytime_busy_streak") or 0
     if busy >= DAYTIME_BUSY_FAIL:
         return mark(False, f"Garmin daytime store busy {busy} reads in a row")
-    minutes = daytime.get("today_summary_fetched_minutes")
-    if minutes is None or not daytime.get("day_cadence"):
-        return ("info", f"Garmin day summary fetched {minutes} min ago")
-    return mark(
-        minutes <= DAYTIME_STALE_MINUTES,
-        f"Garmin day summary fetched {minutes} min ago",
-    )
+    if running < DAYTIME_GRACE_MINUTES:
+        return ("info", text)
+    return mark(minutes is not None and minutes <= DAYTIME_STALE_MINUTES, text)
 
 
 def plan_line(result: dict[str, Any]) -> tuple[str, str]:

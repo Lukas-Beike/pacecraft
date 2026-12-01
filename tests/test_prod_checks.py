@@ -301,14 +301,20 @@ class ProdChecksTests(unittest.TestCase):
         )
 
     def test_a_stale_or_busy_garmin_day_summary_fails_by_day(self):
-        # #4471: by day with a key, today's summary read over 30 minutes ago
-        # fails, so do 3 busy stores in a row and a failed section.
-        day = {"active": True, "day_cadence": True, "daytime_busy_streak": 0}
+        # #4471: by day with a key, once the day cadence ran 40 minutes (since
+        # 05:00 or the restart), today's summary read over 30 minutes ago or not
+        # at all fails, so do 3 busy stores in a row and a failed section.
+        day = {"active": True, "day_cadence": True, "day_cadence_minutes": 40,
+               "daytime_busy_streak": 0}  # fmt: skip
         cases = (
             ({**day, "today_summary_fetched_minutes": 30}, ("ok", "Garmin day summary fetched 30 min ago")),
             ({**day, "today_summary_fetched_minutes": 31}, ("FAIL", "Garmin day summary fetched 31 min ago")),
-            ({**day, "day_cadence": False, "today_summary_fetched_minutes": 200}, ("info", "Garmin day summary fetched 200 min ago")),
-            ({**day, "today_summary_fetched_minutes": None}, ("info", "Garmin day summary fetched None min ago")),
+            ({**day, "today_summary_fetched_minutes": None}, ("FAIL", "Garmin day summary not read today")),
+            # Just after 05:00 or a restart the reads have not run yet.
+            ({**day, "day_cadence_minutes": 39, "today_summary_fetched_minutes": 420}, ("info", "Garmin day summary fetched 420 min ago")),
+            ({**day, "day_cadence_minutes": 39, "today_summary_fetched_minutes": None}, ("info", "Garmin day summary not read today")),
+            # At night neither staleness nor an evening busy streak fails.
+            ({**day, "day_cadence": False, "day_cadence_minutes": None, "today_summary_fetched_minutes": 200, "daytime_busy_streak": 3}, ("info", "Garmin day summary fetched 200 min ago")),
             ({**day, "daytime_busy_streak": 3, "today_summary_fetched_minutes": 5}, ("FAIL", "Garmin daytime store busy 3 reads in a row")),
             ({"active": False}, ("info", "Garmin daytime reads: no Personal API key")),
             ({"status": "unavailable"}, ("FAIL", "Garmin daytime reads: section unavailable")),
@@ -325,6 +331,7 @@ class ProdChecksTests(unittest.TestCase):
             [
                 ("info", "garmin_change_check.active true"),
                 ("info", "garmin_change_check.day_cadence true"),
+                ("info", "garmin_change_check.day_cadence_minutes 40"),
                 ("info", "garmin_change_check.daytime_busy 2"),
                 ("info", "garmin_change_check.daytime_busy_streak 0"),
                 ("info", "garmin_change_check.today_summary_fetched_minutes 4"),

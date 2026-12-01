@@ -102,6 +102,9 @@ class GarminChangeCheck:
         # of the wellness end it named (#4471).
         self._daytime_read_at: datetime | None = None
         self._wellness_end_at: datetime | None = None
+        # The first local time this process saw: the daytime reads run from
+        # then on (#4471); taken lazily, so construction reads no clock.
+        self._started_at: datetime | None = None
         # Athlete-local times of the last read and the last due answer.
         self._last_check_at: datetime | None = None
         self._last_due_at: datetime | None = None
@@ -117,16 +120,30 @@ class GarminChangeCheck:
         """
         next_check_at = self._next_check_at
         local = self._local_now()
-        refreshed = self._last_local(local)
+        self._started_at = self._started_at or local
+        try:
+            refreshed = self._last_local(local)
+        except Exception:  # noqa: BLE001 - a failed marker read keeps the counts
+            refreshed = None
+        day = check_seconds(local) == DAY_CHECK_SECONDS
+        day_start = datetime.combine(
+            local.date(), day_time(NIGHT_END_HOUR), tzinfo=local.tzinfo
+        )
         read_at = max(
             (t for t in (self._daytime_read_at, refreshed) if t is not None),
             default=None,
         )
         return {
             "active": self.active(),
-            # Whether the daytime reads run now, and how fresh today's summary
-            # and its wellness end are, in minutes, None before any (#4471).
-            "day_cadence": check_seconds(local) == DAY_CHECK_SECONDS,
+            # Whether the daytime reads run now and for how many minutes (since
+            # 05:00 or the process start), and how fresh today's summary and its
+            # wellness end are, in minutes, None before any (#4471).
+            "day_cadence": day,
+            "day_cadence_minutes": _minutes_today(
+                max(day_start, self._started_at), local
+            )
+            if day
+            else None,
             "today_summary_fetched_minutes": _minutes_today(read_at, local),
             "today_wellness_end_lag_minutes": _minutes_today(
                 self._wellness_end_at, local
@@ -162,6 +179,7 @@ class GarminChangeCheck:
         it, so a refresh that cannot mark today's success repeats hourly.
         """
         local = self._local_now()
+        self._started_at = self._started_at or local
         today = local.date()
         if (
             local.hour >= DAILY_REFRESH_HOUR
@@ -246,6 +264,8 @@ class GarminChangeCheck:
             or check_seconds(local) != DAY_CHECK_SECONDS
         ):
             self._failures = 0
+            # A busy streak of the evening does not carry into the night.
+            self._busy_streak = 0
             return False
         try:
             values = fetch_daytime_values(client, local.date())
