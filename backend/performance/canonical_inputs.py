@@ -186,20 +186,31 @@ def activity_summaries_with_sync_time(
 
 def activity_summaries_with_load_days(
     source: CanonicalPerformanceSource,
+    *,
+    start: date | None = None,
+    end: date | None = None,
 ) -> tuple[tuple[ActivitySummary, ...], str | None, Mapping[str, float]]:
     """Read the summaries, their sync time and the local load per day in one read.
 
-    The load days are empty when the reader does not store the local load.
+    The load days are empty when the reader does not store the local load; they
+    cover the whole history whatever ``start`` and ``end`` (local days, both
+    inclusive) bound the summaries to (#4452).
     """
-    return _read_summaries(source, load_days=True)
+    return _read_summaries(source, load_days=True, start=start, end=end)
 
 
 def _read_summaries(
-    source: CanonicalPerformanceSource, *, load_days: bool
+    source: CanonicalPerformanceSource,
+    *,
+    load_days: bool,
+    start: date | None = None,
+    end: date | None = None,
 ) -> tuple[tuple[ActivitySummary, ...], str | None, Mapping[str, float]]:
     reader = source.activity_summary_reader()
     if reader is None:
         raise RuntimeError("activity reads need the canonical activity summary reader")
+    # An unbounded read names no window, as every reader accepts it.
+    window = {key: value for key, value in (("start", start), ("end", end)) if value}
     with source.database_manager().reader() as db:
         coverage = None if source.coverage is None else source.coverage()
         loads = (
@@ -207,7 +218,11 @@ def _read_summaries(
             if load_days and isinstance(reader, LocalLoadDayReader)
             else {}
         )
-        return reader.activity_summaries(db), activities_synced_at(coverage, db), loads
+        return (
+            reader.activity_summaries(db, **window),
+            activities_synced_at(coverage, db),
+            loads,
+        )
 
 
 def activity_summaries_for(
