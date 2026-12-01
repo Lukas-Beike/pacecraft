@@ -640,7 +640,11 @@ class EndpointTests(unittest.TestCase):
         self.gate = SimpleNamespace(operation=nullcontext)
         self.logger = Mock()
         self.writes = Mock()
-        self.writes.recent_turns.return_value = []
+        self.writes.recent_turns.return_value = {
+            "turns": [],
+            "undoable_total": 0,
+            "unlisted": 0,
+        }
         self.routes = McpRoutes(
             lambda: self.config,
             lambda: cast(Any, self.auth),

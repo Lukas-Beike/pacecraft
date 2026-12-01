@@ -1250,8 +1250,14 @@ class McpFullTierTests(unittest.TestCase):
         cases = []
         for tool in ("apply_training_changes", "apply_training_patch"):
             for action in (*sorted(gate._REMOVING_ACTIONS), " Delete ", "DELETE"):
+                # MCP does not offer apply_training_changes: no delete passes.
+                named = tool == "apply_training_patch"
                 cases.append(
-                    (tool, changes(tool, action), action.strip().lower() == "delete")
+                    (
+                        tool,
+                        changes(tool, action),
+                        named and action.strip().lower() == "delete",
+                    )
                 )
         for action in (*sorted(gate._REMOVING_ACTIONS), "ARCHIVE"):
             cases.append(

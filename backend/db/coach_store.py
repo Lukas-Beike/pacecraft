@@ -68,6 +68,28 @@ def turns_with_prefix(db: Any, prefix: str, limit: int) -> list[Any]:
     ).fetchall()
 
 
+_KEPT_UNDOABLE = (
+    "FROM coach_commands c JOIN kv ON kv.key = ? || c.client_turn_id "
+    "WHERE json_valid(c.receipt) "
+    "AND json_extract(c.receipt, '$.change_summary.undoable') = 1 "
+    "AND json_extract(c.receipt, '$.change_summary.undone_at') IS NULL"
+)
+
+
+def kept_undoable_turns(db: Any, key_prefix: str, limit: int) -> tuple[list[Any], int]:
+    """The newest ``limit`` undoable turns whose undo snapshot is still kept
+    under ``key_prefix`` plus the turn id, and how many there are (#4432)."""
+    rows = db.execute(
+        "SELECT c.client_turn_id, c.receipt, c.created_at, c.updated_at "
+        f"{_KEPT_UNDOABLE} ORDER BY c.created_at DESC LIMIT ?",
+        (key_prefix, int(limit)),
+    ).fetchall()
+    total = db.execute(
+        f"SELECT COUNT(*) AS count {_KEPT_UNDOABLE}", (key_prefix,)
+    ).fetchone()["count"]
+    return rows, int(total)
+
+
 def command_rows(
     db: Any,
     columns: str,

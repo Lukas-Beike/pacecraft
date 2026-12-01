@@ -9,6 +9,7 @@ caller's connection; transactions stay with the use case.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 # table: (key column, remote-link kind, link column, filter)
@@ -37,26 +38,45 @@ SNAPSHOT_LINKS = "_links"
 Rows = dict[str, dict[str, dict[str, Any]]]
 
 
-def snapshot_rows(db: Any, tables: tuple[str, ...] = PLANNING_TABLES) -> Rows:
-    """Every row of ``tables``, with its remote links."""
+def snapshot_rows(
+    db: Any,
+    tables: tuple[str, ...] = PLANNING_TABLES,
+    only: Mapping[str, str] | None = None,
+) -> Rows:
+    """Every row of ``tables``, with its remote links; a table in ``only`` just
+    its row of that key, as a named delete reads it (#4432)."""
     rows: Rows = {}
     for table in tables:
         key, kind, link_column, where = _TABLES[table]
-        links: dict[str, list[dict[str, Any]]] = {}
-        if kind is not None:
-            for link in db.execute(
-                "SELECT * FROM remote_links WHERE entity_kind=? "
-                "ORDER BY local_id, provider",
-                (kind,),
-            ):
-                links.setdefault(str(link["local_id"]), []).append(dict(link))
+        params: tuple[str, ...] = ()
+        if only is not None and table in only:
+            where, params = f" WHERE {key}=?", (only[table],)
+        # A competition's links are keyed by its id: read only that row's.
+        links = _links(db, kind, params if link_column == key else ())
         rows[table] = {}
-        for row in db.execute(f"SELECT * FROM {table}{where}"):
+        for row in db.execute(f"SELECT * FROM {table}{where}", params):
             item = dict(row)
             if link_column is not None:
                 item[SNAPSHOT_LINKS] = links.get(str(item[link_column]), [])
             rows[table][str(item[key])] = item
     return rows
+
+
+def _links(
+    db: Any, kind: str | None, local_ids: tuple[str, ...]
+) -> dict[str, list[dict[str, Any]]]:
+    """The remote links of ``kind`` by local id, of one local id when named."""
+    links: dict[str, list[dict[str, Any]]] = {}
+    if kind is None:
+        return links
+    by_id = " AND local_id=?" if local_ids else ""
+    for link in db.execute(
+        f"SELECT * FROM remote_links WHERE entity_kind=?{by_id} "
+        "ORDER BY local_id, provider",
+        (kind, *local_ids),
+    ):
+        links.setdefault(str(link["local_id"]), []).append(dict(link))
+    return links
 
 
 def restore_snapshot_row(

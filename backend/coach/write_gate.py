@@ -92,8 +92,9 @@ REMOTE = "remote"
 REFRESH = "refresh"
 # What a full MCP credential may confirm, by tool name (#4402): a tool not named
 # here confirms no bulk change, approval or remote write, so a tool added later
-# stays denied until it is reviewed. A delete or archive is never confirmed; a
-# remote tool's bounds are checked against stored state before it is queued.
+# stays denied until it is reviewed. A delete or archive is confirmed only as
+# MCP_FULL_DELETES names it (#4432); a remote tool's bounds are checked against
+# stored state before it is queued.
 MCP_FULL_ALLOWED: dict[str, frozenset[str]] = {
     **dict.fromkeys(
         ("start_intervals_plan_sync", "sync_competitions", "push_strength_to_garmin"),
@@ -130,12 +131,12 @@ MCP_FULL_ILLNESS_ACTIONS: dict[str, frozenset[str]] = {
 MCP_SYNC_SCOPES = frozenset({"created", "selected"})
 _PLAN_SCOPE = "training_plan:"
 # The removing spellings a full credential may use, by tool (#4432): a delete
-# change of a planned unit, a library archive, a plan archived by its exact
-# status, and the three delete tools. Every other spelling (a hard plan delete,
-# a template delete, an alias, forget, cleanup, replace) stays denied for every
+# change of a planned unit in a training patch, a library archive, a plan
+# archived by its exact status, and the three delete tools. Every other spelling
+# (a hard plan delete, a template delete, an alias, forget, cleanup, replace)
+# and apply_training_changes, which MCP does not offer, stay denied for every
 # scope, and a new tool or spelling is denied until it is named here.
 MCP_FULL_DELETES: dict[str, frozenset[str]] = {
-    "apply_training_changes": frozenset({"delete"}),
     "apply_training_patch": frozenset({"delete"}),
     "manage_training_templates": frozenset({"archive"}),
     "update_training_plan": frozenset({"archived"}),

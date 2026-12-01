@@ -48,6 +48,7 @@ from backend.coach.adaptive_apply import MCP_ILLNESS_ACTION
 from backend.coach.authorization import MCP_SOURCE_MESSAGE_ID, MCP_TURN_PREFIX
 from backend.coach.change_receipts import change_summary
 from backend.coach.mcp_snapshots import (
+    MCP_STATE_KEY,
     RETENTION_SECONDS,
     SNAPSHOT_PREFIX,
     McpSnapshotStore,
@@ -128,7 +129,7 @@ _SYNCED_PAUSE_NOTE = (
     "in der Pacecraft-App angepasst wird."
 )
 CAP_WINDOW_SECONDS = 24 * 3600
-_STATE_KEY = "mcp_write_state"
+_STATE_KEY = MCP_STATE_KEY
 _RATE_LIMITS = {"food": (30, 3600)}
 _RATE_KINDS = dict.fromkeys(EXTERNAL_FOOD_LOOKUP_TOOLS, "food")
 # A body push is undone on Garmin by the pending retry, which covers 30 days:
@@ -145,7 +146,8 @@ _JOBS_KEPT = 50
 # A queued job over MCP: its status and counts, no payload or provider text.
 _JOB_TOOL = "get_sync_job"
 _JOB_FIELDS = ("id", "provider", "type", "status", "progress")
-_TURN_COLUMNS = "client_turn_id, receipt, created_at, updated_at"
+# The older undoable turns the MCP card lists besides the newest (#4432).
+KEPT_TURNS_LISTED = 50
 
 
 class McpWriteLimits:
@@ -842,7 +844,11 @@ class McpWriteService:
             illness_confirmation(confirm),
         ):
             # The rows a bulk or removing call may change, for its undo.
-            before = capture(db, name) if flags.get("mcp_snapshot") else None
+            before = (
+                capture(db, name, metadata["arguments"])
+                if flags.get("mcp_snapshot")
+                else None
+            )
             reading = self._limits.illness() if named or name == "save_checkin" else {}
             result = self._execution.execute(
                 metadata,
@@ -867,7 +873,9 @@ class McpWriteService:
             # a tool that commits on its own (a food lookup inside) gets its own.
             step = command_step(metadata, action, result, changes)
             steps = [*receipts, {**step, "sync_job_ids": jobs}]
-            rows, removed = _snapshot_diff(before, capture(db, name) if before else {})
+            rows, removed = _snapshot_diff(
+                before, capture(db, name, metadata["arguments"]) if before else {}
+            )
             # Counted from the rows before and after, in its transaction.
             result = {**result, "removed": removed} if removed else result
             with (
@@ -1005,23 +1013,27 @@ class McpWriteService:
                 "turn_closed": step.get("mcp_snapshot") is True,
                 "daily": {"day": self._local_day(), "domains": domains},
                 # The day's removed records, for the evening digest (#4432).
-                "removed": self._removed_today(state, result),
+                "removed": self._removed_today(state, turn_id, result),
             }
         )
         self._key_values.set(db, _STATE_KEY, json.dumps(state))
         return turn_id, summary
 
     def _removed_today(
-        self, state: dict[str, Any], result: dict[str, Any]
+        self, state: dict[str, Any], turn_id: str, result: dict[str, Any]
     ) -> dict[str, Any]:
-        """Today's removed records by kind, with this call's added."""
+        """Today's removed records by turn and kind, with this call's added; an
+        undo drops its turn (``McpSnapshotStore.forget_removed``)."""
         stored = state.get("removed")
         stored = stored if isinstance(stored, dict) else {}
         day = self._local_day()
-        counts = dict(stored.get("counts") or {}) if stored.get("day") == day else {}
-        for kind, count in (result.get("removed") or {}).items():
-            counts[kind] = int(counts.get(kind) or 0) + int(count)
-        return {"day": day, "counts": counts}
+        turns = dict(stored.get("turns") or {}) if stored.get("day") == day else {}
+        if result.get("removed"):
+            counts = dict(turns.get(turn_id) or {})
+            for kind, count in result["removed"].items():
+                counts[kind] = int(counts.get(kind) or 0) + int(count)
+            turns[turn_id] = counts
+        return {"day": day, "turns": turns}
 
     def cancel_jobs(self, credential_id: str) -> int:
         """Cancel the jobs a revoked credential's calls queued that have not
@@ -1066,25 +1078,24 @@ class McpWriteService:
             }.items()
         }
 
-    def recent_turns(self, limit: int = 10) -> list[dict[str, Any]]:
+    def recent_turns(self, limit: int = 10) -> dict[str, Any]:
         """The newest MCP turns with their change summaries, for the MCP card,
-        and every older undoable turn whose undo snapshot is still kept (#4432)."""
+        and the newest 50 older undoable turns whose undo snapshot is still
+        kept, with the count of all of those (#4432)."""
         with self._database_manager().reader() as db:
             rows = list(coach_store.turns_with_prefix(db, MCP_TURN_PREFIX, limit))
-            newest = {row["client_turn_id"] for row in rows}
-            kept = [
-                coach_store.command_row(db, key[len(SNAPSHOT_PREFIX) :], _TURN_COLUMNS)
-                for key in self._key_values.keys_with_prefix(db, SNAPSHOT_PREFIX)
-                if key[len(SNAPSHOT_PREFIX) :] not in newest
-            ]
+            kept, total = coach_store.kept_undoable_turns(
+                db, SNAPSHOT_PREFIX, KEPT_TURNS_LISTED
+            )
+        newest = {row["client_turn_id"] for row in rows}
         turns = []
-        for row in [*rows, *(row for row in kept if row is not None)]:
+        for row in [
+            *rows,
+            *(row for row in kept if row["client_turn_id"] not in newest),
+        ]:
             receipt = command_receipt(row["receipt"])
             summary = receipt.get("change_summary")
-            if not isinstance(summary, dict) or (
-                row["client_turn_id"] not in newest
-                and (summary.get("undoable") is not True or summary.get("undone_at"))
-            ):
+            if not isinstance(summary, dict):
                 continue
             turns.append(
                 {
@@ -1102,4 +1113,5 @@ class McpWriteService:
                     ),
                 }
             )
-        return turns
+        # The card names those it does not list (#4432).
+        return {"turns": turns, "undoable_total": total, "unlisted": total - len(kept)}

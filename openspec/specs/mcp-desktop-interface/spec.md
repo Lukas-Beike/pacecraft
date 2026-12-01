@@ -488,7 +488,7 @@ The system SHALL cap a full credential's operations over a rolling 24 hours acro
 
 #### Scenario: Undo from the snapshot
 - **WHEN** the athlete undoes an MCP turn with snapshotted calls
-- **THEN** the rows and their remote links are restored newest call first, all-or-nothing, from the snapshot alone and never also from that call's change history, and the undo refuses when a row or its remote links changed since the call (an archived template the #3141 purge deleted meanwhile is restored); a single undo of one of that call's change-history entries afterwards fails without a write
+- **THEN** the rows and their remote links are restored newest call first, all-or-nothing, from the snapshot alone and never also from that call's change history, and the undo refuses when a row or its remote links changed since the call (an archived template without external id or link that the #3141 purge deleted meanwhile is restored), and with `snapshot_sync_running`, naming the sync, while a plan or competition sync job is queued or running; a single undo of one of that call's change-history entries afterwards fails without a write
 
 #### Scenario: A bulk call's own turn
 - **WHEN** a full credential's bulk, whole-plan or named removing call runs while an MCP turn is open, or another write follows it
@@ -496,7 +496,7 @@ The system SHALL cap a full credential's operations over a rolling 24 hours acro
 
 #### Scenario: Visible afterwards
 - **WHEN** a full credential's call is a step of an MCP turn
-- **THEN** "Änderungen über MCP" marks the turn "Vollzugriff" and lists, beyond the newest ten, every undoable turn whose snapshot is still kept, and the card warns while a full credential exists and no device receives push
+- **THEN** "Änderungen über MCP" marks the turn "Vollzugriff" and lists, beyond the newest ten, the newest 50 undoable turns whose snapshot is still kept and counts the rest, and the card warns while a full credential exists and no device receives push
 
 #### Scenario: Bounded sync
 - **WHEN** a full credential runs `start_intervals_plan_sync`, `sync_competitions` or `push_strength_to_garmin`
@@ -593,7 +593,7 @@ Evidence:
 - `tests/test_sync_adaptive.py:IllnessPauseSyncServiceTests.test_a_failing_sync_marker_keeps_the_remote_result`
 
 ### Requirement: MD19 Full-scope deletes and archives
-The system SHALL let a `full` MCP credential use only the named removing (tool, action) pairs: a planned unit's delete change, a library archive, a plan archived by status, and meal, meal-template and competition deletes (athlete decision 2026-12-01, #4432). Each runs in its own MCP turn after a snapshot of its rows, with no daily cap. Every other removing spelling and body, skinfold, feedback, zone and session deletes stay denied.
+The system SHALL let a `full` MCP credential use only the named removing (tool, action) pairs: a planned unit's delete change, a library archive, a plan archived by status, and meal, meal-template and competition deletes (athlete decision 2026-12-01, #4432). Each runs in its own MCP turn after a snapshot of its rows (a delete tool's by id), with no separate daily cap. Every other removing spelling and body, skinfold, feedback, zone and session deletes stay denied.
 
 #### Scenario: A named delete
 - **WHEN** a full credential calls one of the named removing pairs
@@ -605,7 +605,7 @@ The system SHALL let a `full` MCP credential use only the named removing (tool, 
 
 #### Scenario: Evening digest
 - **WHEN** a day holds any MCP delete or archive and the evening push check runs
-- **THEN** one `mcp_action` push sums the day's removals by kind and opens the MCP card with its revoke
+- **THEN** an `mcp_action` push sums the removals of the day's turns not undone by kind, again when later removals change the counts, and opens the MCP card with its revoke
 
 #### Scenario: Other spellings
 - **WHEN** an MCP call uses any other removing spelling (a hard plan delete, a template delete, an alias, forget, cleanup, replace)
@@ -614,9 +614,13 @@ The system SHALL let a `full` MCP credential use only the named removing (tool, 
 Pending: an undo after a sync already carried the deletion is refused like any row changed since; restoring it unlinked and pending, and naming MCP-caused deletions in a sync's receipt and push, follow (#4432 decision 4).
 
 Evidence:
+- `backend/coach/mcp_snapshots.py:McpSnapshotStore.forget_removed`
+- `backend/coach/mcp_snapshots.py:_require_no_sync`
+- `backend/coach/mcp_snapshots.py:capture`
 - `backend/coach/mcp_snapshots.py:removed_counts`
 - `backend/coach/mcp_writes.py:McpWriteService.recent_turns`
 - `backend/coach/write_gate.py:MCP_FULL_DELETES`
+- `backend/db/coach_store.py:kept_undoable_turns`
 - `backend/db/snapshot_rows.py:restore_snapshot_row`
 - `backend/push/events.py:mcp_digest_event`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_only_the_named_removing_pairs_pass_and_only_for_full`
@@ -624,5 +628,5 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_named_meal_delete_runs_alone_and_undoes_only_from_its_snapshot`
 - `tests/test_mcp_writes.py:McpWriteTests.test_an_archived_template_purged_meanwhile_comes_back_from_the_snapshot`
 - `tests/test_mcp_writes.py:McpWriteTests.test_named_plan_removals_count_by_kind_and_other_spellings_stay_denied`
-- `tests/test_push.py:PushChecksTests.test_the_mcp_digest_is_checked_once_in_the_evening`
+- `tests/test_push.py:PushChecksTests.test_the_mcp_digest_is_told_in_the_evening_and_again_on_new_removals`
 - `tests/test_push.py:PushServiceTests.test_the_evening_digest_names_the_days_mcp_removals_by_kind`

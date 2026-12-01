@@ -117,7 +117,7 @@ class McpWriteTests(unittest.TestCase):
         self.assertTrue(receipt["labels"])
         self.assertTrue(receipt["undoable"])
         self.assertIn("mcp:" + CREDENTIAL, self.history_sources())
-        turns = self.service.recent_turns()
+        turns = self.service.recent_turns()["turns"]
         self.assertEqual(turns[0]["client_turn_id"], receipt["mcp_turn_id"])
         self.assertEqual(turns[0]["credentials"], [CREDENTIAL])
 
@@ -390,7 +390,7 @@ class McpWriteTests(unittest.TestCase):
         self.assertNotEqual(later["mcp_turn_id"], first)
         undone = next(
             turn
-            for turn in self.service.recent_turns()
+            for turn in self.service.recent_turns()["turns"]
             if turn["client_turn_id"] == first
         )
         self.assertTrue(undone["undone_at"])
@@ -448,7 +448,7 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(_plans(), {"Alter Plan": "archived", "Neuer Plan": "planned"})
         receipt = replaced["receipt"]
         self.assertTrue(receipt["undoable"])
-        self.assertTrue(self.service.recent_turns()[0]["full_access"])
+        self.assertTrue(self.service.recent_turns()["turns"][0]["full_access"])
         self.assertEqual(
             [(push.type, push.body) for push in self.pushes],
             [
@@ -538,7 +538,10 @@ class McpWriteTests(unittest.TestCase):
         )
         # Many records counted in the turn never make an approval bulk.
         self.assertTrue(applied["ok"], applied)
-        turns = {turn["client_turn_id"]: turn for turn in self.service.recent_turns()}
+        turns = {
+            turn["client_turn_id"]: turn
+            for turn in self.service.recent_turns()["turns"]
+        }
         self.assertTrue(turns[bulk_turn]["undoable"])
         self.assertEqual(_undo(bulk_turn)["status"], "undone")
         self.assertEqual(_planning_rows()["training_plans"][plan], before)
@@ -802,7 +805,7 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(raised.exception.status, 401)
         saved = self.service.call(credential, PEER, "save_nutrition_entry", _meal())
         self.assertTrue(saved["ok"], saved)
-        self.assertTrue(self.service.recent_turns()[0]["full_access"])
+        self.assertTrue(self.service.recent_turns()["turns"][0]["full_access"])
         store.revoke(credential)
         with self.assertRaises(AppError):
             self.service.call(credential, PEER, "save_nutrition_entry", _meal("B"))
@@ -846,7 +849,10 @@ class McpWriteTests(unittest.TestCase):
         # A sync right after a bulk call opens a turn of its own, so the bulk
         # call's turn keeps its undo (#4402).
         self.assertNotEqual(synced["receipt"]["mcp_turn_id"], bulk_turn)
-        turns = {turn["client_turn_id"]: turn for turn in self.service.recent_turns()}
+        turns = {
+            turn["client_turn_id"]: turn
+            for turn in self.service.recent_turns()["turns"]
+        }
         self.assertTrue(turns[bulk_turn]["undoable"])
         job = synced["sync_job_id"]
         # Any writing access reads that job, as status and counts only.
@@ -1211,15 +1217,40 @@ class McpWriteTests(unittest.TestCase):
             [push.body for push in self.pushes], ["Über MCP: 1 Mahlzeit gelöscht"]
         )
         self.assertEqual(
-            _state()["removed"], {"day": "2026-09-07", "counts": {"meal": 1}}
+            _state()["removed"], {"day": "2026-09-07", "turns": {turn: {"meal": 1}}}
         )
         self.assertNotIn("bulk", _state().get("full_caps", {}))
         # The next write opens a new turn; the card still lists the delete.
         self.clock.value += 5
         later = self.call("save_nutrition_entry", _meal("Rice"))
         self.assertNotEqual(later["receipt"]["mcp_turn_id"], turn)
-        listed = {item["client_turn_id"] for item in self.service.recent_turns(1)}
+        listing = self.service.recent_turns(1)
+        listed = {item["client_turn_id"] for item in listing["turns"]}
         self.assertEqual(listed, {later["receipt"]["mcp_turn_id"], turn})
+        self.assertEqual((listing["undoable_total"], listing["unlisted"]), (1, 0))
+        # Beyond the newest older ones listed, the card counts the rest.
+        with patch.object(mcp_writes, "KEPT_TURNS_LISTED", 0):
+            capped = self.service.recent_turns(1)
+        self.assertEqual(len(capped["turns"]), 1)
+        self.assertEqual(capped["unlisted"], 1)
+        # A named delete reads its own row, not the whole table.
+        with server.database_manager().reader() as db:
+            read = mcp_snapshots.capture(
+                db, "delete_nutrition_entry", {"id": entry["id"]}
+            )
+        self.assertEqual(read, {"nutrition_logs": {}})
+        # A row of that id written since keeps the undo and names the meal.
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                f"INSERT INTO nutrition_logs({', '.join(entry)}) "
+                f"VALUES ({', '.join('?' for _ in entry)})",
+                list(entry.values()),
+            )
+        with self.assertRaises(AppError) as raised:
+            _undo(turn)
+        self.assertTrue(raised.exception.message.startswith("Die Mahlzeit wurde"))
+        with server.database_manager().unit_of_work() as db:
+            db.execute("DELETE FROM nutrition_logs WHERE id = ?", (entry["id"],))
         with server.database_manager().reader() as db:
             change = db.execute(
                 "SELECT id, after_hash FROM change_history "
@@ -1228,6 +1259,8 @@ class McpWriteTests(unittest.TestCase):
             ).fetchone()
         # Undone from the snapshot alone: its change history is not applied too.
         self.assertEqual(_undo(turn)["status"], "undone")
+        # An undone removal leaves the evening digest.
+        self.assertEqual(_state()["removed"], {"day": "2026-09-07", "turns": {}})
         with server.database_manager().reader() as db:
             rows = [dict(row) for row in db.execute("SELECT * FROM nutrition_logs")]
         self.assertIn(entry, rows)
@@ -1284,6 +1317,23 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(during["competitions"], {})
         self.assertEqual(len(during["competition_sync_tombstones"]), 1)
         self.assertEqual(len(during["kv"]), 1)
+        # A competition sync queued or running would race the restore: the
+        # undo waits until it has run (#4432).
+        for status in ("queued", "running"):
+            with server.database_manager().unit_of_work() as db:
+                db.execute(
+                    "INSERT OR REPLACE INTO sync_jobs(id, provider, type, status, "
+                    "payload, requested_by, created_at, updated_at) VALUES "
+                    "('j1', 'intervals', 'competition_push', ?, '{}', 'user', "
+                    "'now', 'now')",
+                    (status,),
+                )
+            with self.assertRaises(AppError) as raised:
+                _undo(deleted["receipt"]["mcp_turn_id"])
+            self.assertEqual(raised.exception.reason, "snapshot_sync_running")
+            self.assertIn("Synchronisierung", raised.exception.message)
+        with server.database_manager().unit_of_work() as db:
+            db.execute("UPDATE sync_jobs SET status = 'completed'")
         self.assertEqual(_undo(deleted["receipt"]["mcp_turn_id"])["status"], "undone")
         with server.database_manager().reader() as db:
             after = snapshot_rows.snapshot_rows(db, snapshot_rows.COMPETITION_TABLES)
@@ -1379,6 +1429,19 @@ class McpWriteTests(unittest.TestCase):
             },
         )
         self.assertEqual(deleting["gate_reason"], "impact_not_confirmed")
+        # Only a template without an external id is purgeable, as the purge
+        # selects it (planning_store.archived_local_templates).
+        with server.database_manager().reader() as db:
+            now = snapshot_rows.snapshot_rows(db, ("workout_library",))
+        row = now["workout_library"][before["id"]]
+        for external_id, purgeable in (("", True), ("ext-1", False)):
+            changed = mcp_snapshots.changed_rows(
+                {"workout_library": {}},
+                {"workout_library": {"t": {**row, "external_id": external_id}}},
+            )
+            self.assertEqual(
+                changed["workout_library"]["t"].get("purgeable") is True, purgeable
+            )
         with server.database_manager().unit_of_work() as db:
             db.execute("DELETE FROM workout_library WHERE local_id = ?", (template,))
         _undo(archived["receipt"]["mcp_turn_id"])

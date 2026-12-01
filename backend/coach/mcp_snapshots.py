@@ -32,16 +32,42 @@ from backend.db.snapshot_rows import Rows
 from backend.errors import AppError
 
 SNAPSHOT_PREFIX = "mcp_snapshot:"
+# The MCP write state; its "removed" feeds the evening digest (#4432).
+MCP_STATE_KEY = "mcp_write_state"
 CALL_LIMIT = 2 * 1024 * 1024
 TURN_LIMIT = 4 * 1024 * 1024
 RETENTION_SECONDS = 30 * 86400
 KEEP_NEWEST = 3
 
-# The tables a removing tool changes; every other call the planning tables.
+# The tables a removing tool changes, read for the one row its argument names;
+# every other call reads the planning tables.
 _TOOL_TABLES = {
-    "delete_competition": rows_store.COMPETITION_TABLES,
-    "delete_nutrition_entry": ("nutrition_logs",),
-    "delete_nutrition_template": ("nutrition_templates",),
+    "delete_competition": (
+        rows_store.COMPETITION_TABLES,
+        "competitions",
+        "competition_id",
+    ),
+    "delete_nutrition_entry": (("nutrition_logs",), "nutrition_logs", "id"),
+    "delete_nutrition_template": (
+        ("nutrition_templates",),
+        "nutrition_templates",
+        "id",
+    ),
+}
+# What an undo that finds a row changed since names, by the entry's tables.
+_CHANGED = {
+    "competitions": "Der Wettkampf wurde",
+    "nutrition_logs": "Die Mahlzeit wurde",
+    "nutrition_templates": "Die Mahlzeitvorlage wurde",
+}
+# The sync jobs that write a table's rows: an undo waits until none is queued
+# or running, so it never races a sync's removal (#4432).
+_SYNC_JOBS = {
+    "planned_units": "plan_push",
+    "workout_library": "plan_push",
+    "competitions": "competition_push",
+    "competition_sync_tombstones": "competition_push",
+    "kv": "competition_push",
 }
 # What a removed row of a table is, by kind, for the receipt and the push.
 _REMOVED_KINDS = {
@@ -54,13 +80,14 @@ _REMOVED_KINDS = {
 }
 
 
-def snapshot_tables(name: str) -> tuple[str, ...]:
-    return _TOOL_TABLES.get(name, rows_store.PLANNING_TABLES)
-
-
-def capture(db: Any, name: str) -> Rows:
-    """The rows a full call of ``name`` may change, read in its transaction."""
-    return rows_store.snapshot_rows(db, snapshot_tables(name))
+def capture(db: Any, name: str, arguments: dict[str, Any]) -> Rows:
+    """The rows a full call of ``name`` may change, read in its transaction:
+    a named delete's own row by id, not its whole table."""
+    if name not in _TOOL_TABLES:
+        return rows_store.snapshot_rows(db, rows_store.PLANNING_TABLES)
+    tables, table, argument = _TOOL_TABLES[name]
+    named = str(arguments.get(argument) or "").strip()
+    return rows_store.snapshot_rows(db, tables, {table: named})
 
 
 def _payload(row: dict[str, Any]) -> dict[str, Any]:
@@ -178,6 +205,17 @@ class McpSnapshotStore:
             ) from exc
         return {"key": key, "call": len(calls), "sha256": _digest(entry)}
 
+    def forget_removed(self, db: Any, turn_id: str) -> None:
+        """An undone turn's removals leave the day's evening digest (#4432)."""
+        try:
+            state = json.loads(self._key_values.get(db, MCP_STATE_KEY) or "{}")
+        except ValueError:
+            return
+        removed = state.get("removed") if isinstance(state, dict) else None
+        turns = removed.get("turns") if isinstance(removed, dict) else None
+        if isinstance(turns, dict) and turns.pop(turn_id, None) is not None:
+            self._key_values.set(db, MCP_STATE_KEY, json.dumps(state))
+
     def restore(self, db: Any, reference: Any) -> None:
         """Put one call's rows back, inside the caller's transaction."""
         ref = reference if isinstance(reference, dict) else {}
@@ -191,21 +229,29 @@ class McpSnapshotStore:
                 "zurückgenommen werden.",
                 reason="snapshot_missing",
             )
-        tables = tuple(
-            table
-            for table in entry.get("rows") or {}
-            if table in rows_store.KNOWN_TABLES
-        )
-        current = rows_store.snapshot_rows(db, tables)
+        stored = entry.get("rows") or {}
+        tables = tuple(table for table in stored if table in rows_store.KNOWN_TABLES)
+        _require_no_sync(db, tables)
+        # A table with one changed row is read for that row alone.
+        only = {
+            table: next(iter(stored[table]))
+            for table in tables
+            if len(stored[table]) == 1
+        }
+        current = rows_store.snapshot_rows(db, tables, only)
         rows = [
             (table, row_id, item)
-            for table, items in (entry.get("rows") or {}).items()
+            for table, items in stored.items()
             for row_id, item in items.items()
         ]
         if any(_changed_since(current, *row) for row in rows):
+            subject = next(
+                (_CHANGED[table] for table in tables if table in _CHANGED),
+                "Der Plan wurde",
+            )
             raise AppError(
                 409,
-                "Der Plan wurde seit dieser MCP-Änderung geändert; sie kann nicht "
+                f"{subject} seit dieser MCP-Änderung geändert; sie kann nicht "
                 "mehr gesammelt zurückgenommen werden.",
                 reason="snapshot_conflict",
             )
@@ -214,14 +260,35 @@ class McpSnapshotStore:
 
 
 def _purgeable(table: str, row: dict[str, Any] | None) -> bool:
-    """A library template archived without remote links, which the 30-day
-    purge of #3141 may delete."""
+    """A library template archived without an external id or remote links,
+    which the 30-day purge of #3141 may delete (``archived_local_templates``)."""
     return (
         table == "workout_library"
         and row is not None
         and _removed(table, row)
+        and not row.get("external_id")
         and not row.get(rows_store.SNAPSHOT_LINKS)
     )
+
+
+def _require_no_sync(db: Any, tables: tuple[str, ...]) -> None:
+    """Refuse an undo while a sync job that writes these tables is queued or
+    running: its removal at the provider would race the restore (#4432)."""
+    types = sorted({_SYNC_JOBS[table] for table in tables if table in _SYNC_JOBS})
+    if (
+        types
+        and db.execute(
+            "SELECT 1 FROM sync_jobs WHERE status IN ('queued', 'running') "
+            f"AND type IN ({','.join('?' for _ in types)}) LIMIT 1",
+            types,
+        ).fetchone()
+    ):
+        raise AppError(
+            409,
+            "Eine Synchronisierung läuft gerade oder wartet; die MCP-Änderung "
+            "lässt sich erst danach zurücknehmen.",
+            reason="snapshot_sync_running",
+        )
 
 
 def _changed_since(current: Rows, table: str, row_id: str, item: Any) -> bool:

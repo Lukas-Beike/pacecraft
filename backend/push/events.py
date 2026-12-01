@@ -406,16 +406,25 @@ MCP_STATE_KEY: Final = "mcp_write_state"
 
 
 def mcp_digest_event(state: Any, today: date) -> Notification | None:
-    """One evening push on a day a full MCP credential removed records: the
-    counts per kind, linking to the MCP card with its revoke (#4432)."""
+    """An evening push on a day a full MCP credential removed records: the
+    counts per kind of the turns not undone, linking to the MCP card with its
+    revoke (#4432). Keyed on the counts, so removals later in the evening are
+    told again with the day's new total."""
     removed = state.get("removed") if isinstance(state, dict) else None
     if not isinstance(removed, dict) or removed.get("day") != today.isoformat():
         return None
-    label = removed_label(removed.get("counts") or {})
+    turns = removed.get("turns")
+    counts: dict[str, int] = {}
+    for turn in turns.values() if isinstance(turns, dict) else ():
+        for kind, count in turn.items() if isinstance(turn, dict) else ():
+            if isinstance(count, int):
+                counts[kind] = counts.get(kind, 0) + count
+    label = removed_label(counts)
     if not label:
         return None
+    told = ",".join(f"{kind}:{counts[kind]}" for kind in sorted(counts))
     return mcp_action(
-        f"digest:{today.isoformat()}",
+        f"digest:{today.isoformat()}:{told}",
         f"Über MCP heute: {label}. Prüfen oder den Zugang widerrufen.",
     )
 
