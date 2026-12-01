@@ -147,14 +147,31 @@ class FoodDatabaseMirror:
         if current is None or target is None or entry is None:
             raise AppError(409, "Der Datenbankeintrag ist nicht mehr verfügbar.")
         # Only the fields the undone change wrote: others keep value and origin.
+        # A size goes back with its amount and unit together, as its columns pair them.
+        sizes = {
+            key
+            for key in PRODUCT_SIZE_FIELDS
+            if key in target
+            and any(
+                current.get(field) != target.get(field)
+                for field in (
+                    key.rsplit("_", 1)[0] + "_amount",
+                    key.rsplit("_", 1)[0] + "_unit",
+                )
+            )
+        }
         self._entries.restore_nutrients(
             db,
             entity_id,
             {
-                key: value
-                for key, value in target.items()
-                if key in (*NUTRIENT_COLUMNS, *PRODUCT_SIZE_FIELDS)
-                and current.get(key) != value
+                key: target.get(key)
+                for key in (*NUTRIENT_COLUMNS, *PRODUCT_SIZE_FIELDS)
+                if (
+                    key in NUTRIENT_COLUMNS
+                    and key in target
+                    and current.get(key) != target[key]
+                )
+                or key in sizes
             },
             target.get("filled_fields"),
         )
@@ -173,13 +190,22 @@ def _filled(food: dict[str, Any], stored: dict[str, Any] | None) -> dict[str, An
     """The fresh record, with stored values where it has none on the same basis."""
     if stored is None:
         return food
-    # The athlete's own sizes stay in their columns, never in the database's.
+    # The athlete's own sizes stay in their columns, never in the database's;
+    # a stored size counts in its unit, so another basis unit drops it (#4440).
     own_sizes = own_size_fields(stored.get("filled_fields", {}))
+    same_unit = food.get("basis_unit") == stored.get("basis_unit")
+    # An own size stays own while its unit still is the basis unit; an emptied one always.
+    kept_sizes = {
+        key
+        for key in own_sizes
+        if stored.get(key.rsplit("_", 1)[0] + "_unit") in (None, food.get("basis_unit"))
+    }
     filled = {
         **{
             key: value
             for key, value in stored.items()
             if key not in ("fetched_at", "per_100", *own_sizes)
+            and (same_unit or key not in PRODUCT_SIZE_FIELDS)
         },
         **{key: value for key, value in food.items() if value not in (None, "")},
     }
@@ -204,7 +230,12 @@ def _filled(food: dict[str, Any], stored: dict[str, Any] | None) -> dict[str, An
                 **filled["filled_fields"],
                 **{key: stored["filled_fields"][key] for key in edited},
             }.items()
-            if same_basis and (fresh.get(key) is None or key in edited)
+            if key in kept_sizes
+            or (
+                key not in own_sizes
+                and same_basis
+                and (fresh.get(key) is None or key in edited)
+            )
         }
     filled["per_100"] = {
         **fresh,

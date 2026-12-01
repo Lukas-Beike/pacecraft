@@ -421,11 +421,30 @@ class FoodDatabaseServiceMirrorTests(MirrorFixture):
             {"manual"},
         )
         self.assertEqual(catalog.get_product(food_id)["favorite"], 1)
-        # Another basis ends the edit: the values no longer mean the same.
-        fresh["basis_unit"] = "ml"
+        # Another basis amount ends the nutrient edits; a size in grams stays own.
+        fresh["basis_amount"] = 50
+        self.now += timedelta(days=1)
+        halved = self.service.refresh_stored(food_id)
+        self.assertEqual(
+            sorted(halved["filled_fields"]),
+            ["package_amount", "package_unit", "portion_amount", "portion_unit"],
+        )
+        self.assertEqual(
+            [halved[key] for key in ("portion_amount", "package_amount")], [40, None]
+        )
+        # Another basis ends the edit: the values no longer mean the same, and a
+        # size in grams no longer fits; the emptied size stays the athlete's.
+        fresh = {**food(), "basis_unit": "ml"}
         self.now += timedelta(days=1)
         other = self.service.refresh_stored(food_id)
-        self.assertEqual((other["per_100"]["kcal"], other["filled_fields"]), (540, {}))
+        self.assertEqual(other["per_100"]["kcal"], 540)
+        self.assertEqual(
+            sorted(other["filled_fields"]), ["package_amount", "package_unit"]
+        )
+        self.assertEqual(
+            [other.get(key) for key in ("portion_amount", "package_amount")],
+            [None, None],
+        )
         self.assertEqual(catalog.get_product(food_id)["favorite"], 1)
 
     def test_an_own_product_is_re_checked_by_its_ean_and_only_its_gaps_fill(self):
