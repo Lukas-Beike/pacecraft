@@ -228,6 +228,25 @@ class McpWriteService:
             return None, []
         return turn_id, list(receipt.get("command_receipts") or [])
 
+    def _closed_bulk_steps(self, db: Any, state: dict[str, Any]) -> list[Any]:
+        """The steps of a bulk call's own turn, closed right after it, for the
+        replay of a client retry only; the next write still opens a new turn."""
+        turn_id = state.get("turn_id")
+        last = float(state.get("last_write_at") or 0)
+        if (
+            state.get("turn_closed") is not True
+            or not isinstance(turn_id, str)
+            or self._now() - last >= REPLAY_SECONDS
+        ):
+            return []
+        row = coach_store.command_row(db, turn_id, "receipt")
+        if row is None:
+            return []
+        receipt = command_receipt(row["receipt"])
+        if (receipt.get("change_summary") or {}).get("undone_at"):
+            return []
+        return list(receipt.get("command_receipts") or [])
+
     def _recent_day(self, value: Any) -> bool:
         """Whether ``value`` is one of the last ``BODY_DAYS`` days up to today."""
         today = date.fromisoformat(self._local_day())
@@ -368,6 +387,7 @@ class McpWriteService:
         with self._database_manager().reader() as db:
             state = self._state(db)
             turn_id, receipts = self._open_turn(db, state)
+            closed = self._closed_bulk_steps(db, state)
         gated = name in TOOL_DOMAIN
         if name in BODY_TOOLS and not self._recent_day(arguments.get("date")):
             return _denied(
@@ -387,7 +407,7 @@ class McpWriteService:
         now = self._now()
         recent = [
             step
-            for step in receipts
+            for step in [*closed, *receipts]
             if now - float(step.get("at") or 0) < REPLAY_SECONDS
         ]
         cached = self._replay.lookup(metadata, recent)

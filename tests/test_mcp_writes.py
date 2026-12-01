@@ -472,6 +472,25 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(_plans(), {"Alter Plan": "planned"})
         self.assertEqual(_planning_rows(), before)
 
+    def test_a_retried_bulk_call_is_replayed_from_its_closed_turn(self) -> None:
+        # Gitar on #4419: the bulk call's own turn is closed, but a client
+        # retry within the replay window must not run the replace again.
+        _full(self)
+        plan = _old_plan()
+        arguments = _replace([f"training_plan:{plan}"])
+        first = self.call("replace_training_plan", arguments)
+        self.assertTrue(first["ok"], first)
+        plans = len(server.PLANNING_DATA.training_plan().list())
+        retried = self.call("replace_training_plan", arguments)
+        self.assertTrue(retried["replayed"])
+        self.assertEqual(len(server.PLANNING_DATA.training_plan().list()), plans)
+        # After the window, the next write opens a new turn as before.
+        self.clock.value += mcp_writes.REPLAY_SECONDS + 1
+        meal = self.call("save_nutrition_entry", _meal())
+        self.assertNotEqual(
+            meal["receipt"]["mcp_turn_id"], first["receipt"]["mcp_turn_id"]
+        )
+
     def test_a_bulk_call_keeps_its_own_turn_whatever_is_written_next(self) -> None:
         # Fable review of #4419: an untracked write joining the bulk call's
         # turn must not make its snapshot unreachable.
