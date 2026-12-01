@@ -15,6 +15,7 @@ import time
 import unicodedata
 from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable
+from fractions import Fraction
 from functools import lru_cache
 from itertools import accumulate
 from pathlib import Path
@@ -182,7 +183,7 @@ def without_fillers(query: str) -> str:
     return " ".join(word for word in query.split() if significant_terms(word))
 
 
-def token_overlap(query: str, name: str, brand: str = "") -> float:
+def token_overlap(query: str, name: str, brand: str = "") -> Fraction:
     """The share of the query's significant words a saved product names (#4465).
 
     A query word is named when it is a word of the name or brand, folded and
@@ -193,13 +194,13 @@ def token_overlap(query: str, name: str, brand: str = "") -> float:
     """
     terms, words = significant_terms(query), [*_words(name), *_words(brand)]
     if not terms or not _words(name):
-        return 0.0
-    return sum(_names_term(term, words) for term in terms) / len(terms)
+        return Fraction(0)
+    return Fraction(sum(_names_term(term, words) for term in terms), len(terms))
 
 
 def names_the_food(query: str, name: str, brand: str = "") -> bool:
     """Whether a saved product is the searched food itself (#3080)."""
-    return token_overlap(query, name, brand) == 1.0
+    return token_overlap(query, name, brand) == 1
 
 
 def rank_products(
@@ -215,10 +216,10 @@ def rank_products(
     for index, product in enumerate(products):
         name, brand = str(product.get("name") or ""), str(product.get("brand") or "")
         overlap = token_overlap(query, name, brand)
-        if overlap > 0.5:
+        if overlap > Fraction(1, 2):
             scored.append((-overlap, len(_words(name)), index, product, overlap))
     return [
-        {**product, "local_match": "all" if overlap == 1.0 else "partial"}
+        {**product, "local_match": "all" if overlap == 1 else "partial"}
         for *_, product, overlap in sorted(scored, key=lambda item: item[:3])
     ]
 

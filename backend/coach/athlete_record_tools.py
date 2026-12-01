@@ -418,7 +418,7 @@ class CoachAthleteRecordToolService:
         # An advisory notice; the meal is saved, so a failure never fails the call.
         try:
             notice = self._saved_product_alternatives(result["entry"])
-        except AppError, KeyError, TypeError, ValueError:
+        except Exception:  # noqa: BLE001 - advisory only; the meal is already saved.
             notice = {}
         return {**result, **notice}
 

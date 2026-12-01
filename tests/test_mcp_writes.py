@@ -32,7 +32,7 @@ from backend.coach.write_gate import MCP_AUTHORITY, check_write
 from backend.db import snapshot_rows
 from backend.db.remote_links import RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
-from backend.errors import AppError
+from backend.errors import AppError, DatabaseBusyError
 from backend.nutrition.food_database import FoodDatabaseService
 from backend.planning import plan_guard_service
 from backend.planning.competitions import COMPETITION_EXTERNAL_PREFIX
@@ -474,6 +474,14 @@ class McpWriteTests(unittest.TestCase):
         # A meal of saved products and an estimate carries no notice.
         plain = self.call("save_nutrition_entry", _meal("Synthetic pasta"))
         self.assertNotIn("saved_products_available", plain)
+        # A busy database after the write loses the notice, never the meal.
+        meal["payload"]["description"] = "Porridge again"
+        with patch.object(
+            type(catalog), "ranked_products", side_effect=DatabaseBusyError("busy")
+        ):
+            again = self.call("save_nutrition_entry", meal)
+        self.assertTrue(again["ok"], again)
+        self.assertNotIn("saved_products_available", again)
 
     def test_external_food_calls_are_limited_per_hour(self) -> None:
         self.service._limits = _limits(self, "read_write")
