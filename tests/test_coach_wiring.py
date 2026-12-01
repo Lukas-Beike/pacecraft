@@ -672,6 +672,8 @@ class CoachToolRoundBuilderTests(unittest.TestCase):
             ctx.coach_tool_dispatch.service.return_value,
             ctx.profile_mutation_coordinator,
             self.guard.plan_guard_service,
+            # The replan illness pre-check of a full MCP apply (#4432).
+            ctx.coach_planning_tools.adaptive_apply_service,
         )
         built["CoachStructuredToolFailureService"].assert_called_once_with(
             self.root, ctx.logger, frozenset({"read_tool", "write_tool"})

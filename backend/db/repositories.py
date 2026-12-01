@@ -1385,6 +1385,11 @@ class PlanAdjustmentRepository:
         ).fetchone()
         return dict(row) if row else None
 
+    def set_payload(self, db: Any, adjustment_id: str, payload: str) -> None:
+        db.execute(
+            "UPDATE plan_adjustments SET payload=? WHERE id=?", (payload, adjustment_id)
+        )
+
     def mark_applied(
         self, db: Any, adjustment_id: str, payload: str, status: str, applied_at: str
     ) -> None:

@@ -371,6 +371,33 @@ class SurfaceTests(unittest.TestCase):
             {mcp_surface.PLAYBOOK_TOOL},
         )
 
+    def test_only_vollzugriff_is_offered_the_illness_action(self) -> None:
+        # #4432: on the plan writes, the check-in and the replan apply.
+        def actions(scope: str) -> dict[str, list[str]]:
+            return {
+                tool["name"]: tool["inputSchema"]["properties"]["illness_action"][
+                    "enum"
+                ]
+                for tool in self.surface.tools(scope)
+                if "illness_action" in tool["inputSchema"].get("properties", {})
+            }
+
+        full = actions("full")
+        self.assertEqual(full["save_checkin"], ["end", "shorten"])
+        self.assertEqual(full["apply_adaptive_replan"], ["approve_return", "end_pause"])
+        self.assertEqual(
+            {name for name, values in full.items() if values == ["override"]},
+            {
+                "apply_training_changes",
+                "apply_training_patch",
+                "apply_workout_library_plan",
+                "commit_training_plan",
+                "replace_training_plan",
+            },
+        )
+        self.assertEqual(actions("read_write"), {})
+        self.assertEqual(actions("read"), {})
+
     def test_unoffered_tools_fail_without_effect(self) -> None:
         for scope, name in (
             ("read", "save_nutrition_entry"),
@@ -525,7 +552,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "4"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "5"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
@@ -543,7 +570,7 @@ class SurfaceTests(unittest.TestCase):
             with self.subTest(skill=name):
                 text = mcp_surface.read_skill_file(f"skill://{name}/SKILL.md")["text"]
                 self.assertTrue(text.startswith(f"---\nname: {name}\ndescription: "))
-                self.assertIn('metadata:\n  version: "4"\n---', text)
+                self.assertIn('metadata:\n  version: "5"\n---', text)
                 self.assertIn("Start with read_context_pack and task ", text)
                 self.assertIn(source, text)
                 rules = mcp_surface.read_skill_file(f"skill://{name}/coach-rules.md")[

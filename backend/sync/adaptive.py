@@ -19,6 +19,8 @@ from backend.planning.competition_service import CompetitionService
 from backend.planning.season import planning_state
 from backend.providers.intervals_workouts import intervals_fields_from_planning
 
+_LOGGER = logging.getLogger("intervals_coach")
+
 ILLNESS_CALENDAR_CATEGORY = "SICK"
 ILLNESS_EVENT_EXTERNAL_PREFIX = "intervals-coach-sick-"
 
@@ -160,6 +162,16 @@ class IllnessPauseSyncService:
                     "status": "error",
                     "error": redactor.redact_text(str(exc))[:1000],
                 }
+        if remote_sync and remote_sync.get("status") == "ok":
+            # A later MCP illness action names the synced pause (#4432); a
+            # failed note never drops the result of the remote write.
+            try:
+                previews.mark_pause_synced(applied["id"])
+            except Exception:  # noqa: BLE001 - informational marker only
+                _LOGGER.warning(
+                    "Illness pause sync marker failed",
+                    extra={"event": "illness_pause_marker_failed", "context": {}},
+                )
 
         result = {
             "status": status if applied["stale"] else "ok",

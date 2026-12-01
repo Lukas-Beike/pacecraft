@@ -268,6 +268,7 @@ def build_coach_tool_rounds(
             ctx.coach_tool_dispatch.service(),
             ctx.profile_mutation_coordinator,
             plan_guard.plan_guard_service,
+            ctx.coach_planning_tools.adaptive_apply_service,
         )
 
     def failure_service() -> CoachStructuredToolFailureService:
@@ -326,7 +327,7 @@ def build_coach_tool_rounds(
         McpCredentialStore(
             ctx.database, ctx.key_values, lambda: ctx.config().app_password
         ).authority_of,
-        illness=lambda: plan_guard.plan_guard_service().reported_illness(),
+        illness=plan_guard.illness_reading,
         notify=lambda notification: ctx.push.notify(notification),
         cancel_queued=lambda jobs: ctx.sync_job_queue.service().cancel_queued(jobs),
     )

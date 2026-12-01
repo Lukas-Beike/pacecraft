@@ -32,6 +32,7 @@ from backend.planning.plan_guard_service import (
     last_tests,
     read_progress,
     recent_illness,
+    reported_until,
 )
 from backend.planning.planned_unit_load import estimate_planned_unit
 from backend.planning.sport import planned_sport_environment
@@ -788,6 +789,25 @@ class PlanBriefTests(unittest.TestCase):
         ]
         self.assertEqual("", recent_illness(rows, TODAY))
         self.assertEqual("Erkältung", recent_illness(rows[:1], date(2026, 11, 4)))
+
+    def test_reported_until_is_the_last_day_from_today_the_illness_is_read(
+        self,
+    ) -> None:
+        # The end an MCP illness action compares (#4432): a check-in reports
+        # for two more days, an approved pause through its last day.
+        today = date(2026, 11, 2)
+        rows = [{"checkin_date": "2026-11-02", "illness": "Erkältung"}]
+        self.assertEqual(reported_until(rows, today), date(2026, 11, 4))
+        pause = {
+            "start_date": "2026-11-02",
+            "end_date": "2026-11-08",
+            "illness": "Erkältung",
+            "approved": True,
+        }
+        self.assertEqual(reported_until(rows, today, pause), date(2026, 11, 8))
+        cleared = [{"checkin_date": "2026-11-02", "illness": "keine"}]
+        self.assertIsNone(reported_until(cleared, today, pause))
+        self.assertIsNone(reported_until([], today))
 
     def test_approved_pause_window_keeps_illness_on_days_three_to_five(self) -> None:
         pause = {

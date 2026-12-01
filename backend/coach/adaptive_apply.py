@@ -25,6 +25,9 @@ from backend.sync.adaptive import IllnessPauseSyncService
 
 # How long a preview stays approvable over MCP (#4402).
 MCP_APPROVAL_WINDOW = timedelta(minutes=30)
+# A full credential's named illness decision, set by the MCP write path (#4432).
+MCP_ILLNESS_ACTION = "mcp_illness_action"
+_MCP_GUIDANCE = "Nicht über MCP möglich; in der Pacecraft-App erledigen."
 
 
 def _parse_time(value: Any) -> datetime | None:
@@ -91,27 +94,35 @@ class CoachAdaptiveApplyService:
             raise AppError(
                 409, "Bitte zuerst die aktuelle adaptive Planungsvorschau erstellen."
             )
+        illness: dict[str, Any] | None = None
         if intent.get("mcp_full") is True:
-            self._require_mcp_approval(latest, arguments)
+            illness = self._require_mcp_approval(
+                latest, arguments, intent.get(MCP_ILLNESS_ACTION)
+            )
         else:
             self._require_next_message(latest, intent, client_turn_id)
         sync_flag = bool(sync_illness)
         applied, notes = self._apply_checked(adjustment_id, arguments)
+        # Only an apply that took effect made the illness decision (#4432): a
+        # partial apply is also stale, so its status decides, never the flag.
+        took_effect = applied.get("status") in {"applied", "partial"}
         result = {
             "ok": True,
             **self._illness_sync.complete(applied, sync_illness_to_intervals=sync_flag),
+            **({MCP_ILLNESS_ACTION: illness} if illness and took_effect else {}),
         }
         return {**result, "plan_check_notes": notes} if notes else result
 
     def _require_mcp_approval(
-        self, latest: dict[str, Any], arguments: dict[str, Any]
-    ) -> None:
+        self, latest: dict[str, Any], arguments: dict[str, Any], action: Any
+    ) -> dict[str, Any] | None:
         """A full MCP credential's approval (#4402): no athlete message exists,
         so the call names the latest stored preview (checked by the caller),
         at most 30 minutes old, with ``approved: true``. Applying sets the
-        preview's status, so it applies once. It never ends an approved
-        illness pause or changes the stage of the return after an illness:
-        those stay app decisions."""
+        preview's status, so it applies once. Ending an approved illness pause
+        or approving the stage of the return after an illness needs the
+        matching ``illness_action`` (#4432), derived from the stored preview
+        and pause; the illness effect it names is returned."""
         created = _parse_time(latest.get("created_at"))
         if (
             arguments.get("approved") is not True
@@ -125,6 +136,37 @@ class CoachAdaptiveApplyService:
                 "erstellen.",
                 reason="adaptive_approval_required",
             )
+        return self._matched_illness(latest, action)
+
+    def check_mcp_illness(self, arguments: dict[str, Any], action: Any) -> None:
+        """Refuse a full MCP apply whose illness decision does not match the
+        latest preview, before its caps are spent; the run checks again (#4432)."""
+        latest = self._preview.latest_preview()
+        adjustment_id = str(arguments.get("adjustment_id") or "").strip()
+        if latest and str(latest.get("id")) == adjustment_id:
+            self._matched_illness(latest, action)
+
+    def _matched_illness(
+        self, latest: dict[str, Any], action: Any
+    ) -> dict[str, Any] | None:
+        """The illness decision ``action`` names, when it is exactly the one
+        applying ``latest`` makes; any other naming refuses."""
+        effects = self._illness_effects(latest)
+        if action is None and effects:
+            # Without its argument an illness decision stays in the app.
+            raise AppError(409, _MCP_GUIDANCE, reason=next(iter(effects.values()))[0])
+        if action is None:
+            return None
+        if set(effects) != {action}:
+            raise AppError(409, _MCP_GUIDANCE, reason="illness_action_mismatch")
+        return {"action": action, **effects[action][1]}
+
+    def _illness_effects(
+        self, latest: dict[str, Any]
+    ) -> dict[str, tuple[str, dict[str, Any]]]:
+        """The illness decisions applying ``latest`` makes, each with the
+        refusal it keeps without its ``illness_action`` and its dates."""
+        effects: dict[str, tuple[str, dict[str, Any]]] = {}
         previous = self._preview.latest_illness_pause()
         pause = previous[1] if previous else None
         day = str(latest.get("checkin_date") or "")
@@ -136,19 +178,20 @@ class CoachAdaptiveApplyService:
             and str((latest.get("illness_pause") or {}).get("end_date") or "")
             < str(pause.get("end_date") or "")
         ):
-            raise AppError(
-                409,
-                "Nicht über MCP möglich; in der Pacecraft-App erledigen.",
-                reason="illness_pause_end_denied",
+            effects["end_pause"] = (
+                "illness_pause_end_denied",
+                {
+                    "dates": [pause.get("start_date"), pause.get("end_date")],
+                    "synced": self._preview.pause_synced(pause),
+                },
             )
         block = latest.get("illness_return")
         if isinstance(block, dict) and block.get("pending"):
-            # A new stage of the return after an illness stays an app decision.
-            raise AppError(
-                409,
-                "Nicht über MCP möglich; in der Pacecraft-App erledigen.",
-                reason="illness_return_denied",
+            effects["approve_return"] = (
+                "illness_return_denied",
+                {"dates": [day], "stage": block.get("stage")},
             )
+        return effects
 
     def _require_next_message(
         self, latest: dict[str, Any], intent: dict[str, Any], client_turn_id: str

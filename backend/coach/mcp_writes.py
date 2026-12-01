@@ -16,8 +16,11 @@ cap before it runs or its job is queued, each bulk call with an undo snapshot
 (``mcp_snapshots``), each but a refresh announced by an ``mcp_action`` push.
 Its authority is read from the credential store under the write lock, with its
 bound client; revoking it cancels the jobs its calls queued that have not
-started. Over any MCP credential a check-in never ends an illness the plan
-guard reads as reported.
+started. Over any MCP credential a check-in never ends or shortens an
+illness the plan guard reads as reported, and a plan write never overrides an
+illness block, unless a full credential names that decision with
+``illness_action`` (#4432): the server derives the effect from the stored state
+before and after the call and refuses, rolling it back, any other.
 
 All MCP writes share one server-owned turn, a ``coach_commands`` row with the
 ``client_turn_id`` ``mcp:<uuid>``. It opens with a write and closes after
@@ -41,7 +44,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from backend import change_history
-from backend.athlete.checkins import reports_complaint
+from backend.coach.adaptive_apply import MCP_ILLNESS_ACTION
 from backend.coach.authorization import MCP_SOURCE_MESSAGE_ID, MCP_TURN_PREFIX
 from backend.coach.change_receipts import change_summary
 from backend.coach.mcp_snapshots import (
@@ -75,6 +78,7 @@ from backend.coach.turn_write_gate import (
 from backend.coach.write_gate import (
     BULK,
     MCP_FULL_ALLOWED,
+    MCP_FULL_ILLNESS_ACTIONS,
     REFRESH,
     REMOTE,
     record_count,
@@ -105,7 +109,20 @@ DEFAULT_BUDGET = (10, 10)
 # A full credential's operations per rolling 24 hours, across credentials
 # (#4402): counted when reserved, before the call runs, and never refunded.
 # A job retry the sync worker makes is no new call and counts nothing.
-FULL_CAPS = {"bulk": 3, "approval": 3, REMOTE: 4, REFRESH: 4}
+FULL_CAPS = {"bulk": 3, "approval": 3, REMOTE: 4, REFRESH: 4, "illness": 3}
+# A full credential's named illness decision (#4432).
+ILLNESS_ACTION = "illness_action"
+_ILLNESS_LABELS = {
+    "override": "Krankheitssperre übergangen",
+    "end": "Krankheit beendet",
+    "shorten": "Krankheit verkürzt",
+    "end_pause": "Krankheitspause beendet",
+    "approve_return": "Rückkehr nach Krankheit freigegeben",
+}
+_SYNCED_PAUSE_NOTE = (
+    "Die Krankheitspause steht schon in Intervals.icu; dort bleibt sie, bis sie "
+    "in der Pacecraft-App angepasst wird."
+)
 CAP_WINDOW_SECONDS = 24 * 3600
 _STATE_KEY = "mcp_write_state"
 _RATE_LIMITS = {"food": (30, 3600)}
@@ -128,15 +145,15 @@ _JOB_FIELDS = ("id", "provider", "type", "status", "progress")
 
 class McpWriteLimits:
     """Process-wide: one gated MCP write at a time, its authority read from the
-    credential store under the lock, the hourly call counts, the plan guard's
-    reported illness an MCP check-in may not end, the ``mcp_action`` push and
-    the cancel of queued jobs."""
+    credential store under the lock, the hourly call counts, the illness the
+    plan guard reads (until when, and the approved pause it comes from), the
+    ``mcp_action`` push and the cancel of queued jobs."""
 
     def __init__(
         self,
         authority_of: Callable[[str, str | None], str | None],
         *,
-        illness: Callable[[], str],
+        illness: Callable[[], dict[str, Any]],
         notify: Callable[[Notification], Any],
         cancel_queued: Callable[[list[str]], tuple[int, list[str]]] = (
             lambda _jobs: (0, [])
@@ -223,16 +240,55 @@ def _jobs(state: dict[str, Any]) -> list[dict[str, Any]]:
     return [job for job in state.get("full_jobs") or [] if isinstance(job, dict)]
 
 
+def _short_day(value: Any) -> str:
+    try:
+        return date.fromisoformat(str(value)[:10]).strftime("%d.%m.")
+    except ValueError:
+        return "?"
+
+
+def _illness_label(info: dict[str, Any]) -> str:
+    """A full credential's illness decision with its dates (#4432)."""
+    days = "–".join(_short_day(day) for day in info.get("dates") or [] if day)
+    label = f"{_ILLNESS_LABELS[info['action']]} ({days})"
+    if info["action"] == "shorten":
+        label += f", jetzt bis {_short_day(info.get('until'))}"
+    return label
+
+
+def _cap_kinds(kind: str | None, name: str, illness: bool) -> list[str]:
+    """The rolling caps a full call spends: its kind; an approval that syncs
+    its illness pause both, a named illness decision the shared illness cap
+    too (#4432)."""
+    kinds = [kind] if kind is not None else []
+    if kind == REMOTE and name in APPROVAL_TOOLS:
+        kinds.append("approval")
+    if illness:
+        kinds.append("illness")
+    return kinds
+
+
+def _covers(pause: Any, day: str) -> bool:
+    window = pause if isinstance(pause, dict) else {}
+    return bool(window) and str(window.get("start_date") or "") <= day <= str(
+        window.get("end_date") or ""
+    )
+
+
+def _checkin_effect(before: Any, after: Any, day: str) -> str | None:
+    """What a check-in did to the illness the plan guard reads (#4432): None
+    when it reported, extended or left it; else ``end`` when it is reported no
+    longer than the check-in day, ``shorten`` when it still is, until earlier."""
+    if before is None or (after is not None and after >= before):
+        return None
+    return "end" if after is None or after <= day else "shorten"
+
+
 def _illness_sync_label(result: dict[str, Any]) -> str:
     """An approval whose illness pause a full credential synced, with its
     dates and whether Intervals.icu took it (#4432)."""
     pause = result.get("illness_pause") or {}
-    days = []
-    for key in ("start_date", "end_date"):
-        try:
-            days.append(date.fromisoformat(str(pause.get(key))[:10]).strftime("%d.%m."))
-        except ValueError:
-            days.append("?")
+    days = [_short_day(pause.get(key)) for key in ("start_date", "end_date")]
     synced = (result.get("intervals_sync") or {}).get("status") == "ok"
     return f"Vorschlag übernommen, Krankheitspause {days[0]}–{days[1]} " + (
         "zu Intervals.icu synchronisiert" if synced else "nicht synchronisiert"
@@ -513,6 +569,16 @@ class McpWriteService:
                 f"Körperwerte über MCP nur für die letzten {BODY_DAYS} Tage bis "
                 "heute; ältere Tage in der Pacecraft-App eintragen.",
             )
+        # A full credential's named illness decision stays with the server; the
+        # tool never sees it (#4432).
+        illness_action = arguments.get(ILLNESS_ACTION)
+        arguments = {k: v for k, v in arguments.items() if k != ILLNESS_ACTION}
+        if illness_action is not None and (
+            not full
+            or not isinstance(illness_action, str)
+            or illness_action not in MCP_FULL_ILLNESS_ACTIONS.get(name, ())
+        ):
+            return _denied("illness_action_mismatch", MCP_GUIDANCE)
         # Every non-read Coach tool carries the request envelope (refreshes too).
         if name not in READ_ONLY_TOOLS:
             arguments = {**arguments, "_request": self._request(name, full, arguments)}
@@ -553,8 +619,9 @@ class McpWriteService:
                 "_request": action.get("request"),
             }
             # Read by the adaptive apply's MCP approval rule and the sync
-            # bounds (#4402).
+            # bounds (#4402), and its named illness decision (#4432).
             action["mcp_full"] = full
+            action[MCP_ILLNESS_ACTION] = illness_action
             kind, denial = self._admit(name, full, gate, gate_arguments, action, state)
             if denial is not None:
                 return denial
@@ -601,8 +668,13 @@ class McpWriteService:
         self, kind: str | None, name: str, call_id: str, result: dict[str, Any]
     ) -> None:
         """The mcp_action push of a full credential's bulk call, approval or sync
-        with its counts; a refresh has none."""
-        if kind in (None, REFRESH) or result.get("ok") is False:
+        with its counts, and of its illness decision; a refresh has none."""
+        if result.get("ok") is False:
+            return
+        illness = result.get(MCP_ILLNESS_ACTION)
+        if isinstance(illness, dict):
+            self._push(f"illness:{call_id}", f"Über MCP: {_illness_label(illness)}")
+        if kind in (None, REFRESH):
             return
         if kind == REMOTE and name in APPROVAL_TOOLS:
             label = _illness_sync_label(result)
@@ -652,13 +724,14 @@ class McpWriteService:
         if kind == REMOTE:
             # The bounds before the cap: a refused sync spends no slot (#4402).
             self._execution.check_mcp_sync(name, arguments, action)
-        # An approval that syncs its illness pause spends both caps (#4432).
-        kinds = (
-            (kind, "approval") if kind == REMOTE and name in APPROVAL_TOOLS else (kind,)
-        )
-        if kind is not None and not self._reserve(*kinds):
+        if full and name in APPROVAL_TOOLS:
+            # So does a refused illness decision of a replan apply (#4432).
+            self._execution.check_mcp_illness(arguments, action)
+        kinds = _cap_kinds(kind, name, bool(action.get(MCP_ILLNESS_ACTION)))
+        if kinds and not self._reserve(*kinds):
             self._push(
-                f"cap:{kind}:{_iso(self._now())[:13]}", "Über MCP: Limit erreicht"
+                f"cap:{'+'.join(kinds)}:{_iso(self._now())[:13]}",
+                "Über MCP: Limit erreicht",
             )
             return kind, _denied("cap_exceeded", MCP_FULL_CAP_GUIDANCE)
         return kind, None
@@ -685,6 +758,15 @@ class McpWriteService:
         transaction: AbstractContextManager[Any] = (
             self._database_manager().unit_of_work() if local else nullcontext()
         )
+        named = action.get(MCP_ILLNESS_ACTION)
+        asked: list[bool] = []
+
+        def confirm() -> bool:
+            # Asked only when this write overrides a reported illness; only an
+            # override named for this call says yes (#4432).
+            asked.append(True)
+            return named == "override"
+
         with (
             self._profile_mutation_coordinator
             if name in PROFILE_MUTATING_TOOLS
@@ -692,12 +774,13 @@ class McpWriteService:
             transaction as db,
             recorder as changes,
             # No athlete message, no classifier: an illness finding is never
-            # overridden over MCP, whatever accept_plan_findings says.
-            illness_confirmation(lambda: False),
+            # overridden over MCP, whatever accept_plan_findings says, but by a
+            # full credential's named override (#4432).
+            illness_confirmation(confirm),
         ):
             # The planning rows a bulk call may change, for its undo (#4402).
             before = planning_store.snapshot_rows(db) if flags.get("mcp_bulk") else None
-            illness = self._limits.illness() if name == "save_checkin" else ""
+            reading = self._limits.illness() if named or name == "save_checkin" else {}
             result = self._execution.execute(
                 metadata,
                 action=action,
@@ -710,12 +793,11 @@ class McpWriteService:
                 sync_job_ids=jobs,
                 cancel_event=None,
             )
-            if reports_complaint(illness) and not reports_complaint(
-                self._limits.illness()
-            ):
-                # Over MCP a check-in may set or extend an illness, never end
-                # one the plan guard reads as reported (#4402).
-                raise AppError(409, MCP_GUIDANCE, reason="illness_clear_denied")
+            effect = self._illness_effect(
+                name, named, reading, bool(asked), metadata["arguments"]
+            )
+            if effect is not None:
+                result = {**result, MCP_ILLNESS_ACTION: effect}
             if not _stepped(name, bool(flags)):
                 return result
             # The receipt and the budgets commit with the write, or neither does;
@@ -742,12 +824,65 @@ class McpWriteService:
                     rows,
                     flags,
                 )
+        illness = result.get(MCP_ILLNESS_ACTION) or {}
         return result | {
             "receipt": {
                 "mcp_turn_id": turn_id,
                 "labels": (summary or {}).get("labels", []),
                 "undoable": bool((summary or {}).get("undoable")),
+                # An affected pause already at Intervals.icu stays there (#4432).
+                **(
+                    {"illness_note": _SYNCED_PAUSE_NOTE}
+                    if illness.get("synced")
+                    else {}
+                ),
             }
+        }
+
+    def _illness_effect(
+        self,
+        name: str,
+        named: Any,
+        reading: dict[str, Any],
+        asked: bool,
+        arguments: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """The call's illness decision, derived from the stored state before
+        and after it in its transaction; any decision its ``illness_action``
+        does not name raises, rolling the call back (#4402, #4432)."""
+        today = self._local_day()
+        if name == "save_checkin":
+            return self._checkin_decision(named, reading, arguments, today)
+        if named == "override":
+            if not asked:
+                # No blocking illness finding: nothing to override.
+                raise AppError(409, MCP_GUIDANCE, reason="illness_action_mismatch")
+            return {"action": "override", "dates": [today, reading.get("until")]}
+        return None
+
+    def _checkin_decision(
+        self, named: Any, reading: dict[str, Any], arguments: dict[str, Any], today: str
+    ) -> dict[str, Any] | None:
+        """A check-in's illness decision: the end it moves (#4432)."""
+        payload = arguments.get("payload")
+        payload = payload if isinstance(payload, dict) else {}
+        day = str(payload.get("checkin_date") or today)[:10]
+        after = self._limits.illness()
+        effect = _checkin_effect(reading.get("until"), after.get("until"), day)
+        if effect is not None and named is None:
+            # Over MCP a check-in may set or extend an illness, never end or
+            # shorten one the plan guard reads as reported (#4402).
+            raise AppError(409, MCP_GUIDANCE, reason="illness_clear_denied")
+        if effect != named:
+            raise AppError(409, MCP_GUIDANCE, reason="illness_action_mismatch")
+        if effect is None:
+            return None
+        return {
+            "action": effect,
+            "dates": [today, reading.get("until")],
+            "until": after.get("until"),
+            "synced": bool(reading.get("synced"))
+            and _covers(reading.get("pause"), today),
         }
 
     def _record(

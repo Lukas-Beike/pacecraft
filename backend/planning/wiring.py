@@ -48,6 +48,7 @@ from backend.planning.plan_guard_service import (
     read_load_thresholds,
     read_progress,
     recent_illness,
+    reported_until,
 )
 from backend.planning.planned_unit_load import PlannedUnitEstimator
 from backend.planning.planned_unit_service import PlannedUnitService
@@ -94,6 +95,9 @@ class PlanningWorkflowServices:
 class PlanGuardServices:
     plan_guard_service: Callable[[], PlanGuardService]
     planned_unit_estimator: Callable[[], PlannedUnitEstimator]
+    # The illness the plan guard reads: until when, and the approved pause it
+    # comes from (#4432).
+    illness_reading: Callable[[], dict[str, Any]]
 
 
 def _publish_changed(topic: str) -> None:
@@ -337,6 +341,23 @@ def build_plan_guard(ctx: AppContext) -> PlanGuardServices:
             {}, reports.timezone(), with_curves=False
         ).get("lessons", [])
 
+    def latest_pause() -> dict[str, Any] | None:
+        return (
+            ctx.planning_workflows.adaptive_replan_preview_service().latest_illness_pause()
+            or (None, None)
+        )[1]
+
+    def illness_reading() -> dict[str, Any]:
+        pause = latest_pause()
+        until = reported_until(ctx.athlete.checkin().list(10), local_date(), pause)
+        return {
+            "until": until.isoformat() if until else None,
+            "pause": pause,
+            "synced": ctx.planning_workflows.adaptive_replan_preview_service().pause_synced(
+                pause
+            ),
+        }
+
     def plan_guard_service() -> PlanGuardService:
         guard = PlanGuardService(
             estimate_unit=planned_unit_estimator(),
@@ -348,12 +369,7 @@ def build_plan_guard(ctx: AppContext) -> PlanGuardServices:
             ),
             competitions=lambda: ctx.planning.competition().list(),
             illness=lambda: recent_illness(
-                ctx.athlete.checkin().list(10),
-                local_date(),
-                (
-                    ctx.planning_workflows.adaptive_replan_preview_service().latest_illness_pause()
-                    or (None, None)
-                )[1],
+                ctx.athlete.checkin().list(10), local_date(), latest_pause()
             ),
             progress=lambda: read_progress(ctx.performance.training_reports()),
             training_model=lambda: str(
@@ -414,4 +430,6 @@ def build_plan_guard(ctx: AppContext) -> PlanGuardServices:
             )
         )
 
-    return PlanGuardServices(plan_guard_service, planned_unit_estimator)
+    return PlanGuardServices(
+        plan_guard_service, planned_unit_estimator, illness_reading
+    )

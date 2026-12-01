@@ -63,6 +63,8 @@ _collected_changes: ContextVar[list[dict[str, Any]] | None] = ContextVar(
 
 
 _change_source: ContextVar[str | None] = ContextVar("change_source", default=None)
+# The stamp of an MCP call (``mcp:<credential id>``, #4389).
+MCP_SOURCE_PREFIX = "mcp:"
 
 
 @contextmanager
@@ -609,8 +611,12 @@ def record_change(
     after_hash = audit_hash(after_projection)
     if before_hash == after_hash and action != "undo":
         return None
-    if source == "local":
-        source = _change_source.get() or source
+    own_source = source
+    stamp = _change_source.get()
+    # An MCP call's stamp wins over a service's own source, so every record it
+    # writes stays marked as MCP-written data (#4432).
+    if source == "local" or (stamp or "").startswith(MCP_SOURCE_PREFIX):
+        source = stamp or source
     record = {
         "id": str(uuid.uuid4()),
         "entity_type": entity_type,
@@ -626,7 +632,7 @@ def record_change(
             separators=(",", ":"),
         ),
     }
-    if source != "coach_replacement":
+    if own_source != "coach_replacement":
         # Room for the row inserted below, so the cap holds (#2134, G-016).
         cleanup(db, reserve=1)
     db.execute(
