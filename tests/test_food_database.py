@@ -12,7 +12,9 @@ from backend.errors import AppError
 from backend.nutrition.food_database import (
     FoodDatabaseService,
     _bls_foods,
+    ambiguity,
     names_the_food,
+    rank_products,
 )
 from backend.providers.open_food_facts import OpenFoodFactsClient, project_product
 
@@ -65,9 +67,56 @@ class FoodDatabaseTests(unittest.TestCase):
             ("Skyr Vanille", "Skyr Natur", "", False),
             ("500g", "Skyr Natur", "", False),
             ("Skyr", "", "Skyr", False),
+            # #4465: packaging and connector words name no food.
+            ("Gehackte Tomaten Dose", "Gehackte Tomaten in Tomatensaft", "", True),
+            ("Tomaten Dose", "Tomaten gehackt in Tomatensaft", "", True),
+            ("Linsen Glas", "Rote Linsen", "", True),
+            ("Dose", "Gehackte Tomaten", "", False),
+            ("Gehackte Tomaten Dose", "Gehackte Zwiebeln", "", False),
         ):
             with self.subTest(query=query, name=name):
                 self.assertIs(expected, names_the_food(query, name, brand))
+
+    def test_saved_products_rank_by_the_words_they_hold(self) -> None:
+        # #4465: real-looking names; one word more than half must be held.
+        tomatoes = [
+            {"id": "a", "name": "Tomaten passiert"},
+            {"id": "b", "name": "Gehackte Tomaten in Tomatensaft"},
+            {"id": "c", "name": "Gehackte Zwiebeln"},
+            {"id": "d", "name": "Tomaten gehackt", "brand": "Hofmolkerei"},
+        ]
+        ranked = rank_products("Gehackte Tomaten Dose", tomatoes)
+        # The plainer (shorter) name first among the products with every word.
+        self.assertEqual(
+            [("d", "all"), ("b", "all")], [(p["id"], p["local_match"]) for p in ranked]
+        )
+        lentils = [
+            {"id": "x", "name": "Rote Linsen"},
+            {"id": "y", "name": "Linsen getrocknet"},
+            {"id": "z", "name": "Rote Beete"},
+        ]
+        self.assertEqual(
+            [("x", "partial"), ("y", "partial")],
+            [
+                (p["id"], p["local_match"])
+                for p in rank_products("Rote Linsen getrocknet Packung", lentils)
+            ],
+        )
+        self.assertEqual([], rank_products("Dose", tomatoes))
+
+    def test_external_hits_of_different_energy_density_are_ambiguous(self) -> None:
+        def hit(kcal: float | None) -> dict[str, Any]:
+            return {"basis_unit": "g", "per_100": {"kcal": kcal}}
+
+        # Lentils dried, cooked and canned: far apart in kcal per 100 (#4465).
+        found = ambiguity([hit(352), hit(116), hit(95)])
+        self.assertIs(True, found["ambiguous"])
+        self.assertEqual([95, 352], found["kcal_per_100"])
+        self.assertIn("nicht den ersten nehmen", found["ambiguity_notice"])
+        # Close values, one hit, hits without an energy value: nothing to ask.
+        for foods in ([hit(350), hit(340)], [hit(352)], [hit(None), hit(120)], None):
+            with self.subTest(foods=foods):
+                self.assertEqual({}, ambiguity(foods))
 
     def test_additional_off_nutrients_preserve_label_values_and_unknowns(self):
         legacy = project_product(

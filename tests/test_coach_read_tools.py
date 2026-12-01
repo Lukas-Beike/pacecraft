@@ -7,6 +7,7 @@ from support import temp_database
 
 from backend.coach.read_tools import CoachReadToolService
 from backend.errors import AppError
+from backend.nutrition.food_database import rank_products
 
 
 class CoachReadToolServiceTests(unittest.TestCase):
@@ -221,7 +222,7 @@ class CoachReadToolServiceTests(unittest.TestCase):
 
     def test_explicit_text_source_bypasses_local_products(self) -> None:
         meal_library = self.nutrition_meal_library
-        meal_library.product_catalog.list_products.return_value = []
+        meal_library.product_catalog.ranked_products.return_value = []
         meal_library.food_database.lookup.return_value = {
             "ok": True,
             "foods": [{"id": "bls:123"}],
@@ -239,6 +240,35 @@ class CoachReadToolServiceTests(unittest.TestCase):
         meal_library.product_catalog.lookup_product.assert_not_called()
         self.assertNotIn("local_products", result)
 
+    def test_several_external_hits_of_different_energy_are_marked_ambiguous(
+        self,
+    ) -> None:
+        # #4465: six Yazio hits for lentils were silently resolved to the first.
+        meal_library = self.nutrition_meal_library
+        meal_library.product_catalog.ranked_products.return_value = []
+        meal_library.food_database.lookup.return_value = {
+            "ok": True,
+            "foods": [
+                {"id": "yazio:1", "basis_unit": "g", "per_100": {"kcal": 352}},
+                {"id": "yazio:2", "basis_unit": "g", "per_100": {"kcal": 116}},
+            ],
+        }
+        result = self.service.execute(
+            "lookup_food", {"query": "Linsen", "source": "yazio"}
+        )
+        assert isinstance(result, dict)
+        self.assertIs(True, result["ambiguous"])
+        self.assertEqual([116, 352], result["kcal_per_100"])
+        # A saved product answers without any ambiguity.
+        meal_library.product_catalog.ranked_products.return_value = [
+            {"id": "own", "name": "Linsen", "local_match": "all"}
+        ]
+        local = self.service.execute(
+            "lookup_food", {"query": "Linsen", "source": "yazio"}
+        )
+        assert isinstance(local, dict)
+        self.assertNotIn("ambiguous", local)
+
     def test_explicit_text_source_still_returns_matching_saved_products(self) -> None:
         meal_library = self.nutrition_meal_library
         meal_library.food_database.lookup.return_value = {
@@ -246,8 +276,11 @@ class CoachReadToolServiceTests(unittest.TestCase):
             "foods": [{"id": "bls:123"}],
             "source": "bls",
         }
-        saved = [{"id": f"local-oats-{index}"} for index in range(12)]
-        meal_library.product_catalog.list_products.return_value = saved
+        saved = [
+            {"id": f"local-oats-{index}", "local_match": "partial"}
+            for index in range(12)
+        ]
+        meal_library.product_catalog.ranked_products.return_value = saved
         result = self.service.execute(
             "lookup_food", {"query": "Haferflocken", "source": "bls"}
         )
@@ -256,8 +289,8 @@ class CoachReadToolServiceTests(unittest.TestCase):
         self.assertEqual(result["source"], "bls")
         # Same saved matches as a lookup without an explicit source.
         self.assertEqual(result["local_products"], saved)
-        meal_library.product_catalog.list_products.assert_called_once_with(
-            query="Haferflocken"
+        meal_library.product_catalog.ranked_products.assert_called_once_with(
+            "Haferflocken"
         )
 
     def test_explicit_source_outage_still_returns_saved_products(self) -> None:
@@ -265,14 +298,15 @@ class CoachReadToolServiceTests(unittest.TestCase):
         meal_library.food_database.lookup.side_effect = AppError(
             429, "Lebensmitteldatenbank ist vorübergehend ausgelastet."
         )
-        meal_library.product_catalog.list_products.return_value = [{"id": "local-oats"}]
+        oats = {"id": "local-oats", "local_match": "partial"}
+        meal_library.product_catalog.ranked_products.return_value = [oats]
         result = self.service.execute(
             "lookup_food", {"query": " Skyr ", "source": " Open_Food_Facts "}
         )
 
         assert isinstance(result, dict)
         self.assertEqual(result["foods"], [])
-        self.assertEqual(result["local_products"], [{"id": "local-oats"}])
+        self.assertEqual(result["local_products"], [oats])
         meal_library.product_catalog.lookup_product.assert_not_called()
         meal_library.food_database.lookup.assert_called_once_with(
             {"query": "Skyr", "source": "open_food_facts"}
@@ -284,10 +318,10 @@ class CoachReadToolServiceTests(unittest.TestCase):
                     "lookup_food", {"query": "Skyr", "source": "bls"}
                 )
                 assert isinstance(fallback, dict)
-                self.assertEqual(fallback["local_products"], [{"id": "local-oats"}])
+                self.assertEqual(fallback["local_products"], [oats])
                 self.assertIn("Fehler.", fallback["notice"])
 
-        meal_library.product_catalog.list_products.return_value = []
+        meal_library.product_catalog.ranked_products.return_value = []
         with self.assertRaises(AppError):
             self.service.execute(
                 "lookup_food", {"query": "Haferflocken", "source": "bls"}
@@ -302,9 +336,9 @@ class CoachReadToolServiceTests(unittest.TestCase):
             "Skyr": [{"id": "own-cake", "name": "Skyrkuchen"}, skyr_natur],
             "Banane": [{"id": "own-bread", "name": "Bananenbrot"}],
         }
-        meal_library.product_catalog.list_products.side_effect = lambda query: saved[
-            query
-        ]
+        meal_library.product_catalog.ranked_products.side_effect = lambda query: (
+            rank_products(query, saved[query])
+        )
         meal_library.food_database.lookup.side_effect = lambda arguments: {
             "ok": True,
             "foods": [{"id": f"off:{arguments['query']}"}],
@@ -318,7 +352,7 @@ class CoachReadToolServiceTests(unittest.TestCase):
         # only it is offered.
         self.assertEqual(
             (skyr["lookup_outcome"], skyr["foods"], skyr["local_products"]),
-            ("local_hit", [], [skyr_natur]),
+            ("local_hit", [], [{**skyr_natur, "local_match": "all"}]),
         )
         self.assertIn("nur gefragt, wenn der Athlet", skyr["notice"])
         # Bananenbrot is not a banana: the provider is asked, the saved one stays.

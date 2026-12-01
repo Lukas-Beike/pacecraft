@@ -17,6 +17,7 @@ from backend.coach.authorization import (
 from backend.errors import AppError
 from backend.nutrition.catalog import NOTHING_FILLED_NOTICE
 from backend.nutrition.diary import NutritionDiaryService
+from backend.nutrition.meal_components import entry_components
 from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.planning.competition_service import CompetitionService
 
@@ -38,6 +39,13 @@ _SESSION_TOOLS = frozenset(
     }
 )
 _NUTRITION_UNAVAILABLE = "NutritionService ist nicht verfügbar."
+# A saved meal's database component that a saved product names (#4465).
+SAVED_PRODUCT_ALTERNATIVE_NOTICE = (
+    "Ein Bestandteil stammt aus einer externen Datenbank, obwohl ein "
+    "gespeichertes Produkt dieselben Wörter trägt (saved_products_available). "
+    "Ist es dasselbe Lebensmittel, stelle den Eintrag mit update_nutrition_entry "
+    "auf dessen product_id um oder frag den Athleten."
+)
 # Körper's weight and body fat, recorded as the dialogs record them (#3640).
 _BODY_TOOLS = frozenset({"save_body_entry", "delete_body_entry"})
 # Körper's 3-site skinfolds, with the dialog's Garmin write (#3959).
@@ -400,15 +408,43 @@ class CoachAthleteRecordToolService:
         self, name: str, arguments: dict[str, Any]
     ) -> dict[str, Any]:
         nutrition = self._nutrition_diary_service()
-        if name == "save_nutrition_entry":
-            return self._with_session_info(
-                nutrition.log_meal(structured_action_payload(arguments))
-            )
-        return self._with_session_info(
-            nutrition.correct_meal(
+        result = self._with_session_info(
+            nutrition.log_meal(structured_action_payload(arguments))
+            if name == "save_nutrition_entry"
+            else nutrition.correct_meal(
                 str(arguments.get("id") or ""), arguments.get("changes")
             )
         )
+        # An advisory notice; the meal is saved, so a failure never fails the call.
+        try:
+            notice = self._saved_product_alternatives(result["entry"])
+        except Exception:  # noqa: BLE001 - advisory only; the meal is already saved.
+            notice = {}
+        return {**result, **notice}
+
+    def _saved_product_alternatives(self, entry: dict[str, Any]) -> dict[str, Any]:
+        """A notice when a component came from a database although a saved
+        product holds every word of its name (#4465), so the client can
+        correct itself."""
+        catalog = self._nutrition_meal_library_service().product_catalog
+        found = []
+        for component in entry_components(entry):
+            if component.get("kind") != "database":
+                continue
+            name = str(component.get("name") or "")
+            saved = [
+                {"id": product["id"], "name": product["name"]}
+                for product in catalog.ranked_products(name, limit=3)
+                if product["local_match"] == "all"
+            ]
+            if saved:
+                found.append({"component": name, "saved_products": saved})
+        if not found:
+            return {}
+        return {
+            "saved_products_available": found,
+            "notice": SAVED_PRODUCT_ALTERNATIVE_NOTICE,
+        }
 
     def _with_session_info(self, entry: dict[str, Any]) -> dict[str, Any]:
         """The tool result: the entry, and for a session slot where it belongs now."""

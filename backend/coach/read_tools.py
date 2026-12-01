@@ -21,7 +21,7 @@ from backend.errors import AppError
 from backend.history.service import ChangeHistoryService
 from backend.nutrition.catalog import INCOMPLETE_PRODUCTS_NOTICE
 from backend.nutrition.diary import NutritionDiaryService
-from backend.nutrition.food_database import names_the_food
+from backend.nutrition.food_database import ambiguity
 from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.models import validate_iso_date
 from backend.planning.competition_service import CompetitionService
@@ -336,7 +336,11 @@ class CoachReadToolService:
             return nutrition.food_database.lookup(arguments)
         result = nutrition.product_catalog.lookup_product(arguments)
         local = result.get("local") is True
-        return {**result, "lookup_outcome": LOCAL_HIT if local else EXTERNAL_AFTER_MISS}
+        return {
+            **({} if local else ambiguity(result.get("foods"))),
+            **result,
+            "lookup_outcome": LOCAL_HIT if local else EXTERNAL_AFTER_MISS,
+        }
 
     @staticmethod
     def _lookup_food_source(
@@ -349,14 +353,9 @@ class CoachReadToolService:
     ) -> dict[str, Any]:
         """One provider's lookup, unless a saved product fits and the athlete's
         own message does not name that provider (#3080)."""
-        local_products = nutrition.product_catalog.list_products(query=query)
-        fitting = [
-            product
-            for product in local_products
-            if names_the_food(
-                query, str(product.get("name") or ""), str(product.get("brand") or "")
-            )
-        ]
+        # Ranked by the words they hold, packaging words ignored (#4465).
+        local_products = nutrition.product_catalog.ranked_products(query)
+        fitting = [p for p in local_products if p["local_match"] == "all"]
         if fitting and not requested:
             return {
                 "ok": True,
@@ -379,11 +378,12 @@ class CoachReadToolService:
                 "notice": f"Externe Suche nicht möglich: {exc.message} Nur gespeicherte Produkte verfügbar.",
             }
         result = {
+            **ambiguity(result.get("foods")),
             **result,
             "lookup_outcome": EXTERNAL_REQUESTED if requested else EXTERNAL_AFTER_MISS,
         }
         return (
-            {**result, "local_products": local_products} if local_products else result
+            {"local_products": local_products, **result} if local_products else result
         )
 
     @staticmethod
