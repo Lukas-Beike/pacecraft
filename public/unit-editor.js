@@ -95,7 +95,8 @@ function unitExercises(rows) {
       if (row.load !== "kg") for (const key of ["pct_1rm", "rpe", "rir"]) loads[key] = null;
       loads[row.load] = row.amount === "" ? null : Number(row.amount);
     }
-    const amount = row.timed ? { reps: null, seconds: row.seconds } : { reps: row.reps, seconds: null };
+    // A hold takes no warm-up sets (they count reps), so switching to seconds drops a stored one.
+    const amount = row.timed ? { reps: null, seconds: row.seconds, warmup: null } : { reps: row.reps, seconds: null };
     return { ...row.base, name: row.base.name.trim(), ...amount, per_side: row.base.per_side ? true : null, ...loads };
   });
 }
