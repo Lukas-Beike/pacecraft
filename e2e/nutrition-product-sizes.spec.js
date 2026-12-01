@@ -43,6 +43,14 @@ test("@responsive Produkt anlegen takes portion and package size with the Coach 
   await editor.locator('[name="name"]').fill("Neues Müsli");
   await editor.locator('[name="kcal"]').fill("380");
   await enterSizes(editor);
+  // Each size takes a full line below the unit (#4440).
+  const lines = await editor.evaluate((form) => {
+    const box = (selector) => form.querySelector(selector).getBoundingClientRect();
+    const grid = box(".nutrition-product-grid");
+    const unit = box('[name="basis_unit"]');
+    return ["portion", "package"].map((size) => { const label = box(`[data-product-size="${size}"]`); return { full: Math.abs(label.width - grid.width) <= 1, below: label.top >= unit.bottom }; });
+  });
+  expect(lines).toEqual([{ full: true, below: true }, { full: true, below: true }]);
   await editor.getByRole("button", { name: "Produkt lokal speichern" }).click();
   await expect.poll(() => requests.length).toBe(1);
   expect(requests[0]).toMatchObject({ method: "POST", body: { portion_amount: 40, package_amount: 500, basis_unit: "g" } });
@@ -94,12 +102,15 @@ test("@responsive a product without a unit shows the sizes, keeps them for the f
   await expect(editor.getByLabel("Portion (g/ml)")).toBeVisible();
   await expect(editor.getByLabel("Packung (g/ml)")).toBeVisible();
   await editor.locator('[name="portion_amount"]').fill("40");
+  await editor.locator('[name="package_amount"]').fill("500");
   await editor.locator('[name="basis_unit"]').selectOption("g");
   await expect(editor.locator('[name="portion_amount"]')).toHaveValue("40");
+  await expect(editor.locator('[name="package_amount"]')).toHaveValue("500");
   await expect(editor.getByLabel("Portion (g)")).toBeVisible();
-  // Another unit changes what the number means: it goes; a unit per portion takes no size.
+  // Another unit changes what the number means: both go; a unit per portion takes no size.
   await editor.locator('[name="basis_unit"]').selectOption("ml");
   await expect(editor.locator('[name="portion_amount"]')).toHaveValue("");
+  await expect(editor.locator('[name="package_amount"]')).toHaveValue("");
   await editor.locator('[name="basis_unit"]').selectOption("portion");
   await expect(editor.locator('[data-product-size]:visible')).toHaveCount(0);
   await editor.locator('[name="basis_unit"]').selectOption("g");
