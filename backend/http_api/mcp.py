@@ -123,13 +123,31 @@ def _ipv6_gateways(route_file: Path) -> list[Any]:
     return gateways
 
 
+# Documentation addresses (RFC 5737, RFC 3849): a connected UDP socket
+# toward them names the outgoing interface's address; no packet is sent.
+_ROUTE_PROBES = (
+    (socket.AF_INET, str(ipaddress.IPv4Address(0xC0000201))),
+    (socket.AF_INET6, str(ipaddress.IPv6Address(0x20010DB8 << 96 | 1))),
+)
+
+
 def local_addresses() -> set[str]:
-    """This host's own addresses, never a full credential's client (#4402)."""
+    """This host's own addresses, never a full credential's client (#4402):
+    the host name's addresses and each family's outgoing interface address."""
+    found: set[str] = set()
     try:
         infos = socket.getaddrinfo(socket.gethostname(), None)
     except OSError:
-        return set()
-    return {str(info[4][0]).split("%")[0] for info in infos}
+        infos = []
+    found.update(str(info[4][0]).split("%")[0] for info in infos)
+    for family, probe in _ROUTE_PROBES:
+        try:
+            with socket.socket(family, socket.SOCK_DGRAM) as udp:
+                udp.connect((probe, 9))
+                found.add(str(udp.getsockname()[0]).split("%")[0])
+        except OSError:
+            continue
+    return found
 
 
 def default_gateways(
@@ -662,10 +680,18 @@ class McpRoutes:
             ) from None
         address = getattr(address, "ipv4_mapped", None) or address
         config = self._config()
+        own = self._own_addresses()
+        if not own:
+            # Unknown own addresses could hide this server: fail closed.
+            raise AppError(
+                503,
+                "Die eigenen Adressen des Servers sind nicht bestimmbar.",
+                reason="mcp_own_addresses",
+            )
         refused = (
             address.is_loopback
             or address in self._gateways
-            or str(address) in self._own_addresses()
+            or str(address) in own
             or any(
                 address.version == proxy.version and address in proxy
                 for proxy in config.trusted_proxies

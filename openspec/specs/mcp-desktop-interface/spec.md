@@ -434,9 +434,15 @@ The system SHALL offer a third MCP credential scope `full` ("Vollzugriff", athle
 - **WHEN** the full token is presented from a socket peer other than its bound address
 - **THEN** it is refused with the same 401 answer and failed-auth bucket as a bad token, before the refund and the last-used touch, and the diagnostics count it as `wrong_peer`
 
+#### Scenario: Unknown own addresses
+- **WHEN** the server cannot determine any of its own addresses
+- **THEN** a full credential is not created (503 `mcp_own_addresses`)
+
 #### Scenario: Idle expiry
 - **WHEN** a full credential is unused for 30 days
 - **THEN** it authenticates nothing and is removed, while `read` and `read_write` keep 90 days
+
+Pending: the scope and bound-peer re-check under the write lock and the informational push for wrong-peer attempts follow with the full authority (#4402 E2); revoking a full credential cancels its queued MCP-started jobs with the first tool that can start one (#4402 E3).
 
 Evidence:
 - `backend/coach/mcp_credentials.py:McpCredentialStore.create`

@@ -620,8 +620,10 @@ async function createMcpCredential(event) {
     payload.client_address = $("#mcpClientAddress").value.trim();
     payload.confirm_full = $("#mcpFullConfirm").checked;
   }
-  // The password is sent once and never kept in the form.
+  // The password, address and confirmation are sent once, never kept.
   password.value = "";
+  $("#mcpClientAddress").value = "";
+  $("#mcpFullConfirm").checked = false;
   setCredentialError("mcpCredentialError", "");
   submit.disabled = true;
   try {
