@@ -150,8 +150,8 @@ scans outgoing commits for secrets and runs the quality ratchet; never bypass ei
   the branch and existing diff before editing and preserve prior work; keep
   runtime files and worktrees out of commits.
   `python scripts/prepare_worktree.py` prepares it.
-  Graphify (`python scripts/graphify_local.py query`) is optional, for wide
-  dependency maps; verify its results in source.
+  Graphify (`python scripts/graphify_local.py query`) is optional; verify
+  its results in source.
 - Skills live only in [`.agents/skills/`](.agents/skills/README.md); read the
   one a task needs. Never install them globally. Coding uses the
   [Ponytail](.agents/skills/pacecraft-ponytail/SKILL.md) smallest-complete-change

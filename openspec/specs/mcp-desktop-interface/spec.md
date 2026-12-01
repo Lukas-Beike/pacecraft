@@ -533,7 +533,7 @@ Evidence:
 - `backend/sync/authority.py:PlanningAuthorityService.verify_competition_manifest`
 - `public/provider-connections.js:renderMcpCredentials`
 - `tests/provider-connections.test.cjs:a Vollzugriff turn is marked and the card warns without a push device`
-- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_far_future_garmin_send_is_sent`
+- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_garmin_send_reaches_only_the_next_14_days`
 - `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_far_future_unit_and_leftover_are_synced`
 - `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_garmin_removal_takes_only_own_workouts_up_to_seven`
 - `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_sync_in_its_window_runs_without_a_card_and_counts_its_effects`

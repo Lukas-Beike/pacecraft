@@ -1705,7 +1705,9 @@ class PastWorkoutRemovalTests(unittest.TestCase):
         later = self.linked(U2, "2026-11-20")  # 14 days ahead: beyond
         inside = self.linked(U3, "2026-11-19")  # 13 days ahead: the last one
         self.linked(archived, "2026-11-08", unit={**UNIT, "archived": True})
-        kept = self.linked(blocked, "2026-11-08", unit={**UNIT, "strength_structure": []})
+        kept = self.linked(
+            blocked, "2026-11-08", unit={**UNIT, "strength_structure": []}
+        )
         self.garmin.workouts["999"] = {"workoutName": "eigenes Workout"}
 
         self.assertEqual(3, self.service.remove_past())

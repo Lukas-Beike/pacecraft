@@ -167,7 +167,7 @@ Detailed contract: an orphan belongs to the week button of its day; an undated o
 Evidence: `backend/planning/garmin_orphans.py`, `backend/planning/push_state.py:attach_push_state`, `backend/coach/proposal_creation.py:_approved_garmin_arguments`, `backend/db/remote_links.py:RemoteLinkRepository.delete_for_entity`, `public/plan-views.js:plannedLeftoversByWeek`; `tests/test_garmin_strength_push.py` (PushTests orphan tests, RunPushTests `test_a_deleted_run_unit_is_an_orphan_and_a_valid_one_is_not`, `test_a_linked_unit_that_became_unpushable_is_an_orphan`, `test_a_unit_with_an_unreadable_payload_is_no_orphan`), `tests/plan-views-sync-button.test.cjs`, `tests/test_sync_jobs.py:test_one_stored_item_keeps_a_failure_among_several_results`.
 
 ### Requirement: Past Garmin workouts are removed after a refresh
-After each Garmin `refresh` job, the system SHALL unschedule and delete the linked workout of every planned unit dated before the athlete's local today and drop its link, oldest day first, and then (athlete decision 2026-12-01, #4456) that of every unit that is missing, tombstoned, deleted, archived or dated beyond the Garmin horizon, nearest day first; at most 20 per refresh in all. These are the Garmin deletions without an athlete request (athlete decisions 2026-11-11 and 2026-12-01). A live unit that only became unsendable keeps its workout for the athlete's sync. It SHALL touch only linked ids, never a recorded activity or an unlinked workout, SHALL try no SDK login the latest refresh could not make, and SHALL never change the refresh result.
+After each Garmin `refresh` job, the system SHALL unschedule and delete the linked workout of every unit dated before the athlete's local today or gone or moved past the Garmin horizon, and drop its link, at most 20 per refresh, without a request (athlete decisions 2026-11-11, 2026-12-01). It SHALL touch only linked ids, never a recorded activity or an unlinked workout, SHALL try no SDK login the latest refresh could not make, and SHALL never change the refresh result.
 
 #### Scenario: Day passed
 - **WHEN** a Garmin refresh finishes and a linked unit's day lies before today
@@ -175,7 +175,7 @@ After each Garmin `refresh` job, the system SHALL unschedule and delete the link
 
 #### Scenario: Unit gone or moved past the horizon
 - **WHEN** a Garmin refresh finishes and a linked unit from today on was deleted, archived, tombstoned or deleted for good, or now lies 14 or more days ahead
-- **THEN** its workout is unscheduled and deleted at Garmin and its link is dropped; a unit inside the horizon, a live unit that only became unsendable and a workout without a link stay.
+- **THEN** after the past ones (oldest first) its workout is unscheduled and deleted at Garmin, nearest day first, and its link is dropped (#4456); a unit inside the horizon, a live unit that only became unsendable and a workout without a link stay.
 
 #### Scenario: Garmin failure
 - **WHEN** Garmin answers the removal with a server error, or the Garmin login is busy

@@ -314,9 +314,7 @@ class GarminStrengthPushService:
                     db, RemoteEntityKind.PLANNED_UNIT, local_id, GARMIN
                 )
                 if link is not None and local_id not in seen:
-                    links.append(
-                        (local_id, link.remote_id, link.remote_external_id)
-                    )
+                    links.append((local_id, link.remote_id, link.remote_external_id))
         return links
 
     def _remove_links(
