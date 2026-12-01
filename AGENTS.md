@@ -158,9 +158,10 @@ scans outgoing commits for secrets and runs the quality ratchet; never bypass ei
   [Ponytail](.agents/skills/pacecraft-ponytail/SKILL.md) smallest-complete-change
   approach. Subagents follow [orchestration](.agents/skills/orchestrated-plan-implementation/SKILL.md):
   main model by default, fixed model tiers, no model questions.
-- Default effort is `medium`; `high` for tricky diagnosis, migrations, or
-  security work. Effort is capped at `high` for agent, subagents and
-  reviews: nothing higher without the user's explicit approval.
+- Default effort is `medium`; use `high` for tricky diagnosis, migrations, or
+  security work. Effort is capped at `high` for the agent, subagents, and
+  reviews: never select or inherit
+  `xhigh`, `max` or higher without the user's explicit approval.
 - Never relax a guard, test, or check to make something pass. Report behavior,
   evidence, and unrun checks. Keep temporary plans and reports out of tracked
   source.
@@ -195,8 +196,7 @@ files with the [dependency recipe](docs/dependencies.md).
 
 ### Local runtime (Windows)
 
-Use Docker for application and UI integration (the pinned SQLCipher dependency
-has no Windows wheel) and never bypass encrypted startup. Rebuild the image after
+Use Docker for application and UI integration and never bypass encrypted startup. Rebuild the image after
 application, dependency, or startup changes; keep the data mount, token store,
 and recovery backups when recreating the container, and never use
 `docker rm -v`. `docs/setup.md` is the single runbook for setup and
