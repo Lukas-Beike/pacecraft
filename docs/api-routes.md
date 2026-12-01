@@ -1926,8 +1926,11 @@ intake logged for that performed session, facts only: `session_id`,
 step, `notable` true only when the rate is more than 20 % below the
 advised lower bound, `volume_ml` and `ml_per_h` with an entry without ml
 counted as 0 ml, `entries_without_volume` naming how many;
-unknown values are `null`, never 0) and `before` (list of `carbs_g`,
-`minutes_before`).
+unknown values are `null`, never 0), `before` (list of `carbs_g`,
+`minutes_before`) and `after` (list of `carbs_g`, `minutes_after`). An
+entry of any meal type counts by its time: before up to 4 hours ahead of
+the start, during from start to end (both included), after up to 2 hours
+past the end; one inside another session's window belongs to that one, and one after a session and before another is listed for both with `shared` true.
 
 Errors: 400 `invalid_session_fuelling` "Ungültige Angaben für die
 Verpflegungsempfehlung." for a missing or invalid query value; 404
