@@ -14,7 +14,7 @@ from urllib.error import HTTPError, URLError
 from backend.canonical.stored_sports import activity_type_environment
 from backend.canonical.vocabulary import INTERVALS_ID, RemoteEntityKind
 from backend.config import Config
-from backend.db import DatabaseManager
+from backend.db import DatabaseManager, snapshot_rows
 from backend.db.remote_links import RemoteLinkRepository
 from backend.db.repositories import CompetitionRepository, KeyValueRepository
 from backend.errors import INTERVALS_API_KEY_ERROR, AppError
@@ -127,10 +127,13 @@ class CompetitionSyncReconciler:
                     (row["id"], row["created_at"]),
                 )
                 removed += max(0, result.rowcount)
+                # A skipped deletion keeps its label only while an MCP undo
+                # snapshot names it (#4438).
+                reason = (skipped or {}).get(str(row["id"]))
+                if reason and not snapshot_rows.snapshot_names(db, str(row["id"])):
+                    reason = None
                 if result.rowcount > 0:
-                    _COMPETITIONS.clear_tombstone_label(
-                        db, row["id"], (skipped or {}).get(str(row["id"]))
-                    )
+                    _COMPETITIONS.clear_tombstone_label(db, row["id"], reason)
         return removed
 
     def reconcile(

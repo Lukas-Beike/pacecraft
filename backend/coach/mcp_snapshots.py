@@ -38,7 +38,7 @@ from backend.db.snapshot_rows import Rows
 from backend.errors import AppError
 from backend.sync.jobs import PROVIDERS, has_active_job
 
-SNAPSHOT_PREFIX = "mcp_snapshot:"
+SNAPSHOT_PREFIX = rows_store.SNAPSHOT_PREFIX
 # The MCP write state; its "removed" feeds the evening digest (#4432).
 MCP_STATE_KEY = "mcp_write_state"
 CALL_LIMIT = 2 * 1024 * 1024

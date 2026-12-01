@@ -1571,31 +1571,7 @@ class McpWriteTests(unittest.TestCase):
         self,
     ) -> None:
         # Fable on #4442: only a row that lost a remote id or link counts.
-        _full(self)
-        _old_plan()
-        unit = _linked_unit()
-        state = server.PLANNING_WORKFLOWS.structured_training_state_service().read()
-        current = next(
-            item for item in state["planned_units"] if item["local_id"] == unit
-        )
-        removed = self.call(
-            "apply_training_patch",
-            {
-                "changes": [
-                    {
-                        "local_id": unit,
-                        "action": "delete",
-                        "expected_payload_hash": current["expected_payload_hash"],
-                    }
-                ],
-                "workouts": [],
-                "expected_revision": state["planning_revision"],
-                "_request": _request(
-                    [f"planned_unit:{unit}"],
-                    period={"start": "2026-09-07", "end": "2026-09-30"},
-                ),
-            },
-        )
+        unit, removed = _delete_linked_unit(self)
         # The sync's remote delete failed: only its error is written.
         with server.database_manager().unit_of_work() as db:
             db.execute(
@@ -1614,31 +1590,7 @@ class McpWriteTests(unittest.TestCase):
     ) -> None:
         # #4438: only what the syncs carrying the delete wrote is accepted; the
         # unit comes back without its Intervals.icu event and Garmin workout.
-        _full(self)
-        _old_plan()
-        unit = _linked_unit()
-        state = server.PLANNING_WORKFLOWS.structured_training_state_service().read()
-        current = next(
-            item for item in state["planned_units"] if item["local_id"] == unit
-        )
-        removed = self.call(
-            "apply_training_patch",
-            {
-                "changes": [
-                    {
-                        "local_id": unit,
-                        "action": "delete",
-                        "expected_payload_hash": current["expected_payload_hash"],
-                    }
-                ],
-                "workouts": [],
-                "expected_revision": state["planning_revision"],
-                "_request": _request(
-                    [f"planned_unit:{unit}"],
-                    period={"start": "2026-09-07", "end": "2026-09-30"},
-                ),
-            },
-        )
+        unit, removed = _delete_linked_unit(self)
         self.assertTrue(removed["ok"], removed)
         turn = removed["receipt"]["mcp_turn_id"]
         with server.database_manager().reader() as db:
@@ -1763,6 +1715,34 @@ def _linked_race() -> str:
             (competition,),
         )
     return competition
+
+
+def _delete_linked_unit(case: McpWriteTests) -> tuple[str, dict[str, Any]]:
+    """A full credential's delete of the old plan's linked unit (#4438)."""
+    _full(case)
+    _old_plan()
+    unit = _linked_unit()
+    state = server.PLANNING_WORKFLOWS.structured_training_state_service().read()
+    current = next(item for item in state["planned_units"] if item["local_id"] == unit)
+    removed = case.call(
+        "apply_training_patch",
+        {
+            "changes": [
+                {
+                    "local_id": unit,
+                    "action": "delete",
+                    "expected_payload_hash": current["expected_payload_hash"],
+                }
+            ],
+            "workouts": [],
+            "expected_revision": state["planning_revision"],
+            "_request": _request(
+                [f"planned_unit:{unit}"],
+                period={"start": "2026-09-07", "end": "2026-09-30"},
+            ),
+        },
+    )
+    return unit, removed
 
 
 def _linked_unit() -> str:
