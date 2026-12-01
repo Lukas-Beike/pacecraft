@@ -278,8 +278,8 @@ class GarminStrengthPushService:
                     "removed": state["removed"] + removed,
                     "last_run_at": self._now().astimezone(UTC).isoformat(),
                     "last_outcome": outcome,
-                    # Athlete-local cutoff, the one the removal itself uses.
-                    "pending": len(self._past_links()),
+                    # The links the removal itself takes, gone units' too (#4456).
+                    "pending": len(self._due_links()),
                 }
             )
         except Exception:  # noqa: BLE001 - a status write never fails the refresh

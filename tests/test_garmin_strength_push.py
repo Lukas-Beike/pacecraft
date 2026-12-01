@@ -1722,6 +1722,17 @@ class PastWorkoutRemovalTests(unittest.TestCase):
                 for u in (U1, U2, U3, archived, blocked)
             ],
         )
+        # Each removed workout's calendar entry went too: no orphan schedule.
+        self.assertEqual(
+            {inside, kept}, {owner for owner, _day in self.garmin.schedules.values()}
+        )
+        # A gone unit's workout Garmin refuses still waits, and says so.
+        waiting = "66666666-6666-4666-8666-666666666666"
+        refused = self.linked(waiting, "2026-11-09", tombstone=1)
+        with patch.object(self.garmin, "delete_workout", side_effect=_http_error(403)):
+            self.assertEqual(0, self.service.remove_past())
+        self.assertEqual(refused, self.link(waiting).remote_id)
+        self.assertEqual(1, self.cleanup()["pending"])
 
     def test_a_refused_workout_keeps_its_link_and_the_others_still_go(self) -> None:
         refused = self.linked(U3, "2026-11-04")
