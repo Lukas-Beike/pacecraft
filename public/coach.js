@@ -1781,7 +1781,8 @@ async function undoCoachTurn(clientTurnId, button, onUndone = null) {
       if (item.role === "assistant" && item.client_turn_id === clientTurnId) item.coach_changes = result.coach_changes;
     });
     renderMessages(state.data?.messages || [], false, true);
-    toast("Änderungen zurückgenommen");
+    // A removal a sync already carried comes back unsynced: say so (#4438).
+    toast(result.sync_note || "Änderungen zurückgenommen");
     onUndone?.();
     await load("/api/bootstrap?local=1", ["plan", "library", "profile"]);
   } catch (error) {

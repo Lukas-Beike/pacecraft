@@ -603,6 +603,14 @@ The system SHALL let a `full` MCP credential use only the named removing (tool, 
 - **WHEN** the athlete undoes an MCP delete turn of a competition, unit, template, meal or meal template before a sync carried it
 - **THEN** the snapshot restores the row and its remote links and removes the competition's tombstone and its label, so a later sync deletes nothing remotely; a single undo of that call's change-history entry fails without a write
 
+#### Scenario: Restored after a sync
+- **WHEN** the athlete undoes an MCP delete or archive turn after a sync carried it to Intervals.icu or Garmin (#4438)
+- **THEN** a unit or template that differs only in what a sync writes, or a competition whose tombstone the sync consumed, comes back unlinked and pending with only the remote copies that still exist, the undo says so and the next sync creates it again; any other change since still refuses the undo
+
+#### Scenario: A sync names MCP deletes
+- **WHEN** a full credential's sync carries deletions (#4438)
+- **THEN** its receipt counts those that come from MCP deletes still in a snapshot (`mcp_deleted`) and names their MCP turns (`mcp_turns`), and its `mcp_action` push names that count and how many turns
+
 #### Scenario: Evening digest
 - **WHEN** a day holds any MCP delete or archive and the evening push check runs
 - **THEN** an `mcp_action` push sums the removals of the day's turns not undone by kind, again when later removals change the counts, and opens the MCP card with its revoke
@@ -611,21 +619,24 @@ The system SHALL let a `full` MCP credential use only the named removing (tool, 
 - **WHEN** an MCP call uses any other removing spelling (a hard plan delete, a template delete, an alias, forget, cleanup, replace)
 - **THEN** it is denied for every scope
 
-Pending: an undo after a sync already carried the deletion is refused like any row changed since; restoring it unlinked and pending, and naming MCP-caused deletions in a sync's receipt and push, follow (#4432 decision 4).
-
 Evidence:
 - `backend/coach/mcp_snapshots.py:McpSnapshotStore.forget_removed`
+- `backend/coach/mcp_snapshots.py:McpSnapshotStore.removals_by_turn`
 - `backend/coach/mcp_snapshots.py:_require_no_sync`
+- `backend/coach/mcp_snapshots.py:_unlinked`
 - `backend/coach/mcp_snapshots.py:capture`
 - `backend/coach/mcp_snapshots.py:removed_counts`
 - `backend/coach/mcp_writes.py:McpWriteService.recent_turns`
+- `backend/coach/proposal_creation.py:CoachProposalCreationService.mcp_sync_bounds`
 - `backend/coach/write_gate.py:MCP_FULL_DELETES`
 - `backend/db/coach_store.py:kept_undoable_turns`
 - `backend/db/snapshot_rows.py:restore_snapshot_row`
 - `backend/push/events.py:mcp_digest_event`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_only_the_named_removing_pairs_pass_and_only_for_full`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_competition_delete_restores_its_links_without_tombstone_or_label`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_competition_deleted_and_synced_comes_back_unlinked_and_is_sent_again`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_named_meal_delete_runs_alone_and_undoes_only_from_its_snapshot`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_unit_deleted_and_synced_comes_back_unlinked_and_an_edit_refuses`
 - `tests/test_mcp_writes.py:McpWriteTests.test_an_archived_template_purged_meanwhile_comes_back_from_the_snapshot`
 - `tests/test_mcp_writes.py:McpWriteTests.test_named_plan_removals_count_by_kind_and_other_spellings_stay_denied`
 - `tests/test_push.py:PushChecksTests.test_the_mcp_digest_is_told_in_the_evening_and_again_on_new_removals`

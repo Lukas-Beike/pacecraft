@@ -1006,7 +1006,14 @@ class McpFullSyncBoundsTests(unittest.TestCase):
         result = run_in_turn(self.flow, _ride_sync(self.flow, WEEK[4][0], linked))
         self.assertEqual("queued", result["status"], result)
         self.assertEqual(
-            {"created": 1, "changed": 1, "deleted": 1, "left_for_app": 0},
+            {
+                "created": 1,
+                "changed": 1,
+                "deleted": 1,
+                "left_for_app": 0,
+                "mcp_deleted": 0,
+                "mcp_turns": [],
+            },
             result["sync_counts"],
         )
         self.assertEqual(0, card_count(self.flow))
@@ -1020,7 +1027,14 @@ class McpFullSyncBoundsTests(unittest.TestCase):
         _add_unit(self.flow, late, "2027-04-20", archived=True, remote_event_id="e2")
         result = run_in_turn(self.flow, _ride_sync(self.flow, far))
         self.assertEqual(
-            {"created": 1, "changed": 0, "deleted": 1, "left_for_app": 0},
+            {
+                "created": 1,
+                "changed": 0,
+                "deleted": 1,
+                "left_for_app": 0,
+                "mcp_deleted": 0,
+                "mcp_turns": [],
+            },
             result["sync_counts"],
         )
         self.assertEqual({far, late}, _queued_units(self.flow))
@@ -1074,7 +1088,14 @@ class McpFullSyncBoundsTests(unittest.TestCase):
         result = run_in_turn(self.flow, _garmin_removal(self.flow, STRENGTH_IDS[0]))
         self.assertEqual("queued", result["status"], result)
         self.assertEqual(
-            {"created": 0, "changed": 0, "deleted": 1, "left_for_app": 0},
+            {
+                "created": 0,
+                "changed": 0,
+                "deleted": 1,
+                "left_for_app": 0,
+                "mcp_deleted": 0,
+                "mcp_turns": [],
+            },
             result["sync_counts"],
         )
         self.assertEqual(0, card_count(self.flow))
@@ -1141,7 +1162,14 @@ class McpFullSyncBoundsTests(unittest.TestCase):
             )
         result = run_in_turn(self.flow, _mcp(_competition_call(self.flow)))
         self.assertEqual(
-            {"created": 1, "changed": 0, "deleted": 0, "left_for_app": 0},
+            {
+                "created": 1,
+                "changed": 0,
+                "deleted": 0,
+                "left_for_app": 0,
+                "mcp_deleted": 0,
+                "mcp_turns": [],
+            },
             result["sync_counts"],
         )
         # Nothing is marked local_override, so the job's identity check stays

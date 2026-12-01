@@ -15,7 +15,12 @@ a refused store leaves nothing written, as a store before the call would.
 The whole-turn undo restores the entries newest first, all-or-nothing, and
 only from them, never also from the call's change history: it refuses when a
 row differs from what the call left (an edit since, or a sync or push since)
-or when an entry no longer matches its sha256.
+or when an entry no longer matches its sha256. A removal a sync has since
+carried to the provider is the one change it accepts (#4438): a unit or
+template it removed that differs only in what a sync writes, or a
+competition whose tombstone the sync consumed, comes back unlinked and
+pending, with only the remote copies that still exist, so the next sync
+creates it there again.
 Snapshots are kept 30 days and the newest 3 always; the confirmed local data
 purge deletes the whole key/value table and with it every snapshot.
 """
@@ -39,6 +44,29 @@ CALL_LIMIT = 2 * 1024 * 1024
 TURN_LIMIT = 4 * 1024 * 1024
 RETENTION_SECONDS = 30 * 86400
 KEEP_NEWEST = 3
+# What a sync writes on a unit or template it carries (#4438): its sync
+# columns and remote links, and its remote ids and status in the payload.
+_SYNC_COLUMNS = frozenset(
+    {
+        "external_id",
+        "sync_dirty",
+        "sync_state",
+        "sync_error",
+        "sync_conflict",
+        "baseline_hash",
+        "last_synced_at",
+        "updated_at",
+        rows_store.SNAPSHOT_LINKS,
+    }
+)
+_REMOTE_PAYLOAD = (
+    "remote_event_id",
+    "remote_event_external_id",
+    "remote_event_category",
+    "external_id",
+)
+# The pending remote deletion of a competition a sync consumes (#4438).
+_TOMBSTONE_TABLES = frozenset({"competition_sync_tombstones", "kv"})
 
 # The tables a removing tool changes, read for the one row its argument names;
 # every other call reads the planning tables.
@@ -142,7 +170,10 @@ def changed_rows(before: Rows, after: Rows) -> dict[str, dict[str, Any]]:
     """The rows a call changed: each as it was, and the digest of what it left.
 
     A library template the call archived is marked ``purgeable``: the purge of
-    archived never-synced templates (#3141) may delete it before the undo.
+    archived never-synced templates (#3141) may delete it before the undo. A
+    unit or template the call removed keeps the digest of its ``settled`` row,
+    without what a sync writes, so a sync that carries the removal is told
+    from any other change (#4438).
     """
     changed: dict[str, dict[str, Any]] = {}
     for table in sorted(before.keys() | after.keys()):
@@ -152,6 +183,7 @@ def changed_rows(before: Rows, after: Rows) -> dict[str, dict[str, Any]]:
                 "before": old.get(row_id),
                 "after": _digest(new.get(row_id)),
                 **({"purgeable": True} if _purgeable(table, new.get(row_id)) else {}),
+                **_settles(table, old.get(row_id), new.get(row_id)),
             }
             for row_id in sorted(old.keys() | new.keys())
             if old.get(row_id) != new.get(row_id)
@@ -217,8 +249,29 @@ class McpSnapshotStore:
         if isinstance(turns, dict) and turns.pop(turn_id, None) is not None:
             self._key_values.set(db, MCP_STATE_KEY, json.dumps(state))
 
-    def restore(self, db: Any, reference: Any) -> None:
-        """Put one call's rows back, inside the caller's transaction."""
+    def removals_by_turn(self, db: Any, table: str, ids: list[str]) -> dict[str, int]:
+        """How many of the rows ``ids`` of ``table`` that a sync deletes at its
+        provider an MCP turn removed, per turn, newest first (#4438): a row
+        its snapshot holds as removed, still as the call or a sync carrying
+        it left it (a competition's by its tombstone)."""
+        wanted = set(ids)
+        turns: dict[str, int] = {}
+        if not wanted:
+            return turns
+        current = rows_store.snapshot_rows(db, (table,))
+        for key in self._key_values.keys_with_prefix(db, SNAPSHOT_PREFIX):
+            for row_id, item in _removals(self._calls(db, key), table):
+                if row_id in wanted and _since(current, table, row_id, item) != (
+                    "changed"
+                ):
+                    wanted.discard(row_id)
+                    turn = key[len(SNAPSHOT_PREFIX) :]
+                    turns[turn] = turns.get(turn, 0) + 1
+        return turns
+
+    def restore(self, db: Any, reference: Any) -> int:
+        """Put one call's rows back, inside the caller's transaction; the
+        number of rows that come back unlinked and pending (#4438)."""
         ref = reference if isinstance(reference, dict) else {}
         key, index = str(ref.get("key") or ""), ref.get("call")
         calls = self._calls(db, key) if key.startswith(SNAPSHOT_PREFIX) else []
@@ -241,11 +294,11 @@ class McpSnapshotStore:
         }
         current = rows_store.snapshot_rows(db, tables, only)
         rows = [
-            (table, row_id, item)
+            (table, row_id, item, _since(current, table, row_id, item))
             for table, items in stored.items()
             for row_id, item in items.items()
         ]
-        if any(_changed_since(current, *row) for row in rows):
+        if any(row[3] == "changed" for row in rows):
             subject = next(
                 (_CHANGED[table] for table in tables if table in _CHANGED),
                 "Der Plan wurde",
@@ -256,8 +309,29 @@ class McpSnapshotStore:
                 "mehr gesammelt zurückgenommen werden.",
                 reason="snapshot_conflict",
             )
-        for table, row_id, item in rows:
-            rows_store.restore_snapshot_row(db, table, row_id, item["before"])
+        return _put_back(db, current, rows)
+
+
+def _put_back(db: Any, current: Rows, rows: list[tuple[str, str, Any, str]]) -> int:
+    """Restore each row as it was; one a sync carried unlinked and pending.
+    The number of those (#4438)."""
+    # A consumed tombstone: the sync deleted the competition remotely.
+    consumed = any(
+        table in _TOMBSTONE_TABLES and since == "carried"
+        for table, _row_id, _item, since in rows
+    )
+    unlinked = 0
+    for table, row_id, item, since in rows:
+        row = item["before"]
+        carried = since == "carried" or (consumed and table == "competitions")
+        if row is None or not carried:
+            rows_store.restore_snapshot_row(db, table, row_id, row)
+            continue
+        now = current.get(table, {}).get(row_id)
+        rows_store.restore_snapshot_row(db, table, row_id, _unlinked(table, row, now))
+        rows_store.mirror_intervals_link(db, table, row)
+        unlinked += 1
+    return unlinked
 
 
 def _purgeable(table: str, row: dict[str, Any] | None) -> bool:
@@ -287,14 +361,99 @@ def _require_no_sync(db: Any, tables: tuple[str, ...]) -> None:
         )
 
 
-def _changed_since(current: Rows, table: str, row_id: str, item: Any) -> bool:
-    """Whether a row, with its remote links, differs from what the call left
-    (an edit, a sync or a push since); the restore puts the links back too.
-    A purged template the call archived is restored from the snapshot (#3141)."""
+def _since(current: Rows, table: str, row_id: str, item: Any) -> str:
+    """How a row, with its remote links, compares with what the call left:
+    "same" (a purged template the call archived counts so, #3141), "carried"
+    when only a sync carrying the call's removal changed it (#4438), else
+    "changed" (an edit, a sync or a push since), which refuses the undo."""
     now = current.get(table, {}).get(row_id)
-    if now is None and item.get("purgeable") is True:
-        return False
-    return _digest(now) != item.get("after")
+    if _digest(now) == item.get("after") or (
+        now is None and item.get("purgeable") is True
+    ):
+        return "same"
+    if table in _TOMBSTONE_TABLES:
+        consumed = now is None and item.get("before") is None
+        return "carried" if consumed else "changed"
+    if now is not None and _digest(_settled(now)) == item.get("settled"):
+        return "carried"
+    return "changed"
+
+
+def _removals(calls: list[Any], table: str) -> list[tuple[str, Any]]:
+    """The rows of ``table`` a turn's calls removed: a unit or template with
+    its settled digest, a competition's tombstone the call created."""
+    found = []
+    for entry in calls:
+        rows = entry.get("rows") if isinstance(entry, dict) else None
+        items = rows.get(table) if isinstance(rows, dict) else None
+        for row_id, item in (items or {}).items():
+            if "settled" in item or (
+                table in _TOMBSTONE_TABLES and item.get("before") is None
+            ):
+                found.append((row_id, item))
+    return found
+
+
+def _settled(row: dict[str, Any]) -> dict[str, Any]:
+    """A unit or template without what a sync writes on it (#4438)."""
+    payload = _payload(row)
+    for key in ("sync_status", *_REMOTE_PAYLOAD):
+        payload.pop(key, None)
+    kept = {name: value for name, value in row.items() if name not in _SYNC_COLUMNS}
+    return {**kept, "payload": payload}
+
+
+def _settles(
+    table: str, old: dict[str, Any] | None, new: dict[str, Any] | None
+) -> dict[str, str]:
+    """The settled digest of a unit or template the call removed (#4438)."""
+    if table not in rows_store.PLAN_LINK_TABLES or new is None:
+        return {}
+    if _removed(table, old) or not _removed(table, new):
+        return {}
+    return {"settled": _digest(_settled(new))}
+
+
+def _unlinked(
+    table: str, row: dict[str, Any], now: dict[str, Any] | None
+) -> dict[str, Any]:
+    """A row as it was, with only the remote copies a sync left it and its
+    sync pending, so the next sync creates it again (#4438)."""
+    now = now or {}
+    # The Intervals.icu link follows the row's slots (mirror_intervals_link).
+    links = [
+        link
+        for link in now.get(rows_store.SNAPSHOT_LINKS) or []
+        if link.get("provider") != rows_store.INTERVALS
+    ]
+    pending = {"sync_dirty": 1, "sync_state": "local", "last_synced_at": None}
+    if table == "competitions":
+        return {
+            **row,
+            **pending,
+            "intervals_event_id": None,
+            "external_id": None,
+            "sync_conflict": "",
+            rows_store.SNAPSHOT_LINKS: links,
+        }
+    payload, left = _payload(row), _payload(now)
+    for key in _REMOTE_PAYLOAD:
+        payload.pop(key, None)
+        if key in left:
+            payload[key] = left[key]
+    payload["sync_status"] = "local"
+    restored = {
+        **row,
+        **pending,
+        "payload": json.dumps(payload, ensure_ascii=False),
+        "external_id": now.get("external_id"),
+        "sync_error": None,
+        rows_store.SNAPSHOT_LINKS: links,
+    }
+    for name, value in (("sync_conflict", ""), ("baseline_hash", None)):
+        if name in restored:
+            restored[name] = value
+    return restored
 
 
 def turn_snapshots(steps: list[Any]) -> list[Any]:

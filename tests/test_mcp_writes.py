@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
-from datetime import UTC, datetime
+import uuid
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -19,14 +20,19 @@ from support import (
 
 import server
 from backend import change_history
+from backend.canonical.vocabulary import RemoteEntityKind
 from backend.coach import mcp_snapshots, mcp_writes
 from backend.coach.mcp_credentials import McpCredentialStore
 from backend.coach.mcp_snapshots import McpSnapshotStore
+from backend.coach.proposal_creation import CoachProposalCreationService
 from backend.coach.turn_undo import CoachTurnUndoService
 from backend.coach.write_gate import MCP_AUTHORITY, check_write
 from backend.db import snapshot_rows
+from backend.db.remote_links import RemoteLinkRepository
 from backend.errors import AppError
 from backend.planning import plan_guard_service
+from backend.sync.competitions import CompetitionSyncReconciler
+from backend.sync.reconcile import PlannedUnitSyncStateWriter
 
 CREDENTIAL = "a1b2c3d4"
 PEER = "192.168.1.30"
@@ -827,7 +833,14 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(synced["status"], "queued", synced)
         self.assertEqual(
             synced["sync_counts"],
-            {"created": 1, "changed": 0, "deleted": 0, "left_for_app": 0},
+            {
+                "created": 1,
+                "changed": 0,
+                "deleted": 0,
+                "left_for_app": 0,
+                "mcp_deleted": 0,
+                "mcp_turns": [],
+            },
         )
         # What a sync leaves to the app is pushed too (#4424).
         self.service._announce(
@@ -1453,6 +1466,148 @@ class McpWriteTests(unittest.TestCase):
             )
         self.assertEqual(restored, before)
 
+    def test_a_competition_deleted_and_synced_comes_back_unlinked_and_is_sent_again(
+        self,
+    ) -> None:
+        # #4438: the sync consumed the tombstone, so the undo restores the race
+        # unlinked and pending, and the next sync creates it again.
+        _full(self)
+        competition = _linked_race()
+        deleted = self.call(
+            "delete_competition",
+            {
+                "competition_id": competition,
+                "_request": _request([f"competition:{competition}"]),
+            },
+        )
+        turn = deleted["receipt"]["mcp_turn_id"]
+        synced = self.call("sync_competitions", _sync())
+        self.assertEqual(
+            synced["sync_counts"],
+            {
+                "created": 0,
+                "changed": 0,
+                "deleted": 1,
+                "left_for_app": 0,
+                "mcp_deleted": 1,
+                "mcp_turns": [turn],
+            },
+        )
+        self.assertEqual(
+            self.pushes[-1].body,
+            "Über MCP: Wettkämpfe zu Intervals.icu synchronisiert (0 neu, "
+            "0 geändert, 1 gelöscht, davon 1 aus 1 MCP-Löschung(en))",
+        )
+        # The sync job deletes the event and consumes the tombstone.
+        reconciler = CompetitionSyncReconciler(server.database_manager(), uuid.uuid4)
+        reconciler.clear_tombstones(reconciler.records()[0])
+        with server.database_manager().unit_of_work() as db:
+            db.execute("UPDATE sync_jobs SET status = 'completed'")
+        undone = _undo(turn)
+        self.assertEqual(undone["pending_sync"], 1)
+        self.assertIn("nächste Synchronisierung", undone["sync_note"])
+        with server.database_manager().reader() as db:
+            rows = snapshot_rows.snapshot_rows(db, snapshot_rows.COMPETITION_TABLES)
+        race = rows["competitions"][competition]
+        self.assertEqual(
+            (race["intervals_event_id"], race["external_id"], race["sync_dirty"]),
+            (None, None, 1),
+        )
+        self.assertEqual(race["sync_state"], "local")
+        self.assertEqual(race[snapshot_rows.SNAPSHOT_LINKS], [])
+        self.assertEqual((rows["competition_sync_tombstones"], rows["kv"]), ({}, {}))
+        self.clock.value += mcp_writes.REPLAY_SECONDS + 1
+        again = self.call("sync_competitions", _sync())
+        self.assertEqual(
+            (again["sync_counts"]["created"], again["sync_counts"]["deleted"]),
+            (1, 0),
+        )
+
+    def test_a_unit_deleted_and_synced_comes_back_unlinked_and_an_edit_refuses(
+        self,
+    ) -> None:
+        # #4438: only what the syncs carrying the delete wrote is accepted; the
+        # unit comes back without its Intervals.icu event and Garmin workout.
+        _full(self)
+        _old_plan()
+        unit = _linked_unit()
+        state = server.PLANNING_WORKFLOWS.structured_training_state_service().read()
+        current = next(
+            item for item in state["planned_units"] if item["local_id"] == unit
+        )
+        removed = self.call(
+            "apply_training_patch",
+            {
+                "changes": [
+                    {
+                        "local_id": unit,
+                        "action": "delete",
+                        "expected_payload_hash": current["expected_payload_hash"],
+                    }
+                ],
+                "workouts": [],
+                "expected_revision": state["planning_revision"],
+                "_request": _request(
+                    [f"planned_unit:{unit}"],
+                    period={"start": "2026-09-07", "end": "2026-09-30"},
+                ),
+            },
+        )
+        self.assertTrue(removed["ok"], removed)
+        turn = removed["receipt"]["mcp_turn_id"]
+        plan = {"entries": [{"library_workout_id": unit}]}
+        garmin = {"entries": [{"library_workout_id": unit, "remove": True}]}
+        caused = {"mcp_deleted": 1, "mcp_turns": [turn]}
+        self.assertLessEqual(
+            caused.items(), _bounds("start_intervals_plan_sync", plan).items()
+        )
+        # The Intervals.icu sync carries the delete: the unit's event is gone.
+        with server.database_manager().unit_of_work() as db:
+            PlannedUnitSyncStateWriter(
+                server.PLANNING_REVISION_SERVICE, server.REDACTOR
+            ).persist(
+                db, unit, "synced", None, None, now="later", clear_remote_event=True
+            )
+        # A Garmin removal after it is still told as an MCP delete.
+        self.assertLessEqual(
+            caused.items(), _bounds("push_strength_to_garmin", garmin).items()
+        )
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "DELETE FROM remote_links WHERE provider = 'garmin' AND local_id = ?",
+                (unit,),
+            )
+            synced = snapshot_rows.snapshot_rows(db)["planned_units"][unit]
+            # Any other change since still refuses the whole undo.
+            db.execute(
+                "UPDATE planned_units SET payload = json_set(payload, '$.name', "
+                "'Edited') WHERE local_id = ?",
+                (unit,),
+            )
+        with self.assertRaises(AppError) as raised:
+            _undo(turn)
+        self.assertEqual(raised.exception.reason, "snapshot_conflict")
+        with server.database_manager().unit_of_work() as db:
+            snapshot_rows.restore_snapshot_row(db, "planned_units", unit, synced)
+        undone = _undo(turn)
+        self.assertEqual(undone["pending_sync"], 1)
+        with server.database_manager().reader() as db:
+            row = snapshot_rows.snapshot_rows(db)["planned_units"][unit]
+        payload = json.loads(row["payload"])
+        self.assertFalse(payload.get("local_deleted"))
+        self.assertNotIn("remote_event_id", payload)
+        self.assertEqual(payload["sync_status"], "local")
+        self.assertEqual((row["sync_state"], row["sync_dirty"]), ("local", 1))
+        self.assertEqual(
+            [link["provider"] for link in row[snapshot_rows.SNAPSHOT_LINKS]],
+            ["intervals"],
+        )
+        self.assertIsNone(row[snapshot_rows.SNAPSHOT_LINKS][0]["remote_id"])
+        # The next syncs create it again at both providers.
+        self.assertEqual(_bounds("start_intervals_plan_sync", plan)["created"], 1)
+        send = {"entries": [{"library_workout_id": unit}]}
+        self.assertEqual(_bounds("push_strength_to_garmin", send)["created"], 1)
+
 
 def _checkin_illness() -> str:
     """The stored illness text of the check-in of 07.09."""
@@ -1461,6 +1616,64 @@ def _checkin_illness() -> str:
             "SELECT illness FROM athlete_checkins WHERE checkin_date = '2026-09-07'"
         ).fetchone()
     return str((row or {}).get("illness") or "")
+
+
+def _linked_race() -> str:
+    """A competition already at Intervals.icu with its link."""
+    server.PLANNING_DATA.competition().save(
+        {
+            "name": "Synthetic race",
+            "event_date": "2026-10-03",
+            "sport": "Ride",
+            "priority": "A",
+        }
+    )
+    competition = server.PLANNING_DATA.competition().list()[0]["id"]
+    with server.database_manager().unit_of_work() as db:
+        db.execute(
+            "UPDATE competitions SET intervals_event_id='evt-1', "
+            "sync_state='synced', sync_dirty=0 WHERE id=?",
+            (competition,),
+        )
+        db.execute(
+            "INSERT INTO remote_links(entity_kind, local_id, provider, "
+            "remote_id, sync_state) VALUES ('competition', ?, 'intervals', "
+            "'evt-1', 'synced')",
+            (competition,),
+        )
+    return competition
+
+
+def _linked_unit() -> str:
+    """The old plan's unit as an indoor ride, synced to Intervals.icu and
+    sent to Garmin."""
+    with server.database_manager().unit_of_work() as db:
+        unit = db.execute("SELECT local_id FROM planned_units").fetchone()["local_id"]
+        db.execute(
+            "UPDATE planned_units SET payload = json_set(json_remove(payload, "
+            "'$.type'), '$.sport', 'Ride', '$.environment', 'indoor', "
+            "'$.remote_event_id', 'evt-9', '$.sync_status', 'synced'), "
+            "external_id = 'ext-9', sync_state = 'synced', sync_dirty = 0 "
+            "WHERE local_id = ?",
+            (unit,),
+        )
+        RemoteLinkRepository().refresh_from_slots(
+            db, RemoteEntityKind.PLANNED_UNIT, unit
+        )
+        db.execute(
+            "INSERT INTO remote_links(entity_kind, local_id, provider, "
+            "remote_id, sync_state) VALUES ('planned_unit', ?, 'garmin', "
+            "'g-9', 'synced')",
+            (unit,),
+        )
+    return unit
+
+
+def _bounds(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """What a full credential's sync of ``arguments`` would count (#4438)."""
+    return CoachProposalCreationService(
+        server.database_manager(), today=lambda: date(2026, 9, 7)
+    ).mcp_sync_bounds(tool, arguments)
 
 
 def _full(case: McpWriteTests) -> None:

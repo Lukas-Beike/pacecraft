@@ -12,6 +12,7 @@ from typing import Any
 
 from backend.athlete.local_date import LocalDate
 from backend.canonical.vocabulary import ProviderId, RemoteEntityKind
+from backend.coach.mcp_snapshots import McpSnapshotStore
 from backend.coach.proposal_models import (
     COACH_ACTION_TTL_SECONDS,
     _utc_now,
@@ -28,7 +29,11 @@ from backend.coach.proposal_validation import (
 from backend.coach.write_gate import garmin_effects
 from backend.db import planning_store
 from backend.db.manager import DatabaseManager
-from backend.db.repositories import CompetitionRepository, PlanAdjustmentRepository
+from backend.db.repositories import (
+    CompetitionRepository,
+    KeyValueRepository,
+    PlanAdjustmentRepository,
+)
 from backend.errors import AppError
 from backend.planning import library as planning_library
 from backend.planning import planned_units
@@ -167,27 +172,45 @@ class CoachProposalCreationService:
             for entry in payload.get("entries") or []
         )
 
-    def mcp_sync_bounds(self, tool: str, arguments: dict[str, Any]) -> dict[str, int]:
+    def mcp_sync_bounds(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Refuse a full MCP credential's sync beyond its bounds before anything
         is queued, else count what it creates, changes and deletes (#4402).
 
         ``arguments`` are the bound ones, the leftovers a sync carries included;
         ``left_for_app`` counts those it leaves to a sync in the app (#4424).
+        ``mcp_deleted`` counts the deletions that come from MCP deletes, and
+        ``mcp_turns`` names those MCP turns, newest first (#4438).
         """
         today = self._today()
+        table = "planned_units"
         with self._database_manager.reader() as db:
             if tool == "sync_competitions":
                 manifest = arguments.get("_approval_manifest") or []
-                counts = _competition_counts(db, manifest)
+                counts, deleted = _competition_counts(db, manifest)
+                table = "competition_sync_tombstones"
             elif tool == "push_strength_to_garmin":
-                counts = _garmin_counts(db, arguments.get("entries") or [], today)
+                entries = arguments.get("entries") or []
+                counts, deleted = _garmin_counts(db, entries, today)
             else:
                 # A plan sync; an illness pause sync names no unit (#4432).
-                counts = _plan_sync_counts(db, arguments.get("entries") or [], today)
+                entries = arguments.get("entries") or []
+                counts, deleted = _plan_sync_counts(db, entries, today)
             left = _left_for_app(db, tool, arguments, today)
+            turns = (
+                McpSnapshotStore(KeyValueRepository(_utc_now)).removals_by_turn(
+                    db, table, deleted
+                )
+                if counts is not None
+                else {}
+            )
         if counts is None:
             raise AppError(409, MCP_SYNC_GUIDANCE, reason="mcp_sync_bounds")
-        return {**counts, "left_for_app": left}
+        return {
+            **counts,
+            "left_for_app": left,
+            "mcp_deleted": sum(turns.values()),
+            "mcp_turns": list(turns),
+        }
 
     def prepare_remote_write(
         self,
@@ -363,12 +386,19 @@ def _left_for_app(db: Any, tool: str, arguments: dict[str, Any], today: date) ->
     return len(known - carried)
 
 
-def _tally(effects: list[str | None], deletions: int) -> dict[str, int] | None:
-    """The created, changed and deleted counts; None when an effect is outside
-    the bounds (None) or the deletions pass ``deletions``."""
-    if None in effects or effects.count("deleted") > deletions:
-        return None
-    return {kind: effects.count(kind) for kind in ("created", "changed", "deleted")}
+def _tally(
+    effects: list[str | None], deletions: int, ids: list[str]
+) -> tuple[dict[str, int] | None, list[str]]:
+    """The created, changed and deleted counts, and the ids of the deleted;
+    None when an effect is outside the bounds (None) or the deletions pass
+    ``deletions``."""
+    deleted = [
+        item for item, effect in zip(ids, effects, strict=True) if effect == "deleted"
+    ]
+    if None in effects or len(deleted) > deletions:
+        return None, []
+    counts = {kind: effects.count(kind) for kind in ("created", "changed", "deleted")}
+    return counts, deleted
 
 
 def _before(value: Any, today: date) -> bool:
@@ -403,7 +433,7 @@ def _unit_effect(row: Any, today: date) -> str | None:
 
 def _plan_sync_counts(
     db: Any, entries: list[Any], today: date
-) -> dict[str, int] | None:
+) -> tuple[dict[str, int] | None, list[str]]:
     """An Intervals.icu plan sync's counts; only stored units go."""
     ids = [str(entry.get("library_workout_id") or "") for entry in entries]
     rows = {
@@ -411,10 +441,12 @@ def _plan_sync_counts(
         for row in planning_store.planned_unit_rows_by_ids(db, ids)
     }
     effects = [_unit_effect(rows.get(local_id), today) for local_id in ids]
-    return _tally(effects, MCP_MAX_DELETIONS)
+    return _tally(effects, MCP_MAX_DELETIONS, ids)
 
 
-def _garmin_counts(db: Any, entries: list[Any], today: date) -> dict[str, int] | None:
+def _garmin_counts(
+    db: Any, entries: list[Any], today: date
+) -> tuple[dict[str, int] | None, list[str]]:
     """A Garmin send's counts; a send names a stored unit dated today or later
     (#4436), and a removal a workout this app sent (a linked unit)."""
     links = {
@@ -437,16 +469,18 @@ def _garmin_counts(db: Any, entries: list[Any], today: date) -> dict[str, int] |
             effects.append("changed" if local_id in links else "created")
         else:
             effects.append(None)
-    return _tally(effects, MCP_MAX_GARMIN_REMOVALS)
+    return _tally(effects, MCP_MAX_GARMIN_REMOVALS, ids)
 
 
-def _competition_counts(db: Any, manifest: list[Any]) -> dict[str, int] | None:
+def _competition_counts(
+    db: Any, manifest: list[Any]
+) -> tuple[dict[str, int] | None, list[str]]:
     """A competition sync's counts over the whole manifest; None while a
     competition is in conflict, which only the app resolves (#4432)."""
     if db.execute(
         "SELECT 1 FROM competitions WHERE sync_state='conflict' LIMIT 1"
     ).fetchone():
-        return None
+        return None, []
     effects: list[str | None] = []
     for item in manifest:
         if item.get("type") != "competition":
@@ -460,7 +494,8 @@ def _competition_counts(db: Any, manifest: list[Any]) -> dict[str, int] | None:
             effects.append(None)
         else:
             effects.append("changed" if row["intervals_event_id"] else "created")
-    return _tally(effects, MCP_MAX_DELETIONS)
+    ids = [str(item.get("id") or "") for item in manifest]
+    return _tally(effects, MCP_MAX_DELETIONS, ids)
 
 
 def _adaptive_approval_arguments(

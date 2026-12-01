@@ -342,10 +342,14 @@ def _action_label(kind: str, name: str, result: dict[str, Any]) -> str:
         counts = result.get("sync_counts") or {}
         # What a full sync leaves to the app is named too (#4424).
         left = counts.get("left_for_app") or 0
+        # The deletions MCP deletes caused, and in how many MCP turns (#4438).
+        turns = len(counts.get("mcp_turns") or [])
+        caused = counts.get("mcp_deleted") or 0
         return (
             f"{_SYNC_LABELS.get(name, name)} ({counts.get('created', 0)} neu, "
             f"{counts.get('changed', 0)} geändert, "
             f"{counts.get('deleted', 0)} gelöscht"
+            + (f", davon {caused} aus {turns} MCP-Löschung(en)" if caused else "")
             + (f", {left} für die App)" if left else ")")
         )
     if kind == "approval":
