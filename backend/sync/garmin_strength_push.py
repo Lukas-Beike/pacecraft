@@ -20,7 +20,9 @@ units of the run, so a Garmin outage never turns into a burst of requests.
 
 The one write without a request (athlete decision 2026-11-11, #2185): after each
 Garmin refresh, ``remove_past`` unschedules and deletes the linked workouts whose
-planned day has passed, so they do not fill the watch's workout list. It touches
+planned day has passed, so they do not fill the watch's workout list, and (athlete
+decision 2026-12-01, #4456) those whose unit was deleted, archived or moved past
+the 14-day horizon, which no push sends to. It touches
 only linked ids of any sport, never a recorded activity. Once (athlete decision 2026-11-12,
 #2373) it also removes the app's own older strength workouts that lost their
 unit: only those whose description starts with ``WORKOUT_MARKER``, that no unit
@@ -52,8 +54,11 @@ from backend.errors import AppError
 from backend.planning import library as planning_library
 from backend.planning import planned_units, strength_structure
 from backend.planning.exercise_mappings import remembered_exercises
+from backend.planning.garmin_orphans import removable_after_refresh
 from backend.planning.push_state import (
+    GARMIN_HORIZON_DAYS,
     WORKOUT_MARKER,
+    beyond_garmin_horizon,
     garmin_fingerprint,
     run_document,
     run_document_digest,
@@ -234,13 +239,13 @@ class GarminStrengthPushService:
         failed = False
         try:
             cleanup = self._cleanup_state()
-            if self._past_links() or not cleanup["done"]:
+            if self._due_links() or not cleanup["done"]:
                 operation = (
                     self._gate.operation() if self._gate is not None else nullcontext()
                 )
                 with operation, self._lock, self._sdk_session() as client:
                     # Read again under the lock: a push may have moved a unit meanwhile.
-                    self._remove_links(client, self._past_links(), removed)
+                    self._remove_links(client, self._due_links(), removed)
                     if not cleanup["done"]:
                         self._remove_unlinked(client, cleanup, removed)
         except Exception:  # noqa: BLE001 - the refresh outcome stays unchanged
@@ -297,6 +302,22 @@ class GarminStrengthPushService:
             (str(row["local_id"]), row["remote_id"], row["remote_external_id"])
             for row in rows
         ]
+
+    def _due_links(self) -> list[tuple[str, str | None, str | None]]:
+        """The past links, then those of units deleted, archived or moved beyond
+        the horizon (athlete decision 2026-12-01, #4456), nearest day first."""
+        links = self._past_links()
+        seen = {local_id for local_id, _workout, _schedule in links}
+        with self._database_manager().unit_of_work() as db:
+            for local_id in removable_after_refresh(db, self._today()):
+                link = _REMOTE_LINKS.get(
+                    db, RemoteEntityKind.PLANNED_UNIT, local_id, GARMIN
+                )
+                if link is not None and local_id not in seen:
+                    links.append(
+                        (local_id, link.remote_id, link.remote_external_id)
+                    )
+        return links
 
     def _remove_links(
         self,
@@ -505,6 +526,10 @@ class GarminStrengthPushService:
             raise ValueError("Die Einheit hat kein gültiges Datum.") from None
         if day < self._today():
             raise ValueError("Vergangene Einheiten werden nicht an Garmin gesendet.")
+        if beyond_garmin_horizon(plan_date, self._today()):
+            raise ValueError(
+                f"Garmin bekommt nur die nächsten {GARMIN_HORIZON_DAYS} Tage."
+            )
         if sport is Sport.RUN:
             return plan_date, run_document(unit, zones_for(unit))
         exercises = strength_structure.normalize_structure(

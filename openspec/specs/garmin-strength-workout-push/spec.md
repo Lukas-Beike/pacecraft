@@ -52,7 +52,7 @@ A strength or run planned unit SHALL reach Garmin only through an explicit `plan
 - **THEN** a running workout is uploaded from its step text, the heart-rate cap as bpm and percent and zone targets resolved into absolute watts, bpm or m/s from one snapshot of the athlete's run zones per push run, read back, compared step by step with the sent one, scheduled on the unit's date and linked; a changed read-back deletes the new workout or unschedules the updated one and fails the unit.
 
 #### Scenario: Rejected locally
-- **WHEN** a unit is stale, deleted, archived, in the past, neither strength nor run, has no structure, or is a run unit with a relative target and no reference value, a ramp or another target the document cannot express (that unit alone fails, naming the reason)
+- **WHEN** a unit is stale, deleted, archived, in the past, 14 or more days ahead (the Garmin horizon of today and the next 13 days, athlete decision 2026-12-01, #4456: "Garmin bekommt nur die nächsten 14 Tage."; the calendar offers no Garmin sync for it and a full MCP credential's send naming it is refused before anything is queued), neither strength nor run, has no structure, or is a run unit with a relative target and no reference value, a ramp or another target the document cannot express (that unit alone fails, naming the reason)
 - **THEN** it is reported as conflict or error and no Garmin login or write happens for it.
 
 #### Scenario: Whole job refused
@@ -167,11 +167,15 @@ Detailed contract: an orphan belongs to the week button of its day; an undated o
 Evidence: `backend/planning/garmin_orphans.py`, `backend/planning/push_state.py:attach_push_state`, `backend/coach/proposal_creation.py:_approved_garmin_arguments`, `backend/db/remote_links.py:RemoteLinkRepository.delete_for_entity`, `public/plan-views.js:plannedLeftoversByWeek`; `tests/test_garmin_strength_push.py` (PushTests orphan tests, RunPushTests `test_a_deleted_run_unit_is_an_orphan_and_a_valid_one_is_not`, `test_a_linked_unit_that_became_unpushable_is_an_orphan`, `test_a_unit_with_an_unreadable_payload_is_no_orphan`), `tests/plan-views-sync-button.test.cjs`, `tests/test_sync_jobs.py:test_one_stored_item_keeps_a_failure_among_several_results`.
 
 ### Requirement: Past Garmin workouts are removed after a refresh
-After each Garmin `refresh` job, the system SHALL unschedule and delete the linked workout of every planned unit dated before the athlete's local today and drop its link, at most 20 per refresh, oldest day first. This is the one Garmin write without an athlete request (athlete decision 2026-11-11). It SHALL touch only linked ids, never a recorded activity or an unlinked workout, SHALL try no SDK login the latest refresh could not make, and SHALL never change the refresh result.
+After each Garmin `refresh` job, the system SHALL unschedule and delete the linked workout of every planned unit dated before the athlete's local today and drop its link, oldest day first, and then (athlete decision 2026-12-01, #4456) that of every unit that is missing, tombstoned, deleted, archived or dated beyond the Garmin horizon, nearest day first; at most 20 per refresh in all. These are the Garmin deletions without an athlete request (athlete decisions 2026-11-11 and 2026-12-01). A live unit that only became unsendable keeps its workout for the athlete's sync. It SHALL touch only linked ids, never a recorded activity or an unlinked workout, SHALL try no SDK login the latest refresh could not make, and SHALL never change the refresh result.
 
 #### Scenario: Day passed
 - **WHEN** a Garmin refresh finishes and a linked unit's day lies before today
 - **THEN** its workout is unscheduled and deleted at Garmin and its link is dropped, while today's linked workout stays.
+
+#### Scenario: Unit gone or moved past the horizon
+- **WHEN** a Garmin refresh finishes and a linked unit from today on was deleted, archived, tombstoned or deleted for good, or now lies 14 or more days ahead
+- **THEN** its workout is unscheduled and deleted at Garmin and its link is dropped; a unit inside the horizon, a live unit that only became unsendable and a workout without a link stay.
 
 #### Scenario: Garmin failure
 - **WHEN** Garmin answers the removal with a server error, or the Garmin login is busy
@@ -189,4 +193,4 @@ After each Garmin `refresh` job, the system SHALL unschedule and delete the link
 - **WHEN** a Garmin refresh finishes
 - **THEN** a removal run logs `garmin_past_workouts_removed` with its count, zero included, or `garmin_past_workout_removal_failed`, and stores its time, its outcome, the running total of removals and the past linked workouts it left; a refresh whose SDK login was skipped logs `garmin_past_workout_removal_skipped`, stores the outcome `skipped` and makes no Garmin call; the diagnostics section `garmin_past_workout_removal` reports only these counts, the outcome and the last run time (#2408).
 
-Evidence: `backend/sync/garmin_strength_push.py:GarminStrengthPushService.remove_past`, `backend/sync/garmin_strength_push.py:GarminStrengthPushService._remove_unlinked`, `backend/sync/executor.py:GarminJobAdapter`, `backend/diagnostics/plan_sync.py:summarize_garmin_removal`; `tests/test_garmin_strength_push.py:PastWorkoutRemovalTests` (including `test_a_linked_run_workout_of_a_past_day_is_removed`), `tests/test_diagnostic_plan_sync.py:GarminRemovalDiagnosticsTests`.
+Evidence: `backend/sync/garmin_strength_push.py:GarminStrengthPushService.remove_past`, `backend/sync/garmin_strength_push.py:GarminStrengthPushService._remove_unlinked`, `backend/sync/executor.py:GarminJobAdapter`, `backend/diagnostics/plan_sync.py:summarize_garmin_removal`; `backend/planning/garmin_orphans.py:removable_after_refresh`; `tests/test_garmin_strength_push.py:PastWorkoutRemovalTests` (including `test_a_linked_run_workout_of_a_past_day_is_removed`, `test_a_refresh_removes_upcoming_workouts_of_gone_or_later_units`), `tests/test_diagnostic_plan_sync.py:GarminRemovalDiagnosticsTests`.

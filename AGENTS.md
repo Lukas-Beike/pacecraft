@@ -55,9 +55,10 @@ Overview, setup and operations: `README.md`.
   validated, data-preserving migrations; encryption must remain enabled.
 - Coach- or UI-created workouts are local library entries until the
   athlete explicitly syncs them to Intervals.icu. Do not add
-  implicit remote workout writes. Exception: deleting the
-  app's own linked Garmin workouts once their day has passed, after a Garmin
-  refresh (athlete, 2026-11-11, #2185). Named exception (athlete,
+  implicit remote workout writes. Exception: after a Garmin refresh, deleting the
+  app's own linked Garmin workouts whose day has passed (athlete, 2026-11-11,
+  #2185) or whose unit is gone or beyond Garmin's 14-day horizon (athlete,
+  2026-12-01, #4456). Named exception (athlete,
   2026-11-17, #3403): saving, changing or removing an entered weight or body fat
   writes, updates or deletes that day's Garmin entry; nothing else is written.
   Named exception (athlete, 2026-11-18, #3559): saving, changing or removing an
@@ -128,9 +129,8 @@ Overview, setup and operations: `README.md`.
   `OPENAI_BASE_URL` endpoints) or the Anthropic Messages API, explicitly
   selected; no Chat Completions and no cross-provider fallback. There is no
   in-app voice input: the athlete dictates with the phone keyboard (#3045).
-- `APP_VERSION` in `server.py` must match the release tag. Daily release version
-  changes require a PR, never a direct protected-`main` push; publishing rejects
-  version mismatches.
+- `APP_VERSION` in `server.py` must match the release tag. Version
+  changes require a PR, never a direct protected-`main` push.
 - Keep credentials and external request payloads out of logs; redact structured
   logs. Diagnostics may keep sanitized Coach request/response bodies but never
   credentials, keys, tokens, session data, or raw provider error text.
@@ -149,9 +149,9 @@ scans outgoing commits for secrets and runs the quality ratchet; never bypass ei
 - Work in a dedicated task worktree; leave the primary checkout unchanged. Check
   the branch and existing diff before editing and preserve prior work; keep
   runtime files and worktrees out of commits.
-  `python scripts/prepare_worktree.py` prepares it. Grep serves targeted lookups;
+  `python scripts/prepare_worktree.py` prepares it.
   Graphify (`python scripts/graphify_local.py query`) is optional, for wide
-  caller or dependency maps; verify its results in source.
+  dependency maps; verify its results in source.
 - Skills live only in [`.agents/skills/`](.agents/skills/README.md); read the
   one a task needs. Never install them globally. Coding uses the
   [Ponytail](.agents/skills/pacecraft-ponytail/SKILL.md) smallest-complete-change

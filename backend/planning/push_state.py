@@ -61,6 +61,18 @@ _INTERVALS_PENDING: Final = frozenset({"local", "sync_error"})
 _REMOTE_LINKS = RemoteLinkRepository()
 # First line of every Garmin workout description, so one this app sent can be told apart.
 WORKOUT_MARKER: Final = "Pacecraft"
+# Garmin holds the app's workouts of today and the next 13 days only, so the
+# watch never runs out of room for them (athlete decision 2026-12-01, #4456).
+GARMIN_HORIZON_DAYS: Final = 14
+
+
+def beyond_garmin_horizon(planned_date: Any, today: date) -> bool:
+    """Whether a unit's day lies after the last day Garmin holds."""
+    try:
+        day = date.fromisoformat(str(planned_date or "")[:10])
+    except ValueError:
+        return False
+    return (day - today).days >= GARMIN_HORIZON_DAYS
 INTERVALS_INDOOR_RIDES_ONLY: Final = (
     "Geht nicht an Intervals.icu: nur Indoor-Radeinheiten"
 )
@@ -362,7 +374,11 @@ def attach_push_state(
             ProviderId.INTERVALS.value: _intervals_pending(row, payload)
         }
         fingerprint, blocked = pushable_fingerprint(payload, remembered or {})
-        if fingerprint is not None:
+        # A unit beyond the horizon waits for Garmin until it moves inside; a
+        # caller without a day (``date.min``) sets no horizon.
+        if fingerprint is not None and not (
+            today > date.min and beyond_garmin_horizon(payload.get("date"), today)
+        ):
             local_id = str(row["local_id"])
             pending[ProviderId.GARMIN.value] = (
                 baselines.get(local_id) != fingerprint or local_id in resync

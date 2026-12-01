@@ -992,6 +992,8 @@ class PushTests(PushHarness):
             },
             U2: {**UNIT, "date": "2026-11-05"},
             U3: {**UNIT, "sport": "Ride"},
+            # 14 days ahead lies past Garmin's horizon (#4456).
+            "44444444-4444-4444-8444-444444444444": {**UNIT, "date": "2026-11-20"},
         }
         entries = [
             (local_id, self.insert(local_id, unit)) for local_id, unit in cases.items()
@@ -1005,6 +1007,7 @@ class PushTests(PushHarness):
         self.assertIn("Keine Garmin-Übung zugeordnet: Copenhagen", errors[0])
         self.assertIn("Vergangene", errors[1])
         self.assertIn("Nur Kraft- und Laufeinheiten", errors[2])
+        self.assertEqual("Garmin bekommt nur die nächsten 14 Tage.", errors[3])
 
     def test_stale_hash_and_tombstone_are_conflicts(self) -> None:
         self.insert(U1, UNIT)
@@ -1688,6 +1691,35 @@ class PastWorkoutRemovalTests(unittest.TestCase):
         self.assertIsNone(self.link(U1))
         self.assertEqual(upcoming, self.link(U2).remote_id)
         self.assertNotIn(past, self.garmin.workouts)
+
+    def test_a_refresh_removes_upcoming_workouts_of_gone_or_later_units(self) -> None:
+        # Athlete decision 2026-12-01 (#4456): a deleted, archived or tombstoned
+        # unit and one moved past the 14-day horizon lose their workout at once;
+        # a unit inside the horizon, a live unit that only became unsendable
+        # and a workout the app never linked stay.
+        archived, blocked = (
+            "44444444-4444-4444-8444-444444444444",
+            "55555555-5555-4555-8555-555555555555",
+        )
+        tombstoned = self.linked(U1, "2026-11-10", tombstone=1)
+        later = self.linked(U2, "2026-11-20")  # 14 days ahead: beyond
+        inside = self.linked(U3, "2026-11-19")  # 13 days ahead: the last one
+        self.linked(archived, "2026-11-08", unit={**UNIT, "archived": True})
+        kept = self.linked(blocked, "2026-11-08", unit={**UNIT, "strength_structure": []})
+        self.garmin.workouts["999"] = {"workoutName": "eigenes Workout"}
+
+        self.assertEqual(3, self.service.remove_past())
+
+        self.assertEqual({inside, kept, "999"}, set(self.garmin.workouts))
+        self.assertNotIn(tombstoned, self.garmin.workouts)
+        self.assertNotIn(later, self.garmin.workouts)
+        self.assertEqual(
+            [None, None, inside, None, kept],
+            [
+                getattr(self.link(u), "remote_id", None)
+                for u in (U1, U2, U3, archived, blocked)
+            ],
+        )
 
     def test_a_refused_workout_keeps_its_link_and_the_others_still_go(self) -> None:
         refused = self.linked(U3, "2026-11-04")
