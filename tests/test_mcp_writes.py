@@ -19,13 +19,27 @@ from support import (
 
 import server
 from backend import change_history
-from backend.coach import mcp_writes
+from backend.coach import mcp_snapshots, mcp_writes
+from backend.coach.mcp_credentials import McpCredentialStore
+from backend.coach.mcp_snapshots import McpSnapshotStore
 from backend.coach.turn_undo import CoachTurnUndoService
 from backend.coach.write_gate import MCP_AUTHORITY, check_write
+from backend.db import planning_store
 from backend.errors import AppError
 from backend.planning import plan_guard_service
 
 CREDENTIAL = "a1b2c3d4"
+PEER = "192.168.1.30"
+
+
+def _limits(case: McpWriteTests, authority: str | None) -> mcp_writes.McpWriteLimits:
+    """Limits whose store answers ``authority``; the wired illness reader stays,
+    pushes are collected on the case."""
+    return mcp_writes.McpWriteLimits(
+        lambda _credential, _peer: authority,
+        illness=case.illness,
+        notify=case.pushes.append,
+    )
 
 
 def _request(scope: list[str], **extra: Any) -> dict[str, Any]:
@@ -80,11 +94,13 @@ class McpWriteTests(unittest.TestCase):
         service = server.APP.coach_tool_rounds.mcp_writes()
         service._now = self.clock
         # The credential store is tested in test_mcp; here it stays valid.
-        service._limits = mcp_writes.McpWriteLimits(lambda _credential: True)
+        self.illness = service._limits.illness
+        self.pushes: list[Any] = []
         self.service = service
+        service._limits = _limits(self, "read_write")
 
     def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        return self.service.call(CREDENTIAL, name, arguments)
+        return self.service.call(CREDENTIAL, PEER, name, arguments)
 
     def history_sources(self) -> list[str]:
         with server.database_manager().reader() as db:
@@ -188,7 +204,7 @@ class McpWriteTests(unittest.TestCase):
                     self.assertIn("30 Tage", result["message"])
 
     def test_a_revoked_credential_writes_nothing(self) -> None:
-        self.service._limits = mcp_writes.McpWriteLimits(lambda _credential: False)
+        self.service._limits = _limits(self, None)
         with self.assertRaises(AppError) as raised:
             self.call("save_nutrition_entry", _meal())
         self.assertEqual(raised.exception.status, 401)
@@ -381,8 +397,7 @@ class McpWriteTests(unittest.TestCase):
         self.assertTrue(undone["undone_at"])
 
     def test_external_food_calls_are_limited_per_hour(self) -> None:
-        limits = mcp_writes.McpWriteLimits(lambda _credential: True)
-        self.service._limits = limits
+        self.service._limits = _limits(self, "read_write")
         food = [self.service._rate_limited("lookup_food") for _ in range(31)]
         self.assertEqual(food.count(False), 30)
         self.assertTrue(food[-1])
@@ -413,6 +428,313 @@ class McpWriteTests(unittest.TestCase):
                 decision = check_write(tool, MCP_AUTHORITY, arguments={})
                 self.assertFalse(decision.allowed)
                 self.assertEqual(decision.reason, reason)
+
+    def test_a_replace_archives_the_one_named_plan_and_undoes_from_its_snapshot(
+        self,
+    ) -> None:
+        _full(self)
+        plan = _old_plan()
+        before = _planning_rows()
+        unnamed = self.call("replace_training_plan", _replace(["local_plan"]))
+        self.assertEqual(unnamed["gate_reason"], "impact_not_confirmed")
+        # The same call over a read_write credential is no full call.
+        self.service._limits = _limits(self, "read_write")
+        denied = self.call("replace_training_plan", _replace([f"training_plan:{plan}"]))
+        self.assertEqual(denied["status"], "not_performed")
+        _full(self)
+        replaced = self.call(
+            "replace_training_plan", _replace([f"training_plan:{plan}"])
+        )
+        self.assertTrue(replaced["ok"], replaced)
+        self.assertEqual(_plans(), {"Alter Plan": "archived", "Neuer Plan": "planned"})
+        receipt = replaced["receipt"]
+        self.assertTrue(receipt["undoable"])
+        self.assertTrue(self.service.recent_turns()[0]["full_access"])
+        self.assertEqual(
+            [(push.type, push.body) for push in self.pushes],
+            [("mcp_action", "Über MCP: Trainingsplan ersetzt")],
+        )
+        self.assertEqual(len(_state()["full_caps"]["bulk"]), 1)
+        with server.database_manager().reader() as db:
+            row = db.execute(
+                "SELECT receipt FROM coach_commands WHERE client_turn_id = ?",
+                (receipt["mcp_turn_id"],),
+            ).fetchone()
+            step = json.loads(row["receipt"])["command_receipts"][-1]
+            self.assertEqual(
+                step["snapshot"]["key"], "mcp_snapshot:" + receipt["mcp_turn_id"]
+            )
+            stored = server.APP.key_values.get(db, step["snapshot"]["key"])
+        # The receipt keeps the reference and digest, the rows stay apart.
+        self.assertNotIn("rows", json.dumps(step["snapshot"]))
+        self.assertIn("Alter Plan", stored or "")
+        self.assertEqual(_undo(receipt["mcp_turn_id"])["status"], "undone")
+        self.assertEqual(_plans(), {"Alter Plan": "planned"})
+        self.assertEqual(_planning_rows(), before)
+
+    def test_an_undo_refuses_a_plan_changed_since_and_keeps_everything(self) -> None:
+        _full(self)
+        plan = _old_plan()
+        replaced = self.call(
+            "replace_training_plan", _replace([f"training_plan:{plan}"])
+        )
+        after = _planning_rows()
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "UPDATE planned_units SET payload = json_set(payload, '$.name', "
+                "'Edited') WHERE json_extract(payload, '$.date') = '2026-09-12'"
+            )
+        changed = _planning_rows()
+        self.assertNotEqual(changed, after)
+        with self.assertRaises(AppError) as raised:
+            _undo(replaced["receipt"]["mcp_turn_id"])
+        self.assertEqual(raised.exception.reason, "snapshot_conflict")
+        self.assertEqual(_planning_rows(), changed)
+        self.assertEqual(_plans(), {"Alter Plan": "archived", "Neuer Plan": "planned"})
+
+    def test_a_snapshot_over_its_limit_refuses_the_call_before_any_write(self) -> None:
+        _full(self)
+        plan = _old_plan()
+        before = _planning_rows()
+        with patch.object(mcp_snapshots, "CALL_LIMIT", 10):
+            refused = self.call(
+                "replace_training_plan",
+                _replace([f"training_plan:{plan}"]),
+            )
+        self.assertIs(refused["ok"], False)
+        self.assertEqual(refused["reason"], "snapshot_too_large")
+        self.assertEqual(_planning_rows(), before)
+        # The reservation counts on the attempt: never refunded.
+        self.assertEqual(len(_state()["full_caps"]["bulk"]), 1)
+
+    def test_snapshots_are_kept_30_days_and_always_the_newest_three(self) -> None:
+        _full(self)
+        with server.database_manager().unit_of_work() as db:
+            for index in range(5):
+                db.execute(
+                    "INSERT INTO kv(key, value, updated_at) VALUES (?, ?, ?)",
+                    (
+                        f"mcp_snapshot:mcp:old{index}",
+                        "{}",
+                        f"2026-01-0{index + 1}T00:00:00+00:00",
+                    ),
+                )
+            db.execute(
+                "INSERT INTO kv(key, value, updated_at) VALUES (?, ?, ?)",
+                ("mcp_snapshot:mcp:recent", "{}", "2026-09-01T00:00:00+00:00"),
+            )
+        plan = _old_plan()
+        replaced = self.call(
+            "replace_training_plan", _replace([f"training_plan:{plan}"])
+        )
+        with server.database_manager().reader() as db:
+            keys = {
+                row["key"]
+                for row in db.execute(
+                    "SELECT key FROM kv WHERE substr(key, 1, 13) = 'mcp_snapshot:'"
+                )
+            }
+        self.assertEqual(
+            keys,
+            {
+                "mcp_snapshot:" + replaced["receipt"]["mcp_turn_id"],
+                # Within 30 days of the call.
+                "mcp_snapshot:mcp:recent",
+                # Older, but among the newest three.
+                "mcp_snapshot:mcp:old4",
+            },
+        )
+
+    def test_the_rolling_caps_deny_before_running_and_tell_the_athlete(self) -> None:
+        _full(self)
+        plan = _old_plan()
+        now = self.clock.value
+        # Three bulk operations within 24 hours; an older one no longer counts.
+        _set_state(
+            {"full_caps": {"bulk": [now - 86_401, now - 30, now - 20, now - 10]}}
+        )
+        before = _planning_rows()
+        denied = self.call("replace_training_plan", _replace([f"training_plan:{plan}"]))
+        self.assertEqual(denied["gate_reason"], "cap_exceeded")
+        self.assertIn("Vollzugriff-Limit", denied["message"])
+        self.assertEqual(_planning_rows(), before)
+        self.assertEqual(
+            [push.body for push in self.pushes], ["Über MCP: Limit erreicht"]
+        )
+        self.clock.value += 86_400
+        allowed = self.call(
+            "replace_training_plan", _replace([f"training_plan:{plan}"])
+        )
+        self.assertTrue(allowed["ok"], allowed)
+        self.assertEqual(_state()["full_caps"]["bulk"], [self.clock.value])
+
+    def test_a_named_preview_is_approved_once_within_its_cap(self) -> None:
+        _full(self)
+        preview = self.call(
+            "preview_adaptive_replan", {"_request": _request(["adaptive_replan"])}
+        )
+        self.assertTrue(preview["ok"], preview)
+        adjustment = preview["id"]
+        apply = {
+            "adjustment_id": adjustment,
+            "_request": _request([f"adaptive_replan:{adjustment}"]),
+        }
+        unapproved = self.call("apply_adaptive_replan", apply)
+        self.assertEqual(unapproved["reason"], "adaptive_approval_required")
+        applied = self.call("apply_adaptive_replan", {**apply, "approved": True})
+        self.assertTrue(applied["ok"], applied)
+        self.assertEqual(
+            [push.body for push in self.pushes], ["Über MCP: Vorschlag übernommen"]
+        )
+        self.clock.value += mcp_writes.REPLAY_SECONDS + 1
+        again = self.call("apply_adaptive_replan", {**apply, "approved": True})
+        self.assertIs(again["ok"], False)
+        # Every attempt reserved an approval: the fourth is over the cap.
+        self.assertEqual(len(_state()["full_caps"]["approval"]), 3)
+        self.clock.value += mcp_writes.REPLAY_SECONDS + 1
+        capped = self.call("apply_adaptive_replan", {**apply, "approved": True})
+        self.assertEqual(capped["gate_reason"], "cap_exceeded")
+
+    def test_the_authority_is_read_from_the_store_with_its_bound_client(self) -> None:
+        store = McpCredentialStore(
+            server.database_manager, server.APP.key_values, lambda: "fake-password-1"
+        )
+        created = store.create(
+            "Desktop", "full", confirm_full=True, client_address=PEER
+        )
+        credential = created["credential"]["id"]
+        self.service._limits = mcp_writes.McpWriteLimits(
+            store.authority_of, illness=self.illness, notify=self.pushes.append
+        )
+        with self.assertRaises(AppError) as raised:
+            self.service.call(
+                credential, "192.168.1.31", "save_nutrition_entry", _meal()
+            )
+        self.assertEqual(raised.exception.status, 401)
+        saved = self.service.call(credential, PEER, "save_nutrition_entry", _meal())
+        self.assertTrue(saved["ok"], saved)
+        self.assertTrue(self.service.recent_turns()[0]["full_access"])
+        store.revoke(credential)
+        with self.assertRaises(AppError):
+            self.service.call(credential, PEER, "save_nutrition_entry", _meal("B"))
+
+    def test_an_mcp_check_in_never_ends_a_reported_illness(self) -> None:
+        def checkin(**payload: Any) -> dict[str, Any]:
+            return self.call(
+                "save_checkin",
+                {
+                    "payload": {"checkin_date": "2026-09-07", **payload},
+                    "_request": _request(["local_checkin"]),
+                },
+            )
+
+        for authority in ("read_write", "full"):
+            with self.subTest(authority=authority):
+                self.service._limits = _limits(self, authority)
+                self.assertTrue(checkin(illness=f"Erkältung {authority}")["ok"])
+                # Extending it, or a check-in that leaves it alone, passes.
+                self.assertTrue(checkin(illness=f"Erkältung, Fieber {authority}")["ok"])
+                self.assertTrue(checkin(stress=4)["ok"])
+                for payload in ({"clear_fields": ["illness"]}, {"illness": "gesund"}):
+                    refused = checkin(**payload)
+                    self.assertEqual(refused["reason"], "illness_clear_denied")
+                    self.assertIn("Pacecraft-App", refused["error"])
+                self.assertEqual(self.illness(), f"Erkältung, Fieber {authority}")
+
+
+def _full(case: McpWriteTests) -> None:
+    case.service._limits = _limits(case, "full")
+
+
+def _replace(scope: list[str]) -> dict[str, Any]:
+    revision = server.PLANNING_WORKFLOWS.structured_training_state_service().read()[
+        "planning_revision"
+    ]
+    return {
+        "expected_revision": revision,
+        "payload": {
+            "plan_name": "Neuer Plan",
+            "goal": "Synthetic goal",
+            "workouts": [_swim("2026-09-10"), _swim("2026-09-12")],
+        },
+        "_request": _request(
+            scope, period={"start": "2026-09-07", "end": "2026-09-30"}
+        ),
+    }
+
+
+def _old_plan() -> str:
+    server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
+        [_swim("2026-09-09")], plan_name="Alter Plan"
+    )
+    return next(
+        plan["id"]
+        for plan in server.PLANNING_DATA.training_plan().list()
+        if plan["name"] == "Alter Plan"
+    )
+
+
+def _swim(day: str) -> dict[str, Any]:
+    """A planned swim from its library template (planned units come only from
+    the library), the template created on first use and marked synced."""
+    content = {
+        "name": "Synthetic swim",
+        "sport": "Swim",
+        "description": "- 30m 60% Synthetic easy swim",
+        "duration_minutes": 30,
+        "target": "AUTO",
+    }
+    with server.database_manager().reader() as db:
+        row = db.execute(
+            "SELECT local_id FROM workout_library "
+            "WHERE json_extract(payload, '$.name') = 'Synthetic swim'"
+        ).fetchone()
+    template = row["local_id"] if row else None
+    if template is None:
+        template = server.PLANNING_DATA.workout_library().create_template(content)["id"]
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "UPDATE workout_library SET sync_state='synced', sync_dirty=0 "
+                "WHERE local_id=?",
+                (template,),
+            )
+    return {
+        **content,
+        "date": day,
+        "rationale": "Synthetic training goal",
+        "template_id": template,
+    }
+
+
+def _plans() -> dict[str, str]:
+    return {
+        plan["name"]: plan["status"]
+        for plan in server.PLANNING_DATA.training_plan().list()
+    }
+
+
+def _planning_rows() -> dict[str, Any]:
+    with server.database_manager().reader() as db:
+        rows = planning_store.snapshot_rows(db)
+    return {table: rows[table] for table in ("planned_units", "training_plans")}
+
+
+def _undo(turn_id: str) -> dict[str, Any]:
+    return CoachTurnUndoService(
+        server.database_manager,
+        server.APP.history.undo_service,
+        snapshots=McpSnapshotStore(server.APP.key_values),
+    ).undo(turn_id)
+
+
+def _set_state(state: dict[str, Any]) -> None:
+    with server.database_manager().unit_of_work() as db:
+        server.APP.key_values.set(db, "mcp_write_state", json.dumps(state))
+
+
+def _state() -> dict[str, Any]:
+    with server.database_manager().reader() as db:
+        return json.loads(server.APP.key_values.get(db, "mcp_write_state") or "{}")
 
 
 if __name__ == "__main__":

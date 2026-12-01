@@ -220,17 +220,16 @@ class McpCredentialStore:
                 raise AppError(404, "Zugang nicht gefunden.")
             self._save(db, kept)
 
-    def may_write(self, credential_id: str) -> bool:
-        """Whether the credential is still valid with a writing scope."""
-        return self.scope_of(credential_id) in WRITE_SCOPES
-
-    def scope_of(self, credential_id: str) -> str | None:
-        """The scope of a still valid credential, else None."""
+    def authority_of(self, credential_id: str, peer: str | None) -> str | None:
+        """The writing scope of a still valid credential, read from the store
+        alone; a full one only from its bound client (#4402), else None."""
         records, _stale = self._read()
-        return next(
-            (record["scope"] for record in records if record["id"] == credential_id),
-            None,
-        )
+        record = next((r for r in records if r["id"] == credential_id), None)
+        if record is None or record["scope"] not in WRITE_SCOPES:
+            return None
+        if record["scope"] == "full" and peer != record.get("client"):
+            return None
+        return str(record["scope"])
 
     def verify(self, token: Any, peer: str | None = None) -> dict[str, Any] | None:
         """The credential view for a valid token, else None, on one path.

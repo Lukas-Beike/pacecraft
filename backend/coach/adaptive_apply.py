@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from backend.canonical.vocabulary import ProviderId
@@ -22,6 +23,17 @@ from backend.planning.plan_guard_service import (
 )
 from backend.sync.adaptive import IllnessPauseSyncService
 
+# How long a preview stays approvable over MCP (#4402).
+MCP_APPROVAL_WINDOW = timedelta(minutes=30)
+
+
+def _parse_time(value: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
 
 class CoachAdaptiveApplyService:
     """Own the authorization and next-message approval boundary for adaptive apply.
@@ -29,6 +41,7 @@ class CoachAdaptiveApplyService:
     The write gate's classifier confirms that the athlete's message asks to apply
     the change; this service enforces that it is the first athlete message after
     the preview was published, so no later message can approve an older preview.
+    A full MCP credential has its own explicit rule (``_require_mcp_approval``).
     """
 
     def __init__(
@@ -37,7 +50,9 @@ class CoachAdaptiveApplyService:
         illness_sync: IllnessPauseSyncService,
         database_manager: DatabaseManager,
         plan_guard: Callable[[], PlanGuardService] | None = None,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
+        self._now = now
         self._plan_guard = plan_guard
         self._preview = preview
         self._illness_sync = illness_sync
@@ -76,6 +91,60 @@ class CoachAdaptiveApplyService:
             raise AppError(
                 409, "Bitte zuerst die aktuelle adaptive Planungsvorschau erstellen."
             )
+        if intent.get("mcp_full") is True:
+            self._require_mcp_approval(latest, arguments)
+        else:
+            self._require_next_message(latest, intent, client_turn_id)
+        sync_flag = bool(sync_illness)
+        applied, notes = self._apply_checked(adjustment_id, arguments)
+        result = {
+            "ok": True,
+            **self._illness_sync.complete(applied, sync_illness_to_intervals=sync_flag),
+        }
+        return {**result, "plan_check_notes": notes} if notes else result
+
+    def _require_mcp_approval(
+        self, latest: dict[str, Any], arguments: dict[str, Any]
+    ) -> None:
+        """A full MCP credential's approval (#4402): no athlete message exists,
+        so the call names the latest stored preview (checked by the caller),
+        at most 30 minutes old, with ``approved: true``. Applying sets the
+        preview's status, so it applies once. It never ends an approved
+        illness pause: that stays an app decision."""
+        created = _parse_time(latest.get("created_at"))
+        if (
+            arguments.get("approved") is not True
+            or created is None
+            or not timedelta(0) <= self._now() - created <= MCP_APPROVAL_WINDOW
+        ):
+            raise AppError(
+                403,
+                "Über MCP braucht die Freigabe die aktuelle Vorschau (höchstens "
+                "30 Minuten alt) und approved: true; sonst eine neue Vorschau "
+                "erstellen.",
+                reason="adaptive_approval_required",
+            )
+        previous = self._preview.latest_illness_pause()
+        pause = previous[1] if previous else None
+        day = str(latest.get("checkin_date") or "")
+        if (
+            pause
+            and str(pause.get("start_date") or "")
+            <= day
+            <= str(pause.get("end_date") or "")
+            and str((latest.get("illness_pause") or {}).get("end_date") or "")
+            < str(pause.get("end_date") or "")
+        ):
+            raise AppError(
+                409,
+                "Nicht über MCP möglich; in der Pacecraft-App erledigen.",
+                reason="illness_pause_end_denied",
+            )
+
+    def _require_next_message(
+        self, latest: dict[str, Any], intent: dict[str, Any], client_turn_id: str
+    ) -> None:
+        """In the app the approval is the first athlete message after the preview."""
         with self._database_manager.unit_of_work() as db:
             current_user = coach_store.user_message_for_turn(db, client_turn_id)
             publication = coach_store.message_by_id(
@@ -100,13 +169,6 @@ class CoachAdaptiveApplyService:
                 "erstellen und erneut fragen.",
                 reason="adaptive_approval_required",
             )
-        sync_flag = bool(sync_illness)
-        applied, notes = self._apply_checked(adjustment_id, arguments)
-        result = {
-            "ok": True,
-            **self._illness_sync.complete(applied, sync_illness_to_intervals=sync_flag),
-        }
-        return {**result, "plan_check_notes": notes} if notes else result
 
     def _apply_checked(
         self, adjustment_id: str, arguments: dict[str, Any]

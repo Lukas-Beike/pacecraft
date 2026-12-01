@@ -48,6 +48,7 @@ from backend.http_api.auth import SessionAuthService
 from backend.http_api.responses import response_headers
 from backend.http_api.route_table import Access, Route, RouteRequest
 from backend.observability import McpUsageCounts
+from backend.push.service import mcp_action
 
 MCP_PATH = "/mcp"
 SETTINGS_PATH = "/api/settings/mcp"
@@ -228,7 +229,10 @@ class McpRoutes:
         turns: Callable[[], list[dict[str, Any]]] = list,
         usage: McpUsageCounts | None = None,
         own_addresses: Callable[[], set[str]] = local_addresses,
+        push: Callable[[], Any] = lambda: None,
     ) -> None:
+        # The Web Push service: the mcp_action push and the card's warning (#4402).
+        self._push = push
         # This server's own addresses, never a full credential's client.
         self._own_addresses = own_addresses
         # Counts for the diagnostics (#4401).
@@ -345,8 +349,12 @@ class McpRoutes:
             )
         except McpWrongPeer:
             # A valid full token from another machine (#4402): the same
-            # answer and failed-auth bucket as a bad token, counted.
+            # answer and failed-auth bucket as a bad token, counted and told.
             self._usage.wrong_peer()
+            self._notify(
+                f"wrong_peer:{time.strftime('%Y-%m-%dT%H', time.gmtime())}",
+                "Vollzugriff von fremder Adresse abgelehnt",
+            )
             credential = None
         if credential is None:
             self._log(_REJECTED, reason="credential")
@@ -364,6 +372,18 @@ class McpRoutes:
                 retry_after_seconds=retry_after,
             )
         return credential
+
+    def _notify(self, event: str, body: str) -> None:
+        """The informational mcp_action push; a failure never changes the answer."""
+        push = self._push()
+        if push is None:
+            return
+        try:
+            push.notify(mcp_action(event, body))
+        except Exception:  # noqa: BLE001 - informational only
+            self._logger.warning(
+                "MCP push failed", extra={"event": "mcp_push_failed", "context": {}}
+            )
 
     def _message(self, handler: Any) -> Any:
         if "application/json" not in str(handler.headers.get("Content-Type", "")):
@@ -494,7 +514,10 @@ class McpRoutes:
         meta = {"io.modelcontextprotocol/serverInfo": self._server_info()}
         if method == "tools/call":
             name = str(params.get("name") or "")
-            called = self._call(credential, name, params)
+            peer = _peer(handler)
+            called = self._call(
+                credential, name, params, str(peer) if peer is not None else None
+            )
             return 200, _rpc_result(request_id, {**called, "_meta": meta}), name
         result = self._result(credential, str(method), params, modern, request_id)
         if result is None:
@@ -559,7 +582,11 @@ class McpRoutes:
             ) from exc
 
     def _call(
-        self, credential: dict[str, Any], name: str, params: dict[str, Any]
+        self,
+        credential: dict[str, Any],
+        name: str,
+        params: dict[str, Any],
+        peer: str | None = None,
     ) -> dict[str, Any]:
         try:
             # Only reads share the heavy view gate; a write or an outside
@@ -574,6 +601,7 @@ class McpRoutes:
                     name,
                     params.get("arguments") or {},
                     credential["id"],
+                    peer,
                 )
         except AppError as exc:
             reason = getattr(exc, "reason", None) or "tool_failed"
@@ -614,18 +642,21 @@ class McpRoutes:
         Request: none.
 
         Response: 200 `{credentials: [{id, label, scope, created_at,
-        last_used_at}], enabled, disabled_reason, turns: [{client_turn_id,
-        started_at, changed_at, labels, undoable, undone_at, credentials}]}`, the
-        newest ten MCP turns; never a token or digest.
+        last_used_at}], enabled, disabled_reason, push_subscribed, turns:
+        [{client_turn_id, started_at, changed_at, labels, undoable, undone_at,
+        credentials, full_access}]}`, the newest ten MCP turns; never a token or
+        digest. `push_subscribed` is whether any device receives Web Push.
 
         Errors: 401 without a session.
         """
+        push = self._push()
         handler.send_json(
             200,
             {
                 "credentials": self._credentials.list(),
                 "enabled": self.disabled_reason() is None,
                 "disabled_reason": self.disabled_reason(),
+                "push_subscribed": bool(push and push.state()["subscribed"]),
                 "turns": self._turns(),
             },
         )

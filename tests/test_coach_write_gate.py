@@ -13,6 +13,7 @@ from backend.coach.proposal_models import (
     REMOTE_COACH_WRITE_TOOLS,
 )
 from backend.coach.tool_registry import build_tool_contracts
+from backend.coach.tool_specs import TOOL_SPECS
 from backend.coach.training_template_tools import TrainingTemplateToolService
 from backend.coach.turn_write_gate import CoachTurnWriteGate, build_impact_classifier
 from backend.providers.model_seam import ModelTurn
@@ -1117,6 +1118,147 @@ class WriteCapTests(unittest.TestCase):
         gate.check_write("delete_competition", authority, state=state)
         gate.check_write("sync_competitions", authority, state=state)
         self.assertEqual((state.writes_count, state.records_count), (0, 0))
+
+
+def _plan_request(*scope):
+    return {"_request": {"scope": list(scope or ["training_plan:p1"])}}
+
+
+class McpFullTierTests(unittest.TestCase):
+    """The full MCP credential's explicit allowlist (#4402, CA21)."""
+
+    def test_the_deny_matrix_follows_the_tool_specs(self):
+        # Seven records already counted: every record-writing call is bulk.
+        allowed = set()
+        for spec in TOOL_SPECS:
+            if spec.effect == "read":
+                continue
+            state = gate.TurnGateState(records_count=gate.BULK_THRESHOLD)
+            decision = gate.check_write(
+                spec.name,
+                gate.MCP_FULL_AUTHORITY,
+                state=state,
+                arguments=_plan_request(),
+            )
+            if decision.allowed:
+                allowed.add(spec.name)
+            elif decision.reason != "mcp_scope_denied":
+                self.assertEqual(state.writes_count, 0, spec.name)
+        # Allowed by name with its kinds, plus the full scope's preview that
+        # has none; any other spec, a new one included, is denied.
+        self.assertEqual(
+            allowed, set(gate.MCP_FULL_ALLOWED) | {"preview_adaptive_replan"}
+        )
+        for name in (
+            "resolve_training_sync_conflict",
+            "undo_training_change",
+            "check_provider_connection",
+            "start_intervals_plan_sync",
+            "sync_competitions",
+            "push_strength_to_garmin",
+            "start_provider_refresh",
+            *_DELETE_TOOLS,
+        ):
+            self.assertNotIn(name, allowed)
+
+    def test_a_tool_without_the_scope_is_denied_inside_the_gate(self):
+        state = gate.TurnGateState()
+        for tool, authority in (
+            ("preview_adaptive_replan", gate.MCP_AUTHORITY),
+            ("classify_calendar_event", gate.MCP_FULL_AUTHORITY),
+            ("start_provider_refresh", gate.MCP_FULL_AUTHORITY),
+            ("clarify_coach_request", gate.MCP_FULL_AUTHORITY),
+        ):
+            with self.subTest(tool=tool):
+                decision = gate.check_write(tool, authority, state=state)
+                self.assertFalse(decision.allowed)
+                self.assertEqual(decision.reason, "mcp_scope_denied")
+        self.assertEqual((state.writes_count, state.records_count), (0, 0))
+        # The in-app Coach is not limited by MCP scopes.
+        self.assertTrue(
+            gate.check_write("classify_calendar_event", _authority("Ordne ein")).allowed
+        )
+
+    def test_whole_plans_and_bulk_pass_only_for_the_full_credential(self):
+        changes = {
+            "changes": [{"local_id": f"u{index}"} for index in range(8)],
+            **_plan_request(),
+        }
+        for tool, arguments in (
+            ("commit_training_plan", _plan_request()),
+            ("replace_training_plan", _plan_request()),
+            ("apply_training_changes", changes),
+        ):
+            with self.subTest(tool=tool):
+                self.assertTrue(
+                    gate.check_write(
+                        tool, gate.MCP_FULL_AUTHORITY, arguments=arguments
+                    ).allowed
+                )
+                self.assertFalse(
+                    gate.check_write(
+                        tool, gate.MCP_AUTHORITY, arguments=arguments
+                    ).allowed
+                )
+        # A bulk change of a tool not named in the allowlist stays denied.
+        meals = {"templates": [{"name": f"T{index}"} for index in range(8)]}
+        decision = gate.check_write(
+            "manage_training_templates", gate.MCP_FULL_AUTHORITY, arguments=meals
+        )
+        self.assertEqual(decision.reason, "impact_not_confirmed")
+
+    def test_a_replace_names_exactly_the_one_plan_it_may_archive(self):
+        for scope in ((), ("local_plan",), ("training_plan:a", "training_plan:b")):
+            with self.subTest(scope=scope):
+                decision = gate.check_write(
+                    "replace_training_plan",
+                    gate.MCP_FULL_AUTHORITY,
+                    arguments={"_request": {"scope": list(scope)}},
+                )
+                self.assertEqual(decision.reason, "impact_not_confirmed")
+
+    def test_every_removing_action_and_archived_status_is_denied(self):
+        for action in sorted(gate._REMOVING_ACTIONS) + [" Archive ", "DELETE"]:
+            for tool in ("apply_training_changes", "apply_training_patch"):
+                with self.subTest(tool=tool, action=action):
+                    decision = gate.check_write(
+                        tool,
+                        gate.MCP_FULL_AUTHORITY,
+                        arguments={
+                            "changes": [{"local_id": "u1", "action": action}],
+                            **_plan_request(),
+                        },
+                    )
+                    self.assertEqual(decision.reason, "impact_not_confirmed")
+        payloads = [{"action": "delete"}] + [
+            {"status": status} for status in sorted(gate._ARCHIVED_STATUSES)
+        ]
+        for payload in payloads:
+            with self.subTest(payload=payload):
+                decision = gate.check_write(
+                    "update_training_plan",
+                    gate.MCP_FULL_AUTHORITY,
+                    arguments={"payload": {"plan_id": "p1", **payload}},
+                )
+                self.assertEqual(decision.reason, "impact_not_confirmed")
+
+    def test_no_remote_write_no_illness_override_and_never_athlete_started(self):
+        authority = gate.MCP_FULL_AUTHORITY
+        self.assertFalse(authority.athlete_started or authority.remote_requested)
+        decision = gate.check_write(
+            "apply_adaptive_replan",
+            authority,
+            arguments={"sync_illness_to_intervals": True},
+        )
+        self.assertEqual(decision.reason, "remote_not_requested")
+        self.assertTrue(gate.check_write("apply_adaptive_replan", authority).allowed)
+        classifier = _Classifier(_verdict(illness=True))
+        self.assertFalse(
+            gate.illness_override_confirmed(
+                gate.TurnGateState(), classifier, authority, "", ""
+            )
+        )
+        self.assertEqual(classifier.calls, [])
 
 
 class OpenAIClassifierTests(unittest.TestCase):

@@ -19,6 +19,7 @@ from backend.coach import attachments as coach_attachments
 from backend.coach import streams as coach_streams
 from backend.coach.mcp_credentials import McpCredentialStore
 from backend.coach.mcp_packs import McpContextPacks
+from backend.coach.mcp_snapshots import McpSnapshotStore
 from backend.coach.mcp_surface import McpCoachSurface
 from backend.coach.turn_undo import CoachTurnUndoService
 from backend.diagnostics.readiness_probe import ReadinessProbeService
@@ -595,7 +596,9 @@ def _athlete_write_routes(
         ),
         HistoryUndoPostRoutes(
             history_undo,
-            CoachTurnUndoService(ctx.database, history_undo),
+            CoachTurnUndoService(
+                ctx.database, history_undo, snapshots=McpSnapshotStore(ctx.key_values)
+            ),
             rpe_load,
         ),
         PlannedUnitFocusPostRoutes(
@@ -721,6 +724,7 @@ def _mcp_routes(ctx: Any, session_auth_service: Callable[[], Any]) -> McpRoutes:
         ctx.heavy_read_gate.held,
         lambda: ctx.coach_tool_rounds.mcp_writes().recent_turns(),
         ctx.mcp_usage,
+        push=lambda: ctx.push,
     )
 
 

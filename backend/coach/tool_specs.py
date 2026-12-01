@@ -18,6 +18,8 @@ CONTROL = "control"
 # never offered over MCP, so a new tool stays excluded until reviewed.
 MCP_READ = "read"
 MCP_READ_WRITE = "read_write"
+# Vollzugriff (#4402): planning bulk, whole plans and a named preview approval.
+MCP_FULL = "full"
 PROVIDER_READ_JOB = "provider_read_job"
 REMOTE_WRITE = "remote_write"
 CONDITIONAL_REMOTE_WRITE = "conditional_remote_write"
@@ -530,6 +532,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         done="Planentwurf gespeichert",
         action="Planentwurf erstellen",
         no_record=True,
+        mcp=MCP_FULL,
         requirements=("training-plans-and-adaptation/TP1",),
     ),
     ToolSpec(
@@ -540,6 +543,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         action="Trainingsplan speichern",
         whole_plan=True,
         plan_checked=True,
+        mcp=MCP_FULL,
         requirements=("training-plans-and-adaptation/TP2", CA4),
     ),
     ToolSpec(
@@ -550,6 +554,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         action="Trainingsplan vollständig ersetzen",
         whole_plan=True,
         plan_checked=True,
+        mcp=MCP_FULL,
         requirements=("training-plans-and-adaptation/TP6", CA4),
     ),
     ToolSpec(
@@ -560,6 +565,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         action="Geplante Einheiten bearbeiten",
         record_lists=("changes",),
         plan_checked=True,
+        mcp=MCP_FULL,
         requirements=("training-plans-and-adaptation/TP5", CA2),
     ),
     ToolSpec(
@@ -665,6 +671,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         done="Plananpassung vorgeschlagen",
         action="Plananpassung vorschlagen",
         no_record=True,
+        mcp=MCP_FULL,
         requirements=("training-plans-and-adaptation/TP8",),
     ),
     ToolSpec(
@@ -680,6 +687,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         needs_approval=True,
         plan_checked=True,
         self_guarded=True,
+        mcp=MCP_FULL,
         requirements=(
             "training-plans-and-adaptation/TP9",
             "training-plans-and-adaptation/TP10",

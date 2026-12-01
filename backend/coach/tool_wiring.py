@@ -325,7 +325,9 @@ def build_coach_tool_rounds(
     limits_state = McpWriteLimits(
         McpCredentialStore(
             ctx.database, ctx.key_values, lambda: ctx.config().app_password
-        ).may_write
+        ).authority_of,
+        illness=lambda: plan_guard.plan_guard_service().reported_illness(),
+        notify=lambda notification: ctx.push.notify(notification),
     )
 
     def mcp_writes() -> McpWriteService:

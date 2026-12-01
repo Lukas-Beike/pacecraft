@@ -4,7 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing, contextmanager
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -104,6 +104,58 @@ class CoachAdaptiveApplyTests(unittest.TestCase):
                     )
                 self.assertEqual(raised.exception.reason, "adaptive_approval_required")
         self.illness_sync.apply_local.assert_not_called()
+
+    def test_a_full_mcp_credential_names_a_fresh_preview_and_ends_no_pause(self):
+        # No athlete message exists over MCP (#4402): the latest preview, at
+        # most 30 minutes old, approved: true; never the end of an approved pause.
+        now = datetime(2026, 9, 7, 12, 0, tzinfo=UTC)
+        service = CoachAdaptiveApplyService(
+            self.preview, self.illness_sync, self.manager, now=lambda: now
+        )
+        intent = {**self.intent, "mcp_full": True, "request": {}}
+        latest = {
+            "id": "adjustment-1",
+            "status": "preview",
+            "created_at": "2026-09-07T11:40:00+00:00",
+            "checkin_date": "2026-09-07",
+            "illness_pause": None,
+        }
+        self.preview.latest_preview.return_value = latest
+        self.preview.latest_illness_pause.return_value = None
+        approved = {"adjustment_id": "adjustment-1", "approved": True}
+        for arguments, created in (
+            ({"adjustment_id": "adjustment-1"}, latest["created_at"]),
+            ({**approved, "approved": "true"}, latest["created_at"]),
+            (approved, "2026-09-07T11:29:00+00:00"),
+            (approved, "2026-09-07T12:05:00+00:00"),
+        ):
+            with self.subTest(arguments=arguments, created=created):
+                latest["created_at"] = created
+                with self.assertRaises(AppError) as raised:
+                    service.apply(arguments, intent, "")
+                self.assertEqual(raised.exception.reason, "adaptive_approval_required")
+        latest["created_at"] = "2026-09-07T11:31:00+00:00"
+        self.preview.latest_illness_pause.return_value = (
+            "applied",
+            {"start_date": "2026-09-05", "end_date": "2026-09-10"},
+        )
+        with self.assertRaises(AppError) as raised:
+            service.apply(approved, intent, "")
+        self.assertEqual(raised.exception.reason, "illness_pause_end_denied")
+        self.illness_sync.apply_local.assert_not_called()
+        # The same approved window carried on is no end of the pause.
+        latest["illness_pause"] = {"end_date": "2026-09-10", "approved": True}
+        self.assertEqual(
+            service.apply(approved, intent, ""), {"ok": True, "updated": 1}
+        )
+        self.illness_sync.apply_local.assert_called_once_with("adjustment-1")
+        # No stored message is read: the in-app rule does not apply.
+        self.db.execute.assert_not_called()
+        # An applied preview is no longer the latest preview: it applies once.
+        latest["status"] = "applied"
+        with self.assertRaises(AppError) as raised:
+            service.apply(approved, intent, "")
+        self.assertEqual(raised.exception.status, 409)
 
     def test_remote_sync_requires_target_and_explicit_scope_before_db_read(self):
         with self.assertRaises(AppError) as raised:
