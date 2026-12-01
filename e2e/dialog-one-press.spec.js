@@ -382,3 +382,23 @@ for (const [name, activate] of [
     expect(writes).toHaveLength(1);
   });
 }
+
+// Two refused saves before any typing: typing clears every refusal line, none stays stuck on a valid field.
+test("@responsive typing clears the refusals of two forms", async ({ page }, testInfo) => {
+  await page.goto("/#more/profile");
+  await expect(page.locator("#appShell")).toBeVisible();
+  await page.evaluate(() => {
+    const host = document.createElement("section");
+    host.innerHTML = [1, 2].map((n) => `<input id="twoField${n}" form="twoForm${n}" aria-label="Feld ${n}" required><div id="twoActions${n}"><button id="twoSave${n}" form="twoForm${n}" type="submit">Speichern</button></div><form id="twoForm${n}"></form>`).join("");
+    document.querySelector("main").prepend(host);
+    for (const form of host.querySelectorAll("form")) form.addEventListener("submit", (event) => event.preventDefault());
+  });
+  const touch = Boolean(testInfo.project.use.hasTouch);
+  await pressOnce(page, page.locator("#twoSave1"), touch);
+  await pressOnce(page, page.locator("#twoSave2"), touch);
+  await expect(page.locator("#twoActions1 + output")).toContainText("Feld 1");
+  await expect(page.locator("#twoActions2 + output")).toContainText("Feld 2");
+  await page.locator("#twoField1").fill("1");
+  await expect(page.locator("#twoActions1 + output")).toHaveText("");
+  await expect(page.locator("#twoActions2 + output")).toHaveText("");
+});
