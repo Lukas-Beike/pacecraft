@@ -763,7 +763,20 @@ class McpWriteTests(unittest.TestCase):
         synced = self.call("sync_competitions", _sync())
         self.assertEqual(synced["status"], "queued", synced)
         self.assertEqual(
-            synced["sync_counts"], {"created": 1, "changed": 0, "deleted": 0}
+            synced["sync_counts"],
+            {"created": 1, "changed": 0, "deleted": 0, "left_for_app": 0},
+        )
+        # What a sync leaves to the app is pushed too (#4424).
+        self.service._announce(
+            "remote",
+            "start_intervals_plan_sync",
+            "c1",
+            {"sync_counts": {"created": 2, "deleted": 14, "left_for_app": 3}},
+        )
+        self.assertEqual(
+            self.service._pushes.pop().body,
+            "Über MCP: Plan zu Intervals.icu synchronisiert (2 neu, 0 geändert, "
+            "14 gelöscht, 3 für die App)",
         )
         self.assertEqual(
             self.pushes[-1].body,
