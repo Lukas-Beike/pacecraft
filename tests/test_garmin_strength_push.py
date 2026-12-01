@@ -1708,18 +1708,28 @@ class PastWorkoutRemovalTests(unittest.TestCase):
         kept = self.linked(
             blocked, "2026-11-08", unit={**UNIT, "strength_structure": []}
         )
+        # A unit deleted in the calendar, and one deleted for good (the undo of
+        # its creation keeps only its link, no unit row).
+        deleted, gone = (
+            "77777777-7777-4777-8777-777777777777",
+            "88888888-8888-4888-8888-888888888888",
+        )
+        self.linked(deleted, "2026-11-12", unit={**UNIT, "local_deleted": True})
+        self.linked(gone, "2026-11-11")
+        with self.database_manager.unit_of_work() as db:
+            db.execute("DELETE FROM planned_units WHERE local_id=?", (gone,))
         self.garmin.workouts["999"] = {"workoutName": "eigenes Workout"}
 
-        self.assertEqual(3, self.service.remove_past())
+        self.assertEqual(5, self.service.remove_past())
 
         self.assertEqual({inside, kept, "999"}, set(self.garmin.workouts))
         self.assertNotIn(tombstoned, self.garmin.workouts)
         self.assertNotIn(later, self.garmin.workouts)
         self.assertEqual(
-            [None, None, inside, None, kept],
+            [None, None, inside, None, kept, None, None],
             [
                 getattr(self.link(u), "remote_id", None)
-                for u in (U1, U2, U3, archived, blocked)
+                for u in (U1, U2, U3, archived, blocked, deleted, gone)
             ],
         )
         # Each removed workout's calendar entry went too: no orphan schedule.
@@ -1762,6 +1772,51 @@ class PastWorkoutRemovalTests(unittest.TestCase):
 
         # Every workout is refused: 40 attempts, then the next refresh goes on.
         self.assertEqual(40, delete.call_count)
+
+    def test_refused_past_links_never_starve_a_gone_unit(self) -> None:
+        # Fable on #4464: the gone units keep their own share of the attempts.
+        units = [f"{index:08d}-1111-4111-8111-111111111111" for index in range(41)]
+        refused = {
+            self.linked(local_id, f"2026-10-{index % 28 + 1:02d}")
+            for index, local_id in enumerate(units)
+        }
+        self.linked(U1, "2026-11-10", tombstone=1)
+        delete = self.garmin.delete_workout
+
+        def refuse(workout_id):
+            if workout_id in refused:
+                raise _http_error(403)
+            return delete(workout_id)
+
+        with patch.object(self.garmin, "delete_workout", side_effect=refuse) as calls:
+            self.assertEqual(1, self.service.remove_past())
+
+        self.assertIsNone(self.link(U1))
+        self.assertEqual(40, calls.call_count)
+
+    def test_a_unit_edited_during_the_run_keeps_its_workout(self) -> None:
+        # Fable on #4464: a local edit takes no service lock, so each removal
+        # checks its unit again right before it.
+        self.linked(U1, "2026-11-10", tombstone=1)
+        moved = self.linked(U2, "2026-11-20")
+        discard = self.service._discard
+
+        def edit_then_discard(client, workout_id, schedule_id):
+            # The athlete moves U2 back inside the horizon meanwhile.
+            with self.database_manager.unit_of_work() as db:
+                db.execute(
+                    "UPDATE planned_units SET payload=json_set(payload, '$.date', "
+                    "'2026-11-12') WHERE local_id=?",
+                    (U2,),
+                )
+            discard(client, workout_id, schedule_id)
+
+        with patch.object(self.service, "_discard", side_effect=edit_then_discard):
+            self.assertEqual(1, self.service.remove_past())
+
+        self.assertIsNone(self.link(U1))
+        self.assertEqual(moved, self.link(U2).remote_id)
+        self.assertIn(moved, self.garmin.workouts)
 
     def test_a_workout_already_gone_still_drops_its_link(self) -> None:
         workout_id = self.linked(U1, "2026-11-05")

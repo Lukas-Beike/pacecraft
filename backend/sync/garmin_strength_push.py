@@ -244,8 +244,18 @@ class GarminStrengthPushService:
                     self._gate.operation() if self._gate is not None else nullcontext()
                 )
                 with operation, self._lock, self._sdk_session() as client:
-                    # Read again under the lock: a push may have moved a unit meanwhile.
-                    self._remove_links(client, self._due_links(), removed)
+                    # A push takes this lock; a local edit does not, so each
+                    # removal checks its unit again right before it.
+                    past, gone = self._past_links(), self._gone_links()
+                    # The gone units keep their own share of the attempts, so
+                    # past links Garmin keeps refusing never starve them.
+                    reserved = min(len(gone), _PAST_REMOVAL_ATTEMPTS // 2)
+                    used = self._remove_links(
+                        client, past, removed, _PAST_REMOVAL_ATTEMPTS - reserved
+                    )
+                    self._remove_links(
+                        client, gone, removed, _PAST_REMOVAL_ATTEMPTS - used
+                    )
                     if not cleanup["done"]:
                         self._remove_unlinked(client, cleanup, removed)
         except Exception:  # noqa: BLE001 - the refresh outcome stays unchanged
@@ -306,32 +316,53 @@ class GarminStrengthPushService:
     def _due_links(self) -> list[tuple[str, str | None, str | None]]:
         """The past links, then those of units deleted, archived or moved beyond
         the horizon (athlete decision 2026-12-01, #4456), nearest day first."""
-        links = self._past_links()
-        seen = {local_id for local_id, _workout, _schedule in links}
+        return [*self._past_links(), *self._gone_links()]
+
+    def _gone_links(self) -> list[tuple[str, str | None, str | None]]:
+        """The links of units deleted, archived or moved beyond the horizon that
+        are not past ones, nearest day first."""
+        links = []
+        past = self._due_ids(gone=False)
         with self._database_manager().unit_of_work() as db:
             for local_id in removable_after_refresh(db, self._today()):
                 link = _REMOTE_LINKS.get(
                     db, RemoteEntityKind.PLANNED_UNIT, local_id, GARMIN
                 )
-                if link is not None and local_id not in seen:
+                if link is not None and local_id not in past:
                     links.append((local_id, link.remote_id, link.remote_external_id))
         return links
+
+    def _due_ids(self, *, gone: bool = True) -> set[str]:
+        """The units whose linked workout the removal takes now."""
+        ids = {local_id for local_id, _workout, _schedule in self._past_links()}
+        if gone:
+            with self._database_manager().unit_of_work() as db:
+                ids |= set(removable_after_refresh(db, self._today()))
+        return ids
 
     def _remove_links(
         self,
         client: Any,
         links: list[tuple[str, str | None, str | None]],
         removed: list[int],
-    ) -> None:
-        """Remove up to one batch with a bounded number of attempts.
+        attempts: int,
+    ) -> int:
+        """Remove up to one batch with at most ``attempts`` attempts; return
+        how many it used.
 
         A refused workout keeps its link and uses an attempt but no removal slot,
         so a few refusals never block the later workouts and many never turn into
-        a burst of requests. An outage stops the run and is logged by the caller.
+        a burst of requests. A unit edited since the list was read (moved back
+        inside the horizon, restored) is skipped. An outage stops the run and is
+        logged by the caller.
         """
-        for attempt, (local_id, workout_id, schedule_id) in enumerate(links):
-            if removed[0] >= _PAST_REMOVAL_BATCH or attempt >= _PAST_REMOVAL_ATTEMPTS:
-                return
+        used = 0
+        for local_id, workout_id, schedule_id in links:
+            if removed[0] >= _PAST_REMOVAL_BATCH or used >= attempts:
+                break
+            if local_id not in self._due_ids():
+                continue
+            used += 1
             try:
                 self._discard(client, workout_id, schedule_id)
             except AppError:
@@ -341,6 +372,7 @@ class GarminStrengthPushService:
                     db, RemoteEntityKind.PLANNED_UNIT, local_id, GARMIN
                 )
             removed[0] += 1
+        return used
 
     def _remove_unlinked(
         self, client: Any, state: dict[str, Any], removed: list[int]

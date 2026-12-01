@@ -57,8 +57,8 @@ Overview, setup and operations: `README.md`.
   athlete explicitly syncs them to Intervals.icu. Do not add
   implicit remote workout writes. Exception: after a Garmin refresh, deleting the
   app's own linked Garmin workouts whose day has passed (athlete, 2026-11-11,
-  #2185) or whose unit is gone or beyond Garmin's 14-day horizon (athlete,
-  2026-12-01, #4456). Named exception (athlete,
+  #2185) or whose unit was deleted or archived, or lies beyond Garmin's 14-day
+  horizon (athlete, 2026-12-01, #4456). Named exception (athlete,
   2026-11-17, #3403): saving, changing or removing an entered weight or body fat
   writes, updates or deletes that day's Garmin entry; nothing else is written.
   Named exception (athlete, 2026-11-18, #3559): saving, changing or removing an
@@ -129,8 +129,9 @@ Overview, setup and operations: `README.md`.
   `OPENAI_BASE_URL` endpoints) or the Anthropic Messages API, explicitly
   selected; no Chat Completions and no cross-provider fallback. There is no
   in-app voice input: the athlete dictates with the phone keyboard (#3045).
-- `APP_VERSION` in `server.py` must match the release tag. Version
-  changes require a PR, never a direct protected-`main` push.
+- `APP_VERSION` in `server.py` must match the release tag. Daily release version
+  changes require a PR, never a direct protected-`main` push; publishing rejects
+  version mismatches.
 - Keep credentials and external request payloads out of logs; redact structured
   logs. Diagnostics may keep sanitized Coach request/response bodies but never
   credentials, keys, tokens, session data, or raw provider error text.
@@ -149,24 +150,22 @@ scans outgoing commits for secrets and runs the quality ratchet; never bypass ei
 - Work in a dedicated task worktree; leave the primary checkout unchanged. Check
   the branch and existing diff before editing and preserve prior work; keep
   runtime files and worktrees out of commits.
-  `python scripts/prepare_worktree.py` prepares it.
-  Graphify (`python scripts/graphify_local.py query`) is optional; verify
-  its results in source.
+  `python scripts/prepare_worktree.py` prepares it. Grep serves targeted lookups;
+  Graphify (`python scripts/graphify_local.py query`) is optional, for wide
+  caller or dependency maps; verify its results in source.
 - Skills live only in [`.agents/skills/`](.agents/skills/README.md); read the
   one a task needs. Never install them globally. Coding uses the
   [Ponytail](.agents/skills/pacecraft-ponytail/SKILL.md) smallest-complete-change
   approach. Subagents follow [orchestration](.agents/skills/orchestrated-plan-implementation/SKILL.md):
   main model by default, fixed model tiers, no model questions.
-- Default effort is `medium`; use `high` for tricky diagnosis, migrations, or
-  security work. Effort is capped at `high` for the agent, subagents, and
-  reviews: never select or inherit
-  `xhigh`, `max` or higher without the user's explicit approval.
+- Default effort is `medium`; `high` for tricky diagnosis, migrations, or
+  security work. Effort is capped at `high` for agent, subagents and
+  reviews: nothing higher without the user's explicit approval.
 - Never relax a guard, test, or check to make something pass. Report behavior,
   evidence, and unrun checks. Keep temporary plans and reports out of tracked
   source.
-- On the Windows host the shell tool collapses `\\` to `\` even inside a quoted
-  heredoc. Write file content and edit scripts with Write or Edit, never
-  through a heredoc or a `-c` one-liner (#2723).
+- On Windows, write file content and edit scripts with Write or Edit,
+  never through a heredoc or a `-c` one-liner (#2723).
 - Stop line growth: answer a static-analysis finding without splitting a module
   into more files, pass-through classes, or wrapper functions; if it cannot be
   fixed without new indirection, say so in the PR. Every PR description states

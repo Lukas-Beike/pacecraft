@@ -607,6 +607,10 @@ The system SHALL let a `full` MCP credential use only the named removing (tool, 
 - **WHEN** the athlete undoes an MCP delete or archive turn after a sync carried it to Intervals.icu or Garmin (#4438)
 - **THEN** a unit or template that differs only in what a sync writes, or a competition whose tombstone the sync consumed, comes back unlinked and pending with only the remote copies that still exist, the undo counts the rows that lost a remote id or link and the next sync creates them again; a competition whose deletion the sync left alone while its event still exists comes back with its ids and link; any other change since still refuses the undo
 
+#### Scenario: Restored after the Garmin removal
+- **WHEN** the athlete undoes an MCP turn that left a unit linked at Garmin whose link the removal after a Garmin refresh has since dropped (#4456)
+- **THEN** the unit comes back as the turn found it, without that Garmin link, and the undo counts it as having lost a link; any other change since still refuses the undo
+
 #### Scenario: A sync names MCP deletes
 - **WHEN** a full credential's sync carries deletions (#4438)
 - **THEN** its receipt counts those that come from MCP deletes still in a snapshot (`mcp_deleted`) and names their MCP turns (`mcp_turns`), and its `mcp_action` push names that count and how many turns
@@ -624,6 +628,8 @@ Evidence:
 - `backend/coach/mcp_snapshots.py:McpSnapshotStore.removals_by_turn`
 - `backend/coach/mcp_snapshots.py:_require_no_sync`
 - `backend/coach/mcp_snapshots.py:_unlinked`
+- `backend/coach/mcp_snapshots.py:_garmin_free`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_garmin_link_the_refresh_removal_dropped_never_blocks_the_undo`
 - `backend/coach/mcp_snapshots.py:capture`
 - `backend/coach/mcp_snapshots.py:removed_counts`
 - `backend/coach/mcp_writes.py:McpWriteService.recent_turns`
