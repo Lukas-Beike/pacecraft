@@ -555,3 +555,35 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_sync_and_refresh_caps_deny_before_anything_is_queued`
 - `tests/test_push.py:PushServiceTests.test_the_mcp_action_push_has_no_switch_and_is_always_sent`
 - `tests/test_sync_competitions.py:CompetitionSyncReconcilerTests.test_an_unmarked_identity_match_ends_in_conflict_without_an_upsert`
+
+### Requirement: MD20 Full-scope illness actions
+The system SHALL let a `full` MCP credential override an illness block, end or shorten a reported illness in a check-in, and end an approved pause or approve the illness-return stage in a replan apply only when `illness_action` matches the effect the server derives from the stored before and after state (athlete decision 2026-12-01, #4432). All illness actions share a cap of 3 per rolling 24 hours, and each is pushed with its action and dates.
+
+#### Scenario: Matching action
+- **WHEN** a full call carries the `illness_action` that matches its derived effect within the cap
+- **THEN** the action runs for that call only, an `mcp_action` push names it and its dates (for example "Über MCP: Krankheit beendet (07.09.–09.09.)"), its change history carries `mcp:<id>`, and the receipt's `illness_note` names an affected illness pause already synced to Intervals.icu
+
+#### Scenario: Missing, mismatched or no effect
+- **WHEN** the argument is missing, does not match the derived effect, has no illness effect, passes the cap, or comes from `read_write` or another tool
+- **THEN** the call is refused and rolled back (`illness_action_mismatch`, `cap_exceeded`, or the unchanged `illness_not_confirmed`, `illness_clear_denied`, `illness_pause_end_denied`, `illness_return_denied`); a named attempt spends its cap slot also when refused
+
+#### Scenario: The illness end a check-in moves
+- **WHEN** a check-in changes the last day from today on that the plan guard reads the illness as reported
+- **THEN** a later or equal end is no illness effect, an end no later than the check-in day is `end`, and an earlier end still after it is `shorten`
+
+Evidence:
+- `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService._illness_effects`
+- `backend/coach/mcp_surface.py:_mcp_schema`
+- `backend/coach/mcp_writes.py:McpWriteService._admit`
+- `backend/coach/mcp_writes.py:McpWriteService._illness_effect`
+- `backend/planning/adaptive_preview_service.py:AdaptiveReplanPreviewService.pause_synced`
+- `backend/planning/plan_guard_service.py:reported_until`
+- `tests/test_adaptive_preview_service.py:AdaptiveReplanPreviewServiceTests.test_a_synced_pause_is_marked_and_found_by_its_window`
+- `tests/test_coach_adaptive_apply.py:CoachAdaptiveApplyTests.test_a_named_illness_action_lifts_only_its_own_refusal`
+- `tests/test_mcp.py:SurfaceTests.test_only_vollzugriff_is_offered_the_illness_action`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_named_end_ends_the_illness_once_capped_pushed_and_recorded`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_named_override_holds_for_its_own_call_only`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_named_shorten_keeps_the_illness_until_its_new_end`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_replan_illness_decision_is_capped_pushed_and_notes_a_synced_pause`
+- `tests/test_mcp_writes.py:McpWriteTests.test_only_a_full_credential_names_an_illness_action_on_its_tools`
+- `tests/test_plan_guard_service.py:PlanBriefTests.test_reported_until_is_the_last_day_from_today_the_illness_is_read`

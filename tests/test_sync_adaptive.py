@@ -267,6 +267,10 @@ class IllnessPauseSyncServiceTests(unittest.TestCase):
 
         service.sync.assert_called_once_with(applied["illness_pause"])
         self.assertEqual(result["intervals_sync"]["synced"], 2)
+        # The applied pause is marked synced for a later MCP decision (#4432).
+        service._adaptive_replan_preview_service.mark_pause_synced.assert_called_once_with(
+            "adjustment"
+        )
 
     def test_apply_redacts_remote_failure_and_keeps_local_apply_result(self):
         applied = {
@@ -289,6 +293,7 @@ class IllnessPauseSyncServiceTests(unittest.TestCase):
             {"status": "error", "error": "redacted detail"},
         )
         redactor.redact_text.assert_called_once_with("provider detail")
+        service._adaptive_replan_preview_service.mark_pause_synced.assert_not_called()
 
     def test_apply_returns_already_applied_status_without_remote_sync(self):
         applied = {"status": "already_applied", "id": "adjustment"}

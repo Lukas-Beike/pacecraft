@@ -788,7 +788,7 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_guards_keyed_on_the_athlete_stay_closed_for_mcp`
 
 ### Requirement: CA21 MCP full authority
-The system SHALL decide a `full` MCP credential's calls as `mcp_origin` and `mcp_full`, never `athlete_started`, without classifier (#4402), against `MCP_FULL_ALLOWED` inside `check_write`: bulk only for named planning tools, approval only for `apply_adaptive_replan`, remote only for the 3 sync tools and the illness sync, refresh only for `start_provider_refresh`; an unoffered tool is denied, `remote_write` is off elsewhere, and no local delete, archive, illness override or clear is confirmed.
+The system SHALL decide a `full` MCP credential's calls as `mcp_origin` and `mcp_full`, never `athlete_started`, without classifier (#4402), against `MCP_FULL_ALLOWED` inside `check_write`: bulk only for planning tools, approval only for `apply_adaptive_replan`, remote only for the 3 sync tools and the illness sync, refresh only for a normal refresh; an unoffered tool is denied, `remote_write` is off elsewhere, no delete, archive or unnamed illness decision passes (`illness_action`, #4432).
 
 #### Scenario: Allowlist from the tool specs
 - **WHEN** the deny matrix is generated from `TOOL_SPECS`
@@ -804,11 +804,15 @@ The system SHALL decide a `full` MCP credential's calls as `mcp_origin` and `mcp
 
 #### Scenario: Approval
 - **WHEN** a full credential's `apply_adaptive_replan` names the latest stored preview, at most 30 minutes old and not yet applied, with `approved: true`
-- **THEN** it applies that preview once, syncing its new illness pause on request, unless it would end an approved illness pause or change the stage of the return after an illness (both stay in the app); any other preview or a call without `approved: true` is refused without effect, and records counted in the turn never make it bulk
+- **THEN** it applies that preview once, syncing its new illness pause on request; ending an approved illness pause or approving the stage of the return after an illness needs the matching `illness_action` (`end_pause`, `approve_return`), else it is refused as before; any other preview or a call without `approved: true` is refused without effect, and records counted in the turn never make it bulk
 
 #### Scenario: Illness over MCP
-- **WHEN** an MCP plan write produces a blocking `illness_hard` finding, or an MCP check-in of any scope would end an illness the plan guard reads as reported
-- **THEN** it is refused with guidance naming the app; a check-in may still set or extend an illness
+- **WHEN** an MCP plan write produces a blocking `illness_hard` finding, or an MCP check-in of any scope would end or shorten an illness the plan guard reads as reported, without a full credential's matching `illness_action`
+- **THEN** it is refused with guidance naming the app (`illness_not_confirmed`, `illness_clear_denied`); a check-in may still set or extend an illness
+
+#### Scenario: Named illness decision
+- **WHEN** a full credential names `illness_action` (`override` on a plan write, `end` or `shorten` on `save_checkin`, `end_pause` or `approve_return` on `apply_adaptive_replan`)
+- **THEN** the server derives the call's illness effect from the stored state before and after it and refuses, rolling it back, a decision the argument does not name or a call without one (`illness_action_mismatch`); the override holds for that call only, and `read_write` or another tool naming it is refused before it runs
 
 #### Scenario: Remote kinds
 - **WHEN** a full credential calls `start_intervals_plan_sync`, `sync_competitions`, `push_strength_to_garmin`, `apply_adaptive_replan` with `sync_illness_to_intervals` (#4432) or `start_provider_refresh`
@@ -818,13 +822,16 @@ Evidence:
 - `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService._require_mcp_approval`
 - `backend/coach/dialogue_plan_scope.py:CoachDialoguePlanScopeService.validate`
 - `backend/coach/mcp_writes.py:McpWriteService._execute`
+- `backend/coach/mcp_writes.py:McpWriteService._illness_effect`
 - `backend/coach/mcp_writes.py:McpWriteService._request`
 - `backend/coach/proposal_validation.py:_validate_remote_coach_write`
 - `backend/coach/tool_specs.py:MCP_SCOPES`
 - `backend/coach/write_gate.py:MCP_FULL_ALLOWED`
+- `backend/coach/write_gate.py:MCP_FULL_ILLNESS_ACTIONS`
 - `backend/coach/write_gate.py:check_write`
 - `tests/test_coach_adaptive_apply.py:CoachAdaptiveApplyTests.test_a_full_mcp_credential_names_a_fresh_preview_and_ends_no_pause`
 - `tests/test_coach_adaptive_apply.py:CoachAdaptiveApplyTests.test_a_full_mcp_credential_never_changes_an_illness_return_stage`
+- `tests/test_coach_adaptive_apply.py:CoachAdaptiveApplyTests.test_a_named_illness_action_lifts_only_its_own_refusal`
 - `tests/test_coach_dialogue_plan_scope.py:CoachDialoguePlanScopeServiceTests.test_an_mcp_draft_binds_only_to_an_mcp_request_and_is_never_explicit`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_a_full_plan_sync_names_its_units_and_never_repairs`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_a_full_refresh_is_a_normal_one_never_a_full_resync`
@@ -835,7 +842,9 @@ Evidence:
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_the_deny_matrix_follows_the_tool_specs`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_the_full_remote_authority_never_reaches_another_tool`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_full_apply_syncs_its_new_illness_pause_with_its_dates`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_named_override_holds_for_its_own_call_only`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_named_preview_is_approved_once_within_its_cap`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_plan_staged_over_mcp_is_committed_only_by_its_credential`
 - `tests/test_mcp_writes.py:McpWriteTests.test_an_mcp_check_in_never_ends_a_reported_illness`
+- `tests/test_mcp_writes.py:McpWriteTests.test_only_a_full_credential_names_an_illness_action_on_its_tools`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_server_sets_provenance_and_never_a_remote_write`

@@ -160,6 +160,9 @@ class IllnessPauseSyncService:
                     "status": "error",
                     "error": redactor.redact_text(str(exc))[:1000],
                 }
+        if remote_sync and remote_sync.get("status") == "ok":
+            # A later MCP illness action names the synced pause (#4432).
+            previews.mark_pause_synced(applied["id"])
 
         result = {
             "status": status if applied["stale"] else "ok",

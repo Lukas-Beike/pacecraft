@@ -166,6 +166,28 @@ class AdaptiveReplanPreviewServiceTests(unittest.TestCase):
             ("applied", {"illness": "Erkältung"}),
         )
 
+    def test_a_synced_pause_is_marked_and_found_by_its_window(self):
+        # A later MCP illness decision names a pause already at Intervals.icu,
+        # also when a newer apply carried the same window on (#4432).
+        window = {"start_date": "2026-09-18", "end_date": "2026-09-22"}
+        for adjustment, created in (("first", "2026-09-18"), ("carried", "2026-09-19")):
+            self.insert_adjustment(
+                adjustment,
+                json.dumps({"illness_pause": {**window, "illness": "Infekt"}}),
+                "applied",
+                f"{created}T12:00:00+00:00",
+            )
+        self.assertFalse(self.service.pause_synced(window))
+        self.service.mark_pause_synced("first")
+        self.assertTrue(self.service.pause_synced(window))
+        self.assertTrue(
+            self.service.pause_synced(self.service.latest_illness_pause()[1])
+        )
+        self.assertFalse(
+            self.service.pause_synced({**window, "end_date": "2026-09-21"})
+        )
+        self.assertFalse(self.service.pause_synced(None))
+
     def test_no_training_event_is_visible_and_preview_archives_future_workout(self):
         self.events[:] = [
             {

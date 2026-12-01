@@ -51,6 +51,7 @@ from backend.coach.tool_specs import (
     MCP_SCOPES,
     NO_RECORD_TOOLS,
     NUTRITION,
+    PLAN_CHECKED_TOOLS,
     PLANNING,
     PROFILE,
     RECORD_LISTS,
@@ -114,6 +115,15 @@ MCP_FULL_ALLOWED: dict[str, frozenset[str]] = {
     ),
     # Its illness pause sync to Intervals.icu is a remote sync (#4432).
     "apply_adaptive_replan": frozenset({APPROVAL, REMOTE}),
+}
+# The illness decisions a full credential may name with illness_action, per
+# tool (#4432); the MCP write path derives each from the stored state.
+MCP_FULL_ILLNESS_ACTIONS: dict[str, frozenset[str]] = {
+    **dict.fromkeys(
+        PLAN_CHECKED_TOOLS - {"apply_adaptive_replan"}, frozenset({"override"})
+    ),
+    "save_checkin": frozenset({"end", "shorten"}),
+    "apply_adaptive_replan": frozenset({"end_pause", "approve_return"}),
 }
 # A full credential's plan sync names the units it sends: no all_pending sweep
 # and no calendar repair (#4402).

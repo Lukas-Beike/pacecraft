@@ -224,6 +224,24 @@ def recent_illness(
     return str((latest or {}).get("illness") or "")
 
 
+def reported_until(
+    checkins: Sequence[Mapping[str, Any]],
+    today: date,
+    pause: Mapping[str, Any] | None = None,
+    horizon: int = 60,
+) -> date | None:
+    """The last day from ``today`` on that ``recent_illness`` reads as reported,
+    None when it reads none today: the end an MCP illness action compares
+    before and after a write (#4432)."""
+    last = None
+    for offset in range(horizon):
+        day = today + timedelta(days=offset)
+        if not reports_complaint(recent_illness(checkins, day, pause)):
+            break
+        last = day
+    return last
+
+
 def _hard_completed(row: Mapping[str, Any]) -> bool:
     factor = plan_checks.intensity_factor({"planned_intensity": row.get("intensity")})
     return factor is not None and factor >= plan_checks.HARD_INTENSITY

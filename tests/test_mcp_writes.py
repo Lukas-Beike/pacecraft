@@ -947,7 +947,180 @@ class McpWriteTests(unittest.TestCase):
                     refused = checkin(**payload)
                     self.assertEqual(refused["reason"], "illness_clear_denied")
                     self.assertIn("Pacecraft-App", refused["error"])
-                self.assertEqual(self.illness(), f"Erkältung, Fieber {authority}")
+                self.assertEqual(_checkin_illness(), f"Erkältung, Fieber {authority}")
+
+    def checkin(self, illness_action: str | None = None, **payload: Any) -> Any:
+        arguments: dict[str, Any] = {
+            "payload": {"checkin_date": "2026-09-07", **payload},
+            "_request": _request(["local_checkin"]),
+        }
+        if illness_action is not None:
+            arguments["illness_action"] = illness_action
+        return self.call("save_checkin", arguments)
+
+    def test_a_named_end_ends_the_illness_once_capped_pushed_and_recorded(
+        self,
+    ) -> None:
+        # #4432: today 07.09.; a check-in reports the illness through 09.09.
+        _full(self)
+        self.assertTrue(self.checkin(illness="Erkältung")["ok"])
+        self.assertEqual(self.illness()["until"], "2026-09-09")
+        # Missing, mismatched or effect-free actions refuse and roll back.
+        missing = self.checkin(clear_fields=["illness"])
+        self.assertEqual(missing["reason"], "illness_clear_denied")
+        wrong = self.checkin(illness_action="shorten", clear_fields=["illness"])
+        self.assertEqual(wrong["reason"], "illness_action_mismatch")
+        idle = self.checkin(illness_action="end", stress=4)
+        self.assertEqual(idle["reason"], "illness_action_mismatch")
+        self.assertEqual(_checkin_illness(), "Erkältung")
+        with server.database_manager().reader() as db:
+            known = {row["id"] for row in db.execute("SELECT id FROM change_history")}
+        ended = self.checkin(illness_action="end", clear_fields=["illness"], notes="x")
+        self.assertTrue(ended["ok"], ended)
+        self.assertEqual(ended["mcp_illness_action"]["action"], "end")
+        self.assertIsNone(self.illness()["until"])
+        self.assertEqual(_checkin_illness(), "")
+        self.assertEqual(
+            [push.body for push in self.pushes],
+            ["Über MCP: Krankheit beendet (07.09.–09.09.)"],
+        )
+        with server.database_manager().reader() as db:
+            sources = {
+                row["source"]
+                for row in db.execute("SELECT id, source FROM change_history")
+                if row["id"] not in known
+            }
+        self.assertEqual(sources, {"mcp:" + CREDENTIAL})
+        # Every named attempt reserved the shared illness cap, also refused ones.
+        self.assertEqual(len(_state()["full_caps"]["illness"]), 3)
+        self.assertTrue(self.checkin(illness="Fieber")["ok"])
+        capped = self.checkin(illness_action="end", clear_fields=["illness"], notes="y")
+        self.assertEqual(capped["gate_reason"], "cap_exceeded")
+        self.assertEqual(_checkin_illness(), "Fieber")
+
+    def test_only_a_full_credential_names_an_illness_action_on_its_tools(
+        self,
+    ) -> None:
+        self.assertTrue(self.checkin(illness="Erkältung")["ok"])
+        # read_write never names one, whatever the effect.
+        refused = self.checkin(illness_action="end", clear_fields=["illness"])
+        self.assertEqual(refused["gate_reason"], "illness_action_mismatch")
+        _full(self)
+        for name, arguments in (
+            ("save_nutrition_entry", {**_meal(), "illness_action": "end"}),
+            ("save_checkin", {"payload": {}, "illness_action": "override"}),
+            ("apply_adaptive_replan", {"illness_action": "end"}),
+        ):
+            with self.subTest(tool=name):
+                denied = self.call(name, arguments)
+                self.assertEqual(denied["gate_reason"], "illness_action_mismatch")
+        self.assertEqual(_checkin_illness(), "Erkältung")
+        self.assertNotIn("illness", _state().get("full_caps", {}))
+
+    def test_a_named_shorten_keeps_the_illness_until_its_new_end(self) -> None:
+        # A check-in alone moves the end only to "not reported" today, so the
+        # stored reading the server compares is stubbed for the shortened case.
+        _full(self)
+        self.assertTrue(self.checkin(illness="Erkältung")["ok"])
+        readings = iter(
+            [
+                {"until": "2026-09-12", "pause": None, "synced": False},
+                {"until": "2026-09-10", "pause": None, "synced": False},
+            ]
+        )
+        self.service._limits.illness = lambda: next(readings)
+        shortened = self.checkin(illness_action="shorten", illness="Erkältung, besser")
+        self.assertTrue(shortened["ok"], shortened)
+        self.assertEqual(
+            [push.body for push in self.pushes],
+            ["Über MCP: Krankheit verkürzt (07.09.–12.09.), jetzt bis 10.09."],
+        )
+
+    def test_a_named_override_holds_for_its_own_call_only(self) -> None:
+        _full(self)
+        self.assertTrue(self.checkin(illness="Erkältung")["ok"])
+        period = {"start": "2026-09-07", "end": "2026-09-30"}
+
+        def long_swim(day: str, **extra: Any) -> dict[str, Any]:
+            revision = (
+                server.PLANNING_WORKFLOWS.structured_training_state_service().read()[
+                    "planning_revision"
+                ]
+            )
+            return {
+                "changes": [],
+                "workouts": [_swim(day, 100)],
+                "expected_revision": revision,
+                "accept_plan_findings": ["illness_hard"],
+                "_request": _request(["local_plan"], period=period),
+                **extra,
+            }
+
+        without = self.call("apply_training_patch", long_swim("2026-09-08"))
+        self.assertEqual(without["reason"], "illness_not_confirmed")
+        no_finding = self.call(
+            "apply_training_patch",
+            {**long_swim("2026-09-20"), "illness_action": "override"},
+        )
+        self.assertEqual(no_finding["reason"], "illness_action_mismatch")
+        overridden = self.call(
+            "apply_training_patch",
+            {**long_swim("2026-09-08"), "illness_action": "override"},
+        )
+        self.assertTrue(overridden["ok"], overridden)
+        self.assertEqual(overridden["mcp_illness_action"]["action"], "override")
+        # The next call of the same turn is refused again.
+        later = self.call("apply_training_patch", long_swim("2026-09-09"))
+        self.assertEqual(later["reason"], "illness_not_confirmed")
+        self.assertEqual(
+            [push.body for push in self.pushes],
+            ["Über MCP: Krankheitssperre übergangen (07.09.–09.09.)"],
+        )
+
+    def test_a_replan_illness_decision_is_capped_pushed_and_notes_a_synced_pause(
+        self,
+    ) -> None:
+        _full(self)
+        preview = self.call(
+            "preview_adaptive_replan", {"_request": _request(["adaptive_replan"])}
+        )
+        apply = {
+            "adjustment_id": preview["id"],
+            "approved": True,
+            "illness_action": "end_pause",
+            "_request": _request([f"adaptive_replan:{preview['id']}"]),
+        }
+        # No pause to end: the named decision has no illness effect.
+        mismatch = self.call("apply_adaptive_replan", apply)
+        self.assertEqual(mismatch["reason"], "illness_action_mismatch")
+        self.assertEqual(len(_state()["full_caps"]["illness"]), 1)
+        decision = {
+            "action": "end_pause",
+            "dates": ["2026-09-05", "2026-09-10"],
+            "synced": True,
+        }
+        self.clock.value += mcp_writes.REPLAY_SECONDS + 1
+        with patch.object(
+            self.service._execution,
+            "execute",
+            return_value={"ok": True, "mcp_illness_action": decision},
+        ):
+            ended = self.call("apply_adaptive_replan", apply)
+        self.assertTrue(ended["ok"], ended)
+        self.assertIn("Intervals.icu", ended["receipt"]["illness_note"])
+        self.assertIn(
+            "Über MCP: Krankheitspause beendet (05.09.–10.09.)",
+            [push.body for push in self.pushes],
+        )
+
+
+def _checkin_illness() -> str:
+    """The stored illness text of the check-in of 07.09."""
+    with server.database_manager().reader() as db:
+        row = db.execute(
+            "SELECT illness FROM athlete_checkins WHERE checkin_date = '2026-09-07'"
+        ).fetchone()
+    return str((row or {}).get("illness") or "")
 
 
 def _full(case: McpWriteTests) -> None:
@@ -982,20 +1155,22 @@ def _old_plan() -> str:
     )
 
 
-def _swim(day: str) -> dict[str, Any]:
+def _swim(day: str, minutes: int = 30) -> dict[str, Any]:
     """A planned swim from its library template (planned units come only from
     the library), the template created on first use and marked synced."""
+    name = "Synthetic swim" if minutes == 30 else f"Synthetic swim {minutes}"
     content = {
-        "name": "Synthetic swim",
+        "name": name,
         "sport": "Swim",
-        "description": "- 30m 60% Synthetic easy swim",
-        "duration_minutes": 30,
+        "description": f"- {minutes}m 60% Synthetic easy swim",
+        "duration_minutes": minutes,
         "target": "AUTO",
     }
     with server.database_manager().reader() as db:
         row = db.execute(
             "SELECT local_id FROM workout_library "
-            "WHERE json_extract(payload, '$.name') = 'Synthetic swim'"
+            "WHERE json_extract(payload, '$.name') = ?",
+            (name,),
         ).fetchone()
     template = row["local_id"] if row else None
     if template is None:
