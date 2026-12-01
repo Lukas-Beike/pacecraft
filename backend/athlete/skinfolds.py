@@ -165,6 +165,32 @@ def measurements_from_rows(
     return found
 
 
+def read_measurements(
+    db: Any, profile_json: str | None, until: date | None = None
+) -> list[SkinfoldMeasurement]:
+    """The stored complete measurements up to ``until``, newest first; the
+    profile JSON gives the birth year."""
+    sql, params = (
+        _ROWS_SQL,
+        [
+            *(kind.value for kind in SITE_KINDS.values()),
+            SourceKind.ATHLETE_ENTERED.value,
+        ],
+    )
+    if until is not None:
+        sql, params = f"{sql} AND observed_on <= ?", [*params, until.isoformat()]
+    cursor = db.execute(sql, tuple(params))
+    names = [column[0] for column in cursor.description]
+    rows = [
+        (record["metric"], record["value"], record["observed_on"], record["details"])
+        for record in (
+            row if isinstance(row, Mapping) else dict(zip(names, row, strict=True))
+            for row in cursor.fetchall()
+        )
+    ]
+    return measurements_from_rows(rows, birth_year_of(profile_json))
+
+
 def repeatability(measurements: Sequence[SkinfoldMeasurement]) -> Repeatability:
     """The athlete's repeatability from every site with two or more readings.
 
@@ -256,30 +282,7 @@ class SkinfoldService:
     def _measurements(
         self, db: Any, *, until: date | None = None
     ) -> list[SkinfoldMeasurement]:
-        sql, params = (
-            _ROWS_SQL,
-            [
-                *(kind.value for kind in SITE_KINDS.values()),
-                SourceKind.ATHLETE_ENTERED.value,
-            ],
-        )
-        if until is not None:
-            sql, params = f"{sql} AND observed_on <= ?", [*params, until.isoformat()]
-        cursor = db.execute(sql, tuple(params))
-        names = [column[0] for column in cursor.description]
-        rows = [
-            (
-                record["metric"],
-                record["value"],
-                record["observed_on"],
-                record["details"],
-            )
-            for record in (
-                row if isinstance(row, Mapping) else dict(zip(names, row, strict=True))
-                for row in cursor.fetchall()
-            )
-        ]
-        return measurements_from_rows(rows, birth_year_of(self._profile_json(db)))
+        return read_measurements(db, self._profile_json(db), until)
 
     def measured_on(self, value: Any) -> bool:
         """Whether the day ``value`` (YYYY-MM-DD) holds a measurement, at any age."""

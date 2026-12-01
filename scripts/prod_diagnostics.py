@@ -176,6 +176,9 @@ SECTION_FIELDS = {
         r"|windows_with_estimate|calibration_windows|days|logged_days|flagged_days"
         r"|weighins|sessions|unpriced_sessions|rmr_source|skinfolds_with_body_fat"
         r"|newest_skinfold_age_days|body_resolved|body_missing|body_source"
+        # Every skinfold measurement and the body fat's kind and age (#4455).
+        r"|skinfold_measurements|newest_measurement_age_days|body_fat_kind"
+        r"|body_fat_age_days"
         r"|body_source_windows\.(skinfold|entered|device|none)"
         r"|today_resting_days_back"
         # Formulas whose learned everyday fit lies below 0 (#3577).
@@ -321,6 +324,9 @@ STATES |= {
     "skinfold",
     "entered",
     "device",
+    # The body fat's kind: a skinfold measurement or a dated profile value (#4455).
+    "measurement",
+    "profile",
     # NEAT's step length source (#3611).
     "walks",
     "height",

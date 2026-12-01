@@ -215,7 +215,7 @@ test("a filled analysis chart is kept and is not listed as missing", () => {
   assert.deepEqual(Array.from(missing), ["Körperfett"], "only the empty chart is listed");
 });
 
-const BODY_OVERVIEW_FUNCTIONS = ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyOverviewReading", "WATER_HINT_CAUSES", "waterHintText", "bodyOverviewRow", "energyGoalText", "energyGoalRow", "renderBodyAnalysis"];
+const BODY_OVERVIEW_FUNCTIONS = ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyLeanMass", "bodyOverviewReading", "WATER_HINT_CAUSES", "waterHintText", "bodyOverviewRow", "energyGoalText", "energyGoalRow", "renderBodyAnalysis"];
 
 function bodyOverviewHarness(root, reads, profile = { body_fat_pct: "18.5" }) {
   return extractFunctions("analysis.js", BODY_OVERVIEW_FUNCTIONS, {
@@ -227,6 +227,7 @@ function bodyOverviewHarness(root, reads, profile = { body_fat_pct: "18.5" }) {
     analysisPeriod: (key) => ({ key }), trendHistoryFor: () => null, BASE_PERIOD_DAYS: 91,
     energyBodyCards: () => [], loadEnergy: (day) => (reads.loaded ||= []).push(day), loadSkinfolds: () => {}, openBodyFatDialog: () => {}, openWeightDialog: () => {},
     bodyEditButton: (label) => Object.assign(new FakeElement("button"), { label }),
+    bodyRetryButton: () => Object.assign(new FakeElement("button"), { label: "Erneut laden" }),
     get skinfoldRead() { return reads.skinfolds; },
     get energyRead() { return reads.energy ?? null; },
   });
@@ -295,9 +296,20 @@ test("body overview: the newest own body fat with its source, weight with its so
   const unknown = bodyFoldFat({ measurements: [{ date: "2026-11-15", body_fat_pct: null }] }, null);
   assert.equal(`${unknown.text} ${unknown.note}`, "unbekannt ohne Geburtsjahr");
   assert.equal(bodyFoldFat(null, null), null);
-  // A failed skinfold read still shows the entered percentage.
-  assert.equal(bodyFoldFat({ failed: true }, { date: "2026-11-15", value: 15 }).value, 15);
-  assert.equal(bodyFoldFat({ failed: true }, null), null);
+  // #4455: a failed skinfold read shows the failure with a retry, never an older own value.
+  assert.deepEqual({ ...bodyFoldFat({ failed: true }, { date: "2026-11-15", value: 15 }) }, { text: "nicht geladen", failed: true });
+  reads.skinfolds = { failed: true };
+  shown = rows([["2026-11-13", 14.3]]);
+  assert.equal(textOf(shown[1].children[1]), "nicht geladen");
+  assert.equal(shown[1].children[2].children[0].label, "Erneut laden");
+  assert.equal(textOf(shown[2].children[0]), "Energieziel", "no lean mass without a KFA");
+  // #4455: the lean mass is the energy view's own when it rests on the same body fat.
+  reads.skinfolds = { measurements: [{ date: "2026-11-10", body_fat_pct: 13.9 }] };
+  reads.energy = { body: { date: "2026-11-10", body_fat_pct: 13.9, lean_mass_kg: 69.4 } };
+  shown = rows([]);
+  assert.equal(textOf(shown[2].children[1]), "69.4 kg");
+  reads.energy = { body: { date: "2026-11-03", body_fat_pct: 15, lean_mass_kg: 66 } };
+  assert.equal(textOf(rows([])[2].children[1]), `${80 * (1 - 13.9 / 100)} kg`, "another body fat: weight x (1 - KFA)");
 });
 
 test("the skinfold preview gives Jackson-Pollock body fat as the server does (#3402)", () => {
@@ -725,11 +737,11 @@ test("a failed skinfold read re-renders the card instead of loading forever", as
   loadSkinfolds();
   loadSkinfolds(); // one read at a time
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(reads, 1);
+  assert.equal(reads, 2, "one retry before the failure (#4455)");
   assert.equal(renders, 1);
   loadSkinfolds(); // the finished request no longer blocks a new read
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(reads, 2);
+  assert.equal(reads, 4);
 });
 
 
@@ -1264,7 +1276,16 @@ test("one merged body series names each day's source in the overview and the tab
   assert.deepEqual([device.value, device.note, device.device], [80, "Garmin Connect · 2026-11-17", true]);
   // #3569: a profile body fat is the athlete's own skinfold and says so.
   const fold = merged([{ date: "2026-11-16", value: 14, source_label: "Garmin" }, { date: "2026-11-17", value: 13.5, source_label: "Hautfalten" }]);
-  assert.equal(JSON.stringify(bodyOverviewReading("body_fat_pct", fold, preferred)), JSON.stringify({ value: 13.5, note: "Eingetragen (Hautfalten) · 2026-11-17" }));
+  assert.equal(JSON.stringify(bodyOverviewReading("body_fat_pct", fold, preferred)), JSON.stringify({ value: 13.5, date: "2026-11-17", note: "Eingetragen (Hautfalten) · 2026-11-17" }));
+  // #4455: the KFA is the series' newest skinfold day, which now carries the measurements,
+  // not an older profile value.
+  const failed = extractFunctions("analysis.js", ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyOverviewReading"], {
+    isPreferredSource: (item, wanted) => item.source_provider === wanted,
+    analysisValidPoint: (p) => p.value != null, dateLabel: (v) => v,
+    skinfoldRead: { measurements: [] }, bodyEntryPreview: {},
+  });
+  const measured = merged([{ date: "2026-11-13", value: 14.3, source_label: "Hautfalten" }, { date: "2026-11-16", value: 12, source_label: "Hautfalten" }]);
+  assert.equal(JSON.stringify(failed.bodyOverviewReading("body_fat_pct", measured, preferred)), JSON.stringify({ value: 12, date: "2026-11-16", note: "Eingetragen (Hautfalten) · 2026-11-16" }));
 });
 
 test("one period table serves every Analyse and Ernährung selector (#3839)", () => {

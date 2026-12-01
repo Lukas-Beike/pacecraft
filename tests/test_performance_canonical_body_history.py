@@ -27,11 +27,14 @@ from canonical_read_support import (
     populate,
 )
 from canonical_recovery_support import NoActivityRows
+from support import temp_database
 from performance_day_support import (
     garmin_body_from_payload,
     garmin_metrics_from_payload,
 )
 
+from backend.athlete.profile import stored_profile_json
+from backend.athlete.skinfolds import SkinfoldService
 from backend.canonical.records import MetricValue, Observation, Provenance
 from backend.canonical.vocabulary import (
     MetricKind,
@@ -463,9 +466,18 @@ class CanonicalBodyInputTests(unittest.TestCase):
             ),
         )
         db = Mock(spec=["execute"])
-        with patch(
-            "backend.performance.canonical_body.profile_body_fat_history",
-            return_value={fold: 16.0, entry: 15.0},
+        with (
+            patch(
+                "backend.performance.canonical_body.profile_body_fat_history",
+                return_value={fold: 16.0, entry: 15.0},
+            ),
+            patch(
+                "backend.performance.canonical_body.stored_profile_json",
+                return_value=None,
+            ),
+            patch(
+                "backend.performance.canonical_body.read_measurements", return_value=[]
+            ),
         ):
             inputs = read_body_inputs(BodyReader(observations), db, TODAY)
         self.assertEqual({fold: 16.0}, dict(inputs.skinfold_body_fat_pct))
@@ -482,6 +494,49 @@ class CanonicalBodyInputTests(unittest.TestCase):
                 entry.isoformat(): (15.5, "eingetragen"),
             },
             shown,
+        )
+
+    def test_a_skinfold_measurement_wins_its_day_over_garmins_echo(self) -> None:
+        # #4455: the chart read only the profile's old values, so a skinfold
+        # measured in Körper showed as Garmin's echo of its push, while the
+        # KFA row and the energy took the measurement itself.
+        manager = temp_database(self, schema=True)
+        older = DAY - timedelta(days=5)
+        with manager.unit_of_work() as db:
+            db.execute(
+                "INSERT INTO kv (key, value, updated_at) VALUES ('profile', ?, ?)",
+                (json.dumps({"birth_year": "1986"}), CLOCK_AT.isoformat()),
+            )
+        folds = SkinfoldService(
+            manager, stored_profile_json, CLOCK_AT.isoformat, lambda: TODAY,
+        )  # fmt: skip
+        folds.save({"date": older.isoformat(), "folds_mm": {"chest": 20, "abdomen": 24, "thigh": 21}})  # fmt: skip
+        # Published example: 40-year-old man, 16/20/17 mm -> 17.1 % (Siri).
+        folds.save({"date": DAY.isoformat(), "folds_mm": {"chest": 16, "abdomen": 20, "thigh": 17}})  # fmt: skip
+        echo = (
+            _measure(MetricKind.BODY_FAT, 17.0, DAY, provider=ProviderId.GARMIN),
+            _measure(MetricKind.BODY_FAT, 19.0, older, provider=ProviderId.GARMIN),
+            _measure(
+                MetricKind.BODY_FAT,
+                30.0,
+                DAY - timedelta(days=2),
+                provider=ProviderId.GARMIN,
+            ),  # fmt: skip
+        )
+        with manager.reader() as db:
+            inputs = read_body_inputs(BodyReader(echo), db, TODAY)
+        series = _body({}, None, inputs)["windows"]["28d"]["metrics"]["body_fat_pct"]
+        shown = {
+            point["date"]: (point["value"], point["source_label"])
+            for point in series[0]["points"]
+            if point["value"] is not None
+        }
+        self.assertEqual((17.1, "Hautfalten"), shown[DAY.isoformat()])
+        self.assertEqual("Hautfalten", shown[older.isoformat()][1])
+        self.assertNotEqual(19.0, shown[older.isoformat()][0])
+        # A day without a measurement keeps Garmin's value.
+        self.assertEqual(
+            (30.0, "Garmin Connect"), shown[(DAY - timedelta(days=2)).isoformat()]
         )
 
     def test_intervals_values_are_not_body_inputs(self) -> None:

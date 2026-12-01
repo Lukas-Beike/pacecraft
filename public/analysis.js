@@ -1589,15 +1589,23 @@ function bodyOverviewLatest(metric, body, preferred, local = false) {
 // shared day; a scale's or the profile's value is not KFA (#3336). Null while the folds load.
 function bodyFoldFat(read, entered) {
   if (!read) return null;
-  // A failed skinfold read still shows an entered percentage (Gitar, #3412).
-  const newest = read.failed ? null : read.measurements?.[0];
+  // A failed skinfold read shows the failure, never an older own value as the current KFA (#4455).
+  if (read.failed) return { text: "nicht geladen", failed: true };
+  const newest = read.measurements?.[0];
   const fold = newest?.body_fat_pct == null ? null : newest;
   if (entered && !(fold && fold.date >= entered.date)) {
     const method = entered.source_label === "Hautfalten" ? "Eingetragen (Hautfalten)" : "Eingetragen";
-    return { value: entered.value, note: `${method} · ${dateLabel(entered.date)}` };
+    return { value: entered.value, date: entered.date, note: `${method} · ${dateLabel(entered.date)}` };
   }
-  if (fold) return { value: fold.body_fat_pct, note: `Eingetragen (Hautfalten) · ${dateLabel(fold.date)}` };
+  if (fold) return { value: fold.body_fat_pct, date: fold.date, note: `Eingetragen (Hautfalten) · ${dateLabel(fold.date)}` };
   return newest ? { text: "unbekannt", note: "ohne Geburtsjahr" } : null;
+}
+
+// The fat-free mass of the KFA row: the energy view's own (the reading's weight carried by the
+// lean share, #3617) when it rests on the same body fat, else weight x (1 - KFA) (#4455).
+function bodyLeanMass(weight, fat, body) {
+  if (body?.lean_mass_kg != null && body.date === fat.date && body.body_fat_pct === Math.round(fat.value * 10) / 10) return body.lean_mass_kg;
+  return weight.value * (1 - fat.value / 100);
 }
 
 function bodyOverviewReading(metric, body, preferred) {
@@ -1646,7 +1654,8 @@ function resetSkinfolds() {
 
 // A failed read also re-renders, so the card shows the failure instead of loading forever.
 function loadSkinfolds() {
-  skinfoldRequest ||= api("/api/body/skinfolds")
+  // One retry first: a busy server can miss one read (#4455).
+  skinfoldRequest ||= api("/api/body/skinfolds").catch(() => api("/api/body/skinfolds"))
     .then((read) => { skinfoldRead = read; })
     .catch(() => { skinfoldRead = { failed: true }; })
     .finally(() => {
@@ -2077,6 +2086,17 @@ function bindWeightDialog() {
 function bodyEditButton(label, open) {
   const button = messageActionButton("edit", label);
   button.addEventListener("click", () => void open());
+  return button;
+}
+
+// Reads the skinfolds again after a failed read (#4455).
+function bodyRetryButton() {
+  const button = messageActionButton("refresh", "Erneut laden");
+  button.addEventListener("click", () => {
+    button.disabled = true;
+    resetSkinfolds();
+    renderBodyAnalysis(state.data?.performance?.history?.body);
+  }, { once: true });
   return button;
 }
 
@@ -2862,11 +2882,13 @@ function renderBodyAnalysis(body) {
   if (!energyRead) loadEnergy("");
   weight.hint = waterHintText(energyRead?.water_hint, weight);
   const fat = bodyOverviewReading("body_fat_pct", body, preferred);
-  const fatRow = bodyOverviewRow("body_fat_pct", "Körperfett", "%", fat, bodyEditButton("Körperfett eintragen", openBodyFatDialog));
+  // A failed skinfold read offers a retry instead of the pencil (#4455).
+  const fatAction = fat.failed ? bodyRetryButton() : bodyEditButton("Körperfett eintragen", openBodyFatDialog);
+  const fatRow = bodyOverviewRow("body_fat_pct", "Körperfett", "%", fat, fatAction);
   fatRow.addEventListener("click", (event) => { if (!event.target.closest("button")) void openBodyFatDialog(); });
   const rows = [bodyOverviewRow("weight_kg", "Gewicht", "kg", weight, bodyEditButton("Gewicht eintragen", openWeightDialog)), fatRow];
   // The fat-free mass stays derived from the two values, without a pencil (#3402).
-  if (weight.value != null && fat.value != null && !fat.device) rows.push(bodyOverviewRow("lean_mass_kg", "Fettfreie Masse", "kg", { value: weight.value * (1 - fat.value / 100) }, null));
+  if (weight.value != null && fat.value != null && !fat.device) rows.push(bodyOverviewRow("lean_mass_kg", "Fettfreie Masse", "kg", { value: bodyLeanMass(weight, fat, energyRead?.body) }, null));
   rows.push(energyGoalRow());
   root.append(h("section", "analysis-chart-card", h("table", { className: "current-performance-table", dataset: { bodyOverview: "" } }, h("caption", null, "Körperwerte"), h("tbody", null, rows))));
   const key = analysisPeriod(bodyHistoryPeriod).key;

@@ -145,8 +145,8 @@ def _local_day(saved_at: str, zone: ZoneInfo) -> date:
     return stamp.astimezone(zone).date()
 
 
-def _profile_zone(db: Any) -> ZoneInfo:
-    """The stored profile's timezone, else the default (#3617 item 5)."""
+def stored_profile_json(db: Any) -> str | None:
+    """The stored profile JSON of a database, None without one."""
     has_store = db.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'kv'"
     ).fetchone()
@@ -155,8 +155,13 @@ def _profile_zone(db: Any) -> ZoneInfo:
         if has_store
         else None
     )
+    return None if row is None else row["value"]
+
+
+def _profile_zone(db: Any) -> ZoneInfo:
+    """The stored profile's timezone, else the default (#3617 item 5)."""
     try:
-        stored = json.loads(row["value"] or "{}").get("timezone") if row else None
+        stored = json.loads(stored_profile_json(db) or "{}").get("timezone")
     except TypeError, ValueError, AttributeError:
         stored = None
     return ZoneInfo(timezone_name(stored))

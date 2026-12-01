@@ -994,14 +994,29 @@ def skinfold_diagnostics(
 ) -> dict[str, Any]:
     """Counts only (#3336): measurements with a body fat, the newest one's age,
     whether the latest window has a body, else the reason code, and which
-    source the latest and every window's body fat came from (#3362)."""
+    source the latest and every window's body fat came from (#3362).
+
+    #4455: every complete measurement, with or without a body fat, the newest
+    one's age, and the latest body fat's kind (a ``measurement``, a dated
+    ``profile`` skinfold, ``entered`` or ``device``) and age."""
     valid = [item for item in skinfolds if item.body_fat_pct is not None]
     sources = [body["source"] if body else "none" for body in bodies]
+    latest = bodies[-1] if bodies else None
+    measured = {item.measured_on for item in valid}
+    kind = latest and latest["source"]
+    if kind == "skinfold":
+        kind = "measurement" if latest["measured_on"] in measured else "profile"
     return {
         "body_source": sources[-1] if sources else None,
         "body_source_windows": {
             name: sources.count(name) for name in (*BODY_SOURCES, "none")
         },
+        "body_fat_kind": kind,
+        "body_fat_age_days": (end - latest["measured_on"]).days if latest else None,
+        "skinfold_measurements": len(skinfolds),
+        "newest_measurement_age_days": (end - skinfolds[0].measured_on).days
+        if skinfolds
+        else None,
         "skinfolds_with_body_fat": len(valid),
         "newest_skinfold_age_days": (end - valid[0].measured_on).days
         if valid
