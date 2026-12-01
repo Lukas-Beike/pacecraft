@@ -377,20 +377,28 @@ def _plan_sync_counts(
 def _garmin_counts(
     db: Any, entries: list[Any], window: tuple[date, date]
 ) -> dict[str, int] | None:
-    """A Garmin send's counts; a removal names a workout this app sent (a
-    linked unit) dated in the window."""
+    """A Garmin send's counts; a send names a unit dated in the window, and a
+    removal a workout this app sent (a linked unit) dated in the window."""
     links = {
         str(row["link_id"]): parse_payload(row["payload"])
         for row in planning_store.garmin_link_rows(
             db, ProviderId.GARMIN.value, RemoteEntityKind.PLANNED_UNIT.value
         )
     }
+    ids = [str(entry.get("library_workout_id") or "") for entry in entries]
+    units = {
+        str(row["local_id"]): parse_payload(row["payload"])
+        for row in planning_store.planned_unit_rows_by_ids(db, ids)
+    }
     effects: list[str | None] = []
-    for entry in entries:
-        local_id = str(entry.get("library_workout_id") or "")
+    for entry, local_id in zip(entries, ids, strict=True):
         payload = links.get(local_id)
         if entry.get("remove") is not True:
-            effects.append("changed" if local_id in links else "created")
+            # A send too stays in the window (Gitar on #4422).
+            unit = units.get(local_id)
+            dated = isinstance(unit, dict) and _in_window(unit.get("date"), window)
+            effect = "changed" if local_id in links else "created"
+            effects.append(effect if dated else None)
         elif isinstance(payload, dict) and _in_window(payload.get("date"), window):
             effects.append("deleted")
         else:

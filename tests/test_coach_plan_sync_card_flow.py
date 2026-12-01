@@ -947,6 +947,21 @@ def _garmin_removal(flow: CardFlow, *ids: str) -> dict[str, Any]:
     )
 
 
+def _garmin_send(flow: CardFlow, *ids: str) -> dict[str, Any]:
+    return _mcp(
+        prepared_call(
+            flow,
+            "push_strength_to_garmin",
+            {"entries": [{"local_id": local_id} for local_id in ids]},
+            request_for(
+                "garmin",
+                ["garmin_sync", *(f"planned_unit:{local_id}" for local_id in ids)],
+                sync_scope=SELECTED,
+            ),
+        )
+    )
+
+
 def _unit_id(index: int) -> str:
     return f"00000000-0000-4000-8000-{index:012d}"
 
@@ -1050,6 +1065,12 @@ class McpFullSyncBoundsTests(unittest.TestCase):
                     continue
                 result = run_in_turn(self.flow, call)
                 self.assertEqual(7, result["sync_counts"]["deleted"])
+
+    def test_a_garmin_send_keeps_to_the_window(self) -> None:
+        # Gitar on #4422: a send, not only a removal, stays within the window.
+        late = _unit_id(950)
+        _add_unit(self.flow, late, "2026-12-20", type="WeightTraining")
+        self.refused(_garmin_send(self.flow, late))
 
     def test_a_competition_sync_keeps_to_the_window(self) -> None:
         result = run_in_turn(self.flow, _mcp(_competition_call(self.flow)))
