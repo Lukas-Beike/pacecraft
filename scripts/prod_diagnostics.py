@@ -171,7 +171,8 @@ SECTION_FIELDS = {
     # The Coach's current_performance blocks by size, counts only (#4323).
     "coach_current_performance": re.compile(r"[a-z0-9_]+"),
     # The energy table's basis and its formula rows' body fat (#3100, #3336, #3362).
-    "energy_balance": re.compile(
+    # An alternation of exact field names; it grows by one name per field (#4455).
+    "energy_balance": re.compile(  # NOSONAR - python:S5843, an allow-list of names
         r"status|latest_window_(complete_days|weighins|insufficient)|windows"
         r"|windows_with_estimate|calibration_windows|days|logged_days|flagged_days"
         r"|weighins|sessions|unpriced_sessions|rmr_source|skinfolds_with_body_fat"

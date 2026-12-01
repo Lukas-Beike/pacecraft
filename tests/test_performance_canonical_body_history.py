@@ -27,11 +27,11 @@ from canonical_read_support import (
     populate,
 )
 from canonical_recovery_support import NoActivityRows
-from support import temp_database
 from performance_day_support import (
     garmin_body_from_payload,
     garmin_metrics_from_payload,
 )
+from support import temp_database
 
 from backend.athlete.profile import stored_profile_json
 from backend.athlete.skinfolds import SkinfoldService
@@ -508,20 +508,19 @@ class CanonicalBodyInputTests(unittest.TestCase):
                 (json.dumps({"birth_year": "1986"}), CLOCK_AT.isoformat()),
             )
         folds = SkinfoldService(
-            manager, stored_profile_json, CLOCK_AT.isoformat, lambda: TODAY,
-        )  # fmt: skip
-        folds.save({"date": older.isoformat(), "folds_mm": {"chest": 20, "abdomen": 24, "thigh": 21}})  # fmt: skip
-        # Published example: 40-year-old man, 16/20/17 mm -> 17.1 % (Siri).
-        folds.save({"date": DAY.isoformat(), "folds_mm": {"chest": 16, "abdomen": 20, "thigh": 17}})  # fmt: skip
+            manager, stored_profile_json, CLOCK_AT.isoformat, lambda: TODAY
+        )
+        for day, mm in ((older, (20, 24, 21)), (DAY, (16, 20, 17))):
+            # Published example on DAY: 40-year-old man, 16/20/17 mm -> 17.1 % (Siri).
+            sites = dict(zip(("chest", "abdomen", "thigh"), mm, strict=True))
+            folds.save({"date": day.isoformat(), "folds_mm": sites})
+        garmin = ProviderId.GARMIN
         echo = (
-            _measure(MetricKind.BODY_FAT, 17.0, DAY, provider=ProviderId.GARMIN),
-            _measure(MetricKind.BODY_FAT, 19.0, older, provider=ProviderId.GARMIN),
+            _measure(MetricKind.BODY_FAT, 17.0, DAY, provider=garmin),
+            _measure(MetricKind.BODY_FAT, 19.0, older, provider=garmin),
             _measure(
-                MetricKind.BODY_FAT,
-                30.0,
-                DAY - timedelta(days=2),
-                provider=ProviderId.GARMIN,
-            ),  # fmt: skip
+                MetricKind.BODY_FAT, 30.0, DAY - timedelta(days=2), provider=garmin
+            ),
         )
         with manager.reader() as db:
             inputs = read_body_inputs(BodyReader(echo), db, TODAY)

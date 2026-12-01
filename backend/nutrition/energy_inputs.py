@@ -1003,8 +1003,8 @@ def skinfold_diagnostics(
     sources = [body["source"] if body else "none" for body in bodies]
     latest = bodies[-1] if bodies else None
     measured = {item.measured_on for item in valid}
-    kind = latest and latest["source"]
-    if kind == "skinfold":
+    kind = None if latest is None else latest["source"]
+    if latest is not None and kind == "skinfold":
         kind = "measurement" if latest["measured_on"] in measured else "profile"
     return {
         "body_source": sources[-1] if sources else None,
