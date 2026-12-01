@@ -729,19 +729,27 @@ test("a failed skinfold read re-renders the card instead of loading forever", as
   // Gitar #3120: only a successful read used to re-render the body view.
   let renders = 0;
   let reads = 0;
-  const { loadSkinfolds } = extractFunctions("analysis.js", ["skinfoldRead", "skinfoldRequest", "loadSkinfolds"], {
+  const fns = extractFunctions("analysis.js", ["skinfoldRead", "skinfoldRequest", "forgetFailedSkinfolds", "loadSkinfolds"], {
     api: () => { reads += 1; return Promise.reject(new Error("offline")); },
     renderBodyAnalysis: () => { renders += 1; },
     state: { data: {} },
   });
-  loadSkinfolds();
-  loadSkinfolds(); // one read at a time
+  fns.loadSkinfolds();
+  fns.loadSkinfolds(); // one read at a time
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(reads, 2, "one retry before the failure (#4455)");
   assert.equal(renders, 1);
-  loadSkinfolds(); // the finished request no longer blocks a new read
+  fns.loadSkinfolds(); // the finished request no longer blocks a new read
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(reads, 4);
+  // #4455: the failure is kept only for this visit; the next visit of Körper reads again.
+  const read = () => require("node:vm").runInContext("skinfoldRead", fns);
+  assert.equal(read().failed, true);
+  fns.forgetFailedSkinfolds();
+  assert.equal(read(), null);
+  require("node:vm").runInContext("skinfoldRead = { measurements: [] }", fns);
+  fns.forgetFailedSkinfolds();
+  assert.equal(JSON.stringify(read()), JSON.stringify({ measurements: [] }), "a successful read is kept");
 });
 
 

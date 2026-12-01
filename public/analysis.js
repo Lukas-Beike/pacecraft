@@ -1652,6 +1652,11 @@ function resetSkinfolds() {
   resetEnergy();
 }
 
+// A failed read is kept only for the current visit of Körper; the next one reads again (#4455).
+function forgetFailedSkinfolds() {
+  if (skinfoldRead?.failed) skinfoldRead = null;
+}
+
 // A failed read also re-renders, so the card shows the failure instead of loading forever.
 function loadSkinfolds() {
   // One retry first: a busy server can miss one read (#4455).
