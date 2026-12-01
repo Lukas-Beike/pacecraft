@@ -140,9 +140,7 @@ class PublicPerformanceStateTests(unittest.TestCase):
 
         # Before the first completed backfill nothing is served: no weight, no body read.
         source.current_body.reset_mock()
-        source.serving = Mock(
-            return_value=Mock(serves_tables=Mock(return_value=False))
-        )
+        source.serving = Mock(return_value=Mock(serves_tables=Mock(return_value=False)))
         self.assertIsNone(service.current_weight()["value"])
         source.current_body.assert_not_called()
         # Without a body reader the weight is unknown.

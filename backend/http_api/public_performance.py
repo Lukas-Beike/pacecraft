@@ -6,8 +6,8 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from backend.canonical.activity_summary import summary_local_date
 from backend.athlete.body_records import NO_BODY
+from backend.canonical.activity_summary import summary_local_date
 from backend.canonical.vocabulary import ProviderId
 from backend.errors import AppError, DatabaseBusyError
 from backend.performance import context as performance_context
