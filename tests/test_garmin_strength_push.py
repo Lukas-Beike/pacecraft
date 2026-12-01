@@ -2493,9 +2493,9 @@ class PastWorkoutRemovalTests(unittest.TestCase):
         cleanup.run(self.garmin)
         cleanup.confirm(cleanup.view()["check_id"])
         with self.database_manager.reader() as db:
-            first = json.loads(KeyValueRepository(str).get(db, "garmin_own_cleanup"))[
-                "confirmed"
-            ][0]
+            first = json.loads(
+                KeyValueRepository(str).get(db, "garmin_own_cleanup") or "{}"
+            )["confirmed"][0]
 
         with (
             patch.object(self.garmin, "delete_workout", side_effect=_http_error(503)),
@@ -2504,7 +2504,9 @@ class PastWorkoutRemovalTests(unittest.TestCase):
             cleanup.run(self.garmin)
 
         with self.database_manager.reader() as db:
-            state = json.loads(KeyValueRepository(str).get(db, "garmin_own_cleanup"))
+            state = json.loads(
+                KeyValueRepository(str).get(db, "garmin_own_cleanup") or "{}"
+            )
         self.assertEqual(first, state["confirmed"][-1])
 
     def test_a_running_clean_up_can_be_stopped_or_replaced_when_stalled(self) -> None:

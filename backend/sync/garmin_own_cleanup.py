@@ -98,19 +98,10 @@ class GarminOwnCleanup:
         counts = check.get("counts") or {}
         surplus = sum(counts.values())
         # A stalled clean-up shows a newer check, whose confirmation replaces it.
-        replaceable = bool(check) and surplus and self._stalled(state)
-        if confirmed and not replaceable:
-            status = "running"
-        elif state.get("requested"):
-            status = "checking"
-        elif not check:
-            status = "idle"
-        elif surplus and self._fresh(check):
-            status = "preview"
-        elif not surplus and check.get("complete") is False:
-            status = "partial"
-        else:
-            status = "clean" if not surplus else "idle"
+        running = bool(confirmed) and not (check and surplus and self._stalled(state))
+        status = _status(
+            running, bool(state.get("requested")), check, surplus, self._fresh(check)
+        )
         return {
             "status": status,
             "planned": len(live),
@@ -302,16 +293,8 @@ class GarminOwnCleanup:
                     finished = False
                     break
                 seen.add(workout_id)
-                if saved is _UNREAD:
-                    continue
-                if workout_id in not_own or not _app_created(saved):
-                    not_own.add(workout_id)
-                    scan["intervals"] += _looks_like_copy(row, days, units)
-                    continue
-                kind = _kind(saved, days, today, live, units)
-                if kind is not None:
-                    scan["counts"][kind] += 1
-                    scan["surplus"].append(workout_id)
+                if saved is not _UNREAD:
+                    _sort(row, saved, days, (today, live, units), scan, not_own)
         finally:
             # An outage keeps what this refresh already read.
             scan["seen"] = sorted(seen)
@@ -469,6 +452,43 @@ def _schedules(client: Any, today: date) -> dict[str, list[tuple[str, str]]]:
         day = str(item.get("date") or "")[:10]
         found.setdefault(str(owner), []).append((schedule_id, day))
     return found
+
+
+def _sort(
+    row: dict[str, Any],
+    saved: Any,
+    days: list[str],
+    context: tuple[date, dict[str, tuple[str, str]], dict[str, tuple[str, str]]],
+    scan: dict[str, Any],
+    not_own: set[str],
+) -> None:
+    """Count one read workout: a copy that looks like Intervals.icu's, or the
+    app's own surplus by kind; remember one that is not the app's."""
+    today, live, units = context
+    workout_id = str(row["workoutId"])
+    if workout_id in not_own or not _app_created(saved):
+        not_own.add(workout_id)
+        scan["intervals"] += _looks_like_copy(row, days, units)
+        return
+    kind = _kind(saved, days, today, live, units)
+    if kind is not None:
+        scan["counts"][kind] += 1
+        scan["surplus"].append(workout_id)
+
+
+def _status(
+    running: bool, requested: bool, check: dict[str, Any], surplus: int, fresh: bool
+) -> str:
+    """The card's state: running, checking, idle, preview, partial or clean."""
+    if running:
+        return "running"
+    if requested:
+        return "checking"
+    if not check:
+        return "idle"
+    if surplus:
+        return "preview" if fresh else "idle"
+    return "partial" if check.get("complete") is False else "clean"
 
 
 def _kind(
