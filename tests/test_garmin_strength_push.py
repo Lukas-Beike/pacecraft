@@ -48,6 +48,7 @@ from backend.providers import garmin_strength_workout as mapping
 from backend.sync.executor import GarminJobAdapter
 from backend.sync.garmin_strength_push import (
     APP_WORKOUT_CLEANUP_KEY,
+    AUTO_OFF_KEY,
     AUTO_SEND_KEY,
     GarminStrengthPushService,
 )
@@ -1521,6 +1522,41 @@ class AutoSendTests(PushHarness):
 
         self.assertEqual(2, upload.call_count)
         self.assertEqual({"failed_today": 1}, self.state()["last"]["skipped"])
+
+    def test_an_outage_uses_no_attempt_of_the_units_it_left_untried(self) -> None:
+        self.insert(U1, UNIT)
+        self.insert(U2, {**UNIT, "date": "2026-11-07"})
+        self.garmin.fail = _http_error(503)
+
+        self.assertEqual(0, self.service.auto_send())
+
+        # The nearer unit failed; the later one was never tried and keeps its tries.
+        self.assertEqual({U2: 1}, self.state()["attempts"])
+        self.assertEqual(
+            (1, 1), (self.state()["last"]["failed"], self.state()["last"]["stopped"])
+        )
+        self.garmin.fail = None
+        self.assertEqual(2, self.service.auto_send())
+
+    def test_a_broken_state_read_never_fails_the_refresh(self) -> None:
+        self.insert(U1, UNIT)
+        with patch.object(self.service, "_auto_state", side_effect=RuntimeError("db")):
+            GarminJobAdapter(jobs=Mock(), plan_push=self.service).execute(
+                {"id": "j"}, {}, "r", job_type="refresh"
+            )
+        self.assertEqual({}, self.state())
+
+    def test_a_removal_on_purpose_landing_before_the_run_is_respected(self) -> None:
+        self.insert(U1, UNIT)
+        candidates = self.candidates()
+        with self.database_manager.unit_of_work() as db:
+            KeyValueRepository(str).set(db, AUTO_OFF_KEY, json.dumps([U1]))
+        self.service._auto_candidates = lambda: candidates
+
+        self.assertEqual(0, self.service.auto_send())
+
+        self.assertIsNone(self.link(U1))
+        self.assertEqual({"left_off": 1}, self.state()["last"]["skipped"])
 
 
 class RunPushTests(PushHarness):

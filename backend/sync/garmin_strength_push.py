@@ -321,10 +321,11 @@ class GarminStrengthPushService:
         """
         if self._auto_candidates is None:
             return 0
-        state = self._auto_state()
+        state: dict[str, Any] = {"sent": 0, "attempts": {}}
         counts: dict[str, Any] = {"skipped": {}}
         outcome = "ok"
         try:
+            state = self._auto_state()
             if not self._configured():
                 return 0
             if not self._write_ready():
@@ -347,15 +348,16 @@ class GarminStrengthPushService:
                 extra={"event": "garmin_auto_send_failed"},
             )
         sent = sum(counts.get(key, 0) for key in ("created", "updated", "reconciled"))
-        self._save_auto(
-            {
-                **state,
-                "sent": state["sent"] + sent,
-                "last_run_at": self._now().astimezone(UTC).isoformat(),
-                "last_outcome": outcome,
-                "last": counts,
-            }
-        )
+        if "day" in state:  # an unread state is never overwritten
+            self._save_auto(
+                {
+                    **state,
+                    "sent": state["sent"] + sent,
+                    "last_run_at": self._now().astimezone(UTC).isoformat(),
+                    "last_outcome": outcome,
+                    "last": counts,
+                }
+            )
         _LOGGER.info(
             "Garmin workouts sent automatically",
             extra={
@@ -411,14 +413,19 @@ class GarminStrengthPushService:
         counts: dict[str, Any],
     ) -> None:
         """Count each result by its action; a failure uses one of the unit's
-        attempts of the day."""
+        attempts of the day, a unit an outage left untried none."""
         for item in results:
-            if item["status"] in {"error", "conflict"}:
+            key = str(item.get("action") or "updated")
+            if item.get("error") == _STOPPED:
+                key = "stopped"
+            elif item["status"] in {"error", "conflict"}:
                 key = "failed"
                 local_id = item["library_workout_id"]
                 state["attempts"][local_id] = state["attempts"].get(local_id, 0) + 1
-            else:
-                key = str(item.get("action") or "updated")
+            elif key == "waits":
+                skipped = counts["skipped"]
+                skipped["left_off"] = skipped.get("left_off", 0) + 1
+                continue
             counts[key] = counts.get(key, 0) + 1
 
     def _auto_state(self) -> dict[str, Any]:
@@ -685,6 +692,14 @@ class GarminStrengthPushService:
         with self._database_manager().unit_of_work() as db:
             row = planning_store.planned_unit_row(db, local_id)
             remembered = remembered_exercises(db)
+            # Read again under the lock: a removal on purpose may have landed.
+            waits = auto and local_id in _left_off_ids(db)
+        if waits:
+            return {
+                "library_workout_id": local_id,
+                "status": "skipped",
+                "action": "waits",
+            }
         if not row or row["tombstone"]:
             return _error_result(local_id, "Einheit nicht gefunden", "conflict")
         if not planned_units.plan_push_hash_matches(
@@ -865,8 +880,9 @@ class GarminStrengthPushService:
         """A linked workout deleted in Garmin Connect: unlink it and leave the
         unit off the automatic send until the athlete sends it again."""
         with self._database_manager().unit_of_work() as db:
+            # One transaction: a link gone without its mark would be uploaded again.
             _REMOTE_LINKS.delete(db, RemoteEntityKind.PLANNED_UNIT, local_id, GARMIN)
-        self._set_left_off(local_id, True)
+            _mark_left_off(db, local_id, True)
         return {
             "library_workout_id": local_id,
             "status": "synced",
@@ -875,10 +891,7 @@ class GarminStrengthPushService:
 
     def _set_left_off(self, local_id: str, off: bool) -> None:
         with self._database_manager().unit_of_work() as db:
-            marks = _left_off_ids(db)
-            if (local_id in marks) != off:
-                marks = marks | {local_id} if off else marks - {local_id}
-                _KEY_VALUES.set(db, AUTO_OFF_KEY, json.dumps(sorted(marks)))
+            _mark_left_off(db, local_id, off)
 
     @staticmethod
     def _discard(client: Any, workout_id: str | None, schedule_id: str | None) -> None:
@@ -988,8 +1001,8 @@ class GarminStrengthPushService:
                 )[0]
                 is not None
             )
-        if on_purpose:
-            self._set_left_off(unit.local_id, True)
+            if on_purpose:
+                _mark_left_off(db, unit.local_id, True)
         # "synced" is the job store's success state; "action" tells the cases apart.
         return {
             "library_workout_id": unit.local_id,
@@ -1074,6 +1087,13 @@ def _left_off_ids(db: Any) -> set[str]:
     except TypeError, ValueError:
         value = []
     return {str(item) for item in value} if isinstance(value, list) else set()
+
+
+def _mark_left_off(db: Any, local_id: str, off: bool) -> None:
+    marks = _left_off_ids(db)
+    if (local_id in marks) != off:
+        marks = marks | {local_id} if off else marks - {local_id}
+        _KEY_VALUES.set(db, AUTO_OFF_KEY, json.dumps(sorted(marks)))
 
 
 def _library_rows(client: Any) -> list[dict[str, Any]]:
