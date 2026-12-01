@@ -13,7 +13,7 @@ from backend.coach.proposal_models import (
     REMOTE_COACH_WRITE_TOOLS,
 )
 from backend.coach.tool_registry import build_tool_contracts
-from backend.coach.tool_specs import TOOL_SPECS
+from backend.coach.tool_specs import DELETE_TOOLS, TOOL_SPECS
 from backend.coach.training_template_tools import TrainingTemplateToolService
 from backend.coach.turn_write_gate import CoachTurnWriteGate, build_impact_classifier
 from backend.providers.model_seam import ModelTurn
@@ -1238,30 +1238,82 @@ class McpFullTierTests(unittest.TestCase):
                 )
                 self.assertEqual(decision.reason, "impact_not_confirmed")
 
-    def test_every_removing_action_and_archived_status_is_denied(self):
-        for action in sorted(gate._REMOVING_ACTIONS) + [" Archive ", "DELETE"]:
-            for tool in ("apply_training_changes", "apply_training_patch"):
-                with self.subTest(tool=tool, action=action):
-                    decision = gate.check_write(
+    def test_only_the_named_removing_pairs_pass_and_only_for_full(self):
+        # #4432: every named pair and every removing spelling of the gate
+        # (_REMOVING_ACTIONS, _ARCHIVED_STATUSES, the delete tools, replace,
+        # forget, cleanup) against read_write and full; read never reaches the
+        # gate (its scope offers no write).
+        def changes(tool, action):
+            key = gate.RECORD_LISTS[tool][0]
+            return {key: [{"local_id": "u1", "id": "t1", "action": action}]}
+
+        cases = []
+        for tool in ("apply_training_changes", "apply_training_patch"):
+            for action in (*sorted(gate._REMOVING_ACTIONS), " Delete ", "DELETE"):
+                # MCP does not offer apply_training_changes: no delete passes.
+                named = tool == "apply_training_patch"
+                cases.append(
+                    (
                         tool,
-                        gate.MCP_FULL_AUTHORITY,
-                        arguments={
-                            "changes": [{"local_id": "u1", "action": action}],
-                            **_plan_request(),
-                        },
+                        changes(tool, action),
+                        named and action.strip().lower() == "delete",
                     )
-                    self.assertEqual(decision.reason, "impact_not_confirmed")
-        payloads = [{"action": "delete"}] + [
-            {"status": status} for status in sorted(gate._ARCHIVED_STATUSES)
-        ]
-        for payload in payloads:
-            with self.subTest(payload=payload):
-                decision = gate.check_write(
-                    "update_training_plan",
-                    gate.MCP_FULL_AUTHORITY,
-                    arguments={"payload": {"plan_id": "p1", **payload}},
                 )
-                self.assertEqual(decision.reason, "impact_not_confirmed")
+        for action in (*sorted(gate._REMOVING_ACTIONS), "ARCHIVE"):
+            cases.append(
+                (
+                    "manage_training_templates",
+                    changes("manage_training_templates", action),
+                    action.lower() == "archive",
+                )
+            )
+        for payload, named in (
+            *(
+                ({"status": status}, status == "archived")
+                for status in sorted(gate._ARCHIVED_STATUSES)
+            ),
+            ({"status": "Archived"}, True),
+            ({"action": "delete"}, False),
+            ({"action": "delete", "status": "archived"}, False),
+        ):
+            cases.append(
+                (
+                    "update_training_plan",
+                    {"payload": {"plan_id": "p1", **payload}},
+                    named,
+                )
+            )
+        for tool in sorted(DELETE_TOOLS):
+            cases.append((tool, {"id": "x"}, tool in gate.MCP_FULL_DELETES))
+        for tool, arguments in (
+            ("save_body_entry", {"replace": True}),
+            ("save_zones", {"replace": True}),
+            ("save_skinfolds", {"replace": True}),
+            ("manage_nutrition_products", {"payload": {"action": "forget"}}),
+            ("manage_nutrition_products", {"payload": {"action": "cleanup"}}),
+            ("manage_nutrition_products", {"payload": {"action": "archive"}}),
+            ("save_equipment", {"payload": {"action": "delete"}}),
+        ):
+            cases.append((tool, arguments, False))
+        for tool, arguments, named in cases:
+            with self.subTest(tool=tool, arguments=arguments):
+                self.assertIn(gate.DELETE, gate.call_impact(tool, arguments))
+                full = gate.check_write(
+                    tool, gate.MCP_FULL_AUTHORITY, arguments=arguments
+                )
+                self.assertEqual(full.allowed, named, full.reason)
+                limited = gate.check_write(
+                    tool, gate.MCP_AUTHORITY, arguments=arguments
+                )
+                self.assertFalse(limited.allowed)
+        self.assertEqual(
+            {tool for tool in DELETE_TOOLS if tool in gate.MCP_FULL_DELETES},
+            {
+                "delete_competition",
+                "delete_nutrition_entry",
+                "delete_nutrition_template",
+            },
+        )
 
     def test_records_counted_in_the_turn_never_make_an_approval_bulk(self):
         # An approval writes no counted record, so the turn's bulk rule never

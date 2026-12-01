@@ -359,6 +359,28 @@ def diagnostics(key_values: Any, db: Any) -> dict[str, Any]:
     }
 
 
+# What a removed record of each kind is called in a push (#4432).
+_ARCHIVED = "archiviert"
+_DELETED = "gelöscht"
+_REMOVED_LABELS = {
+    "plan_unit": ("Einheit", "Einheiten", "entfernt"),
+    "library": ("Vorlage", "Vorlagen", _ARCHIVED),
+    "plan": ("Plan", "Pläne", _ARCHIVED),
+    "competition": ("Wettkampf", "Wettkämpfe", _DELETED),
+    "meal": ("Mahlzeit", "Mahlzeiten", _DELETED),
+    "meal_template": ("Mahlzeitvorlage", "Mahlzeitvorlagen", _DELETED),
+}
+
+
+def removed_label(counts: dict[str, Any]) -> str:
+    """The counts of removed records by kind, as a push names them."""
+    return ", ".join(
+        f"{counts[kind]} {one if counts[kind] == 1 else many} {verb}"
+        for kind, (one, many, verb) in _REMOVED_LABELS.items()
+        if isinstance(counts.get(kind), int) and counts[kind] > 0
+    )
+
+
 def mcp_action(event: str, body: str) -> Notification:
     """The informational push of one full MCP credential event (#4402)."""
     return Notification(

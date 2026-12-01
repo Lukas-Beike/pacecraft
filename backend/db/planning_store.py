@@ -1,5 +1,4 @@
-"""Every SQL statement on ``planned_units`` and ``workout_library`` (#2118),
-and the undo snapshot of the planning tables an MCP bulk call keeps (#4402).
+"""Every SQL statement on ``planned_units`` and ``workout_library`` (#2118).
 
 Functions take the caller's connection; transactions stay with the use case.
 Payload arguments are dictionaries stored as JSON; rows come back unparsed.
@@ -572,53 +571,6 @@ def mark_library_synced(
 
 def delete_library_workout(db: Any, local_id: str) -> None:
     db.execute("DELETE FROM workout_library WHERE local_id=?", (local_id,))
-
-
-# Undo snapshots of MCP bulk calls (#4402): the planning rows by table and id.
-SNAPSHOT_TABLES = (
-    "planned_units",
-    "workout_library",
-    "training_plans",
-    "coach_plan_artifacts",
-)
-# A row's remote links ride along, so a later sync or push reads as a change.
-SNAPSHOT_LINKS = "_links"
-
-
-def snapshot_rows(db: Any) -> dict[str, dict[str, dict[str, Any]]]:
-    """Every row of the planning tables an MCP bulk call may change."""
-    links: dict[str, list[dict[str, Any]]] = {}
-    for link in db.execute(
-        "SELECT * FROM remote_links ORDER BY local_id, entity_kind, provider"
-    ):
-        links.setdefault(str(link["local_id"]), []).append(dict(link))
-    rows: dict[str, dict[str, dict[str, Any]]] = {}
-    for table in SNAPSHOT_TABLES:
-        rows[table] = {}
-        for row in db.execute(f"SELECT * FROM {table}"):
-            item = dict(row)
-            if "local_id" in item:
-                item[SNAPSHOT_LINKS] = links.get(str(item["local_id"]), [])
-            rows[table][str(item["id"])] = item
-    return rows
-
-
-def restore_snapshot_row(
-    db: Any, table: str, row_id: str, row: dict[str, Any] | None
-) -> None:
-    """Put one snapshot row back as it was; None removes the row."""
-    if table not in SNAPSHOT_TABLES:
-        raise ValueError("snapshot_table")
-    db.execute(f"DELETE FROM {table} WHERE id=?", (row_id,))
-    if row is not None:
-        names = [name for name in row if name != SNAPSHOT_LINKS]
-        columns = {item["name"] for item in db.execute(f"PRAGMA table_info({table})")}
-        if not set(names) <= columns:
-            raise ValueError("snapshot_columns")
-        db.execute(
-            f"INSERT INTO {table}({', '.join(names)}) VALUES ({_marks(names)})",
-            [row[name] for name in names],
-        )
 
 
 def bump_planning_revision(db: Any, now: str) -> None:

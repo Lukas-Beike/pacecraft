@@ -930,6 +930,13 @@ class KeyValueRepository:
     def delete(self, db: Any, key: str) -> None:
         db.execute("DELETE FROM kv WHERE key = ?", (key,))
 
+    def keys_with_prefix(self, db: Any, prefix: str) -> list[str]:
+        rows = db.execute(
+            "SELECT key FROM kv WHERE substr(key, 1, ?) = ? ORDER BY updated_at DESC",
+            (len(prefix), prefix),
+        ).fetchall()
+        return [str(row["key"]) for row in rows]
+
     def delete_prefix(self, db: Any, prefix: str) -> None:
         # substr, not LIKE: "_" in a prefix would match any character.
         db.execute("DELETE FROM kv WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))

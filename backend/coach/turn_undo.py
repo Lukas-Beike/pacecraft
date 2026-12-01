@@ -65,7 +65,7 @@ class CoachTurnUndoService:
                     "Diese Coach-Änderungen können nicht gesammelt zurückgenommen werden.",
                 )
             now = self._now()
-            self._restore_snapshots(db, snapshots, now)
+            self._restore_snapshots(db, turn_id, snapshots, now)
             history_undo.apply_many(db, changes)
             summary = {**summary, "undone_at": now}
             coach_store.merge_command_receipt(
@@ -78,12 +78,16 @@ class CoachTurnUndoService:
             "remote_untouched": True,
         }
 
-    def _restore_snapshots(self, db: Any, references: list[Any], now: str) -> None:
-        """Restore the snapshotted calls newest first; the plan moves on."""
+    def _restore_snapshots(
+        self, db: Any, turn_id: str, references: list[Any], now: str
+    ) -> None:
+        """Restore the snapshotted calls newest first; the plan moves on and
+        the turn's removals leave the evening digest."""
         if not references:
             return
         if self._snapshots is None:
             raise AppError(503, "Die MCP-Sicherung ist nicht verfügbar.")
         for reference in reversed(references):
             self._snapshots.restore(db, reference)
+        self._snapshots.forget_removed(db, turn_id)
         planning_store.bump_planning_revision(db, now)

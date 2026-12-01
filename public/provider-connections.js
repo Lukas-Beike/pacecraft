@@ -584,7 +584,9 @@ function renderMcpCredentials(result) {
   $("#mcpPushWarning").hidden = !(result?.push_subscribed === false && credentials.some((credential) => credential.scope === "full"));
   const names = Object.fromEntries(credentials.map((credential) => [credential.id, credential.label]));
   const turns = Array.isArray(result?.turns) ? result.turns : [];
-  $("#mcpTurnList").replaceChildren(...turns.map((turn) => mcpTurnRow(turn, names)));
+  // Older undoable turns beyond the newest 50 listed are counted only (#4432).
+  const unlisted = Number(result?.unlisted) > 0 ? [h("li", "mcp-turn", h("small", "credential-current", `${result.unlisted} ältere rücknehmbar`))] : [];
+  $("#mcpTurnList").replaceChildren(...turns.map((turn) => mcpTurnRow(turn, names)), ...unlisted);
   $("#mcpTurns").hidden = !turns.length;
 }
 

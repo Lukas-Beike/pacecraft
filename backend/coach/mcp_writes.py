@@ -48,9 +48,13 @@ from backend.coach.adaptive_apply import MCP_ILLNESS_ACTION
 from backend.coach.authorization import MCP_SOURCE_MESSAGE_ID, MCP_TURN_PREFIX
 from backend.coach.change_receipts import change_summary
 from backend.coach.mcp_snapshots import (
+    MCP_STATE_KEY,
     RETENTION_SECONDS,
+    SNAPSHOT_PREFIX,
     McpSnapshotStore,
+    capture,
     changed_rows,
+    removed_counts,
 )
 from backend.coach.service import command_receipt
 from backend.coach.structured_tool_round import command_step
@@ -77,18 +81,19 @@ from backend.coach.turn_write_gate import (
 )
 from backend.coach.write_gate import (
     BULK,
+    DELETE,
     MCP_FULL_ALLOWED,
     MCP_FULL_ILLNESS_ACTIONS,
     REFRESH,
     REMOTE,
     record_count,
 )
-from backend.db import coach_store, planning_store
+from backend.db import coach_store
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
 from backend.planning.plan_guard_service import illness_confirmation
-from backend.push.service import Notification, mcp_action
+from backend.push.service import Notification, mcp_action, removed_label
 
 _LOGGER = logging.getLogger("intervals_coach")
 MCP_TURN_INTENT = "mcp_turn"
@@ -124,7 +129,7 @@ _SYNCED_PAUSE_NOTE = (
     "in der Pacecraft-App angepasst wird."
 )
 CAP_WINDOW_SECONDS = 24 * 3600
-_STATE_KEY = "mcp_write_state"
+_STATE_KEY = MCP_STATE_KEY
 _RATE_LIMITS = {"food": (30, 3600)}
 _RATE_KINDS = dict.fromkeys(EXTERNAL_FOOD_LOOKUP_TOOLS, "food")
 # A body push is undone on Garmin by the pending retry, which covers 30 days:
@@ -141,6 +146,8 @@ _JOBS_KEPT = 50
 # A queued job over MCP: its status and counts, no payload or provider text.
 _JOB_TOOL = "get_sync_job"
 _JOB_FIELDS = ("id", "provider", "type", "status", "progress")
+# The older undoable turns the MCP card lists besides the newest (#4432).
+KEPT_TURNS_LISTED = 50
 
 
 class McpWriteLimits:
@@ -182,12 +189,18 @@ def _denied(reason: str, message: str) -> dict[str, Any]:
     }
 
 
-def _flags(full: bool, kind: str | None) -> dict[str, bool]:
-    """The marks a full credential's step keeps: the turn's "Vollzugriff", and
-    a bulk call whose records count against the tool's own limits."""
+def _flags(full: bool, kind: str | None, removing: bool = False) -> dict[str, bool]:
+    """The marks a full credential's step keeps: the turn's "Vollzugriff", a
+    bulk call whose records count against the tool's own limits, and a bulk
+    or removing call that keeps an undo snapshot in a turn of its own."""
     if not full:
         return {}
-    return {"mcp_full": True, **({"mcp_bulk": True} if kind == "bulk" else {})}
+    marks = {"mcp_full": True}
+    if kind == "bulk":
+        marks["mcp_bulk"] = True
+    if kind == "bulk" or removing:
+        marks["mcp_snapshot"] = True
+    return marks
 
 
 def _in_one_transaction(name: str, action: dict[str, Any]) -> bool:
@@ -293,6 +306,53 @@ def _illness_sync_label(result: dict[str, Any]) -> str:
     return f"Vorschlag übernommen, Krankheitspause {days[0]}–{days[1]} " + (
         "zu Intervals.icu synchronisiert" if synced else "nicht synchronisiert"
     )
+
+
+def _snapshot_diff(
+    before: dict[str, Any] | None, after: dict[str, Any]
+) -> tuple[dict[str, Any] | None, dict[str, int]]:
+    """A snapshotted call's changed rows and removed records by kind."""
+    if not before:
+        return None, {}
+    return changed_rows(before, after), removed_counts(before, after)
+
+
+def _with_receipt(
+    result: dict[str, Any], turn_id: str | None, summary: dict[str, Any]
+) -> dict[str, Any]:
+    """A call's result with its MCP receipt."""
+    illness = result.get(MCP_ILLNESS_ACTION) or {}
+    receipt = {
+        "mcp_turn_id": turn_id,
+        "labels": summary.get("labels", []),
+        "undoable": bool(summary.get("undoable")),
+    }
+    if illness.get("synced"):
+        # An affected pause already at Intervals.icu stays there (#4432).
+        receipt["illness_note"] = _SYNCED_PAUSE_NOTE
+    return result | {"receipt": receipt}
+
+
+def _action_label(kind: str, name: str, result: dict[str, Any]) -> str:
+    """What an mcp_action push names for a full credential's sync, approval
+    or bulk call, with its counts."""
+    if kind == REMOTE and name in APPROVAL_TOOLS:
+        return _illness_sync_label(result)
+    if kind == REMOTE:
+        counts = result.get("sync_counts") or {}
+        # What a full sync leaves to the app is named too (#4424).
+        left = counts.get("left_for_app") or 0
+        return (
+            f"{_SYNC_LABELS.get(name, name)} ({counts.get('created', 0)} neu, "
+            f"{counts.get('changed', 0)} geändert, "
+            f"{counts.get('deleted', 0)} gelöscht"
+            + (f", {left} für die App)" if left else ")")
+        )
+    if kind == "approval":
+        return "Vorschlag übernommen"
+    removed = result.get("removed")
+    label = OPERATION_LABELS.get(name, name)
+    return f"{label} ({removed_label(removed)})" if removed else label
 
 
 # What an mcp_action push names for a full credential's sync (#4402).
@@ -622,18 +682,17 @@ class McpWriteService:
             # bounds (#4402), and its named illness decision (#4432).
             action["mcp_full"] = full
             action[MCP_ILLNESS_ACTION] = illness_action
+            # A named delete or archive runs in a turn of its own, with no
+            # daily cap; its impact is judged there (#4432).
+            removing = full and DELETE in gate.impact(name, gate_arguments)
+            if removing:
+                turn_id, receipts = None, []
+                gate = self._write_gate.open_mcp_turn([], full=full)
             kind, denial = self._admit(name, full, gate, gate_arguments, action, state)
             if denial is not None:
                 return denial
-            if kind == REMOTE and turn_id is None:
-                # A sync binds to the turn it opens, a new one after a bulk
-                # call closed its own (#4402).
-                turn_id = MCP_TURN_PREFIX + self._new_id()
-            flags = _flags(full, kind)
-            if kind == "bulk":
-                # Its own MCP turn, so its snapshot stays the turn's whole undo
-                # whatever is written next (#4402).
-                turn_id, receipts = None, []
+            flags = _flags(full, kind, removing)
+            turn_id, receipts = self._turn_for(kind, flags, (turn_id, receipts))
             result = self._execute(
                 credential_id, metadata, action, context, (turn_id, receipts), flags
             )
@@ -664,6 +723,21 @@ class McpWriteService:
         self._announce(kind, name, metadata["call_id"], result)
         return result
 
+    def _turn_for(
+        self,
+        kind: str | None,
+        flags: dict[str, bool],
+        turn: tuple[str | None, list[Any]],
+    ) -> tuple[str | None, list[Any]]:
+        """The MCP turn a call runs in: a snapshotted call its own, so its
+        snapshot stays the turn's whole undo whatever is written next; a sync
+        the turn it opens, a new one after such a call closed its own."""
+        if flags.get("mcp_snapshot"):
+            return None, []
+        if kind == REMOTE and turn[0] is None:
+            return MCP_TURN_PREFIX + self._new_id(), turn[1]
+        return turn
+
     def _announce(
         self, kind: str | None, name: str, call_id: str, result: dict[str, Any]
     ) -> None:
@@ -674,25 +748,16 @@ class McpWriteService:
         illness = result.get(MCP_ILLNESS_ACTION)
         if isinstance(illness, dict):
             self._push(f"illness:{call_id}", f"Über MCP: {_illness_label(illness)}")
+        removed = result.get("removed")
+        if isinstance(removed, dict) and removed and kind != "bulk":
+            # A delete or archive names its counts (#4432).
+            self._push(f"removed:{call_id}", f"Über MCP: {removed_label(removed)}")
+            return
         if kind in (None, REFRESH):
             return
-        if kind == REMOTE and name in APPROVAL_TOOLS:
-            label = _illness_sync_label(result)
-        elif kind == REMOTE:
-            counts = result.get("sync_counts") or {}
-            # What a full sync leaves to the app is named too (#4424).
-            left = counts.get("left_for_app") or 0
-            label = (
-                f"{_SYNC_LABELS.get(name, name)} ({counts.get('created', 0)} neu, "
-                f"{counts.get('changed', 0)} geändert, "
-                f"{counts.get('deleted', 0)} gelöscht"
-                + (f", {left} für die App)" if left else ")")
-            )
-        elif kind == "approval":
-            label = "Vorschlag übernommen"
-        else:
-            label = OPERATION_LABELS.get(name, name)
-        self._push(f"{kind}:{call_id}", f"Über MCP: {label}")
+        self._push(
+            f"{kind}:{call_id}", f"Über MCP: {_action_label(kind, name, result)}"
+        )
 
     def _admit(
         self,
@@ -778,8 +843,12 @@ class McpWriteService:
             # full credential's named override (#4432).
             illness_confirmation(confirm),
         ):
-            # The planning rows a bulk call may change, for its undo (#4402).
-            before = planning_store.snapshot_rows(db) if flags.get("mcp_bulk") else None
+            # The rows a bulk or removing call may change, for its undo.
+            before = (
+                capture(db, name, metadata["arguments"])
+                if flags.get("mcp_snapshot")
+                else None
+            )
             reading = self._limits.illness() if named or name == "save_checkin" else {}
             result = self._execution.execute(
                 metadata,
@@ -804,11 +873,11 @@ class McpWriteService:
             # a tool that commits on its own (a food lookup inside) gets its own.
             step = command_step(metadata, action, result, changes)
             steps = [*receipts, {**step, "sync_job_ids": jobs}]
-            rows = (
-                changed_rows(before, planning_store.snapshot_rows(db))
-                if before is not None
-                else None
+            rows, removed = _snapshot_diff(
+                before, capture(db, name, metadata["arguments"]) if before else {}
             )
+            # Counted from the rows before and after, in its transaction.
+            result = {**result, "removed": removed} if removed else result
             with (
                 nullcontext(db)
                 if db is not None
@@ -824,20 +893,7 @@ class McpWriteService:
                     rows,
                     flags,
                 )
-        illness = result.get(MCP_ILLNESS_ACTION) or {}
-        return result | {
-            "receipt": {
-                "mcp_turn_id": turn_id,
-                "labels": (summary or {}).get("labels", []),
-                "undoable": bool((summary or {}).get("undoable")),
-                # An affected pause already at Intervals.icu stays there (#4432).
-                **(
-                    {"illness_note": _SYNCED_PAUSE_NOTE}
-                    if illness.get("synced")
-                    else {}
-                ),
-            }
-        }
+        return _with_receipt(result, turn_id, summary or {})
 
     def _illness_effect(
         self,
@@ -954,12 +1010,30 @@ class McpWriteService:
             {
                 "turn_id": turn_id,
                 "last_write_at": now,
-                "turn_closed": step.get("mcp_bulk") is True,
+                "turn_closed": step.get("mcp_snapshot") is True,
                 "daily": {"day": self._local_day(), "domains": domains},
+                # The day's removed records, for the evening digest (#4432).
+                "removed": self._removed_today(state, turn_id, result),
             }
         )
         self._key_values.set(db, _STATE_KEY, json.dumps(state))
         return turn_id, summary
+
+    def _removed_today(
+        self, state: dict[str, Any], turn_id: str, result: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Today's removed records by turn and kind, with this call's added; an
+        undo drops its turn (``McpSnapshotStore.forget_removed``)."""
+        stored = state.get("removed")
+        stored = stored if isinstance(stored, dict) else {}
+        day = self._local_day()
+        turns = dict(stored.get("turns") or {}) if stored.get("day") == day else {}
+        if result.get("removed"):
+            counts = dict(turns.get(turn_id) or {})
+            for kind, count in result["removed"].items():
+                counts[kind] = int(counts.get(kind) or 0) + int(count)
+            turns[turn_id] = counts
+        return {"day": day, "turns": turns}
 
     def cancel_jobs(self, credential_id: str) -> int:
         """Cancel the jobs a revoked credential's calls queued that have not
@@ -1004,12 +1078,21 @@ class McpWriteService:
             }.items()
         }
 
-    def recent_turns(self, limit: int = 10) -> list[dict[str, Any]]:
-        """The newest MCP turns with their change summaries, for the MCP card."""
+    def recent_turns(self, limit: int = 10) -> dict[str, Any]:
+        """The newest MCP turns with their change summaries, for the MCP card,
+        and the newest 50 older undoable turns whose undo snapshot is still
+        kept, with the count of all of those (#4432)."""
         with self._database_manager().reader() as db:
-            rows = coach_store.turns_with_prefix(db, MCP_TURN_PREFIX, limit)
+            rows = list(coach_store.turns_with_prefix(db, MCP_TURN_PREFIX, limit))
+            kept, total = coach_store.kept_undoable_turns(
+                db, SNAPSHOT_PREFIX, KEPT_TURNS_LISTED
+            )
+        newest = {row["client_turn_id"] for row in rows}
         turns = []
-        for row in rows:
+        for row in [
+            *rows,
+            *(row for row in kept if row["client_turn_id"] not in newest),
+        ]:
             receipt = command_receipt(row["receipt"])
             summary = receipt.get("change_summary")
             if not isinstance(summary, dict):
@@ -1030,4 +1113,5 @@ class McpWriteService:
                     ),
                 }
             )
-        return turns
+        # The card names those it does not list (#4432).
+        return {"turns": turns, "undoable_total": total, "unlisted": total - len(kept)}

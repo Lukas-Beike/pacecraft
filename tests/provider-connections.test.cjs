@@ -570,6 +570,9 @@ test("the MCP card lists recent operations with the Coach receipt line and names
   assert.deepEqual(rows[0].children[0].children, ["T(2026-11-30T07:42:00+00:00) · Handy, widerrufener Zugang"]);
   assert.deepEqual(lines.map((line) => [line.id, line.changes.undoable, Boolean(line.changes.undone_at)]), [["mcp:1", true, false], ["mcp:2", false, true]]);
   assert.equal(typeof lines[0].onUndone, "function");
+  // Older undoable turns beyond those listed are counted only (#4432).
+  fn("renderMcpCredentials")({ enabled: true, credentials: [], turns: [], unlisted: 3 });
+  assert.deepEqual(rows.at(-1).children[0].children, ["3 ältere rücknehmbar"]);
   fn("renderMcpCredentials")({ enabled: true, credentials: [], turns: [] });
   assert.equal(element("mcpTurns").hidden, true);
 });

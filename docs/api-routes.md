@@ -2566,8 +2566,10 @@ Request: none.
 Response: 200 `{credentials: [{id, label, scope, created_at,
 last_used_at}], enabled, disabled_reason, push_subscribed, turns:
 [{client_turn_id, started_at, changed_at, labels, undoable, undone_at,
-credentials, full_access}]}`, the newest ten MCP turns; never a token or
-digest. `push_subscribed` is whether any device receives Web Push.
+credentials, full_access}], undoable_total, unlisted}`: the newest ten MCP
+turns and the newest 50 older undoable ones, with the count of all
+undoable turns and of those not listed; never a token or digest.
+`push_subscribed` is whether any device receives Web Push.
 
 Errors: 401 without a session.
 

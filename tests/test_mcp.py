@@ -67,6 +67,10 @@ _FULL = {
     "apply_adaptive_replan",
     "apply_training_changes",
     "commit_training_plan",
+    # The three named delete tools (#4432).
+    "delete_competition",
+    "delete_nutrition_entry",
+    "delete_nutrition_template",
     "preview_adaptive_replan",
     "push_strength_to_garmin",
     "replace_training_plan",
@@ -331,12 +335,12 @@ class SurfaceTests(unittest.TestCase):
             with self.subTest(tool=spec.name):
                 if spec.mcp is None:
                     continue
-                # No delete or control effect for any scope; whole plans,
-                # approvals, the bounded syncs and a refresh only for
-                # Vollzugriff (D6, #4402).
-                self.assertFalse(spec.deletes)
+                # No control effect for any scope; whole plans, approvals, the
+                # bounded syncs, a refresh and the named delete tools only for
+                # Vollzugriff (D6, #4402, #4432).
                 self.assertNotEqual(spec.effect, "control")
                 if spec.mcp != "full":
+                    self.assertFalse(spec.deletes)
                     self.assertFalse(spec.whole_plan or spec.needs_approval)
                     self.assertNotIn(
                         spec.effect,
@@ -552,7 +556,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "5"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "6"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
@@ -570,7 +574,7 @@ class SurfaceTests(unittest.TestCase):
             with self.subTest(skill=name):
                 text = mcp_surface.read_skill_file(f"skill://{name}/SKILL.md")["text"]
                 self.assertTrue(text.startswith(f"---\nname: {name}\ndescription: "))
-                self.assertIn('metadata:\n  version: "5"\n---', text)
+                self.assertIn('metadata:\n  version: "6"\n---', text)
                 self.assertIn("Start with read_context_pack and task ", text)
                 self.assertIn(source, text)
                 rules = mcp_surface.read_skill_file(f"skill://{name}/coach-rules.md")[
@@ -636,7 +640,11 @@ class EndpointTests(unittest.TestCase):
         self.gate = SimpleNamespace(operation=nullcontext)
         self.logger = Mock()
         self.writes = Mock()
-        self.writes.recent_turns.return_value = []
+        self.writes.recent_turns.return_value = {
+            "turns": [],
+            "undoable_total": 0,
+            "unlisted": 0,
+        }
         self.routes = McpRoutes(
             lambda: self.config,
             lambda: cast(Any, self.auth),
