@@ -424,7 +424,7 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_daily_budget_holds_across_turns`
 
 ### Requirement: MD14 Full-access MCP credential
-The system SHALL offer a third MCP credential scope `full` ("Vollzugriff", athlete decision 2026-11-30, #4402): created with `APP_PASSWORD`, `confirm_full: true` and one client address inside `MCP_ALLOWED_NETWORKS`, at most one at a time, expiring after 30 idle days, never upgraded in place, and refused from any socket peer but its bound client before its last use is touched; under the write lock each call re-reads its scope and bound client from the store.
+The system SHALL offer a third MCP credential scope `full` ("Vollzugriff", athlete decision 2026-11-30, #4402): created with `APP_PASSWORD`, `confirm_full: true` and one client address inside `MCP_ALLOWED_NETWORKS`, at most one at a time, expiring after 30 idle days, never upgraded in place, and refused from any socket peer but its bound client before its last use is touched; under the write lock each call re-reads its scope and bound client from the store; a revoke cancels its queued jobs.
 
 #### Scenario: Creating a full credential
 - **WHEN** the athlete creates a `full` credential with the app password, the confirmation and a client address
@@ -450,24 +450,32 @@ The system SHALL offer a third MCP credential scope `full` ("Vollzugriff", athle
 - **WHEN** a valid full token arrives from another socket peer
 - **THEN** besides the 401 an `mcp_action` push "Vollzugriff von fremder Adresse abgelehnt" is sent at most once an hour; a failed push never changes the answer
 
-Pending: revoking a full credential cancels its queued MCP-started jobs with the first tool that can start one (#4402 E3).
+#### Scenario: Revoke cancels queued jobs
+- **WHEN** the athlete revokes a credential whose calls queued sync or refresh jobs
+- **THEN** under the write lock every such job that has not started fails with `credential_revoked` and can be retried only explicitly; a running or finished job is left as it is, and another credential's jobs stay queued
 
 Evidence:
 - `backend/coach/mcp_credentials.py:McpCredentialStore.authority_of`
 - `backend/coach/mcp_credentials.py:McpCredentialStore.create`
 - `backend/coach/mcp_credentials.py:McpCredentialStore.verify`
 - `backend/coach/mcp_writes.py:McpWriteService.call`
+- `backend/coach/mcp_writes.py:McpWriteService.cancel_jobs`
 - `backend/http_api/mcp.py:McpRoutes._client_address`
 - `backend/http_api/mcp.py:McpRoutes._credential`
+- `backend/http_api/mcp.py:McpRoutes._revoke`
+- `backend/sync/jobs.py:SyncJobStore.cancel_queued`
 - `public/provider-connections.js:mcpCredentialRow`
 - `tests/provider-connections.test.cjs:a Vollzugriff credential shows its marked chip and its client`
 - `tests/test_mcp.py:CredentialStoreTests.test_a_full_credential_is_confirmed_single_and_bound`
 - `tests/test_mcp.py:EndpointTests.test_a_full_credential_is_told_and_its_calls_carry_the_peer`
 - `tests/test_mcp.py:EndpointTests.test_a_full_credential_names_an_allowed_client_and_is_bound_to_it`
+- `tests/test_mcp.py:EndpointTests.test_settings_routes_create_list_and_revoke`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_full_sync_is_bounded_capped_announced_and_cancelled_on_revoke`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_authority_is_read_from_the_store_with_its_bound_client`
+- `tests/test_sync_jobs.py:SyncJobStoreTests.test_cancel_fails_only_jobs_that_have_not_started`
 
 ### Requirement: MD15 Full-scope caps, snapshots and visibility
-The system SHALL cap a full credential's operations over a rolling 24 hours across credentials, reserved under the write lock before the call runs and never refunded: 3 bulk operations (whole plans included) and 3 approvals (#4402); SHALL keep an undo snapshot of the planning rows each bulk call changes; and SHALL mark its turns "Vollzugriff" and announce bulk calls, approvals and cap hits with an `mcp_action` push that has no switch.
+The system SHALL cap a full credential's operations over a rolling 24 hours across credentials, reserved before the call runs or queues a job and never refunded: 3 bulk, 3 approvals, 4 syncs, 4 refreshes (#4402); SHALL bound its syncs before a job is queued; SHALL snapshot the planning rows each bulk call changes; and SHALL mark its turns "Vollzugriff" and push bulk calls, approvals, syncs with their counts and cap hits as `mcp_action` without a switch.
 
 #### Scenario: Cap reached
 - **WHEN** a full credential's bulk call or approval would pass its rolling 24-hour cap
@@ -489,23 +497,39 @@ The system SHALL cap a full credential's operations over a rolling 24 hours acro
 - **WHEN** a full credential's call is a step of an MCP turn
 - **THEN** "Änderungen über MCP" marks the turn "Vollzugriff", and the card warns while a full credential exists and no device receives push
 
-Pending: the caps, bounds and pushes of remote syncs and refreshes follow with their tools (#4402 E3).
+#### Scenario: Bounded sync
+- **WHEN** a full credential runs `start_intervals_plan_sync`, `sync_competitions` or `push_strength_to_garmin`
+- **THEN** it runs without a card only when every unit or competition it sends or deletes is dated today to 28 days ahead, a plan sync is `created` or `selected` and no repair, it carries at most 14 deletions at Intervals.icu and at most 7 removals of the app's own linked Garmin workouts; otherwise it is refused with guidance naming the app before a job is queued, and the receipt and an `mcp_action` push name its created, changed and deleted counts
+
+#### Scenario: Sync and refresh caps
+- **WHEN** a full credential's sync or refresh would pass 4 within 24 rolling hours
+- **THEN** it is denied with `cap_exceeded` before a job is queued; a refused or failed sync still counts, a job retry by the sync worker counts nothing, and a refresh keeps its receipted step without a push or domain budget and never runs a full resync
 
 Evidence:
 - `backend/coach/mcp_snapshots.py:McpSnapshotStore.restore`
 - `backend/coach/mcp_snapshots.py:McpSnapshotStore.store`
 - `backend/coach/mcp_writes.py:McpWriteService._admit`
+- `backend/coach/mcp_writes.py:McpWriteService._announce`
 - `backend/coach/mcp_writes.py:McpWriteService._reserve`
 - `backend/coach/mcp_writes.py:McpWriteService.recent_turns`
+- `backend/coach/proposal_creation.py:CoachProposalCreationService.mcp_sync_bounds`
 - `backend/coach/turn_undo.py:CoachTurnUndoService.undo`
 - `backend/push/service.py:mcp_action`
 - `public/provider-connections.js:renderMcpCredentials`
 - `tests/provider-connections.test.cjs:a Vollzugriff turn is marked and the card warns without a push device`
+- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_competition_sync_keeps_to_the_window`
+- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_garmin_removal_takes_only_own_future_workouts_up_to_seven`
+- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_sync_in_its_window_runs_without_a_card_and_counts_its_effects`
+- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_unit_or_leftover_outside_the_window_refuses_the_sync`
+- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_at_most_14_intervals_deletions_per_sync`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_bulk_call_keeps_its_own_turn_whatever_is_written_next`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_full_refresh_keeps_its_step_without_a_push_or_a_full_resync`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_full_sync_is_bounded_capped_announced_and_cancelled_on_revoke`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_replace_archives_the_one_named_plan_and_undoes_from_its_snapshot`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_snapshot_over_its_limit_refuses_the_call_before_any_write`
 - `tests/test_mcp_writes.py:McpWriteTests.test_an_undo_refuses_a_plan_changed_since_and_keeps_everything`
 - `tests/test_mcp_writes.py:McpWriteTests.test_single_undos_of_a_restored_bulk_call_fail_without_a_write`
 - `tests/test_mcp_writes.py:McpWriteTests.test_snapshots_are_kept_30_days_and_always_the_newest_three`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_rolling_caps_deny_before_running_and_tell_the_athlete`
+- `tests/test_mcp_writes.py:McpWriteTests.test_the_sync_and_refresh_caps_deny_before_anything_is_queued`
 - `tests/test_push.py:PushServiceTests.test_the_mcp_action_push_has_no_switch_and_is_always_sent`

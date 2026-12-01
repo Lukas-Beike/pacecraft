@@ -6,7 +6,7 @@ Pacecraft is a private, mobile-first PWA for one athlete, using Python
 `http.server`, SQLCipher, Garmin and Wahoo as sources, Intervals.icu as
 output-only target, and OpenAI Responses or the Claude API (Anthropic Messages).
 Keep it standalone on a trusted LAN/private VPN, never directly on the internet.
-Overview, setup and operations: [README.md](README.md).
+Overview, setup and operations: `README.md`.
 
 ## Release and database compatibility contract
 
@@ -14,7 +14,7 @@ Overview, setup and operations: [README.md](README.md).
   sessions, settings, conversations, usage, and sync state, not just chat history.
 - Upgrades start only at the baseline or a later released schema. Production
   runs v34 since release 2.2.28 (the only production instance; releases per
-  schema in [docs/schema-history.md](docs/schema-history.md)); the frozen
+  schema in `docs/schema-history.md`); the frozen
   baseline fixture is v26 (release 2.0.5), v27 to v33 are accepted by their
   frozen digests, and v34 is the current schema. Older schemas are refused
   unchanged, and release 2.0.5 opens a v21 to v25 database or backup first.
@@ -57,7 +57,7 @@ Overview, setup and operations: [README.md](README.md).
   athlete explicitly synchronizes the library to Intervals.icu. Do not add
   implicit remote workout writes. Exception: deleting the
   app's own linked Garmin workouts once their day has passed, after a Garmin
-  refresh (athlete decision 2026-11-11, #2185). Named exception (athlete,
+  refresh (athlete, 2026-11-11, #2185). Named exception (athlete,
   2026-11-17, #3403): saving, changing or removing an entered weight or body fat
   writes, updates or deletes that day's Garmin entry; nothing else is written.
   Named exception (athlete, 2026-11-18, #3559): saving, changing or removing an
@@ -81,9 +81,9 @@ Overview, setup and operations: [README.md](README.md).
   tests; reduce legacy code through ownership, not formatting or line limits.
 - The domain and cross-cutting owners are listed in
   [backend/AGENTS.md](backend/AGENTS.md); extend a cohesive owner first.
-- Apply scoped [backend](backend/AGENTS.md), [frontend](public/AGENTS.md), and
-  [test](tests/AGENTS.md) instructions, plus [browser fixtures](e2e/AGENTS.md)
-  and [CI/release](.github/AGENTS.md), when working in those directories.
+- Apply scoped [backend](backend/AGENTS.md), [frontend](public/AGENTS.md),
+  [test](tests/AGENTS.md), [browser fixture](e2e/AGENTS.md) and
+  [CI/release](.github/AGENTS.md) instructions in their directories.
 - Keep `README.md` and the `docs/` files it links consistent with changed
   user-visible/configuration behavior.
 
@@ -112,10 +112,12 @@ Overview, setup and operations: [README.md](README.md).
   deletions it carries; an explicit Garmin removal keeps its card (#2342).
   Named exception (athlete, 2026-11-30, #4389, #4402): MCP credentials replace the
   stored message: read_write for budgeted local writes and the #3403/#3559 body
-  push, full also for capped planning bulk, whole plans and a named preview
-  approval (replan bullet too) from one client; never deletes, archives but a
-  replace's old plan, illness override or clearing, other syncs; read never
-  writes; no guard trusts the client.
+  push; full, capped from one client, also for planning bulk, whole plans, a named
+  preview approval, bounded Intervals.icu/Garmin syncs and a normal refresh
+  (remote-write and replan bullets too); never local deletes, archives but a
+  replace's old plan, illness override or clearing; read never writes; no guard
+  trusts the client. Phone path: Remote Control into Claude Code on the athlete's
+  machine.
 - Explicit current-data requests refresh through existing sync before coaching
   where supported; do not refresh every chat unconditionally.
 - Preserve explicit model selection; verify options/defaults against provider code
@@ -152,9 +154,9 @@ scans outgoing commits for secrets and runs the quality ratchet; never bypass ei
   [Ponytail](.agents/skills/pacecraft-ponytail/SKILL.md) smallest-complete-change
   approach. Subagents follow [orchestration](.agents/skills/orchestrated-plan-implementation/SKILL.md):
   main model by default, fixed model tiers, no model questions.
-- Default effort is `medium` (`effortLevel` in `.claude/settings.json`); use
-  `high` for tricky diagnosis, migrations, or security work. Effort is capped at
-  `high` for the agent, subagents, and reviews: never select or inherit
+- Default effort is `medium`; use `high` for tricky diagnosis, migrations, or
+  security work. Effort is capped at `high` for the agent, subagents, and
+  reviews: never select or inherit
   `xhigh`, `max` or higher without the user's explicit approval.
 - Never relax a guard, test, or check to make something pass. Report behavior,
   evidence, and unrun checks. Keep temporary plans and reports out of tracked
@@ -195,9 +197,8 @@ Use Docker for application and UI integration (the pinned SQLCipher dependency
 has no Windows wheel) and never bypass encrypted startup. Rebuild the image after
 application, dependency, or startup changes; keep the data mount, token store,
 and recovery backups when recreating the container, and never use
-`docker rm -v`. [docs/setup.md](docs/setup.md) is the single runbook for setup
-and Garmin login; development details are in
-[docs/development.md](docs/development.md).
+`docker rm -v`. `docs/setup.md` is the single runbook for setup and
+Garmin login; development details are in `docs/development.md`.
 
 ## Git conventions
 

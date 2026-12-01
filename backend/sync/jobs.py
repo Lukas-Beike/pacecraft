@@ -62,7 +62,8 @@ _BACKFILL_TYPES_SQL = "({})".format(
 )
 JOB_STATUSES = frozenset({"queued", "running", "completed", "partial", "failed"})
 ALLOWED_JOB_TRANSITIONS: dict[str, frozenset[str]] = {
-    "queued": frozenset({"running"}),
+    # A queued job is failed only when it is cancelled before it starts (#4402).
+    "queued": frozenset({"running", "failed"}),
     "running": frozenset({"queued", "completed", "partial", "failed"}),
     "completed": frozenset(),
     "partial": frozenset({"queued"}),
@@ -1179,6 +1180,35 @@ class SyncJobStore:
                 (now, job_id),
             )
             return True
+
+    def cancel_queued(self, job_ids: Collection[str], error_class: str) -> int:
+        """Fail the given jobs that have not started; return how many.
+
+        A running or finished job is left as it is: its effect may be under way.
+        """
+        now = self._now()
+        cancelled = 0
+        with self._database_manager.unit_of_work() as db:
+            for job_id in dict.fromkeys(job_ids):
+                job = db.execute(
+                    "SELECT status FROM sync_jobs WHERE id=?", (job_id,)
+                ).fetchone()
+                if job is None or job["status"] != "queued":
+                    continue
+                self._transition(
+                    db,
+                    job_id,
+                    "queued",
+                    "failed",
+                    {"finished_at": now, "error_class": error_class, "updated_at": now},
+                )
+                db.execute(
+                    "UPDATE sync_job_items SET status='failed', error_class=?, "
+                    "updated_at=? WHERE job_id=? AND status='queued'",
+                    (error_class, now, job_id),
+                )
+                cancelled += 1
+        return cancelled
 
     def resolve(self, job_id: str) -> dict[str, Any]:
         now = self._now()

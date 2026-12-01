@@ -1480,6 +1480,37 @@ class SyncJobStoreTests(unittest.TestCase):
             self.assertIsNone(items[key]["error_class"])
             self.assertIsNone(items[key]["error_detail"])
 
+    def test_cancel_fails_only_jobs_that_have_not_started(self):
+        # A revoked MCP credential's queued jobs (#4402); a running one may
+        # already write and is left as it is.
+        queued, _ = self.enqueue(
+            "intervals",
+            "plan_push",
+            {
+                "entries": [
+                    {"library_workout_id": "u1", "expected_payload_hash": "a" * 64}
+                ]
+            },
+            [{"item_key": "u1", "operation": "plan_push"}],
+        )
+        running, _ = self.enqueue()
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "UPDATE sync_jobs SET status='running' WHERE id=?", (running["id"],)
+            )
+        cancelled = self.store.cancel_queued(
+            [queued["id"], queued["id"], running["id"], "missing"], "credential_revoked"
+        )
+        self.assertEqual(cancelled, 1)
+        state = self.store.state(queued["id"])
+        self.assertEqual(
+            (state["status"], state["error_class"]), ("failed", "credential_revoked")
+        )
+        self.assertEqual([item["status"] for item in state["items"]], ["failed"])
+        self.assertEqual(self.store.state(running["id"])["status"], "running")
+        # The athlete may still retry it explicitly.
+        self.assertEqual(self.store.resolve(queued["id"])["status"], "queued")
+
     def test_resolve_rejects_missing_and_nonfailed_jobs(self):
         with self.assertRaises(SyncJobNotFoundError):
             self.store.resolve("missing")

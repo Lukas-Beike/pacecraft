@@ -788,11 +788,11 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_guards_keyed_on_the_athlete_stay_closed_for_mcp`
 
 ### Requirement: CA21 MCP full authority
-The system SHALL decide a `full` MCP credential's calls with an authority marked `mcp_origin` and `mcp_full`, never `athlete_started` and without classifier (#4402), against `MCP_FULL_ALLOWED` inside `check_write`: bulk only for the named planning tools, approval only for `apply_adaptive_replan`; a tool its scope does not offer is denied in the gate, `remote_write` is forced off, and no delete, archive, illness override or illness clear is confirmed.
+The system SHALL decide a `full` MCP credential's calls as `mcp_origin` and `mcp_full`, never `athlete_started`, without classifier (#4402), against `MCP_FULL_ALLOWED` inside `check_write`: bulk only for named planning tools, approval only for `apply_adaptive_replan`, remote only for the 3 sync tools, refresh only for `start_provider_refresh`; an unoffered tool is denied in the gate, `remote_write` is off for every other tool, and no local delete, archive, illness override or clear is confirmed.
 
 #### Scenario: Allowlist from the tool specs
 - **WHEN** the deny matrix is generated from `TOOL_SPECS`
-- **THEN** every tool is either allowed by name with its kinds or denied, a new tool is denied by default, and `resolve_training_sync_conflict`, `undo_training_change`, `check_provider_connection`, the sync tools and the delete tools are denied
+- **THEN** every tool is either allowed by name with its kinds or denied, a new tool is denied by default, and `resolve_training_sync_conflict`, `undo_training_change`, `check_provider_connection`, Wahoo workout writes and the delete tools are denied
 
 #### Scenario: Whole plan and the one archive
 - **WHEN** a full credential commits or replaces a whole plan or changes more than 7 planning records within its caps
@@ -810,21 +810,30 @@ The system SHALL decide a `full` MCP credential's calls with an authority marked
 - **WHEN** an MCP plan write produces a blocking `illness_hard` finding, or an MCP check-in of any scope would end an illness the plan guard reads as reported
 - **THEN** it is refused with guidance naming the app; a check-in may still set or extend an illness
 
-Pending: the three remote sync tools and the refresh follow with their bounds (#4402 E3).
+#### Scenario: Remote kinds
+- **WHEN** a full credential calls `start_intervals_plan_sync`, `sync_competitions`, `push_strength_to_garmin` or `start_provider_refresh`
+- **THEN** only that call's authority stands in for a named Intervals.icu or Garmin sync, its client-set `target`, `remote_write` and `sync_scope` pass the Coach's request checks as in the app, a plan sync is `created` or `selected` and never a repair, the refresh never runs a full resync, and every other tool keeps `remote_write` forced off; `read_write` is denied every sync and refresh
 
 Evidence:
 - `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService._require_mcp_approval`
 - `backend/coach/dialogue_plan_scope.py:CoachDialoguePlanScopeService.validate`
 - `backend/coach/mcp_writes.py:McpWriteService._execute`
+- `backend/coach/mcp_writes.py:McpWriteService._request`
+- `backend/coach/proposal_validation.py:_validate_remote_coach_write`
 - `backend/coach/tool_specs.py:MCP_SCOPES`
 - `backend/coach/write_gate.py:MCP_FULL_ALLOWED`
 - `backend/coach/write_gate.py:check_write`
 - `tests/test_coach_adaptive_apply.py:CoachAdaptiveApplyTests.test_a_full_mcp_credential_names_a_fresh_preview_and_ends_no_pause`
 - `tests/test_coach_adaptive_apply.py:CoachAdaptiveApplyTests.test_a_full_mcp_credential_never_changes_an_illness_return_stage`
 - `tests/test_coach_dialogue_plan_scope.py:CoachDialoguePlanScopeServiceTests.test_an_mcp_draft_binds_only_to_an_mcp_request_and_is_never_explicit`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_a_full_plan_sync_names_its_units_and_never_repairs`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_a_full_refresh_is_a_normal_one_never_a_full_resync`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_bounded_syncs_pass_only_for_the_full_credential`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_every_removing_action_and_archived_status_is_denied`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_records_counted_in_the_turn_never_make_an_approval_bulk`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_the_deny_matrix_follows_the_tool_specs`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_the_full_remote_authority_never_reaches_another_tool`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_named_preview_is_approved_once_within_its_cap`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_plan_staged_over_mcp_is_committed_only_by_its_credential`
 - `tests/test_mcp_writes.py:McpWriteTests.test_an_mcp_check_in_never_ends_a_reported_illness`
+- `tests/test_mcp_writes.py:McpWriteTests.test_the_server_sets_provenance_and_never_a_remote_write`

@@ -328,6 +328,7 @@ def build_coach_tool_rounds(
         ).authority_of,
         illness=lambda: plan_guard.plan_guard_service().reported_illness(),
         notify=lambda notification: ctx.push.notify(notification),
+        cancel_queued=lambda jobs: ctx.sync_job_queue.service().cancel_queued(jobs),
     )
 
     def mcp_writes() -> McpWriteService:

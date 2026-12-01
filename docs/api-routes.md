@@ -177,7 +177,7 @@ handler's docstring. Regenerate it with
 | PUT | `/api/settings/credentials` | Session + CSRF | before access | Save or clear provider credentials in the encrypted database. |
 | GET | `/api/settings/mcp` | Session | no | List the MCP credentials and whether MCP is enabled. |
 | POST | `/api/settings/mcp` | Session + CSRF | after access | Create an MCP credential and show its token once. |
-| POST | `/api/settings/mcp/{id}/revoke` | Session + CSRF | after access | Revoke an MCP credential; its next request is refused. |
+| POST | `/api/settings/mcp/{id}/revoke` | Session + CSRF | after access | Revoke an MCP credential; its next request is refused, and the sync and refresh jobs its calls queued that have not started are cancelled. |
 | PUT | `/api/settings/model` | Session + CSRF | before access | Select the Coach model of one task. |
 | PUT | `/api/settings/service-tier` | Session + CSRF | before access | Select the OpenAI service tier. |
 | PUT | `/api/settings/thinking-level` | Session + CSRF | before access | Select the thinking level. |

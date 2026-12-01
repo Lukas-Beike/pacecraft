@@ -226,7 +226,7 @@ class McpRoutes:
         app_version: str,
         gateways: tuple[Any, ...] = (),
         read_gate: Callable[[], AbstractContextManager[Any]] = nullcontext,
-        turns: Callable[[], list[dict[str, Any]]] = list,
+        writes: Callable[[], Any] | None = None,
         usage: McpUsageCounts | None = None,
         own_addresses: Callable[[], set[str]] = local_addresses,
         push: Callable[[], Any] = lambda: None,
@@ -237,8 +237,9 @@ class McpRoutes:
         self._own_addresses = own_addresses
         # Counts for the diagnostics (#4401).
         self._usage = usage or McpUsageCounts()
-        # The newest MCP turns with their receipts, for the MCP card (#4389).
-        self._turns = turns
+        # The MCP write path: its newest turns with their receipts for the
+        # MCP card (#4389), and a revoke's cancel of queued jobs (#4402).
+        self._writes = writes
         # Tool reads run one at a time with the app's heavy view reads (#3029).
         self._read_gate = read_gate
         reason = mcp_network_error(config(), gateways)
@@ -657,7 +658,7 @@ class McpRoutes:
                 "enabled": self.disabled_reason() is None,
                 "disabled_reason": self.disabled_reason(),
                 "push_subscribed": bool(push and push.state()["subscribed"]),
-                "turns": self._turns(),
+                "turns": self._writes().recent_turns() if self._writes else [],
             },
         )
 
@@ -741,7 +742,8 @@ class McpRoutes:
         return str(address)
 
     def _revoke(self, handler: Any, request: RouteRequest) -> None:
-        """Revoke an MCP credential; its next request is refused.
+        """Revoke an MCP credential; its next request is refused, and the sync
+        and refresh jobs its calls queued that have not started are cancelled.
 
         Request: none; the path names the credential id.
 
@@ -750,11 +752,17 @@ class McpRoutes:
         Errors: 404 for an unknown id.
         """
         self._credentials.revoke(request.params["id"])
+        cancelled = (
+            self._writes().cancel_jobs(request.params["id"]) if self._writes else 0
+        )
         self._logger.info(
             "MCP credential revoked",
             extra={
                 "event": "mcp_credential_revoked",
-                "context": {"credential": request.params["id"]},
+                "context": {
+                    "credential": request.params["id"],
+                    "cancelled_jobs": cancelled,
+                },
             },
         )
         handler.send_json(200, {"status": "revoked"})

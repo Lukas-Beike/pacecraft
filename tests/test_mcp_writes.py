@@ -39,6 +39,7 @@ def _limits(case: McpWriteTests, authority: str | None) -> mcp_writes.McpWriteLi
         lambda _credential, _peer: authority,
         illness=case.illness,
         notify=case.pushes.append,
+        cancel_queued=case.cancel_queued,
     )
 
 
@@ -95,6 +96,7 @@ class McpWriteTests(unittest.TestCase):
         service._now = self.clock
         # The credential store is tested in test_mcp; here it stays valid.
         self.illness = service._limits.illness
+        self.cancel_queued = service._limits.cancel_queued
         self.pushes: list[Any] = []
         self.service = service
         service._limits = _limits(self, "read_write")
@@ -120,28 +122,25 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(turns[0]["credentials"], [CREDENTIAL])
 
     def test_the_server_sets_provenance_and_never_a_remote_write(self) -> None:
-        arguments = _meal()
-        arguments["_request"] = _request(
-            ["local_nutrition"],
-            remote_write=True,
-            sync_scope="all_pending",
-            source_message_ids=[1, 2],
-        )
-        result = self.call("save_nutrition_entry", arguments)
-        self.assertTrue(result["ok"], result)
-        with server.database_manager().reader() as db:
-            receipt = json.loads(
-                db.execute(
-                    "SELECT receipt FROM coach_commands WHERE client_turn_id = ?",
-                    (result["receipt"]["mcp_turn_id"],),
-                ).fetchone()["receipt"]
-            )
-        request = receipt["command_receipts"][0]["request"]
-        self.assertEqual(
-            request["source_message_ids"], [mcp_writes.MCP_SOURCE_MESSAGE_ID]
-        )
-        self.assertIs(request["remote_write"], False)
-        self.assertIsNone(request["sync_scope"])
+        # A full credential sets its sync fields only on its sync tools (#4402).
+        for authority in ("read_write", "full"):
+            with self.subTest(authority=authority):
+                self.service._limits = _limits(self, authority)
+                arguments = _meal(f"Synthetic pasta {authority}")
+                arguments["_request"] = _request(
+                    ["local_nutrition"],
+                    remote_write=True,
+                    sync_scope="all_pending",
+                    source_message_ids=[1, 2],
+                )
+                result = self.call("save_nutrition_entry", arguments)
+                self.assertTrue(result["ok"], result)
+                request = _steps(result)[-1]["request"]
+                self.assertEqual(
+                    request["source_message_ids"], [mcp_writes.MCP_SOURCE_MESSAGE_ID]
+                )
+                self.assertIs(request["remote_write"], False)
+                self.assertIsNone(request["sync_scope"])
 
     def test_a_body_entry_is_pushed_like_the_app_and_a_replace_is_denied(self) -> None:
         body = {
@@ -748,6 +747,91 @@ class McpWriteTests(unittest.TestCase):
         with self.assertRaises(AppError):
             self.service.call(credential, PEER, "save_nutrition_entry", _meal("B"))
 
+    def test_a_full_sync_is_bounded_capped_announced_and_cancelled_on_revoke(
+        self,
+    ) -> None:
+        _race("r1", "2026-09-20")
+        # Schreiben names no sync: the Coach's request check refuses it.
+        denied = self.call("sync_competitions", _sync())
+        self.assertEqual(denied["reason"], "remote_scope_denied")
+        _full(self)
+        plan = _old_plan()
+        replaced = self.call(
+            "replace_training_plan", _replace([f"training_plan:{plan}"])
+        )
+        bulk_turn = replaced["receipt"]["mcp_turn_id"]
+        synced = self.call("sync_competitions", _sync())
+        self.assertEqual(synced["status"], "queued", synced)
+        self.assertEqual(
+            synced["sync_counts"], {"created": 1, "changed": 0, "deleted": 0}
+        )
+        self.assertEqual(
+            self.pushes[-1].body,
+            "Über MCP: Wettkämpfe zu Intervals.icu synchronisiert "
+            "(1 neu, 0 geändert, 0 gelöscht)",
+        )
+        # A sync right after a bulk call opens a turn of its own, so the bulk
+        # call's turn keeps its undo (#4402).
+        self.assertNotEqual(synced["receipt"]["mcp_turn_id"], bulk_turn)
+        turns = {turn["client_turn_id"]: turn for turn in self.service.recent_turns()}
+        self.assertTrue(turns[bulk_turn]["undoable"])
+        job = synced["sync_job_id"]
+        step = _steps(synced)[-1]
+        self.assertEqual(step["sync_job_ids"], [job])
+        self.assertTrue(step["mcp_full"])
+        self.assertIs(step["request"]["remote_write"], True)
+        # Outside 28 days: refused before a job, its reservation kept.
+        _race("r2", "2026-10-20")
+        self.clock.value += mcp_writes.REPLAY_SECONDS + 1
+        refused = self.call("sync_competitions", _sync())
+        self.assertEqual(refused["reason"], "mcp_sync_bounds")
+        self.assertEqual(_jobs(), {job: ("queued", None)})
+        self.assertEqual(len(_state()["full_caps"]["remote"]), 2)
+        # A revoke cancels the queued job of its own credential only.
+        self.assertEqual(self.service.cancel_jobs("other"), 0)
+        self.assertEqual(self.service.cancel_jobs(CREDENTIAL), 1)
+        self.assertEqual(_jobs(), {job: ("failed", "credential_revoked")})
+        self.assertEqual(_state()["full_jobs"], [])
+
+    def test_the_sync_and_refresh_caps_deny_before_anything_is_queued(self) -> None:
+        _full(self)
+        _race("r1", "2026-09-20")
+        now = self.clock.value
+        stamps = [now - 40, now - 30, now - 20, now - 10]
+        _set_state({"full_caps": {"remote": stamps, "refresh": stamps}})
+        for tool, arguments in (
+            ("sync_competitions", _sync()),
+            ("start_provider_refresh", _refresh()),
+        ):
+            with self.subTest(tool=tool):
+                denied = self.call(tool, arguments)
+                self.assertEqual(denied["gate_reason"], "cap_exceeded")
+                self.assertIn("4 Synchronisierungen", denied["message"])
+        self.assertEqual(_jobs(), {})
+
+    def test_a_full_refresh_keeps_its_step_without_a_push_or_a_full_resync(
+        self,
+    ) -> None:
+        self.assertEqual(
+            self.call("start_provider_refresh", _refresh())["gate_reason"],
+            "mcp_scope_denied",
+        )
+        _full(self)
+        refreshed = self.call("start_provider_refresh", _refresh())
+        self.assertEqual(refreshed["status"], "queued", refreshed)
+        self.assertEqual(
+            [step["tool"] for step in _steps(refreshed)], ["start_provider_refresh"]
+        )
+        self.assertEqual(self.pushes, [])
+        self.assertEqual(len(_state()["full_caps"]["refresh"]), 1)
+        # No domain budget: the cap counts a refresh.
+        self.assertNotIn("None", _state()["daily"]["domains"])
+        resync = self.call(
+            "start_provider_refresh", {**_refresh(), "full_resync": True}
+        )
+        self.assertEqual(resync["gate_reason"], "full_resync_not_requested")
+        self.assertEqual(len(_jobs()), 1)
+
     def test_an_mcp_check_in_never_ends_a_reported_illness(self) -> None:
         def checkin(**payload: Any) -> dict[str, Any]:
             return self.call(
@@ -855,6 +939,47 @@ def _undo(turn_id: str) -> dict[str, Any]:
         server.APP.history.undo_service,
         snapshots=McpSnapshotStore(server.APP.key_values),
     ).undo(turn_id)
+
+
+def _race(race_id: str, day: str) -> None:
+    with server.database_manager().unit_of_work() as db:
+        db.execute(
+            "INSERT INTO competitions (id, name, event_date, sport, priority, "
+            "distance, target, course_profile, notes, created_at, updated_at) "
+            "VALUES (?, 'Synthetic race', ?, 'Run', 'A', '', '', '', '', 'now', 'now')",
+            (race_id, day),
+        )
+
+
+def _sync() -> dict[str, Any]:
+    return {
+        "reason": "Synthetic sync",
+        "_request": _request(
+            ["local_competitions", "intervals_sync"],
+            target="intervals",
+            remote_write=True,
+            sync_scope=None,
+        ),
+    }
+
+
+def _refresh() -> dict[str, Any]:
+    return {"_request": _request(["weather_refresh"], target="weather")}
+
+
+def _jobs() -> dict[str, tuple[str, str | None]]:
+    with server.database_manager().reader() as db:
+        rows = db.execute("SELECT id, status, error_class FROM sync_jobs").fetchall()
+    return {row["id"]: (row["status"], row["error_class"]) for row in rows}
+
+
+def _steps(result: dict[str, Any]) -> list[dict[str, Any]]:
+    with server.database_manager().reader() as db:
+        row = db.execute(
+            "SELECT receipt FROM coach_commands WHERE client_turn_id = ?",
+            (result["receipt"]["mcp_turn_id"],),
+        ).fetchone()
+    return json.loads(row["receipt"])["command_receipts"]
 
 
 def _set_state(state: dict[str, Any]) -> None:

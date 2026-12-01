@@ -193,6 +193,7 @@ class StructuredToolExecutionTests(unittest.TestCase):
         self.proposal_creation.prepare_remote_write.return_value = {
             "payload": {"arguments": bound, "intent": {"bound": True}},
             "details": [],
+            "receipt": {},
         }
         self.tool_dispatch.execute.return_value = {"ok": True, "status": "queued"}
         action = {"intent": "remote_sync", "request": {"remote_write": True}}

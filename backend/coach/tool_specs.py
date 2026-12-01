@@ -610,6 +610,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         PROVIDER_READ_JOB,
         done="Datenabruf beauftragt",
         action="Datenabruf starten",
+        mcp=MCP_FULL,
         requirements=("coach-context-and-provenance/CP6",),
     ),
     ToolSpec(
@@ -619,6 +620,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         REMOTE_INTERVALS,
         done="Plansynchronisierung beauftragt",
         action="Plan synchronisieren",
+        mcp=MCP_FULL,
         requirements=(
             "training-library/TL10",
             "training-library/TL11",
@@ -637,6 +639,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         REMOTE_GARMIN,
         done="Garmin-Einheiten beauftragt",
         action="Kraft- und Laufeinheiten an Garmin senden",
+        mcp=MCP_FULL,
         requirements=(
             "garmin-strength-workout-push/Explicit Garmin strength push",
             CA5,
@@ -649,6 +652,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         REMOTE_INTERVALS,
         done="Wettkampfsynchronisierung beauftragt",
         action="Wettkämpfe synchronisieren",
+        mcp=MCP_FULL,
         requirements=(
             "competitions-and-seasons/CS5",
             CA5,

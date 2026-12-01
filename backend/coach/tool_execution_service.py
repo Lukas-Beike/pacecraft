@@ -9,10 +9,7 @@ from typing import Any
 
 from backend.coach.activity_read_tools import NAMED_ACTIVITY_ID, named_activity_id
 from backend.coach.clarification import CoachClarificationService
-from backend.coach.proposal_creation import (
-    CoachProposalCreationService,
-    remote_removal_lines,
-)
+from backend.coach.proposal_creation import CoachProposalCreationService
 from backend.coach.read_tools import (
     NAMED_FOOD_SOURCES,
     athlete_request_text,
@@ -123,7 +120,7 @@ class CoachStructuredToolExecutionService:
                 return {"ok": True, "status": "cancelled"}
             if name == "apply_training_patch":
                 return self._training_patch.apply(arguments, action)
-            removals: list[str] = []
+            extras: dict[str, Any] = {}
             if (
                 action.get("intent") == "remote_sync"
                 and (action.get("request") or {}).get("remote_write") is True
@@ -135,7 +132,9 @@ class CoachStructuredToolExecutionService:
                 }
                 # The athlete's named sync is the approval (#2342); only an
                 # explicit Garmin removal, or a retry of one, still asks on a card.
-                if self._proposal_creation.removes_garmin_workouts(name, arguments):
+                if self._proposal_creation.removes_garmin_workouts(
+                    name, arguments, action
+                ):
                     proposal = self._proposal_creation.create_remote_write(
                         name, arguments, action, **binding
                     )
@@ -148,7 +147,7 @@ class CoachStructuredToolExecutionService:
                 if accepted is not None:
                     arguments = {**arguments, PLAN_FINDINGS_ARGUMENT: accepted}
                 action = prepared["payload"]["intent"]
-                removals = remote_removal_lines(prepared["details"])
+                extras = prepared["receipt"]
             result = self._tool_dispatch.execute(
                 name,
                 arguments,
@@ -159,4 +158,4 @@ class CoachStructuredToolExecutionService:
                 sync_job_ids=sync_job_ids,
                 cancel_event=cancel_event,
             )
-            return {**result, "remote_removals": removals} if removals else result
+            return {**result, **extras} if extras else result

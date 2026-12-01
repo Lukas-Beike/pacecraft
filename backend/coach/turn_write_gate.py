@@ -126,7 +126,8 @@ MCP_CAP_GUIDANCE = (
 # The rolling 24-hour caps of a full credential (#4402).
 MCP_FULL_CAP_GUIDANCE = (
     "Das Vollzugriff-Limit der letzten 24 Stunden ist erreicht (3 Planänderungen "
-    "in großem Umfang, 3 Freigaben); in der Pacecraft-App weitermachen."
+    "in großem Umfang, 3 Freigaben, 4 Synchronisierungen, 4 Datenabrufe); in der "
+    "Pacecraft-App weitermachen."
 )
 
 

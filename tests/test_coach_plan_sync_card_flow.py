@@ -890,6 +890,180 @@ class RetryByJobProviderTests(unittest.TestCase):
                 self.assertEqual("failed", job_status(self.flow, job["id"]))
 
 
+def _mcp(call: dict[str, Any]) -> dict[str, Any]:
+    """The call as a full MCP credential runs it: no athlete message (#4402)."""
+    request = {**call["action"]["request"], "source_message_ids": [-1]}
+    return {**call, "action": {**call["action"], "request": request, "mcp_full": True}}
+
+
+def _add_unit(flow: CardFlow, local_id: str, day: str, **fields: Any) -> None:
+    """A virtual ride, or with ``fields`` a hidden or linked one."""
+    payload = {"name": f"Ride {day}", "date": day, "type": "VirtualRide", **fields}
+    with flow.database.unit_of_work() as db:
+        db.execute(
+            "INSERT INTO planned_units (local_id, payload, sync_dirty, sync_state, "
+            "revision, tombstone, created_at, updated_at) "
+            "VALUES (?, ?, 1, 'local', 1, 0, 'now', 'now')",
+            (local_id, json.dumps(payload, sort_keys=True)),
+        )
+
+
+def _link_to_garmin(flow: CardFlow, *local_ids: str) -> None:
+    with flow.database.unit_of_work() as db:
+        for local_id in local_ids:
+            db.execute(
+                "INSERT INTO remote_links (entity_kind, local_id, provider, "
+                "remote_id, sync_state) VALUES ('planned_unit', ?, 'garmin', ?, "
+                "'synced')",
+                (local_id, "garmin-" + local_id),
+            )
+
+
+def _ride_sync(flow: CardFlow, *ids: str) -> dict[str, Any]:
+    return _mcp(
+        prepared_call(
+            flow,
+            "start_intervals_plan_sync",
+            {"entries": unit_entries(flow, list(ids))},
+            plan_sync_request(
+                ["intervals_sync", *(f"planned_unit:{local_id}" for local_id in ids)]
+            ),
+        )
+    )
+
+
+def _garmin_removal(flow: CardFlow, *ids: str) -> dict[str, Any]:
+    return _mcp(
+        prepared_call(
+            flow,
+            "push_strength_to_garmin",
+            {"entries": [{"local_id": local_id, "remove": True} for local_id in ids]},
+            request_for(
+                "garmin",
+                ["garmin_sync", *(f"planned_unit:{local_id}" for local_id in ids)],
+                sync_scope=SELECTED,
+            ),
+        )
+    )
+
+
+def _unit_id(index: int) -> str:
+    return f"00000000-0000-4000-8000-{index:012d}"
+
+
+class McpFullSyncBoundsTests(unittest.TestCase):
+    """A full MCP credential's sync (#4402): no card, units dated today to 28
+    days ahead (2026-11-09 to 2026-12-07 here), at most 14 deletions at
+    Intervals.icu and 7 removals of the app's own Garmin workouts, refused
+    before anything is queued."""
+
+    def setUp(self) -> None:
+        self.flow = wire_card_flow(self)
+
+    def refused(self, call: dict[str, Any]) -> None:
+        with self.assertRaises(AppError) as caught:
+            run_in_turn(self.flow, call)
+        self.assertEqual("mcp_sync_bounds", caught.exception.reason)
+        self.assertIn("Pacecraft-App", str(caught.exception))
+        self.assertEqual([], queued_jobs(self.flow))
+        self.assertEqual(0, card_count(self.flow))
+
+    def test_a_sync_in_its_window_runs_without_a_card_and_counts_its_effects(
+        self,
+    ) -> None:
+        linked = _unit_id(901)
+        _add_unit(self.flow, linked, "2026-11-20", remote_event_id="e-901")
+        # A replaced ride whose event the sync removes (#2373).
+        _add_unit(
+            self.flow, _unit_id(902), "2026-11-21", archived=True, remote_event_id="e2"
+        )
+        # A run Intervals.icu skips is not counted.
+        result = run_in_turn(self.flow, _ride_sync(self.flow, WEEK[4][0], linked))
+        self.assertEqual("queued", result["status"], result)
+        self.assertEqual(
+            {"created": 1, "changed": 1, "deleted": 1}, result["sync_counts"]
+        )
+        self.assertEqual(0, card_count(self.flow))
+        self.assertEqual(1, len(queued_jobs(self.flow, "plan_push")))
+        skipped = run_in_turn(self.flow, _ride_sync(self.flow, WEEK[1][0]))
+        self.assertEqual(0, skipped["sync_counts"]["created"])
+
+    def test_a_unit_or_leftover_outside_the_window_refuses_the_sync(self) -> None:
+        for day, fields in (
+            ("2026-12-08", {}),
+            ("2026-11-08", {}),
+            ("2026-12-20", {"archived": True, "remote_event_id": "e-late"}),
+        ):
+            with self.subTest(day=day, fields=fields):
+                self.flow = wire_card_flow(self)
+                _add_unit(self.flow, _unit_id(903), day, **fields)
+                chosen = WEEK[4][0] if fields else _unit_id(903)
+                self.refused(_ride_sync(self.flow, chosen))
+
+    def test_at_most_14_intervals_deletions_per_sync(self) -> None:
+        for leftovers, allowed in ((14, True), (15, False)):
+            with self.subTest(leftovers=leftovers):
+                self.flow = wire_card_flow(self)
+                for index in range(leftovers):
+                    _add_unit(
+                        self.flow,
+                        _unit_id(100 + index),
+                        "2026-11-25",
+                        local_deleted=True,
+                        remote_event_id=f"e-{index}",
+                    )
+                call = _ride_sync(self.flow, WEEK[4][0])
+                if not allowed:
+                    self.refused(call)
+                    continue
+                result = run_in_turn(self.flow, call)
+                self.assertEqual(14, result["sync_counts"]["deleted"])
+
+    def test_a_garmin_removal_takes_only_own_future_workouts_up_to_seven(
+        self,
+    ) -> None:
+        _link_to_garmin(self.flow, STRENGTH_IDS[0])
+        result = run_in_turn(self.flow, _garmin_removal(self.flow, STRENGTH_IDS[0]))
+        self.assertEqual("queued", result["status"], result)
+        self.assertEqual(
+            {"created": 0, "changed": 0, "deleted": 1}, result["sync_counts"]
+        )
+        self.assertEqual(0, card_count(self.flow))
+        # Sent workouts of units that cannot be sent any more: the send removes
+        # them along with the chosen one.
+        leftovers = [(_unit_id(910 + index), "2026-11-30") for index in range(7)]
+        for case, removed, extra, allowed in (
+            ("never sent", STRENGTH_IDS[1], [], False),
+            ("past day", STRENGTH_IDS[0], [(_unit_id(904), "2026-11-01")], False),
+            ("seven", STRENGTH_IDS[0], leftovers[:6], True),
+            ("eight", STRENGTH_IDS[0], leftovers, False),
+        ):
+            with self.subTest(case=case):
+                self.flow = wire_card_flow(self)
+                _link_to_garmin(self.flow, STRENGTH_IDS[0])
+                for local_id, day in extra:
+                    _add_unit(self.flow, local_id, day, type="WeightTraining")
+                    _link_to_garmin(self.flow, local_id)
+                call = _garmin_removal(self.flow, removed)
+                if not allowed:
+                    self.refused(call)
+                    continue
+                result = run_in_turn(self.flow, call)
+                self.assertEqual(7, result["sync_counts"]["deleted"])
+
+    def test_a_competition_sync_keeps_to_the_window(self) -> None:
+        result = run_in_turn(self.flow, _mcp(_competition_call(self.flow)))
+        self.assertEqual(
+            {"created": 1, "changed": 0, "deleted": 0}, result["sync_counts"]
+        )
+        self.flow = wire_card_flow(self)
+        with self.flow.database.unit_of_work() as db:
+            db.execute(
+                "UPDATE competitions SET event_date='2027-03-01' WHERE id=?", (RACE,)
+            )
+        self.refused(_mcp(_competition_call(self.flow)))
+
+
 class ProviderRefreshByCoachTests(unittest.TestCase):
     """A read-only refresh needs no card; each Coach refresh target reaches the queue."""
 

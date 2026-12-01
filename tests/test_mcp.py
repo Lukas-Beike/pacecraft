@@ -67,8 +67,12 @@ _FULL = {
     "apply_training_changes",
     "commit_training_plan",
     "preview_adaptive_replan",
+    "push_strength_to_garmin",
     "replace_training_plan",
     "stage_training_plan",
+    "start_intervals_plan_sync",
+    "start_provider_refresh",
+    "sync_competitions",
 }
 _LOCAL_READS = {
     "read_coach_context",
@@ -326,13 +330,21 @@ class SurfaceTests(unittest.TestCase):
             with self.subTest(tool=spec.name):
                 if spec.mcp is None:
                     continue
-                # No delete, remote or control effect for any scope; whole
-                # plans and approvals only for Vollzugriff (D6, #4402).
+                # No delete or control effect for any scope; whole plans,
+                # approvals, the bounded syncs and a refresh only for
+                # Vollzugriff (D6, #4402).
                 self.assertFalse(spec.deletes)
-                self.assertNotIn(spec.effect, {"remote_write", "control"})
+                self.assertNotEqual(spec.effect, "control")
                 if spec.mcp != "full":
                     self.assertFalse(spec.whole_plan or spec.needs_approval)
-                    self.assertNotEqual(spec.effect, "conditional_remote_write")
+                    self.assertNotIn(
+                        spec.effect,
+                        {
+                            "remote_write",
+                            "conditional_remote_write",
+                            "provider_read_job",
+                        },
+                    )
                 self.assertNotEqual(spec.name, "search_web_for_product_values")
                 if spec.external_food_lookup:
                     self.assertEqual(spec.mcp, "read_write")
@@ -380,36 +392,29 @@ class SurfaceTests(unittest.TestCase):
     ) -> None:
         writes = Mock()
         writes.call.return_value = {"ok": True}
+        fields = [
+            "source_message_ids",
+            "target",
+            "summary",
+            "remote_write",
+            "sync_scope",
+        ]
         dialogue = [
             {
-                "name": "save_checkin",
+                "name": name,
                 "description": "",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "_request": {
                             "type": "object",
-                            "properties": {
-                                field: {}
-                                for field in (
-                                    "source_message_ids",
-                                    "target",
-                                    "summary",
-                                    "remote_write",
-                                    "sync_scope",
-                                )
-                            },
-                            "required": [
-                                "source_message_ids",
-                                "target",
-                                "summary",
-                                "remote_write",
-                                "sync_scope",
-                            ],
+                            "properties": {field: {} for field in fields},
+                            "required": list(fields),
                         }
                     },
                 },
             }
+            for name in ("save_checkin", "start_intervals_plan_sync")
         ]
         surface = mcp_surface.McpCoachSurface(
             lambda: dialogue, lambda: self.read_tools, lambda: writes
@@ -422,6 +427,15 @@ class SurfaceTests(unittest.TestCase):
         request = tool["inputSchema"]["properties"]["_request"]
         self.assertEqual(set(request["properties"]), {"target", "summary"})
         self.assertEqual(request["required"], ["target", "summary"])
+        # A full credential's sync names its own sync fields (#4402).
+        sync = next(
+            item
+            for item in surface.tools("full")
+            if item["name"] == "start_intervals_plan_sync"
+        )
+        self.assertEqual(
+            sync["inputSchema"]["properties"]["_request"]["required"], fields[1:]
+        )
         self.assertFalse(tool["annotations"]["readOnlyHint"])
         self.assertEqual(
             surface.call(
@@ -514,8 +528,7 @@ class SurfaceTests(unittest.TestCase):
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
-        for orphan in ("days=30", "current-data refresh", "very next Coach Chat"):
-            self.assertNotIn(orphan, core)
+        self.assertNotIn("very next Coach Chat", core)
         self.assertEqual(re.findall(r"(?m)^\d+[a-z]?\.\s+\d+[a-z]?\.\s", core), [])
 
     def test_skills_are_built_from_the_coach_texts(self) -> None:
@@ -594,6 +607,8 @@ class EndpointTests(unittest.TestCase):
         ]
         self.gate = SimpleNamespace(operation=nullcontext)
         self.logger = Mock()
+        self.writes = Mock()
+        self.writes.recent_turns.return_value = []
         self.routes = McpRoutes(
             lambda: self.config,
             lambda: cast(Any, self.auth),
@@ -602,6 +617,7 @@ class EndpointTests(unittest.TestCase):
             self.gate,
             self.logger,
             "9.9.9",
+            writes=lambda: self.writes,
         )
 
     def _post(self, body: Any, token: str | None, **options: Any) -> SimpleNamespace:
@@ -1023,6 +1039,8 @@ class EndpointTests(unittest.TestCase):
         path = f"/api/settings/mcp/{created['credential']['id']}/revoke"
         dispatch_route(self.routes, revoke, path, method="POST")
         self.assertIsNone(self.store.verify(created["token"]))
+        # Its queued MCP jobs are cancelled with it (#4402).
+        self.writes.cancel_jobs.assert_called_once_with(created["credential"]["id"])
 
     def test_a_full_credential_names_an_allowed_client_and_is_bound_to_it(
         self,
