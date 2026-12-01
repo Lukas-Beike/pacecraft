@@ -50,6 +50,13 @@ VOLUME_ML: dict[str, Any] = {
     "maximum": 10000,
     "description": "Drink volume in ml when the athlete states it; omit otherwise.",
 }
+# A product's usual portion and package size, in its basis unit (#4446).
+SIZE_AMOUNT: dict[str, Any] = {
+    "type": ["number", "null"],
+    "exclusiveMinimum": 0,
+    "maximum": 10000,
+}
+SIZE_UNIT: dict[str, Any] = {"type": ["string", "null"], "enum": ["g", "ml", None]}
 
 # Unit, template and library names (#2258): the Coach writes them short.
 UNIT_NAME: dict[str, Any] = {
@@ -1733,11 +1740,15 @@ def build_structured_tool_schemas(
         },
         "source_url": {"type": "string", "maxLength": 500},
         "external_id": {"type": "string", "maxLength": 200},
+        "portion_amount": SIZE_AMOUNT,
+        "portion_unit": SIZE_UNIT,
+        "package_amount": SIZE_AMOUNT,
+        "package_unit": SIZE_UNIT,
     }
     COACH_STRUCTURED_TOOLS.append(
         _canonical_coach_tool(
             "save_nutrition_product",
-            "Save or update one reusable local food product when the athlete asks to save it and its name, source, basis and nutrients are known; values from a photo or online source need the athlete's review first. This does not record consumption. Preserve source provenance; use id only for the exact product read first.",
+            "Save or update one reusable local food product when the athlete asks to save it and its name, source, basis and nutrients are known; values from a photo or online source need the athlete's review first. This does not record consumption. Preserve source provenance; use id only for the exact product read first. portion_amount/portion_unit and package_amount/package_unit are the usual portion and the package size, each in the basis unit (g or ml; none for a product per portion; null empties). A stored database product (id off:, yazio: or bls:, scope nutrition_product:<id>) keeps its name, EAN and basis: send them unchanged; only its nutrients and sizes change and stay the athlete's own over a re-check.",
             {
                 "payload": {
                     "type": "object",
