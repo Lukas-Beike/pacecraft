@@ -233,11 +233,18 @@ class CoachAdaptiveApplyTests(unittest.TestCase):
         self.illness_sync.apply_local.assert_not_called()
         # A stale apply made no illness decision: nothing to announce.
         self.illness_sync.apply_local.return_value = {
-            "status": "partial",
+            "status": "stale",
             "stale": ["unit-1"],
         }
         stale = apply("end_pause", ends_pause=True, pending=False)
         self.assertNotIn("mcp_illness_action", stale)
+        # A partial apply is also stale, but it made the decision (Gitar, #4437).
+        self.illness_sync.apply_local.return_value = {
+            "status": "partial",
+            "stale": ["unit-1"],
+        }
+        partial = apply("end_pause", ends_pause=True, pending=False)
+        self.assertEqual(partial["mcp_illness_action"]["action"], "end_pause")
         self.illness_sync.apply_local.return_value = {"status": "applied", "stale": []}
         ended = apply("end_pause", ends_pause=True, pending=False)
         self.assertEqual(

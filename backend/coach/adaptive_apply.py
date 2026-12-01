@@ -103,11 +103,9 @@ class CoachAdaptiveApplyService:
             self._require_next_message(latest, intent, client_turn_id)
         sync_flag = bool(sync_illness)
         applied, notes = self._apply_checked(adjustment_id, arguments)
-        # Only an apply that took effect made the illness decision (#4432).
-        took_effect = not applied.get("stale") and applied.get("status") in {
-            "applied",
-            "partial",
-        }
+        # Only an apply that took effect made the illness decision (#4432): a
+        # partial apply is also stale, so its status decides, never the flag.
+        took_effect = applied.get("status") in {"applied", "partial"}
         result = {
             "ok": True,
             **self._illness_sync.complete(applied, sync_illness_to_intervals=sync_flag),
