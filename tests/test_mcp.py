@@ -61,6 +61,15 @@ _READ_WRITE = {
     "update_nutrition_entry",
     "update_training_plan",
 }
+# Vollzugriff's own tools (#4402).
+_FULL = {
+    "apply_adaptive_replan",
+    "apply_training_changes",
+    "commit_training_plan",
+    "preview_adaptive_replan",
+    "replace_training_plan",
+    "stage_training_plan",
+}
 _LOCAL_READS = {
     "read_coach_context",
     "read_profile",
@@ -189,8 +198,12 @@ class CredentialStoreTests(unittest.TestCase):
         verified = self.store.verify(token, "192.168.1.30")
         assert verified is not None
         self.assertEqual(verified["scope"], "full")
-        self.assertEqual(self.store.scope_of(verified["id"]), "full")
-        self.assertTrue(self.store.may_write(verified["id"]))
+        # The write lock's re-check reads the store and the bound client.
+        self.assertEqual(
+            self.store.authority_of(verified["id"], "192.168.1.30"), "full"
+        )
+        self.assertIsNone(self.store.authority_of(verified["id"], "192.168.1.31"))
+        self.assertIsNone(self.store.authority_of(verified["id"], None))
         # 30 idle days, not 90.
         self.clock.value += 31 * 86400
         self.assertIsNone(self.store.verify(token, "192.168.1.30"))
@@ -198,10 +211,10 @@ class CredentialStoreTests(unittest.TestCase):
     def test_only_a_valid_read_write_credential_may_write(self) -> None:
         reader = self.store.create("Phone", "read")["credential"]["id"]
         writer = self.store.create("Desktop", "read_write")["credential"]["id"]
-        self.assertFalse(self.store.may_write(reader))
-        self.assertTrue(self.store.may_write(writer))
+        self.assertIsNone(self.store.authority_of(reader, None))
+        self.assertEqual(self.store.authority_of(writer, None), "read_write")
         self.store.revoke(writer)
-        self.assertFalse(self.store.may_write(writer))
+        self.assertIsNone(self.store.authority_of(writer, None))
 
     def test_a_revoke_between_read_and_write_authenticates_nothing(self) -> None:
         token = self.store.create("Desktop", "read")["token"]
@@ -306,15 +319,20 @@ class SurfaceTests(unittest.TestCase):
             {name for name, level in MCP_SCOPES.items() if level == "read_write"},
             _READ_WRITE,
         )
+        self.assertEqual(
+            {name for name, level in MCP_SCOPES.items() if level == "full"}, _FULL
+        )
         for spec in TOOL_SPECS:
             with self.subTest(tool=spec.name):
                 if spec.mcp is None:
                     continue
-                # No delete, whole-plan, approval, remote or control effect (D6).
-                self.assertFalse(spec.deletes or spec.whole_plan or spec.needs_approval)
-                self.assertNotIn(
-                    spec.effect, {"remote_write", "conditional_remote_write", "control"}
-                )
+                # No delete, remote or control effect for any scope; whole
+                # plans and approvals only for Vollzugriff (D6, #4402).
+                self.assertFalse(spec.deletes)
+                self.assertNotIn(spec.effect, {"remote_write", "control"})
+                if spec.mcp != "full":
+                    self.assertFalse(spec.whole_plan or spec.needs_approval)
+                    self.assertNotEqual(spec.effect, "conditional_remote_write")
                 self.assertNotEqual(spec.name, "search_web_for_product_values")
                 if spec.external_food_lookup:
                     self.assertEqual(spec.mcp, "read_write")
@@ -423,6 +441,7 @@ class SurfaceTests(unittest.TestCase):
         # Nested private keys (a unit's _computed_hard) are dropped too.
         writes.call.assert_called_once_with(
             "c1",
+            None,
             "save_checkin",
             {"_request": {"target": "local"}, "payload": {"units": [{"name": "Run"}]}},
         )
@@ -491,7 +510,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "2"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "3"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
@@ -510,7 +529,7 @@ class SurfaceTests(unittest.TestCase):
             with self.subTest(skill=name):
                 text = mcp_surface.read_skill_file(f"skill://{name}/SKILL.md")["text"]
                 self.assertTrue(text.startswith(f"---\nname: {name}\ndescription: "))
-                self.assertIn('metadata:\n  version: "2"\n---', text)
+                self.assertIn('metadata:\n  version: "3"\n---', text)
                 self.assertIn("Start with read_context_pack and task ", text)
                 self.assertIn(source, text)
                 rules = mcp_surface.read_skill_file(f"skill://{name}/coach-rules.md")[
@@ -1101,6 +1120,40 @@ class EndpointTests(unittest.TestCase):
         # Ten failures from that address: the next answers 429, nothing refunded.
         self.assertEqual(self._status(listed, token, peer="192.168.1.31"), 429)
         self.assertEqual(self.routes._usage.summary()["wrong_peer"], 10)
+
+    def test_a_full_credential_is_told_and_its_calls_carry_the_peer(self) -> None:
+        # The mcp_action push on a wrong peer, the card's warning without a
+        # push device, and the socket peer for the write lock (#4402).
+        push = Mock()
+        push.state.return_value = {"subscribed": False}
+        self.routes._push = lambda: push
+        self.routes._own_addresses = lambda: {"192.168.1.99"}
+        self.config = make_config(
+            app_password=PASSWORD, mcp_allowed_networks=_networks("192.168.1.0/24")
+        )
+        token = self._create_full("192.168.1.30").send_json.call_args.args[1]["token"]
+        listed = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        self.assertEqual(self._status(listed, token, peer="192.168.1.31"), 401)
+        (notification,) = push.notify.call_args.args
+        self.assertEqual(notification.type, "mcp_action")
+        self.assertEqual(notification.body, "Vollzugriff von fremder Adresse abgelehnt")
+        listing = _handler(None)
+        dispatch_route(self.routes, listing, "/api/settings/mcp")
+        self.assertIs(listing.send_json.call_args.args[1]["push_subscribed"], False)
+        # A failing push never changes the answer.
+        push.notify.side_effect = RuntimeError("offline")
+        self.assertEqual(self._status(listed, token, peer="192.168.1.31"), 401)
+        surface = Mock()
+        surface.call.return_value = {"ok": True}
+        self.routes._surface = surface
+        called = {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "save_checkin", "arguments": {}},
+        }
+        self.assertEqual(self._status(called, token, peer="192.168.1.30"), 200)
+        self.assertEqual(surface.call.call_args.args[-1], "192.168.1.30")
 
 
 class ExampleTests(unittest.TestCase):

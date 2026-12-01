@@ -424,7 +424,7 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_daily_budget_holds_across_turns`
 
 ### Requirement: MD14 Full-access MCP credential
-The system SHALL offer a third MCP credential scope `full` ("Vollzugriff", athlete decision 2026-11-30, #4402): created with `APP_PASSWORD`, `confirm_full: true` and one client address inside `MCP_ALLOWED_NETWORKS`, at most one at a time, expiring after 30 idle days, never upgraded in place, and refused from any socket peer but its bound client before its last use is touched; until its own tools arrive it offers the `read_write` surface.
+The system SHALL offer a third MCP credential scope `full` ("Vollzugriff", athlete decision 2026-11-30, #4402): created with `APP_PASSWORD`, `confirm_full: true` and one client address inside `MCP_ALLOWED_NETWORKS`, at most one at a time, expiring after 30 idle days, never upgraded in place, and refused from any socket peer but its bound client before its last use is touched; under the write lock each call re-reads its scope and bound client from the store.
 
 #### Scenario: Creating a full credential
 - **WHEN** the athlete creates a `full` credential with the app password, the confirmation and a client address
@@ -442,13 +442,70 @@ The system SHALL offer a third MCP credential scope `full` ("Vollzugriff", athle
 - **WHEN** a full credential is unused for 30 days
 - **THEN** it authenticates nothing and is removed, while `read` and `read_write` keep 90 days
 
-Pending: the scope and bound-peer re-check under the write lock and the informational push for wrong-peer attempts follow with the full authority (#4402 E2); revoking a full credential cancels its queued MCP-started jobs with the first tool that can start one (#4402 E3).
+#### Scenario: Re-checked under the write lock
+- **WHEN** a full credential's write call runs after the credential was revoked or expired, or from another socket peer than its bound client
+- **THEN** the authority read from the store under the write lock is none, the call is refused with 401 and nothing is written
+
+#### Scenario: Wrong peer told
+- **WHEN** a valid full token arrives from another socket peer
+- **THEN** besides the 401 an `mcp_action` push "Vollzugriff von fremder Adresse abgelehnt" is sent at most once an hour; a failed push never changes the answer
+
+Pending: revoking a full credential cancels its queued MCP-started jobs with the first tool that can start one (#4402 E3).
 
 Evidence:
+- `backend/coach/mcp_credentials.py:McpCredentialStore.authority_of`
 - `backend/coach/mcp_credentials.py:McpCredentialStore.create`
 - `backend/coach/mcp_credentials.py:McpCredentialStore.verify`
+- `backend/coach/mcp_writes.py:McpWriteService.call`
 - `backend/http_api/mcp.py:McpRoutes._client_address`
+- `backend/http_api/mcp.py:McpRoutes._credential`
 - `public/provider-connections.js:mcpCredentialRow`
 - `tests/provider-connections.test.cjs:a Vollzugriff credential shows its marked chip and its client`
 - `tests/test_mcp.py:CredentialStoreTests.test_a_full_credential_is_confirmed_single_and_bound`
+- `tests/test_mcp.py:EndpointTests.test_a_full_credential_is_told_and_its_calls_carry_the_peer`
 - `tests/test_mcp.py:EndpointTests.test_a_full_credential_names_an_allowed_client_and_is_bound_to_it`
+- `tests/test_mcp_writes.py:McpWriteTests.test_the_authority_is_read_from_the_store_with_its_bound_client`
+
+### Requirement: MD15 Full-scope caps, snapshots and visibility
+The system SHALL cap a full credential's operations over a rolling 24 hours across credentials, reserved under the write lock before the call runs and never refunded: 3 bulk operations (whole plans included) and 3 approvals (#4402); SHALL keep an undo snapshot of the planning rows each bulk call changes; and SHALL mark its turns "Vollzugriff" and announce bulk calls, approvals and cap hits with an `mcp_action` push that has no switch.
+
+#### Scenario: Cap reached
+- **WHEN** a full credential's bulk call or approval would pass its rolling 24-hour cap
+- **THEN** it is denied before it runs with `cap_exceeded` and guidance naming the app, the diagnostics count the cap hit, an `mcp_action` push names it, and a bulk call's records count against the tool's own limits, not the domain record budget
+
+#### Scenario: Undo snapshot
+- **WHEN** a full credential's bulk call commits
+- **THEN** the rows it changed (as they were, and the digest of what it left) are kept under `mcp_snapshot:<turn>` with the receipt keeping only that reference and its sha256; an entry over 2 MiB, a turn over 4 MiB or a failed store refuses the call with nothing written; snapshots stay 30 days and the newest 3 always, and the local data purge deletes them with the key/value table
+
+#### Scenario: Undo from the snapshot
+- **WHEN** the athlete undoes an MCP turn with snapshotted calls
+- **THEN** the planning rows are restored newest call first, all-or-nothing, and the undo refuses when a row or its remote links changed since the call; a single undo of one of that call's change-history entries afterwards fails without a write
+
+#### Scenario: A bulk call's own turn
+- **WHEN** a full credential's bulk or whole-plan call runs while an MCP turn is open, or another write follows it
+- **THEN** the call opens and closes its own MCP turn, so a later untracked write or approval never makes its snapshot unreachable
+
+#### Scenario: Visible afterwards
+- **WHEN** a full credential's call is a step of an MCP turn
+- **THEN** "Änderungen über MCP" marks the turn "Vollzugriff", and the card warns while a full credential exists and no device receives push
+
+Pending: the caps, bounds and pushes of remote syncs and refreshes follow with their tools (#4402 E3).
+
+Evidence:
+- `backend/coach/mcp_snapshots.py:McpSnapshotStore.restore`
+- `backend/coach/mcp_snapshots.py:McpSnapshotStore.store`
+- `backend/coach/mcp_writes.py:McpWriteService._admit`
+- `backend/coach/mcp_writes.py:McpWriteService._reserve`
+- `backend/coach/mcp_writes.py:McpWriteService.recent_turns`
+- `backend/coach/turn_undo.py:CoachTurnUndoService.undo`
+- `backend/push/service.py:mcp_action`
+- `public/provider-connections.js:renderMcpCredentials`
+- `tests/provider-connections.test.cjs:a Vollzugriff turn is marked and the card warns without a push device`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_bulk_call_keeps_its_own_turn_whatever_is_written_next`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_replace_archives_the_one_named_plan_and_undoes_from_its_snapshot`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_snapshot_over_its_limit_refuses_the_call_before_any_write`
+- `tests/test_mcp_writes.py:McpWriteTests.test_an_undo_refuses_a_plan_changed_since_and_keeps_everything`
+- `tests/test_mcp_writes.py:McpWriteTests.test_single_undos_of_a_restored_bulk_call_fail_without_a_write`
+- `tests/test_mcp_writes.py:McpWriteTests.test_snapshots_are_kept_30_days_and_always_the_newest_three`
+- `tests/test_mcp_writes.py:McpWriteTests.test_the_rolling_caps_deny_before_running_and_tell_the_athlete`
+- `tests/test_push.py:PushServiceTests.test_the_mcp_action_push_has_no_switch_and_is_always_sent`

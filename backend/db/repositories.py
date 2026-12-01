@@ -934,11 +934,16 @@ class KeyValueRepository:
         # substr, not LIKE: "_" in a prefix would match any character.
         db.execute("DELETE FROM kv WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
 
-    def delete_prefix_before(self, db: Any, prefix: str, cutoff: str) -> None:
-        """Delete the keys of ``prefix`` last written before ``cutoff`` (#3761)."""
+    def delete_prefix_before(
+        self, db: Any, prefix: str, cutoff: str, keep: int = 0
+    ) -> None:
+        """Delete the keys of ``prefix`` last written before ``cutoff`` (#3761),
+        except the ``keep`` newest of them (#4402)."""
         db.execute(
-            "DELETE FROM kv WHERE substr(key, 1, ?) = ? AND updated_at < ?",
-            (len(prefix), prefix, cutoff),
+            "DELETE FROM kv WHERE substr(key, 1, ?) = ? AND updated_at < ? "
+            "AND key NOT IN (SELECT key FROM kv WHERE substr(key, 1, ?) = ? "
+            "ORDER BY updated_at DESC LIMIT ?)",
+            (len(prefix), prefix, cutoff, len(prefix), prefix, keep),
         )
 
 

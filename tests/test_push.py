@@ -22,10 +22,12 @@ from backend.push import web_push
 from backend.push.checks import PushChecks
 from backend.push.events import coach_answer_event, morning_plan_event, unit_line
 from backend.push.service import (
+    MCP_ACTION,
     TYPES,
     Notification,
     PushService,
     diagnostics,
+    mcp_action,
 )
 from backend.weather.recommendations import day_warning
 
@@ -290,6 +292,31 @@ class PushServiceTests(unittest.TestCase):
             diagnostics(self.key_values, self.connection),
             {"subscriptions": 1, "per_type": {"upcoming": {"sent": 1, "failed": 0}}},
         )
+
+    def test_the_mcp_action_push_has_no_switch_and_is_always_sent(self):
+        # A full MCP credential's actions are told whatever the switches (#4402).
+        self.service.subscribe(SUBSCRIPTION)
+        self.service.set_preferences({"types": dict.fromkeys(TYPES, False)})
+        self.assertNotIn(MCP_ACTION, self.service.state()["types"])
+        event = mcp_action("bulk:c1", "Über MCP: Trainingsplan ersetzt")
+        self.assertTrue(self.service.notify(event))
+        self.assertFalse(self.service.notify(event))
+        self.assertEqual(
+            self.sender.sent[-1][1],
+            {
+                "title": "Vollzugriff",
+                "body": "Über MCP: Trainingsplan ersetzt",
+                "url": "#more/connections",
+                "tag": "mcp_action:bulk:c1",
+                "kind": MCP_ACTION,
+            },
+        )
+        self.assertEqual(
+            diagnostics(self.key_values, self.connection)["per_type"],
+            {MCP_ACTION: {"sent": 1, "failed": 0}},
+        )
+        with self.assertRaises(AppError):
+            self.service.set_preferences({"types": {MCP_ACTION: False}})
 
     def test_preferences_default_on_and_refuse_unknown_types(self):
         self.assertEqual(self.service.state()["types"], dict.fromkeys(TYPES, True))

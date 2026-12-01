@@ -580,6 +580,8 @@ function renderMcpCredentials(result) {
   detail.textContent = result?.disabled_reason || "";
   detail.hidden = !result?.disabled_reason;
   $("#mcpCredentialList").replaceChildren(...credentials.map(mcpCredentialRow));
+  // A Vollzugriff acts unseen without a device for its push (#4402).
+  $("#mcpPushWarning").hidden = !(result?.push_subscribed === false && credentials.some((credential) => credential.scope === "full"));
   const names = Object.fromEntries(credentials.map((credential) => [credential.id, credential.label]));
   const turns = Array.isArray(result?.turns) ? result.turns : [];
   $("#mcpTurnList").replaceChildren(...turns.map((turn) => mcpTurnRow(turn, names)));
@@ -592,7 +594,7 @@ function mcpTurnRow(turn, names) {
   const who = (turn.credentials || []).map((id) => names[id] || "widerrufener Zugang").join(", ");
   const changes = { labels, undoable: turn.undoable === true, undone_at: turn.undone_at || null };
   return h("li", "mcp-turn",
-    h("small", "credential-current", [formatTime(turn.changed_at), who].filter(Boolean).join(" · ")),
+    h("small", "credential-current", [formatTime(turn.changed_at), who, turn.full_access ? "Vollzugriff" : ""].filter(Boolean).join(" · ")),
     changesLine({ client_turn_id: turn.client_turn_id }, changes, labels, () => void loadMcpCredentials()));
 }
 

@@ -9,6 +9,14 @@ stay denied. Every other step is the Coach's: request
 validation, preparation, replay, the plan guard, the transaction, the change
 history and the receipt.
 
+A full credential ("Vollzugriff", #4402) also runs the planning bulk changes,
+whole plans and preview approvals ``write_gate.MCP_FULL_ALLOWED`` names, each
+reserved against a rolling 24-hour cap before it runs, each bulk call with an
+undo snapshot (``mcp_snapshots``), each announced by an ``mcp_action`` push.
+Its authority is read from the credential store under the write lock, with its
+bound client. Over any MCP credential a check-in never ends an illness the
+plan guard reads as reported.
+
 All MCP writes share one server-owned turn, a ``coach_commands`` row with the
 ``client_turn_id`` ``mcp:<uuid>``. It opens with a write and closes after
 30 minutes without one or once its whole-turn undo ran. Inside it the Coach's
@@ -21,6 +29,7 @@ while bulk and remote writes stay closed or tightly capped.
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 import uuid
@@ -30,7 +39,14 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from backend import change_history
+from backend.athlete.checkins import reports_complaint
+from backend.coach.authorization import MCP_SOURCE_MESSAGE_ID, MCP_TURN_PREFIX
 from backend.coach.change_receipts import change_summary
+from backend.coach.mcp_snapshots import (
+    RETENTION_SECONDS,
+    McpSnapshotStore,
+    changed_rows,
+)
 from backend.coach.service import command_receipt
 from backend.coach.structured_tool_round import command_step
 from backend.coach.tool_call_metadata import structured_tool_call_metadata
@@ -39,27 +55,30 @@ from backend.coach.tool_failures import CoachStructuredToolFailureService
 from backend.coach.tool_preparation import CoachStructuredToolPreparationService
 from backend.coach.tool_replay import CoachStructuredToolReplayService
 from backend.coach.tool_specs import (
+    APPROVAL_TOOLS,
     EXTERNAL_FOOD_LOOKUP_TOOLS,
+    OPERATION_LABELS,
     PROFILE_MUTATING_TOOLS,
     READ_ONLY_TOOLS,
     TOOL_DOMAIN,
 )
 from backend.coach.turn_write_gate import (
     MCP_CAP_GUIDANCE,
+    MCP_FULL_CAP_GUIDANCE,
     MCP_GUIDANCE,
+    CoachTurnWriteGate,
     CoachWriteGateService,
 )
-from backend.coach.write_gate import record_count
-from backend.db import coach_store
+from backend.coach.write_gate import BULK, record_count
+from backend.db import coach_store, planning_store
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
 from backend.planning.plan_guard_service import illness_confirmation
+from backend.push.service import Notification, mcp_action
 
-MCP_TURN_PREFIX = "mcp:"
+_LOGGER = logging.getLogger("intervals_coach")
 MCP_TURN_INTENT = "mcp_turn"
-# The stored-message id an MCP request names: no athlete message has it.
-MCP_SOURCE_MESSAGE_ID = -1
 TURN_IDLE_SECONDS = 30 * 60
 # An identical call within this window is a client retry and is replayed; a
 # later identical call (a second coffee) is a new entry (#4397 review).
@@ -74,6 +93,10 @@ DOMAIN_BUDGETS = {
     "competition": (5, 5),
 }
 DEFAULT_BUDGET = (10, 10)
+# A full credential's operations per rolling 24 hours, across credentials
+# (#4402): counted when reserved, before the call runs, and never refunded.
+FULL_CAPS = {"bulk": 3, "approval": 3}
+CAP_WINDOW_SECONDS = 24 * 3600
 _STATE_KEY = "mcp_write_state"
 _RATE_LIMITS = {"food": (30, 3600)}
 _RATE_KINDS = dict.fromkeys(EXTERNAL_FOOD_LOOKUP_TOOLS, "food")
@@ -85,15 +108,25 @@ _REPLAYED_NOTICE = (
     "This identical call already ran earlier in this MCP turn; nothing new was "
     "saved. Report the change once."
 )
+_FULL = "full"
 
 
 class McpWriteLimits:
-    """Process-wide: one gated MCP write at a time, checked against the
-    credential store under its lock, and the hourly call counts."""
+    """Process-wide: one gated MCP write at a time, its authority read from the
+    credential store under the lock, the hourly call counts, the plan guard's
+    reported illness an MCP check-in may not end, and the ``mcp_action`` push."""
 
-    def __init__(self, may_write: Callable[[str], bool]) -> None:
+    def __init__(
+        self,
+        authority_of: Callable[[str, str | None], str | None],
+        *,
+        illness: Callable[[], str],
+        notify: Callable[[Notification], Any],
+    ) -> None:
         self.lock = threading.Lock()
-        self.may_write = may_write
+        self.authority_of = authority_of
+        self.illness = illness
+        self.notify = notify
         self.calls: dict[str, list[float]] = {}
 
 
@@ -109,6 +142,21 @@ def _denied(reason: str, message: str) -> dict[str, Any]:
         "gate_reason": reason,
         "message": message,
     }
+
+
+def _flags(full: bool, kind: str | None) -> dict[str, bool]:
+    """The marks a full credential's step keeps: the turn's "Vollzugriff", and
+    a bulk call whose records count against the tool's own limits."""
+    if not full:
+        return {}
+    return {"mcp_full": True, **({"mcp_bulk": True} if kind == "bulk" else {})}
+
+
+def _full_kind(name: str, impact: frozenset[str]) -> str | None:
+    """The capped kind of a full credential's call: bulk, approval or none."""
+    if BULK in impact:
+        return "bulk"
+    return "approval" if name in APPROVAL_TOOLS else None
 
 
 class McpWriteService:
@@ -144,6 +192,9 @@ class McpWriteService:
         self._now = now
         self._new_id = new_id
         self._limits = limits
+        self._snapshots = McpSnapshotStore(key_values)
+        # Pushes wait until the write lock is released (#4402).
+        self._pushes: list[Notification] = []
 
     # -- state -------------------------------------------------------------
 
@@ -157,10 +208,17 @@ class McpWriteService:
     def _open_turn(
         self, db: Any, state: dict[str, Any]
     ) -> tuple[str | None, list[Any]]:
-        """The open turn's id and receipts, or (None, []) when none is open."""
+        """The open turn's id and receipts, or (None, []) when none is open.
+
+        A full credential's bulk call closes its own turn (#4402).
+        """
         turn_id = state.get("turn_id")
         last = float(state.get("last_write_at") or 0)
-        if not isinstance(turn_id, str) or self._now() - last >= TURN_IDLE_SECONDS:
+        if (
+            not isinstance(turn_id, str)
+            or state.get("turn_closed") is True
+            or self._now() - last >= TURN_IDLE_SECONDS
+        ):
             return None, []
         row = coach_store.command_row(db, turn_id, "status, receipt")
         if row is None:
@@ -169,6 +227,25 @@ class McpWriteService:
         if (receipt.get("change_summary") or {}).get("undone_at"):
             return None, []
         return turn_id, list(receipt.get("command_receipts") or [])
+
+    def _closed_bulk_steps(self, db: Any, state: dict[str, Any]) -> list[Any]:
+        """The steps of a bulk call's own turn, closed right after it, for the
+        replay of a client retry only; the next write still opens a new turn."""
+        turn_id = state.get("turn_id")
+        last = float(state.get("last_write_at") or 0)
+        if (
+            state.get("turn_closed") is not True
+            or not isinstance(turn_id, str)
+            or self._now() - last >= REPLAY_SECONDS
+        ):
+            return []
+        row = coach_store.command_row(db, turn_id, "receipt")
+        if row is None:
+            return []
+        receipt = command_receipt(row["receipt"])
+        if (receipt.get("change_summary") or {}).get("undone_at"):
+            return []
+        return list(receipt.get("command_receipts") or [])
 
     def _recent_day(self, value: Any) -> bool:
         """Whether ``value`` is one of the last ``BODY_DAYS`` days up to today."""
@@ -194,6 +271,20 @@ class McpWriteService:
             if isinstance(used, dict)
         }
 
+    def _caps(self, state: dict[str, Any]) -> dict[str, list[float]]:
+        """The full credential's reservations of the last 24 hours, per kind."""
+        stored = state.get("full_caps")
+        stored = stored if isinstance(stored, dict) else {}
+        since = self._now() - CAP_WINDOW_SECONDS
+        return {
+            kind: [
+                float(stamp)
+                for stamp in stored.get(kind) or []
+                if isinstance(stamp, (int, float)) and float(stamp) > since
+            ]
+            for kind in FULL_CAPS
+        }
+
     # -- limits ------------------------------------------------------------
 
     def _rate_limited(self, name: str) -> bool:
@@ -210,26 +301,68 @@ class McpWriteService:
         calls[kind] = [*recent, now]
         return False
 
+    def _reserve(self, kind: str) -> bool:
+        """Reserve one capped operation, committed before the call runs; False
+        when the rolling cap is spent. A reservation is never refunded: a call
+        that fails still counts, which is the safer side."""
+        with self._database_manager().unit_of_work() as db:
+            state = self._state(db)
+            caps = self._caps(state)
+            if len(caps[kind]) >= FULL_CAPS[kind]:
+                return False
+            caps[kind].append(self._now())
+            self._key_values.set(
+                db, _STATE_KEY, json.dumps({**state, "full_caps": caps})
+            )
+        return True
+
+    def _push(self, event: str, body: str) -> None:
+        """Queue the informational push; it is sent after the write lock."""
+        self._pushes.append(mcp_action(event, body))
+
+    def _deliver(self) -> None:
+        """Send the queued pushes; a failed delivery never fails the call."""
+        pushes, self._pushes = self._pushes, []
+        for notification in pushes:
+            try:
+                self._limits.notify(notification)
+            except Exception:  # noqa: BLE001 - informational only
+                _LOGGER.warning(
+                    "MCP push failed", extra={"event": "mcp_push_failed", "context": {}}
+                )
+
     # -- the call ----------------------------------------------------------
 
     def call(
-        self, credential_id: str, name: str, arguments: dict[str, Any]
+        self,
+        credential_id: str,
+        peer: str | None,
+        name: str,
+        arguments: dict[str, Any],
     ) -> dict[str, Any]:
-        """Run one offered non-read tool; denials return a not-performed result."""
+        """Run one offered non-read tool; denials return a not-performed result.
+
+        The authority is decided under the write lock from the credential
+        store alone: its current scope and, for a full credential, its bound
+        client against ``peer`` (#4402).
+        """
         with self._limits.lock:
             limited = self._rate_limited(name)
         if limited:
             raise AppError(
                 429, "Zu viele Aufrufe dieses Werkzeugs.", reason="rate_limited"
             )
-        if name not in TOOL_DOMAIN:
+        if name in READ_ONLY_TOOLS:
             # A food lookup writes nothing: no lock around its network call.
-            return self._call(credential_id, name, arguments)
+            return self._call(credential_id, False, name, arguments)
         with self._limits.lock:
-            # Revoked or downgraded since the request was admitted.
-            if not self._limits.may_write(credential_id):
+            # Revoked, expired or another peer since the request was admitted.
+            authority = self._limits.authority_of(credential_id, peer)
+            if authority is None:
                 raise AppError(401, "Anmeldung erforderlich.", reason="mcp_credential")
-            return self._call(credential_id, name, arguments)
+            result = self._call(credential_id, authority == _FULL, name, arguments)
+        self._deliver()
+        return result
 
     def _request(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """The Coach's request envelope; the server sets provenance and sync."""
@@ -243,21 +376,19 @@ class McpWriteService:
             # Constraints would persist as plan constraints: none over MCP.
             "constraints": [],
             "period": given.get("period"),
+            # No remote write over MCP, a full credential's included (#4402).
             "remote_write": False,
             "sync_scope": None,
         }
 
     def _call(
-        self, credential_id: str, name: str, arguments: dict[str, Any]
+        self, credential_id: str, full: bool, name: str, arguments: dict[str, Any]
     ) -> dict[str, Any]:
         with self._database_manager().reader() as db:
             state = self._state(db)
             turn_id, receipts = self._open_turn(db, state)
+            closed = self._closed_bulk_steps(db, state)
         gated = name in TOOL_DOMAIN
-        domain = str(TOOL_DOMAIN.get(name))
-        used = self._daily(state).get(domain, {})
-        writes, records = used.get("writes", 0), used.get("records", 0)
-        write_budget, record_budget = DOMAIN_BUDGETS.get(domain, DEFAULT_BUDGET)
         if name in BODY_TOOLS and not self._recent_day(arguments.get("date")):
             return _denied(
                 "body_date_outside_window",
@@ -276,7 +407,7 @@ class McpWriteService:
         now = self._now()
         recent = [
             step
-            for step in receipts
+            for step in [*closed, *receipts]
             if now - float(step.get("at") or 0) < REPLAY_SECONDS
         ]
         cached = self._replay.lookup(metadata, recent)
@@ -287,6 +418,8 @@ class McpWriteService:
             "current_user_message_id": MCP_SOURCE_MESSAGE_ID,
         }
         action: dict[str, Any] = {"operation": name}
+        flags = _flags(full, None)
+        kind: str | None = None
         try:
             action = self._preparation.prepare(
                 metadata,
@@ -296,22 +429,25 @@ class McpWriteService:
                 context=context,
                 allow_mutations=True,
             )
-            gate = self._write_gate.open_mcp_turn(receipts)
-            added = record_count(name, metadata["arguments"]) if gated else 0
-            if gated and writes >= write_budget:
-                return _denied("cap_exceeded", MCP_CAP_GUIDANCE)
-            if gated and records + added > record_budget:
-                return _denied("impact_not_confirmed", MCP_GUIDANCE)
-            denial = gate.denial(
-                name, {**metadata["arguments"], "_request": action.get("request")}
-            )
+            gate = self._write_gate.open_mcp_turn(receipts, full=full)
+            gate_arguments = {
+                **metadata["arguments"],
+                "_request": action.get("request"),
+            }
+            kind, denial = self._admit(name, full, gate, gate_arguments, state)
             if denial is not None:
                 return denial
+            # Read by the adaptive apply's MCP approval rule (#4402).
+            action["mcp_full"] = full
+            flags = _flags(full, kind)
+            if kind == "bulk":
+                # Its own MCP turn, so its snapshot stays the turn's whole undo
+                # whatever is written next (#4402).
+                turn_id, receipts = None, []
             result = self._execute(
-                credential_id, metadata, action, context, turn_id, receipts
+                credential_id, metadata, action, context, (turn_id, receipts), flags
             )
             gate.settle(result)
-            return result
         except (AppError, ValueError, TypeError, KeyError) as exc:
             # The Coach's own failure result (with plan findings); a failed
             # write keeps its step on the turn, as in a Coach turn.
@@ -331,8 +467,56 @@ class McpWriteService:
             )
             if gated:
                 with self._database_manager().unit_of_work() as db:
-                    self._record(db, turn_id, steps, result, metadata, credential_id)
+                    self._record(
+                        db, turn_id, steps, result, metadata, credential_id, flags=flags
+                    )
             return result
+        self._announce(kind, name, metadata["call_id"], result)
+        return result
+
+    def _announce(
+        self, kind: str | None, name: str, call_id: str, result: dict[str, Any]
+    ) -> None:
+        """The mcp_action push of a full credential's bulk call or approval."""
+        if kind is None or result.get("ok") is False:
+            return
+        label = (
+            "Vorschlag übernommen"
+            if kind == "approval"
+            else OPERATION_LABELS.get(name, name)
+        )
+        self._push(f"{kind}:{call_id}", f"Über MCP: {label}")
+
+    def _admit(
+        self,
+        name: str,
+        full: bool,
+        gate: CoachTurnWriteGate,
+        arguments: dict[str, Any],
+        state: dict[str, Any],
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        """The call's capped kind and its denial: the day's domain budget, the
+        turn's write gate, then a full credential's rolling cap (#4402)."""
+        kind = _full_kind(name, gate.impact(name, arguments)) if full else None
+        domain = TOOL_DOMAIN.get(name)
+        if domain is not None:
+            used = self._daily(state).get(domain, {})
+            write_budget, record_budget = DOMAIN_BUDGETS.get(domain, DEFAULT_BUDGET)
+            if used.get("writes", 0) >= write_budget:
+                return kind, _denied("cap_exceeded", MCP_CAP_GUIDANCE)
+            # A bulk call's records count against the tool's own limits (#4402).
+            added = 0 if kind == "bulk" else record_count(name, arguments)
+            if used.get("records", 0) + added > record_budget:
+                return kind, _denied("impact_not_confirmed", MCP_GUIDANCE)
+        denial = gate.denial(name, arguments)
+        if denial is not None:
+            return kind, denial
+        if kind is not None and not self._reserve(kind):
+            self._push(
+                f"cap:{kind}:{_iso(self._now())[:13]}", "Über MCP: Limit erreicht"
+            )
+            return kind, _denied("cap_exceeded", MCP_FULL_CAP_GUIDANCE)
+        return kind, None
 
     def _execute(
         self,
@@ -340,10 +524,11 @@ class McpWriteService:
         metadata: dict[str, Any],
         action: dict[str, Any],
         context: dict[str, Any],
-        turn_id: str | None,
-        receipts: list[Any],
+        turn: tuple[str | None, list[Any]],
+        flags: dict[str, bool],
     ) -> dict[str, Any]:
         name = metadata["name"]
+        turn_id, receipts = turn
         gated = name in TOOL_DOMAIN
         recorder: AbstractContextManager[list[dict[str, str]]] = (
             change_history.collect_changes(MCP_TURN_PREFIX + credential_id)
@@ -364,28 +549,51 @@ class McpWriteService:
             # overridden over MCP, whatever accept_plan_findings says.
             illness_confirmation(lambda: False),
         ):
+            # The planning rows a bulk call may change, for its undo (#4402).
+            before = planning_store.snapshot_rows(db) if flags.get("mcp_bulk") else None
+            illness = self._limits.illness() if name == "save_checkin" else ""
             result = self._execution.execute(
                 metadata,
                 action=action,
                 context=context,
-                conversation_id="",
+                # A staged plan belongs to this credential's MCP conversation:
+                # only the same credential commits it (#4402).
+                conversation_id=MCP_TURN_PREFIX + credential_id,
                 client_turn_id=turn_id or "",
                 session_csrf_hash=MCP_TURN_PREFIX + credential_id,
                 sync_job_ids=[],
                 cancel_event=None,
             )
+            if reports_complaint(illness) and not reports_complaint(
+                self._limits.illness()
+            ):
+                # Over MCP a check-in may set or extend an illness, never end
+                # one the plan guard reads as reported (#4402).
+                raise AppError(409, MCP_GUIDANCE, reason="illness_clear_denied")
             if not gated:
                 return result
             # The receipt and the budgets commit with the write, or neither does;
             # a tool that commits on its own (a food lookup inside) gets its own.
             steps = [*receipts, command_step(metadata, action, result, changes)]
+            rows = (
+                changed_rows(before, planning_store.snapshot_rows(db))
+                if before is not None
+                else None
+            )
             with (
                 nullcontext(db)
                 if db is not None
                 else self._database_manager().unit_of_work()
             ) as record_db:
                 turn_id, summary = self._record(
-                    record_db, turn_id, steps, result, metadata, credential_id
+                    record_db,
+                    turn_id,
+                    steps,
+                    result,
+                    metadata,
+                    credential_id,
+                    rows,
+                    flags,
                 )
         return result | {
             "receipt": {
@@ -403,6 +611,8 @@ class McpWriteService:
         result: dict[str, Any],
         metadata: dict[str, Any],
         credential_id: str,
+        snapshot: dict[str, Any] | None = None,
+        flags: dict[str, bool] | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
         """Keep the turn's receipt and spend the budgets, in the caller's transaction."""
         now = self._now()
@@ -414,8 +624,14 @@ class McpWriteService:
             row, known, steps = None, {}, steps[-1:]
             turn_id = None
         turn_id = turn_id or MCP_TURN_PREFIX + self._new_id()
-        # When the step ran, for the replay window.
-        steps = [*steps[:-1], {**steps[-1], "at": now}]
+        # When the step ran, for the replay window; a full credential's mark.
+        step = {**steps[-1], **(flags or {}), "at": now}
+        if snapshot:
+            # Only the reference: the rows stay under their own key (#4402).
+            step["snapshot"] = self._snapshots.store(
+                db, turn_id, snapshot, _iso(now - RETENTION_SECONDS)
+            )
+        steps = [*steps[:-1], step]
         summary = change_summary(steps)
         receipt = {
             "command_receipts": steps,
@@ -445,12 +661,13 @@ class McpWriteService:
             str(TOOL_DOMAIN.get(metadata["name"])), {"writes": 0, "records": 0}
         )
         used["writes"] += 1  # a failed write counts, as in a Coach turn
-        if result.get("ok") is not False:
+        if result.get("ok") is not False and not step.get("mcp_bulk"):
             used["records"] += record_count(metadata["name"], metadata["arguments"])
         state.update(
             {
                 "turn_id": turn_id,
                 "last_write_at": now,
+                "turn_closed": step.get("mcp_bulk") is True,
                 "daily": {"day": self._local_day(), "domains": domains},
             }
         )
@@ -492,6 +709,11 @@ class McpWriteService:
                     "undoable": summary.get("undoable") is True,
                     "undone_at": summary.get("undone_at"),
                     "credentials": list(receipt.get("credentials") or []),
+                    # A step of a full credential marks the turn (#4402).
+                    "full_access": any(
+                        isinstance(step, dict) and step.get("mcp_full") is True
+                        for step in receipt.get("command_receipts") or []
+                    ),
                 }
             )
         return turns

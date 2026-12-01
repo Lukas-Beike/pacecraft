@@ -51,6 +51,9 @@ TYPES: Final = (
     "server_backup",
     "weather",
 )
+# What a full MCP credential did or was refused (#4402): informational, without
+# a switch, so it is on whenever such a credential acts (only it sends one).
+MCP_ACTION: Final = "mcp_action"
 MAX_SUBSCRIPTIONS: Final = 10
 # Sent-event keys are kept this long, longer than any event stays current.
 _SENT_RETENTION_DAYS: Final = 60
@@ -229,7 +232,10 @@ class PushService:
             now = self._now()
             sent |= dict.fromkeys(notification.keys, now.isoformat())
             self._write(db, PUSH_SENT_KEY, _pruned(sent, now))
-            if not new_keys or not self._preferences(db)[notification.type]:
+            on = notification.type == MCP_ACTION or self._preferences(db).get(
+                notification.type
+            )
+            if not new_keys or not on:
                 return None
             return Claim(notification, subscriptions, self._private_key(db), new_keys)
 
@@ -346,9 +352,18 @@ def diagnostics(key_values: Any, db: Any) -> dict[str, Any]:
     return {
         "subscriptions": len(_stored(key_values, db, PUSH_SUBSCRIPTIONS_KEY, [])),
         "per_type": {
-            name: counts[name] for name in TYPES if isinstance(counts.get(name), dict)
+            name: counts[name]
+            for name in (*TYPES, MCP_ACTION)
+            if isinstance(counts.get(name), dict)
         },
     }
+
+
+def mcp_action(event: str, body: str) -> Notification:
+    """The informational push of one full MCP credential event (#4402)."""
+    return Notification(
+        MCP_ACTION, f"{MCP_ACTION}:{event}", "Vollzugriff", body, "#more/connections"
+    )
 
 
 def _subscription(payload: Any) -> dict[str, str]:

@@ -227,7 +227,9 @@ def change_summary(command_receipts: list[dict[str, Any]]) -> dict[str, Any] | N
             )
             continue
         label = coach_effect_label(entry)
-        if not (tool in _FULLY_TRACKED_TOOLS and entry.get("changes")):
+        # A full MCP credential's bulk call is undone from its snapshot (#4402).
+        tracked = tool in _FULLY_TRACKED_TOOLS and entry.get("changes")
+        if not (tracked or isinstance(entry.get("snapshot"), dict)):
             blockers.append((tool, label))
         _append_new(details, _detail_lines(entry))
         if detail := _slot_detail(entry["result"]):

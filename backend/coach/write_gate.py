@@ -46,6 +46,9 @@ from backend.coach.tool_specs import (
     COMPETITION,
     DELETE_TOOLS,
     DISTINCT_RECORD_TOOLS,
+    MCP_FULL,
+    MCP_READ_WRITE,
+    MCP_SCOPES,
     NO_RECORD_TOOLS,
     NUTRITION,
     PLANNING,
@@ -83,6 +86,26 @@ REMOTE_DENIALS = frozenset(
 
 DELETE = "delete"
 BULK = "bulk"
+APPROVAL = "approval"
+# What a full MCP credential may confirm, by tool name (#4402): a tool not named
+# here confirms no bulk change and no approval, so a tool added later stays
+# denied until it is reviewed. A delete or archive is never confirmed.
+MCP_FULL_ALLOWED: dict[str, frozenset[str]] = {
+    **dict.fromkeys(
+        (
+            "stage_training_plan",
+            "commit_training_plan",
+            "replace_training_plan",
+            "apply_training_changes",
+            "apply_training_patch",
+            "apply_workout_library_plan",
+            "update_training_plan",
+        ),
+        frozenset({BULK}),
+    ),
+    "apply_adaptive_replan": frozenset({APPROVAL}),
+}
+_PLAN_SCOPE = "training_plan:"
 
 WRITE_CAP = 25
 # More records than one week of daily sessions in a turn is a bulk change.
@@ -532,6 +555,9 @@ class TurnAuthority:
     # message for ordinary local writes only. It is never athlete_started, so a
     # guard that decides by the athlete's own words stays closed for it.
     mcp_origin: bool = False
+    # A full MCP credential (#4402): MCP_FULL_ALLOWED decides its bulk changes
+    # and approvals instead of the classifier.
+    mcp_full: bool = False
 
 
 def build_turn_authority(
@@ -864,6 +890,45 @@ def _classifier_denial(
     return None
 
 
+def _named_plans(arguments: Mapping[str, Any] | None) -> list[str]:
+    request = arguments.get("_request") if isinstance(arguments, Mapping) else None
+    scope = request.get("scope") if isinstance(request, Mapping) else None
+    return [
+        token
+        for token in (scope if isinstance(scope, list) else [])
+        # A token names a plan only with a non-empty id (Gitar on #4419).
+        if isinstance(token, str)
+        and token.startswith(_PLAN_SCOPE)
+        and token.removeprefix(_PLAN_SCOPE).strip()
+    ]
+
+
+def _mcp_full_denial(
+    tool_name: str, impact: frozenset[str], arguments: Mapping[str, Any] | None
+) -> str | None:
+    """Decide a full MCP call's high-impact kinds by ``MCP_FULL_ALLOWED`` (#4402).
+
+    A replace names exactly one plan: the one superseded plan it may archive.
+    """
+    allowed = MCP_FULL_ALLOWED.get(tool_name, frozenset())
+    if DELETE in impact or (BULK in impact and BULK not in allowed):
+        return "impact_not_confirmed"
+    if tool_name in APPROVAL_TOOLS and APPROVAL not in allowed:
+        return "approval_not_confirmed"
+    if tool_name == "replace_training_plan" and len(_named_plans(arguments)) != 1:
+        return "impact_not_confirmed"
+    return None
+
+
+def _mcp_offers(tool_name: str, authority: TurnAuthority) -> bool:
+    """Whether an MCP call's credential scope offers the tool; checked here, not
+    only by the offered list, so no other path reaches an unoffered tool."""
+    if not authority.mcp_origin:
+        return True
+    scope = MCP_SCOPES.get(tool_name)
+    return scope == MCP_READ_WRITE or (scope == MCP_FULL and authority.mcp_full)
+
+
 def illness_override_confirmed(
     state: TurnGateState,
     classifier: ImpactClassifier | None,
@@ -986,13 +1051,43 @@ def check_write(
     approval of a previewed change, at most once per turn, and never decides a
     remote write. The illness override is asked later, only when the plan guard
     produced a blocking ``illness_hard`` finding (``illness_override_confirmed``).
+    An MCP call is denied last when its credential's scope does not offer the
+    tool, whatever allowed it before, so every earlier denial keeps its reason.
     """
+    state = state if state is not None else TurnGateState()
+    counts = (
+        state.writes_count,
+        state.records_count,
+        dict(state.tool_records),
+        dict(state.tool_record_ids),
+    )
+    decision = _check(
+        tool_name,
+        (state, classifier, authority, current_text, previous_assistant_text),
+        arguments,
+    )
+    if decision.allowed and not _mcp_offers(tool_name, authority):
+        (
+            state.writes_count,
+            state.records_count,
+            state.tool_records,
+            state.tool_record_ids,
+        ) = counts
+        return GateDecision(False, decision.domain, "mcp_scope_denied")
+    return decision
+
+
+def _check(
+    tool_name: str,
+    classified: tuple[TurnGateState, ImpactClassifier | None, TurnAuthority, str, str],
+    arguments: Mapping[str, Any] | None,
+) -> GateDecision:
+    state, _classifier, authority, _text, _previous = classified
     if tool_name in UNGATED_TOOLS:
         return _check_provider_job(tool_name, authority, arguments)
     domain = TOOL_DOMAIN.get(tool_name)
     if domain is None:
         return GateDecision(False, None, "unknown_tool")
-    state = state if state is not None else TurnGateState()
     if state.writes_count >= WRITE_CAP:
         return GateDecision(False, domain, "cap_exceeded", state.classifier_used)
     if not (authority.athlete_started or authority.mcp_origin):
@@ -1021,11 +1116,10 @@ def check_write(
             seen,
         )
     )
-    denied = _classifier_denial(
-        tool_name,
-        domain,
-        impact,
-        (state, classifier, authority, current_text, previous_assistant_text),
+    denied = (
+        _mcp_full_denial(tool_name, impact, arguments)
+        if authority.mcp_full
+        else _classifier_denial(tool_name, domain, impact, classified)
     )
     if denied:
         return GateDecision(False, domain, denied, state.classifier_used)
@@ -1148,4 +1242,11 @@ MCP_AUTHORITY = TurnAuthority(
     athlete_started=False,
     remote_requested=False,
     mcp_origin=True,
+)
+MCP_FULL_AUTHORITY = TurnAuthority(
+    allowed_message_ids=frozenset(),
+    athlete_started=False,
+    remote_requested=False,
+    mcp_origin=True,
+    mcp_full=True,
 )
