@@ -30,6 +30,7 @@ from backend.db import snapshot_rows as rows_store
 from backend.db.repositories import KeyValueRepository
 from backend.db.snapshot_rows import Rows
 from backend.errors import AppError
+from backend.sync.jobs import PROVIDERS, has_active_job
 
 SNAPSHOT_PREFIX = "mcp_snapshot:"
 # The MCP write state; its "removed" feeds the evening digest (#4432).
@@ -275,13 +276,8 @@ def _require_no_sync(db: Any, tables: tuple[str, ...]) -> None:
     """Refuse an undo while a sync job that writes these tables is queued or
     running: its removal at the provider would race the restore (#4432)."""
     types = sorted({_SYNC_JOBS[table] for table in tables if table in _SYNC_JOBS})
-    if (
-        types
-        and db.execute(
-            "SELECT 1 FROM sync_jobs WHERE status IN ('queued', 'running') "
-            f"AND type IN ({','.join('?' for _ in types)}) LIMIT 1",
-            types,
-        ).fetchone()
+    if any(
+        has_active_job(db, provider, kind) for kind in types for provider in PROVIDERS
     ):
         raise AppError(
             409,
