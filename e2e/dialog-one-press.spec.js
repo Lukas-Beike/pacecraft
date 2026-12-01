@@ -219,8 +219,10 @@ test("@responsive a hidden invalid field opens its row and still names the probl
     const row = node.querySelector("details") || node.querySelector("form").appendChild(Object.assign(document.createElement("details"), { innerHTML: "<summary>Mehr</summary>" }));
     row.open = false;
     const input = Object.assign(document.createElement("input"), { required: true, type: "number", ariaLabel: "Pflichtwert" });
-    row.append(input);
-    window.__hiddenField = input;
+    // Inside a fieldset, which matches :invalid before its control does.
+    const fieldset = document.createElement("fieldset");
+    fieldset.append(input);
+    row.append(fieldset);
   });
   await pressOnce(page, dialog.getByRole("button", { name: "Speichern" }), Boolean(testInfo.project.use.hasTouch));
   await expect(dialog.locator("details").first()).toHaveJSProperty("open", true);
@@ -228,7 +230,8 @@ test("@responsive a hidden invalid field opens its row and still names the probl
 });
 
 // The press does not take the focus off the field, so the keyboard stays and nothing moves before the click.
-test("@responsive pressing a dialog's save keeps the focus in the field", async ({ page }) => {
+test("@responsive pressing a dialog's save keeps the focus in the field on a touch screen", async ({ page }, testInfo) => {
+  test.skip(!testInfo.project.use.hasTouch, "the focus rule is a touch screen rule");
   await page.goto("/#nutrition/body");
   await page.getByRole("button", { name: "Gewicht eintragen" }).first().click();
   await page.locator("#weightDialogKg").fill("77.7");

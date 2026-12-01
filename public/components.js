@@ -40,12 +40,12 @@ function setSaving(button, busy, label = button?.classList.contains("message-act
 document.addEventListener("invalid", (event) => {
   const field = event.target;
   const form = field.form;
-  if (!form || field !== form.querySelector(":invalid")) return;
+  if (!form?.closest("dialog") || field !== [...form.elements].find((control) => !control.validity.valid)) return;
   const status = [...form.querySelectorAll("output.tab-sync-detail[aria-live]")].pop();
   if (status) {
     const label = field.getAttribute("aria-label") || field.labels?.[0]?.firstChild?.textContent?.trim();
     status.textContent = [label, field.validationMessage].filter(Boolean).join(": ");
-    status.dataset.invalid = "";
+    status.dataset.invalid = status.textContent;
   }
   const row = field.closest("details");
   if (row) row.open = true;
@@ -53,13 +53,15 @@ document.addEventListener("invalid", (event) => {
   field.focus({ preventScroll: true });
 }, true);
 document.addEventListener("input", (event) => {
-  const status = event.target.form && [...event.target.form.querySelectorAll("output[data-invalid]")][0];
-  if (status) { status.textContent = ""; delete status.dataset.invalid; }
+  const status = event.target.form?.querySelector("output[data-invalid]");
+  if (!status) return;
+  if (status.textContent === status.dataset.invalid) status.textContent = "";
+  delete status.dataset.invalid;
 });
-// A press on a dialog's save keeps the focus on the field being typed in, so the soft keyboard stays and the
-// layout does not move under the finger before the click (#4450).
+// On a touch screen a press on a dialog's save keeps the focus on the field being typed in, so the soft keyboard
+// stays and the layout does not move under the finger before the click (#4450).
 document.addEventListener("mousedown", (event) => {
-  if (event.target.closest?.("dialog button[type=submit], dialog .push-button") && document.activeElement?.matches("input, textarea, select")) event.preventDefault();
+  if (matchMedia("(pointer: coarse)").matches && event.target.closest?.("dialog button[type=submit], dialog .push-button") && document.activeElement?.matches("input, textarea, select")) event.preventDefault();
 });
 
 const SVG_NS = "http://www.w3.org/2000/svg";
