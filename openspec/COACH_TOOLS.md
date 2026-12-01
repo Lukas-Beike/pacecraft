@@ -881,6 +881,10 @@ effect `local_write`; gate domain `nutrition`; may call the food database; recei
 - `payload.source`* (string; one of `"packaging_label"`, `"manual"`, `"open_food_facts"`, `"yazio"`, `"bls"`, `"fddb_export"`)
 - `payload.source_url` (string; ≤500 chars)
 - `payload.external_id` (string; ≤200 chars)
+- `payload.portion_amount` (number/null; >0; ≤10000)
+- `payload.portion_unit` (string/null; one of `"g"`, `"ml"`, `null`)
+- `payload.package_amount` (number/null; >0; ≤10000)
+- `payload.package_unit` (string/null; one of `"g"`, `"ml"`, `null`)
 - `_request`* (the envelope above)
 
 ### `save_nutrition_template`

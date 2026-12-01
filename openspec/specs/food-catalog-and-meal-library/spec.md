@@ -609,7 +609,7 @@ The product API SHALL list own products and stored database foods together, sort
 
 #### Scenario: Sizes of a database entry
 - **WHEN** a stored database food counted per g or ml is listed, edited, or re-checked
-- **THEN** its portion and package size come from Open Food Facts where it provides them, a size the athlete enters or empties is the athlete's own and stays through a re-check, and the edit can be undone from the change history.
+- **THEN** its portion and package size come from Open Food Facts where it provides them, a size the athlete enters or empties is the athlete's own and stays through a re-check, and the edit can be undone from the change history; the Coach and MCP edit it through `save_nutrition_product` under the same rules (#4446).
 
 #### Scenario: Database-owned fields
 - **WHEN** an edit of a stored database food changes its name, brand, EAN, basis or status

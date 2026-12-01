@@ -2277,6 +2277,11 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                     "protein_g": 76,
                     "fat_g": 5.1,
                     "source": "packaging_label",
+                    # The scoop and the bag, in the basis unit (#4446).
+                    "portion_amount": 30,
+                    "portion_unit": "g",
+                    "package_amount": 1000,
+                    "package_unit": "g",
                 }
             },
             ["local_nutrition_product", f"nutrition_product:{saved['id']}"],
@@ -2285,6 +2290,74 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         self.assertEqual(updated["id"], saved["id"])
         self.assertEqual(updated["name"], "Synthetic cocoa whey, corrected")
         self.assertEqual(updated["kcal"], 380)
+        self.assertEqual(
+            [updated[key] for key in ("portion_amount", "package_amount")], [30, 1000]
+        )
+        # A stored database product takes its sizes as the athlete's own (#4446).
+        food = {
+            "id": "off:4000000000017",
+            "name": "Synthetic oat drink",
+            "basis_amount": 100,
+            "basis_unit": "ml",
+            "per_100": {"kcal": 46},
+            "portion_amount": 250,
+            "portion_unit": "ml",
+        }
+        server.NUTRITION_SERVICES.food_mirror().refresh([food])
+        edit = {
+            "id": food["id"],
+            "name": food["name"],
+            "basis_amount": 100,
+            "basis_unit": "ml",
+            "source": "open_food_facts",
+        }
+        sized = self.run_tool(
+            "save_nutrition_product",
+            {"payload": {**edit, "portion_amount": 200, "portion_unit": "ml"}},
+            [f"nutrition_product:{food['id']}"],
+            message="Meine Portion Haferdrink sind 200 ml; trag das beim Produkt ein.",
+        )["product"]
+        self.assertEqual(
+            (
+                sized["portion_amount"],
+                sized["filled_fields"]["portion_amount"]["origin"],
+            ),
+            (200, "manual"),
+        )
+        # The edit enters the change history as the app's does, so it can be undone.
+        latest = server.HISTORY.change_history_service().list()[0]
+        self.assertEqual(
+            (latest["entity_type"], latest["entity_id"]),
+            ("food_database_entry", food["id"]),
+        )
+        # Its name, EAN and basis stay the database's.
+        for field, value in (
+            ("name", "Mein Haferdrink"),
+            ("barcode", "4000000000024"),
+            ("basis_amount", 250),
+            ("basis_unit", "g"),
+        ):
+            with self.subTest(field):
+                receipt, _ = self.turn(
+                    "Ändere beim Haferdrink das Produkt.",
+                    [
+                        lambda _, field=field, value=value: self.call(
+                            "save_nutrition_product",
+                            {"payload": {**edit, field: value}},
+                            [f"nutrition_product:{food['id']}"],
+                        ),
+                        {"output_text": "Synthetischer Ergebnistext."},
+                    ],
+                )
+                self.assertEqual(
+                    receipt["command_receipts"][0]["result"].get("reason"),
+                    "food_database_field_fixed",
+                )
+        stored = server.NUTRITION_SERVICES.food_mirror().get(food["id"])
+        self.assertEqual(
+            [stored[key] for key in ("name", "basis_amount", "basis_unit")],
+            ["Synthetic oat drink", 100, "ml"],
+        )
         self.assertEqual(
             server.NUTRITION_SERVICES.meal_library_service().product_catalog.get_product(
                 saved["id"]

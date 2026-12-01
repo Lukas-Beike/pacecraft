@@ -28,12 +28,16 @@ OBJECT_SCOPE_TABLES = {
     "change": ("change_history", "id"),
     "sync_job": ("sync_jobs", "id"),
     "nutrition_template": ("nutrition_templates", "id"),
-    # Stored database foods share the table; only own products are objects.
+    # Stored database foods share the table; only own products are objects,
+    # except for the edit below.
     "nutrition_product": (
         "(SELECT id FROM nutrition_products WHERE origin = 'own')",
         "id",
     ),
 }
+# A stored database food is an object only for its edit: its nutrients and sizes
+# change as in the app, its name, EAN and basis stay refused (#4446).
+DATABASE_FOOD_EDIT = ("save_nutrition_product", "nutrition_product")
 LOCAL_BROAD_SCOPES = frozenset(
     {
         "local_profile",
@@ -248,6 +252,8 @@ class CoachDialogueActionService:
             kind, _, object_id = token.partition(":")
             if kind in OBJECT_SCOPE_TABLES and object_id:
                 table, column = OBJECT_SCOPE_TABLES[kind]
+                if (name, kind) == DATABASE_FOOD_EDIT:
+                    table = "nutrition_products"
                 if not db.execute(
                     f"SELECT 1 FROM {table} WHERE {column}=?", (object_id,)
                 ).fetchone():
