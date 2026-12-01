@@ -1582,6 +1582,12 @@ input:focus, textarea:focus:not(#messageInput), select:focus { border-color: var
   backdrop-filter: blur(22px) saturate(145%);
   transition: opacity .16s ease, transform .16s ease, visibility 0s linear 0s;
 }
+/* The in-app Coach is off unless IN_APP_COACH=on (#4404): its tab, panels, settings, model cards and
+   hand-over buttons are hidden, and the bar keeps four tabs. */
+html.coach-off .bottom-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+html.coach-off :is(.nav-item[data-route="coach"], #chatPanel, [data-more-segment="coach"], [data-more-segment-panel="coach"],
+  #connection-openai, #connection-anthropic, #coachAutomaticTurns, #nutritionLabelButton, #nutritionProductUseCoach,
+  .coach-only, label:has(> input[data-push-type="coach_answer"])) { display: none; }
 .nav-item { display: flex; min-height: 48px; align-items: center; justify-content: center; flex-direction: column; border: 0; border-radius: 14px; color: var(--muted); background: var(--transparent); font-size: .72rem; font-weight: 650; text-decoration: none; transition: color .16s ease, background .16s ease; }
 .nav-item > .nav-icon { display: block; margin-bottom: 2px; }
 .nav-item.active { color: var(--ink); background: var(--accent-soft); }

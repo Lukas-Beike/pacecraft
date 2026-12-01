@@ -6,8 +6,9 @@ const { loadPublicScript, extractFunctions } = require("./frontend-harness.cjs")
 
 function deferred() {
   let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject;
+  const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
 }
 
 function plain(value) {
@@ -69,7 +70,12 @@ function loader({ asset = "/state-loader.js?v=1", storage = new Map() } = {}) {
     responses.set(requestPath, response);
     response.resolve(body);
   };
-  return { context, state, shell, calls, apiOptions, renders, respond, storage, updateChecks };
+  const refuse = (requestPath, error) => {
+    const response = responses.get(requestPath) || deferred();
+    responses.set(requestPath, response);
+    response.reject(error);
+  };
+  return { context, state, shell, calls, apiOptions, renders, respond, refuse, storage, updateChecks };
 }
 
 test("area reads start before the bootstrap response arrives", async () => {
@@ -91,6 +97,17 @@ test("a load without arguments reads the full bootstrap and the areas of the ope
   respond("/api/chat/history?limit=100", {});
   respond("/api/bootstrap", { state_versions: {} });
   await loading;
+});
+
+test("a cold start whose chat read is refused because the Coach is off loads without a failure", async () => {
+  // #4404: the chat area is read before the bootstrap says the in-app Coach is off.
+  const { context, renders, respond, refuse } = loader();
+  const loading = context.load();
+  await Promise.resolve();
+  refuse("/api/chat/history?limit=100", Object.assign(new Error("Der In-App-Coach ist ausgeschaltet."), { status: 409, reason: "coach_off" }));
+  respond("/api/bootstrap", { state_versions: {}, coach: { in_app: false } });
+  await loading;
+  assert.equal(renders.at(-1).coach.in_app, false);
 });
 
 test("the bootstrap read may take 90 seconds, an area read uses the standard timeout", async () => {

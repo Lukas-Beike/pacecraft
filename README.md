@@ -1,12 +1,12 @@
 # Pacecraft · AI Coach
 
-Pace and power, planned and analysed by your AI coach. Pacecraft is a private, mobile-first PWA for a single athlete. It reads completed training and health data from Garmin and Wahoo, keeps plans, workouts and history in an encrypted local database, and coaches through a model the athlete selects: OpenAI Responses (or a compatible endpoint) or Claude through the Anthropic Messages API, with no fallback between them (OpenAI requests use `store: false`; attachments are sent as parsed measurements without metadata and without the first and last 500 m of positions, details in [docs/operations.md](docs/operations.md)). Intervals.icu is an output target only: the app writes indoor ride workouts (for Zwift), competitions and thresholds there when the athlete asks, and never reads activities or wellness history from it; its only reads are the read-backs of what an explicit export wrote, the one-day wellness and threshold values a metric export compares, the calendar window of a competition push and the connection check ([every call](docs/provider-endpoints.md)).
+Pace and power, planned and analysed by your AI coach. Pacecraft is a private, mobile-first PWA for a single athlete. It reads completed training and health data from Garmin and Wahoo, keeps plans, workouts and history in an encrypted local database, and coaches through the athlete's MCP client; with `IN_APP_COACH=on` an in-app Coach uses a selected model: OpenAI Responses (or a compatible endpoint) or Claude through the Anthropic Messages API, without fallback ([privacy](docs/operations.md)). Intervals.icu is an output target only: the app writes indoor ride workouts (for Zwift), competitions and thresholds there when the athlete asks, and never reads activities or wellness history from it; its only reads are the read-backs of what an explicit export wrote, the one-day wellness and threshold values a metric export compares, the calendar window of a competition push and the connection check ([every call](docs/provider-endpoints.md)).
 
 It is standalone software for a trusted LAN or private VPN (WireGuard, Tailscale). Never expose it directly to the internet; use an authenticated TLS reverse proxy if it must be reachable from outside.
 
 ## Top 10 features
 
-1. Conversational Coach with durable turns, photos and files, change receipts and undo.
+1. Coaching over MCP with change receipts and undo.
 2. Local training calendar and workout library for running, cycling and strength, with competitions you add, edit and delete in the calendar and daily check-ins with structured complaints that reach planning as a note; adaptive replanning only after you approve a preview.
 3. Garmin (official Personal API key plus optional unofficial login) and Wahoo as data sources, bundled into one session per workout.
 4. Intervals.icu as an explicit, output-only target for workouts, competitions (the "Wettkämpfe senden" button) and thresholds; nutrition is never sent.
@@ -40,10 +40,11 @@ Set variables in the container environment or a root `.env`; `DATA_DIR` and `TZ`
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `APP_PASSWORD` | none, required | Login password (12+ characters) and SQLCipher key. |
-| `OPENAI_API_KEY` | none | Coach access; also settable in the app. |
-| `OPENAI_MODEL` | `gpt-6-luna` | Default model deployment. |
+| `IN_APP_COACH` | off | `on` runs the in-app Coach. |
+| `OPENAI_API_KEY` | none | In-app Coach key; also settable in the app. |
+| `OPENAI_MODEL` | `gpt-6-luna` | Default model. |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Responses-compatible endpoint (HTTPS, or loopback HTTP). |
-| `ANTHROPIC_API_KEY` | none | Claude API access; also settable in the app. |
+| `ANTHROPIC_API_KEY` | none | Claude key; also settable in the app. |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Messages-compatible endpoint (HTTPS, or loopback HTTP). |
 | `INTERVALS_API_KEY`, `INTERVALS_ATHLETE_ID` | none, `0` | Intervals.icu output target. |
 | `GARMIN_PERSONAL_API_KEY` | none | Official read-only Garmin Personal API key. |

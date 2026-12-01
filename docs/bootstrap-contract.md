@@ -48,6 +48,7 @@ when its marker changes. Each marker is built from local durable state
 | `app` | object | `name`, `version` |
 | `calendar` | list |  |
 | `checkins` | list | always empty here; its area route loads it |
+| `coach` | object | `in_app` |
 | `coach_quick_actions` | object | `adjust_plan`, `analyze_latest_activity`, `horizon_days`, `morning_checkin`, `plan_blockers` |
 | `competitions` | list |  |
 | `configured` | object | `anthropic`, `coach`, `external_calendar`, `intervals`, `openai`, `weather` |

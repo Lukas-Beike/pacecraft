@@ -739,7 +739,7 @@ when there is none.
 Errors: 409 "Die angegebene Coach-Anfrage ist nicht mehr aktiv." when
 `operation_id` differs from the attached stream's.
 
-The route is not held back by maintenance mode.
+The route is not held back by maintenance mode. 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
 
 ### `GET /api/chat/history`
 
@@ -756,7 +756,7 @@ Response: 200 with `generation` (chat generation, changes on a reset),
 `next_cursor` (null on the last page), `limit` and `search`.
 
 Errors: 400 `invalid_page_cursor` "Ungültiger Cursor." when `cursor` is not
-a cursor this route returned.
+a cursor this route returned. 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
 
 ### `GET /api/chat/receipt`
 
@@ -772,7 +772,7 @@ Errors: 400 `invalid_client_turn` "Ungültige Coach-Auftragskennung." when
 `client_turn_id` is missing or longer than 120 characters; 404
 `command_not_found` "Coach-Auftrag nicht gefunden."; 403
 `command_scope_denied` "Dieser Coach-Auftrag gehört zu einer anderen
-Sitzung." when another session started the turn.
+Sitzung." when another session started the turn. 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
 
 ### `POST /api/chat/reset`
 
@@ -786,7 +786,7 @@ means the remote conversation is deleted in the background.
 Errors: 400 `confirmation_required` "Das Zurücksetzen muss bestätigt werden."
 unless `confirmed` is `true`; 409 `chat_reset_timeout` "Die laufende
 Coach-Anfrage wird noch beendet. Bitte den Chat gleich erneut
-zurücksetzen." when the running turn does not stop in time.
+zurücksetzen." when the running turn does not stop in time. 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
 
 ### `GET /api/chat/status`
 
@@ -797,7 +797,7 @@ work; `{"status": "running", "operation_id": string}` while a stream is
 attached; for a durable background turn also `mode` `background`, `phase`
 and `plan_scope`.
 
-Errors: none beyond the common ones.
+Errors: none beyond the common ones. 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
 
 ### `POST /api/chat/stream`
 
@@ -839,7 +839,7 @@ when another turn of the session is queued or running;
 `command_scope_denied` "Dieser Coach-Auftrag gehört zu einer anderen
 Sitzung."; `attachment_storage_quota` "Der lokale Speicher für Chat-Anhänge
 ist ausgeschöpft. Entferne alte Chat-Daten, bevor du weitere Bilder
-sendest."; `internal_error` "Interner Serverfehler.".
+sendest."; `internal_error` "Interner Serverfehler.". 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
 
 ### `GET /api/checkins`
 
@@ -881,7 +881,7 @@ if any, stops working.
 
 Errors: 400 "Ungültige Aktionsvorschau." for a malformed id; 409 "Die
 Aktionsvorschau ist nicht mehr offen." when the proposal is not of this
-session or is no longer `preview` or `ready`.
+session or is no longer `preview` or `ready`. 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
 
 ### `POST /api/coach/actions/confirm`
 
@@ -899,7 +899,7 @@ Errors: 400 "Ungültige Aktionsvorschau." for a malformed id; 404
 `proposal_unavailable` "Aktionsvorschau nicht gefunden."; 409
 `proposal_used` "Die Aktionsvorschau wurde bereits verwendet." or "Die
 Aktionsvorschau wurde bereits bestätigt."; 409 `proposal_expired` "Die
-Aktionsvorschau ist abgelaufen.".
+Aktionsvorschau ist abgelaufen.". 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
 
 ### `POST /api/coach/actions/execute`
 
@@ -924,7 +924,7 @@ out, "Der freigegebene Coach-Auftrag ist ungültig.", "Der freigegebene
 Coach-Auftrag ist nicht mehr gültig.", "Der freigegebene Coach-Auftrag
 gehört nicht mehr zu dieser Sitzung." or "Der ursprüngliche Nutzerauftrag
 ist nicht mehr verfügbar."; 503 "Die Coach-Aktionsausführung ist nicht
-verfügbar.". Validation errors of the underlying write are passed through.
+verfügbar.". Validation errors of the underlying write are passed through. 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
 
 ### `PUT /api/competitions`
 
@@ -1017,7 +1017,7 @@ Response: 200 with `generated_at`, `snapshot_truncated`,
 `context_text` and `local_training_library` (built by
 `CoachContextPreviewService.preview`). It changes no state.
 
-Errors: none beyond the common ones.
+Errors: none beyond the common ones. 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
 
 ### `GET /api/diagnostics`
 
@@ -2515,7 +2515,7 @@ turns only read and propose.
 Response: 200 `{"morning": bool, "sessions": bool, "sports": {...}}`,
 every switch.
 
-Errors: 400 "Unbekannte automatische Coach-Einstellung.".
+Errors: 400 "Unbekannte automatische Coach-Einstellung.". 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
 
 ### `PUT /api/settings/credentials`
 
@@ -2555,7 +2555,9 @@ geändert." when `app_password` is missing or wrong for a field above; 400
 non-string value, an over-long one or one with control characters; 400
 "Ungültiges Ablaufdatum."; 400 "Die Kalenderadresse muss eine HTTPS-URL ohne
 Zugangsdaten sein." (also for a local host or a bad port); 400 "OPENAI_BASE_URL muss HTTPS oder HTTP auf
-Loopback verwenden." (`ANTHROPIC_BASE_URL` for the other field).
+Loopback verwenden." (`ANTHROPIC_BASE_URL` for the other field); 409
+"Der In-App-Coach ist ausgeschaltet." (`coach_off`) for an OpenAI or Anthropic field while
+`IN_APP_COACH` is not on, before anything is written.
 
 ### `GET /api/settings/mcp`
 
@@ -2601,7 +2603,7 @@ Response: 200 `{"model": string}`.
 
 Errors: 400 "Nicht unterstützte Modellauswahl."; 400 "Für dieses Modell
 fehlt der API-Schlüssel unter Mehr › Anbindungen." when the model's provider
-has no key; 400 "Unbekannte Coach-Aufgabe.".
+has no key; 400 "Unbekannte Coach-Aufgabe.". 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
 
 ### `PUT /api/settings/service-tier`
 
@@ -2613,7 +2615,7 @@ model only `default`.
 
 Response: 200 `{"service_tier": string}`.
 
-Errors: 400 "Nicht unterstützter Geschwindigkeitsmodus für dieses Modell.".
+Errors: 400 "Nicht unterstützter Geschwindigkeitsmodus für dieses Modell.". 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
 
 ### `PUT /api/settings/thinking-level`
 
@@ -2624,7 +2626,7 @@ optional, as for the model.
 Response: 200 `{"thinking_level": string}`.
 
 Errors: 400 "Nicht unterstütztes Thinking Level."; 400 "Unbekannte
-Coach-Aufgabe.".
+Coach-Aufgabe.". 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
 
 ### `GET /api/state/events`
 

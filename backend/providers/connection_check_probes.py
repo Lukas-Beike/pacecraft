@@ -88,8 +88,13 @@ def build_probes(
     garmin_connected: Callable[[], bool],
     garmin_fingerprint: Callable[[], str],
     garmin_login: Callable[[], None],
+    model_providers: Callable[[], bool] = lambda: True,
 ) -> dict[str, ProviderProbe]:
-    """Return the probes for the providers that support a safe explicit check."""
+    """Return the probes for the providers that support a safe explicit check.
+
+    While ``model_providers`` is false (the in-app Coach is off, #4404) OpenAI and
+    Anthropic count as not set up, so their check sends no request.
+    """
 
     def openai() -> None:
         current = config()
@@ -160,7 +165,9 @@ def build_probes(
 
     return {
         "openai": simple_probe(
-            configured=lambda: bool(str(config().openai_api_key).strip()),
+            configured=lambda: (
+                model_providers() and bool(str(config().openai_api_key).strip())
+            ),
             identity=lambda: _identity(
                 config().openai_api_key, config().openai_base_url
             ),
@@ -168,7 +175,9 @@ def build_probes(
             auth_hint="Anmeldung abgelehnt – API-Schlüssel und Basis-URL prüfen",
         ),
         "anthropic": simple_probe(
-            configured=lambda: bool(str(config().anthropic_api_key).strip()),
+            configured=lambda: (
+                model_providers() and bool(str(config().anthropic_api_key).strip())
+            ),
             identity=lambda: _identity(
                 config().anthropic_api_key, config().anthropic_base_url
             ),

@@ -143,6 +143,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                     calendar_ical_url="https://calendar.invalid/fake-token",
                     garmin_tokenstore="/does-not-exist/fake-token-store",
                     sync_history_earliest_date=date(2020, 1, 1),
+                    in_app_coach=False,
                 ),
                 settings=SimpleNamespace(
                     selected_model=lambda: "gpt-test",
@@ -234,6 +235,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "garmin_body_push",
                 "garmin_history_refetch",
                 "wahoo_weight_push",
+                "mcp",
                 "competition_sync",
                 "garmin_strength_push",
                 "recovery_copies",
@@ -661,6 +663,8 @@ class DiagnosticReportServiceTests(unittest.TestCase):
 
         self.assertIs(report["configuration"]["openai_base_url_custom"], False)
         self.assertIs(report["configuration"]["anthropic_base_url_custom"], False)
+        # IN_APP_COACH (#4404): whether the in-app Coach and its providers run.
+        self.assertIs(report["configuration"]["in_app_coach"], False)
         self.assertEqual(report["configuration"]["model_provider"], "openai")
         self.assertEqual(
             report["configuration"]["tasks"], {"planning": {"model": "gpt-plan"}}

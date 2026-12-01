@@ -139,7 +139,7 @@ expression. Other inline status lines are not listed.
 | `retryWeekReview` | `createLoadingState` | Wochenrückblick wird geladen… |  |
 | `plannedNoSourceState` | `createEmptyState` | Noch keine Aktivitäten | Verbinde Garmin oder Wahoo, dann erscheinen deine Einheiten hier. |
 | `renderPlans` | `h(.context-empty)` | (computed) ` archivedView ? "Keine archivierten Pläne." : "Noch kein Plan." ` |  |
-| `renderLibrary` | `h(.context-empty)` | Noch keine Einheiten in der Bibliothek. Der Coach legt hier Einheiten ab, wenn du sie planst. |  |
+| `renderLibrary` | `h(.context-empty)` | Noch keine Einheiten in der Bibliothek. |  |
 | `renderCompetitions` | `h(.context-empty)` | Noch keine Wettkämpfe gespeichert. |  |
 <!-- END GENERATED STATES -->
 

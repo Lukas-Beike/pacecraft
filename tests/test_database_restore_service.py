@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import itertools
 import os
@@ -165,6 +166,17 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
         )
         self.coach_jobs.resume_interrupted.assert_called_once_with(self.coach_failures)
         self.assertFalse(self.gate.state()["active"])
+
+    def test_with_the_coach_off_a_restore_ends_the_restored_open_turns(self) -> None:
+        # #4404: no restored turn waits queued for a Coach that is off.
+        self.service._dependencies = dataclasses.replace(
+            self.service._dependencies, in_app_coach=lambda: False
+        )
+
+        self.assertEqual(self.service.restore(b"replacement database")["status"], "ok")
+
+        self.coach_jobs.end_open_turns.assert_called_once_with(self.coach_failures)
+        self.coach_jobs.resume_interrupted.assert_not_called()
 
     def test_restore_cancels_a_running_coach_turn_before_draining(self) -> None:
         cancel = threading.Event()

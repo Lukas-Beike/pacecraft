@@ -11,7 +11,7 @@ from backend.coach.service import command_receipt
 from backend.coach.turn_failures import CoachTurnFailureService
 from backend.db import coach_store
 from backend.db.manager import DatabaseManager
-from backend.errors import AppError
+from backend.errors import AppError, coach_off_error
 from backend.runtime.maintenance import MaintenanceGate
 
 # A job whose failure escapes its own error handling is retried this many times in
@@ -215,6 +215,23 @@ class CoachJobStore:
         if resumed:
             self._wake_event.set()
         return resumed
+
+    def end_open_turns(self, failures: CoachTurnFailureService) -> int:
+        """End every queued or running in-app turn while the Coach is off (#4404).
+
+        A turn resumed weeks later would act on stale context. Each ends with the
+        interrupted outcome, keeping its receipt and tracked changes. MCP turns
+        are stored completed and are never open.
+        """
+        with self._database_manager().unit_of_work() as db:
+            rows = coach_store.command_rows(db, "client_turn_id, intent")
+        for row in rows:
+            failures.persist(
+                row["client_turn_id"],
+                json.loads(row["intent"] or "{}"),
+                coach_off_error(),
+            )
+        return len(rows)
 
 
 def _due_jobs(db: Any) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:

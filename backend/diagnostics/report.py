@@ -21,6 +21,7 @@ from backend.calendar.external import ExternalCalendarReader
 from backend.canonical.garmin_payload import RETIRED_SNAPSHOT_KEY, STATE_KEY
 from backend.canonical.vocabulary import ProviderId
 from backend.coach.auto_turns import diagnostics as automatic_turn_diagnostics
+from backend.coach.mcp_surface import SKILL_VERSION
 from backend.coach.morning import MorningCheckinStateService
 from backend.config import DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_OPENAI_BASE_URL, Config
 from backend.db import planning_store
@@ -141,6 +142,10 @@ class DiagnosticReportDependencies:
     # The slowest API routes by pattern since start (#3017).
     slowest_routes: Callable[[], list[dict[str, Any]]] | None = None
     session_reports: Callable[[], dict[str, Any]] | None = None
+    # MCP calls, sizes, denials and revisions since start (#4401).
+    mcp_usage: Callable[[], dict[str, Any]] | None = None
+    # Today's MCP budget use per domain from the read snapshot (#4401).
+    mcp_budget_use: Callable[[Any], dict[str, Any]] | None = None
     # Waits of the heavy view reads for their gate, counts only (#3029).
     heavy_read_gate: Callable[[], dict[str, Any]] | None = None
     # The adaptive expenditure's basis in the read snapshot, counts only (#3100).
@@ -160,6 +165,13 @@ class DiagnosticReportDependencies:
 # Large kv values whose stored size the report shows: the Garmin state, the
 # retired Garmin snapshot a migrated database keeps, and the diagnostic capture.
 _PAYLOAD_KEYS = (STATE_KEY, RETIRED_SNAPSHOT_KEY, DIAGNOSTIC_CAPTURE_ENTRIES_KEY)
+
+
+def _mcp_summary(deps: DiagnosticReportDependencies, db: Any) -> dict[str, Any]:
+    """MCP use since start, today's budget use and the skill version (#4401)."""
+    usage = deps.mcp_usage() if deps.mcp_usage else {}
+    budget = deps.mcp_budget_use(db) if deps.mcp_budget_use else {}
+    return {**usage, "budget_use": budget, "skill_version": SKILL_VERSION}
 
 
 class DiagnosticReportService:
@@ -324,6 +336,8 @@ class DiagnosticReportService:
 
             def configuration() -> dict[str, Any]:
                 return {
+                    # IN_APP_COACH (#4404): off, no model provider is called.
+                    "in_app_coach": deps.config.in_app_coach,
                     "openai_configured": bool(deps.config.openai_api_key),
                     # Only whether the endpoint differs from the default, never the URL.
                     "openai_base_url_custom": deps.config.openai_base_url
@@ -501,6 +515,8 @@ class DiagnosticReportService:
                 "competition_sync": section(
                     "competition_sync", lambda: summarize_competition_sync(db)
                 ),
+                # MCP use, budgets and skill version, counts only (#4401).
+                "mcp": section("mcp", lambda: _mcp_summary(deps, db)),
                 # The Wahoo profile-weight write, counts only (#3559).
                 "wahoo_weight_push": section(
                     "wahoo_weight_push", lambda: summarize_weight_push(db)

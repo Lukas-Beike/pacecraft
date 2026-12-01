@@ -223,7 +223,7 @@ class McpWriteTests(unittest.TestCase):
                 self.assertTrue(result["receipt"]["labels"])
         with server.database_manager().reader() as db:
             state = json.loads(server.APP.key_values.get(db, "mcp_write_state") or "{}")
-        self.assertEqual(state["daily"]["writes"], 2)
+        self.assertEqual(state["daily"]["domains"]["nutrition"]["writes"], 2)
 
     def test_records_written_via_mcp_are_named_in_the_coach_context(self) -> None:
         self.call("save_nutrition_entry", _meal())
@@ -286,31 +286,50 @@ class McpWriteTests(unittest.TestCase):
         self.assertNotEqual(later, after_undo)
 
     def test_the_daily_budget_holds_across_turns(self) -> None:
-        with server.database_manager().unit_of_work() as db:
-            server.APP.key_values.set(
-                db,
-                "mcp_write_state",
-                json.dumps(
-                    {"daily": {"day": "2026-09-07", "writes": 25, "records": 3}}
-                ),
-            )
+        def spent(domain: str, writes: int, records: int) -> None:
+            daily = {
+                "day": "2026-09-07",
+                "domains": {domain: {"writes": writes, "records": records}},
+            }
+            with server.database_manager().unit_of_work() as db:
+                server.APP.key_values.set(
+                    db, "mcp_write_state", json.dumps({"daily": daily})
+                )
+
+        # Nutrition: 60 writes and 40 records a day (#4401).
+        spent("nutrition", 60, 3)
         denied = self.call("save_nutrition_entry", _meal())
         self.assertEqual(denied["gate_reason"], "cap_exceeded")
+        self.assertIn("Budget", denied["message"])
+        spent("nutrition", 3, 40)
+        denied = self.call("save_nutrition_entry", _meal())
+        self.assertEqual(denied["gate_reason"], "impact_not_confirmed")
+        # Another domain's spent budget leaves nutrition open.
+        spent("planning", 20, 15)
+        self.assertTrue(self.call("save_nutrition_entry", _meal())["ok"])
+        with server.database_manager().reader() as db:
+            use = self.service.budget_use(db)
+        self.assertEqual(
+            use["nutrition"],
+            {"writes": 1, "write_budget": 60, "records": 1, "record_budget": 40},
+        )
+        self.assertEqual(use["planning"]["writes"], 20)
+        # The state of an older release (one global count) starts at zero.
         with server.database_manager().unit_of_work() as db:
             server.APP.key_values.set(
                 db,
                 "mcp_write_state",
-                json.dumps(
-                    {"daily": {"day": "2026-09-07", "writes": 3, "records": 15}}
-                ),
+                json.dumps({"daily": {"day": "2026-09-07", "writes": 25}}),
             )
-        denied = self.call("save_nutrition_entry", _meal())
+        self.assertTrue(self.call("save_nutrition_entry", _meal("Rice"))["ok"])
+        spent("nutrition", 3, 40)
+        denied = self.call("save_nutrition_entry", _meal("Bread"))
         self.assertEqual(denied["gate_reason"], "impact_not_confirmed")
         with server.database_manager().reader() as db:
             count = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()[
                 "n"
             ]
-        self.assertEqual(count, 0)
+        self.assertEqual(count, 2)
 
     def test_an_illness_finding_is_never_overridden_over_mcp(self) -> None:
         seen = []
@@ -340,8 +359,9 @@ class McpWriteTests(unittest.TestCase):
             ).fetchone()
         steps = json.loads(row["receipt"])["command_receipts"]
         self.assertIs(steps[-1]["result"]["ok"], False)
-        self.assertEqual(state["daily"]["writes"], 1)
-        self.assertEqual(state["daily"]["records"], 0)
+        self.assertEqual(
+            state["daily"]["domains"]["nutrition"], {"writes": 1, "records": 0}
+        )
 
     def test_a_write_after_a_concurrent_undo_opens_a_new_turn(self) -> None:
         first = self.call("save_nutrition_entry", _meal("A"))["receipt"]["mcp_turn_id"]

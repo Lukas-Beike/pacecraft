@@ -124,6 +124,7 @@ def build_backup(ctx: AppContext) -> BackupServices:
                 cancel_coach_turns=lambda: (
                     ctx.coach_conversation.reset_service().cancel_running_turns()
                 ),
+                in_app_coach=lambda: ctx.config().in_app_coach,
             )
         )
 

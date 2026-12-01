@@ -274,7 +274,7 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_server_sets_provenance_and_never_a_remote_write`
 
 ### Requirement: MD5 One MCP turn, budgets, receipts and undo
-The system SHALL group all MCP writes into one server-owned turn that opens with a write and closes after 30 minutes without one or when its whole-turn undo runs, stored as a `coach_commands` row with the Coach's 25 writes, 7 counted records, effect-key replay and change summary, plus a daily budget of 25 writes and 15 counted records.
+The system SHALL group all MCP writes into one server-owned turn that opens with a write and closes after 30 minutes without one or when its whole-turn undo runs, stored as a `coach_commands` row with the Coach's 25 writes, 7 counted records, effect-key replay and change summary, plus daily budgets per domain (writes/records: nutrition 60/40, checkin 20/20, planning 20/15, body 10/10, competition 5/5, other 10/10).
 
 #### Scenario: Receipt per write
 - **WHEN** an MCP write commits
@@ -282,7 +282,7 @@ The system SHALL group all MCP writes into one server-owned turn that opens with
 
 #### Scenario: Budgets across credentials
 - **WHEN** several credentials write, or writes continue after a turn closed
-- **THEN** they share the one open turn and the daily budget, and a call over a budget is denied without effect
+- **THEN** they share the one open turn and each domain's daily budget, a call over its domain's budget is denied without effect while other domains stay open, and the state of an older release starts the day at zero
 
 #### Scenario: Replay
 - **WHEN** a call repeats an earlier successful effect of the turn within 120 seconds (a client retry); a later identical call is a new entry
@@ -334,11 +334,11 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_revoked_credential_writes_nothing`
 
 ### Requirement: MD13 MCP results under the client's output cap
-The system SHALL keep every MCP read result under 42,000 characters (about 15,000 tokens, below Claude Code's default `MAX_MCP_OUTPUT_TOKENS` of 25,000), so a locked-down client that may not read spill files gets the whole answer; per-sample streams SHALL be omitted by default, every omitted part SHALL name the section and page that read it, and the in-app Coach's results SHALL stay unchanged (#4401).
+The system SHALL keep every MCP read result under 60,000 characters (about 20,000 tokens at 3 characters each, below Claude Code's default `MAX_MCP_OUTPUT_TOKENS` of 25,000), so a locked-down client that may not read spill files gets the whole answer; per-sample streams SHALL be omitted by default, every omitted part SHALL name the section and page that read it, and the in-app Coach's results SHALL stay unchanged (#4401).
 
 #### Scenario: Session analysis under the cap
 - **WHEN** an MCP client reads the coaching context, the activity detail, the nutrition day and the training report of a long run with laps and fuelling
-- **THEN** each result stays under 42,000 characters, the activity detail omits only its streams, and the analysis, zones, laps, comparable sessions, fuelling advice and the session intake's carbohydrates are in the results
+- **THEN** each result stays under 60,000 characters, the activity detail omits only its streams, and the analysis, zones, laps, comparable sessions, fuelling advice and the session intake's carbohydrates are in the results
 
 #### Scenario: Omitted part
 - **WHEN** a result would exceed the budget or holds a part read only on request
@@ -357,3 +357,68 @@ Evidence:
 - `backend/coach/mcp_surface.py:MCP_SIZE_NOTE`
 - `tests/test_mcp.py:ResultSizeTests.test_a_session_analysis_reads_every_fact_under_the_cap`
 - `tests/test_mcp.py:ResultSizeTests.test_large_parts_become_sections_with_pages`
+
+### Requirement: MD16 Task-keyed context packs
+The system SHALL offer every MCP credential the read tool `read_context_pack` with the tasks `session_analysis`, `week_planning`, `meals` and `checkin` (#4401, epic #4403): one deterministic pack per task from the app's local reads, with `pack_version`, the facts that task needs, and the tools that read more, at most 20,000 estimated tokens (60,000 characters at 3 per token) for a typical day, without an in-app Coach turn, request classification or `_request` envelope.
+
+#### Scenario: Session analysis pack
+- **WHEN** a client reads the `session_analysis` pack of a session, or of the newest one without a reference
+- **THEN** it gets the session's analysis, zones, laps, report checks, comparable sessions, planned targets and units, weather, fuelling advice, recovery before and that session's intake with its carbohydrates, the profile and recovery, and no streams; an ambiguous or unknown reference returns the candidates
+
+#### Scenario: Week planning pack
+- **WHEN** a client reads the `week_planning` pack, with a day of the week or none for next week
+- **THEN** it gets the week's Monday to Sunday with the planned units of exactly that week and the last 4 whole weeks' block review (planned versus done, intensity, key sessions), and as of today the planning brief, competitions, plans, calendar, current performance, recovery and daily planning context
+
+#### Scenario: Meals and check-in packs
+- **WHEN** a client reads the `meals` pack of a day or of today, or the `checkin` pack of today (another day answers an error)
+- **THEN** the meals pack holds the day's diary, its energy card, the last 7 days' summaries and the saved products, and the check-in pack holds recovery, the daily planning context, the day's planned units, recent sessions, recent feedback and weather
+
+#### Scenario: Unknown task
+- **WHEN** a client names another task or an invalid date
+- **THEN** the call answers an error and reads nothing
+
+Evidence:
+- `backend/coach/mcp_packs.py:McpContextPacks`
+- `backend/coach/mcp_surface.py:McpCoachSurface.call`
+- `tests/test_mcp.py:ResultSizeTests.test_a_session_analysis_reads_every_fact_under_the_cap`
+
+### Requirement: MD17 MCP-native skills and coaching texts
+The system SHALL serve the four skills as version 2 (`metadata.version` in the frontmatter, each file with its sha256 digest), each starting with its context pack, and SHALL keep the skills, prompts and playbooks free of tools MCP does not offer and of the in-app envelope: a Coach rule naming such a tool is left out, or reworded where it still holds over MCP (#4401).
+
+#### Scenario: Offered tools only
+- **WHEN** any skill file, prompt or playbook text is read over MCP
+- **THEN** every Coach tool it names is offered over MCP (or is `get_coaching_playbook` or `read_context_pack`), and it never names `clarify_coach_request`, `cancel_coach_request` or `source_message_ids`
+
+#### Scenario: Pack first
+- **WHEN** a client reads a skill's SKILL.md
+- **THEN** it starts with `read_context_pack` and that skill's task, and the frontmatter carries version 2
+
+#### Scenario: Rule kept in MCP wording
+- **WHEN** a playbook rule asks the athlete via the in-app clarification tool
+- **THEN** the MCP text asks the athlete directly with the same rule
+
+Evidence:
+- `backend/coach/mcp_surface.py:_offered_rules`
+- `backend/coach/mcp_surface.py:SKILL_VERSION`
+- `tests/test_mcp.py:SurfaceTests.test_playbooks_are_the_coach_texts_without_athlete_data`
+- `tests/test_mcp.py:SurfaceTests.test_skills_and_prompts_name_only_offered_tools`
+
+### Requirement: MD18 MCP diagnostics
+The system SHALL report MCP use in the app diagnostics as counts only (#4401): calls per known tool, result sizes in character buckets, denials by reason, cap hits and protocol revisions since start, plus today's use of each domain budget and the skill version; never an argument, a result, a credential or text.
+
+#### Scenario: Counted calls
+- **WHEN** MCP clients list, call and are denied tools
+- **THEN** the diagnostics `mcp` section counts each call under its tool name (an unknown name as `unknown`), its result size bucket, a denial under its reason and the request's protocol revision
+
+#### Scenario: Budget use
+- **WHEN** the diagnostics are read during a day with MCP writes
+- **THEN** the `mcp` section names per domain the writes and records used and their budgets, read from `mcp_write_state`
+
+Evidence:
+- `backend/coach/mcp_writes.py:McpWriteService.budget_use`
+- `backend/diagnostics/report.py:DiagnosticReportService`
+- `backend/http_api/mcp.py:McpRoutes._counted`
+- `backend/observability.py:McpUsageCounts`
+- `tests/test_diagnostic_report.py:DiagnosticReportServiceTests.test_report_shape_counts_redaction_and_privacy`
+- `tests/test_mcp.py:EndpointTests.test_initialize_lists_and_calls_read_tools`
+- `tests/test_mcp_writes.py:McpWriteTests.test_the_daily_budget_holds_across_turns`

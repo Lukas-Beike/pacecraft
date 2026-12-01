@@ -7,6 +7,7 @@ import hashlib
 import inspect
 import ipaddress
 import json
+import re
 import tempfile
 import unittest
 from contextlib import nullcontext
@@ -23,6 +24,7 @@ from backend.backup.export import application_state
 from backend.coach import mcp_surface
 from backend.coach.auto_turns import MORNING_MESSAGE
 from backend.coach.mcp_credentials import McpCredentialStore
+from backend.coach.mcp_packs import McpContextPacks
 from backend.coach.playbooks import nutrition_playbook, playbook_for
 from backend.coach.tool_specs import (
     MCP_SCOPES,
@@ -121,7 +123,8 @@ class CredentialStoreTests(unittest.TestCase):
         with self.store._database_manager().unit_of_work() as db:
             stored = KeyValueRepository(lambda: "x").get(db, MCP_CREDENTIALS_KEY) or ""
         self.assertNotIn(token, stored)
-        self.assertNotIn(token.rsplit("_", 1)[1], stored)
+        # The whole secret: base64url may itself hold "_" (pcmcp_<id>_<secret>).
+        self.assertNotIn(token.split("_", 2)[2], stored)
         self.assertNotIn("digest", json.dumps(self.store.list()))
 
     def test_failures_share_one_answer(self) -> None:
@@ -426,11 +429,12 @@ class SurfaceTests(unittest.TestCase):
         result = self.surface.call(
             "read", mcp_surface.PLAYBOOK_TOOL, {"kind": "plan_week"}
         )
-        self.assertEqual(
-            result["text"],
-            playbook_for("plan_week")
-            + mcp_surface.MCP_NOTE
-            + mcp_surface.MCP_SIZE_NOTE,
+        # The in-app tool is not named; the rule itself still holds (#4401).
+        self.assertIn("clarify_coach_request", playbook_for("plan_week"))
+        self.assertNotIn("clarify_coach_request", result["text"])
+        self.assertIn("ask the athlete (grouped) whether to train", result["text"])
+        self.assertTrue(
+            result["text"].endswith(mcp_surface.MCP_NOTE + mcp_surface.MCP_SIZE_NOTE)
         )
         prompt = mcp_surface.prompt("coach", None)["messages"][0]["content"]["text"]
         self.assertIn("<coaching_rules>", prompt)
@@ -439,10 +443,37 @@ class SurfaceTests(unittest.TestCase):
         with self.assertRaises(AppError):
             mcp_surface.coaching_text("unknown")
 
+    def test_skills_and_prompts_name_only_offered_tools(self) -> None:
+        offered = set(MCP_SCOPES) | {mcp_surface.PLAYBOOK_TOOL, "read_context_pack"}
+        coach_tools = {spec.name for spec in TOOL_SPECS}
+        texts = {
+            uri["uri"]: mcp_surface.read_skill_file(uri["uri"])["text"]
+            for uri in mcp_surface.skill_resources()
+        }
+        texts.update(
+            {
+                kind: mcp_surface.coaching_text(kind)
+                for kind in mcp_surface.PLAYBOOK_KINDS
+            }
+        )
+        for name, text in texts.items():
+            with self.subTest(text=name):
+                named = set(re.findall(r"[a-z_]{4,}", text)) & coach_tools
+                self.assertEqual(named - offered, set())
+                self.assertNotIn("source_message_ids", text)
+        for entry in mcp_surface.skills():
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "2"})
+        # No orphaned follow-up of a dropped sentence, no empty rule number
+        # (Gitar on #4411).
+        core = mcp_surface.coaching_text("coach")
+        for orphan in ("days=30", "current-data refresh", "very next Coach Chat"):
+            self.assertNotIn(orphan, core)
+        self.assertEqual(re.findall(r"(?m)^\d+[a-z]?\.\s+\d+[a-z]?\.\s", core), [])
+
     def test_skills_are_built_from_the_coach_texts(self) -> None:
         sources = {
             "session-analysis": playbook_for("session_analysis"),
-            "week-planning": playbook_for("plan_week"),
+            "week-planning": playbook_for("plan_week").split("- If an event")[0],
             "meal-logging": nutrition_playbook(True),
             "morning-checkin": MORNING_MESSAGE,
         }
@@ -450,6 +481,8 @@ class SurfaceTests(unittest.TestCase):
             with self.subTest(skill=name):
                 text = mcp_surface.read_skill_file(f"skill://{name}/SKILL.md")["text"]
                 self.assertTrue(text.startswith(f"---\nname: {name}\ndescription: "))
+                self.assertIn('metadata:\n  version: "2"\n---', text)
+                self.assertIn("Start with read_context_pack and task ", text)
                 self.assertIn(source, text)
                 rules = mcp_surface.read_skill_file(f"skill://{name}/coach-rules.md")[
                     "text"
@@ -658,6 +691,24 @@ class EndpointTests(unittest.TestCase):
             {"jsonrpc": "2.0", "id": 6, "method": "resources/subscribe"}, token
         )
         self.assertEqual(unknown.send_json.call_args.args[1]["error"]["code"], -32601)
+        # Counts only for the diagnostics (#4401): no argument or result text.
+        usage = self.routes._usage.summary()
+        self.assertEqual(usage["calls_by_tool"]["read_profile"], 1)
+        self.assertEqual(usage["denials_by_reason"], {"tool_scope_denied": 1})
+        self.assertEqual(sum(usage["result_size_chars"].values()), 2)
+        self.assertEqual(usage["result_size_chars"].get("<=15000"), 2)
+        self.assertEqual(usage["protocol_revisions"], {"legacy": 6})
+        self.assertEqual(usage["cap_hits"], 0)
+        self.assertEqual(
+            set(usage),
+            {
+                "calls_by_tool",
+                "result_size_chars",
+                "denials_by_reason",
+                "cap_hits",
+                "protocol_revisions",
+            },
+        )
 
     def _modern(
         self,
@@ -1079,9 +1130,13 @@ class ResultSizeTests(unittest.TestCase):
         # The live evaluation's long run: 86 minutes of streams, laps, the
         # comparison runs, a plan unit with its cap, weather and the diary.
         coach_live_eval._seed(server, {"setup": {"long_run": True}})
+        reads = server.APP.coach_read_tools.read_service
         surface = mcp_surface.McpCoachSurface(
             lambda: server.APP.coach_dialogue_tools,
-            lambda: server.APP.coach_read_tools.read_service(),
+            lambda: reads(),
+            packs=lambda: McpContextPacks(
+                lambda: reads(), lambda: datetime(2026, 9, 7, tzinfo=UTC).date()
+            ),
         )
         calls: dict[str, dict[str, Any]] = {
             "read_coach_context": {
@@ -1125,6 +1180,72 @@ class ResultSizeTests(unittest.TestCase):
             {**calls["get_activity_details"], "section": f"streams.{heart}", "page": 1},
         )
         self.assertLessEqual(_chars(page), mcp_surface.RESULT_CHARS)
+        # One pack per task: under the budget, complete, without streams.
+        required = {
+            "session_analysis": (
+                "analysis",
+                "zones",
+                "comparable_sessions",
+                "fuelling_advice",
+                "session_report",
+                "nutrition",
+            ),
+            "week_planning": ("week", "context"),
+            "meals": ("diary", "energy", "last_7_days", "context"),
+            "checkin": ("day", "context"),
+        }
+        for task, keys in required.items():
+            with self.subTest(pack=task):
+                pack = surface.call("read", "read_context_pack", {"task": task})
+                # At most 20,000 estimated tokens (3 characters each, below
+                # Claude Code's 25,000-token cap; athlete decision, #4401).
+                chars = _chars(pack)
+                tokens = -(-chars // 3)
+                self.assertLessEqual(tokens, 20_000, f"{task}: {chars} chars")
+                self.assertLessEqual(chars, mcp_surface.RESULT_CHARS)
+                self.assertNotIn("mcp_paging", pack)
+                self.assertEqual(pack["pack_version"], 1)
+                self.assertTrue(set(keys) <= set(pack["facts"]), pack["facts"].keys())
+                self.assertNotIn("streams", pack["facts"])
+        session = surface.call(
+            "read", "read_context_pack", {"task": "session_analysis"}
+        )["facts"]
+        self.assertIn("carbs_g", session["nutrition"]["session_intake"][0]["during"])
+        planning = surface.call("read", "read_context_pack", {"task": "week_planning"})[
+            "facts"
+        ]
+        self.assertEqual(
+            (planning["week"]["start"], planning["week"]["end"]),
+            ("2026-09-14", "2026-09-20"),
+        )
+        # The week's own units; the checkin pack refuses another day (#4408).
+        this_week = surface.call(
+            "read", "read_context_pack", {"task": "week_planning", "date": "2026-09-09"}
+        )["facts"]["week"]
+        self.assertEqual(this_week["start"], "2026-09-07")
+        self.assertTrue(this_week["planned_units"])
+        self.assertIn("planned", this_week["recent_block"]["compliance"])
+        self.assertTrue(
+            all(
+                "2026-09-07" <= unit["date"] <= "2026-09-13"
+                for unit in this_week["planned_units"]
+            )
+        )
+        with self.assertRaises(AppError):
+            surface.call(
+                "read", "read_context_pack", {"task": "checkin", "date": "2026-09-01"}
+            )
+        checkin = surface.call("read", "read_context_pack", {"task": "checkin"})
+        self.assertIn("activities", checkin["facts"]["context"])
+        for key in ("planning_brief", "local_planned_workouts", "current_performance"):
+            self.assertIn(key, planning["context"])
+        with self.assertRaises(AppError):
+            surface.call("read", "read_context_pack", {"task": "nope"})
+        names = {tool["name"] for tool in surface.tools("read")}
+        self.assertIn("read_context_pack", names)
+        self.assertNotIn(
+            "read_context_pack", {tool["name"] for tool in surface.tools("admin")}
+        )
 
 
 if __name__ == "__main__":

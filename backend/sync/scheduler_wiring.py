@@ -148,8 +148,8 @@ def build_sync_schedulers(
             # database steps only, never around a push service call.
             with background_writer():
                 ctx.push_checks.check()
-        if ctx.coach_background_jobs is not None:
-            # Only queues the job; the Coach worker runs it.
+        # Only queues the job; the Coach worker runs it. Off with the Coach (#4404).
+        if ctx.coach_background_jobs is not None and ctx.config().in_app_coach:
             with ctx.maintenance.operation(), background_writer():
                 ctx.coach_background_jobs.automatic_turns().check()
 

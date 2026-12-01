@@ -494,6 +494,7 @@ class ServerDatabaseTests(ServerTestCase):
                     anthropic_api_key="",
                     calendar_ical_url="",
                     wahoo_configured=False,
+                    in_app_coach=True,
                 ),
                 app_name="Pacecraft · AI Coach",
                 app_version="test",

@@ -567,3 +567,46 @@ The composer SHALL offer "Morgen-Check-in" and the menu "Analyse & Plan" (sessio
 - **THEN** it shows nine titled sections (the first four open), nested data below depth 3 as JSON text and lists cut at 25 entries; every turn and profile save marks it "Kontext aktualisieren"
 
 Evidence: `public/index.html` (`quickMessageTemplates`, `quickAnalysisMenu`, `composerPlusMenu`); `public/coach.js:setupQuickActionMenu`; `public/coach.js:buildComposerPlusMenu`; `public/coach.js:quickMenuTarget`; `public/coach.js:renderContextPreview`; `public/coach.js:invalidateContextPreview`; `tests/coach-quick-menu.test.cjs:menu items carry a request kind and a German message with the period`; `tests/coach-quick-menu.test.cjs:composer plus menu is cloned from the quick bar and still opens the file picker`. The chat reset control and its guard are CC14 and `model-selection-and-usage`.
+
+### Requirement: CC16 The in-app Coach is switched off by configuration
+The in-app Coach SHALL run only with `IN_APP_COACH=on`; the default is off (athlete 2026-11-30, #4404). While it is off, no Coach worker runs, no automatic turn is queued, the chat, Coach-action and model-setting routes answer 409 `coach_off` after authentication and CSRF, and the UI shows no Coach surface. Neither value deletes, migrates or rewrites stored data.
+
+#### Scenario: Default off
+- **WHEN** the server starts without `IN_APP_COACH`
+- **THEN** the Coach worker is not started, the scheduler queues no automatic turn, `GET /api/bootstrap` reports `coach.in_app` false with an empty message list (the stored model settings stay inert and hidden), and the app opens on `#plan/overview` with the tabs Kalender, Analyse, Ernährung and Mehr; `#coach` opens the Kalender and `#more/coach` the connections
+
+#### Scenario: Routes refuse while off
+- **WHEN** an authenticated request with a valid CSRF token calls a chat, Coach-action, model-setting or context-preview route, or saves an OpenAI or Anthropic credential field, while the Coach is off
+- **THEN** it answers 409 with reason `coach_off` and changes nothing; a request without a session or CSRF token fails exactly as before
+
+#### Scenario: Past turns and MCP keep working
+- **WHEN** the Coach is off
+- **THEN** the change history, per-change undo, whole-turn undo of earlier Coach turns, `/mcp` and "Änderungen über MCP" work unchanged
+
+#### Scenario: Queued turns end once
+- **WHEN** the first start with the Coach off finds a queued or running in-app turn
+- **THEN** the turn ends with the existing interrupted outcome, its receipt and tracked changes stay, and a content-free log line names the count
+
+#### Scenario: Reversible
+- **WHEN** the athlete sets `IN_APP_COACH=on` and restarts after a period with the Coach off
+- **THEN** messages, attachments, model choices, automatic-turn settings, stored keys, usage, receipts and staged drafts are byte-identical to before the switch, and the Coach works as before
+
+#### Scenario: Notifications without automatic turns
+- **WHEN** the Coach is off and the stored automatic-turn setting is on
+- **THEN** "Morgenwerte" and "Neue Einheit" are sent at once, as without automatic turns, and the "Coach" notification type is hidden
+
+#### Scenario: Calendar conflict
+- **WHEN** a planned unit shows a calendar conflict hint while the Coach is off
+- **THEN** its action is "Verschieben", which opens the unit's day strip, instead of "Mit Coach besprechen"
+
+Evidence:
+- `backend/config.py` (`_env_bool`)
+- `backend/push/checks.py` (`_events`)
+- `backend/sync/scheduler_wiring.py` (automatic turns)
+- `public/plan-views.js` (`plannedConflict`)
+- `server.py` (`COACH_JOB_WORKER.start`)
+- `tests/calendar-badges.test.cjs::a calendar card keeps its warning and buttons beside the details, not in the summary`
+- `tests/navigation-state.test.cjs::while the in-app Coach is off its routes and the fallback open the Kalender and the connections`
+- `tests/test_coach_job_store.py::test_with_the_coach_off_every_open_turn_ends_once_and_none_is_queued`
+- `tests/test_push.py::test_with_the_coach_off_stored_automatic_turns_hold_back_no_push`
+- `tests/test_server_http.py::test_the_coach_routes_answer_409_while_the_in_app_coach_is_off`

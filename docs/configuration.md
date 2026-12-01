@@ -11,7 +11,8 @@ Coach settings offer one grouped model list. OpenAI: GPT-6 Luna (default), GPT-6
 | Variable | Default Value | Required? | Description |
 | :--- | :--- | :--- | :--- |
 | `APP_PASSWORD` | *None* | **Yes** | Master password (minimum 12 characters). Secures web UI authentication and acts as the encryption key for the SQLCipher database. |
-| `OPENAI_API_KEY` | *None* | For the Coach | Server-side API key for the OpenAI Responses API or compatible endpoint. Can also be set in its card under **Mehr > Anbindungen**. |
+| `IN_APP_COACH` | `off` | No | `on` runs the in-app Coach after a restart: chat, Coach worker, automatic turns, model settings and the OpenAI and Claude cards. Off (the default, #4404), coaching runs over MCP, the app opens on the Kalender, no request goes to OpenAI or Anthropic except the remote conversation delete of the confirmed local data purge, and the Coach routes answer 409 `coach_off`. Stored conversations, keys and settings stay untouched, so `on` brings them back. |
+| `OPENAI_API_KEY` | *None* | For the in-app Coach | Server-side API key for the OpenAI Responses API or compatible endpoint. Can also be set in its card under **Mehr > Anbindungen**. |
 | `OPENAI_MODEL` | `gpt-6-luna` | No | Default OpenAI model deployment; selectable in Coach settings. |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | No | Optional Responses-compatible API base URL. HTTPS is required; HTTP is allowed only for loopback addresses. |
 | `ANTHROPIC_API_KEY` | *None* | No | Server-side API key for the Claude API (Anthropic Messages API). Can also be set in the Claude (Anthropic) card under **Mehr > Anbindungen**. |

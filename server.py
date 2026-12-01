@@ -136,6 +136,7 @@ from backend.providers.model_wiring import (
     OPENAI_RESPONSE_TIMEOUT_SECONDS,
     ModelTransportServices,
     build_model_transport,
+    coach_off_transport,
 )
 from backend.providers.transport_wiring import (
     ProviderTransportServices,
@@ -240,7 +241,7 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DB_PATH = DATA_DIR / "intervals-coach.db"
 LOG_PATH = DATA_DIR / "intervals-coach.log"
 APP_NAME = "Pacecraft · AI Coach"
-APP_VERSION = "2.2.47"
+APP_VERSION = "2.2.48"
 MAX_BODY_BYTES = 1_000_000
 COACH_CONVERSATION_GATE = CoachConversationGate()
 
@@ -480,7 +481,9 @@ PRIVACY = build_privacy(
         PLANNING_WORKFLOWS.adaptive_replan_preview_service()
     ),
     planning_revision_service=PLANNING_REVISION_SERVICE,
-    openai_client=lambda: MODEL_TRANSPORT.openai_responses_client(),
+    # The confirmed purge deletes the remote OpenAI conversation even while the
+    # in-app Coach is off: the athlete's own erasure, not coaching (#4404 D8).
+    openai_client=lambda: PROVIDER_MODEL_TRANSPORT.openai_responses_client(),
     local_now=lambda: ATHLETE_CLOCK.now(),
     diagnostics_suspended=lambda: APP.diagnostic_capture.suspended(),
     refresh_credentials=lambda: PROVIDER_CREDENTIAL_SERVICE.refresh(),
@@ -655,7 +658,7 @@ APP.wahoo = WAHOO_SYNC
 APP.settings = SETTINGS
 NUTRITION_SERVICES: NutritionServices = build_nutrition(APP)
 APP.nutrition = NUTRITION_SERVICES
-MODEL_TRANSPORT: ModelTransportServices = build_model_transport(
+PROVIDER_MODEL_TRANSPORT: ModelTransportServices = build_model_transport(
     config=CONFIG_HOLDER,
     selected_thinking_level=SETTINGS.selected_thinking_level,
     service_tier=SETTINGS.service_tier,
@@ -666,6 +669,12 @@ MODEL_TRANSPORT: ModelTransportServices = build_model_transport(
     logger=LOGGER,
     diagnostic_capture=DIAGNOSTIC_CAPTURE,
     app_version=APP_VERSION,
+)
+# Off by default: no provider call from any Coach or model path (#4404).
+MODEL_TRANSPORT: ModelTransportServices = (
+    PROVIDER_MODEL_TRANSPORT
+    if ENV_CONFIG.in_app_coach
+    else coach_off_transport(PROVIDER_MODEL_TRANSPORT)
 )
 APP.model_transport = MODEL_TRANSPORT
 COACH_CONVERSATION = build_coach_conversation(
@@ -972,6 +981,7 @@ PROVIDER_CONNECTION_CHECKS = ProviderConnectionChecks(
         garmin_connected=lambda: GARMIN_TOKENS.source() == GARMIN_SOURCE_DB,
         garmin_fingerprint=GARMIN_TOKENS.fingerprint,
         garmin_login=lambda: GARMIN_ASSEMBLY.check_stored_login(),
+        model_providers=lambda: ENV_CONFIG.in_app_coach,
     ),
     operation=lambda: runtime_maintenance.MAINTENANCE_GATE.operation(),
 )
@@ -989,7 +999,12 @@ APP.provider_connection_checks = PROVIDER_CONNECTION_CHECKS
 APP.wahoo_connection = WAHOO_CONNECTION
 APP.metric_export = METRIC_EXPORT
 APP.garmin_login = GARMIN_LOGIN
-APP.push = PushService(APP.database, APP.key_values, lambda: datetime.now(UTC))
+APP.push = PushService(
+    APP.database,
+    APP.key_values,
+    lambda: datetime.now(UTC),
+    coach_turns=lambda: ENV_CONFIG.in_app_coach,
+)
 APP.push_checks = PushChecks(
     APP.push,
     APP.database,
@@ -1089,23 +1104,33 @@ def main() -> None:
         faulthandler.register(signal.SIGUSR1, all_threads=True)
     try:
         SYNC_JOB_QUEUE.service().resume_interrupted()
-        COACH_BACKGROUND_JOBS.job_store().resume_interrupted(
-            COACH_BACKGROUND_JOBS.turn_failure_service()
-        )
+        if ENV_CONFIG.in_app_coach:
+            COACH_BACKGROUND_JOBS.job_store().resume_interrupted(
+                COACH_BACKGROUND_JOBS.turn_failure_service()
+            )
+        else:
+            ended = COACH_BACKGROUND_JOBS.job_store().end_open_turns(
+                COACH_BACKGROUND_JOBS.turn_failure_service()
+            )
+            LOGGER.info(
+                "In-app Coach is off",
+                extra={"event": "coach_off", "context": {"ended_turns": ended}},
+            )
         # The startup writes on this thread come before any worker that can start
         # the canonical backfill (a finished sync job does): a batch holding the
         # writer must not fail startup with DatabaseBusyError (#2287).
         SYNC_SCHEDULERS.startup_scheduler().schedule()
         sync_worker = SYNC_WORKERS.create()
         sync_worker.start()
-        COACH_JOB_WORKER.start(
-            COACH_BACKGROUND_JOBS.job_store,
-            COACH_BACKGROUND_JOBS.background_job_runner,
-            runtime_maintenance.MAINTENANCE_GATE,
-            lambda: COACH_BACKGROUND_JOBS.job_store().resume_interrupted(
-                COACH_BACKGROUND_JOBS.turn_failure_service()
-            ),
-        )
+        if ENV_CONFIG.in_app_coach:
+            COACH_JOB_WORKER.start(
+                COACH_BACKGROUND_JOBS.job_store,
+                COACH_BACKGROUND_JOBS.background_job_runner,
+                runtime_maintenance.MAINTENANCE_GATE,
+                lambda: COACH_BACKGROUND_JOBS.job_store().resume_interrupted(
+                    COACH_BACKGROUND_JOBS.turn_failure_service()
+                ),
+            )
         CANONICAL_BACKFILL.worker.start()
         # Start the paced all-time curve build now, so the views opened right
         # after a start find their session curves warm (#2783).

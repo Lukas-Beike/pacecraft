@@ -52,6 +52,8 @@ class RestoreDependencies:
     refresh_credentials: Callable[[], Any] | None = None
     # Stops a running Coach turn so the maintenance drain does not wait for it.
     cancel_coach_turns: Callable[[], None] | None = None
+    # False while the in-app Coach is off: restored open turns end instead (#4404).
+    in_app_coach: Callable[[], bool] = lambda: True
 
 
 class DatabaseRestoreService:
@@ -161,7 +163,10 @@ class DatabaseRestoreService:
             if dependencies.refresh_credentials is not None:
                 dependencies.refresh_credentials()
             dependencies.sync_jobs.resume_interrupted()
-            dependencies.coach_jobs.resume_interrupted(dependencies.coach_failures)
+            if dependencies.in_app_coach():
+                dependencies.coach_jobs.resume_interrupted(dependencies.coach_failures)
+            else:
+                dependencies.coach_jobs.end_open_turns(dependencies.coach_failures)
             # Restored canonical backfill state may be unfinished; the worker exits
             # once done or failed, so restart it (idempotent while alive).
             dependencies.canonical_backfill_start()

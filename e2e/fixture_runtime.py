@@ -46,6 +46,9 @@ os.environ.update(
         "GARMIN_FIXTURE_PATH": "",
         "CALENDAR_ICAL_URL": "",
         "COOKIE_SECURE": "false",
+        # The browser suite covers the in-app Coach; it is off by default (#4404),
+        # and the off state is shown by routing the bootstrap (navigation.spec.js).
+        "IN_APP_COACH": "on",
     }
 )
 sys.path.insert(0, "/app")
