@@ -56,7 +56,7 @@ Overview, setup and operations: `README.md`.
 - Coach- or UI-created workouts are local library entries until the
   athlete explicitly syncs them to Intervals.icu. Do not add
   implicit remote workout writes. Exceptions after a Garmin refresh: the app
-  sends its run and strength units of the next 14 days, bounded (athlete,
+  sends run and strength units of the next 14 days, bounded (athlete,
   2026-12-01, #4456), and deletes its linked workouts whose day has passed
   (athlete, 2026-11-11, #2185) or whose unit was deleted or archived, or lies
   beyond those days (athlete, 2026-12-01, #4456). Named exception (athlete,
@@ -201,7 +201,7 @@ Use Docker for application and UI integration and never bypass encrypted startup
 application, dependency, or startup changes; keep the data mount, token store,
 and recovery backups when recreating the container, and never use
 `docker rm -v`. `docs/setup.md` is the single runbook for setup and
-Garmin login; development details are in `docs/development.md`.
+Garmin login.
 
 ## Git conventions
 
