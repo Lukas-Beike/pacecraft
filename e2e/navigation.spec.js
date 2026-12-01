@@ -32,14 +32,17 @@ test("@responsive with the in-app Coach off the app opens on the Kalender and sh
   // #4404: the state says the Coach is off; its 409 answers and the absence of
   // provider calls are covered by the Python suite.
   await page.route("**/api/state/events*", (route) => route.abort());
-  await page.route("**/api/bootstrap*", async (route) => {
-    // Fetched through the context, so the body stays readable when the page navigates or reloads meanwhile
-    // (#4339: "Response has been disposed"); a bootstrap the page abandoned needs no answer.
-    const response = await page.request.fetch(route.request());
-    const json = { ...(await response.json()), coach: { in_app: false } };
-    await route.fulfill({ response, json }).catch((error) => {
-      if (!/already handled|closed|disposed/i.test(error.message)) throw error;
-    });
+  // The page itself rewrites its bootstrap answer: no Playwright response body is read, so a navigation or
+  // reload during a read can no longer dispose it (#4339, "Response has been disposed").
+  await page.addInitScript(() => {
+    const original = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = async (input, init) => {
+      const response = await original(input, init);
+      const url = typeof input === "string" ? input : input?.url || "";
+      if (!response.ok || new URL(url, location.href).pathname !== "/api/bootstrap") return response;
+      const data = await response.clone().json();
+      return new Response(JSON.stringify({ ...data, coach: { in_app: false } }), { status: response.status, statusText: response.statusText, headers: response.headers });
+    };
   });
   // No Coach route is called while it is off: each would be a 409 the browser logs as an error (2.2.50 walk).
   const coachCalls = [];
