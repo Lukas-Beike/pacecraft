@@ -143,6 +143,13 @@ class WeeklyProgressTests(unittest.TestCase):
 
         rows = [
             _summary("old", "2020-03-01T08:00:00", sport="run", moving_duration_s=900),
+            # The days the window's padding reaches: before the week before, and after its Sunday.
+            _summary(
+                "pad-start", "2026-09-20T23:30:00", sport="run", moving_duration_s=600
+            ),
+            _summary(
+                "pad-end", "2026-10-05T00:30:00", sport="run", moving_duration_s=600
+            ),
             _summary(
                 "before", "2026-09-22T08:00:00", sport="run", moving_duration_s=1800
             ),
@@ -174,7 +181,7 @@ class WeeklyProgressTests(unittest.TestCase):
         windowed = service(
             Windowed(rows, calls), read_calendar=lambda: calendars.append(1) or calendar
         ).week_review("current", "UTC")
-        # One read of the calendar alone and one of the sessions: Monday 2026-09-21 less a day to Sunday 2026-10-04.
+        # One read of the calendar alone and one of the sessions: from the week before (Monday 2026-09-21) less a day to this week's Sunday (2026-10-04) plus a day.
         self.assertEqual(([], [1]), (plans, calendars))
         self.assertEqual([(date(2026, 9, 20), date(2026, 10, 5))], calls)
         # The same review as over the whole history.
