@@ -8,6 +8,7 @@ import unittest
 import uuid
 from datetime import UTC, date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -31,6 +32,7 @@ from backend.db import snapshot_rows
 from backend.db.remote_links import RemoteLinkRepository
 from backend.errors import AppError
 from backend.planning import plan_guard_service
+from backend.planning.competitions import COMPETITION_EXTERNAL_PREFIX
 from backend.sync.competitions import CompetitionSyncReconciler
 from backend.sync.reconcile import PlannedUnitSyncStateWriter
 
@@ -1505,7 +1507,12 @@ class McpWriteTests(unittest.TestCase):
             db.execute("UPDATE sync_jobs SET status = 'completed'")
         undone = _undo(turn)
         self.assertEqual(undone["pending_sync"], 1)
-        self.assertIn("nächste Synchronisierung", undone["sync_note"])
+        self.assertEqual(
+            undone["sync_note"],
+            "1 Eintrag war schon bei Intervals.icu oder Garmin gelöscht; er ist "
+            "wieder lokal und noch nicht synchronisiert, die nächste "
+            "Synchronisierung legt ihn dort neu an.",
+        )
         with server.database_manager().reader() as db:
             rows = snapshot_rows.snapshot_rows(db, snapshot_rows.COMPETITION_TABLES)
         race = rows["competitions"][competition]
@@ -1522,6 +1529,85 @@ class McpWriteTests(unittest.TestCase):
             (again["sync_counts"]["created"], again["sync_counts"]["deleted"]),
             (1, 0),
         )
+
+    def test_a_competition_delete_the_sync_skipped_comes_back_linked(self) -> None:
+        # Fable on #4442: a sync that leaves the remote event alone (here
+        # paired with an activity) still consumes the tombstone; the undo
+        # restores the race with its ids and link, not unlinked.
+        _full(self)
+        competition = _linked_race()
+        deleted = self.call(
+            "delete_competition",
+            {
+                "competition_id": competition,
+                "_request": _request([f"competition:{competition}"]),
+            },
+        )
+        turn = deleted["receipt"]["mcp_turn_id"]
+        client = _PairedEventClient()
+        service = server.PROVIDER_RESYNC.competition_sync_service()
+        with (
+            patch.object(service, "_config", SimpleNamespace(intervals_api_key="k")),
+            patch.object(service, "_client_factory", lambda: client),
+        ):
+            result = service.sync()
+        self.assertEqual(client.deleted, [])
+        self.assertEqual(
+            [item["reason"] for item in result["skipped_deletions"]], ["paired"]
+        )
+        undone = _undo(turn)
+        self.assertNotIn("pending_sync", undone)
+        with server.database_manager().reader() as db:
+            rows = snapshot_rows.snapshot_rows(db, snapshot_rows.COMPETITION_TABLES)
+        race = rows["competitions"][competition]
+        self.assertEqual(race["intervals_event_id"], "evt-1")
+        self.assertEqual(
+            [link["remote_id"] for link in race[snapshot_rows.SNAPSHOT_LINKS]],
+            ["evt-1"],
+        )
+        self.assertEqual((rows["competition_sync_tombstones"], rows["kv"]), ({}, {}))
+
+    def test_a_failed_sync_of_a_unit_delete_is_not_told_as_removed_there(
+        self,
+    ) -> None:
+        # Fable on #4442: only a row that lost a remote id or link counts.
+        _full(self)
+        _old_plan()
+        unit = _linked_unit()
+        state = server.PLANNING_WORKFLOWS.structured_training_state_service().read()
+        current = next(
+            item for item in state["planned_units"] if item["local_id"] == unit
+        )
+        removed = self.call(
+            "apply_training_patch",
+            {
+                "changes": [
+                    {
+                        "local_id": unit,
+                        "action": "delete",
+                        "expected_payload_hash": current["expected_payload_hash"],
+                    }
+                ],
+                "workouts": [],
+                "expected_revision": state["planning_revision"],
+                "_request": _request(
+                    [f"planned_unit:{unit}"],
+                    period={"start": "2026-09-07", "end": "2026-09-30"},
+                ),
+            },
+        )
+        # The sync's remote delete failed: only its error is written.
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "UPDATE planned_units SET sync_error = 'failed' WHERE local_id = ?",
+                (unit,),
+            )
+        undone = _undo(removed["receipt"]["mcp_turn_id"])
+        self.assertNotIn("pending_sync", undone)
+        with server.database_manager().reader() as db:
+            row = snapshot_rows.snapshot_rows(db)["planned_units"][unit]
+        self.assertFalse(json.loads(row["payload"]).get("local_deleted"))
+        self.assertTrue(row[snapshot_rows.SNAPSHOT_LINKS])
 
     def test_a_unit_deleted_and_synced_comes_back_unlinked_and_an_edit_refuses(
         self,
@@ -1624,6 +1710,33 @@ def _checkin_illness() -> str:
             "SELECT illness FROM athlete_checkins WHERE checkin_date = '2026-09-07'"
         ).fetchone()
     return str((row or {}).get("illness") or "")
+
+
+class _PairedEventClient:
+    """Intervals.icu with the deleted race's event still there, paired with
+    an activity, so the competition sync leaves its deletion alone."""
+
+    def __init__(self) -> None:
+        self.deleted: list[Any] = []
+
+    def fetch_competition_events(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": "evt-1",
+                "external_id": COMPETITION_EXTERNAL_PREFIX + "race",
+                "name": "Synthetic race",
+                "start_date_local": "2026-10-03T08:00:00",
+                "type": "Ride",
+                "category": "RACE_A",
+                "paired_activity_id": "i9",
+            }
+        ]
+
+    def bulk_delete_events(self, identifiers: list[Any]) -> None:
+        self.deleted.append(identifiers)
+
+    def upsert_competition_events(self, events: list[Any]) -> list[Any]:
+        return []
 
 
 def _linked_race() -> str:

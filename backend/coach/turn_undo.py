@@ -16,10 +16,12 @@ from backend.runtime.clock import utc_now
 
 # What an undo says of removals a sync had already carried (#4438).
 _PENDING_SYNC_NOTE = (
-    "{count} Einträge waren schon bei Intervals.icu oder Garmin gelöscht; "
-    "sie sind wieder lokal und noch nicht synchronisiert, die nächste "
-    "Synchronisierung legt sie dort neu an."
+    "{count} {entries} schon bei Intervals.icu oder Garmin gelöscht; "
+    "{they} wieder lokal und noch nicht synchronisiert, die nächste "
+    "Synchronisierung legt {it} dort neu an."
 )
+_ONE = {"entries": "Eintrag war", "they": "er ist", "it": "ihn"}
+_MANY = {"entries": "Einträge waren", "they": "sie sind", "it": "sie"}
 
 
 class CoachTurnUndoService:
@@ -87,7 +89,9 @@ class CoachTurnUndoService:
         if unlinked:
             # A removal a sync already carried comes back unsynced (#4438).
             result["pending_sync"] = unlinked
-            result["sync_note"] = _PENDING_SYNC_NOTE.format(count=unlinked)
+            result["sync_note"] = _PENDING_SYNC_NOTE.format(
+                count=unlinked, **(_ONE if unlinked == 1 else _MANY)
+            )
         return result
 
     def _restore_snapshots(

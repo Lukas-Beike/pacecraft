@@ -142,7 +142,7 @@ test("a confirmed undo marks the answer as undone and reloads the local areas", 
 
 test("an undo of removals a sync already carried says they come back unsynced", async () => {
   // #4438: the server's note replaces the plain toast.
-  const note = "1 Einträge waren schon bei Intervals.icu oder Garmin gelöscht; die nächste Synchronisierung legt sie dort neu an.";
+  const note = "1 Eintrag war schon bei Intervals.icu oder Garmin gelöscht; er ist wieder lokal und noch nicht synchronisiert, die nächste Synchronisierung legt ihn dort neu an.";
   const { context, calls } = harness({ apiResult: { status: "undone", coach_changes: changes(), sync_note: note } });
   await context.undoCoachTurn("turn-1", new FakeElement("button"));
   assert.deepEqual(calls.toasts, [{ message: note, isError: false }]);

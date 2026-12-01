@@ -605,7 +605,7 @@ The system SHALL let a `full` MCP credential use only the named removing (tool, 
 
 #### Scenario: Restored after a sync
 - **WHEN** the athlete undoes an MCP delete or archive turn after a sync carried it to Intervals.icu or Garmin (#4438)
-- **THEN** a unit or template that differs only in what a sync writes, or a competition whose tombstone the sync consumed, comes back unlinked and pending with only the remote copies that still exist, the undo says so and the next sync creates it again; any other change since still refuses the undo
+- **THEN** a unit or template that differs only in what a sync writes, or a competition whose tombstone the sync consumed, comes back unlinked and pending with only the remote copies that still exist, the undo counts the rows that lost a remote id or link and the next sync creates them again; a competition whose deletion the sync left alone while its event still exists comes back with its ids and link; any other change since still refuses the undo
 
 #### Scenario: A sync names MCP deletes
 - **WHEN** a full credential's sync carries deletions (#4438)
@@ -635,6 +635,8 @@ Evidence:
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_only_the_named_removing_pairs_pass_and_only_for_full`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_competition_delete_restores_its_links_without_tombstone_or_label`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_competition_deleted_and_synced_comes_back_unlinked_and_is_sent_again`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_competition_delete_the_sync_skipped_comes_back_linked`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_failed_sync_of_a_unit_delete_is_not_told_as_removed_there`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_named_meal_delete_runs_alone_and_undoes_only_from_its_snapshot`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_unit_deleted_and_synced_comes_back_unlinked_and_an_edit_refuses`
 - `tests/test_mcp_writes.py:McpWriteTests.test_an_archived_template_purged_meanwhile_comes_back_from_the_snapshot`

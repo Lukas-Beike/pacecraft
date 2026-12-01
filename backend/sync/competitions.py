@@ -112,7 +112,11 @@ class CompetitionSyncReconciler:
             }
         return {key: value for key, value in labels.items() if value}
 
-    def clear_tombstones(self, tombstones: list[dict[str, Any]]) -> int:
+    def clear_tombstones(
+        self, tombstones: list[dict[str, Any]], skipped: dict[str, str] | None = None
+    ) -> int:
+        """Consume the tombstones; ``skipped`` holds the reason, by tombstone id,
+        of each deletion left alone while its remote event still exists."""
         if not tombstones:
             return 0
         removed = 0
@@ -124,7 +128,9 @@ class CompetitionSyncReconciler:
                 )
                 removed += max(0, result.rowcount)
                 if result.rowcount > 0:
-                    _COMPETITIONS.clear_tombstone_label(db, row["id"])
+                    _COMPETITIONS.clear_tombstone_label(
+                        db, row["id"], (skipped or {}).get(str(row["id"]))
+                    )
         return removed
 
     def reconcile(
@@ -393,14 +399,14 @@ class CompetitionSyncService:
             outbound = list(plan["outbound"])
             # The deletion check may read remote events; it belongs to the delete step.
             step = "delete"
-            delete_identifiers, skipped_deletions = self._checked_deletions(
+            delete_identifiers, skipped_deletions, left = self._checked_deletions(
                 client, tombstones, calendar_events
             )
             deleted_remote = 0
             if tombstones:
                 if delete_identifiers:
                     client.bulk_delete_events(delete_identifiers)
-                self._reconciler.clear_tombstones(tombstones)
+                self._reconciler.clear_tombstones(tombstones, left)
                 deleted_remote = len(delete_identifiers)
             step = "upsert"
             pushed = (
@@ -469,8 +475,9 @@ class CompetitionSyncService:
         client: Any,
         tombstones: list[dict[str, Any]],
         calendar_events: list[dict[str, Any]],
-    ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
-        """Split tombstones into deletions to send and events left alone.
+    ) -> tuple[list[dict[str, str]], list[dict[str, str]], dict[str, str]]:
+        """Split tombstones into deletions to send and events left alone, and
+        the reason by tombstone id of each left alone that still exists.
 
         The fetched calendar answers first, so only an event outside that window
         costs a read. A past, paired, foreign or vanished event is reported, not
@@ -484,6 +491,7 @@ class CompetitionSyncService:
         labels = self._reconciler.tombstone_labels(tombstones)
         identifiers: list[dict[str, str]] = []
         skipped: list[dict[str, str]] = []
+        left: dict[str, str] = {}
         for row in tombstones:
             event_id = str(row.get("intervals_event_id") or "")
             external_id = str(row.get("external_id") or "")
@@ -497,11 +505,13 @@ class CompetitionSyncService:
                 identifiers.extend(
                     planning_competitions.competition_delete_identifiers([row])
                 )
-            else:
-                skipped.append(
-                    _skipped_deletion(labels.get(str(row["id"])) or {}, event, reason)
-                )
-        return identifiers, skipped
+                continue
+            skipped.append(
+                _skipped_deletion(labels.get(str(row["id"])) or {}, event, reason)
+            )
+            # A vanished event is gone like a sent deletion (#4438).
+            left.update({str(row["id"]): reason} if event is not None else {})
+        return identifiers, skipped, left
 
     def _fetched_window(self) -> tuple[str, str]:
         """Days surely inside the fetched calendar; one day spare for the time zone."""

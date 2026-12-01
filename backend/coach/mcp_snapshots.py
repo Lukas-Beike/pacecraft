@@ -31,7 +31,6 @@ import hashlib
 import json
 from typing import Any
 
-from backend.coach.service import command_receipt
 from backend.db import coach_store
 from backend.db import snapshot_rows as rows_store
 from backend.db.repositories import KeyValueRepository
@@ -262,11 +261,11 @@ class McpSnapshotStore:
         if not wanted:
             return turns
         current = rows_store.snapshot_rows(db, (table,))
-        for key in self._key_values.keys_with_prefix(db, SNAPSHOT_PREFIX):
-            row = coach_store.command_row(db, key[len(SNAPSHOT_PREFIX) :])
-            receipt = command_receipt(row["receipt"]) if row is not None else {}
-            if (receipt.get("change_summary") or {}).get("undone_at"):
-                continue
+        for key in coach_store.snapshot_keys_naming(
+            db, SNAPSHOT_PREFIX, sorted(wanted)
+        ):
+            if not wanted:
+                break
             for row_id, item in _removals(self._calls(db, key), table):
                 if row_id in wanted and _since(current, table, row_id, item) != (
                     "changed"
@@ -321,12 +320,13 @@ class McpSnapshotStore:
 
 def _put_back(db: Any, current: Rows, rows: list[tuple[str, str, Any, str]]) -> int:
     """Restore each row as it was; one a sync carried unlinked and pending.
-    The number of those (#4438)."""
-    # A consumed tombstone: the sync deleted the competition remotely.
-    consumed = any(
-        table in _TOMBSTONE_TABLES and since == "carried"
-        for table, _row_id, _item, since in rows
-    )
+    The number of those that lost a remote id or link (#4438)."""
+    # A consumed tombstone: the sync deleted the competition remotely, unless
+    # it left the deletion alone while the event still exists ("skipped").
+    sinces = {
+        since for table, _row_id, _item, since in rows if table in _TOMBSTONE_TABLES
+    }
+    consumed = "carried" in sinces and "skipped" not in sinces
     unlinked = 0
     for table, row_id, item, since in rows:
         row = item["before"]
@@ -335,9 +335,10 @@ def _put_back(db: Any, current: Rows, rows: list[tuple[str, str, Any, str]]) -> 
             rows_store.restore_snapshot_row(db, table, row_id, row)
             continue
         now = current.get(table, {}).get(row_id)
-        rows_store.restore_snapshot_row(db, table, row_id, _unlinked(table, row, now))
+        restored = _unlinked(table, row, now)
+        rows_store.restore_snapshot_row(db, table, row_id, restored)
         rows_store.mirror_intervals_link(db, table, row)
-        unlinked += 1
+        unlinked += _remote(table, restored) != _remote(table, row)
     return unlinked
 
 
@@ -371,19 +372,51 @@ def _require_no_sync(db: Any, tables: tuple[str, ...]) -> None:
 def _since(current: Rows, table: str, row_id: str, item: Any) -> str:
     """How a row, with its remote links, compares with what the call left:
     "same" (a purged template the call archived counts so, #3141), "carried"
-    when only a sync carrying the call's removal changed it (#4438), else
-    "changed" (an edit, a sync or a push since), which refuses the undo."""
+    when only a sync carrying the call's removal changed it (#4438),
+    "skipped" for a competition deletion the sync left alone, else "changed"
+    (an edit, a sync or a push since), which refuses the undo."""
     now = current.get(table, {}).get(row_id)
     if _digest(now) == item.get("after") or (
         now is None and item.get("purgeable") is True
     ):
         return "same"
     if table in _TOMBSTONE_TABLES:
-        consumed = now is None and item.get("before") is None
-        return "carried" if consumed else "changed"
+        return _consumed(now, item)
     if now is not None and _digest(_settled(now)) == item.get("settled"):
         return "carried"
     return "changed"
+
+
+def _consumed(now: dict[str, Any] | None, item: Any) -> str:
+    """How a competition's tombstone or label the call created fared: "carried"
+    when a sync consumed it, "skipped" when the sync left the deletion alone
+    while the event still exists (its label keeps the reason), else "changed"."""
+    if item.get("before") is not None:
+        return "changed"
+    if now is None:
+        return "carried"
+    try:
+        label = json.loads(str(now.get("value") or ""))
+    except ValueError:
+        return "changed"
+    return "skipped" if isinstance(label, dict) and label.get("skipped") else "changed"
+
+
+def _remote(table: str, row: dict[str, Any]) -> tuple[Any, ...]:
+    """A row's remote ids and its links other than the Intervals.icu one,
+    which follows its ids (mirror_intervals_link)."""
+    payload = {} if table == "competitions" else _payload(row)
+    links = sorted(
+        (str(link.get("provider")), str(link.get("remote_id")))
+        for link in row.get(rows_store.SNAPSHOT_LINKS) or []
+        if link.get("provider") != rows_store.INTERVALS
+    )
+    return (
+        row.get("intervals_event_id"),
+        row.get("external_id"),
+        *(payload.get(key) for key in _REMOTE_PAYLOAD),
+        links,
+    )
 
 
 def _removals(calls: list[Any], table: str) -> list[tuple[str, Any]]:
