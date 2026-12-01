@@ -174,16 +174,17 @@ class CoachProposalCreationService:
         ``arguments`` are the bound ones, the leftovers a sync carries included;
         ``left_for_app`` counts those it leaves to a sync in the app (#4424).
         """
+        today = self._today()
         with self._database_manager.reader() as db:
             if tool == "sync_competitions":
                 manifest = arguments.get("_approval_manifest") or []
                 counts = _competition_counts(db, manifest)
             elif tool == "push_strength_to_garmin":
-                counts = _garmin_counts(db, arguments.get("entries") or [])
+                counts = _garmin_counts(db, arguments.get("entries") or [], today)
             else:
                 # A plan sync; an illness pause sync names no unit (#4432).
-                counts = _plan_sync_counts(db, arguments.get("entries") or [])
-            left = _left_for_app(db, tool, arguments, self._today())
+                counts = _plan_sync_counts(db, arguments.get("entries") or [], today)
+            left = _left_for_app(db, tool, arguments, today)
         if counts is None:
             raise AppError(409, MCP_SYNC_GUIDANCE, reason="mcp_sync_bounds")
         return {**counts, "left_for_app": left}
@@ -370,36 +371,52 @@ def _tally(effects: list[str | None], deletions: int) -> dict[str, int] | None:
     return {kind: effects.count(kind) for kind in ("created", "changed", "deleted")}
 
 
-def _unit_effect(row: Any) -> str | None:
+def _before(value: Any, today: date) -> bool:
+    try:
+        return date.fromisoformat(str(value or "")[:10]) < today
+    except ValueError:
+        return False
+
+
+def _unit_effect(row: Any, today: date) -> str | None:
     """What an Intervals.icu plan sync does with one unit: a hidden unit's
     linked event is deleted, a unit Intervals.icu skips counts nothing ("");
-    None for a unit that is missing."""
+    None for a unit that is missing, a live one past the export horizon or a
+    hidden one before today, which the job would not touch (#4436)."""
     payload = parse_payload(row["payload"]) if row is not None else None
     if not isinstance(payload, dict):
         return None
     remote = payload.get("remote_event_id")
     linked = not isinstance(remote, bool) and bool(str(remote or "").strip())
-    if row["tombstone"] or payload.get("local_deleted") or payload.get("archived"):
+    day = payload.get("date")
+    hidden = row["tombstone"] or payload.get("local_deleted") or payload.get("archived")
+    if hidden and _before(day, today):
+        return None
+    if hidden:
         return "deleted" if linked else ""
+    if past_export_horizon(day, today):
+        return None
     if skips_intervals(payload):
         return ""
     return "changed" if linked else "created"
 
 
-def _plan_sync_counts(db: Any, entries: list[Any]) -> dict[str, int] | None:
+def _plan_sync_counts(
+    db: Any, entries: list[Any], today: date
+) -> dict[str, int] | None:
     """An Intervals.icu plan sync's counts; only stored units go."""
     ids = [str(entry.get("library_workout_id") or "") for entry in entries]
     rows = {
         str(row["local_id"]): row
         for row in planning_store.planned_unit_rows_by_ids(db, ids)
     }
-    effects = [_unit_effect(rows.get(local_id)) for local_id in ids]
+    effects = [_unit_effect(rows.get(local_id), today) for local_id in ids]
     return _tally(effects, MCP_MAX_DELETIONS)
 
 
-def _garmin_counts(db: Any, entries: list[Any]) -> dict[str, int] | None:
-    """A Garmin send's counts; a send names a stored unit, and a removal a
-    workout this app sent (a linked unit)."""
+def _garmin_counts(db: Any, entries: list[Any], today: date) -> dict[str, int] | None:
+    """A Garmin send's counts; a send names a stored unit dated today or later
+    (#4436), and a removal a workout this app sent (a linked unit)."""
     links = {
         str(row["link_id"])
         for row in planning_store.garmin_link_rows(
@@ -408,7 +425,9 @@ def _garmin_counts(db: Any, entries: list[Any]) -> dict[str, int] | None:
     }
     ids = [str(entry.get("library_workout_id") or "") for entry in entries]
     units = {
-        str(row["local_id"]) for row in planning_store.planned_unit_rows_by_ids(db, ids)
+        str(row["local_id"])
+        for row in planning_store.planned_unit_rows_by_ids(db, ids)
+        if not _before((parse_payload(row["payload"]) or {}).get("date"), today)
     }
     effects: list[str | None] = []
     for entry, local_id in zip(entries, ids, strict=True):

@@ -173,6 +173,17 @@ def _flags(full: bool, kind: str | None) -> dict[str, bool]:
     return {"mcp_full": True, **({"mcp_bulk": True} if kind == "bulk" else {})}
 
 
+def _in_one_transaction(name: str, action: dict[str, Any]) -> bool:
+    """Whether a call and its receipt commit in one transaction. A refresh or
+    a food lookup calls out in its own; an approval that writes its illness
+    pause to Intervals.icu commits the local apply first and calls out after,
+    holding no writer, its receipt kept in a transaction of its own (#4432)."""
+    remote = (action.get("request") or {}).get("remote_write") is True
+    return name not in EXTERNAL_FOOD_LOOKUP_TOOLS | PROVIDER_READ_JOB_TOOLS and not (
+        remote and name in APPROVAL_TOOLS
+    )
+
+
 def _stepped(name: str, full: bool) -> bool:
     """Whether a call keeps a step on the MCP turn: every gated tool, and a
     full credential's refresh (#4402)."""
@@ -668,8 +679,7 @@ class McpWriteService:
             if name in TOOL_DOMAIN
             else nullcontext([])
         )
-        # A refresh reads the provider in its own transactions.
-        local = name not in EXTERNAL_FOOD_LOOKUP_TOOLS | PROVIDER_READ_JOB_TOOLS
+        local = _in_one_transaction(name, action)
         # The jobs a call queues, kept for a revoke to cancel (#4402).
         jobs: list[str] = []
         transaction: AbstractContextManager[Any] = (

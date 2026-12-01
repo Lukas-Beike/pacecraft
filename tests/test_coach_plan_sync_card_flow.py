@@ -1067,7 +1067,7 @@ class McpFullSyncBoundsTests(unittest.TestCase):
         run_in_turn(self.flow, _named_plan_sync_call(self.flow))
         self.assertEqual(17, len(_queued_units(self.flow)))
 
-    def test_a_garmin_removal_takes_only_own_future_workouts_up_to_seven(
+    def test_a_garmin_removal_takes_only_own_workouts_up_to_seven(
         self,
     ) -> None:
         _link_to_garmin(self.flow, STRENGTH_IDS[0])
@@ -1104,6 +1104,25 @@ class McpFullSyncBoundsTests(unittest.TestCase):
                     (counts["deleted"], counts["left_for_app"]),
                 )
 
+    def test_past_units_are_refused_never_counted(self) -> None:
+        # What the executors would not touch is never counted (#4436): a live
+        # unit past the export horizon, a hidden unit before today, a Garmin
+        # send before today.
+        for local_id, day, fields, build in (
+            (_unit_id(960), "2026-11-01", {}, _ride_sync),
+            (
+                _unit_id(961),
+                "2026-11-05",
+                {"archived": True, "remote_event_id": "e-x"},
+                _ride_sync,
+            ),
+            (_unit_id(962), "2026-11-08", {"type": "WeightTraining"}, _garmin_send),
+        ):
+            with self.subTest(local_id=local_id):
+                self.flow = wire_card_flow(self)
+                _add_unit(self.flow, local_id, day, **fields)
+                self.refused(build(self.flow, local_id))
+
     def test_a_far_future_garmin_send_is_sent(self) -> None:
         late = _unit_id(950)
         _add_unit(self.flow, late, "2027-05-20", type="WeightTraining")
@@ -1125,6 +1144,13 @@ class McpFullSyncBoundsTests(unittest.TestCase):
             {"created": 1, "changed": 0, "deleted": 0, "left_for_app": 0},
             result["sync_counts"],
         )
+        # Nothing is marked local_override, so the job's identity check stays
+        # on and a race already at Intervals.icu ends in conflict (#4436).
+        with self.flow.database.reader() as db:
+            state = db.execute(
+                "SELECT sync_state FROM competitions WHERE id=?", (RACE,)
+            ).fetchone()["sync_state"]
+        self.assertEqual("local", state)
         # A race in conflict is resolved only in the app, never silently.
         self.flow = wire_card_flow(self)
         with self.flow.database.unit_of_work() as db:

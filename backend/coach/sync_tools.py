@@ -223,7 +223,11 @@ class CoachSyncToolService:
         approval_manifest = arguments.get("_approval_manifest")
         if not isinstance(approval_manifest, list):
             raise AppError(409, "Für den Wettkampf-Sync fehlt die bestätigte Vorschau.")
-        manifest = self._authority.mark_competitions_authoritative(approval_manifest)
+        manifest = (
+            self._authority.verify_competition_manifest(approval_manifest)
+            if intent.get("mcp_full") is True
+            else self._authority.mark_competitions_authoritative(approval_manifest)
+        )
         if not isinstance(manifest, list):
             raise AppError(500, "Die bestätigte Wettkampf-Vorschau ist ungültig.")
         job = self._queue.enqueue(
