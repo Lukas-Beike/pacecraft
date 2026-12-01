@@ -109,9 +109,12 @@ test("the calendar comparison shows executed sets next to the planned structure"
       { name: "Mystery", status: "unknown", planned_sets: 3, planned_reps: 10, planned_kg: null },
       { name: null, category: "deadlift", status: "matched", planned_sets: 1, planned_reps: 5, planned_kg: null, completed_sets: 1, reps: [5] },
       { name: "Plank", status: "matched", planned_sets: 3, planned_reps: 1, planned_kg: 0, completed_sets: 3, reps: [] },
+      { name: "Copenhagen Plank", status: "matched", planned_sets: 2, planned_reps: null, planned_seconds: 30, per_side: true, planned_kg: null, expected_sets: 4, completed_sets: 3.5, reps: [null, null, null, null], seconds: [30, 30, 30, 15] },
     ],
   });
-  const [matched, unknown, unnamed, bodyweight] = list.children.map(textOf);
+  const [matched, unknown, unnamed, bodyweight, hold] = list.children.map(textOf);
+  // #4453: a hold shows seconds; per side expects every set twice.
+  assert.equal(hold, "Copenhagen Plank: 3,5/4 Sätze erreicht · Ist 30/30/30/15 s · Plan 2×30 s pro Seite");
   // #3521: sets count by reps, so a short set shows as a part (5 + 5 + 3 of 5 reps).
   assert.equal(matched, "Kniebeuge: 2,6/4 Sätze erreicht · Ist 5/5/3 Wdh. · Plan 4×5 @ 82,5 kg");
   assert.equal(unknown, "Mystery: nicht zugeordnet · Plan 3×10");

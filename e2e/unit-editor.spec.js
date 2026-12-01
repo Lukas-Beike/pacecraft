@@ -69,6 +69,47 @@ test("@responsive the Bibliothek creates, edits, restores and deletes an entry",
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
 });
 
+// #4453: an exercise counts reps or seconds ("Wdh. | Sek."), either optionally per side.
+test("@responsive a strength exercise switches between reps and seconds per side", async ({ page, request }) => {
+  test.setTimeout(180_000);
+  const posts = [];
+  page.on("request", (item) => {
+    if (item.method() === "POST" && /^\/api\/library/.test(new URL(item.url()).pathname)) posts.push(item.postDataJSON());
+  });
+  await openApp(page, request, "/#plan/library");
+  const dialog = page.locator("#unitEditDialog");
+  await page.locator("#library").getByRole("button", { name: "+ Einheit" }).click();
+  await dialog.getByLabel("Name", { exact: true }).fill("E2E Rumpf");
+  await dialog.getByRole("radio", { name: "Kraft" }).check();
+  await dialog.getByRole("button", { name: "+ Übung" }).click();
+  await dialog.getByRole("button", { name: "+ Übung" }).click();
+  const [hold, split] = [dialog.locator(".unit-exercise").nth(0), dialog.locator(".unit-exercise").nth(1)];
+  await hold.getByLabel("Übung", { exact: true }).fill("Copenhagen Plank");
+  await expect(hold.getByRole("radio", { name: "Wdh." })).toBeChecked();
+  await hold.getByRole("radio", { name: "Sek." }).check();
+  await expect(hold.getByLabel("Sekunden")).toHaveValue("30");
+  await hold.getByLabel("Sekunden").fill("40");
+  await hold.getByRole("checkbox", { name: "pro Seite" }).check();
+  await split.getByLabel("Übung", { exact: true }).fill("Split Squat");
+  await split.getByRole("checkbox", { name: "pro Seite" }).check();
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await expect(dialog).toBeHidden();
+  const [sentHold, sentSplit] = posts.at(-1).strength_structure;
+  expect(sentHold).toEqual(expect.objectContaining({ name: "Copenhagen Plank", sets: 3, seconds: 40, reps: null, per_side: true }));
+  expect(sentSplit).toEqual(expect.objectContaining({ name: "Split Squat", sets: 3, reps: 8, seconds: null, per_side: true }));
+  const card = page.locator("#library .library-card", { has: page.locator("h4", { hasText: /^E2E Rumpf$/ }) });
+  await expect(card).toContainText("Copenhagen Plank: 3x40 s pro Seite");
+
+  // The saved hold opens in seconds again; switching back to reps restores the reps.
+  await card.getByRole("button", { name: "Bearbeiten" }).click();
+  await expect(hold.getByRole("radio", { name: "Sek." })).toBeChecked();
+  await expect(hold.getByLabel("Sekunden")).toHaveValue("40");
+  await expect(hold.getByRole("checkbox", { name: "pro Seite" })).toBeChecked();
+  await hold.getByRole("radio", { name: "Wdh." }).check();
+  await expect(hold.getByLabel("Wiederholungen")).toHaveValue("8");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+});
+
 test("@responsive the calendar edits and deletes a unit", async ({ page, request }) => {
   test.setTimeout(180_000);
   const posts = [];

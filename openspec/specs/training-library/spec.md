@@ -781,7 +781,7 @@ A run unit whose focus has a cap in `HR_CAP_PERCENT` (`backend/activities/hr_cap
 Evidence: `backend/activities/hr_cap.py`, `backend/activities/hr_cap_export.py:capped_description`, `backend/planning/run_hr_cap.py`, `backend/planning/plan_checks.py:hr_cap_invalid`, `backend/planning/run_lthr.py:RunLthr.resync`, `backend/planning/push_state.py:run_document_digest`, `backend/planning/push_state.py:attach_push_state`, `backend/athlete/profile.py:ProfileService`, `backend/performance/planned_targets.py:heart_rate_cap_execution`, `backend/performance/planned_targets.py:planned_heart_rate_floor`, `public/plan-views.js:hrCapChipSpec`; `tests/test_run_hr_cap.py`, `tests/test_hr_cap_export.py`, `tests/plan-views-hr-cap.test.cjs`. Added evidence: `backend/activities/hr_cap.py:cap_percents`, `tests/test_run_hr_cap.py:test_a_measured_threshold_that_no_cap_can_satisfy_falls_back_to_the_defaults`, `tests/test_run_hr_cap.py:test_time_above_the_cap_counts_even_with_a_low_mean`.
 
 ### Requirement: Structured strength units
-Strength units and templates SHALL carry an optional local `strength_structure` (at most 12 exercises with name, sets, reps, optional kg, %1RM, RPE or RIR (one relative load), rest, up to 5 warm-up sets with reps and optional kg, a short note and an optional Garmin catalogue exercise) in the payload, validated server-side with `invalid_strength_structure`; free text stays the fallback for units that have none.
+Strength units and templates SHALL carry an optional local `strength_structure` (at most 12 exercises with name, sets, either reps or seconds for a hold, an optional per-side flag (#4453), optional kg, %1RM, RPE or RIR (one relative load), rest, up to 5 warm-up sets with reps and optional kg, a short note and an optional Garmin catalogue exercise) in the payload, validated server-side with `invalid_strength_structure`; free text stays the fallback for units that have none.
 
 #### Scenario: Structure given
 - **WHEN** a strength unit or template is written with a structure
@@ -797,7 +797,7 @@ Strength units and templates SHALL carry an optional local `strength_structure` 
 
 #### Scenario: Limits and derived intensity
 - **WHEN** a structure is validated
-- **THEN** it is rejected with `invalid_strength_structure` outside 12 exercises, 1 to 10 sets, 1 to 100 reps, 0 to 1000 kg, 1 to 150 % 1RM, RPE 1 to 10, whole RIR 0 to 10, whole rest 0 to 600 seconds, 1 to 5 warm-up sets or with more than one relative load per exercise; names are cut to 80 characters and notes to 100; the derived intensity is that of the hardest exercise, `heavy` from 80 % 1RM, RPE 8 or at most 2 RIR, `moderate` from 65 % 1RM, RPE 6 or at most 4 RIR, else `light`.
+- **THEN** it is rejected with `invalid_strength_structure` outside 12 exercises, 1 to 10 sets, 1 to 100 reps or 5 to 600 seconds (never both), 0 to 1000 kg, 1 to 150 % 1RM, RPE 1 to 10, whole RIR 0 to 10, whole rest 0 to 600 seconds, 1 to 5 warm-up sets or with more than one relative load per exercise; names are cut to 80 characters and notes to 100; the derived intensity is that of the hardest exercise, `heavy` from 80 % 1RM, RPE 8 or at most 2 RIR, `moderate` from 65 % 1RM, RPE 6 or at most 4 RIR, else `light`.
 
 Detailed contract: a structure renders one line per exercise as "<Name>: [Aufwärmen <n>x<r>[ @ <kg> kg], dann ]<Sätze>x<Wdh.>[ @ <Last>][, <s> s Pause][ – <Notiz>]".
 
