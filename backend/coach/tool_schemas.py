@@ -1432,7 +1432,7 @@ def build_structured_tool_schemas(
                 },
                 "date": {
                     "type": "string",
-                    "description": "Optional specific date YYYY-MM-DD. With energy true it picks the one energy day instead (default yesterday, never in the future; start and end do not apply). The day also lists its sessions, each session-slot entry's session, and session_intake per session: during (carbs_g, carbs_g_per_h against the advised step, notable only when more than 20 % below its lower bound, volume_ml and ml_per_h with an entry without ml counted as 0 ml, entries_without_volume) and before (carbs_g, minutes_before). Explain these facts; null means unknown, never estimate it.",
+                    "description": "Optional specific date YYYY-MM-DD. With energy true it picks the one energy day instead (default yesterday, never in the future; start and end do not apply). The day also lists its sessions, each session-slot entry's session, and session_intake per session: during (carbs_g, carbs_g_per_h against the advised step, notable only when more than 20 % below its lower bound, volume_ml and ml_per_h with an entry without ml counted as 0 ml, entries_without_volume) and before (carbs_g, minutes_before) and after (carbs_g, minutes_after). Entries of any meal type count by their time: before up to 4 h ahead of the start, during from start to end, after up to 2 h past the end. Explain these facts; null means unknown, never estimate it.",
                 },
                 "start": {
                     "type": "string",
