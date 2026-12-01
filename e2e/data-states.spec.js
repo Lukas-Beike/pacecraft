@@ -1,4 +1,5 @@
-const { test, expect } = require("@playwright/test");
+// --today pins this spec's calendar day (#3200, #4210): the browser clock shows that date too.
+const { test, expect } = require("./helpers/today");
 const AxeBuilder = require("@axe-core/playwright").default;
 const { waitForSettledState } = require("./helpers/settled-state");
 
@@ -102,9 +103,14 @@ test("@responsive a failed equipment read offers a retry", async ({ page }) => {
   let fail = true;
   const failing = (message) => (route) => (fail ? route.fulfill({ status: 503, json: { error: message } }) : route.fallback());
   await page.route("**/api/analysis/training-records", failing("E2E fixture: Ausrüstung nicht erreichbar"));
+  // No state event may start a reload: once the read succeeds, a background redraw would replace the retry
+  // card before the click lands (#4339: the click waited on a detached button until the test timed out).
+  await page.route("**/api/state/events*", (route) => route.abort());
   // J-201: the equipment read fails into the retry card. A session's details retry in the calendar (activity-details spec).
   await page.goto("/#more/equipment");
   const gear = page.locator("#equipmentItems");
+  await expect(gear.locator(".error-state")).toContainText("Ausrüstung nicht erreichbar");
+  await waitForSettledState(page);
   await expect(gear.locator(".error-state")).toContainText("Ausrüstung nicht erreichbar");
   fail = false;
   await gear.getByRole("button", { name: "Erneut versuchen" }).click();
