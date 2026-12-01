@@ -714,13 +714,18 @@ function plannedStrengthRows(strength) {
   if (!strength?.exercises?.length) return null;
   return h("ul", "planned-strength", strength.exercises.map((exercise) => {
     const load = Number(exercise.planned_kg) > 0 ? ` @ ${calendarMetricNumber(exercise.planned_kg)} kg` : "";
-    const plan = `${exercise.planned_sets}×${exercise.planned_reps}${load}`;
+    // A hold is planned in seconds, a one-sided exercise per side and expected twice per set (#4453).
+    const timed = exercise.planned_seconds != null;
+    const side = exercise.per_side ? " pro Seite" : "";
+    const amount = timed ? `${exercise.planned_seconds} s` : exercise.planned_reps;
+    const plan = `${exercise.planned_sets}×${amount}${side}${load}`;
     const name = plannedStrengthName(exercise);
     // A unit without recorded reps names none ("Ist – Wdh." says nothing), a plan without weight no "0 kg" (#3932 K-16).
-    const reps = (exercise.reps || []).map((value) => value ?? "?").join("/");
-    const done = reps ? ` · Ist ${reps} Wdh.` : "";
+    const values = ((timed ? exercise.seconds : exercise.reps) || []).map((value) => value ?? "?").join("/");
+    const unit = timed ? "s" : "Wdh.";
+    const done = values ? ` · Ist ${values} ${unit}` : "";
     if (exercise.status !== "matched") return h("li", null, `${name}: nicht zugeordnet · Plan ${plan}`);
-    return h("li", null, `${name}: ${calendarMetricNumber(exercise.completed_sets)}/${exercise.planned_sets} Sätze erreicht${done} · Plan ${plan}`);
+    return h("li", null, `${name}: ${calendarMetricNumber(exercise.completed_sets)}/${exercise.expected_sets ?? exercise.planned_sets} Sätze erreicht${done} · Plan ${plan}`);
   }));
 }
 

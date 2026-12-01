@@ -1,4 +1,4 @@
-"""Compact structure of a strength unit: exercises with sets, reps, load and rest.
+"""Compact structure of a strength unit: exercises with sets, reps or seconds, load and rest.
 
 Stored as ``strength_structure`` in the planned unit or library template
 payload. It carries planning content and progression only, never a load number.
@@ -18,6 +18,8 @@ from backend.providers import garmin_strength_workout as garmin_catalogue
 MAX_EXERCISES: Final = 12
 MAX_SETS: Final = 10
 MAX_REPS: Final = 100
+MIN_SECONDS: Final = 5
+MAX_SECONDS: Final = 600
 MAX_KG: Final = 1000
 MAX_PCT: Final = 150
 MAX_REST_S: Final = 600
@@ -30,12 +32,16 @@ LOAD_KEYS: Final = ("kg", "pct_1rm", "rpe", "rir")
 # category/exercise pair, always derived from the catalogue on write.
 GARMIN_KEYS: Final = ("garmin_exercise", "garmin_pair")
 # ``warmup`` holds warm-up sets done before the working sets, with their own
-# reps and optional kg; ``kg`` 0 means no added weight (bodyweight).
+# reps and optional kg; ``kg`` 0 means no added weight (bodyweight). A working
+# set holds either ``reps`` or ``seconds`` (a hold such as a plank, #4453);
+# ``per_side`` means each set is done once per side, left then right.
 WARMUP_KEYS: Final = ("sets", "reps", "kg")
 EXERCISE_KEYS: Final = (
     "name",
     "sets",
     "reps",
+    "seconds",
+    "per_side",
     *LOAD_KEYS,
     "rest_s",
     "warmup",
@@ -81,7 +87,7 @@ def _exercise(item: Any, stored: bool) -> dict[str, Any]:
     result: dict[str, Any] = {
         "name": name,
         "sets": _bounded(item.get("sets"), "Sätze", 1, MAX_SETS, whole=True),
-        "reps": _bounded(item.get("reps"), "Wiederholungen", 1, MAX_REPS, whole=True),
+        **_amount(item),
     }
     for key, (low, high, whole) in LIMITS.items():
         if item.get(key) not in (None, ""):
@@ -96,6 +102,21 @@ def _exercise(item: Any, stored: bool) -> dict[str, Any]:
         result["note"] = note
     _garmin_exercise(item, result, stored)
     return result
+
+
+def _amount(item: Mapping[str, Any]) -> dict[str, Any]:
+    """Reps or the seconds of a hold, never both, and the per-side flag (#4453)."""
+    per_side = item.get("per_side")
+    if per_side not in (None, False, True):
+        raise _invalid("Ungültiger Wert für pro Seite in der Kraftstruktur.")
+    side = {"per_side": True} if per_side else {}
+    if item.get("seconds") in (None, ""):
+        reps = _bounded(item.get("reps"), "Wiederholungen", 1, MAX_REPS, whole=True)
+        return {"reps": reps, **side}
+    if item.get("reps") not in (None, ""):
+        raise _invalid("Pro Übung entweder Wiederholungen oder Sekunden.")
+    seconds = _bounded(item["seconds"], "Sekunden", MIN_SECONDS, MAX_SECONDS, whole=True)
+    return {"seconds": seconds, **side}
 
 
 def _warmup(value: Any) -> dict[str, Any] | None:
@@ -204,11 +225,18 @@ def _load_text(item: Mapping[str, Any]) -> str:
     return ", ".join(parts)
 
 
+def amount_text(item: Mapping[str, Any]) -> str:
+    """Sets and their amount: ``4x5``, ``3x45 s`` or ``3x8 pro Seite``."""
+    text = f"{item['sets']}x"
+    text += f"{item['seconds']} s" if "seconds" in item else f"{item['reps']}"
+    return text + (" pro Seite" if item.get("per_side") else "")
+
+
 def render(exercises: Sequence[Mapping[str, Any]]) -> str:
     """One readable line per exercise, e.g. ``Kniebeuge: 4x5 @ 85 % 1RM, 180 s Pause``.
 
     Warm-up sets come first (``Aufwärmen 1x10 @ 20 kg, dann 3x8 @ 40 kg``) and
-    a note follows after a dash.
+    a note follows after a dash; a hold reads ``Plank: 3x45 s``.
     """
     lines = []
     for item in exercises:
@@ -219,7 +247,7 @@ def render(exercises: Sequence[Mapping[str, Any]]) -> str:
             if "kg" in warmup:
                 line += f" @ {_kg_text(warmup['kg'])}"
             line += ", dann "
-        line += f"{item['sets']}x{item['reps']}"
+        line += amount_text(item)
         load = _load_text(item)
         if load:
             line += f" @ {load}"

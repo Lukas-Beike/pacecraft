@@ -123,7 +123,22 @@ SESSION_FOCUS_SCHEMA: dict[str, Any] = {
 _EXERCISE_PROPERTIES: dict[str, Any] = {
     "name": {"type": "string", "minLength": 1, "maxLength": 80},
     "sets": {"type": "integer", "minimum": 1, "maximum": 10},
-    "reps": {"type": "integer", "minimum": 1, "maximum": 100},
+    "reps": {
+        "type": ["integer", "null"],
+        "minimum": 1,
+        "maximum": 100,
+        "description": "Reps per working set; null for a hold that sets seconds instead.",
+    },
+    "seconds": {
+        "type": ["integer", "null"],
+        "minimum": 5,
+        "maximum": 600,
+        "description": "Seconds per working set for a hold such as a plank or Copenhagen plank, instead of reps; null for a reps exercise.",
+    },
+    "per_side": {
+        "type": ["boolean", "null"],
+        "description": "true when each set is done once per side (left, then right), e.g. Bulgarian split squat 3x8 per side or Copenhagen plank 3x30 s per side; null otherwise.",
+    },
     "kg": {
         "type": ["number", "null"],
         "minimum": 0,
@@ -159,7 +174,7 @@ _EXERCISE_PROPERTIES: dict[str, Any] = {
 STRENGTH_STRUCTURE_SCHEMA: dict[str, Any] = {
     "type": ["array", "null"],
     "maxItems": 12,
-    "description": "Strength only, required for every strength unit you create, move or change (the server rejects one without it, without session_focus or without strength_intensity): exercises in order with working sets, reps, optional load and rest. At most one of pct_1rm, rpe or rir per exercise. The server generates the description from it. Null for other sports.",
+    "description": "Strength only, required for every strength unit you create, move or change (the server rejects one without it, without session_focus or without strength_intensity): exercises in order with working sets, reps or seconds (holds), optional per side, load and rest. At most one of pct_1rm, rpe or rir per exercise. The server generates the description from it. Null for other sports.",
     "items": {
         "type": "object",
         "additionalProperties": False,

@@ -24,7 +24,7 @@ The system SHALL assemble an `activity_detail.v1` document for a canonical sessi
 
 #### Scenario: Executed strength sets in plan compliance
 - **WHEN** a completed strength session with executed sets is matched to a planned unit with a `strength_structure`
-- **THEN** its compliance uses basis `strength_sets`: per planned exercise, matched by the exercise category of its Garmin catalogue exercise, the sets done at or above the planned reps against the planned sets; planned warm-up sets of an exercise are not counted as working sets; exercises without a known category are `unknown`, never a miss, and without a matched exercise or executed sets the duration or load basis stays. The PWA calendar entry lists each planned exercise with its completed sets, executed reps and plan, and the activity detail shows every executed set with exercise, reps, kg and rest.
+- **THEN** its compliance uses basis `strength_sets`: per planned exercise, matched by the exercise category of its Garmin catalogue exercise, the sets done at or above the planned reps, or seconds for a hold, against the planned sets, twice the planned sets for a per-side exercise (#4453); planned warm-up sets of an exercise are not counted as working sets; exercises without a known category are `unknown`, never a miss, and without a matched exercise or executed sets the duration or load basis stays. The PWA calendar entry lists each planned exercise with its completed sets, executed reps (seconds for a hold) and plan, and the activity detail shows every executed set with exercise, reps, kg and rest.
 
 Evidence: `backend/activities/strength_sets.py:plan_comparison`, `backend/activities/calendar_projection.py:workout_compliance`; `tests/test_strength_consumers.py`, `tests/test_strength_sets.py`.
 
@@ -67,7 +67,7 @@ A session SHALL use exactly one stored strength set list: Garmin's exercise sets
 
 #### Scenario: Plan comparison
 - **WHEN** planned exercises are compared with the executed sets
-- **THEN** the executed sets of a category go to the planned exercises of that category in plan order, a set counts as done at or above the planned reps or without reported reps, executed sets are skipped as warm-up only as far as they exceed the planned working sets (at most the planned warm-up sets), and the percentage is the done sets over the planned sets of the matched exercises, rounded.
+- **THEN** the executed sets of a category go to the planned exercises of that category in plan order, a set counts as done at or above the planned reps, or the planned seconds of a hold, or without a reported value, a per-side exercise expects each planned working and warm-up set twice, executed sets are skipped as warm-up only as far as they exceed the expected working sets (at most the expected warm-up sets), and the percentage is the done sets over the expected sets of the matched exercises, rounded.
 
 Evidence:
 - `backend/activities/strength_sets.py:plan_comparison`

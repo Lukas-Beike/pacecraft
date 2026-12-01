@@ -7,7 +7,9 @@ category or exercise name as a blank step without an error, so a structure with
 any unresolved exercise is never turned into a workout. The document follows
 the shape of ``garminconnect.workout.create_strength_set`` (a repeat group per
 exercise with a reps step and a timed rest), built as plain JSON so the
-optional pydantic models of the SDK are not needed.
+optional pydantic models of the SDK are not needed. A hold set ends on time
+instead of reps, and a per-side set is a left and a right step before the rest
+(#4453); a reps set without a side keeps its exact earlier document.
 """
 
 from __future__ import annotations
@@ -304,9 +306,12 @@ def _relative_load_note(item: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _step_note(item: Mapping[str, Any]) -> str | None:
-    parts = (_relative_load_note(item), str(item.get("note") or "").strip())
+def _joined_note(*parts: str | None) -> str | None:
     return " · ".join(part for part in parts if part)[:_NOTE_LIMIT] or None
+
+
+def _step_note(item: Mapping[str, Any]) -> str | None:
+    return _joined_note(_relative_load_note(item), str(item.get("note") or "").strip())
 
 
 def _exercise_step(
@@ -316,12 +321,13 @@ def _exercise_step(
     step_type: Mapping[str, Any],
     note: str | None,
 ) -> dict[str, Any]:
+    timed = item.get("seconds") is not None
     step: dict[str, Any] = {
         "type": "ExecutableStepDTO",
         "stepOrder": order,
         "stepType": dict(step_type),
-        "endCondition": dict(_REPS_END),
-        "endConditionValue": float(item["reps"]),
+        "endCondition": dict(_TIME_END if timed else _REPS_END),
+        "endConditionValue": float(item["seconds"] if timed else item["reps"]),
         "targetType": dict(_NO_TARGET),
         "category": exercise.category,
         "exerciseName": exercise.exercise,
@@ -353,10 +359,23 @@ def _set_group(
     step_type: Mapping[str, Any],
     note: str | None = None,
 ) -> tuple[dict[str, Any], int]:
-    """One repeat group of ``sets`` (sets, reps, kg) and its rest; next order."""
-    inner = [_exercise_step(order + 1, sets, exercise, step_type, note)]
+    """One repeat group of ``sets`` (sets, reps or seconds, kg) and its rest; next order.
+
+    A per-side set is a left and a right step, each with its side in the note.
+    """
+    sides = ("links", "rechts") if sets.get("per_side") else (None,)
+    inner = [
+        _exercise_step(
+            order + 1 + index,
+            sets,
+            exercise,
+            step_type,
+            _joined_note(side, note),
+        )
+        for index, side in enumerate(sides)
+    ]
     if rest_s:
-        inner.append(_rest_step(order + 2, rest_s))
+        inner.append(_rest_step(order + 1 + len(inner), rest_s))
     group = {
         "type": "RepeatGroupDTO",
         "stepOrder": order,
@@ -415,7 +434,9 @@ def strength_workout(
         rest_s = int(item.get("rest_s") or 0)
         warmup = item.get("warmup")
         if isinstance(warmup, Mapping) and warmup.get("sets"):
-            # Warm-up sets are their own step before the working sets.
+            # Warm-up sets are their own step before the working sets, per side
+            # like them.
+            warmup = {**warmup, "per_side": item.get("per_side")}
             group, order = _set_group(order, warmup, exercise, rest_s, _WARMUP_STEP)
             steps.append(group)
         group, order = _set_group(
@@ -484,6 +505,7 @@ def _exercise_steps(steps: Any, sets: float | None = None) -> list[tuple[Any, ..
                     kind,
                     str(step.get("category") or ""),
                     str(step.get("exerciseName") or ""),
+                    str((step.get("endCondition") or {}).get("conditionTypeKey") or ""),
                     _number(step.get("endConditionValue")),
                     sets,
                     _weight_kg(step),
@@ -493,10 +515,11 @@ def _exercise_steps(steps: Any, sets: float | None = None) -> list[tuple[Any, ..
 
 
 def workout_exercise_steps(workout: Mapping[str, Any]) -> list[tuple[Any, ...]]:
-    """Return (step type, category, exercise, reps, sets, kg) of every exercise step.
+    """Return (step type, category, exercise, end, amount, sets, kg) of every exercise step.
 
     The step type keeps a warm-up step that Garmin turned into a working set,
-    or dropped, from passing the read-back check; reps, the sets of the repeat
+    or dropped, from passing the read-back check; the end condition (reps or
+    time) and its amount, the sets of the repeat
     group and the weight in kilograms (pounds converted) keep a changed value
     from passing it too.
     """

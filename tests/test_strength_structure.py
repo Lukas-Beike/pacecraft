@@ -73,6 +73,12 @@ class ValidationTests(unittest.TestCase):
             [{"name": "x", "sets": 3, "reps": 5, "kg": -1}],
             [SQUAT] * 13,
             ["x"],
+            # #4453: reps or seconds, never both; seconds 5-600; per_side a flag.
+            [{"name": "x", "sets": 3, "reps": 5, "seconds": 30}],
+            [{"name": "x", "sets": 3, "seconds": 4}],
+            [{"name": "x", "sets": 3, "seconds": 601}],
+            [{"name": "x", "sets": 3, "seconds": 30, "per_side": "ja"}],
+            [{"name": "x", "sets": 3}],
         ]
         for value in bad:
             with self.subTest(value=value), self.assertRaises(AppError) as raised:
@@ -105,6 +111,34 @@ class ValidationTests(unittest.TestCase):
         # An empty warm-up or note is dropped instead of stored.
         bare = planned([{**hyper, "warmup": None, "note": ""}])
         self.assertEqual(bare["strength_structure"], [hyper])
+
+    def test_holds_in_seconds_and_per_side_sets_are_stored_and_rendered(self):
+        # #4453: a hold counts seconds instead of reps; per_side for both kinds.
+        plank = {"name": "Plank", "sets": 3, "seconds": 45, "rest_s": 60}
+        copenhagen = {
+            "name": "Copenhagen Plank",
+            "sets": 3,
+            "seconds": 30,
+            "per_side": True,
+        }
+        split = {
+            "name": "Split Squat",
+            "sets": 3,
+            "reps": 8,
+            "per_side": True,
+            "kg": 12,
+        }
+        stored = planned([plank, copenhagen, split])
+        self.assertEqual(
+            stored["description"],
+            "Plank: 3x45 s, 60 s Pause\n"
+            "Copenhagen Plank: 3x30 s pro Seite\n"
+            "Split Squat: 3x8 pro Seite @ 12 kg",
+        )
+        self.assertEqual(stored["strength_structure"], [plank, copenhagen, split])
+        # Null fields from a strict tool call or the editor are not stored.
+        nulls = planned([{**ROW, "seconds": None, "per_side": None}])
+        self.assertEqual(nulls["strength_structure"], [ROW])
 
     def test_invalid_warmups_are_rejected(self):
         for warmup in (
