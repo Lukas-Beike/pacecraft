@@ -35,6 +35,33 @@ function setSaving(button, busy, label = button?.classList.contains("message-act
   else button.removeAttribute("aria-busy");
 }
 
+// A save the browser refuses says why (#4450): the first invalid field of a form takes focus (its collapsed
+// row opens) and its message stays in the form's status line after the browser's bubble is gone; typing clears it.
+document.addEventListener("invalid", (event) => {
+  const field = event.target;
+  const form = field.form;
+  if (!form || field !== form.querySelector(":invalid")) return;
+  const status = [...form.querySelectorAll("output.tab-sync-detail[aria-live]")].pop();
+  if (status) {
+    const label = field.getAttribute("aria-label") || field.labels?.[0]?.firstChild?.textContent?.trim();
+    status.textContent = [label, field.validationMessage].filter(Boolean).join(": ");
+    status.dataset.invalid = "";
+  }
+  const row = field.closest("details");
+  if (row) row.open = true;
+  field.scrollIntoView({ block: "center" });
+  field.focus({ preventScroll: true });
+}, true);
+document.addEventListener("input", (event) => {
+  const status = event.target.form && [...event.target.form.querySelectorAll("output[data-invalid]")][0];
+  if (status) { status.textContent = ""; delete status.dataset.invalid; }
+});
+// A press on a dialog's save keeps the focus on the field being typed in, so the soft keyboard stays and the
+// layout does not move under the finger before the click (#4450).
+document.addEventListener("mousedown", (event) => {
+  if (event.target.closest?.("dialog button[type=submit], dialog .push-button") && document.activeElement?.matches("input, textarea, select")) event.preventDefault();
+});
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 function svgNode(tag, attributes = {}, content = "") {
