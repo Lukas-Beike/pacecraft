@@ -18,6 +18,7 @@ from backend.http_api.public_performance import (
 from backend.performance.canonical_inputs import (
     EMPTY_PERFORMANCE_INPUTS,
     CanonicalPerformanceInputs,
+    ReadOnceObservationReader,
 )
 from backend.performance.chart_history import analysis_history
 from backend.performance.current_metrics import _performance_body_metrics
@@ -137,14 +138,22 @@ class PublicPerformanceStateTests(unittest.TestCase):
         self.assertEqual(
             (today,), (source.current_body.call_args.args[2],), "read as of today"
         )
+        # The body reads its own bounded window: no wrapper that reads every observation first.
+        self.assertNotIsInstance(
+            source.current_body.call_args.args[0], ReadOnceObservationReader
+        )
 
         # Before the first completed backfill nothing is served: no weight, no body read.
         source.current_body.reset_mock()
         source.serving = Mock(return_value=Mock(serves_tables=Mock(return_value=False)))
         self.assertIsNone(service.current_weight()["value"])
         source.current_body.assert_not_called()
-        # Without a body reader the weight is unknown.
+        # Without a body reader or an activity reader the state shows no weight, and so does this.
         source.current_body = None
+        self.assertIsNone(service.current_weight()["value"])
+        source.current_body = Mock(return_value=CurrentBody(weight_kg=71.46))
+        source.serving = None
+        source.activity_summaries = None
         self.assertIsNone(service.current_weight()["value"])
 
     def test_another_period_is_refused(self):

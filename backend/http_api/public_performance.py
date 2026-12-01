@@ -117,13 +117,20 @@ class PublicPerformanceStateService:
         alone (#4459); the whole state reads a year of activities and observations.
         """
         source = self._canonical
-        if source is None or source.current_body is None:
+        # The state reads nothing without the activity reader, nor the body without its reader.
+        if (
+            source is None
+            or source.current_body is None
+            or source.activity_summaries is None
+        ):
             return current_weight_metric(NO_BODY)
         with source.database_manager().read_snapshot() as db:
             # Nothing is served before the first completed backfill, as in the state.
             if source.serving is not None and not source.serving().serves_tables(db):
                 return current_weight_metric(NO_BODY)
-            reader = read_once(resolve_reader(source.observation_reader(), db))
+            # Not the state's read-once wrapper: the body asks for its last 90 days, and the
+            # wrapper would read every stored weight and body fat first.
+            reader = resolve_reader(source.observation_reader(), db)
             body = source.current_body(reader, db, self._today())
         return current_weight_metric(body)
 
