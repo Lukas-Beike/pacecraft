@@ -380,6 +380,8 @@ class CoachTurnFailureTests(unittest.TestCase):
             ("organization_spend_limit_exceeded", "Ausgabenlimit ist erreicht"),
             ("project_spend_limit_exceeded", "Ausgabenlimit ist erreicht"),
             ("organization_usage_limit_exceeded", "Ausgabenlimit ist erreicht"),
+            # #4404: a turn still open when the in-app Coach was switched off.
+            ("coach_off", "In-App-Coach war ausgeschaltet"),
         )
         for reason, expected in cases:
             with self.subTest(reason=reason):

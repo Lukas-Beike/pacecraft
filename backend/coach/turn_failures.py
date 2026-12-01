@@ -25,7 +25,7 @@ from backend.coach.tool_specs import ACTION_LABELS
 from backend.db import coach_store
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import ChatRepository, KeyValueRepository
-from backend.errors import AppError
+from backend.errors import COACH_OFF_REASON, AppError
 from backend.providers.claude_messages_adapter import REFUSED_MESSAGE
 from backend.providers.claude_models import family_setting
 from backend.providers.claude_requests import ANTHROPIC_API_KEY_ERROR
@@ -53,6 +53,8 @@ _EXPLANATIONS = {
     "provider_timeout": OPENAI_TIMEOUT_MESSAGE,
     "response_error": "Der KI-Dienst konnte die Antwort nicht fertigstellen. Bitte versuche es erneut.",
     "response_failed": "Der KI-Dienst konnte die Antwort nicht fertigstellen. Bitte versuche es erneut.",
+    # A turn still open when the in-app Coach was switched off (#4404).
+    COACH_OFF_REASON: "Der In-App-Coach war ausgeschaltet; die Anfrage wurde nicht bearbeitet.",
 }
 
 

@@ -247,6 +247,8 @@ function loadStateRequests(areas, query) {
 
 function applyLoadedArea(payload, area, result, error, bootstrap, chatGeneration, chatContentVersion) {
   if (area === "chat" && chatGeneration !== state.chatGeneration) return { applied: false };
+  // A cold start reads the chat before the state says the Coach is off (#4404): its refusal is no failure.
+  if (area === "chat" && error?.reason === "coach_off") return { applied: false };
   if (error) return { applied: false, error: `${area}: ${error.message}` };
   if (area === "chat") applyChatResult(payload, result, chatContentVersion);
   if (area === "plan") Object.assign(payload, result);

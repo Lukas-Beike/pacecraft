@@ -1481,7 +1481,7 @@ function plannedConflict(entry, dateKey) {
   const texts = plannedConflictTexts(entry.conflicts);
   const label = globalThis.inAppCoach?.() !== false ? "Mit Coach besprechen" : "Verschieben";
   // Only a local unit with its stored version has the day strip (plannedUnitActions); otherwise the hint stands alone.
-  if (label === "Verschieben" && (!entry.local_id || !entry.payload_hash || entry.is_completed_activity)) {
+  if (label === "Verschieben" && (!entry.local_id || !entry.payload_hash || entry.is_completed_activity || calendarActualActivity(entry))) {
     return h("span", "planned-conflict", h("span", null, `⚠ ${texts.join(" · ")}`));
   }
   const button = h("button", { type: "button", className: "secondary-button planned-conflict-button", dataset: { action: "conflict" } }, label);
