@@ -209,8 +209,6 @@ def _read_summaries(
     reader = source.activity_summary_reader()
     if reader is None:
         raise RuntimeError("activity reads need the canonical activity summary reader")
-    # An unbounded read names no window, as every reader accepts it.
-    window = {key: value for key, value in (("start", start), ("end", end)) if value}
     with source.database_manager().reader() as db:
         coverage = None if source.coverage is None else source.coverage()
         loads = (
@@ -218,11 +216,13 @@ def _read_summaries(
             if load_days and isinstance(reader, LocalLoadDayReader)
             else {}
         )
-        return (
-            reader.activity_summaries(db, **window),
-            activities_synced_at(coverage, db),
-            loads,
+        # An unbounded read names no window, as every reader accepts it.
+        summaries = (
+            reader.activity_summaries(db)
+            if start is None and end is None
+            else reader.activity_summaries(db, start=start, end=end)
         )
+        return summaries, activities_synced_at(coverage, db), loads
 
 
 def activity_summaries_for(
