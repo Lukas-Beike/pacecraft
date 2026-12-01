@@ -767,11 +767,14 @@ class NutritionDiaryService:
             stored = [e["session_id"] for e in entries if e["session_id"]]
             mapped = canonical_store.effective_session_ids(db, stored)
             attached = [e for e in entries if mapped.get(e["session_id"]) == effective]
-            # Every entry that no session holds counts by its time (#4477).
+            # Every entry that no active session holds counts by its time (#4477);
+            # a slot entry of a hidden or deleted session is held by none.
+            active = {s["id"] for s in near}
             timed = [
                 e
                 for e in entries
-                if e["meal_type"] not in SESSION_MEAL_TYPES or not e["session_id"]
+                if e["meal_type"] not in SESSION_MEAL_TYPES
+                or mapped.get(e["session_id"]) not in active
             ]
             others = [s for s in near if s["id"] != effective]
         return build_session_intake(session, attached, timed, others)

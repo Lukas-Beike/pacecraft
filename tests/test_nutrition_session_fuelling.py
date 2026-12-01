@@ -593,6 +593,16 @@ class SessionIntakeTests(unittest.TestCase):
         self.assertEqual([True], [e.get("shared") for e in run["before"]])
         self.assertNotIn("shared", ride["before"][0])
 
+    def test_a_slot_entry_of_a_hidden_session_counts_by_its_time(self):
+        self.store(RIDE)
+        self.log("during_session", "10:30")  # attached to the ride
+        self.assertEqual(1, self.intake("act_a")["during"]["entries"])
+        # The ride is hidden; the gel reads as unattached and counts by its
+        # time for the session that now holds 10:30.
+        self.set_state("act_a", "hidden")
+        self.store(brief("act_d", "2026-11-14T10:00:00", 3600))
+        self.assertEqual(1, self.intake("act_d")["during"]["entries"])
+
     def test_a_slot_entry_keeps_its_session_and_counts_once(self):
         self.store(RIDE, RUN)
         self.log("pre_session", "17:00")
