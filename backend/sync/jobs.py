@@ -747,12 +747,15 @@ class SyncJobStore:
                 # An explicit request joins only the same request: another approval
                 # (an older competition manifest) must not swallow this one (#3838).
                 same = "" if automatic else " AND payload=?"
+                # A job a revoked MCP credential started never takes a new
+                # request: it fails if it returns to the queue (#4425).
                 existing = db.execute(
                     "SELECT * FROM sync_jobs WHERE provider=? AND type=? "
-                    "AND status IN ('queued', 'running')"
+                    "AND status IN ('queued', 'running') "
+                    "AND instr(requested_by, ?)=0"
                     + same
                     + " ORDER BY created_at, id LIMIT 1",
-                    (normalized["provider"], normalized["type"])
+                    (normalized["provider"], normalized["type"], _CANCEL_MARK)
                     + (() if automatic else (payload_json,)),
                 ).fetchone()
                 if existing:

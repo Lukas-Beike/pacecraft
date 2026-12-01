@@ -1533,6 +1533,23 @@ class SyncJobStoreTests(unittest.TestCase):
         self.assertEqual(self.store.resolve(job["id"])["requested_by"], "test")
         self.assertEqual(self.store.claim()["id"], job["id"])
 
+    def test_a_revoked_running_job_takes_no_new_request(self):
+        # #4425: an automatic refresh must not join a job that fails when it
+        # returns to the queue; it queues its own and runs.
+        job, _ = self.enqueue()
+        claimed = self.store.claim()
+        self.store.cancel_queued([job["id"]], "credential_revoked")
+        joined, created = self.store.enqueue(
+            {"provider": "garmin", "type": "refresh", "payload": {}},
+            "scheduler",
+            None,
+            None,
+        )
+        self.assertTrue(created)
+        self.assertNotEqual(joined["id"], job["id"])
+        self.store.requeue(claimed, "network_error", "Retry later.", self.now)
+        self.assertEqual(self.store.claim()["id"], joined["id"])
+
     def test_resolve_rejects_missing_and_nonfailed_jobs(self):
         with self.assertRaises(SyncJobNotFoundError):
             self.store.resolve("missing")
