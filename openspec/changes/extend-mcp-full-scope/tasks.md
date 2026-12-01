@@ -2,6 +2,8 @@
 
 - [x] 1.1 Fold the Fable design review of #4433 and the athlete's answers into the design
 
+Spec placement (Fable on #4436): each implementation PR changes the main specs in place (PR A modified MD15 and CA21 instead of adding MD21). The deltas here describe the design only; when PR C lands, this change folder is removed rather than archived, so no requirement is duplicated.
+
 ## 2. PR A: syncs without the window
 
 - [ ] 2.1 Drop the window for full plan syncs, Garmin pushes and the complete competition manifest (refused while a competition is in conflict); keep scopes, limits, caps, counts; tests

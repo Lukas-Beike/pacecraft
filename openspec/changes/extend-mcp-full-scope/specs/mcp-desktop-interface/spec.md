@@ -31,17 +31,3 @@ The system SHALL let a `full` MCP credential override an illness block, end or s
 
 Evidence:
 - unverified: implementation pending
-
-### Requirement: MD21 Full-scope syncs without the window
-The system SHALL run a `full` credential's plan sync, competition sync, Garmin push and illness sync to Intervals.icu without the today-to-28-days window (#4432). It keeps the `created` or `selected` scopes, 14 Intervals.icu deletions and 7 Garmin removals per sync with server-added leftovers carried nearest first, the complete competition manifest refused while a competition is in conflict, the 4 remote syncs per 24 hours, and the counts in receipt and push.
-
-#### Scenario: Far-future sync
-- **WHEN** a full credential syncs units, races or an illness pause months ahead within the limits
-- **THEN** the sync runs, and its receipt and push name the created, changed, deleted and left-for-app counts and how many deletions come from MCP deletes
-
-#### Scenario: Limits and conflicts
-- **WHEN** a full sync names more deletions than its limit, uses `all_pending` or `repair`, removes a Garmin workout this app did not send, or syncs competitions while one is in `conflict`
-- **THEN** it is refused before a job is queued
-
-Evidence:
-- unverified: implementation pending
