@@ -2391,6 +2391,67 @@ class PastWorkoutRemovalTests(unittest.TestCase):
             tuple(cleanup.view()[k] for k in ("status", "planned", "surplus")),
         )
 
+    def test_a_refused_workout_never_blocks_the_clean_up(self) -> None:
+        # Review of part 3: one workout Garmin keeps refusing leaves after 3
+        # refusals; the others go, and the clean-up ends with its re-check.
+        planned = self.linked(U1, "2026-11-09")
+        for workout_id in ("801", "802", "803"):
+            self.own(workout_id, name=f"Alt {workout_id}")
+        cleanup = self.own_cleanup()
+        cleanup.request_check()
+        cleanup.run(self.garmin)
+        cleanup.confirm(cleanup.view()["check_id"])
+        delete = self.garmin.delete_workout
+
+        def refuse(workout_id):
+            if workout_id == "801":
+                raise _http_error(403)
+            return delete(workout_id)
+
+        with patch.object(self.garmin, "delete_workout", side_effect=refuse):
+            for _ in range(3):
+                cleanup.run(self.garmin)
+
+        self.assertEqual({planned, "801"}, set(self.garmin.workouts))
+        self.assertEqual(
+            ("preview", 1, 3, 3),
+            tuple(cleanup.view()[k] for k in ("status", "surplus", "done", "total")),
+        )
+
+    def test_a_failed_final_check_never_shows_the_used_check_again(self) -> None:
+        self.linked(U1, "2026-11-09")
+        self.own("801")
+        cleanup = self.own_cleanup()
+        cleanup.request_check()
+        cleanup.run(self.garmin)
+        check_id = cleanup.view()["check_id"]
+        cleanup.confirm(check_id)
+
+        with (
+            patch.object(cleanup, "_check", side_effect=RuntimeError("outage")),
+            self.assertRaises(RuntimeError),
+        ):
+            cleanup.run(self.garmin)
+
+        # The removal is done; the re-check still waits, the old check is gone.
+        self.assertEqual("checking", cleanup.view()["status"])
+        with self.assertRaises(AppError):
+            cleanup.confirm(check_id)
+        cleanup.run(self.garmin)
+        self.assertEqual("clean", cleanup.view()["status"])
+
+    def test_a_check_that_could_not_read_everything_is_never_clean(self) -> None:
+        self.linked(U1, "2026-11-09")
+        self.own("801")
+        cleanup = self.own_cleanup()
+        cleanup.request_check()
+        with patch(f"{GarminOwnCleanup.__module__}._CHECK_READS", 0):
+            cleanup.run(self.garmin)
+
+        self.assertEqual(
+            ("partial", 0), tuple(cleanup.view()[k] for k in ("status", "surplus"))
+        )
+
     def test_the_card_routes_check_confirm_and_name_no_workout(self) -> None:
         self.linked(U1, "2026-11-09")
         self.own("902")

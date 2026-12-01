@@ -538,6 +538,7 @@ function garminOwnWorkoutsView(view, dismissed = null) {
   if (status === "checking") line = "Prüfe …";
   else if (status === "running") line = `Läuft noch · ${view.done} von ${view.total}`;
   else if (status === "clean") line = `Sauber · ${view.planned} geplant`;
+  else if (status === "partial") line = "Nicht alles gelesen · erneut prüfen";
   return {
     planned: `${Number(view?.planned) || 0} geplant · ${view?.horizon_days || 14} Tage`,
     line,

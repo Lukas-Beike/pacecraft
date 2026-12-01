@@ -618,5 +618,8 @@ test("the Garmin card shows its own workouts by state, counts only (#4456)", () 
   assert.equal(running.check, false);
   const clean = garminOwnWorkoutsView({ ...base, status: "clean", surplus: 0, intervals_copies: 4 });
   assert.equal(clean.line, "Sauber · 12 geplant");
+  const partial = garminOwnWorkoutsView({ ...base, status: "partial", surplus: 0 });
+  assert.equal(partial.line, "Nicht alles gelesen · erneut prüfen");
+  assert.equal(partial.check, true);
   assert.ok(clean.intervals.startsWith("4 sehen nach Intervals.icu-Uploads aus"));
 });

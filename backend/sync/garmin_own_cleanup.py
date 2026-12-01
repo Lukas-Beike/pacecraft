@@ -49,10 +49,15 @@ _KEY_VALUES = KeyValueRepository(lambda: datetime.now(UTC).isoformat())
 _REMOTE_LINKS = RemoteLinkRepository()
 _SPORTS = frozenset({"strength_training", "running"})
 _CHECK_READS = 300
-_CALENDAR_DAYS = 90
+_CALENDAR_BACK = 365
+_CALENDAR_AHEAD = 90
 _PER_RUN = 20
+# Refusals before a workout leaves the clean-up, and in a row before a run stops.
+_REFUSALS = 3
 _CONFIRM_HOURS = 24
 _TOKEN = "pacecraft:"
+# The most rows the library list returns (``_library_rows``: 10 pages of 100).
+_LIBRARY_CAP = 1000
 
 
 class GarminOwnCleanup:
@@ -87,6 +92,8 @@ class GarminOwnCleanup:
             status = "idle"
         elif surplus and self._fresh(check):
             status = "preview"
+        elif not surplus and check.get("complete") is False:
+            status = "partial"
         else:
             status = "clean" if not surplus else "idle"
         return {
@@ -136,8 +143,11 @@ class GarminOwnCleanup:
             confirmed=list(check["surplus"]),
             total=len(check["surplus"]),
             removed=0,
+            refused={},
             requested=False,
         )
+        # The check is used up: only a new one can be confirmed again.
+        state.pop("check", None)
         self._save(state)
         return self.view()
 
@@ -156,25 +166,43 @@ class GarminOwnCleanup:
             try:
                 self._remove_batch(client, state)
             finally:
-                # A Garmin outage keeps what this batch already removed.
+                # A Garmin outage keeps what this batch already removed; an
+                # emptied set asks for its check before anything can fail.
+                if not state["confirmed"]:
+                    state["requested"] = True
                 self._save(state)
             if state["confirmed"]:
                 return
-            state["requested"] = True
         if state.get("requested"):
             state["check"] = self._check(client)
             state["requested"] = False
             self._save(state)
 
     def _remove_batch(self, client: Any, state: dict[str, Any]) -> None:
+        """Handle up to 20 confirmed workouts. One Garmin refuses goes to the
+        end and leaves after 3 refusals; 3 refusals in a row end the run."""
         keep = {remote_id for remote_id, _day in self._live_links().values()}
         schedules = _schedules(client, self._today())
+        refused = state.setdefault("refused", {})
+        in_row = 0
         for workout_id in list(state["confirmed"])[:_PER_RUN]:
-            if workout_id not in keep and self._remove_one(
-                client, workout_id, schedules.get(workout_id, [])
-            ):
-                state["removed"] = state.get("removed", 0) + 1
+            try:
+                if workout_id not in keep and self._remove_one(
+                    client, workout_id, schedules.get(workout_id, [])
+                ):
+                    state["removed"] = state.get("removed", 0) + 1
+            except AppError:
+                # An outage (no AppError) leaves the id where it is.
+                state["confirmed"].remove(workout_id)
+                refused[workout_id] = refused.get(workout_id, 0) + 1
+                if refused[workout_id] < _REFUSALS:
+                    state["confirmed"].append(workout_id)
+                in_row += 1
+                if in_row >= _REFUSALS:
+                    break
+                continue
             state["confirmed"].remove(workout_id)
+            in_row = 0
 
     def _remove_one(
         self, client: Any, workout_id: str, entries: list[tuple[str, str]]
@@ -216,13 +244,17 @@ class GarminOwnCleanup:
         surplus: list[str] = []
         intervals = 0
         reads = 0
-        for row in _library_rows(client):
+        rows = _library_rows(client)
+        # A capped library list or read budget leaves part of it unread.
+        complete = len(rows) < _LIBRARY_CAP
+        for row in rows:
             workout_id = str(row["workoutId"])
             sport = (row.get("sportType") or {}).get("sportTypeKey")
             if workout_id in kept or sport not in _SPORTS:
                 continue
             days = [day for _s, day in schedules.get(workout_id, [])]
             if reads >= _CHECK_READS:
+                complete = False
                 break
             reads += 1
             try:
@@ -242,6 +274,7 @@ class GarminOwnCleanup:
             "checked_at": self._now().astimezone(UTC).isoformat(),
             "counts": counts,
             "surplus": surplus,
+            "complete": complete,
             "intervals_copies": intervals,
         }
 
@@ -313,9 +346,9 @@ class GarminOwnCleanup:
 
 
 def _schedules(client: Any, today: date) -> dict[str, list[tuple[str, str]]]:
-    """workout id -> [(schedule id, day)] from 90 days back to 90 ahead."""
-    first = (today - timedelta(days=_CALENDAR_DAYS)).isoformat()
-    last = (today + timedelta(days=_CALENDAR_DAYS)).isoformat()
+    """workout id -> [(schedule id, day)] from a year back to 90 days ahead."""
+    first = (today - timedelta(days=_CALENDAR_BACK)).isoformat()
+    last = (today + timedelta(days=_CALENDAR_AHEAD)).isoformat()
     items = _call(client.get_scheduled_workouts_by_period, first, last)
     found: dict[str, list[tuple[str, str]]] = {}
     for item in items if isinstance(items, list) else []:
