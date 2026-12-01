@@ -243,28 +243,48 @@ def timed_intake(
     ``before`` reaches four hours ahead of the start (the edge included),
     ``during`` runs from the start to the end (both included) and ``after``
     two hours past the end. An entry inside another session's window belongs
-    to that session, and an entry without a known time to none.
+    to that session, and an entry without a known time to none. An entry that
+    is after one session and before another is listed in both, marked
+    ``shared``; per day it is one entry.
     """
     found: dict[str, list[dict[str, Any]]] = {"before": [], "during": [], "after": []}
     if window is None:
         return found
-    start, end = window
-    # Without a known duration nothing is known to lie during or after it.
-    known = end > start
     elsewhere = [w for w in map(session_window, others) if w]
     for entry in entries:
         if not entry.get("logged_time_known", True):
             continue
-        moment = wall_clock(entry["logged_at"])
-        if known and start <= moment <= end:
-            found["during"].append(entry)
-        elif any(w[0] <= moment <= w[1] for w in elsewhere):
-            continue
-        elif start - PRE_SESSION_WINDOW <= moment < start:
-            found["before"].append(entry)
-        elif known and end < moment <= end + POST_SESSION_WINDOW:
-            found["after"].append(entry)
+        side, shared = _place(wall_clock(entry["logged_at"]), window, elsewhere)
+        if side:
+            found[side].append({**entry, "shared": True} if shared else entry)
     return found
+
+
+def _place(
+    moment: datetime,
+    window: tuple[datetime, datetime],
+    elsewhere: list[tuple[datetime, datetime]],
+) -> tuple[str | None, bool]:
+    """Where a time lies around a session (``before``, ``during``, ``after`` or
+    None) and whether another session's report lists it too."""
+    start, end = window
+    # Without a known duration nothing is known to lie during or after it.
+    known = end > start
+    if known and start <= moment <= end:
+        return "during", False
+    if any(w[0] <= moment <= w[1] for w in elsewhere):
+        return None, False
+    if start - PRE_SESSION_WINDOW <= moment < start:
+        # Also after another session that ended within two hours of it.
+        return "before", any(
+            w[1] < moment <= w[1] + POST_SESSION_WINDOW for w in elsewhere
+        )
+    if known and end < moment <= end + POST_SESSION_WINDOW:
+        # Also before another session that starts within four hours.
+        return "after", any(
+            w[0] - PRE_SESSION_WINDOW <= moment < w[0] for w in elsewhere
+        )
+    return None, False
 
 
 def session_intake(
@@ -316,7 +336,11 @@ def session_intake(
             "entries_without_volume": sum(e.get("volume_ml") is None for e in during),
         },
         "before": [
-            {"carbs_g": e.get("carbs_g"), "minutes_before": _minutes_before(window, e)}
+            {
+                "carbs_g": e.get("carbs_g"),
+                "minutes_before": _minutes_before(window, e),
+                **_shared(e),
+            }
             for e in sorted(
                 [
                     *(e for e in entries if e["meal_type"] == "pre_session"),
@@ -326,7 +350,11 @@ def session_intake(
             )
         ],
         "after": [
-            {"carbs_g": e.get("carbs_g"), "minutes_after": _minutes_after(window, e)}
+            {
+                "carbs_g": e.get("carbs_g"),
+                "minutes_after": _minutes_after(window, e),
+                **_shared(e),
+            }
             for e in by_time["after"]
         ],
     }
@@ -390,6 +418,11 @@ def _sum_known(values: Iterable[Any]) -> float | None:
     if not numbers or any(value is None for value in numbers):
         return None
     return float(sum(numbers))
+
+
+def _shared(entry: dict[str, Any]) -> dict[str, Any]:
+    """``shared: true`` for an entry the report of another session lists too."""
+    return {"shared": True} if entry.get("shared") else {}
 
 
 def _minutes_after(

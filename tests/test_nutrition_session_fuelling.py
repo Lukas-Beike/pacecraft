@@ -587,6 +587,11 @@ class SessionIntakeTests(unittest.TestCase):
         self.assertEqual([35.0, 95.0], [e["minutes_after"] for e in ride["after"]])
         self.assertEqual([210.0], [e["minutes_before"] for e in run["before"]])
         self.assertEqual(1, run["during"]["entries"])
+        # The 14:00 snack is after the ride and before the run: listed in both,
+        # marked shared; the 13:00 one and the 08:30 one are not.
+        self.assertEqual([False, True], ["shared" in e for e in ride["after"]])
+        self.assertEqual([True], [e.get("shared") for e in run["before"]])
+        self.assertNotIn("shared", ride["before"][0])
 
     def test_a_slot_entry_keeps_its_session_and_counts_once(self):
         self.store(RIDE, RUN)

@@ -71,7 +71,7 @@ The intake report of a performed session SHALL count every logged entry with a k
 
 #### Scenario: Two sessions on one day
 - **WHEN** a ride ends at 12:25 and a run starts at 17:30
-- **THEN** an entry at 11:00 counts during the ride only, one at 14:00 counts after the ride and before the run.
+- **THEN** an entry at 11:00 counts during the ride only, one at 14:00 is listed after the ride and before the run, marked `shared` in both.
 
 Evidence:
 - `backend/nutrition/session_fuelling.py:timed_intake`
