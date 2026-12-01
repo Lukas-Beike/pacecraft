@@ -550,6 +550,7 @@ function garminOwnWorkoutsView(view, dismissed = null) {
       ? `${copies} sehen nach Intervals.icu-Uploads aus: dort „Geplante Workouts zu Garmin hochladen“ ausschalten.`
       : "",
     check: status !== "checking" && status !== "running" && !preview,
+    stop: status === "running",
   };
 }
 
@@ -569,6 +570,7 @@ function renderGarminOwnWorkouts(view) {
   $("#garminOwnIntervals").textContent = shown.intervals;
   $("#garminOwnIntervals").hidden = !shown.intervals;
   $("#garminOwnCheck").hidden = !shown.check;
+  $("#garminOwnStop").hidden = !shown.stop;
 }
 
 async function loadGarminOwnWorkouts() {
@@ -597,6 +599,10 @@ function checkGarminOwnWorkouts(event) {
 
 function removeGarminOwnWorkouts(event) {
   void sendGarminOwnWorkouts("/api/garmin/own-workouts/cleanup", { check_id: garminOwnView?.check_id }, event.currentTarget);
+}
+
+function stopGarminOwnWorkouts(event) {
+  void sendGarminOwnWorkouts("/api/garmin/own-workouts/cancel", {}, event.currentTarget);
 }
 
 function cancelGarminOwnWorkouts() {

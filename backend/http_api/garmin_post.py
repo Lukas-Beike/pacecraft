@@ -70,6 +70,7 @@ class GarminPostRoutes:
 OWN_WORKOUTS_PATH = "/api/garmin/own-workouts"
 OWN_WORKOUTS_CHECK_PATH = "/api/garmin/own-workouts/check"
 OWN_WORKOUTS_CLEANUP_PATH = "/api/garmin/own-workouts/cleanup"
+OWN_WORKOUTS_CANCEL_PATH = "/api/garmin/own-workouts/cancel"
 
 
 class GarminOwnWorkoutRoutes:
@@ -91,7 +92,20 @@ class GarminOwnWorkoutRoutes:
             Route(
                 "POST", OWN_WORKOUTS_CLEANUP_PATH, Access.SESSION_CSRF, self._confirm
             ),
+            Route("POST", OWN_WORKOUTS_CANCEL_PATH, Access.SESSION_CSRF, self._cancel),
         ]
+
+    def _cancel(self, handler: Any, _request: RouteRequest) -> None:
+        """Stop a running clean-up of the app's own Garmin workouts.
+
+        Request: `POST /api/garmin/own-workouts/cancel`, no body.
+
+        Response: 200 with the view of `GET /api/garmin/own-workouts`; the
+        workouts not handled yet stay at Garmin and nothing is queued.
+
+        Errors: none beyond the session and CSRF checks.
+        """
+        handler.send_json(200, self._cleanup().cancel())
 
     def _view(self, handler: Any, _request: RouteRequest) -> None:
         """The state of the app's own Garmin workouts for the Garmin card.
@@ -137,8 +151,9 @@ class GarminOwnWorkoutRoutes:
 
         Errors: 409 `garmin_cleanup_stale` "Diese Prüfung ist nicht mehr gültig;
         bitte neu prüfen." for another, older than 24 hours or empty check; 409
-        `garmin_cleanup_running` "Die Bereinigung läuft noch." while one runs;
-        409 `not_configured` when Garmin is not set up.
+        `garmin_cleanup_running` "Die Bereinigung läuft noch." while one runs
+        (one without progress for 24 hours gives way to a newer check); 409
+        `not_configured` when Garmin is not set up.
         """
         body = handler.read_json()
         view = self._cleanup().confirm(

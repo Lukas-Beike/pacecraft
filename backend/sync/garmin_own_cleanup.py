@@ -16,7 +16,13 @@ inside the horizon): its calendar entries are unscheduled one by one, then the
 workout is deleted and any link to it dropped. It goes on without a new
 confirmation until none is left, then checks again at once. A check asked for
 while a clean-up runs never adds to the confirmed set (athlete decisions
-2026-12-01).
+2026-12-01); the athlete can stop a running clean-up, and a clean-up without
+progress for 24 hours lets a new check run and its confirmation replace it.
+
+The check reads at most 60 workout details per refresh and goes on with the
+next refreshes: workouts whose listed description shows the marker come first,
+and the ids read as not the app's are remembered across checks. The calendar is
+read in slices of at most 90 days.
 """
 
 from __future__ import annotations
@@ -41,6 +47,7 @@ from backend.sync.garmin_strength_push import (
     _library_rows,
     _Missing,
     _schedule_id,
+    _StopRun,
 )
 
 OWN_CLEANUP_KEY = "garmin_own_cleanup"
@@ -48,14 +55,20 @@ _GARMIN = ProviderId.GARMIN.value
 _KEY_VALUES = KeyValueRepository(lambda: datetime.now(UTC).isoformat())
 _REMOTE_LINKS = RemoteLinkRepository()
 _SPORTS = frozenset({"strength_training", "running"})
-_CHECK_READS = 300
+# Detail reads per refresh; a check goes on with the next refreshes.
+_CHECK_READS = 60
 _CALENDAR_BACK = 365
 _CALENDAR_AHEAD = 90
+_CALENDAR_SLICE = 90
+# Hours without progress after which a clean-up counts as stalled.
+_STALL_HOURS = 24
 _PER_RUN = 20
 # Refusals before a workout leaves the clean-up, and in a row before a run stops.
 _REFUSALS = 3
 _CONFIRM_HOURS = 24
 _TOKEN = "pacecraft:"
+# A workout the check could not read: gone, or refused by Garmin.
+_UNREAD: Any = object()
 # The most rows the library list returns (``_library_rows``: 10 pages of 100).
 _LIBRARY_CAP = 1000
 
@@ -84,7 +97,9 @@ class GarminOwnCleanup:
         check = state.get("check") or {}
         counts = check.get("counts") or {}
         surplus = sum(counts.values())
-        if confirmed:
+        # A stalled clean-up shows a newer check, whose confirmation replaces it.
+        replaceable = bool(check) and surplus and self._stalled(state)
+        if confirmed and not replaceable:
             status = "running"
         elif state.get("requested"):
             status = "checking"
@@ -110,6 +125,13 @@ class GarminOwnCleanup:
             "total": state.get("total", 0),
         }
 
+    def cancel(self) -> dict[str, Any]:
+        """Stop a running clean-up: the workouts not handled yet stay."""
+        state = self._state()
+        state.update(confirmed=[], total=0, removed=0, refused={})
+        self._save(state)
+        return self.view()
+
     def request_check(self) -> dict[str, Any]:
         """Ask the next Garmin refresh for a check; a running clean-up keeps
         its confirmed set and the check follows it."""
@@ -122,7 +144,8 @@ class GarminOwnCleanup:
         """Confirm exactly the surplus of the check ``check_id``."""
         state = self._state()
         check = state.get("check") or {}
-        if state.get("confirmed"):
+        # A stalled clean-up gives way to a new check's confirmation.
+        if state.get("confirmed") and not self._stalled(state):
             raise AppError(
                 409,
                 "Die Bereinigung läuft noch.",
@@ -145,6 +168,7 @@ class GarminOwnCleanup:
             removed=0,
             refused={},
             requested=False,
+            progress_at=self._now().astimezone(UTC).isoformat(),
         )
         # The check is used up: only a new one can be confirmed again.
         state.pop("check", None)
@@ -162,7 +186,8 @@ class GarminOwnCleanup:
         """Remove a batch of the confirmed ids, or check when asked; a finished
         clean-up checks again at once."""
         state = self._state()
-        if state.get("confirmed"):
+        checking = bool(state.get("requested")) and self._stalled(state)
+        if state.get("confirmed") and not checking:
             try:
                 self._remove_batch(client, state)
             finally:
@@ -174,9 +199,10 @@ class GarminOwnCleanup:
             if state["confirmed"]:
                 return
         if state.get("requested"):
-            state["check"] = self._check(client)
-            state["requested"] = False
-            self._save(state)
+            try:
+                self._check_step(client, state)
+            finally:
+                self._save(state)
 
     def _remove_batch(self, client: Any, state: dict[str, Any]) -> None:
         """Handle up to 20 confirmed workouts. One Garmin refuses goes to the
@@ -191,6 +217,11 @@ class GarminOwnCleanup:
                     client, workout_id, schedules.get(workout_id, [])
                 ):
                     state["removed"] = state.get("removed", 0) + 1
+            except _StopRun:
+                # An outage: this id goes behind the others for the next run.
+                state["confirmed"].remove(workout_id)
+                state["confirmed"].append(workout_id)
+                raise
             except AppError:
                 # An outage (no AppError) leaves the id where it is.
                 state["confirmed"].remove(workout_id)
@@ -202,6 +233,7 @@ class GarminOwnCleanup:
                     break
                 continue
             state["confirmed"].remove(workout_id)
+            state["progress_at"] = self._now().astimezone(UTC).isoformat()
             in_row = 0
 
     def _remove_one(
@@ -235,49 +267,67 @@ class GarminOwnCleanup:
                 )
         return True
 
-    def _check(self, client: Any) -> dict[str, Any]:
-        """Sort the library read-only; counts and the surplus ids."""
+    def _check_step(self, client: Any, state: dict[str, Any]) -> None:
+        """Read up to 60 workout details of the library (read-only) and sort
+        them; the next refresh goes on where this one stopped. The check is
+        complete only when the library list was not capped and every detail
+        could be read."""
         today = self._today()
         live = self._live_links()
-        kept = {remote_id: local_id for local_id, (remote_id, _d) in live.items()}
+        kept = {remote_id for remote_id, _day in live.values()}
         units = self._unit_days()
         schedules = _schedules(client, today)
-        counts = {"vergangen": 0, "doppelt": 0, "ohne_einheit": 0}
-        surplus: list[str] = []
-        intervals = 0
-        reads = 0
         rows = _library_rows(client)
-        # A capped library list or read budget leaves part of it unread.
-        complete = len(rows) < _LIBRARY_CAP
-        for row in rows:
-            workout_id = str(row["workoutId"])
-            sport = (row.get("sportType") or {}).get("sportTypeKey")
-            if workout_id in kept or sport not in _SPORTS:
-                continue
-            days = [day for _s, day in schedules.get(workout_id, [])]
-            if reads >= _CHECK_READS:
-                complete = False
-                break
-            reads += 1
-            try:
-                saved = _call(client.get_workout_by_id, workout_id)
-            except _Missing, AppError:
-                continue
-            if not _app_created(saved):
-                intervals += _looks_like_copy(row, days, units)
-                continue
-            kind = _kind(saved, days, today, live, units)
-            if kind is None:
-                continue
-            counts[kind] += 1
-            surplus.append(workout_id)
-        return {
+        scan = state.get("scan") or {
+            "seen": [],
+            "counts": {"vergangen": 0, "doppelt": 0, "ohne_einheit": 0},
+            "surplus": [],
+            "intervals": 0,
+            "unread": 0,
+        }
+        seen = set(scan["seen"])
+        not_own = set(state.get("not_own") or [])
+        budget = [_CHECK_READS]
+        finished = True
+        try:
+            # A listed description that shows the marker needs no detail read.
+            for row in sorted(rows, key=lambda item: not _app_created(item)):
+                workout_id = str(row["workoutId"])
+                sport = (row.get("sportType") or {}).get("sportTypeKey")
+                if workout_id in seen or workout_id in kept or sport not in _SPORTS:
+                    continue
+                days = [day for _s, day in schedules.get(workout_id, [])]
+                saved = self._read(client, row, not_own, scan, budget)
+                if saved is None:
+                    finished = False
+                    break
+                seen.add(workout_id)
+                if saved is _UNREAD:
+                    continue
+                if workout_id in not_own or not _app_created(saved):
+                    not_own.add(workout_id)
+                    scan["intervals"] += _looks_like_copy(row, days, units)
+                    continue
+                kind = _kind(saved, days, today, live, units)
+                if kind is not None:
+                    scan["counts"][kind] += 1
+                    scan["surplus"].append(workout_id)
+        finally:
+            # An outage keeps what this refresh already read.
+            scan["seen"] = sorted(seen)
+            state["not_own"] = sorted(not_own)
+            state["scan"] = scan
+        if not finished:
+            return
+        state.pop("scan", None)
+        state["requested"] = False
+        state["check"] = {
             "id": uuid.uuid4().hex,
             "checked_at": self._now().astimezone(UTC).isoformat(),
-            "counts": counts,
-            "surplus": surplus,
-            "complete": complete,
-            "intervals_copies": intervals,
+            "counts": scan["counts"],
+            "surplus": scan["surplus"],
+            "complete": len(rows) < _LIBRARY_CAP and not scan["unread"],
+            "intervals_copies": scan["intervals"],
         }
 
     # State and local reads.
@@ -333,6 +383,40 @@ class GarminOwnCleanup:
             units[str(row["local_id"])] = (str(payload.get("name") or ""), day)
         return units
 
+    @staticmethod
+    def _read(
+        client: Any,
+        row: dict[str, Any],
+        not_own: set[str],
+        scan: dict[str, Any],
+        budget: list[int],
+    ) -> Any:
+        """The workout as far as the check needs it: the listed row when it is
+        known not the app's or shows its description, else one detail read of
+        the refresh's budget. None when the budget is used up; ``_UNREAD``
+        for one gone or refused (a refusal leaves the check incomplete)."""
+        workout_id = str(row["workoutId"])
+        if workout_id in not_own or "description" in row:
+            return row
+        if budget[0] <= 0:
+            return None
+        budget[0] -= 1
+        try:
+            return _call(client.get_workout_by_id, workout_id)
+        except _Missing:
+            return _UNREAD
+        except AppError:
+            scan["unread"] += 1
+            return _UNREAD
+
+    def _stalled(self, state: dict[str, Any]) -> bool:
+        """Whether a running clean-up made no progress for 24 hours."""
+        try:
+            last = datetime.fromisoformat(str(state.get("progress_at")))
+        except ValueError:
+            return bool(state.get("confirmed"))
+        return self._now() - last > timedelta(hours=_STALL_HOURS)
+
     def _fresh(self, check: dict[str, Any]) -> bool:
         try:
             checked = datetime.fromisoformat(str(check.get("checked_at")))
@@ -355,12 +439,25 @@ class GarminOwnCleanup:
 
 
 def _schedules(client: Any, today: date) -> dict[str, list[tuple[str, str]]]:
-    """workout id -> [(schedule id, day)] from a year back to 90 days ahead."""
-    first = (today - timedelta(days=_CALENDAR_BACK)).isoformat()
-    last = (today + timedelta(days=_CALENDAR_AHEAD)).isoformat()
-    items = _call(client.get_scheduled_workouts_by_period, first, last)
+    """workout id -> [(schedule id, day)] from a year back to 90 days ahead,
+    read in slices of at most 90 days; a slice Garmin refuses is left out."""
+    items: list[Any] = []
+    first = today - timedelta(days=_CALENDAR_BACK)
+    end = today + timedelta(days=_CALENDAR_AHEAD)
+    while first <= end:
+        last = min(first + timedelta(days=_CALENDAR_SLICE - 1), end)
+        try:
+            found_items = _call(
+                client.get_scheduled_workouts_by_period,
+                first.isoformat(),
+                last.isoformat(),
+            )
+        except AppError:
+            found_items = []
+        items.extend(found_items if isinstance(found_items, list) else [])
+        first = last + timedelta(days=1)
     found: dict[str, list[tuple[str, str]]] = {}
-    for item in items if isinstance(items, list) else []:
+    for item in items:
         if not isinstance(item, dict):
             continue
         workout = item.get("workout")

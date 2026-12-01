@@ -616,6 +616,8 @@ test("the Garmin card shows its own workouts by state, counts only (#4456)", () 
   const running = garminOwnWorkoutsView({ ...base, status: "running", done: 20, total: 37 });
   assert.equal(running.line, "Läuft noch · 20 von 37");
   assert.equal(running.check, false);
+  assert.equal(running.stop, true);
+  assert.equal(idle.stop, false);
   const clean = garminOwnWorkoutsView({ ...base, status: "clean", surplus: 0, intervals_copies: 4 });
   assert.equal(clean.line, "Sauber · 12 geplant");
   const partial = garminOwnWorkoutsView({ ...base, status: "partial", surplus: 0 });

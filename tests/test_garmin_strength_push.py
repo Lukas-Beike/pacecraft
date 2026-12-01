@@ -36,6 +36,7 @@ from backend.diagnostics.plan_sync import (
 )
 from backend.errors import AppError
 from backend.http_api.garmin_post import (
+    OWN_WORKOUTS_CANCEL_PATH,
     OWN_WORKOUTS_CHECK_PATH,
     OWN_WORKOUTS_CLEANUP_PATH,
     OWN_WORKOUTS_PATH,
@@ -60,6 +61,7 @@ from backend.sync.garmin_strength_push import (
     AUTO_OFF_KEY,
     AUTO_SEND_KEY,
     GarminStrengthPushService,
+    _StopRun,
 )
 from backend.sync.jobs import JobValidationError, normalize_sync_job_request
 
@@ -2428,7 +2430,7 @@ class PastWorkoutRemovalTests(unittest.TestCase):
         cleanup.confirm(check_id)
 
         with (
-            patch.object(cleanup, "_check", side_effect=RuntimeError("outage")),
+            patch.object(cleanup, "_check_step", side_effect=RuntimeError("outage")),
             self.assertRaises(RuntimeError),
         ):
             cleanup.run(self.garmin)
@@ -2445,12 +2447,87 @@ class PastWorkoutRemovalTests(unittest.TestCase):
         self.own("801")
         cleanup = self.own_cleanup()
         cleanup.request_check()
-        with patch(f"{GarminOwnCleanup.__module__}._CHECK_READS", 0):
+        # Fable on #4476: a refused detail read leaves the check incomplete.
+        with patch.object(
+            self.garmin, "get_workout_by_id", side_effect=_http_error(403)
+        ):
             cleanup.run(self.garmin)
 
         self.assertEqual(
             ("partial", 0), tuple(cleanup.view()[k] for k in ("status", "surplus"))
         )
+
+    def test_a_long_library_is_checked_over_several_refreshes(self) -> None:
+        # Fable on #4476: 60 detail reads per refresh, the check goes on; a
+        # listed description is used without a read, and ids read as not the
+        # app's are not read again by the next check.
+        self.linked(U1, "2026-11-09")
+        for index in range(3):
+            self.own(str(800 + index), name=f"Alt {index}")
+        self.garmin.workouts["900"] = {"workoutName": "Eigenes", "description": ""}
+        cleanup = self.own_cleanup()
+        cleanup.request_check()
+        with patch(f"{GarminOwnCleanup.__module__}._CHECK_READS", 2):
+            cleanup.run(self.garmin)
+            self.assertEqual("checking", cleanup.view()["status"])
+            cleanup.run(self.garmin)
+            cleanup.run(self.garmin)
+
+        self.assertEqual(
+            ("preview", 3), tuple(cleanup.view()[k] for k in ("status", "surplus"))
+        )
+        self.garmin.calls.clear()
+        cleanup.request_check()
+        cleanup.run(self.garmin)
+        self.assertNotIn(("get", "900"), self.garmin.calls)
+        # Every calendar read spans at most 90 days.
+        periods = [call for call in self.garmin.calls if call[0] == "period"]
+        self.assertEqual(6, len(periods))
+
+    def test_an_outage_moves_the_workout_behind_the_others(self) -> None:
+        self.linked(U1, "2026-11-09")
+        for workout_id in ("801", "802"):
+            self.own(workout_id, name=f"Alt {workout_id}")
+        cleanup = self.own_cleanup()
+        cleanup.request_check()
+        cleanup.run(self.garmin)
+        cleanup.confirm(cleanup.view()["check_id"])
+        with self.database_manager.reader() as db:
+            first = json.loads(KeyValueRepository(str).get(db, "garmin_own_cleanup"))[
+                "confirmed"
+            ][0]
+
+        with (
+            patch.object(self.garmin, "delete_workout", side_effect=_http_error(503)),
+            self.assertRaises(_StopRun),
+        ):
+            cleanup.run(self.garmin)
+
+        with self.database_manager.reader() as db:
+            state = json.loads(KeyValueRepository(str).get(db, "garmin_own_cleanup"))
+        self.assertEqual(first, state["confirmed"][-1])
+
+    def test_a_running_clean_up_can_be_stopped_or_replaced_when_stalled(self) -> None:
+        self.linked(U1, "2026-11-09")
+        self.own("801")
+        cleanup = self.own_cleanup()
+        cleanup.request_check()
+        cleanup.run(self.garmin)
+        cleanup.confirm(cleanup.view()["check_id"])
+        self.assertEqual("idle", cleanup.cancel()["status"])
+        self.assertIn("801", self.garmin.workouts)
+        # Stalled for more than 24 hours: a new check runs and replaces it.
+        cleanup.request_check()
+        cleanup.run(self.garmin)
+        cleanup.confirm(cleanup.view()["check_id"])
+        later = self.own_cleanup(NOW + timedelta(hours=25))
+        with patch.object(self.garmin, "delete_workout", side_effect=_http_error(503)):
+            self.assertRaises(_StopRun, later.run, self.garmin)
+        later.request_check()
+        later.run(self.garmin)
+        view = later.view()
+        self.assertEqual(("preview", 1), (view["status"], view["surplus"]))
+        self.assertEqual("running", later.confirm(view["check_id"])["status"])
 
     def test_the_card_routes_check_confirm_and_name_no_workout(self) -> None:
         self.linked(U1, "2026-11-09")
@@ -2479,6 +2556,7 @@ class PastWorkoutRemovalTests(unittest.TestCase):
                 ("GET", OWN_WORKOUTS_PATH): Access.SESSION,
                 ("POST", OWN_WORKOUTS_CHECK_PATH): Access.SESSION_CSRF,
                 ("POST", OWN_WORKOUTS_CLEANUP_PATH): Access.SESSION_CSRF,
+                ("POST", OWN_WORKOUTS_CANCEL_PATH): Access.SESSION_CSRF,
             },
             {(r.method, r.path): r.access for r in routes.routes()},
         )

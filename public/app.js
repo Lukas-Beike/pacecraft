@@ -80,6 +80,7 @@ $("#yazioCheckButton").addEventListener("click", checkYazioConnection);
 $("#garminOwnCheck").addEventListener("click", checkGarminOwnWorkouts);
 $("#garminOwnRemove").addEventListener("click", removeGarminOwnWorkouts);
 $("#garminOwnCancel").addEventListener("click", cancelGarminOwnWorkouts);
+$("#garminOwnStop").addEventListener("click", stopGarminOwnWorkouts);
 bindProviderChecks();
 $("#wahooConnectButton").addEventListener("click", connectWahoo);
 $("#wahooDisconnectButton").addEventListener("click", disconnectWahoo);

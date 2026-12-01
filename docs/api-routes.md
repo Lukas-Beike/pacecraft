@@ -94,6 +94,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/garmin/login` | Session + CSRF | after access | Connect Garmin with credentials or an MFA code, or disconnect it. |
 | POST | `/api/garmin/login/mfa` | Session + CSRF | after access | Connect Garmin with credentials or an MFA code, or disconnect it. |
 | GET | `/api/garmin/own-workouts` | Session | no | The state of the app's own Garmin workouts for the Garmin card. |
+| POST | `/api/garmin/own-workouts/cancel` | Session + CSRF | after access | Stop a running clean-up of the app's own Garmin workouts. |
 | POST | `/api/garmin/own-workouts/check` | Session + CSRF | after access | Ask for a check of the app's own Garmin workouts. |
 | POST | `/api/garmin/own-workouts/cleanup` | Session + CSRF | after access | Remove exactly the surplus workouts one check found. |
 | POST | `/api/garmin/sync` | Session + CSRF | after access | Queue a provider synchronization, or a targeted refresh of the external calendars or the weather. |
@@ -1296,6 +1297,15 @@ workouts that look like Intervals.icu uploads of the same units.
 
 Errors: none beyond the session check; it reads local state only.
 
+### `POST /api/garmin/own-workouts/cancel`
+
+Request: `POST /api/garmin/own-workouts/cancel`, no body.
+
+Response: 200 with the view of `GET /api/garmin/own-workouts`; the
+workouts not handled yet stay at Garmin and nothing is queued.
+
+Errors: none beyond the session and CSRF checks.
+
 ### `POST /api/garmin/own-workouts/check`
 
 Request: `POST /api/garmin/own-workouts/check`, no body. It queues a
@@ -1316,8 +1326,9 @@ each refresh removes at most 20 until all are handled.
 
 Errors: 409 `garmin_cleanup_stale` "Diese Prüfung ist nicht mehr gültig;
 bitte neu prüfen." for another, older than 24 hours or empty check; 409
-`garmin_cleanup_running` "Die Bereinigung läuft noch." while one runs;
-409 `not_configured` when Garmin is not set up.
+`garmin_cleanup_running` "Die Bereinigung läuft noch." while one runs
+(one without progress for 24 hours gives way to a newer check); 409
+`not_configured` when Garmin is not set up.
 
 ### `GET /api/health`
 
