@@ -144,23 +144,35 @@ class SessionCost:
     # The session's sport and priced duration, for the planned units' cost.
     sport: str = ""
     duration_s: float | None = None
-    # Local minute of the day it starts; None without a time (#4457).
-    start_min: int | None = None
+    # Local start and end in minutes of the day; None without a time (#4457).
+    span: tuple[float, float] | None = None
 
 
-def start_minute(summary: Mapping[str, Any]) -> int | None:
-    """A session's local start as minutes after midnight, None without a time."""
+def session_span(summary: Mapping[str, Any]) -> tuple[float, float] | None:
+    """A session's local start and end as minutes after midnight (its elapsed
+    time, else its moving time), None without a start time."""
     start = str(summary.get("started_at_local") or "")
-    if len(start) >= 16 and start[11:16].replace(":", "").isdigit():
-        return int(start[11:13]) * 60 + int(start[14:16])
-    return None
+    if len(start) < 16 or not start[11:16].replace(":", "").isdigit():
+        return None
+    minute = int(start[11:13]) * 60 + int(start[14:16])
+    seconds = _number(summary.get("elapsed_duration_s")) or _number(
+        summary.get("moving_duration_s")
+    )
+    return minute, minute + (seconds or 0.0) / 60
 
 
-def held_by_summary(start_min: int | None, health: Mapping[str, Any]) -> bool:
-    """Whether Garmin's day summary already holds a session (#4457): it
-    started before the summary's wellness end, or either time is unknown."""
+def summary_holds(
+    span: tuple[float, float] | None, health: Mapping[str, Any]
+) -> bool | None:
+    """Whether Garmin's day summary holds a session (#4457): True when it
+    ended by the summary's wellness end (or either time is unknown), False
+    when it started at or after it, None when it spans it."""
     end = health.get("wellness_end_min")
-    return start_min is None or not isinstance(end, int | float) or start_min < end
+    if isinstance(end, bool) or not isinstance(end, int | float):
+        return True
+    if span is None or span[1] <= end:
+        return True
+    return False if span[0] >= end else None
 
 
 # Net kcal and method of a session from its mean HR, duration, mass and day.
@@ -377,13 +389,13 @@ def session_cost(
         if sport in FOOT_SPORTS
         else 0.0
     )
-    start = start_minute(summary)
+    span = session_span(summary)
     if sport in FOOT_SPORTS and mass:
         kcal = _foot_kcal(sources, db, summary, sport, mass)
         method = "minetti" if kcal is not None else "unknown"
         return SessionCost(
             day, kcal, method, steps, climb, sport=sport, duration_s=duration,
-            start_min=start,
+            span=span,
         )  # fmt: skip
     if sport in STRENGTH_SPORTS:
         # Its MET follows its session RPE (#3530), the general one without.
@@ -395,12 +407,12 @@ def session_cost(
         )
         method = "met" if kcal is not None else "unknown"
         return SessionCost(
-            day, kcal, method, steps, climb, rpe, met, sport, duration, start
+            day, kcal, method, steps, climb, rpe, met, sport, duration, span
         )
     kcal, method = _timed_cost(summary, sport, duration, rmr, hr_cost, mass, day)
     return SessionCost(
         day, kcal, method, steps, climb, sport=sport, duration_s=duration,
-        start_min=start,
+        span=span,
     )  # fmt: skip
 
 
@@ -915,10 +927,10 @@ def energy_basis(db: Any, sources: EnergySources, today: date) -> dict[str, Any]
 
 
 def garmin_day_steps(db: Any, sources: EnergySources, today: date) -> dict[str, Any]:
-    """Counts only (#4457): the days of the last week with Garmin day steps,
+    """Counts only (#4457): the days of the last 8 with Garmin day steps,
     how many days back the newest is (None = none; over 1 is a gap), and
     today's Schritte & Treppen state: ``no_steps``, ``behind`` (a session
-    starts after the summary's end) or ``counted``."""
+    ends after the summary's end) or ``counted``."""
     week = sources.daily_health(db, today - timedelta(days=GARMIN_RESTING_DAYS), today)
     sessions = sources.sessions(db, today, today)
     days = sorted(
@@ -927,7 +939,7 @@ def garmin_day_steps(db: Any, sources: EnergySources, today: date) -> dict[str, 
     current = week.get(today.isoformat(), {})
     if current.get("steps") is None:
         state = "no_steps"
-    elif any(not held_by_summary(start_minute(s), current) for s in sessions):
+    elif any(summary_holds(session_span(s), current) is not True for s in sessions):
         state = "behind"
     else:
         state = "counted"
@@ -1310,9 +1322,9 @@ def _day_inputs(
     today = [c for c in costs if c.day == day]
     steps, floors = _number(health.get("steps")), _number(health.get("floors"))
     mass = weight_on(trend, day)
-    # Only the sessions the summary already holds leave its steps and floors:
-    # one after its wellness end is not in them yet (#4457).
-    held = [c for c in today if held_by_summary(c.start_min, health)]
+    # A session that starts after the summary's wellness end is not in its
+    # steps and floors yet, so it leaves none of them (#4457).
+    held = [c for c in today if summary_holds(c.span, health) is not False]
     session_steps = sum(c.steps for c in held)
     climb = sum(c.climb_m for c in held)
     neat = (

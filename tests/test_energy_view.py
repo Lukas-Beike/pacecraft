@@ -2166,6 +2166,13 @@ class EnergyDayScenarioTests(unittest.TestCase):
                     item["total_kcal"],
                     delta=1,
                 )
+        # Ending at 17:20, inside the 17:00-17:45 session, it holds part of
+        # it: everyday stays pending in every row, as before (#3530).
+        inside = day_scenario({**summary, "wellness_end_min": 1040.0}, [STRENGTH], 1)
+        self.assertTrue(inside["wellness"]["behind"])
+        for source in (*FORMULAS, "device"):
+            with self.subTest(source=source, phase="inside"):
+                self.assertIn("neat", row(inside, source)["pending_parts"])
         # Once the summary passes the session, the session's steps leave it.
         caught = day_scenario({**summary, "wellness_end_min": 1100.0}, [STRENGTH], 1)
         self.assertLess(

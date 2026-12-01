@@ -271,6 +271,21 @@ class ProdChecksTests(unittest.TestCase):
                     (word, f"Garmin day steps newest {back} days back"),
                     prod_diagnostics.steps_line(result),
                 )
+        # A failed section fails; one without any steps is only info.
+        for section, line in (
+            (
+                {"status": "unavailable"},
+                ("FAIL", "Garmin day steps: section unavailable"),
+            ),
+            (
+                {"newest_steps_days_back": None},
+                ("info", "Garmin day steps: none in the last week"),
+            ),
+        ):
+            result = prod_diagnostics.extract(
+                {"garmin_day_steps": section}, datetime.now(UTC)
+            )
+            self.assertEqual(line, prod_diagnostics.steps_line(result))
         counts = {"steps_days": 7, "newest_steps_days_back": 0,
                   "today_steps_state": "behind", "planted": "never printed"}  # fmt: skip
         lines = prod_diagnostics.section_lines(
@@ -300,8 +315,8 @@ class ProdChecksTests(unittest.TestCase):
         self.assertIn("FAIL sync last_error set: True", text)
         self.assertIn("ok provider garmin last sync", text)
         self.assertIn("info provider wahoo last sync never", text)
-        # #4457: without the energy section no steps count, so only info.
-        self.assertIn("info Garmin day steps: none in the last week", text)
+        # #4457: a report without the section (before the release) is only info.
+        self.assertIn("info Garmin day steps: no section", text)
         # Error kinds of the whole count window (#2878).
         self.assertIn("2 unsynced, 1 with error; error kinds: ? 1, HTTPError 2", text)
         self.assertIn("info workout library: pending 1", text)

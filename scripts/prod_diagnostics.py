@@ -465,6 +465,7 @@ def extract(report: dict[str, Any], now: datetime) -> dict[str, Any]:
     runtime = report.get("runtime") or {}
     memory = numbers(runtime.get("process_memory"))
     copies = report.get("recovery_copies") or {}
+    steps = report.get("garmin_day_steps")
     storage = {name: database.get(name) for name in STORAGE}
     storage |= {name: runtime.get(name) for name in ("uptime_s", "malloc_arena_max")}
     storage |= {f"recovery_{name}": value for name, value in copies.items()}
@@ -498,9 +499,12 @@ def extract(report: dict[str, Any], now: datetime) -> dict[str, Any]:
         "memory": {key: memory[key] for key in MEMORY if key in memory},
         "storage": numbers(storage),
         "backup": backup_state(report.get("backup")),
-        # How many days back Garmin's newest day steps are, None = none (#4457).
-        "garmin_steps_days_back": steps.get("newest_steps_days_back")
-        if isinstance(steps := report.get("garmin_day_steps"), dict)
+        # Garmin's day steps counts, None without the section (#4457).
+        "garmin_day_steps": {
+            **numbers(steps),
+            "unavailable": steps.get("status") == "unavailable",
+        }
+        if isinstance(steps, dict)
         else None,
     }
 
@@ -670,8 +674,14 @@ def freshness_lines(result: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def steps_line(result: dict[str, Any]) -> tuple[str, str]:
-    """A gap of Garmin day steps over one day fails (#4457); none is only info."""
-    back = result.get("garmin_steps_days_back")
+    """A gap of Garmin day steps over one day fails, and so does a failed
+    section (#4457); a report without it, or no steps at all, is only info."""
+    steps = result.get("garmin_day_steps")
+    if not isinstance(steps, dict):
+        return ("info", "Garmin day steps: no section")
+    if steps.get("unavailable"):
+        return mark(False, "Garmin day steps: section unavailable")
+    back = steps.get("newest_steps_days_back")
     if back is None:
         return ("info", "Garmin day steps: none in the last week")
     return mark(back <= 1, f"Garmin day steps newest {back} days back")

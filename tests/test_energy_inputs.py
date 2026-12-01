@@ -361,6 +361,10 @@ class EnergyInputsReaderTests(unittest.TestCase):
             },
             garmin_day_steps(None, sources(health=today, sessions=late), DAY3),
         )
+        # A session from 16:30 to 17:00 spans the summary's 16:45 end.
+        spans = [{"started_at_local": f"{DAY3}T16:30:00", "elapsed_duration_s": 1800}]
+        spanning = garmin_day_steps(None, sources(health=today, sessions=spans), DAY3)
+        self.assertEqual("behind", spanning["today_steps_state"])
         early = [{"started_at_local": f"{DAY3}T07:00:00"}]
         counted = garmin_day_steps(None, sources(health=today, sessions=early), DAY3)
         self.assertEqual("counted", counted["today_steps_state"])

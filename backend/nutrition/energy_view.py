@@ -67,13 +67,13 @@ from backend.nutrition.energy_expected import (
 from backend.nutrition.energy_guard import energy_notes
 from backend.nutrition.energy_inputs import (
     EnergySources,
-    held_by_summary,
     learned_everyday,
     newest_resting,
     read_energy_inputs,
     resolve_body,
+    session_span,
     skinfold_state,
-    start_minute,
+    summary_holds,
 )
 from backend.nutrition.water_hint import water_hint_for_today
 from backend.performance.activity_energy import TEF_ERROR_KCAL
@@ -235,17 +235,18 @@ def _device_neat_so_far(
     A past day has none yet (#3530), so its split stays within the total
     (#3612). Today (with a projected resting) it is the active kcal so far
     less the sessions the summary already holds; the later sessions add
-    their own sport (#4457).
+    their own sport, and one spanning its end leaves it unknown (#4457).
     """
-    if projected_resting is None:
-        return None
     key = window.end.isoformat()
-    held = [
-        s
+    holds = {
+        id(s): summary_holds(session_span(s), health.get(key, {}))
         for s in sessions
-        if str(s.get("started_at_local") or "")[:10] != key
-        or held_by_summary(start_minute(s), health.get(key, {}))
-    ]
+        if str(s.get("started_at_local") or "")[:10] == key
+    }
+    # A session spanning the summary's end is only partly in it (#4457).
+    if projected_resting is None or None in holds.values():
+        return None
+    held = [s for s in sessions if holds.get(id(s), True)]
     return _device_split(health, held, window, projected_resting)[0]
 
 
@@ -1480,15 +1481,13 @@ def _so_far(
     day = day or DayInputs()
     if not today:
         return window, (["neat"] if day.unfinished else [], [])
-    # A summary that ends before a session counts its steps up to its end,
-    # without that session (#4457), shown with its stand. Without its end time
-    # fewer day steps than the sessions' own mean it lags behind (#3530), so
-    # its everyday has not arrived yet.
-    behind = (
-        wellness_stand(garmin_day, sessions) is None
-        and day.steps is not None
-        and day.session_steps > day.steps
-    )
+    # A summary that ends before a session starts counts its steps up to its
+    # end, without that session (#4457), shown with its stand. One that ends
+    # inside a session holds part of it, and fewer day steps than the held
+    # sessions' own mean it lags behind (#3530): its everyday has not arrived.
+    behind = any(
+        summary_holds(session_span(s), garmin_day) is None for s in sessions
+    ) or (day.steps is not None and day.session_steps > day.steps)
     absent = {
         "neat": (window.neat_kcal_raw is None and day.steps is None) or behind,
         "sport": window.sport_kcal_raw is None and not sessions,
@@ -1546,14 +1545,9 @@ def wellness_stand(
     end = _number(garmin_day.get("wellness_end_min"))
     if end is None or end >= MINUTES_PER_DAY:
         return None
-    later = False
-    for summary in sessions:
-        start = start_minute(summary)
-        seconds = _number(summary.get("elapsed_duration_s")) or _number(
-            summary.get("moving_duration_s")
-        )
-        if start is not None:
-            later = later or start + (seconds or 0) / 60 > end
+    later = any(
+        summary_holds(session_span(s), garmin_day) is not True for s in sessions
+    )
     whole = int(end)
     return {"as_of": f"{whole // 60:02d}:{whole % 60:02d}", "behind": later}
 
