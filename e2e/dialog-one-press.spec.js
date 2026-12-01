@@ -15,15 +15,18 @@ const MEAL = { id: "entry-meal", meal_date: DAY, meal_type: "lunch", logged_at: 
 const FOOD = { id: "bls:tofu-gebacken", name: "Tofu gebacken", source: "BLS 4.0", basis_amount: 100, basis_unit: "g", per_100: { kcal: 160, carbs_g: 2, protein_g: 16, fat_g: 9 } };
 const WRITE_ANSWER = { ok: true, entry: MEAL, change: null };
 
-// Answers the day read slowly, as it is on a large diary (#4269).
+// Answers a read slowly, as on a large diary or a weak connection: a button that waits for it is pressed meanwhile.
+const late = async (route, json) => { await new Promise((resolve) => { setTimeout(resolve, 1200); }); await route.fulfill({ json }); };
 const slowDay = (page) => page.route("**/api/nutrition/day**", async (route) => { await new Promise((resolve) => { setTimeout(resolve, 1500); }); await route.fallback(); });
+const SAVED_MEALS = { ok: true, templates: [{ id: "t1", name: "Gespeichert", description: "Haferflocken", kcal: 300, carbs_g: 40, protein_g: 10, fat_g: 8 }] };
+const LOOKUP = { ok: true, foods: [FOOD], local: false };
 
 // The shown diary day is the mocked meal; its components and the lookup answer from here.
 async function mockMeal(page) {
   await page.route("**/api/nutrition/day**", (route) => route.fulfill({ json: { ok: true, date: DAY, entry_count: 1, entries: [MEAL], total_kcal: 669, total_carbs_g: 30, total_protein_g: 15, total_fat_g: 3 } }));
   await page.route("**/api/nutrition/products**", (route) => route.fulfill({ json: { ok: true, products: [] } }));
   await page.route("**/api/nutrition/entry/components?**", (route) => route.fulfill({ json: { ok: true, id: MEAL.id, revision: "rev-1", components: COMPONENTS } }));
-  await page.route("**/api/nutrition/products/lookup", (route) => route.fulfill({ json: { ok: true, foods: [FOOD], local: false } }));
+  await page.route("**/api/nutrition/products/lookup", (route) => late(route, LOOKUP));
 }
 
 async function openMealEdit(page) {
@@ -44,7 +47,7 @@ async function searchFirst(dialog, query) {
 // The saved meals of the products tab, answered here; opens the dialog of the named button of the first card.
 async function openSavedMeals(page, button) {
   await page.route("**/api/nutrition/templates", (route) => (route.request().method() === "GET"
-    ? route.fulfill({ json: { ok: true, templates: [{ id: "t1", name: "Gespeichert", description: "Haferflocken", kcal: 300, carbs_g: 40, protein_g: 10, fat_g: 8 }] } })
+    ? late(route, SAVED_MEALS)
     : route.fallback()));
   await page.goto("/#nutrition/products");
   const section = page.locator("#nutritionTemplates details");
@@ -74,8 +77,8 @@ const CASES = [
     name: "+ Mahlzeit: a searched food",
     write: ["POST", /\/api\/nutrition\/entry$/],
     async open(page) {
-      await page.route("**/api/nutrition/products/lookup", (route) => route.fulfill({ json: { ok: true, foods: [FOOD], local: false } }));
-      await page.route("**/api/nutrition/templates", (route) => route.fulfill({ json: { ok: true, templates: [{ id: "t1", name: "Gespeichert" }] } }));
+      await page.route("**/api/nutrition/products/lookup", (route) => late(route, LOOKUP));
+      await page.route("**/api/nutrition/templates", (route) => late(route, SAVED_MEALS));
       await page.goto("/#nutrition/diary");
       await page.getByRole("button", { name: "+ Mahlzeit", exact: true }).click();
       const dialog = page.locator("#nutritionTemplateDialog");
@@ -91,7 +94,7 @@ const CASES = [
     name: "+ Mahlzeit: a saved meal",
     write: ["POST", /\/api\/nutrition\/templates\/log$/],
     async open(page) {
-      await page.route("**/api/nutrition/templates", (route) => route.fulfill({ json: { ok: true, templates: [{ id: "t1", name: "Gespeichert" }] } }));
+      await page.route("**/api/nutrition/templates", (route) => late(route, SAVED_MEALS));
       await page.goto("/#nutrition/diary");
       await page.getByRole("button", { name: "+ Mahlzeit", exact: true }).click();
       const dialog = page.locator("#nutritionTemplateDialog");
@@ -356,3 +359,26 @@ test("@responsive pressing a dialog's save keeps the focus in the field on a tou
   expect(kept).toBe(true);
   await expect(page.locator("#weightDialogKg")).toBeFocused();
 });
+
+// Keyboard and assistive activation stay intact next to the touch rule: Enter in the field, Enter or Space on the
+// focused button, and a click without a pointer (a screen reader's activation) each send exactly one write.
+for (const [name, activate] of [
+  ["Enter in the amount field", (field) => field.press("Enter")],
+  ["Enter on the focused button", (field, button) => button.focus().then(() => button.press("Enter"))],
+  ["Space on the focused button", (field, button) => button.focus().then(() => button.press("Space"))],
+  ["a click without a pointer", (field, button) => button.dispatchEvent("click")],
+]) {
+  test(`@responsive the product dialog saves once with ${name}`, async ({ page }) => {
+    const writes = [];
+    await page.route(/\/api\/nutrition\/entry$/, (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      writes.push(route.request().url());
+      return route.fulfill({ json: WRITE_ANSWER });
+    });
+    const { field, button } = await CASES[0].open(page);
+    await activate(field, button);
+    await expect.poll(() => writes.length).toBe(1);
+    await page.waitForTimeout(300);
+    expect(writes).toHaveLength(1);
+  });
+}
