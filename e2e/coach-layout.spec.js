@@ -122,10 +122,11 @@ test("@responsive the desktop Coach view reads the fuelling of the open unit onc
       return route.fulfill({ json: data });
     });
   }
-  // The Coach view's chat history answers late, as a slow read on a long history would.
+  // One of the start's own reads answers late, as a slow read on a long history would. Not the chat:
+  // a cold start gets its messages with the bootstrap (#4434).
   let release;
   const held = new Promise((resolve) => { release = resolve; });
-  await page.route("**/api/chat/history?limit=100", async (route) => { await held; await route.continue(); });
+  await page.route("**/api/feedback", async (route) => { await held; await route.continue(); });
   await page.goto("/#coach");
   await page.waitForFunction(() => state.data && !state.replaceDataOnLoad);
   await expect(page.locator(".planned-entry[open]")).toHaveCount(1);

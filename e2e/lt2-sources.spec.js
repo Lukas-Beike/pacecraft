@@ -232,7 +232,8 @@ test("@responsive Analyse shows Neue Schwelle above Aktuelle Werte for its sport
   await expect(page.locator("#appShell")).toBeVisible();
   const card = page.getByRole("region", { name: "Neue Schwelle", exact: true });
   await expect(card).toBeVisible();
-  expect(await card.evaluate((element) => element.parentElement.nextElementSibling.id)).toBe("currentPerformance");
+  // A later area (the chat, read after the bootstrap when the Coach is on, #4434) may render the view once more.
+  await expect.poll(() => card.evaluate((element) => element.parentElement?.nextElementSibling?.id)).toBe("currentPerformance");
   await expect(card.locator(".threshold-offer-line")).toHaveText([/LT2 · 172 bpm\s*bisher 168 · DFA-α1 · 4 Läufe/, /LT1 · 151 bpm\s*bisher 148 · DFA-α1 · 6 Läufe/]);
   await expect(card.getByRole("button", { name: "Übernehmen" })).toHaveCount(2);
   await expect(card.getByRole("link", { name: "Details in Zonen & Schwellen" })).toBeVisible();

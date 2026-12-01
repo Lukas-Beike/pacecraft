@@ -90,18 +90,51 @@ test("area reads start before the bootstrap response arrives", async () => {
 });
 
 test("a load without arguments reads the full bootstrap and the areas of the open route", async () => {
-  const { context, calls, respond } = loader();
-  const loading = context.load();
+  // A cold start does not know yet whether the in-app Coach is on (#4404): the bootstrap brings the messages.
+  const cold = loader();
+  let loading = cold.context.load();
   await Promise.resolve();
-  assert.deepEqual(plain(calls), ["/api/chat/history?limit=100", "/api/bootstrap"]);
-  respond("/api/chat/history?limit=100", {});
-  respond("/api/bootstrap", { state_versions: {} });
+  assert.deepEqual(plain(cold.calls), ["/api/bootstrap"]);
+  cold.respond("/api/bootstrap", { state_versions: {}, coach: { in_app: false } });
+  await loading;
+  // A cold start whose bootstrap says the Coach is on reads the chat right after it.
+  const warm = loader();
+  loading = warm.context.load();
+  await Promise.resolve();
+  assert.deepEqual(plain(warm.calls), ["/api/bootstrap"]);
+  warm.respond("/api/bootstrap", { state_versions: {}, coach: { in_app: true } });
+  for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
+  assert.deepEqual(plain(warm.calls), ["/api/bootstrap", "/api/chat/history?limit=100"]);
+  warm.respond("/api/chat/history?limit=100", {});
+  await loading;
+  // With the Coach on, the open route's chat is read beside the bootstrap.
+  const on = loader();
+  on.state.data = { coach: { in_app: true } };
+  loading = on.context.load();
+  await Promise.resolve();
+  assert.deepEqual(plain(on.calls), ["/api/chat/history?limit=100", "/api/bootstrap"]);
+  on.respond("/api/chat/history?limit=100", {});
+  on.respond("/api/bootstrap", { state_versions: {} });
   await loading;
 });
 
-test("a cold start whose chat read is refused because the Coach is off loads without a failure", async () => {
-  // #4404: the chat area is read before the bootstrap says the in-app Coach is off.
-  const { context, renders, respond, refuse } = loader();
+test("a cold start that does not read the chat still settles and sets the Stand time", async () => {
+  // Gitar on #4435: an unread chat area is no pending area, so the load settles without a failed area.
+  const { context, state, calls, respond } = loader();
+  const loading = context.load("/api/bootstrap", ["chat", "plan"]);
+  await Promise.resolve();
+  assert.deepEqual(plain(calls), ["/api/plan", "/api/bootstrap"]);
+  respond("/api/plan", {});
+  respond("/api/bootstrap", { state_versions: {}, coach: { in_app: false } });
+  await loading;
+  assert.equal(typeof state.dataStandAt, "number");
+  assert.deepEqual(plain(vm.runInContext("stateSnapshotFailedAreas", context)), []);
+});
+
+test("a chat read refused because the Coach was switched off loads without a failure", async () => {
+  // #4404: a shown state from before the switch-off still says the Coach is on, so the chat is read once.
+  const { context, state, renders, respond, refuse } = loader();
+  state.data = { coach: { in_app: true } };
   const loading = context.load();
   await Promise.resolve();
   refuse("/api/chat/history?limit=100", Object.assign(new Error("Der In-App-Coach ist ausgeschaltet."), { status: 409, reason: "coach_off" }));
@@ -513,6 +546,8 @@ test("a load replaced by a newer one does not render or store its late areas", a
 function syncingLoader() {
   const loaded = loader();
   loaded.state.chatCacheSyncing = true;
+  // Cached messages are shown only while the in-app Coach is on (#4404).
+  loaded.state.data = { coach: { in_app: true } };
   loaded.syncCalls = [];
   loaded.context.setChatCacheSyncing = (value) => { loaded.state.chatCacheSyncing = value; loaded.syncCalls.push(value); };
   loaded.context.showStateLoadFailure = () => {};

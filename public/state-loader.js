@@ -230,8 +230,7 @@ function rememberViewCache(path, value, epoch) {
 
 function loadStateRequests(areas, query) {
   const requests = [];
-  // While the in-app Coach is off its history is not read (#4404).
-  if (areas.has("chat") && globalThis.inAppCoach?.() !== false) requests.push(["chat", api("/api/chat/history?limit=100")]);
+  if (areas.has("chat")) requests.push(["chat", api("/api/chat/history?limit=100")]);
   if (areas.has("plan")) requests.push(["plan", api(`/api/plan${query}`)]);
   if (areas.has("weather") && !areas.has("plan")) requests.push(["weather", api(`/api/weather${query}`)]);
   if (areas.has("library")) requests.push(["library", api("/api/library?limit=100")]);
@@ -347,13 +346,29 @@ function showStateLoadFailure(error, requestedAreas = [], bootstrapRead = true) 
 
 function stateLoadRequest(path, requestedAreas) {
   const liveAreasOnly = path === LIVE_AREA_REFRESH;
+  const areas = new Set(requestedAreas || ["chat", "plan", "library", "performance", "feedback", "profile"]);
+  // The chat history is read only while the state says the in-app Coach is on (#4404): a read while it is off
+  // is a 409 the browser logs. A state that does not say yet (a cold start) reads it after the bootstrap,
+  // and only if the bootstrap says the Coach is on. An unread chat area is no pending area, so it neither
+  // holds back the Stand time nor counts as failed.
+  const known = state.data?.coach?.in_app;
+  const deferChat = areas.has("chat") && typeof known !== "boolean";
+  if (known !== true) areas.delete("chat");
   return {
+    deferChat,
     liveAreasOnly,
     // A version requested after this point is read by the follow-up load, not this one.
     liveVersions: liveAreasOnly ? { ...state.requestedStateVersions } : null,
     query: path.includes("local=1") ? "?local=1" : "",
-    areas: new Set(requestedAreas || ["chat", "plan", "library", "performance", "feedback", "profile"]),
+    areas,
   };
+}
+
+// A cold start's chat read, once its bootstrap says the in-app Coach is on (#4404); none otherwise.
+function deferredChatRequests(deferChat, bootstrap, areas, query) {
+  if (!deferChat || bootstrap.coach?.in_app !== true) return [];
+  areas.add("chat");
+  return loadStateRequests(new Set(["chat"]), query);
 }
 
 // Each area is rendered and stored as soon as it arrives, not when the slowest one does.
@@ -392,7 +407,7 @@ async function loadState(path = "/api/bootstrap", requestedAreas = null) {
   const chatContentVersion = state.chatContentVersion;
   const initialLoad = $("#appShell").classList.contains("is-loading");
   try {
-    const { liveAreasOnly, liveVersions, query, areas } = stateLoadRequest(path, requestedAreas);
+    const { liveAreasOnly, liveVersions, query, areas, deferChat } = stateLoadRequest(path, requestedAreas);
     // The area reads do not depend on the bootstrap, so they run alongside it.
     if (areas.has("profile")) renderCompetitionReadStatus("loading");
     const domainData = loadStateRequests(areas, query);
@@ -400,6 +415,7 @@ async function loadState(path = "/api/bootstrap", requestedAreas = null) {
     const bootstrap = liveAreasOnly ? {} : await api(path, { timeoutMs: 90_000 });
     if (sessionGeneration !== state.sessionGeneration) return;
     bootstrapRead = true;
+    domainData.push(...deferredChatRequests(deferChat, bootstrap, areas, query));
     const payload = bootstrapPayload(bootstrap, liveAreasOnly);
     if (initialLoad && requestSequence === state.loadSequence) {
       renderLoadedState(payload, liveAreasOnly);
