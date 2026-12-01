@@ -1,0 +1,111 @@
+const { test, expect } = require("@playwright/test");
+
+// #4440: with the in-app Coach off, portion and package size can be entered at every entry point
+// that opens the editable product form.
+test.use({ serviceWorkers: "block" });
+
+const OWN = { id: "own-sizes", name: "Eigenes Müsli", brand: "Fixture", barcode: null, origin: "own", source: "manual", basis_amount: 100, basis_unit: "g", kcal: 380, carbs_g: 60, protein_g: 10, fat_g: 8, sugar_g: null, fiber_g: null, salt_g: null, favorite: 0, status: "active", filled_fields: {} };
+const HIT = { id: "off:4006381333931", name: "Haferdrink", brand: "Beispiel", barcode: "4006381333931", source: "open_food_facts", basis_amount: 100, basis_unit: "ml", per_100: { kcal: 46, carbs_g: 6.7, protein_g: 1, fat_g: 1.5 } };
+
+async function coachOffWithProducts(page, products = []) {
+  await page.route("**/api/bootstrap*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), coach: { in_app: false } } });
+  });
+  const requests = [];
+  await page.route("**/api/nutrition/products**", async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (request.method() === "GET") return route.fulfill({ json: { ok: true, products } });
+    if (pathname.endsWith("/lookup")) return route.fulfill({ json: { ok: true, foods: [HIT], local: false, source: "open_food_facts" } });
+    const body = request.postDataJSON();
+    requests.push({ method: request.method(), body });
+    return route.fulfill({ json: { ok: true, product: { ...OWN, ...body, id: body.id || "own-new" } } });
+  });
+  await page.goto("/#nutrition/products");
+  await expect(page.locator("#appShell")).toBeVisible();
+  await expect(page.locator("html")).toHaveClass(/coach-off/);
+  return requests;
+}
+
+async function enterSizes(editor) {
+  await expect(editor.locator('[name="basis_unit"]')).toBeEnabled();
+  await expect(editor.getByLabel(/^Portion \(/)).toBeVisible();
+  await expect(editor.getByLabel(/^Packung \(/)).toBeVisible();
+  await editor.locator('[name="portion_amount"]').fill("40");
+  await editor.locator('[name="package_amount"]').fill("500");
+}
+
+test("@responsive Produkt anlegen takes portion and package size with the Coach off", async ({ page }) => {
+  const requests = await coachOffWithProducts(page);
+  await page.locator("#nutritionProductManual").click();
+  const editor = page.locator("#nutritionExtraction");
+  await editor.locator('[name="name"]').fill("Neues Müsli");
+  await editor.locator('[name="kcal"]').fill("380");
+  await enterSizes(editor);
+  await editor.getByRole("button", { name: "Produkt lokal speichern" }).click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]).toMatchObject({ method: "POST", body: { portion_amount: 40, package_amount: 500, basis_unit: "g" } });
+});
+
+test("@responsive an own product keeps editable sizes with the Coach off", async ({ page }) => {
+  const requests = await coachOffWithProducts(page, [{ ...OWN, portion_amount: 30, package_amount: 750 }]);
+  await page.locator("#nutritionProducts details[data-section=\"all\"] summary").click();
+  await page.getByRole("button", { name: /Produkt bearbeiten: Eigenes Müsli/ }).click();
+  const editor = page.locator("#nutritionExtraction");
+  await expect(editor.locator('[name="portion_amount"]')).toHaveValue("30");
+  await enterSizes(editor);
+  await editor.getByRole("button", { name: "Produkt lokal speichern" }).click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]).toMatchObject({ method: "PUT", body: { id: "own-sizes", portion_amount: 40, package_amount: 500 } });
+});
+
+test("@responsive a barcode hit saved locally takes portion and package size with the Coach off", async ({ page }) => {
+  const requests = await coachOffWithProducts(page);
+  await page.evaluate(() => lookupNutritionProduct("4006381333931"));
+  const editor = page.locator("#nutritionExtraction");
+  await expect(editor).toBeVisible();
+  await expect(editor.locator('[name="name"]')).toHaveValue("Haferdrink");
+  await enterSizes(editor);
+  await editor.getByRole("button", { name: "Produkt lokal speichern" }).click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]).toMatchObject({ method: "POST", body: { portion_amount: 40, package_amount: 500, basis_unit: "ml" } });
+});
+
+test("@responsive a search hit saved locally takes portion and package size with the Coach off", async ({ page }) => {
+  const requests = await coachOffWithProducts(page);
+  await page.evaluate((hit) => renderNutritionProducts([{ ...hit, local: false }], { local: false, targetId: "#nutritionLookupResult" }), HIT);
+  await page.evaluate(() => { document.querySelector("#nutritionLookupResult").hidden = false; });
+  await page.locator("#nutritionLookupResult").getByRole("button", { name: "Lokal speichern" }).click();
+  const editor = page.locator("#nutritionExtraction");
+  await expect(editor).toBeVisible();
+  await enterSizes(editor);
+  await editor.getByRole("button", { name: "Produkt lokal speichern" }).click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]).toMatchObject({ method: "POST", body: { portion_amount: 40, package_amount: 500, basis_unit: "ml" } });
+});
+
+test("@responsive a product without a unit shows the sizes, keeps them for the first unit and drops them when the unit changes", async ({ page }) => {
+  const requests = await coachOffWithProducts(page);
+  // A photo reading without a basis opens with no unit chosen (#4440).
+  await page.evaluate(() => saveNutritionProduct({ source: "packaging_label", name: "Fotoprodukt", kcal: 100 }));
+  const editor = page.locator("#nutritionExtraction");
+  await expect(editor.locator('[name="basis_unit"]')).toHaveValue("");
+  await expect(editor.getByLabel("Portion (g/ml)")).toBeVisible();
+  await expect(editor.getByLabel("Packung (g/ml)")).toBeVisible();
+  await editor.locator('[name="portion_amount"]').fill("40");
+  await editor.locator('[name="basis_unit"]').selectOption("g");
+  await expect(editor.locator('[name="portion_amount"]')).toHaveValue("40");
+  await expect(editor.getByLabel("Portion (g)")).toBeVisible();
+  // Another unit changes what the number means: it goes; a unit per portion takes no size.
+  await editor.locator('[name="basis_unit"]').selectOption("ml");
+  await expect(editor.locator('[name="portion_amount"]')).toHaveValue("");
+  await editor.locator('[name="basis_unit"]').selectOption("portion");
+  await expect(editor.locator('[data-product-size]:visible')).toHaveCount(0);
+  await editor.locator('[name="basis_unit"]').selectOption("g");
+  await editor.locator('[name="package_amount"]').fill("500");
+  await editor.locator('[name="basis_amount"]').fill("100");
+  await editor.getByRole("button", { name: "Produkt lokal speichern" }).click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0].body).toMatchObject({ basis_unit: "g", package_amount: 500, portion_amount: null });
+});
