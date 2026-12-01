@@ -15,8 +15,8 @@ def body_weight(performance_service: Callable[[], Any]) -> dict[str, Any] | None
     records carry it; the profile is no fallback (#3640).
     """
     try:
-        performance = performance_service().performance_state()["performance"]
-        weight = performance.get("metrics", {}).get("weight_kg")
+        # The weight alone: the whole performance state is a year of reads (#4459).
+        weight = performance_service().current_weight()
     except AppError, OSError, RuntimeError, ValueError:
         logging.getLogger("intervals_coach").warning(
             "Nutrition performance data unavailable"

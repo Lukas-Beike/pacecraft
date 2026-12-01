@@ -35,6 +35,7 @@ from backend.nutrition.energy_expected import planned_inputs
 from backend.nutrition.energy_inputs import (
     EnergySources,
     energy_basis,
+    garmin_day_steps,
     own_resting,
     recent_fat_pct,
     session_streams,
@@ -84,6 +85,8 @@ class NutritionServices:
     diary_service: Callable[[], NutritionDiaryService]
     # Counts of the adaptive expenditure basis for the diagnostics (#3100).
     energy_basis: Callable[[Any], dict[str, Any]]
+    # Garmin day steps of the last week and today's state, counts only (#4457).
+    garmin_day_steps: Callable[[Any], dict[str, Any]]
     # Resting and daily expenditure per source and their fit (#3099).
     energy_view: EnergyView
     # The balance of the days before a session's day, for its analysis (#4136).
@@ -331,6 +334,9 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
         ),
         diary_service=diary_service,
         energy_basis=lambda db: energy_basis(
+            db, energy_sources(), ctx.clock.now().date()
+        ),
+        garmin_day_steps=lambda db: garmin_day_steps(
             db, energy_sources(), ctx.clock.now().date()
         ),
         energy_view=energy_view,

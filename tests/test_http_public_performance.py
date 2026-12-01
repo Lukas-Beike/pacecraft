@@ -9,6 +9,7 @@ from support import (
     payload_digest,
 )
 
+from backend.athlete.body_records import CurrentBody
 from backend.errors import AppError
 from backend.http_api.public_performance import (
     PublicFeedbackStateService,
@@ -17,8 +18,10 @@ from backend.http_api.public_performance import (
 from backend.performance.canonical_inputs import (
     EMPTY_PERFORMANCE_INPUTS,
     CanonicalPerformanceInputs,
+    ReadOnceObservationReader,
 )
 from backend.performance.chart_history import analysis_history
+from backend.performance.current_metrics import _performance_body_metrics
 from backend.performance.freshness import GarminSyncStatus
 from backend.performance.training_focus import training_focus
 
@@ -105,6 +108,53 @@ class PublicPerformanceStateTests(unittest.TestCase):
             # The sessions reach back to the smoothed curves' seed day.
             self.assertEqual(read.call_args.kwargs["history_days"], days)
             self.assertEqual(read.call_args.kwargs["activity_days"], activity_days)
+
+    def test_the_current_weight_is_the_states_weight_without_the_rest_of_the_read(self):
+        # #4459: the nutrition day, the race plan and the session fuelling read the weight alone.
+        today = date(2026, 11, 20)
+        service, source = self.trend_service(today)
+        source.serving = None
+        source.current_body = Mock(return_value=CurrentBody(weight_kg=71.46))
+        with patch(
+            "backend.http_api.public_performance.read_performance_inputs"
+        ) as inputs:
+            weight = service.current_weight()
+        inputs.assert_not_called()
+        self.assertEqual(
+            {
+                "value": 71.5,
+                "unit": "kg",
+                "source": "aktuell",
+                "source_provider": None,
+                "note": "",
+            },
+            weight,
+        )
+        # The state's own metric comes from the same function of the same body.
+        self.assertEqual(
+            weight,
+            _performance_body_metrics({}, CurrentBody(weight_kg=71.46))["weight_kg"],
+        )
+        self.assertEqual(
+            (today,), (source.current_body.call_args.args[2],), "read as of today"
+        )
+        # The body reads its own bounded window: no wrapper that reads every observation first.
+        self.assertNotIsInstance(
+            source.current_body.call_args.args[0], ReadOnceObservationReader
+        )
+
+        # Before the first completed backfill nothing is served: no weight, no body read.
+        source.current_body.reset_mock()
+        source.serving = Mock(return_value=Mock(serves_tables=Mock(return_value=False)))
+        self.assertIsNone(service.current_weight()["value"])
+        source.current_body.assert_not_called()
+        # Without a body reader or an activity reader the state shows no weight, and so does this.
+        source.current_body = None
+        self.assertIsNone(service.current_weight()["value"])
+        source.current_body = Mock(return_value=CurrentBody(weight_kg=71.46))
+        source.serving = None
+        source.activity_summaries = None
+        self.assertIsNone(service.current_weight()["value"])
 
     def test_another_period_is_refused(self):
         service, _source = self.trend_service(date(2026, 11, 20))

@@ -339,6 +339,12 @@ def _first_performance_source(
     )
 
 
+def current_weight_metric(body: CurrentBody) -> dict[str, Any]:
+    """Körper's current weight as the ``weight_kg`` metric, so it reads "aktuell"."""
+    weight = None if body.weight_kg is None else round(body.weight_kg, 1)
+    return metric(weight, "kg", CURRENT_WEIGHT_LABEL)
+
+
 def _performance_body_metrics(
     profile: dict[str, Any], body: CurrentBody
 ) -> dict[str, dict[str, Any]]:
@@ -347,7 +353,6 @@ def _performance_body_metrics(
     The weight is the weigh-in line's, so it reads "aktuell"; the body fat is
     the one in effect with its source and day.
     """
-    weight = None if body.weight_kg is None else round(body.weight_kg, 1)
     fat = body.body_fat
     body_fat = metric(
         None if fat is None else fat["body_fat_pct"],
@@ -362,7 +367,7 @@ def _performance_body_metrics(
         ((_height_in_cm(profile.get("height_cm")), PROFILE_SOURCE_LABEL, None),)
     )
     return {
-        "weight_kg": metric(weight, "kg", CURRENT_WEIGHT_LABEL),
+        "weight_kg": current_weight_metric(body),
         "body_fat_pct": body_fat,
         "height_cm": metric(
             height_value,

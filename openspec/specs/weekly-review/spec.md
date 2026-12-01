@@ -35,9 +35,14 @@ The review SHALL report the plan as completed, missed and still open units with 
 - **WHEN** the week has sessions and check-ins
 - **THEN** `notable` lists the session with the highest training load, every race and every missed planned unit, each with day and name. `checkins` reports the days entered of 7 (of the days passed in the current week), the days with pain or illness and the mean motivation, stress and soreness (0 to 10); the free-text day form is not averaged.
 
+#### Scenario: Bounded read (#4452)
+- **WHEN** the review is read
+- **THEN** the plan's calendar and the sessions from the week before to the end of the reviewed week (a day wider on each side) are read once each and shared by the weekly progress and the review; the result equals the one over the whole history.
+
 Evidence:
 - `backend/http_api/analysis.py`
 - `backend/performance/report_service.py:TrainingReportReadService.week_review`
+- `tests/test_weekly_progress.py::WeeklyProgressTests.test_the_week_review_reads_the_calendar_and_its_window_of_sessions_once`
 - `backend/performance/week_review.py`
 - `public/plan-views.js::fillWeekReview`
 - `tests/test_week_review.py`

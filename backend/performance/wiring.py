@@ -132,6 +132,7 @@ def build_performance(
             profiles=profiles,
             report=TrainingReportReadService(
                 read_plan=lambda: plan_state().read(local_only=True),
+                read_calendar=lambda: plan_state().read_calendar(),
                 read_checkins=checkins,
                 read_feedback=lambda keys: athlete.activity_feedback().for_activity_ids(
                     keys

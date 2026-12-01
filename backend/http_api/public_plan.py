@@ -155,7 +155,19 @@ class PublicPlanStateService:
             return row
         return {**row, "workout_profile": profile}
 
-    def _read(self, weather: dict[str, Any] | None, db: Any) -> dict[str, Any]:
+    def read_calendar(self) -> dict[str, Any]:
+        """The calendar projection of ``read(local_only=True)`` alone (#4452).
+
+        The training report reads only its ``training_calendar``; the plans, the
+        daily context, the season and the quick actions are left out.
+        """
+        with self._database_manager_factory().read_snapshot() as db:
+            return self._calendar(None, db)[0]
+
+    def _calendar(
+        self, weather: dict[str, Any] | None, db: Any
+    ) -> tuple[dict[str, Any], list[Any], dict[str, Any], Any]:
+        """The calendar projection with the inputs the rest of a read shares."""
         local_planned = _with_template_names(
             self._template_names(),
             self._planned_units.list(500, push_state=True, trained_versions=True),
@@ -173,7 +185,7 @@ class PublicPlanStateService:
         external_events = self._external_calendar.list_events(
             1000, training_relevant_only=True
         )
-        calendar_projection = calendar_read_model.project_planning_calendar(
+        projection = calendar_read_model.project_planning_calendar(
             local_planned,
             activities,
             weather,
@@ -183,6 +195,12 @@ class PublicPlanStateService:
             default_name=self._default_workout_name,
             sport_thresholds=self._sport_thresholds(db),
             zone_configurations=self._zone_configurations(),
+        )
+        return projection, canonical_planned, weather, competitions
+
+    def _read(self, weather: dict[str, Any] | None, db: Any) -> dict[str, Any]:
+        calendar_projection, canonical_planned, weather, competitions = self._calendar(
+            weather, db
         )
         return {
             "plans": self._training_plans.list(limit=30),

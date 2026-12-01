@@ -115,6 +115,9 @@ class PerformanceBuilderTests(unittest.TestCase):
         self.public.plan_state_service.return_value.read.assert_called_once_with(
             local_only=True
         )
+        # The progress and the week review read the calendar alone (#4452).
+        kwargs["read_calendar"]()
+        self.public.plan_state_service.return_value.read_calendar.assert_called_once_with()
         kwargs["read_checkins"]()
         self.athlete.checkin.return_value.list.assert_called_once_with(365)
         feedback = self.athlete.activity_feedback.return_value.for_activity_ids

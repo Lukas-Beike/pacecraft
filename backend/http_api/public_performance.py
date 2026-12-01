@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from backend.athlete.body_records import NO_BODY
 from backend.canonical.activity_summary import summary_local_date
 from backend.canonical.vocabulary import ProviderId
 from backend.errors import AppError, DatabaseBusyError
@@ -21,6 +22,7 @@ from backend.performance.canonical_inputs import (
     with_read_status,
 )
 from backend.performance.chart_history import ANALYSIS_DAYS, analysis_history
+from backend.performance.current_metrics import current_weight_metric
 from backend.performance.fitness_fatigue import local_fitness_window
 from backend.performance.freshness import NO_GARMIN_SYNC_STATUS, GarminSyncStatus
 from backend.performance.garmin_canonical import GarminCanonicalMetrics
@@ -107,6 +109,30 @@ class PublicPerformanceStateService:
                 observations=reader,
                 first_thresholds=first_thresholds,
             )
+
+    def current_weight(self) -> dict[str, Any]:
+        """``performance_state()["performance"]["metrics"]["weight_kg"]`` without the rest.
+
+        The nutrition day, the race plan and the session fuelling need the weight
+        alone (#4459); the whole state reads a year of activities and observations.
+        """
+        source = self._canonical
+        # The state reads nothing without the activity reader, nor the body without its reader.
+        if (
+            source is None
+            or source.current_body is None
+            or source.activity_summaries is None
+        ):
+            return current_weight_metric(NO_BODY)
+        with source.database_manager().read_snapshot() as db:
+            # Nothing is served before the first completed backfill, as in the state.
+            if source.serving is not None and not source.serving().serves_tables(db):
+                return current_weight_metric(NO_BODY)
+            # Not the state's read-once wrapper: the body asks for its last 90 days, and the
+            # wrapper would read every stored weight and body fat first.
+            reader = resolve_reader(source.observation_reader(), db)
+            body = source.current_body(reader, db, self._today())
+        return current_weight_metric(body)
 
     def trend_history(self, days: Any) -> dict[str, Any]:
         """The history of a longer Analyse period: 3, 6 or 12 months (``TREND_DAYS``).

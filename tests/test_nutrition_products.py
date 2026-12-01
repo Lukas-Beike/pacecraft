@@ -719,8 +719,13 @@ class NutritionProductContractTests(unittest.TestCase):
         self.library.product_catalog.save_product(
             self.product_payload(barcode=None, name="Zucchini", brand=None)
         )
+        self.library.product_catalog.save_product(
+            self.product_payload(barcode=None, name="Haferflocken", brand=None)
+        )
 
         for query, name in (
+            # A partial word still finds the saved product (#4465).
+            ("Hafer", "Haferflocken"),
             ("Champignons braun", "Champignon braun"),
             ("HÜTTENKÄSE", "Hüttenkäse"),
             ("Huettenkase milsani", "Hüttenkäse"),

@@ -28,6 +28,7 @@ from backend.nutrition.energy_inputs import (
     EnergySources,
     diagnostics,
     energy_basis,
+    garmin_day_steps,
     read_energy_inputs,
 )
 from backend.nutrition.energy_view import fit_start, read_energy_view, read_fit_inputs
@@ -339,6 +340,40 @@ class EnergyInputsReaderTests(unittest.TestCase):
         # Day 1 has no steps either: its run is priced, its NEAT is unknown.
         self.assertIsNotNone(costs[0].kcal)
         self.assertIsNone(inputs.days[DAY1].activity_kcal)
+
+    def test_garmin_day_steps_count_the_week_and_today_s_state(self) -> None:
+        # #4457: days with Garmin day steps, the newest one's age and today's state.
+        self.assertEqual(
+            {
+                "steps_days": 2,
+                "newest_steps_days_back": 1,
+                "today_steps_state": "no_steps",
+            },
+            garmin_day_steps(None, sources(), DAY3),
+        )
+        today = {DAY3.isoformat(): {"steps": 4000, "wellness_end_min": 1005}}
+        late = [{"started_at_local": f"{DAY3}T17:00:00"}]
+        self.assertEqual(
+            {
+                "steps_days": 1,
+                "newest_steps_days_back": 0,
+                "today_steps_state": "behind",
+            },
+            garmin_day_steps(None, sources(health=today, sessions=late), DAY3),
+        )
+        # A session from 16:30 to 17:00 spans the summary's 16:45 end.
+        spans = [{"started_at_local": f"{DAY3}T16:30:00", "elapsed_duration_s": 1800}]
+        spanning = garmin_day_steps(None, sources(health=today, sessions=spans), DAY3)
+        self.assertEqual("behind", spanning["today_steps_state"])
+        early = [{"started_at_local": f"{DAY3}T07:00:00"}]
+        counted = garmin_day_steps(None, sources(health=today, sessions=early), DAY3)
+        self.assertEqual("counted", counted["today_steps_state"])
+        gap = garmin_day_steps(
+            None, sources(health={DAY1.isoformat(): {"steps": 1}}), DAY4
+        )
+        self.assertEqual((1, 3), (gap["steps_days"], gap["newest_steps_days_back"]))
+        none = garmin_day_steps(None, sources(health={}), DAY4)
+        self.assertIsNone(none["newest_steps_days_back"])
 
     def test_energy_basis_counts_the_twelve_week_view(self) -> None:
         basis = energy_basis(None, sources(), DAY3)

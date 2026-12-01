@@ -21,7 +21,12 @@ from backend.db.repositories import (
 )
 from backend.errors import AppError
 from backend.nutrition.components import MealComponentCalculator
-from backend.nutrition.food_database import FoodDatabaseService, matches_all_terms
+from backend.nutrition.food_database import (
+    FoodDatabaseService,
+    matches_all_terms,
+    rank_products,
+    without_fillers,
+)
 from backend.nutrition.food_mirror import FOOD_ENTITY_TYPE, food_history_value
 from backend.nutrition.models import nutrition_number, stored_size_amount
 from backend.nutrition.photo import (
@@ -104,6 +109,24 @@ class ProductCatalogService:
                 query, f"{product.get('name') or ''} {product.get('brand') or ''}"
             )
         ][: max(1, min(int(limit), 100))]
+
+    def ranked_products(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
+        """Saved own products that name most of the query's words, best first
+        (#4465), each with ``local_match`` ``all`` or ``partial``.
+
+        The pool is the products the search finds plus the 100 most recent, so
+        a word the search misses (packaging, a plural) never hides a product.
+        """
+        with self._database_manager.reader() as db:
+            recent = self._products.list(db, limit=100)
+        pool = {
+            product["id"]: product
+            for product in [
+                *self.list_products(query=without_fillers(query)),
+                *recent,
+            ]
+        }
+        return rank_products(query, pool.values())[:limit]
 
     def list_all_products(
         self,
@@ -502,51 +525,50 @@ class ProductCatalogService:
         self, arguments: dict[str, Any], *, online_fallback: bool = True
     ) -> dict[str, Any]:
         barcode = str(arguments.get("barcode") or "").strip()
-        query = str(arguments.get("query") or arguments.get("q") or "").strip()
         if barcode:
-            local = self.list_products(barcode=barcode)
-            if local:
-                return {
-                    "ok": True,
-                    "foods": local,
-                    "product": local[0],
-                    "local": True,
-                    "source": "local",
-                }
-            result = self.food_database.lookup({"barcode": barcode})
-            remote = (result.get("foods") or [None])[0]
-            return {
-                **result,
-                "product": remote,
-                "local": False,
-                "source": "yazio"
-                if str((remote or {}).get("id", "")).startswith("yazio:")
-                else "open_food_facts",
-            }
+            return self._lookup_barcode(barcode)
+        query = str(arguments.get("query") or arguments.get("q") or "").strip()
         if len(query) < 2:
             raise AppError(400, "Suchbegriff muss mindestens 2 Zeichen enthalten.")
-        local = self.list_products(query=query)
-        if local:
-            return {
-                "ok": True,
-                "foods": local,
-                "product": local[0],
-                "local": True,
-                "source": "local",
-            }
+        # The products naming every word answer; the older search stays the
+        # floor for a partial word ("Hafer") or a typo (#4465).
+        ranked = self.ranked_products(query)
+        named = [product for product in ranked if product["local_match"] == "all"]
+        if local := named or self.list_products(query=query):
+            return self._local_answer(local)
         if online_fallback:
             result = self.food_database.lookup({**arguments, "query": query})
             return {
+                # Products that hold most of the words come first, as local.
+                **({"local_products": ranked} if ranked else {}),
                 **result,
                 "product": (result.get("foods") or [None])[0],
                 "local": False,
             }
+        return {**self._local_answer([]), "product": None}
+
+    @staticmethod
+    def _local_answer(local: list[dict[str, Any]]) -> dict[str, Any]:
         return {
             "ok": True,
-            "foods": [],
-            "product": None,
+            "foods": local,
+            "product": local[0] if local else None,
             "local": True,
             "source": "local",
+        }
+
+    def _lookup_barcode(self, barcode: str) -> dict[str, Any]:
+        if local := self.list_products(barcode=barcode):
+            return self._local_answer(local)
+        result = self.food_database.lookup({"barcode": barcode})
+        remote = (result.get("foods") or [None])[0]
+        return {
+            **result,
+            "product": remote,
+            "local": False,
+            "source": "yazio"
+            if str((remote or {}).get("id", "")).startswith("yazio:")
+            else "open_food_facts",
         }
 
     def calculate_product(

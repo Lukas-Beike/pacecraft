@@ -261,6 +261,87 @@ class ProdChecksTests(unittest.TestCase):
         self.assertNotIn("text never printed", text)
         return code, text
 
+    def test_a_garmin_day_steps_gap_over_one_day_fails(self):
+        # #4457: the newest Garmin day steps 2 days back is a gap; 1 is fine.
+        for back, word in ((0, "ok"), (1, "ok"), (2, "FAIL")):
+            report = {"garmin_day_steps": {"newest_steps_days_back": back}}
+            result = prod_diagnostics.extract(report, datetime.now(UTC))
+            with self.subTest(back=back):
+                self.assertEqual(
+                    (word, f"Garmin day steps newest {back} days back"),
+                    prod_diagnostics.steps_line(result),
+                )
+        # A failed section fails; one without any steps is only info.
+        for section, line in (
+            (
+                {"status": "unavailable"},
+                ("FAIL", "Garmin day steps: section unavailable"),
+            ),
+            (
+                {"newest_steps_days_back": None},
+                ("info", "Garmin day steps: none in the last week"),
+            ),
+        ):
+            result = prod_diagnostics.extract(
+                {"garmin_day_steps": section}, datetime.now(UTC)
+            )
+            self.assertEqual(line, prod_diagnostics.steps_line(result))
+        counts = {"steps_days": 7, "newest_steps_days_back": 0,
+                  "today_steps_state": "behind", "planted": "never printed"}  # fmt: skip
+        lines = prod_diagnostics.section_lines(
+            {"garmin_day_steps": counts}, "garmin_day_steps"
+        )
+        self.assertEqual(
+            [
+                ("info", "garmin_day_steps.newest_steps_days_back 0"),
+                ("info", "garmin_day_steps.steps_days 7"),
+                ("info", 'garmin_day_steps.today_steps_state "behind"'),
+            ],
+            lines,
+        )
+
+    def test_a_stale_or_busy_garmin_day_summary_fails_by_day(self):
+        # #4471: by day with a key, once the day cadence ran 40 minutes (since
+        # 05:00 or the restart), today's summary read over 30 minutes ago or not
+        # at all fails, so do 3 busy stores in a row and a failed section.
+        day = {"active": True, "day_cadence": True, "day_cadence_minutes": 40,
+               "daytime_busy_streak": 0}  # fmt: skip
+        cases = (
+            ({**day, "today_summary_fetched_minutes": 30}, ("ok", "Garmin day summary fetched 30 min ago")),
+            ({**day, "today_summary_fetched_minutes": 31}, ("FAIL", "Garmin day summary fetched 31 min ago")),
+            ({**day, "today_summary_fetched_minutes": None}, ("FAIL", "Garmin day summary not read today")),
+            # Just after 05:00 or a restart the reads have not run yet.
+            ({**day, "day_cadence_minutes": 39, "today_summary_fetched_minutes": 420}, ("info", "Garmin day summary fetched 420 min ago")),
+            ({**day, "day_cadence_minutes": 39, "today_summary_fetched_minutes": None}, ("info", "Garmin day summary not read today")),
+            # At night neither staleness nor an evening busy streak fails.
+            ({**day, "day_cadence": False, "day_cadence_minutes": None, "today_summary_fetched_minutes": 200, "daytime_busy_streak": 3}, ("info", "Garmin day summary fetched 200 min ago")),
+            ({**day, "daytime_busy_streak": 3, "today_summary_fetched_minutes": 5}, ("FAIL", "Garmin daytime store busy 3 reads in a row")),
+            ({"active": False}, ("info", "Garmin daytime reads: no Personal API key")),
+            ({"status": "unavailable"}, ("FAIL", "Garmin daytime reads: section unavailable")),
+        )  # fmt: skip
+        for section, line in cases:
+            result = prod_diagnostics.extract(
+                {"garmin_change_check": section}, datetime.now(UTC)
+            )
+            with self.subTest(section=section):
+                self.assertEqual(line, prod_diagnostics.daytime_line(result))
+        counts = {**day, "today_summary_fetched_minutes": 4, "daytime_busy": 2,
+                  "today_wellness_end_lag_minutes": 95, "planted": "never printed"}  # fmt: skip
+        self.assertEqual(
+            [
+                ("info", "garmin_change_check.active true"),
+                ("info", "garmin_change_check.day_cadence true"),
+                ("info", "garmin_change_check.day_cadence_minutes 40"),
+                ("info", "garmin_change_check.daytime_busy 2"),
+                ("info", "garmin_change_check.daytime_busy_streak 0"),
+                ("info", "garmin_change_check.today_summary_fetched_minutes 4"),
+                ("info", "garmin_change_check.today_wellness_end_lag_minutes 95"),
+            ],
+            prod_diagnostics.section_lines(
+                {"garmin_change_check": counts}, "garmin_change_check"
+            ),
+        )
+
     def test_diagnostics_prints_named_fields_and_logs_out(self):
         result = Path(self.tmp.name) / "first.json"
         # --expect-schema checks the docs (#3454): on a temporary root, never
@@ -276,6 +357,10 @@ class ProdChecksTests(unittest.TestCase):
         self.assertIn("FAIL sync last_error set: True", text)
         self.assertIn("ok provider garmin last sync", text)
         self.assertIn("info provider wahoo last sync never", text)
+        # #4457: a report without the section (before the release) is only info.
+        self.assertIn("info Garmin day steps: no section", text)
+        # #4471: a report without the change check section is only info.
+        self.assertIn("info Garmin daytime reads: no section", text)
         # Error kinds of the whole count window (#2878).
         self.assertIn("2 unsynced, 1 with error; error kinds: ? 1, HTTPError 2", text)
         self.assertIn("info workout library: pending 1", text)
@@ -1421,7 +1506,6 @@ NOT_SECTIONED: dict[str, str] = {
             "configuration",
             "debug_capture",
             "garmin",
-            "garmin_change_check",
             "garmin_detail_fallback",
             "local_load",
             "logs",

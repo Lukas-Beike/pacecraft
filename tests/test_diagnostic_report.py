@@ -179,6 +179,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 diagnostic_capture=self.capture,
                 heavy_read_gate=lambda: {"waits_over_1s": 1, "timeouts": 0},
                 energy_balance=lambda _db: {"windows_with_estimate": 3},
+                garmin_day_steps=lambda _db: {"steps_days": 7},
             )
         )
 
@@ -198,6 +199,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         self.assertEqual(report["app"], {"name": "Test Coach", "version": "1.2.3"})
         # The adaptive expenditure basis, counts only (#3100).
         self.assertEqual(report["energy_balance"], {"windows_with_estimate": 3})
+        self.assertEqual(report["garmin_day_steps"], {"steps_days": 7})
         self.assertEqual(
             set(report),
             {
@@ -214,6 +216,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "morning_checkin",
                 "database",
                 "energy_balance",
+                "garmin_day_steps",
                 "wahoo",
                 "push_notifications",
                 "coach_automatic_turns",
