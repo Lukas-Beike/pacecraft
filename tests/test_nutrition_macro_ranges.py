@@ -156,9 +156,7 @@ class MacroRangeTests(unittest.TestCase):
 
     def test_context_keeps_the_weight_when_plan_is_unavailable(self):
         performance = Mock()
-        performance.performance_state.return_value = {
-            "performance": {"metrics": {"weight_kg": {"value": 90}}}
-        }
+        performance.current_weight.return_value = {"value": 90}
         plan = Mock()
         plan.read_training_day.side_effect = RuntimeError("unavailable")
         with self.assertLogs("intervals_coach", level="WARNING"):
@@ -171,29 +169,25 @@ class MacroRangeTests(unittest.TestCase):
         # #3640: the weight comes from the body records only; without one it is missing.
         performance = Mock()
         garmin = {"value": 71.5, "source": "Garmin"}
-        performance.performance_state.return_value = {
-            "performance": {"metrics": {"weight_kg": garmin}}
-        }
+        performance.current_weight.return_value = garmin
         self.assertEqual(garmin, body_weight(lambda: performance))
-        performance.performance_state.return_value = {
-            "performance": {"metrics": {"weight_kg": {"value": None}}}
-        }
+        performance.current_weight.return_value = {"value": None}
         self.assertIsNone(body_weight(lambda: performance))
-        performance.performance_state.side_effect = RuntimeError("busy")
+        performance.current_weight.side_effect = RuntimeError("busy")
         with self.assertLogs("intervals_coach", level="WARNING"):
             self.assertIsNone(body_weight(lambda: performance))
 
     def test_context_reads_only_the_requested_day_not_the_full_plan(self):
         performance = Mock()
-        performance.performance_state.return_value = {
-            "performance": {"metrics": {"weight_kg": {"value": 90}}}
-        }
+        performance.current_weight.return_value = {"value": 90}
         plan = Mock()
         plan.read_training_day.return_value = [self.workout(120)]
         weight, calendar = macro_context(
             lambda: performance, lambda: plan, "2026-11-02"
         )
         self.assertEqual(90, weight)
+        # #4459: the weight alone, not the whole performance state.
+        performance.performance_state.assert_not_called()
         plan.read_training_day.assert_called_once_with(date(2026, 11, 2))
         plan.read_public.assert_not_called()
         plan.read.assert_not_called()
