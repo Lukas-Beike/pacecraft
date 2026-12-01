@@ -134,14 +134,25 @@ class WeeklyProgressTests(unittest.TestCase):
                 return tuple(
                     row
                     for row in self._rows
-                    if (start is None or row["started_at_local"][:10] >= start.isoformat())
+                    if (
+                        start is None
+                        or row["started_at_local"][:10] >= start.isoformat()
+                    )
                     and (end is None or row["started_at_local"][:10] <= end.isoformat())
                 )
 
         rows = [
             _summary("old", "2020-03-01T08:00:00", sport="run", moving_duration_s=900),
-            _summary("before", "2026-09-22T08:00:00", sport="run", moving_duration_s=1800),
-            _summary("week", "2026-09-30T08:00:00", sport="run", moving_duration_s=3600, training_load=40),
+            _summary(
+                "before", "2026-09-22T08:00:00", sport="run", moving_duration_s=1800
+            ),
+            _summary(
+                "week",
+                "2026-09-30T08:00:00",
+                sport="run",
+                moving_duration_s=3600,
+                training_load=40,
+            ),
         ]
         calendar = {"training_calendar": []}
         calls, plans, calendars = [], [], []
