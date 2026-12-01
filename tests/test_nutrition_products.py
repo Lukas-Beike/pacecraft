@@ -392,6 +392,10 @@ class NutritionProductContractTests(unittest.TestCase):
             ("name", {"name": "Neuer Name", "kcal": 60}),
             ("basis", {"basis_unit": "ml"}),
             ("archived", {"status": "archived"}),
+            # A size counts in the basis unit, with an amount over 0 (#4440).
+            ("size in another unit", {"portion_amount": 250, "portion_unit": "ml"}),
+            ("size without unit", {"package_amount": 500}),
+            ("size of 0", {"portion_amount": 0, "portion_unit": "g"}),
         ):
             with self.subTest(label), self.assertRaises(AppError) as raised:
                 catalog.update_product(food_id, payload)

@@ -263,7 +263,7 @@ NUTRITION_PRODUCT_FIELDS = (
     "package_amount",
     "package_unit",
 )
-# A stored database food: its nutrient values and the basis they count on. Only
+# A stored database food: its nutrient values, sizes and the basis they count on. Only
 # a gap fill and the athlete's edit record it; a refetch replaces the values and
 # so ends undo.
 FOOD_DATABASE_ENTRY_FIELDS = (
@@ -279,6 +279,10 @@ FOOD_DATABASE_ENTRY_FIELDS = (
     "sugar_g",
     "fiber_g",
     "salt_g",
+    "portion_amount",
+    "portion_unit",
+    "package_amount",
+    "package_unit",
 )
 # One daily check-in; its entity id is the check-in date. The day status, the
 # tag answers and the complaints live beside the row and are present only once set.
@@ -498,7 +502,11 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
     # Competitions gained their location with schema v29 (#2803).
     "competition": (("location",),),
     # Gap fills of stored foods were recorded before the origin marks were.
-    "food_database_entry": (("filled_fields",),),
+    "food_database_entry": (
+        ("filled_fields",),
+        # #4440: a stored food's own portion and package size.
+        ("portion_amount", "portion_unit", "package_amount", "package_unit"),
+    ),
     # #3100: the uncertain-meal flag; schema v32 (#3234): volume and session.
     "nutrition_entry": (("estimate_uncertain",), ("volume_ml", "session_id")),
     # Schema v33 (#3452): a product's portion and package size.

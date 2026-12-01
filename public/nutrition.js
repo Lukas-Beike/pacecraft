@@ -873,8 +873,8 @@ function nutritionProductForm(product = {}) {
 function lockNutritionDatabaseFields(form) {
   form.dataset.database = "true";
   for (const name of ["name", "brand", "barcode", "basis_amount", "basis_unit"]) form.elements[name].disabled = true;
-  // Portion and package sizes belong to own products only (#3452).
-  for (const label of form.querySelectorAll("[data-product-size]")) label.hidden = true;
+  // Portion and package sizes stay the athlete's to edit (#4440).
+  syncNutritionProductSizes(form);
   // The values come from the database, not from a label photo.
   for (const hint of form.querySelectorAll("p.fine-print")) hint.hidden = true;
   form.querySelector('button[type="submit"]').textContent = "Nährwerte speichern";
@@ -903,7 +903,8 @@ function setNutritionProductBasis(form, product) {
 function syncNutritionProductSizes(form) {
   const unit = form.elements.basis_unit.value;
   for (const label of form.querySelectorAll("[data-product-size]")) {
-    label.hidden = form.dataset.database === "true" || unit === "portion";
+    // A database food of unknown basis takes no size: its unit cannot be chosen (#4440).
+    label.hidden = unit === "portion" || (form.dataset.database === "true" && !unit);
     // One text node: a label that is a grid would put the name, the unit and the bracket on three lines.
     const name = label.querySelector("[data-size-label]");
     name.textContent = `${name.dataset.sizeLabel} (${unit || "g/ml"})`;
@@ -938,17 +939,23 @@ function setNutritionProductConfidence(form, product) {
 function nutritionProductPayload(form) {
   const data = Object.fromEntries(new FormData(form).entries());
   const numbers = Object.keys(NUTRITION_FIELD_NAMES);
-  if (form.dataset.database === "true") return Object.fromEntries([["id", data.id], ...numbers.map((key) => [key, data[key] === "" ? null : Number(data[key])])]);
+  if (form.dataset.database === "true") return { id: data.id, ...Object.fromEntries(numbers.map((key) => [key, data[key] === "" ? null : Number(data[key])])), ...nutritionProductSizesPayload(data, form.elements.basis_unit.value) };
   const source = data.source || "packaging_label";
   let provenance;
   try { provenance = JSON.parse(data.provenance || "{}"); } catch { provenance = {}; }
   const payload = { ...data, source, provenance: { ...(provenance && typeof provenance === "object" ? provenance : {}), kind: source, confirmed: true } };
   try { payload.warnings = JSON.parse(data.warnings || "[]"); } catch { payload.warnings = []; }
   for (const key of [...numbers, "basis_amount", "confidence"]) payload[key] = data[key] === "" ? null : Number(data[key]);
+  return { ...payload, ...nutritionProductSizesPayload(data, data.basis_unit) };
+}
+
+// A size counts in the basis unit; a disabled basis unit (a database food) is read from the field.
+function nutritionProductSizesPayload(data, unit) {
+  const payload = {};
   for (const size of ["portion", "package"]) {
-    const amount = ["g", "ml"].includes(data.basis_unit) && data[`${size}_amount`] ? Number(data[`${size}_amount`]) : null;
+    const amount = ["g", "ml"].includes(unit) && data[`${size}_amount`] ? Number(data[`${size}_amount`]) : null;
     payload[`${size}_amount`] = amount;
-    payload[`${size}_unit`] = amount === null ? null : data.basis_unit;
+    payload[`${size}_unit`] = amount === null ? null : unit;
   }
   return payload;
 }
