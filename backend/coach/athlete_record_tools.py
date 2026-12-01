@@ -415,7 +415,12 @@ class CoachAthleteRecordToolService:
                 str(arguments.get("id") or ""), arguments.get("changes")
             )
         )
-        return {**result, **self._saved_product_alternatives(result["entry"])}
+        # An advisory notice; the meal is saved, so a failure never fails the call.
+        try:
+            notice = self._saved_product_alternatives(result["entry"])
+        except AppError, KeyError, TypeError, ValueError:
+            notice = {}
+        return {**result, **notice}
 
     def _saved_product_alternatives(self, entry: dict[str, Any]) -> dict[str, Any]:
         """A notice when a component came from a database although a saved

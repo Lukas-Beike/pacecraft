@@ -25,6 +25,7 @@ from backend.nutrition.food_database import (
     FoodDatabaseService,
     matches_all_terms,
     rank_products,
+    without_fillers,
 )
 from backend.nutrition.food_mirror import FOOD_ENTITY_TYPE, food_history_value
 from backend.nutrition.models import nutrition_number, stored_size_amount
@@ -120,7 +121,10 @@ class ProductCatalogService:
             recent = self._products.list(db, limit=100)
         pool = {
             product["id"]: product
-            for product in [*self.list_products(query=query), *recent]
+            for product in [
+                *self.list_products(query=without_fillers(query)),
+                *recent,
+            ]
         }
         return rank_products(query, pool.values())[:limit]
 
@@ -545,7 +549,10 @@ class ProductCatalogService:
         if len(query) < 2:
             raise AppError(400, "Suchbegriff muss mindestens 2 Zeichen enthalten.")
         ranked = self.ranked_products(query)
-        local = [product for product in ranked if product["local_match"] == "all"]
+        # The older search stays the floor for a partial word ("Hafer") or a typo.
+        local = [
+            product for product in ranked if product["local_match"] == "all"
+        ] or self.list_products(query=query)
         if local:
             return {
                 "ok": True,

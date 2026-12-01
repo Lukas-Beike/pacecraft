@@ -409,7 +409,7 @@ class McpWriteTests(unittest.TestCase):
     def test_the_meal_logging_skill_path_prefers_the_saved_product(self) -> None:
         # #4465: the skill, its pack, the lookup and the write, on the fixture.
         skill = mcp_surface.read_skill_file("skill://meal-logging/SKILL.md")["text"]
-        self.assertIn("is not the same as reading the product list", skill)
+        self.assertIn("is not the same as reading that list", skill)
         catalog = server.NUTRITION_SERVICES.meal_library_service().product_catalog
         nutrients = {"basis_amount": 100, "basis_unit": "g", "source": "manual"}
         tomatoes = catalog.save_product(

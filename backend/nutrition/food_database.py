@@ -177,6 +177,11 @@ def significant_terms(query: str) -> list[str]:
     )
 
 
+def without_fillers(query: str) -> str:
+    """The query's own words minus packaging and connector words (#4465)."""
+    return " ".join(word for word in query.split() if significant_terms(word))
+
+
 def token_overlap(query: str, name: str, brand: str = "") -> float:
     """The share of the query's significant words a saved product names (#4465).
 
@@ -189,10 +194,7 @@ def token_overlap(query: str, name: str, brand: str = "") -> float:
     terms, words = significant_terms(query), [*_words(name), *_words(brand)]
     if not terms or not _words(name):
         return 0.0
-    named = sum(
-        _names_term(term, words) or bool(_typo_matches(term, words)) for term in terms
-    )
-    return named / len(terms)
+    return sum(_names_term(term, words) for term in terms) / len(terms)
 
 
 def names_the_food(query: str, name: str, brand: str = "") -> bool:
@@ -233,7 +235,7 @@ def ambiguity(foods: Any) -> dict[str, Any]:
         for food in (foods if isinstance(foods, list) else ())
         if isinstance(food, dict)
         and isinstance(food.get("per_100"), dict)
-        and _usable(food)
+        and isinstance(food["per_100"].get("kcal"), (int, float))
     ]
     if len(kcal) < 2 or max(kcal) - min(kcal) <= AMBIGUOUS_ENERGY_SPREAD * max(kcal):
         return {}
