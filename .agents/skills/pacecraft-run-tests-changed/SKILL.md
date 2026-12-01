@@ -16,9 +16,9 @@ python scripts/check_changed.py [--base origin/develop] [--js] [--fix-format]
   lint from `<sha>...HEAD` only; `--fix-format` still uses `--base`, and
   compile and quality always cover the whole tree. Use it only after a green
   full run of this branch (its head as `<sha>`) for small follow-up commits.
-  It refuses (exit 2) a `<sha>`
-  that is `HEAD`, unknown or no ancestor, so after a rebase run without it.
-  CI runs the full suite on every head (#3813).
+  It refuses (exit 2) a `<sha>` that is `HEAD`, unknown or not an ancestor of
+  `HEAD`, so after a rebase run without it. CI runs the full suite on every
+  head (#3813).
 
 - `--fix-format` first formats the changed Python files (committed, staged,
   unstaged and new against the base) with the ratchet's own Ruff and names them.
@@ -40,11 +40,11 @@ python scripts/check_changed.py [--base origin/develop] [--js] [--fix-format]
 - The quality step uses this checkout's `node_modules` for ESLint, as the
   pre-push hook does: a worktree without `npm ci` fails here with the hint,
   not at the push (#2832).
-- A wide selection is long: on Windows the tests step took 26 to 30 minutes for
-  about 660 modules (#4482). Run it in the background with a timeout of at
-  least 2 hours (`timeout: 7200000`); the default 30 minutes kills it unprinted.
+- On Windows a wide selection takes about 30 minutes (docs/testing.md, #4482):
+  run it in the background with a timeout of at least 2 hours
+  (`timeout: 7200000`); the default 30 minutes kills it.
 - Every step runs even after a failure. One line per step
-  (`ok|FAILED <step> (<seconds>s)`), then each failed step's `FAIL:`/`ERROR:`
+  (`ok|FAILED <step> (<seconds>s)`), then each failed step's unittest `FAIL:`/`ERROR:`
   lines, last 20 lines and the path of a temporary file with its full output;
   read that file instead of rerunning a step.
 - Exit 0: all passed. Exit 1: a step failed; fix it and rerun, never relax a

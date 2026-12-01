@@ -47,6 +47,7 @@ runs everything, except on a documentation-only pull request (below):
 python tests/run_tests.py --changed
 python tests/run_tests.py --changed --list
 ```
+
 On the Windows host a change that selects about 660 modules (a nutrition or
 Garmin change) takes 26 to 30 minutes in the tests step of
 `scripts/check_changed.py`. Start it in the background with a timeout of at
