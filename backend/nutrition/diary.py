@@ -752,10 +752,8 @@ class NutritionDiaryService:
         local = validate_iso_date(day)
         with self._database_manager.reader() as db:
             effective = canonical_store.effective_session_ids(db, [clean]).get(clean)
-            session = next(
-                (s for s in self._sessions_near(db, local) if s["id"] == effective),
-                None,
-            )
+            near = self._sessions_near(db, local)
+            session = next((s for s in near if s["id"] == effective), None)
             window = None if session is None else session_window(session)
             if session is None or window is None:
                 raise AppError(
@@ -769,9 +767,13 @@ class NutritionDiaryService:
             stored = [e["session_id"] for e in entries if e["session_id"]]
             mapped = canonical_store.effective_session_ids(db, stored)
             attached = [e for e in entries if mapped.get(e["session_id"]) == effective]
-            # Entries of any other meal type count by their time (#4477).
-            timed = [e for e in entries if e["meal_type"] not in SESSION_MEAL_TYPES]
-            others = [s for s in self._sessions_near(db, local) if s["id"] != effective]
+            # Every entry that no session holds counts by its time (#4477).
+            timed = [
+                e
+                for e in entries
+                if e["meal_type"] not in SESSION_MEAL_TYPES or not e["session_id"]
+            ]
+            others = [s for s in near if s["id"] != effective]
         return build_session_intake(session, attached, timed, others)
 
     def _create(self, db: Any, entry: dict[str, Any]) -> dict[str, Any]:

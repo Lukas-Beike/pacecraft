@@ -249,18 +249,20 @@ def timed_intake(
     if window is None:
         return found
     start, end = window
+    # Without a known duration nothing is known to lie during or after it.
+    known = end > start
     elsewhere = [w for w in map(session_window, others) if w]
     for entry in entries:
         if not entry.get("logged_time_known", True):
             continue
         moment = wall_clock(entry["logged_at"])
-        if start <= moment <= end:
+        if known and start <= moment <= end:
             found["during"].append(entry)
         elif any(w[0] <= moment <= w[1] for w in elsewhere):
             continue
         elif start - PRE_SESSION_WINDOW <= moment < start:
             found["before"].append(entry)
-        elif end < moment <= end + POST_SESSION_WINDOW:
+        elif known and end < moment <= end + POST_SESSION_WINDOW:
             found["after"].append(entry)
     return found
 
@@ -315,10 +317,13 @@ def session_intake(
         },
         "before": [
             {"carbs_g": e.get("carbs_g"), "minutes_before": _minutes_before(window, e)}
-            for e in [
-                *(e for e in entries if e["meal_type"] == "pre_session"),
-                *by_time["before"],
-            ]
+            for e in sorted(
+                [
+                    *(e for e in entries if e["meal_type"] == "pre_session"),
+                    *by_time["before"],
+                ],
+                key=lambda e: wall_clock(e["logged_at"]),
+            )
         ],
         "after": [
             {"carbs_g": e.get("carbs_g"), "minutes_after": _minutes_after(window, e)}

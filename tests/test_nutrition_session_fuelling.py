@@ -733,6 +733,30 @@ class SessionIntakeReportTests(unittest.TestCase):
         )
         self.assertEqual(30.0, report["before"][0]["minutes_before"])
 
+    def test_before_lists_slot_and_timed_entries_in_the_order_they_were_eaten(self):
+        ride = brief("act_a", "2026-11-14T09:15:00", 10800)
+        report = session_intake(
+            ride,
+            [self.entry("pre_session", 60, at="2026-11-14T08:45:00")],
+            [self.entry("snack", 20, at="2026-11-14T08:00:00")],
+        )
+        self.assertEqual([75.0, 30.0], [e["minutes_before"] for e in report["before"]])
+
+    def test_without_a_known_duration_nothing_lies_during_or_after(self):
+        ride = brief("act_a", "2026-11-14T09:15:00", None)
+        report = session_intake(
+            ride,
+            [],
+            [
+                self.entry("snack", 20, at="2026-11-14T09:35:00"),
+                self.entry("snack", 20, at="2026-11-14T08:35:00"),
+            ],
+        )
+        self.assertEqual(
+            (1, 0, []),
+            (len(report["before"]), report["during"]["entries"], report["after"]),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
