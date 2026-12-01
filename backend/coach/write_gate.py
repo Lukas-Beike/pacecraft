@@ -896,7 +896,10 @@ def _named_plans(arguments: Mapping[str, Any] | None) -> list[str]:
     return [
         token
         for token in (scope if isinstance(scope, list) else [])
-        if isinstance(token, str) and token.startswith(_PLAN_SCOPE)
+        # A token names a plan only with a non-empty id (Gitar on #4419).
+        if isinstance(token, str)
+        and token.startswith(_PLAN_SCOPE)
+        and token.removeprefix(_PLAN_SCOPE).strip()
     ]
 
 

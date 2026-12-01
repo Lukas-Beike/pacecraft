@@ -1208,7 +1208,15 @@ class McpFullTierTests(unittest.TestCase):
         self.assertEqual(decision.reason, "impact_not_confirmed")
 
     def test_a_replace_names_exactly_the_one_plan_it_may_archive(self):
-        for scope in ((), ("local_plan",), ("training_plan:a", "training_plan:b")):
+        for scope in (
+            (),
+            ("local_plan",),
+            ("training_plan:a", "training_plan:b"),
+            # An empty id names no plan (Gitar on #4419).
+            ("training_plan:",),
+            ("training_plan: ",),
+            ("training_plan:", "training_plan:a", "training_plan:b"),
+        ):
             with self.subTest(scope=scope):
                 decision = gate.check_write(
                     "replace_training_plan",
