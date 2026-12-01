@@ -230,8 +230,9 @@ function rememberViewCache(path, value, epoch) {
 
 function loadStateRequests(areas, query) {
   const requests = [];
-  // While the in-app Coach is off its history is not read (#4404).
-  if (areas.has("chat") && globalThis.inAppCoach?.() !== false) requests.push(["chat", api("/api/chat/history?limit=100")]);
+  // The chat history is read only once the state says the in-app Coach is on (#4404): a cold start
+  // gets its messages with the bootstrap, and a read while the Coach is off is a 409 the browser logs.
+  if (areas.has("chat") && state.data?.coach?.in_app === true) requests.push(["chat", api("/api/chat/history?limit=100")]);
   if (areas.has("plan")) requests.push(["plan", api(`/api/plan${query}`)]);
   if (areas.has("weather") && !areas.has("plan")) requests.push(["weather", api(`/api/weather${query}`)]);
   if (areas.has("library")) requests.push(["library", api("/api/library?limit=100")]);

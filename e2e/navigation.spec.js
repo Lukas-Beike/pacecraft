@@ -36,6 +36,14 @@ test("@responsive with the in-app Coach off the app opens on the Kalender and sh
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...(await response.json()), coach: { in_app: false } } });
   });
+  // No Coach route is called while it is off: each would be a 409 the browser logs as an error (2.2.50 walk).
+  const coachCalls = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (/^\/api\/(chat|coach)\/|^\/api\/context-preview$|^\/api\/settings\/(model|thinking-level|service-tier|automatic-turns)$/.test(pathname)) coachCalls.push(pathname);
+  });
+  const consoleErrors = [];
+  page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text()); });
   await page.goto("/");
   await expect(page.locator("#appShell")).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
@@ -55,6 +63,11 @@ test("@responsive with the in-app Coach off the app opens on the Kalender and sh
   await page.goto("/#nutrition/products");
   await expect(page.locator("#nutritionProductManual")).toBeVisible();
   await expect(page.locator("#nutritionLabelButton")).toBeHidden();
+  // A reload starts cold again: its first load must not read the chat either.
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
+  expect(coachCalls).toEqual([]);
+  expect(consoleErrors.filter((text) => /409|Conflict/.test(text))).toEqual([]);
 });
 
 test("@responsive the logout button only appears in Betrieb & Diagnose", async ({ page }) => {

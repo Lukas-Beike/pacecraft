@@ -117,7 +117,7 @@ function frontend({ eventSource = false } = {}) {
   extractFunctions("connection-status.js", ["connectionsShown"], context);
   const state = vm.runInContext("state", context);
   context.render = (data) => { state.data = data; };
-  state.data = { provider_ids: { garmin: "garmin" }, state_versions: {}, messages: [] };
+  state.data = { provider_ids: { garmin: "garmin" }, state_versions: {}, messages: [], coach: { in_app: true } };
   // Answers the requests in flight once, so a follow-up load stays observable.
   const respondOnce = async () => {
     await tick();
