@@ -565,7 +565,7 @@ The system SHALL let a `full` MCP credential override an illness block, end or s
 
 #### Scenario: Missing, mismatched or no effect
 - **WHEN** the argument is missing, does not match the derived effect, has no illness effect, passes the cap, or comes from `read_write` or another tool
-- **THEN** the call is refused and rolled back (`illness_action_mismatch`, `cap_exceeded`, or the unchanged `illness_not_confirmed`, `illness_clear_denied`, `illness_pause_end_denied`, `illness_return_denied`); a named attempt spends its cap slot also when refused
+- **THEN** the call is refused and rolled back (`illness_action_mismatch`, `cap_exceeded`, or the unchanged `illness_not_confirmed`, `illness_clear_denied`, `illness_pause_end_denied`, `illness_return_denied`); a named attempt spends its cap slot also when refused, but a replan apply whose illness decision does not match the latest preview is refused before any slot is spent
 
 #### Scenario: The illness end a check-in moves
 - **WHEN** a check-in changes the last day from today on that the plan guard reads the illness as reported
@@ -574,6 +574,7 @@ The system SHALL let a `full` MCP credential override an illness block, end or s
 Evidence:
 - `backend/change_history.py:record_change`
 - `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService._illness_effects`
+- `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService.check_mcp_illness`
 - `backend/coach/mcp_surface.py:_mcp_schema`
 - `backend/coach/mcp_writes.py:McpWriteService._admit`
 - `backend/coach/mcp_writes.py:McpWriteService._illness_effect`
@@ -589,3 +590,4 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_replan_illness_decision_is_capped_pushed_and_notes_a_synced_pause`
 - `tests/test_mcp_writes.py:McpWriteTests.test_only_a_full_credential_names_an_illness_action_on_its_tools`
 - `tests/test_plan_guard_service.py:PlanBriefTests.test_reported_until_is_the_last_day_from_today_the_illness_is_read`
+- `tests/test_sync_adaptive.py:IllnessPauseSyncServiceTests.test_a_failing_sync_marker_keeps_the_remote_result`

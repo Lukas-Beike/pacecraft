@@ -272,6 +272,29 @@ class IllnessPauseSyncServiceTests(unittest.TestCase):
             "adjustment"
         )
 
+    def test_a_failing_sync_marker_keeps_the_remote_result(self):
+        # The marker is a note for a later MCP decision (#4432): a database
+        # error there never drops the result of the remote write.
+        applied = {
+            "status": "applied",
+            "id": "adjustment",
+            "updated": 2,
+            "updated_checkins": 3,
+            "stale": [],
+            "illness_pause": {"illness": "flu", "approved": False},
+        }
+        service, _, _, _, _ = self.make_service(applied)
+        service.sync = Mock(
+            return_value={"status": "ok", "synced": 2, "category": "SICK"}
+        )
+        previews = service._adaptive_replan_preview_service
+        previews.mark_pause_synced.side_effect = RuntimeError("database locked")
+        with self.assertLogs("intervals_coach", "WARNING") as logs:
+            result = service.apply("adjustment", sync_illness_to_intervals=True)
+        self.assertEqual(result["intervals_sync"]["status"], "ok")
+        self.assertEqual(result["status"], "ok")
+        self.assertNotIn("database locked", "".join(logs.output))
+
     def test_apply_redacts_remote_failure_and_keeps_local_apply_result(self):
         applied = {
             "status": "applied",

@@ -574,10 +574,13 @@ class AdaptiveReplanPreviewService:
                 )
 
     def pause_synced(self, pause: dict[str, Any] | None) -> bool:
-        """Whether an applied adjustment with this pause window synced it."""
+        """Whether an applied adjustment synced a pause overlapping this one."""
         if not pause:
             return False
-        window = (pause.get("start_date"), pause.get("end_date"))
+        start, end = (
+            str(pause.get("start_date") or ""),
+            str(pause.get("end_date") or ""),
+        )
         with self._database_manager.reader() as db:
             rows = self._adjustment_repository.list_applied(db)
         for row in rows:
@@ -588,7 +591,8 @@ class AdaptiveReplanPreviewService:
             item = payload.get("illness_pause") if isinstance(payload, dict) else None
             if (
                 isinstance(item, dict)
-                and (item.get("start_date"), item.get("end_date")) == window
+                and str(item.get("start_date") or "") <= end
+                and start <= str(item.get("end_date") or "")
                 and item.get("synced_to_intervals") is True
             ):
                 return True

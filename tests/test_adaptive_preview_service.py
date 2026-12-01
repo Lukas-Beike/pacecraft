@@ -183,8 +183,17 @@ class AdaptiveReplanPreviewServiceTests(unittest.TestCase):
         self.assertTrue(
             self.service.pause_synced(self.service.latest_illness_pause()[1])
         )
+        # A pause overlapping a synced one counts as synced, a disjoint one not.
+        self.assertTrue(self.service.pause_synced({**window, "end_date": "2026-09-21"}))
+        self.assertTrue(
+            self.service.pause_synced(
+                {"start_date": "2026-09-22", "end_date": "2026-09-26"}
+            )
+        )
         self.assertFalse(
-            self.service.pause_synced({**window, "end_date": "2026-09-21"})
+            self.service.pause_synced(
+                {"start_date": "2026-09-23", "end_date": "2026-09-26"}
+            )
         )
         self.assertFalse(self.service.pause_synced(None))
 

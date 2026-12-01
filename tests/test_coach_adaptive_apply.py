@@ -231,6 +231,14 @@ class CoachAdaptiveApplyTests(unittest.TestCase):
                 apply(action, ends_pause=ends_pause, pending=pending)
             self.assertEqual(raised.exception.reason, "illness_action_mismatch")
         self.illness_sync.apply_local.assert_not_called()
+        # A stale apply made no illness decision: nothing to announce.
+        self.illness_sync.apply_local.return_value = {
+            "status": "partial",
+            "stale": ["unit-1"],
+        }
+        stale = apply("end_pause", ends_pause=True, pending=False)
+        self.assertNotIn("mcp_illness_action", stale)
+        self.illness_sync.apply_local.return_value = {"status": "applied", "stale": []}
         ended = apply("end_pause", ends_pause=True, pending=False)
         self.assertEqual(
             ended["mcp_illness_action"],
@@ -245,6 +253,15 @@ class CoachAdaptiveApplyTests(unittest.TestCase):
             returned["mcp_illness_action"],
             {"action": "approve_return", "dates": ["2026-09-07"], "stage": 2},
         )
+        # The pre-check refuses the same mismatch before any cap is spent.
+        self.preview.latest_illness_pause.return_value = None
+        latest["illness_return"] = {"stage": 2, "pending": True}
+        with self.assertRaises(AppError) as raised:
+            service.check_mcp_illness({"adjustment_id": "adjustment-1"}, "end_pause")
+        self.assertEqual(raised.exception.reason, "illness_action_mismatch")
+        service.check_mcp_illness({"adjustment_id": "adjustment-1"}, "approve_return")
+        # Another preview is the run's own 409; the pre-check leaves it.
+        service.check_mcp_illness({"adjustment_id": "other"}, "end_pause")
 
     def test_remote_sync_requires_target_and_explicit_scope_before_db_read(self):
         with self.assertRaises(AppError) as raised:

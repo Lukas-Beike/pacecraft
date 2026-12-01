@@ -574,7 +574,9 @@ class McpWriteService:
         illness_action = arguments.get(ILLNESS_ACTION)
         arguments = {k: v for k, v in arguments.items() if k != ILLNESS_ACTION}
         if illness_action is not None and (
-            not full or illness_action not in MCP_FULL_ILLNESS_ACTIONS.get(name, ())
+            not full
+            or not isinstance(illness_action, str)
+            or illness_action not in MCP_FULL_ILLNESS_ACTIONS.get(name, ())
         ):
             return _denied("illness_action_mismatch", MCP_GUIDANCE)
         # Every non-read Coach tool carries the request envelope (refreshes too).
@@ -722,6 +724,9 @@ class McpWriteService:
         if kind == REMOTE:
             # The bounds before the cap: a refused sync spends no slot (#4402).
             self._execution.check_mcp_sync(name, arguments, action)
+        if full and name in APPROVAL_TOOLS:
+            # So does a refused illness decision of a replan apply (#4432).
+            self._execution.check_mcp_illness(arguments, action)
         kinds = _cap_kinds(kind, name, bool(action.get(MCP_ILLNESS_ACTION)))
         if kinds and not self._reserve(*kinds):
             self._push(

@@ -268,6 +268,7 @@ def build_coach_tool_rounds(
             ctx.coach_tool_dispatch.service(),
             ctx.profile_mutation_coordinator,
             plan_guard.plan_guard_service,
+            ctx.coach_planning_tools.adaptive_apply_service,
         )
 
     def failure_service() -> CoachStructuredToolFailureService:

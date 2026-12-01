@@ -103,10 +103,15 @@ class CoachAdaptiveApplyService:
             self._require_next_message(latest, intent, client_turn_id)
         sync_flag = bool(sync_illness)
         applied, notes = self._apply_checked(adjustment_id, arguments)
+        # Only an apply that took effect made the illness decision (#4432).
+        took_effect = not applied.get("stale") and applied.get("status") in {
+            "applied",
+            "partial",
+        }
         result = {
             "ok": True,
             **self._illness_sync.complete(applied, sync_illness_to_intervals=sync_flag),
-            **({MCP_ILLNESS_ACTION: illness} if illness else {}),
+            **({MCP_ILLNESS_ACTION: illness} if illness and took_effect else {}),
         }
         return {**result, "plan_check_notes": notes} if notes else result
 
@@ -133,6 +138,21 @@ class CoachAdaptiveApplyService:
                 "erstellen.",
                 reason="adaptive_approval_required",
             )
+        return self._matched_illness(latest, action)
+
+    def check_mcp_illness(self, arguments: dict[str, Any], action: Any) -> None:
+        """Refuse a full MCP apply whose illness decision does not match the
+        latest preview, before its caps are spent; the run checks again (#4432)."""
+        latest = self._preview.latest_preview()
+        adjustment_id = str(arguments.get("adjustment_id") or "").strip()
+        if latest and str(latest.get("id")) == adjustment_id:
+            self._matched_illness(latest, action)
+
+    def _matched_illness(
+        self, latest: dict[str, Any], action: Any
+    ) -> dict[str, Any] | None:
+        """The illness decision ``action`` names, when it is exactly the one
+        applying ``latest`` makes; any other naming refuses."""
         effects = self._illness_effects(latest)
         if action is None and effects:
             # Without its argument an illness decision stays in the app.

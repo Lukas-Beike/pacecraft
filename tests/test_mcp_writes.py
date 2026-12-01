@@ -1007,6 +1007,10 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(refused["gate_reason"], "illness_action_mismatch")
         _full(self)
         for name, arguments in (
+            # A value that is no string is refused before any lookup.
+            ("save_checkin", {"payload": {}, "illness_action": ["end"]}),
+            ("save_checkin", {"payload": {}, "illness_action": {"end": True}}),
+            ("save_checkin", {"payload": {}, "illness_action": 1}),
             ("save_nutrition_entry", {**_meal(), "illness_action": "end"}),
             ("save_checkin", {"payload": {}, "illness_action": "override"}),
             ("apply_adaptive_replan", {"illness_action": "end"}),
@@ -1161,9 +1165,9 @@ class McpWriteTests(unittest.TestCase):
                 "Über MCP: Vorschlag übernommen",
             ],
         )
-        # Each attempt spent an approval, each named one the illness cap.
+        # A refused illness decision spends no slot (Fable on #4437).
         caps = _state()["full_caps"]
-        self.assertEqual((len(caps["illness"]), len(caps["approval"])), (2, 3))
+        self.assertEqual((len(caps["illness"]), len(caps["approval"])), (1, 1))
         with server.database_manager().reader() as db:
             rows = [
                 row
