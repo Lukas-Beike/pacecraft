@@ -422,3 +422,33 @@ Evidence:
 - `tests/test_diagnostic_report.py:DiagnosticReportServiceTests.test_report_shape_counts_redaction_and_privacy`
 - `tests/test_mcp.py:EndpointTests.test_initialize_lists_and_calls_read_tools`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_daily_budget_holds_across_turns`
+
+### Requirement: MD14 Full-access MCP credential
+The system SHALL offer a third MCP credential scope `full` ("Vollzugriff", athlete decision 2026-11-30, #4402): created with `APP_PASSWORD`, `confirm_full: true` and one client address inside `MCP_ALLOWED_NETWORKS`, at most one at a time, expiring after 30 idle days, never upgraded in place, and refused from any socket peer but its bound client before its last use is touched; until its own tools arrive it offers the `read_write` surface.
+
+#### Scenario: Creating a full credential
+- **WHEN** the athlete creates a `full` credential with the app password, the confirmation and a client address
+- **THEN** it is stored with that client and listed with the marked "Vollzugriff" chip and its address; a create without the confirmation or address, while another full credential exists, or with an address that is invalid, outside `MCP_ALLOWED_NETWORKS`, a default gateway, a trusted proxy, loopback or one of the server's own addresses fails with 400 or 409 and stores nothing
+
+#### Scenario: Bound to one client
+- **WHEN** the full token is presented from a socket peer other than its bound address
+- **THEN** it is refused with the same 401 answer and failed-auth bucket as a bad token, before the refund and the last-used touch, and the diagnostics count it as `wrong_peer`
+
+#### Scenario: Unknown own addresses
+- **WHEN** the server cannot determine any of its own addresses
+- **THEN** a full credential is not created (503 `mcp_own_addresses`)
+
+#### Scenario: Idle expiry
+- **WHEN** a full credential is unused for 30 days
+- **THEN** it authenticates nothing and is removed, while `read` and `read_write` keep 90 days
+
+Pending: the scope and bound-peer re-check under the write lock and the informational push for wrong-peer attempts follow with the full authority (#4402 E2); revoking a full credential cancels its queued MCP-started jobs with the first tool that can start one (#4402 E3).
+
+Evidence:
+- `backend/coach/mcp_credentials.py:McpCredentialStore.create`
+- `backend/coach/mcp_credentials.py:McpCredentialStore.verify`
+- `backend/http_api/mcp.py:McpRoutes._client_address`
+- `public/provider-connections.js:mcpCredentialRow`
+- `tests/provider-connections.test.cjs:a Vollzugriff credential shows its marked chip and its client`
+- `tests/test_mcp.py:CredentialStoreTests.test_a_full_credential_is_confirmed_single_and_bound`
+- `tests/test_mcp.py:EndpointTests.test_a_full_credential_names_an_allowed_client_and_is_bound_to_it`

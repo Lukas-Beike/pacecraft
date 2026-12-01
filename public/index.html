@@ -534,7 +534,12 @@
                 <form id="mcp-credential-form" class="credential-form" autocomplete="off" aria-label="MCP-Zugang erstellen">
                   <label for="mcpCredentialLabel">Name</label>
                   <input id="mcpCredentialLabel" type="text" maxlength="60" autocomplete="off" spellcheck="false">
-                  <fieldset class="chip-field"><legend>Rechte</legend><div class="chip-group"><label class="chip"><input type="radio" name="mcpScope" value="read" checked><span>Lesen</span></label><label class="chip"><input type="radio" name="mcpScope" value="read_write"><span>Schreiben</span></label></div></fieldset>
+                  <fieldset class="chip-field"><legend>Rechte</legend><div class="chip-group"><label class="chip"><input type="radio" name="mcpScope" value="read" checked><span>Lesen</span></label><label class="chip"><input type="radio" name="mcpScope" value="read_write"><span>Schreiben</span></label><label class="chip"><input type="radio" name="mcpScope" value="full"><span>Vollzugriff</span></label></div></fieldset>
+                  <div id="mcpFullFields" class="mcp-full-fields" hidden>
+                    <label for="mcpClientAddress">Client-Adresse</label>
+                    <input id="mcpClientAddress" type="text" autocomplete="off" spellcheck="false">
+                    <label class="chip"><input id="mcpFullConfirm" type="checkbox"><span>Ändert Pläne, gibt Vorschläge frei und synchronisiert ohne Rückfrage</span></label>
+                  </div>
                   <label for="mcpCredentialPassword">App-Passwort</label>
                   <input id="mcpCredentialPassword" type="password" autocomplete="current-password" spellcheck="false">
                   <p id="mcpCredentialError" class="credential-error" role="alert" hidden></p>

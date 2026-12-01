@@ -527,6 +527,23 @@ test("credential changes invalidate pending GET and POST status results", async 
   }
 });
 
+test("a Vollzugriff credential shows its marked chip and its client", () => {
+  const harness = loadProviderConnections();
+  const { context, fn } = harness;
+  context.h = (tag, props, ...children) => ({ tag, props, children: children.flat() });
+  context.messageActionButton = (icon, label) => ({ icon, label, addEventListener() {} });
+  context.formatTime = (value) => `T(${value})`;
+  const row = fn("mcpCredentialRow")({
+    id: "a1b2c3d4", label: "Desktop", scope: "full", created_at: "2026-12-01T07:00:00+00:00",
+    client_address: "192.168.1.30",
+  });
+  const [head, meta] = row.children[0].children;
+  const chip = head.children[1];
+  assert.equal(chip.props, "credential-source is-full");
+  assert.deepEqual(chip.children, ["Vollzugriff"]);
+  assert.deepEqual(meta.children, ["Erstellt T(2026-12-01T07:00:00+00:00) · noch nicht benutzt · 192.168.1.30"]);
+});
+
 test("the MCP card lists recent operations with the Coach receipt line and names", () => {
   const harness = loadProviderConnections();
   const { context, element, fn } = harness;

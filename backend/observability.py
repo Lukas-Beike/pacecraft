@@ -792,6 +792,7 @@ class McpUsageCounts:
         self._sizes: Counter[str] = Counter()
         self._denials: Counter[str] = Counter()
         self._revisions: Counter[str] = Counter()
+        self._wrong_peer = 0
 
     def _bucket(self, size: int) -> str:
         for limit in self.BUCKETS:
@@ -806,6 +807,11 @@ class McpUsageCounts:
             self._sizes[self._bucket(size)] += 1
             if reason:
                 self._denials[reason] += 1
+
+    def wrong_peer(self) -> None:
+        """A valid full token from another than its bound client (#4402)."""
+        with self._lock:
+            self._wrong_peer += 1
 
     def revision(self, revision: str) -> None:
         with self._lock:
@@ -823,6 +829,7 @@ class McpUsageCounts:
                     if reason in self.CAP_REASONS
                 ),
                 "protocol_revisions": dict(sorted(self._revisions.items())),
+                "wrong_peer": self._wrong_peer,
             }
 
 
