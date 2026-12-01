@@ -34,7 +34,7 @@ import json
 import re
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from backend.canonical.vocabulary import ProviderId
@@ -87,10 +87,19 @@ REMOTE_DENIALS = frozenset(
 DELETE = "delete"
 BULK = "bulk"
 APPROVAL = "approval"
+REMOTE = "remote"
+REFRESH = "refresh"
 # What a full MCP credential may confirm, by tool name (#4402): a tool not named
-# here confirms no bulk change and no approval, so a tool added later stays
-# denied until it is reviewed. A delete or archive is never confirmed.
+# here confirms no bulk change, approval or remote write, so a tool added later
+# stays denied until it is reviewed. A delete or archive is never confirmed; a
+# remote tool's bounds are checked against stored state before it is queued.
 MCP_FULL_ALLOWED: dict[str, frozenset[str]] = {
+    **dict.fromkeys(
+        ("start_intervals_plan_sync", "sync_competitions", "push_strength_to_garmin"),
+        frozenset({REMOTE}),
+    ),
+    # A normal refresh; a full resync stays the athlete's own (#3960).
+    "start_provider_refresh": frozenset({REFRESH}),
     **dict.fromkeys(
         (
             "stage_training_plan",
@@ -105,6 +114,9 @@ MCP_FULL_ALLOWED: dict[str, frozenset[str]] = {
     ),
     "apply_adaptive_replan": frozenset({APPROVAL}),
 }
+# A full credential's plan sync names the units it sends: no all_pending sweep
+# and no calendar repair (#4402).
+MCP_SYNC_SCOPES = frozenset({"created", "selected"})
 _PLAN_SCOPE = "training_plan:"
 
 WRITE_CAP = 25
@@ -555,8 +567,8 @@ class TurnAuthority:
     # message for ordinary local writes only. It is never athlete_started, so a
     # guard that decides by the athlete's own words stays closed for it.
     mcp_origin: bool = False
-    # A full MCP credential (#4402): MCP_FULL_ALLOWED decides its bulk changes
-    # and approvals instead of the classifier.
+    # A full MCP credential (#4402): MCP_FULL_ALLOWED decides its bulk changes,
+    # approvals and bounded syncs instead of the classifier and sync wording.
     mcp_full: bool = False
 
 
@@ -908,7 +920,8 @@ def _mcp_full_denial(
 ) -> str | None:
     """Decide a full MCP call's high-impact kinds by ``MCP_FULL_ALLOWED`` (#4402).
 
-    A replace names exactly one plan: the one superseded plan it may archive.
+    A replace names exactly one plan: the one superseded plan it may archive;
+    a plan sync names its units.
     """
     allowed = MCP_FULL_ALLOWED.get(tool_name, frozenset())
     if DELETE in impact or (BULK in impact and BULK not in allowed):
@@ -917,7 +930,17 @@ def _mcp_full_denial(
         return "approval_not_confirmed"
     if tool_name == "replace_training_plan" and len(_named_plans(arguments)) != 1:
         return "impact_not_confirmed"
+    if tool_name == "start_intervals_plan_sync" and not _names_its_units(arguments):
+        return "mcp_sync_scope"
     return None
+
+
+def _names_its_units(arguments: Mapping[str, Any] | None) -> bool:
+    """Whether a plan sync is created or selected, never a repair (#4402)."""
+    values = arguments if isinstance(arguments, Mapping) else {}
+    request = values.get("_request")
+    scope = request.get("sync_scope") if isinstance(request, Mapping) else None
+    return scope in MCP_SYNC_SCOPES and values.get("repair") in (None, False)
 
 
 def _mcp_offers(tool_name: str, authority: TurnAuthority) -> bool:
@@ -1055,6 +1078,15 @@ def check_write(
     tool, whatever allowed it before, so every earlier denial keeps its reason.
     """
     state = state if state is not None else TurnGateState()
+    if authority.mcp_full and REMOTE in MCP_FULL_ALLOWED.get(tool_name, frozenset()):
+        # A full credential's bounded sync stands in for the athlete's named
+        # sync, for this one tool's call only, never for another (#4402).
+        authority = replace(
+            authority,
+            remote_requested=True,
+            provider_requests=frozenset({ProviderId.GARMIN.value}),
+            garmin_removal_requested=True,
+        )
     counts = (
         state.writes_count,
         state.records_count,

@@ -7,11 +7,11 @@ import json
 import time
 import uuid
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from backend.athlete.local_date import LocalDate
-from backend.canonical.vocabulary import ProviderId
+from backend.canonical.vocabulary import ProviderId, RemoteEntityKind
 from backend.coach.proposal_models import (
     COACH_ACTION_TTL_SECONDS,
     _utc_now,
@@ -34,6 +34,7 @@ from backend.planning import library as planning_library
 from backend.planning import planned_units
 from backend.planning.garmin_orphans import find_orphans, removal_entries
 from backend.planning.intervals_orphans import find_intervals_orphans, sync_entries
+from backend.planning.push_state import skips_intervals
 from backend.planning.repository import parse_payload
 from backend.planning.workout_export import past_export_horizon
 from backend.providers.intervals_workouts import intervals_record_type
@@ -43,6 +44,17 @@ from backend.sync.jobs import job_provider_payload
 _MAX_REMOTE_APPROVAL_DETAILS = 5000
 # Entries of one Garmin plan_push job (backend/sync/jobs.py).
 _MAX_GARMIN_ENTRIES = 28
+# A full MCP credential's sync (#4402): what it sends or deletes is dated today
+# to 28 days ahead, with at most 14 deletions at Intervals.icu and 7 removals
+# of the app's own Garmin workouts per call.
+MCP_SYNC_DAYS = 28
+MCP_MAX_DELETIONS = 14
+MCP_MAX_GARMIN_REMOVALS = 7
+MCP_SYNC_GUIDANCE = (
+    "Über MCP nur Synchronisierungen von heute bis in 28 Tagen mit höchstens 14 "
+    "Löschungen bei Intervals.icu oder 7 bei Garmin; alles Weitere in der "
+    "Pacecraft-App synchronisieren."
+)
 
 
 def _utc_today() -> date:
@@ -115,12 +127,17 @@ class CoachProposalCreationService:
             }
         return result
 
-    def removes_garmin_workouts(self, tool: str, arguments: dict[str, Any]) -> bool:
+    def removes_garmin_workouts(
+        self, tool: str, arguments: dict[str, Any], intent: dict[str, Any]
+    ) -> bool:
         """Whether a named remote write still asks on a card (#2342).
 
         An explicit Garmin removal does, and so does a retry of a Garmin job
-        that removes a workout other than the orphans a send cleans up itself.
+        that removes a workout other than the orphans a send cleans up itself;
+        a full MCP credential's sync never does: its bounds decide (#4402).
         """
+        if intent.get("mcp_full") is True:
+            return False
         if tool == "push_strength_to_garmin":
             return garmin_effects(arguments)[0]
         if tool != "resolve_training_sync_conflict" or not arguments.get("job_id"):
@@ -147,6 +164,26 @@ class CoachProposalCreationService:
             for entry in payload.get("entries") or []
         )
 
+    def mcp_sync_bounds(self, tool: str, arguments: dict[str, Any]) -> dict[str, int]:
+        """Refuse a full MCP credential's sync beyond its bounds before anything
+        is queued, else count what it creates, changes and deletes (#4402).
+
+        ``arguments`` are the bound ones, the leftovers a sync carries included.
+        """
+        today = self._today()
+        window = (today, today + timedelta(days=MCP_SYNC_DAYS))
+        with self._database_manager.reader() as db:
+            if tool == "sync_competitions":
+                manifest = arguments.get("_approval_manifest") or []
+                counts = _competition_counts(db, manifest, window)
+            elif tool == "push_strength_to_garmin":
+                counts = _garmin_counts(db, arguments.get("entries") or [], window)
+            else:
+                counts = _plan_sync_counts(db, arguments.get("entries") or [], window)
+        if counts is None:
+            raise AppError(409, MCP_SYNC_GUIDANCE, reason="mcp_sync_bounds")
+        return counts
+
     def prepare_remote_write(
         self,
         tool: str,
@@ -160,10 +197,12 @@ class CoachProposalCreationService:
     ) -> dict[str, Any]:
         """Bind a Coach remote write to stored state, as its card would show it.
 
-        Returns the payload to dispatch and the rows a card lists. A card-free
-        run (#2342) binds the same state but keeps the request's own unit scope:
-        only units the server adds (orphan leftovers) gain a token, since no card
-        shows the athlete the model's selection.
+        Returns the payload to dispatch, the rows a card lists and what the
+        result adds: the deletions at the provider and, for a full MCP
+        credential's sync, its bounded counts (#4402). A card-free run (#2342)
+        binds the same state but keeps the request's own unit scope: only units
+        the server adds (orphan leftovers) gain a token, since no card shows the
+        athlete the model's selection.
         """
         if not conversation_id or not client_turn_id or not session_csrf_hash:
             raise AppError(
@@ -217,7 +256,11 @@ class CoachProposalCreationService:
             self._database_manager,
             today=self._today(),
         )
-        return {"payload": payload, "details": details}
+        removals = remote_removal_lines(details)
+        receipt: dict[str, Any] = {"remote_removals": removals} if removals else {}
+        if intent.get("mcp_full") is True:
+            receipt["sync_counts"] = self.mcp_sync_bounds(tool, payload["arguments"])
+        return {"payload": payload, "details": details, "receipt": receipt}
 
     def create_remote_write(
         self,
@@ -285,6 +328,105 @@ def _approved_remote_arguments(
     if tool == "apply_adaptive_replan":
         return _adaptive_approval_arguments(arguments, database_manager)
     return dict(arguments)
+
+
+def _in_window(value: Any, window: tuple[date, date]) -> bool:
+    try:
+        return window[0] <= date.fromisoformat(str(value or "")[:10]) <= window[1]
+    except ValueError:
+        return False
+
+
+def _tally(effects: list[str | None], deletions: int) -> dict[str, int] | None:
+    """The created, changed and deleted counts; None when an effect is outside
+    the bounds (None) or the deletions pass ``deletions``."""
+    if None in effects or effects.count("deleted") > deletions:
+        return None
+    return {kind: effects.count(kind) for kind in ("created", "changed", "deleted")}
+
+
+def _unit_effect(row: Any, window: tuple[date, date]) -> str | None:
+    """What an Intervals.icu plan sync does with one unit: a hidden unit's
+    linked event is deleted, a unit Intervals.icu skips counts nothing ("");
+    None for a unit that is missing or dated outside the window."""
+    payload = parse_payload(row["payload"]) if row is not None else None
+    if not isinstance(payload, dict) or not _in_window(payload.get("date"), window):
+        return None
+    remote = payload.get("remote_event_id")
+    linked = not isinstance(remote, bool) and bool(str(remote or "").strip())
+    if row["tombstone"] or payload.get("local_deleted") or payload.get("archived"):
+        return "deleted" if linked else ""
+    if skips_intervals(payload):
+        return ""
+    return "changed" if linked else "created"
+
+
+def _plan_sync_counts(
+    db: Any, entries: list[Any], window: tuple[date, date]
+) -> dict[str, int] | None:
+    """An Intervals.icu plan sync's counts; only dated units go."""
+    ids = [str(entry.get("library_workout_id") or "") for entry in entries]
+    rows = {
+        str(row["local_id"]): row
+        for row in planning_store.planned_unit_rows_by_ids(db, ids)
+    }
+    effects = [_unit_effect(rows.get(local_id), window) for local_id in ids]
+    return _tally(effects, MCP_MAX_DELETIONS)
+
+
+def _garmin_counts(
+    db: Any, entries: list[Any], window: tuple[date, date]
+) -> dict[str, int] | None:
+    """A Garmin send's counts; a send names a unit dated in the window, and a
+    removal a workout this app sent (a linked unit) dated in the window."""
+    links = {
+        str(row["link_id"]): parse_payload(row["payload"])
+        for row in planning_store.garmin_link_rows(
+            db, ProviderId.GARMIN.value, RemoteEntityKind.PLANNED_UNIT.value
+        )
+    }
+    ids = [str(entry.get("library_workout_id") or "") for entry in entries]
+    units = {
+        str(row["local_id"]): parse_payload(row["payload"])
+        for row in planning_store.planned_unit_rows_by_ids(db, ids)
+    }
+    effects: list[str | None] = []
+    for entry, local_id in zip(entries, ids, strict=True):
+        payload = links.get(local_id)
+        if entry.get("remove") is not True:
+            # A send too stays in the window (Gitar on #4422).
+            unit = units.get(local_id)
+            dated = isinstance(unit, dict) and _in_window(unit.get("date"), window)
+            effect = "changed" if local_id in links else "created"
+            effects.append(effect if dated else None)
+        elif isinstance(payload, dict) and _in_window(payload.get("date"), window):
+            effects.append("deleted")
+        else:
+            effects.append(None)
+    return _tally(effects, MCP_MAX_GARMIN_REMOVALS)
+
+
+def _competition_counts(
+    db: Any, manifest: list[Any], window: tuple[date, date]
+) -> dict[str, int] | None:
+    """A competition sync's counts; a deletion needs the deleted competition's
+    kept date."""
+    effects: list[str | None] = []
+    for item in manifest:
+        if item.get("type") != "competition":
+            label = CompetitionRepository.tombstone_label(db, str(item.get("id")))
+            dated = label is not None and _in_window(label["event_date"], window)
+            effects.append("deleted" if dated else None)
+            continue
+        row = db.execute(
+            "SELECT event_date, intervals_event_id FROM competitions WHERE id=?",
+            (item.get("id"),),
+        ).fetchone()
+        if row is None or not _in_window(row["event_date"], window):
+            effects.append(None)
+        else:
+            effects.append("changed" if row["intervals_event_id"] else "created")
+    return _tally(effects, MCP_MAX_DELETIONS)
 
 
 def _adaptive_approval_arguments(
