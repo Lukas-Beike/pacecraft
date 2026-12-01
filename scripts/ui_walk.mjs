@@ -388,7 +388,7 @@ export const STEPS = [
   // Read-only: the walk checks that "Wettkämpfe senden" is there and never presses it (#3838).
   // Read-only: the MCP card shows its form; the walk creates and revokes no access (#4389).
   { view: "more", name: "Mehr: MCP-Zugänge", covers: "#4389 MCP access card", since: "2.2.46", pre: [tab("more", "connections")], opens: ["#connection-mcp > summary"], ready: "#mcpCredentialSubmit", kind: "text" },
-  { view: "more", name: "Mehr: Garmin-Workouts", covers: "#4456 own Garmin workouts check and clean-up", since: "2.2.53", pre: [tab("more", "connections")], opens: ["#connection-garmin > summary"], ready: "#garmin-own-workouts:not([hidden]) #garminOwnPlanned", kind: "text", optional: true, saw: [STILL_LOADING, ["Garmin not set up", null]] },
+  { view: "more", name: "Mehr: Garmin-Workouts", covers: "#4456 own Garmin workouts check and clean-up", since: "2.2.54", pre: [tab("more", "connections")], opens: ["#connection-garmin > summary"], ready: "#garmin-own-workouts:not([hidden]) #garminOwnPlanned", kind: "text", optional: true, saw: [STILL_LOADING, ["Garmin not set up", null]] },
   { view: "more", name: "Mehr: Wettkämpfe senden", covers: "#3838 competition send button", since: "2.2.12", pre: [tab("more", "connections")], opens: ["#connection-intervals > summary"], ready: "#competitionSendButton", kind: "text", optional: true, saw: [STILL_LOADING, ["no competition send button", null]] },
   // The App tab: colour scheme and the push row (#3914); the walk never presses "Benachrichtigungen aktivieren".
   { view: "more", name: "Mehr: App", covers: "#3914 App tab and push notifications", since: "2.2.15", pre: [tab("more", "app")], ready: "#notificationSettings #notificationStatus", kind: "text" },
