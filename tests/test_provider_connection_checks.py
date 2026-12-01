@@ -269,6 +269,15 @@ class ProbeTests(unittest.TestCase):
         values["wahoo_user"].assert_called_once_with()
         values["garmin_login"].assert_called_once_with()
 
+    def test_model_providers_count_as_unconfigured_while_the_coach_is_off(self):
+        # #4404: their check sends no request.
+        probes, values, _ = self._probes(model_providers=lambda: False)
+        checks = ProviderConnectionChecks(probes)
+        for name in ("openai", "anthropic"):
+            self.assertEqual(probes[name].snapshot(), (False, ""))
+            self.assertEqual(checks.check(name)["status"], "not_configured")
+        values["request"].assert_not_called()
+
     def test_model_provider_listing_failures_are_classified(self):
         for provider in ("openai", "anthropic"):
             for upstream, status in (

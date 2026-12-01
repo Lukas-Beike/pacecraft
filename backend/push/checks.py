@@ -38,7 +38,6 @@ from backend.push.events import (
 )
 from backend.push.service import Notification, PushService
 from backend.settings import (
-    AUTOMATIC_TURNS_KEY,
     analysed_session_sports,
     automatic_turns_from,
 )
@@ -133,9 +132,7 @@ class PushChecks:
             return []
         today = local.date()
         with self._database().reader() as db:
-            automatic = automatic_turns_from(
-                self._push.stored(db, AUTOMATIC_TURNS_KEY, {})
-            )
+            automatic = automatic_turns_from(self._push.automatic_turns(db))
             automatic_night = automatic["morning"] and _automatic_morning_due(db, local)
             # A session of an analysed sport group is announced by its analysis (#4275).
             analysed = analysed_session_sports(automatic)

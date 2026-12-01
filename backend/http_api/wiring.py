@@ -22,7 +22,7 @@ from backend.coach.mcp_packs import McpContextPacks
 from backend.coach.mcp_surface import McpCoachSurface
 from backend.coach.turn_undo import CoachTurnUndoService
 from backend.diagnostics.readiness_probe import ReadinessProbeService
-from backend.errors import INTERNAL_SERVER_ERROR
+from backend.errors import COACH_OFF_ERROR, INTERNAL_SERVER_ERROR, coach_off_error
 from backend.http_api.activity_route_post import ActivityRoutePostRoutes
 from backend.http_api.adaptive_replan_post import AdaptiveReplanPostRoutes
 from backend.http_api.analysis import AnalysisRoutes
@@ -84,7 +84,7 @@ from backend.http_api.public_weather import PublicWeatherStateService
 from backend.http_api.push import PushRoutes
 from backend.http_api.readiness import ReadinessService
 from backend.http_api.response_transport import HttpResponseTransport
-from backend.http_api.route_table import RouteTable
+from backend.http_api.route_table import RouteTable, guard_routes
 from backend.http_api.second_threshold_post import SecondThresholdPostRoutes
 from backend.http_api.settings_put import SettingsPutRoutes
 from backend.http_api.state_events_get import StateEventsGetRoutes
@@ -615,7 +615,11 @@ def _athlete_write_routes(
                 ctx.plan_guard.plan_guard_service,
             )
         ),
-        CredentialsPutRoutes(ctx.provider_credential_service, session_auth_service),
+        CredentialsPutRoutes(
+            ctx.provider_credential_service,
+            session_auth_service,
+            model_credentials=lambda: ctx.config().in_app_coach,
+        ),
         EquipmentPostRoutes(athlete.equipment),
         FirstThresholdPostRoutes(
             athlete.first_threshold,
@@ -720,6 +724,32 @@ def _mcp_routes(ctx: Any, session_auth_service: Callable[[], Any]) -> McpRoutes:
     )
 
 
+# The routes of the in-app Coach and its model settings: 409 while it is off (#4404).
+COACH_ONLY_PATHS = frozenset(
+    {
+        "/api/chat/history",
+        "/api/chat/receipt",
+        "/api/chat/status",
+        "/api/chat/reset",
+        "/api/chat/cancel",
+        "/api/chat/stream",
+        "/api/coach/actions/confirm",
+        "/api/coach/actions/cancel",
+        "/api/coach/actions/execute",
+        "/api/context-preview",
+        "/api/settings/model",
+        "/api/settings/service-tier",
+        "/api/settings/thinking-level",
+        "/api/settings/automatic-turns",
+    }
+)
+
+
+def _require_in_app_coach(ctx: Any) -> None:
+    if not ctx.config().in_app_coach:
+        raise coach_off_error()
+
+
 def build_http_api(
     # The application context (backend.app.context.AppContext). This layer may
     # not import backend.app, so the parameter stays untyped here.
@@ -814,55 +844,62 @@ def build_http_api(
     )
     mcp_routes = _mcp_routes(ctx, session_auth_service)
     route_table = RouteTable(
-        route
-        for owner in (
-            mcp_routes,
-            public_get,
-            planning_get,
-            sync_get,
-            state_events_get,
-            coach_get,
-            athlete_get,
-            history_get,
-            diagnostics_get,
-            privacy_get,
-            nutrition_get,
-            analysis,
-            settings_put,
-            athlete_put,
-            nutrition_put,
-            auth_post,
-            privacy_restore_post,
-            chat_cancel_post,
-            coach_actions_post,
-            chat_post,
-            feedback_post,
-            chat_stream_transport,
-            sync_command_post,
-            history_undo_post,
-            privacy_delete_post,
-            diagnostics_delete_post,
-            nutrition_post,
-            planned_unit_focus_post,
-            library_post,
-            training_plan_post,
-            adaptive_replan_post,
-            competition_conflict_post,
-            credentials_put,
-            wahoo_get,
-            wahoo_post,
-            provider_connection_get,
-            provider_connection_post,
-            equipment_post,
-            metric_export_post,
-            garmin_post,
-            push_routes,
-            first_threshold_post,
-            second_threshold_post,
-            activity_route_post,
-            calendar_decision_post,
+        guard_routes(
+            (
+                route
+                for owner in (
+                    mcp_routes,
+                    public_get,
+                    planning_get,
+                    sync_get,
+                    state_events_get,
+                    coach_get,
+                    athlete_get,
+                    history_get,
+                    diagnostics_get,
+                    privacy_get,
+                    nutrition_get,
+                    analysis,
+                    settings_put,
+                    athlete_put,
+                    nutrition_put,
+                    auth_post,
+                    privacy_restore_post,
+                    chat_cancel_post,
+                    coach_actions_post,
+                    chat_post,
+                    feedback_post,
+                    chat_stream_transport,
+                    sync_command_post,
+                    history_undo_post,
+                    privacy_delete_post,
+                    diagnostics_delete_post,
+                    nutrition_post,
+                    planned_unit_focus_post,
+                    library_post,
+                    training_plan_post,
+                    adaptive_replan_post,
+                    competition_conflict_post,
+                    credentials_put,
+                    wahoo_get,
+                    wahoo_post,
+                    provider_connection_get,
+                    provider_connection_post,
+                    equipment_post,
+                    metric_export_post,
+                    garmin_post,
+                    push_routes,
+                    first_threshold_post,
+                    second_threshold_post,
+                    activity_route_post,
+                    calendar_decision_post,
+                )
+                for route in owner.routes()
+            ),
+            COACH_ONLY_PATHS,
+            partial(_require_in_app_coach, ctx),
+            f'409 "{COACH_OFF_ERROR}" (`coach_off`) while `IN_APP_COACH` is not on.',
         )
-        for route in owner.routes()
     )
     response_transport = HttpResponseTransport()
     idempotency = IdempotencyStore(ctx.database, ctx.key_values)

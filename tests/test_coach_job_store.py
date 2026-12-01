@@ -333,6 +333,29 @@ class CoachJobStoreTests(unittest.TestCase):
             )
         )
 
+    def test_with_the_coach_off_every_open_turn_ends_once_and_none_is_queued(self):
+        # #4404: a turn resumed weeks later would act on stale context.
+        self._insert("attached", {"mode": "interactive"}, status="running")
+        self._insert(
+            "background", {"mode": "background"}, intent={"operation": "save_checkin"}
+        )
+        self._insert("mcp:turn", {"status": "completed"}, status="completed")
+        failures = Mock()
+
+        self.assertEqual(self.store.end_open_turns(failures), 2)
+
+        self.assertEqual(
+            sorted(call.args[:2] for call in failures.persist.call_args_list),
+            [("attached", {}), ("background", {"operation": "save_checkin"})],
+        )
+        self.assertTrue(
+            all(
+                (call.args[2].status, call.args[2].reason) == (409, "coach_off")
+                for call in failures.persist.call_args_list
+            )
+        )
+        self.assertFalse(self.wake.is_set())
+
     def test_turn_open_is_true_only_for_queued_or_running_commands(self):
         self._insert("queued", {"mode": "background"}, status="queued")
         self._insert("running", {"mode": "background"}, status="running")

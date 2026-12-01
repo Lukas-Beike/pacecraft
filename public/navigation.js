@@ -89,7 +89,14 @@ globalThis.AppNavigation = Object.freeze({
 });
 
 globalThis.AppRouter = (() => {
-  const { routes, linkRoutes, defaultRoute, planSegments, moreSegments } = AppNavigation;
+  const { routes, linkRoutes, planSegments, moreSegments } = AppNavigation;
+  // While the in-app Coach is off (`coach-off` on the root once the state says so, #4404) its
+  // routes open the Kalender and the connections instead. Before the state arrives the root
+  // class only hides the Coach; the route waits for the state (shared.js applyCoachSwitch).
+  const COACH_OFF_ROUTES = Object.freeze({ coach: "plan/overview", "more/coach": "more/connections" });
+  const coachOff = () => Boolean(AppState.state.data) && document.documentElement?.classList?.contains("coach-off") === true;
+  const available = (route) => (coachOff() && COACH_OFF_ROUTES[route]) || route;
+  const defaultRoute = () => available(AppNavigation.defaultRoute);
   let handlers = {};
   let configured = false;
   // How long a toast counts as belonging to the route change that follows it.
@@ -105,13 +112,13 @@ globalThis.AppRouter = (() => {
   function routeFromHash(hash = globalThis.location.hash) {
     const rawRoute = String(hash || "").replace(/^#/, "").toLowerCase();
     const route = ROUTE_ALIASES[rawRoute] || rawRoute;
-    return Object.hasOwn(routes, route) ? route : defaultRoute;
+    return available(Object.hasOwn(routes, route) ? route : defaultRoute());
   }
 
   function hashContainsKnownRoute(hash = globalThis.location.hash) {
     // An old link is replaced by its new route, so it counts as unknown here.
     const rawRoute = String(hash || "").replace(/^#/, "").toLowerCase();
-    return Object.hasOwn(routes, rawRoute);
+    return Object.hasOwn(routes, rawRoute) && available(rawRoute) === rawRoute;
   }
 
   function planSegmentFromRoute(route = AppState.state.route) {
@@ -120,7 +127,7 @@ globalThis.AppRouter = (() => {
   }
 
   function baseRoute(route = AppState.state.route) {
-    return String(route || defaultRoute).split("/")[0];
+    return String(route || defaultRoute()).split("/")[0];
   }
 
   function moreSegmentFromRoute(route = AppState.state.route) {
@@ -160,7 +167,7 @@ globalThis.AppRouter = (() => {
   async function navigate(route, { historyMode = "none", focus = true } = {}) {
     if (!configured) throw new Error("AppRouter is not configured");
     const state = AppState.state;
-    const panelRoute = routes[route] ? route : defaultRoute;
+    const panelRoute = available(routes[route] ? route : defaultRoute());
     const mainRoute = baseRoute(panelRoute);
     const shouldFocusPlannedToday = mainRoute === "plan" && planSegmentFromRoute(panelRoute) === "overview";
     const navigationRoute = linkRoutes[mainRoute] || mainRoute;

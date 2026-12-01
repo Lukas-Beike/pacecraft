@@ -39,6 +39,7 @@ async function loadChatHistoryFresh() {
 }
 
 async function refreshChatProposalsInBackground(expectedContentVersion) {
+  if (globalThis.inAppCoach?.() === false) return;
   if (AppRouter.baseRoute() !== "coach") return;
   if (state.chatProposalRefreshInFlight) {
     state.chatProposalRefreshQueued = true;
@@ -183,7 +184,7 @@ function settleChatStatusPoll(pollRequest, authFailed, running) {
 }
 
 async function pollChatStatus() {
-  if (!state.data || document.visibilityState !== "visible") return;
+  if (!state.data || globalThis.inAppCoach?.() === false || document.visibilityState !== "visible") return;
   if (!navigator.onLine) {
     rescheduleChatStatusPoll(5_000);
     return;

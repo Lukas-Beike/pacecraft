@@ -1,6 +1,7 @@
 # Features
 
 ## AI Coach & Conversational Intelligence
+- **Off by default (#4404)**: coaching runs in the athlete's MCP client. The in-app Coach described in this section runs only with `IN_APP_COACH=on`; off, the app opens on the Kalender, hides the Coach tab, its settings and hand-over buttons, calls no model provider (so "Nährwerttabelle fotografieren" is hidden too), and the calendar conflict hint offers "Verschieben".
 - **Natural Language Coaching**: Conversational coaching without rigid trigger words, supporting natural phrasing, corrections, follow-up questions, and pronoun resolution across turns.
 - **Selectable model provider**: OpenAI Responses (or a compatible endpoint) or Claude through the Anthropic Messages API, chosen under Coach & Modell, both with real-time SSE token streaming. Chat Completions and fallback between providers are unsupported.
 - **Durable Turn Queueing**: Every chat request is persisted in a durable SQLite background queue before processing, enabling seamless answer recovery across network drops or browser reloads.

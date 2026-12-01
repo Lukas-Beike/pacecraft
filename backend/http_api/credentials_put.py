@@ -12,12 +12,17 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from backend.errors import coach_off_error
 from backend.http_api.auth import SessionAuthService
 from backend.http_api.route_table import Access, Route, RouteRequest
 from backend.provider_credentials import ProviderCredentialService, requires_password
 
 CREDENTIALS_PATH = "/api/settings/credentials"
 PASSWORD_FIELD = "app_password"
+# The model provider fields: refused while the in-app Coach is off (#4404).
+MODEL_FIELDS = frozenset(
+    {"openai_api_key", "openai_base_url", "anthropic_api_key", "anthropic_base_url"}
+)
 
 
 class CredentialsPutRoutes:
@@ -27,9 +32,12 @@ class CredentialsPutRoutes:
         self,
         credentials: ProviderCredentialService,
         session_auth_service: Callable[[], SessionAuthService],
+        *,
+        model_credentials: Callable[[], bool] = lambda: True,
     ) -> None:
         self._credentials = credentials
         self._session_auth_service = session_auth_service
+        self._model_credentials = model_credentials
 
     def routes(self) -> list[Route]:
         return [Route("PUT", CREDENTIALS_PATH, Access.SESSION_CSRF, self._update)]
@@ -73,9 +81,17 @@ class CredentialsPutRoutes:
         non-string value, an over-long one or one with control characters; 400
         "Ungültiges Ablaufdatum."; 400 "Die Kalenderadresse muss eine HTTPS-URL ohne
         Zugangsdaten sein." (also for a local host or a bad port); 400 "OPENAI_BASE_URL muss HTTPS oder HTTP auf
-        Loopback verwenden." (`ANTHROPIC_BASE_URL` for the other field).
+        Loopback verwenden." (`ANTHROPIC_BASE_URL` for the other field); 409
+        "Der In-App-Coach ist ausgeschaltet." (`coach_off`) for an OpenAI or Anthropic field while
+        `IN_APP_COACH` is not on, before anything is written.
         """
         values = handler.read_json()
+        if (
+            isinstance(values, dict)
+            and MODEL_FIELDS.intersection(values)
+            and not self._model_credentials()
+        ):
+            raise coach_off_error()
         if isinstance(values, dict):
             # Never part of the credential submission itself.
             password = values.pop(PASSWORD_FIELD, None)

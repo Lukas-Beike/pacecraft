@@ -284,6 +284,87 @@ class ServerHttpTests(ServerTestCase):
             self.assertEqual(503, post({**cookie, "X-CSRF-Token": "csrf"}))
         self.assertEqual([], called)
 
+    def test_the_coach_routes_answer_409_while_the_in_app_coach_is_off(self):
+        # #4404: after the session and CSRF checks, every Coach and model-setting
+        # route and a model credential field refuse; the rest is unchanged.
+        server.CONFIG_HOLDER.value = replace(
+            server.CONFIG_HOLDER.value, in_app_coach=False
+        )
+        self.addCleanup(
+            setattr,
+            server.CONFIG_HOLDER,
+            "value",
+            replace(server.CONFIG_HOLDER.value, in_app_coach=True),
+        )
+        httpd = ThreadingHTTPServer(
+            ("127.0.0.1", 0), server.HTTP_API.request_handler_class()
+        )
+        self.addCleanup(httpd.server_close)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.shutdown)
+        auth = http_auth.SessionAuthService(
+            server.database_manager(),
+            replace(server.CONFIG_HOLDER.value, app_password="synthetic-password-123"),
+            True,
+            RateLimiter(),
+        )
+        session = {
+            "Cookie": f"{http_auth.SESSION_COOKIE}={create_test_session(server)}"
+        }
+
+        def send(method, path, headers, body=None):
+            connection = http.client.HTTPConnection(
+                "127.0.0.1", httpd.server_address[1], timeout=10
+            )
+            connection.request(method, path, body=body, headers=headers)
+            response = connection.getresponse()
+            payload = json.loads(response.read() or b"null")
+            connection.close()
+            return response.status, payload
+
+        writing = {
+            **session,
+            "X-CSRF-Token": "csrf",
+            "Content-Type": "application/json",
+        }
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "INSERT INTO messages(role, content, created_at) "
+                "VALUES ('user', 'synthetic', '2026-11-30T08:00:00Z')"
+            )
+        with patch.object(server, "get_session_auth_service", return_value=auth):
+            for path in ("/api/chat/history", "/api/chat/status"):
+                with self.subTest(path):
+                    self.assertEqual(401, send("GET", path, {})[0])
+                    status, payload = send("GET", path, session)
+                    self.assertEqual((409, "coach_off"), (status, payload["reason"]))
+            for method, path in (
+                ("POST", "/api/chat/stream"),
+                ("POST", "/api/chat/reset"),
+                ("POST", "/api/coach/actions/confirm"),
+                ("PUT", "/api/settings/model"),
+                ("PUT", "/api/settings/automatic-turns"),
+            ):
+                with self.subTest(path):
+                    self.assertEqual(403, send(method, path, session, b"{}")[0])
+                    status, payload = send(method, path, writing, b"{}")
+                    self.assertEqual((409, "coach_off"), (status, payload["reason"]))
+            status, payload = send(
+                "PUT",
+                "/api/settings/credentials",
+                writing,
+                json.dumps({"openai_api_key": "sk-synthetic"}).encode(),
+            )
+            self.assertEqual((409, "coach_off"), (status, payload["reason"]))
+            self.assertEqual(200, send("GET", "/api/change-history", session)[0])
+            status, state = send("GET", "/api/bootstrap", session)
+        self.assertEqual(200, status)
+        self.assertEqual(({"in_app": False}, []), (state["coach"], state["messages"]))
+        with server.database_manager().reader() as db:
+            self.assertEqual(
+                1, db.execute("SELECT COUNT(*) AS n FROM messages").fetchone()["n"]
+            )
+
     def test_app_error_handler_logs_redacted_event_for_each_method(self):
         for method in ("GET", "POST", "PUT"):
             with self.subTest(method=method):
@@ -849,6 +930,7 @@ class ServerHttpTests(ServerTestCase):
             [
                 "state_versions",
                 "app",
+                "coach",
                 "messages",
                 "messages_next_cursor",
                 "library",

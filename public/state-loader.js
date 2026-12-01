@@ -3,6 +3,7 @@
 function render(data, { reloadRoute = true } = {}) {
   const firstRender = !state.data;
   state.data = data;
+  globalThis.applyCoachSwitch?.(data);
   if (reloadRoute && AppRouter.baseRoute() === "nutrition") { if (state.route === "nutrition/products") void reloadNutritionProducts({ background: true }); else void loadNutrition(); }
   renderAppVersion(data.app);
   renderCoachOverview(data);
@@ -229,7 +230,8 @@ function rememberViewCache(path, value, epoch) {
 
 function loadStateRequests(areas, query) {
   const requests = [];
-  if (areas.has("chat")) requests.push(["chat", api("/api/chat/history?limit=100")]);
+  // While the in-app Coach is off its history is not read (#4404).
+  if (areas.has("chat") && globalThis.inAppCoach?.() !== false) requests.push(["chat", api("/api/chat/history?limit=100")]);
   if (areas.has("plan")) requests.push(["plan", api(`/api/plan${query}`)]);
   if (areas.has("weather") && !areas.has("plan")) requests.push(["weather", api(`/api/weather${query}`)]);
   if (areas.has("library")) requests.push(["library", api("/api/library?limit=100")]);
@@ -245,6 +247,8 @@ function loadStateRequests(areas, query) {
 
 function applyLoadedArea(payload, area, result, error, bootstrap, chatGeneration, chatContentVersion) {
   if (area === "chat" && chatGeneration !== state.chatGeneration) return { applied: false };
+  // A cold start reads the chat before the state says the Coach is off (#4404): its refusal is no failure.
+  if (area === "chat" && error?.reason === "coach_off") return { applied: false };
   if (error) return { applied: false, error: `${area}: ${error.message}` };
   if (area === "chat") applyChatResult(payload, result, chatContentVersion);
   if (area === "plan") Object.assign(payload, result);

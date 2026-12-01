@@ -47,6 +47,9 @@ os.environ.update(
         "DATA_RETENTION_DAYS": "-1",
         "PORT": "8090",
         "COOKIE_SECURE": "false",
+        # The Coach suites test the in-app Coach itself; it is off by default (#4404),
+        # and test_server_http switches the live configuration off for that state.
+        "IN_APP_COACH": "on",
     }
 )
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

@@ -28,6 +28,35 @@ test("@responsive each hash navigation renders its target once", async ({ page }
   }
 });
 
+test("@responsive with the in-app Coach off the app opens on the Kalender and shows no Coach surface", async ({ page }) => {
+  // #4404: the state says the Coach is off; its 409 answers and the absence of
+  // provider calls are covered by the Python suite.
+  await page.route("**/api/state/events*", (route) => route.abort());
+  await page.route("**/api/bootstrap*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), coach: { in_app: false } } });
+  });
+  await page.goto("/");
+  await expect(page.locator("#appShell")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
+  await expect(page).toHaveURL(/#plan\/overview$/);
+  for (const item of await page.locator('.nav-item[data-route="coach"]').all()) await expect(item).toBeHidden();
+  await expect(page.locator("#chatPanel")).toBeHidden();
+  await page.goto("/#coach");
+  await expect(page).toHaveURL(/#plan\/overview$/);
+  await expect(page.locator("#workoutsPanel")).toBeVisible();
+  await page.goto("/#more/coach");
+  await expect(page).toHaveURL(/#more\/connections$/);
+  await expect(page.locator('[data-more-segment="coach"]')).toBeHidden();
+  await expect(page.locator('[data-more-segment="connections"]')).toBeVisible();
+  for (const card of ["#connection-openai", "#connection-anthropic"]) await expect(page.locator(card)).toBeHidden();
+  await page.goto("/#more/app");
+  await expect(page.locator("#coachAutomaticTurns")).toBeHidden();
+  await page.goto("/#nutrition/products");
+  await expect(page.locator("#nutritionProductManual")).toBeVisible();
+  await expect(page.locator("#nutritionLabelButton")).toBeHidden();
+});
+
 test("@responsive the logout button only appears in Betrieb & Diagnose", async ({ page }) => {
   await page.route("**/api/state/events*", (route) => route.abort());
   await page.goto("/");
