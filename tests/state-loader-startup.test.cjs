@@ -97,6 +97,16 @@ test("a load without arguments reads the full bootstrap and the areas of the ope
   assert.deepEqual(plain(cold.calls), ["/api/bootstrap"]);
   cold.respond("/api/bootstrap", { state_versions: {}, coach: { in_app: false } });
   await loading;
+  // A cold start whose bootstrap says the Coach is on reads the chat right after it.
+  const warm = loader();
+  loading = warm.context.load();
+  await Promise.resolve();
+  assert.deepEqual(plain(warm.calls), ["/api/bootstrap"]);
+  warm.respond("/api/bootstrap", { state_versions: {}, coach: { in_app: true } });
+  for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
+  assert.deepEqual(plain(warm.calls), ["/api/bootstrap", "/api/chat/history?limit=100"]);
+  warm.respond("/api/chat/history?limit=100", {});
+  await loading;
   // With the Coach on, the open route's chat is read beside the bootstrap.
   const on = loader();
   on.state.data = { coach: { in_app: true } };
