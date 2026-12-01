@@ -360,13 +360,15 @@ def diagnostics(key_values: Any, db: Any) -> dict[str, Any]:
 
 
 # What a removed record of each kind is called in a push (#4432).
+_ARCHIVED = "archiviert"
+_DELETED = "gelöscht"
 _REMOVED_LABELS = {
     "plan_unit": ("Einheit", "Einheiten", "entfernt"),
-    "library": ("Vorlage", "Vorlagen", "archiviert"),
-    "plan": ("Plan", "Pläne", "archiviert"),
-    "competition": ("Wettkampf", "Wettkämpfe", "gelöscht"),
-    "meal": ("Mahlzeit", "Mahlzeiten", "gelöscht"),
-    "meal_template": ("Mahlzeitvorlage", "Mahlzeitvorlagen", "gelöscht"),
+    "library": ("Vorlage", "Vorlagen", _ARCHIVED),
+    "plan": ("Plan", "Pläne", _ARCHIVED),
+    "competition": ("Wettkampf", "Wettkämpfe", _DELETED),
+    "meal": ("Mahlzeit", "Mahlzeiten", _DELETED),
+    "meal_template": ("Mahlzeitvorlage", "Mahlzeitvorlagen", _DELETED),
 }
 
 
