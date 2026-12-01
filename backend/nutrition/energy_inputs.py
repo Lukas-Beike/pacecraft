@@ -144,6 +144,23 @@ class SessionCost:
     # The session's sport and priced duration, for the planned units' cost.
     sport: str = ""
     duration_s: float | None = None
+    # Local minute of the day it starts; None without a time (#4457).
+    start_min: int | None = None
+
+
+def start_minute(summary: Mapping[str, Any]) -> int | None:
+    """A session's local start as minutes after midnight, None without a time."""
+    start = str(summary.get("started_at_local") or "")
+    if len(start) >= 16 and start[11:16].replace(":", "").isdigit():
+        return int(start[11:13]) * 60 + int(start[14:16])
+    return None
+
+
+def held_by_summary(start_min: int | None, health: Mapping[str, Any]) -> bool:
+    """Whether Garmin's day summary already holds a session (#4457): it
+    started before the summary's wellness end, or either time is unknown."""
+    end = health.get("wellness_end_min")
+    return start_min is None or not isinstance(end, int | float) or start_min < end
 
 
 # Net kcal and method of a session from its mean HR, duration, mass and day.
@@ -360,12 +377,14 @@ def session_cost(
         if sport in FOOT_SPORTS
         else 0.0
     )
+    start = start_minute(summary)
     if sport in FOOT_SPORTS and mass:
         kcal = _foot_kcal(sources, db, summary, sport, mass)
         method = "minetti" if kcal is not None else "unknown"
         return SessionCost(
-            day, kcal, method, steps, climb, sport=sport, duration_s=duration
-        )
+            day, kcal, method, steps, climb, sport=sport, duration_s=duration,
+            start_min=start,
+        )  # fmt: skip
     if sport in STRENGTH_SPORTS:
         # Its MET follows its session RPE (#3530), the general one without.
         met = energy.strength_met(rpe)
@@ -375,11 +394,14 @@ def session_cost(
             else None
         )
         method = "met" if kcal is not None else "unknown"
-        return SessionCost(day, kcal, method, steps, climb, rpe, met, sport, duration)
+        return SessionCost(
+            day, kcal, method, steps, climb, rpe, met, sport, duration, start
+        )
     kcal, method = _timed_cost(summary, sport, duration, rmr, hr_cost, mass, day)
     return SessionCost(
-        day, kcal, method, steps, climb, sport=sport, duration_s=duration
-    )
+        day, kcal, method, steps, climb, sport=sport, duration_s=duration,
+        start_min=start,
+    )  # fmt: skip
 
 
 def _foot_kcal(
@@ -892,6 +914,32 @@ def energy_basis(db: Any, sources: EnergySources, today: date) -> dict[str, Any]
     )
 
 
+def garmin_day_steps(db: Any, sources: EnergySources, today: date) -> dict[str, Any]:
+    """Counts only (#4457): the days of the last week with Garmin day steps,
+    how many days back the newest is (None = none; over 1 is a gap), and
+    today's Schritte & Treppen state: ``no_steps``, ``behind`` (a session
+    starts after the summary's end) or ``counted``."""
+    week = sources.daily_health(db, today - timedelta(days=GARMIN_RESTING_DAYS), today)
+    sessions = sources.sessions(db, today, today)
+    days = sorted(
+        day for day, values in week.items() if values.get("steps") is not None
+    )
+    current = week.get(today.isoformat(), {})
+    if current.get("steps") is None:
+        state = "no_steps"
+    elif any(not held_by_summary(start_minute(s), current) for s in sessions):
+        state = "behind"
+    else:
+        state = "counted"
+    return {
+        "steps_days": len(days),
+        "newest_steps_days_back": (today - date.fromisoformat(days[-1])).days
+        if days
+        else None,
+        "today_steps_state": state,
+    }
+
+
 # How far back today's Garmin Ruhe looks for a full day's resting value (#3443).
 GARMIN_RESTING_DAYS: Final = 7
 
@@ -1262,8 +1310,11 @@ def _day_inputs(
     today = [c for c in costs if c.day == day]
     steps, floors = _number(health.get("steps")), _number(health.get("floors"))
     mass = weight_on(trend, day)
-    session_steps = sum(c.steps for c in today)
-    climb = sum(c.climb_m for c in today)
+    # Only the sessions the summary already holds leave its steps and floors:
+    # one after its wellness end is not in them yet (#4457).
+    held = [c for c in today if held_by_summary(c.start_min, health)]
+    session_steps = sum(c.steps for c in held)
+    climb = sum(c.climb_m for c in held)
     neat = (
         energy.neat_net_kcal(mass, steps, session_steps, step_m, floors or 0.0, climb)
         if steps is not None and step_m and mass

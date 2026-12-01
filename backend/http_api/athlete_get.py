@@ -368,8 +368,8 @@ class AthleteGetRoutes:
         calibrating window's `calibration_end` with `calibration_age_days`, and `wellness` (#3530; where Garmin's summary of `day` stands,
         null when it is finished or names no end): `as_of` (`HH:MM`, its wellness
         end) and `behind` (true when a session of the day ends after it, so the
-        summary's steps and active kcal leave it out; every row's everyday is
-        then not there yet, in `pending_parts`). `fit_scale` holds `28d` and
+        summary's steps and active kcal leave it out; today every row's everyday
+        is then the summary's so far, without the sessions after its end, #4457). `fit_scale` holds `28d` and
         `91d`; `period=182d` or `period=365d` adds that period (6 or 12 months)
         with its own read, which no other request pays for (#3711).
 

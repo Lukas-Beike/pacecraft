@@ -2143,6 +2143,36 @@ class EnergyDayScenarioTests(unittest.TestCase):
                 self.assertNotIn("neat", later["pending_parts"])
                 self.assertGreater(later["split"]["neat_kcal"], 0)
 
+    def test_a_summary_that_ended_before_the_session_counts_its_steps(self) -> None:
+        # #4457: at 18:00 Garmin's summary ends at 16:45, before the 17:00
+        # session: its 7,000 steps and 400 active kcal so far hold none of it.
+        # Every row counts that everyday so far, as on the same day without
+        # the session, and adds the session's sport; it never waits.
+        summary = {"steps": 7000.0, "floors": 4.0, "resting_kcal": 1100.0,
+                   "active_kcal": 400.0, "wellness_end_min": 1005.0}  # fmt: skip
+        late = day_scenario(summary, [STRENGTH], 1)
+        alone = day_scenario(summary, [], 1)
+        self.assertEqual({"as_of": "16:45", "behind": True}, late["wellness"])
+        for source in (*FORMULAS, "device"):
+            item, base = row(late, source), row(alone, source)
+            with self.subTest(source=source):
+                self.assertNotIn("neat", item["pending_parts"])
+                self.assertGreater(item["split"]["neat_kcal"], 0)
+                self.assertEqual(base["split"]["neat_kcal"], item["split"]["neat_kcal"])
+                self.assertGreater(item["split"]["sport_kcal"], 0)
+                # Each value is rounded on its own.
+                self.assertAlmostEqual(
+                    base["total_kcal"] + item["split"]["sport_kcal"],
+                    item["total_kcal"],
+                    delta=1,
+                )
+        # Once the summary passes the session, the session's steps leave it.
+        caught = day_scenario({**summary, "wellness_end_min": 1100.0}, [STRENGTH], 1)
+        self.assertLess(
+            row(caught, "katch_mcardle")["split"]["neat_kcal"],
+            row(late, "katch_mcardle")["split"]["neat_kcal"],
+        )
+
     def test_the_own_row_is_the_day_not_the_28_day_mean(self) -> None:
         # #3531: its day parts are the formula rows', its rest the window's.
         for phase, view in self.phases.items():

@@ -67,11 +67,13 @@ from backend.nutrition.energy_expected import (
 from backend.nutrition.energy_guard import energy_notes
 from backend.nutrition.energy_inputs import (
     EnergySources,
+    held_by_summary,
     learned_everyday,
     newest_resting,
     read_energy_inputs,
     resolve_body,
     skinfold_state,
+    start_minute,
 )
 from backend.nutrition.water_hint import water_hint_for_today
 from backend.performance.activity_energy import TEF_ERROR_KCAL
@@ -220,6 +222,31 @@ def _device_split(
         return None, None
     neat = statistics.fmean(everyday)
     return (neat if neat >= 0 else None), statistics.fmean(sport)
+
+
+def _device_neat_so_far(
+    health: Mapping[str, Mapping[str, Any]],
+    sessions: Sequence[Mapping[str, Any]],
+    window: EnergyWindow,
+    projected_resting: float | None,
+) -> float | None:
+    """Garmin's everyday when its day summary ends before a session.
+
+    A past day has none yet (#3530), so its split stays within the total
+    (#3612). Today (with a projected resting) it is the active kcal so far
+    less the sessions the summary already holds; the later sessions add
+    their own sport (#4457).
+    """
+    if projected_resting is None:
+        return None
+    key = window.end.isoformat()
+    held = [
+        s
+        for s in sessions
+        if str(s.get("started_at_local") or "")[:10] != key
+        or held_by_summary(start_minute(s), health.get(key, {}))
+    ]
+    return _device_split(health, held, window, projected_resting)[0]
 
 
 def _expected_today(
@@ -631,14 +658,12 @@ def energy_view(
         DEVICE: device_prediction,
     }
     # Past days keep their own resting; device_rest is empty for them.
-    device_neat, device_sport = _device_split(
-        health, sessions, day_window, device_prediction[0] if device_rest else None
-    )
+    projected = device_prediction[0] if device_rest else None
+    device_neat, device_sport = _device_split(health, sessions, day_window, projected)
     stand = wellness_stand(health.get(day_window.end.isoformat(), {}), sessions)
-    # A summary that leaves a session out has no everyday yet (#3530), on a
-    # past day either, so the split stays within the total (#3612).
     lagging = bool((stand or {}).get("behind"))
-    device_neat = None if lagging else device_neat
+    if lagging:
+        device_neat = _device_neat_so_far(health, sessions, day_window, projected)
     day_predictions[DEVICE], behind = _garmin_behind(
         device_prediction, device_neat, device_sport, bool(device_rest) or lagging
     )
@@ -1455,12 +1480,14 @@ def _so_far(
     day = day or DayInputs()
     if not today:
         return window, (["neat"] if day.unfinished else [], [])
-    # The day summary lags behind the activity, so its everyday has not arrived
-    # yet either (#3530): it ends before a session does, or, without its end
-    # time, it has fewer day steps than the sessions' own.
-    stand = wellness_stand(garmin_day, sessions)
-    behind = (stand or {}).get("behind") or (
-        day.steps is not None and day.session_steps > day.steps
+    # A summary that ends before a session counts its steps up to its end,
+    # without that session (#4457), shown with its stand. Without its end time
+    # fewer day steps than the sessions' own mean it lags behind (#3530), so
+    # its everyday has not arrived yet.
+    behind = (
+        wellness_stand(garmin_day, sessions) is None
+        and day.steps is not None
+        and day.session_steps > day.steps
     )
     absent = {
         "neat": (window.neat_kcal_raw is None and day.steps is None) or behind,
@@ -1497,10 +1524,13 @@ def _garmin_behind(
     is then below the session's, and everyday would come out negative. The
     row then counts the session so far and shows everyday as not there yet,
     instead of "–" (#3530); so does a past day whose summary ended before
-    its session (#3612)."""
+    its session (#3612). Today's everyday so far from a summary that ended
+    before a session adds that session's sport to the total (#4457)."""
     resting = prediction[0]
-    if not today or resting is None or neat is not None or sport is None:
+    if not today or resting is None or sport is None:
         return prediction, []
+    if neat is not None:
+        return (resting, None, resting + neat + sport, None), []
     return (resting, None, resting + sport, None), ["neat"]
 
 
@@ -1518,13 +1548,12 @@ def wellness_stand(
         return None
     later = False
     for summary in sessions:
-        start = str(summary.get("started_at_local") or "")
+        start = start_minute(summary)
         seconds = _number(summary.get("elapsed_duration_s")) or _number(
             summary.get("moving_duration_s")
         )
-        if len(start) >= 16 and start[11:16].replace(":", "").isdigit():
-            minute = int(start[11:13]) * 60 + int(start[14:16]) + (seconds or 0) / 60
-            later = later or minute > end
+        if start is not None:
+            later = later or start + (seconds or 0) / 60 > end
     whole = int(end)
     return {"as_of": f"{whole // 60:02d}:{whole % 60:02d}", "behind": later}
 

@@ -261,6 +261,30 @@ class ProdChecksTests(unittest.TestCase):
         self.assertNotIn("text never printed", text)
         return code, text
 
+    def test_a_garmin_day_steps_gap_over_one_day_fails(self):
+        # #4457: the newest Garmin day steps 2 days back is a gap; 1 is fine.
+        for back, word in ((0, "ok"), (1, "ok"), (2, "FAIL")):
+            report = {"garmin_day_steps": {"newest_steps_days_back": back}}
+            result = prod_diagnostics.extract(report, datetime.now(UTC))
+            with self.subTest(back=back):
+                self.assertEqual(
+                    (word, f"Garmin day steps newest {back} days back"),
+                    prod_diagnostics.steps_line(result),
+                )
+        counts = {"steps_days": 7, "newest_steps_days_back": 0,
+                  "today_steps_state": "behind", "planted": "never printed"}  # fmt: skip
+        lines = prod_diagnostics.section_lines(
+            {"garmin_day_steps": counts}, "garmin_day_steps"
+        )
+        self.assertEqual(
+            [
+                ("info", "garmin_day_steps.newest_steps_days_back 0"),
+                ("info", "garmin_day_steps.steps_days 7"),
+                ("info", 'garmin_day_steps.today_steps_state "behind"'),
+            ],
+            lines,
+        )
+
     def test_diagnostics_prints_named_fields_and_logs_out(self):
         result = Path(self.tmp.name) / "first.json"
         # --expect-schema checks the docs (#3454): on a temporary root, never
@@ -276,6 +300,8 @@ class ProdChecksTests(unittest.TestCase):
         self.assertIn("FAIL sync last_error set: True", text)
         self.assertIn("ok provider garmin last sync", text)
         self.assertIn("info provider wahoo last sync never", text)
+        # #4457: without the energy section no steps count, so only info.
+        self.assertIn("info Garmin day steps: none in the last week", text)
         # Error kinds of the whole count window (#2878).
         self.assertIn("2 unsynced, 1 with error; error kinds: ? 1, HTTPError 2", text)
         self.assertIn("info workout library: pending 1", text)

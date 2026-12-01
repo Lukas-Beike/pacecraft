@@ -2412,7 +2412,9 @@ function energyPartText(read, row, [key, part]) {
   const split = row.split;
   const strength = row.source !== "device" ? energyStrengthNote(read.strength) : "";
   const pending = row.pending_parts?.includes(part);
-  const notes = { sport_kcal: strength ? ` (${strength})` : "" };
+  // Schritte & Treppen name Garmin's stand in the row while its summary lags a session or has none yet (#4457).
+  const stand = read.wellness?.as_of && (pending || read.wellness.behind) ? ` · Stand ${read.wellness.as_of}` : "";
+  const notes = { sport_kcal: strength ? ` (${strength})` : "", neat_kcal: stand };
   // The learned term may be negative, a reduction (#3689).
   const value = key === "learned_kcal" ? energyFitSigned(split[key]) : energySplitValue(key, split[key], row.source, pending);
   return `${value}${notes[key] || ""}`;
