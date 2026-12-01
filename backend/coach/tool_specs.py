@@ -574,7 +574,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         action="Geplante Einheiten bearbeiten",
         record_lists=("changes",),
         plan_checked=True,
-        mcp=MCP_FULL,
         requirements=("training-plans-and-adaptation/TP5", CA2),
     ),
     ToolSpec(

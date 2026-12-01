@@ -107,7 +107,6 @@ MCP_FULL_ALLOWED: dict[str, frozenset[str]] = {
             "stage_training_plan",
             "commit_training_plan",
             "replace_training_plan",
-            "apply_training_changes",
             "apply_training_patch",
             "apply_workout_library_plan",
             "update_training_plan",
@@ -121,7 +120,8 @@ MCP_FULL_ALLOWED: dict[str, frozenset[str]] = {
 # tool (#4432); the MCP write path derives each from the stored state.
 MCP_FULL_ILLNESS_ACTIONS: dict[str, frozenset[str]] = {
     **dict.fromkeys(
-        PLAN_CHECKED_TOOLS - {"apply_adaptive_replan"}, frozenset({"override"})
+        PLAN_CHECKED_TOOLS - {"apply_adaptive_replan", "apply_training_changes"},
+        frozenset({"override"}),
     ),
     "save_checkin": frozenset({"end", "shorten"}),
     "apply_adaptive_replan": frozenset({"end_pause", "approve_return"}),
