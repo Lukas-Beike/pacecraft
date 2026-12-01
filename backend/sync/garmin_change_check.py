@@ -9,7 +9,8 @@ the existing refresh due. A full refresh is still guaranteed once per local
 day from noon, for the data only the SDK serves, repeated at most hourly.
 
 An unchanged check queues nothing. By day it also reads today's summary and
-Body Battery and writes them only when Garmin changed them. A change that a later
+Body Battery and writes them only when Garmin changed them; the diagnostics
+split those reads and name how fresh today's summary is (#4471). A change that a later
 successful refresh still did not store is held back for an hour, so data the
 refresh does not keep queues at most an hourly refresh, as before. Throttling
 and errors back off in memory; a ``Retry-After`` wait is never undercut. A
@@ -25,10 +26,12 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from datetime import date, datetime, timedelta
+from datetime import time as day_time
 from typing import Any
 
 from backend.performance.morning_battery_service import MORNING_SLEEP_WAIT_UNTIL_HOUR
 from backend.providers.garmin import fetch_daytime_values
+from backend.providers.garmin_fields import wellness_end_minute
 from backend.providers.garmin_morning import has_night
 from backend.providers.garmin_personal import GarminPersonalClient
 
@@ -44,6 +47,9 @@ DAILY_REFRESH_HOUR = MORNING_SLEEP_WAIT_UNTIL_HOUR
 HOLD_SECONDS = 60 * 60
 # Stored activities compared with the newest page: today and yesterday.
 ACTIVITY_DAYS = 2
+# Daytime reads in a row that another Garmin read kept from storing, from
+# which each one is logged (#4471): 30 minutes by day.
+BUSY_STREAK_LOG = 3
 
 
 def check_seconds(local: datetime) -> int:
@@ -65,7 +71,7 @@ class GarminChangeCheck:
         local_now: Callable[[], datetime],
         logger: logging.Logger,
         monotonic: Callable[[], float] = time.monotonic,
-        store_daytime: Callable[[date, dict[str, Any]], list[str]] | None = None,
+        store_daytime: Callable[[date, dict[str, Any]], list[str] | None] | None = None,
     ) -> None:
         self._store_daytime = store_daytime
         self._personal = personal
@@ -83,9 +89,19 @@ class GarminChangeCheck:
         # it cannot make the refresh due every check.
         self._awaiting: tuple[frozenset[str], datetime] | None = None
         self._held: dict[str, float] = {}
+        # ``daytime`` counts the stored daytime reads; the others split the
+        # rest: unchanged, busy (another Garmin read held the store) and failed
+        # (#4471).
         self.counts = dict.fromkeys(
-            ("checks", "changes", "daily", "daytime", "throttled", "failed"), 0
-        )
+            ("checks", "changes", "daily", "daytime", "daytime_unchanged",
+             "daytime_busy", "daytime_failed", "throttled", "failed"),
+            0,
+        )  # fmt: skip
+        self._busy_streak = 0
+        # Athlete-local times of the last stored or unchanged daytime read and
+        # of the wellness end it named (#4471).
+        self._daytime_read_at: datetime | None = None
+        self._wellness_end_at: datetime | None = None
         # Athlete-local times of the last read and the last due answer.
         self._last_check_at: datetime | None = None
         self._last_due_at: datetime | None = None
@@ -100,8 +116,22 @@ class GarminChangeCheck:
         Read without the lock, so a slow check never delays the report.
         """
         next_check_at = self._next_check_at
+        local = self._local_now()
+        refreshed = self._last_local(local)
+        read_at = max(
+            (t for t in (self._daytime_read_at, refreshed) if t is not None),
+            default=None,
+        )
         return {
             "active": self.active(),
+            # Whether the daytime reads run now, and how fresh today's summary
+            # and its wellness end are, in minutes, None before any (#4471).
+            "day_cadence": check_seconds(local) == DAY_CHECK_SECONDS,
+            "today_summary_fetched_minutes": _minutes_today(read_at, local),
+            "today_wellness_end_lag_minutes": _minutes_today(
+                self._wellness_end_at, local
+            ),
+            "daytime_busy_streak": self._busy_streak,
             **self.counts,
             "failures": self._failures,
             "held": len(self._held),
@@ -220,13 +250,26 @@ class GarminChangeCheck:
         try:
             values = fetch_daytime_values(client, local.date())
         except Exception as error:  # noqa: BLE001 - a failed read must not stop the loop
+            self.counts["daytime_failed"] += 1
             self._next_check_at = now + self._failed(DAY_CHECK_SECONDS, error)
             return getattr(error, "status", None) in {401, 403}
         self._failures = 0
         stored = self._store_daytime(local.date(), values)
+        if stored is None:
+            # Another Garmin read held the store: repeated, it shows (#4471).
+            self.counts["daytime_busy"] += 1
+            self._busy_streak += 1
+            if self._busy_streak >= BUSY_STREAK_LOG:
+                self._log("garmin_daytime_busy", streak=self._busy_streak)
+            return False
+        self._busy_streak = 0
+        self._daytime_read_at = local
+        self._wellness_end_at = _wellness_end(values, local)
         if stored:
             self.counts["daytime"] += 1
             self._log("garmin_daytime_stored", sections=len(stored))
+        else:
+            self.counts["daytime_unchanged"] += 1
         return False
 
     def _settle(self, changes: set[str], now: float) -> set[str]:
@@ -273,6 +316,25 @@ class GarminChangeCheck:
             "Garmin change check",
             extra={"event": event, "context": {**context, **self.counts}},
         )
+
+
+def _wellness_end(values: dict[str, Any], local: datetime) -> datetime | None:
+    """The local time today's summary says its wellness data ends, if any."""
+    day = local.date()
+    for row in values.get("daily_stats") or []:
+        if local.tzinfo is not None and isinstance(row, dict):
+            minute = wellness_end_minute(row, day, local.tzinfo)
+            if minute is not None:
+                midnight = datetime.combine(day, day_time(), tzinfo=local.tzinfo)
+                return midnight + timedelta(minutes=minute)
+    return None
+
+
+def _minutes_today(value: datetime | None, local: datetime) -> int | None:
+    """Whole minutes from ``value`` to ``local`` when both are today, else None."""
+    if value is None or value.date() != local.date():
+        return None
+    return max(0, round((local - value).total_seconds() / 60))
 
 
 def _iso(value: datetime | None) -> str | None:

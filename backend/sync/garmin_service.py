@@ -835,15 +835,15 @@ class GarminTargetedRefreshService:
 
     def store_daytime(
         self, day: date, values: Mapping[str, list[dict[str, Any]]]
-    ) -> list[str]:
+    ) -> list[str] | None:
         """Store the day's values that differ from the stored ones (#2303).
 
-        Skipped while another Garmin read holds the coordination; an unchanged
-        answer writes nothing. Returns the stored sections.
+        Skipped while another Garmin read holds the coordination, then None
+        (#4471); an unchanged answer writes nothing. Returns the stored sections.
         """
         with self._coordination.operation():
             if not self._coordination.acquire():
-                return []
+                return None
             try:
                 snapshot = self._payload_service.view(
                     list(values), start=day.isoformat(), end=day.isoformat()

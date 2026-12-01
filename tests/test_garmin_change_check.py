@@ -90,6 +90,7 @@ class _Personal:
                     "calendarDate": start,
                     "totalSteps": self.steps,
                     "bmrKilocalories": 1700,
+                    "wellnessEndTimeLocal": "2026-11-12T09:40:00",
                 }
             ]
         }
@@ -196,6 +197,9 @@ class GarminChangeCheckTests(unittest.TestCase):
                 "changes": 0,
                 "daily": 0,
                 "daytime": 0,
+                "daytime_unchanged": 0,
+                "daytime_busy": 0,
+                "daytime_failed": 0,
                 "throttled": 0,
                 "failed": 0,
             },
@@ -433,6 +437,62 @@ class GarminChangeCheckTests(unittest.TestCase):
         self.assertNotIn("900006", repr(status))
         self.keyed = False
         self.assertFalse(self.check.status()["active"])
+
+    def test_daytime_reads_are_split_and_a_busy_store_shows_when_it_repeats(
+        self,
+    ) -> None:
+        # #4471: stored, unchanged, busy and failed daytime reads, how fresh
+        # today's summary and its wellness end are, and a repeated busy store.
+        coordination, _writes = self.daytime_check()
+        self.markers.mark("garmin", self.local.replace(hour=7))
+        self.assertFalse(self.due())  # 10:00: stored
+        self.mono += 600
+        self.local += timedelta(minutes=10)
+        self.assertFalse(self.due())  # 10:10: unchanged
+        status = self.check.status()
+        self.assertEqual(
+            (1, 1, 0, 0, True, 0, 30, 0),
+            (
+                status["daytime"],
+                status["daytime_unchanged"],
+                status["daytime_busy"],
+                status["daytime_failed"],
+                status["day_cadence"],
+                status["today_summary_fetched_minutes"],
+                status["today_wellness_end_lag_minutes"],
+                status["daytime_busy_streak"],
+            ),
+        )
+        # Another Garmin read holds the store for three reads in a row.
+        self.assertTrue(coordination.acquire())
+        for _ in range(3):
+            self.mono += 600
+            self.local += timedelta(minutes=10)
+            self.assertFalse(self.due())
+        coordination.release()
+        status = self.check.status()
+        self.assertEqual((3, 3, 30), (status["daytime_busy"],
+                         status["daytime_busy_streak"],
+                         status["today_summary_fetched_minutes"]))  # fmt: skip
+        events = [c.kwargs["extra"]["event"] for c in self.logger.info.call_args_list]
+        self.assertEqual(1, events.count("garmin_daytime_busy"))
+        # The next stored or unchanged read ends the streak; a failed one counts.
+        self.mono += 600
+        self.local += timedelta(minutes=10)
+        self.assertFalse(self.due())
+        self.assertEqual(0, self.check.status()["daytime_busy_streak"])
+        self.personal.day_error = OSError("synthetic outage")
+        self.mono += 600
+        self.assertFalse(self.due())
+        self.assertEqual(1, self.check.status()["daytime_failed"])
+        # Tomorrow nothing is fresh yet, and at night no daytime read runs.
+        self.local = datetime(2026, 11, 13, 1, 0, tzinfo=ZONE)
+        status = self.check.status()
+        self.assertEqual(
+            (False, None, None),
+            (status["day_cadence"], status["today_summary_fetched_minutes"],
+             status["today_wellness_end_lag_minutes"]),
+        )  # fmt: skip
 
     def test_a_slow_check_never_delays_a_foreground_write(self) -> None:
         # The check reads remotely outside any database lease (#2287 style):

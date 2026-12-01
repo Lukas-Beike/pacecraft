@@ -236,6 +236,9 @@ SECTION_FIELDS = {
     "garmin_day_steps": re.compile(
         r"steps_days|newest_steps_days_back|today_steps_state"
     ),
+    # The change check's counts, times as ages, daytime reads and today's
+    # summary freshness; its status holds no provider payload (#4471).
+    "garmin_change_check": re.compile(r"[a-z_]+"),
     # The one-off Garmin history re-reads, counts only (#3729).
     "garmin_history_refetch": re.compile(
         r"status|(daily_)?training_state|(daily_)?training_added_days"
@@ -341,6 +344,10 @@ STATES |= {
     "counted",
 }
 FAIL_STATES = {"failed", "unavailable", "blocked"}
+# By day today's Garmin summary is read every 10 minutes: over 30 minutes old,
+# or 3 reads in a row kept from storing, fails the check (#4471).
+DAYTIME_STALE_MINUTES = 30
+DAYTIME_BUSY_FAIL = 3
 # Seconds between two reads of `--wait-ready` (#3346).
 WAIT_POLL_S = 15
 # The Analyse view's all-time read, which starts a `pending` curve build.
@@ -466,6 +473,7 @@ def extract(report: dict[str, Any], now: datetime) -> dict[str, Any]:
     memory = numbers(runtime.get("process_memory"))
     copies = report.get("recovery_copies") or {}
     steps = report.get("garmin_day_steps")
+    daytime = report.get("garmin_change_check")
     storage = {name: database.get(name) for name in STORAGE}
     storage |= {name: runtime.get(name) for name in ("uptime_s", "malloc_arena_max")}
     storage |= {f"recovery_{name}": value for name, value in copies.items()}
@@ -505,6 +513,15 @@ def extract(report: dict[str, Any], now: datetime) -> dict[str, Any]:
             "unavailable": steps.get("status") == "unavailable",
         }
         if isinstance(steps, dict)
+        else None,
+        # The change check's daytime reads, None without the section (#4471).
+        "garmin_daytime": {
+            **numbers(daytime),
+            "active": daytime.get("active") is True,
+            "day_cadence": daytime.get("day_cadence") is True,
+            "unavailable": daytime.get("status") == "unavailable",
+        }
+        if isinstance(daytime, dict)
         else None,
     }
 
@@ -685,6 +702,29 @@ def steps_line(result: dict[str, Any]) -> tuple[str, str]:
     if back is None:
         return ("info", "Garmin day steps: none in the last week")
     return mark(back <= 1, f"Garmin day steps newest {back} days back")
+
+
+def daytime_line(result: dict[str, Any]) -> tuple[str, str]:
+    """By day with a Personal API key, today's Garmin summary read over 30
+    minutes ago fails, and so do 3 daytime reads in a row that another Garmin
+    read kept from storing, or a failed section (#4471)."""
+    daytime = result.get("garmin_daytime")
+    if not isinstance(daytime, dict):
+        return ("info", "Garmin daytime reads: no section")
+    if daytime.get("unavailable"):
+        return mark(False, "Garmin daytime reads: section unavailable")
+    if not daytime.get("active"):
+        return ("info", "Garmin daytime reads: no Personal API key")
+    busy = daytime.get("daytime_busy_streak") or 0
+    if busy >= DAYTIME_BUSY_FAIL:
+        return mark(False, f"Garmin daytime store busy {busy} reads in a row")
+    minutes = daytime.get("today_summary_fetched_minutes")
+    if minutes is None or not daytime.get("day_cadence"):
+        return ("info", f"Garmin day summary fetched {minutes} min ago")
+    return mark(
+        minutes <= DAYTIME_STALE_MINUTES,
+        f"Garmin day summary fetched {minutes} min ago",
+    )
 
 
 def plan_line(result: dict[str, Any]) -> tuple[str, str]:
@@ -897,6 +937,7 @@ def checks(
         ),
         *freshness_lines(result),
         steps_line(result),
+        daytime_line(result),
         mark(
             result["stuck_jobs"] == 0,
             f"stuck plan-sync jobs: {result['stuck_jobs'] if result['stuck_jobs'] is not None else 'unknown'}",
