@@ -1249,7 +1249,7 @@ class CoachDialogueTests(DialogueHarness, unittest.TestCase):
         self.assertEqual(action["authorization_scope"], ["activity_feedback"])
         self.assertEqual(action["intent"], "local_action")
 
-    def test_a_stored_database_food_is_no_product_scope_object(self):
+    def test_a_stored_database_food_is_a_product_scope_object_only_for_its_edit(self):
         db = sqlite3.connect(":memory:")
         db.row_factory = sqlite3.Row
         self.addCleanup(db.close)
@@ -1257,14 +1257,18 @@ class CoachDialogueTests(DialogueHarness, unittest.TestCase):
         FoodDatabaseEntryRepository().upsert(
             db, {"id": "off:4006381333931", "name": "Riegel"}, "2026-10-01"
         )
-        with self.assertRaises(AppError) as missing:
-            CoachDialogueActionService._validate_scope_tokens(
-                db,
-                "save_nutrition_product",
-                {"nutrition_product:off:4006381333931"},
-                frozenset(),
-            )
-        self.assertEqual(missing.exception.reason, "request_object_missing")
+        scope = {"nutrition_product:off:4006381333931"}
+        # Its edit takes it as an object, as the app's product editor does (#4446).
+        CoachDialogueActionService._validate_scope_tokens(
+            db, "save_nutrition_product", scope, frozenset()
+        )
+        # Any other tool still finds no such product object.
+        for tool in ("manage_nutrition_products", "save_nutrition_entry"):
+            with self.subTest(tool), self.assertRaises(AppError) as missing:
+                CoachDialogueActionService._validate_scope_tokens(
+                    db, tool, scope, frozenset()
+                )
+            self.assertEqual(missing.exception.reason, "request_object_missing")
 
     def test_coach_starts_with_tools_and_local_dialogue_without_classifier(self):
         result, model = self.turn(

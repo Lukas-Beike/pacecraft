@@ -1997,6 +1997,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .nutrition-total-note { grid-column: 1 / -1; margin: 0; color: var(--muted); }
 .nutrition-warning-checklist { margin: 8px 0 0; padding-left: 1.25em; }
 .nutrition-product-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(9rem, calc(50% - 6px))), 1fr)); gap: 10px; }
+/* Portion and package size each take a full line under the unit, so a new product's sizes are not lost among the nutrient fields (#4440). */
+.nutrition-product-grid > [data-product-size]:not([hidden]) { grid-column: 1 / -1; }
 .nutrition-product-card { display: grid; gap: 7px; }
 .nutrition-product-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; justify-content: space-between; }
 .nutrition-product-head h3 { margin: 0; min-width: 0; }

@@ -620,7 +620,7 @@ The system SHALL classify every non-read dialogue call from its validated `_requ
 
 #### Scenario: Object tokens
 - **WHEN** the scope tokens are checked
-- **THEN** a token `<kind>:<id>` of the kinds planned_unit, library_workout, training_plan, competition, artifact, adaptive_replan, change, sync_job, nutrition_template or nutrition_product must name an existing row (409 `request_object_missing` "Das ausgewählte Objekt ist nicht mehr verfügbar. Lies den aktuellen Stand erneut."; an archived plan named by `replace_training_plan` fails with 409 `request_object_missing` "Dieser Plan ist archiviert. Wähle den aktuellen Plan oder erstelle einen neuen."); any other token must be one of local_profile, local_plan, local_template, local_competitions, local_checkin, activity_feedback, adaptive_replan, intervals_sync, garmin_sync, wahoo_sync, local_nutrition, local_nutrition_product, local_nutrition_gaps, local_equipment, local_activity_session or `<target>_refresh` for a refresh provider (400 `request_scope` "Der Auftrag enthält einen ungültigen Objektbezug."); the server adds `nutrition_template:<id>` from the `id` argument of the two template tools
+- **THEN** a token `<kind>:<id>` of the kinds planned_unit, library_workout, training_plan, competition, artifact, adaptive_replan, change, sync_job, nutrition_template or nutrition_product must name an existing row (a nutrition_product is an own product, or for `save_nutrition_product` also a stored database product, whose name, EAN and basis stay refused, #4446; 409 `request_object_missing` "Das ausgewählte Objekt ist nicht mehr verfügbar. Lies den aktuellen Stand erneut."; an archived plan named by `replace_training_plan` fails with 409 `request_object_missing` "Dieser Plan ist archiviert. Wähle den aktuellen Plan oder erstelle einen neuen."); any other token must be one of local_profile, local_plan, local_template, local_competitions, local_checkin, activity_feedback, adaptive_replan, intervals_sync, garmin_sync, wahoo_sync, local_nutrition, local_nutrition_product, local_nutrition_gaps, local_equipment, local_activity_session or `<target>_refresh` for a refresh provider (400 `request_scope` "Der Auftrag enthält einen ungültigen Objektbezug."); the server adds `nutrition_template:<id>` from the `id` argument of the two template tools
 
 #### Scenario: Planning period
 - **WHEN** `apply_training_patch`, `apply_training_changes`, `replace_training_plan`, `stage_training_plan`, `commit_training_plan` or `apply_workout_library_plan` is called
@@ -788,7 +788,7 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_guards_keyed_on_the_athlete_stay_closed_for_mcp`
 
 ### Requirement: CA21 MCP full authority
-The system SHALL decide a `full` MCP credential's calls as `mcp_origin` and `mcp_full`, never `athlete_started`, without classifier (#4402), against `MCP_FULL_ALLOWED` inside `check_write`: bulk only for named planning tools, approval only for `apply_adaptive_replan`, remote only for the 3 sync tools, refresh only for `start_provider_refresh`; an unoffered tool is denied in the gate, `remote_write` is off for every other tool, and no local delete, archive, illness override or clear is confirmed.
+The system SHALL decide a `full` MCP credential's calls as `mcp_origin` and `mcp_full`, never `athlete_started`, without classifier (#4402), against `MCP_FULL_ALLOWED` inside `check_write`: bulk only for planning tools, approval only for `apply_adaptive_replan`, remote only for the 3 sync tools and the illness sync, refresh only for a normal refresh; an unoffered tool is denied, `remote_write` is off elsewhere, a delete, archive or illness decision passes only as named (#4432).
 
 #### Scenario: Allowlist from the tool specs
 - **WHEN** the deny matrix is generated from `TOOL_SPECS`
@@ -804,36 +804,65 @@ The system SHALL decide a `full` MCP credential's calls as `mcp_origin` and `mcp
 
 #### Scenario: Approval
 - **WHEN** a full credential's `apply_adaptive_replan` names the latest stored preview, at most 30 minutes old and not yet applied, with `approved: true`
-- **THEN** it applies that preview once, unless it would end an approved illness pause or change the stage of the return after an illness (both stay in the app); any other preview or a call without `approved: true` is refused without effect, and records counted in the turn never make it bulk
+- **THEN** it applies that preview once, syncing its new illness pause on request; ending an approved illness pause or approving the stage of the return after an illness needs the matching `illness_action` (`end_pause`, `approve_return`), else it is refused as before; any other preview or a call without `approved: true` is refused without effect, and records counted in the turn never make it bulk
 
 #### Scenario: Illness over MCP
-- **WHEN** an MCP plan write produces a blocking `illness_hard` finding, or an MCP check-in of any scope would end an illness the plan guard reads as reported
-- **THEN** it is refused with guidance naming the app; a check-in may still set or extend an illness
+- **WHEN** an MCP plan write produces a blocking `illness_hard` finding, or an MCP check-in of any scope would end or shorten an illness the plan guard reads as reported, without a full credential's matching `illness_action`
+- **THEN** it is refused with guidance naming the app (`illness_not_confirmed`, `illness_clear_denied`); a check-in may still set or extend an illness
+
+#### Scenario: Named illness decision
+- **WHEN** a full credential names `illness_action` (`override` on a plan write, `end` or `shorten` on `save_checkin`, `end_pause` or `approve_return` on `apply_adaptive_replan`)
+- **THEN** the server derives the call's illness effect from the stored state before and after it and refuses, rolling it back, a decision the argument does not name or a call without one (`illness_action_mismatch`); the override holds for that call only, and `read_write` or another tool naming it is refused before it runs
 
 #### Scenario: Remote kinds
-- **WHEN** a full credential calls `start_intervals_plan_sync`, `sync_competitions`, `push_strength_to_garmin` or `start_provider_refresh`
+- **WHEN** a full credential calls `start_intervals_plan_sync`, `sync_competitions`, `push_strength_to_garmin`, `apply_adaptive_replan` with `sync_illness_to_intervals` (#4432) or `start_provider_refresh`
 - **THEN** only that call's authority stands in for a named Intervals.icu or Garmin sync, its client-set `target`, `remote_write` and `sync_scope` pass the Coach's request checks as in the app, a plan sync is `created` or `selected` and never a repair, the refresh never runs a full resync, and every other tool keeps `remote_write` forced off; `read_write` is denied every sync and refresh
 
 Evidence:
 - `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService._require_mcp_approval`
 - `backend/coach/dialogue_plan_scope.py:CoachDialoguePlanScopeService.validate`
 - `backend/coach/mcp_writes.py:McpWriteService._execute`
+- `backend/coach/mcp_writes.py:McpWriteService._illness_effect`
 - `backend/coach/mcp_writes.py:McpWriteService._request`
 - `backend/coach/proposal_validation.py:_validate_remote_coach_write`
 - `backend/coach/tool_specs.py:MCP_SCOPES`
 - `backend/coach/write_gate.py:MCP_FULL_ALLOWED`
+- `backend/coach/write_gate.py:MCP_FULL_ILLNESS_ACTIONS`
 - `backend/coach/write_gate.py:check_write`
 - `tests/test_coach_adaptive_apply.py:CoachAdaptiveApplyTests.test_a_full_mcp_credential_names_a_fresh_preview_and_ends_no_pause`
 - `tests/test_coach_adaptive_apply.py:CoachAdaptiveApplyTests.test_a_full_mcp_credential_never_changes_an_illness_return_stage`
+- `tests/test_coach_adaptive_apply.py:CoachAdaptiveApplyTests.test_a_named_illness_action_lifts_only_its_own_refusal`
 - `tests/test_coach_dialogue_plan_scope.py:CoachDialoguePlanScopeServiceTests.test_an_mcp_draft_binds_only_to_an_mcp_request_and_is_never_explicit`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_a_full_plan_sync_names_its_units_and_never_repairs`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_a_full_refresh_is_a_normal_one_never_a_full_resync`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_an_illness_sync_only_for_full_and_never_athlete_started`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_bounded_syncs_pass_only_for_the_full_credential`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_every_removing_action_and_archived_status_is_denied`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_only_the_named_removing_pairs_pass_and_only_for_full`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_records_counted_in_the_turn_never_make_an_approval_bulk`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_the_deny_matrix_follows_the_tool_specs`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_the_full_remote_authority_never_reaches_another_tool`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_full_apply_syncs_its_new_illness_pause_with_its_dates`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_named_override_holds_for_its_own_call_only`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_named_preview_is_approved_once_within_its_cap`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_plan_staged_over_mcp_is_committed_only_by_its_credential`
 - `tests/test_mcp_writes.py:McpWriteTests.test_an_mcp_check_in_never_ends_a_reported_illness`
+- `tests/test_mcp_writes.py:McpWriteTests.test_only_a_full_credential_names_an_illness_action_on_its_tools`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_server_sets_provenance_and_never_a_remote_write`
+
+### Requirement: CA22 Full authority for named removing pairs and illness actions
+The system SHALL let the full MCP authority confirm DELETE impact only for the (tool, action) pairs `MCP_FULL_DELETES` names, and an illness decision only when `illness_action` matches the server-derived effect (#4432). Every other removing spelling or illness decision stays denied for every MCP scope, and a new tool or spelling is denied by default.
+
+#### Scenario: Pair matrix
+- **WHEN** the matrix runs every named pair and every removing alias of the gate (`_REMOVING_ACTIONS`, `_ARCHIVED_STATUSES`, the delete tools, replace, forget, cleanup) against `read_write` and `full`
+- **THEN** only the named pairs pass, and only for `full`; `read` offers no write tool
+
+#### Scenario: read_write unchanged
+- **WHEN** a `read_write` MCP credential calls a delete, an archive or an illness action
+- **THEN** it is denied as before
+
+Evidence:
+- `backend/coach/tool_specs.py:MCP_SCOPES`
+- `backend/coach/write_gate.py:MCP_FULL_DELETES`
+- `backend/coach/write_gate.py:MCP_FULL_ILLNESS_ACTIONS`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_only_the_named_removing_pairs_pass_and_only_for_full`
+- `tests/test_mcp_writes.py:McpWriteTests.test_only_a_full_credential_names_an_illness_action_on_its_tools`

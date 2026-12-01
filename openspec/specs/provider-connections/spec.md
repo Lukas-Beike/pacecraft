@@ -661,7 +661,7 @@ Each credential field SHALL state its source ("In der App gespeichert", "Server-
 
 #### Scenario: MCP card
 - **WHEN** Anbindungen shows the "MCP" card
-- **THEN** it lists each MCP credential's name, rights, creation and last use with a trash icon at the row's end (`Widerrufen: <Name>`, confirmed as "Zugang widerrufen?"), creates one with name, rights and the APP_PASSWORD, shows the new token once in the card until it closes, names why MCP is off, and lists under "Änderungen über MCP" the newest ten MCP operations with time, access names and the Coach's receipt line with "Rückgängig" (mcp-desktop-interface)
+- **THEN** it lists each MCP credential's name, rights, creation and last use with a trash icon at the row's end (`Widerrufen: <Name>`, confirmed as "Zugang widerrufen?"), creates one with name, rights and the APP_PASSWORD, shows the new token once in the card until it closes, names why MCP is off, and lists under "Änderungen über MCP" the newest ten MCP operations and the newest 50 older undoable ones (the rest counted) with time, access names and the Coach's receipt line with "Rückgängig" (mcp-desktop-interface)
 
 #### Scenario: Garmin login
 - **WHEN** the login answers `mfa_required`, or the code step answers 409

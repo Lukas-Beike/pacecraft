@@ -447,9 +447,9 @@ Stored database foods with an own product's EAN SHALL stay stored for lookups bu
 
 #### Scenario: Stored food id
 - **WHEN** a new own product is submitted with the id of a stored database food
-- **THEN** it is saved under a new id and the stored food is unchanged; a Coach scope naming a stored food is no product object.
+- **THEN** it is saved under a new id and the stored food is unchanged; a Coach scope naming a stored food is a product object only for its edit through `save_nutrition_product`, which changes only its nutrients and sizes (#4446).
 
-Evidence: `backend/db/repositories.py::fill_empty_product_fields`, `backend/db/repositories.py::NutritionProductRepository.fill_from_database_entries`, `backend/nutrition/catalog.py::ProductCatalogService.save_product`, `backend/db/repositories.py::FoodDatabaseEntryRepository.search`, `backend/coach/dialogue_action.py`; `tests/test_food_database_mirror.py::FoodMirrorTests.test_an_own_products_ean_lists_no_entry_and_a_lookup_never_changes_it`, `tests/test_food_database_mirror.py::FoodMirrorTests.test_a_new_own_product_takes_only_empty_fields_from_its_eans_foods`, `tests/test_nutrition_products.py::NutritionProductContractTests.test_a_new_product_fills_its_gaps_from_stored_foods_of_its_ean`, `tests/test_coach_dialogue.py::CoachDialogueTests.test_a_stored_database_food_is_no_product_scope_object`.
+Evidence: `backend/db/repositories.py::fill_empty_product_fields`, `backend/db/repositories.py::NutritionProductRepository.fill_from_database_entries`, `backend/nutrition/catalog.py::ProductCatalogService.save_product`, `backend/db/repositories.py::FoodDatabaseEntryRepository.search`, `backend/coach/dialogue_action.py`; `tests/test_food_database_mirror.py::FoodMirrorTests.test_an_own_products_ean_lists_no_entry_and_a_lookup_never_changes_it`, `tests/test_food_database_mirror.py::FoodMirrorTests.test_a_new_own_product_takes_only_empty_fields_from_its_eans_foods`, `tests/test_nutrition_products.py::NutritionProductContractTests.test_a_new_product_fills_its_gaps_from_stored_foods_of_its_ean`, `tests/test_coach_dialogue.py::CoachDialogueTests.test_a_stored_database_food_is_a_product_scope_object_only_for_its_edit`.
 
 ### Requirement: Re-checks fill gaps of stored foods
 A re-check of a stored database food, automatic or manual, SHALL take every value the fresh result has and SHALL keep a stored value where the fresh result has none. Stored foods SHALL name their missing core fields (energy, carbohydrates, protein, fat, sugar, fibre, salt).
@@ -607,6 +607,10 @@ The product API SHALL list own products and stored database foods together, sort
 - **WHEN** the athlete edits a stored database food's value and the food is later re-checked
 - **THEN** the edited value stays, is marked as the athlete's own, and the edit can be undone from the change history with its earlier marks.
 
+#### Scenario: Sizes of a database entry
+- **WHEN** a stored database food counted per g or ml is listed, edited, or re-checked
+- **THEN** its portion and package size come from Open Food Facts where it provides them, a size the athlete enters or empties is the athlete's own and stays through a re-check, and the edit can be undone from the change history; the Coach and MCP edit it through `save_nutrition_product` under the same rules (#4446).
+
 #### Scenario: Database-owned fields
 - **WHEN** an edit of a stored database food changes its name, brand, EAN, basis or status
 - **THEN** it is refused and nothing changes.
@@ -629,6 +633,7 @@ Evidence:
 - `backend/nutrition/food_mirror.py::FoodDatabaseMirror.restore_in_transaction`
 - `tests/test_food_database_mirror.py::FoodDatabaseServiceMirrorTests.test_a_re_check_by_ean_falls_back_from_an_unavailable_source`
 - `tests/test_food_database_mirror.py::FoodDatabaseServiceMirrorTests.test_an_own_product_re_check_needs_an_ean_and_a_working_lookup`
+- `tests/test_food_database_mirror.py::FoodDatabaseServiceMirrorTests.test_a_re_check_keeps_the_athletes_edit_and_the_favorite`
 - `tests/test_nutrition_favorites_and_meal_additions.py` (database food used and favourite)
 - `tests/test_nutrition_product_history.py::NutritionProductHistoryTests.test_undo_of_an_edit_restores_the_food_and_of_a_re_check_the_product`
 - `tests/test_nutrition_products.py::NutritionProductContractTests.test_editing_a_stored_database_food_marks_its_values_as_the_athletes_own`
@@ -652,7 +657,7 @@ The product page SHALL show "Favoriten (n)" and "Alle Produkte (n)" as collapsib
 
 #### Scenario: Database entry actions
 - **WHEN** the athlete edits a database entry, re-checks it, or deletes it
-- **THEN** only its nutrient values are editable, the re-check result is shown, and deleting removes it from the database after confirmation.
+- **THEN** only its nutrient values and its portion and package size are editable, the re-check result is shown, and deleting removes it from the database after confirmation.
 
 #### Scenario: Own product without EAN
 - **WHEN** the athlete re-checks an own product without an EAN

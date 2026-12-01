@@ -13,7 +13,7 @@ from backend.coach.proposal_models import (
     REMOTE_COACH_WRITE_TOOLS,
 )
 from backend.coach.tool_registry import build_tool_contracts
-from backend.coach.tool_specs import TOOL_SPECS
+from backend.coach.tool_specs import DELETE_TOOLS, TOOL_SPECS
 from backend.coach.training_template_tools import TrainingTemplateToolService
 from backend.coach.turn_write_gate import CoachTurnWriteGate, build_impact_classifier
 from backend.providers.model_seam import ModelTurn
@@ -1200,7 +1200,7 @@ class McpFullTierTests(unittest.TestCase):
         for tool, arguments in (
             ("commit_training_plan", _plan_request()),
             ("replace_training_plan", _plan_request()),
-            ("apply_training_changes", changes),
+            ("apply_training_patch", changes),
         ):
             with self.subTest(tool=tool):
                 self.assertTrue(
@@ -1213,6 +1213,12 @@ class McpFullTierTests(unittest.TestCase):
                         tool, gate.MCP_AUTHORITY, arguments=arguments
                     ).allowed
                 )
+        # MCP does not offer apply_training_changes, so its bulk stays denied (#4443).
+        self.assertFalse(
+            gate.check_write(
+                "apply_training_changes", gate.MCP_FULL_AUTHORITY, arguments=changes
+            ).allowed
+        )
         # A bulk change of a tool not named in the allowlist stays denied.
         meals = {"templates": [{"name": f"T{index}"} for index in range(8)]}
         decision = gate.check_write(
@@ -1238,30 +1244,82 @@ class McpFullTierTests(unittest.TestCase):
                 )
                 self.assertEqual(decision.reason, "impact_not_confirmed")
 
-    def test_every_removing_action_and_archived_status_is_denied(self):
-        for action in sorted(gate._REMOVING_ACTIONS) + [" Archive ", "DELETE"]:
-            for tool in ("apply_training_changes", "apply_training_patch"):
-                with self.subTest(tool=tool, action=action):
-                    decision = gate.check_write(
+    def test_only_the_named_removing_pairs_pass_and_only_for_full(self):
+        # #4432: every named pair and every removing spelling of the gate
+        # (_REMOVING_ACTIONS, _ARCHIVED_STATUSES, the delete tools, replace,
+        # forget, cleanup) against read_write and full; read never reaches the
+        # gate (its scope offers no write).
+        def changes(tool, action):
+            key = gate.RECORD_LISTS[tool][0]
+            return {key: [{"local_id": "u1", "id": "t1", "action": action}]}
+
+        cases = []
+        for tool in ("apply_training_changes", "apply_training_patch"):
+            for action in (*sorted(gate._REMOVING_ACTIONS), " Delete ", "DELETE"):
+                # MCP does not offer apply_training_changes: no delete passes.
+                named = tool == "apply_training_patch"
+                cases.append(
+                    (
                         tool,
-                        gate.MCP_FULL_AUTHORITY,
-                        arguments={
-                            "changes": [{"local_id": "u1", "action": action}],
-                            **_plan_request(),
-                        },
+                        changes(tool, action),
+                        named and action.strip().lower() == "delete",
                     )
-                    self.assertEqual(decision.reason, "impact_not_confirmed")
-        payloads = [{"action": "delete"}] + [
-            {"status": status} for status in sorted(gate._ARCHIVED_STATUSES)
-        ]
-        for payload in payloads:
-            with self.subTest(payload=payload):
-                decision = gate.check_write(
-                    "update_training_plan",
-                    gate.MCP_FULL_AUTHORITY,
-                    arguments={"payload": {"plan_id": "p1", **payload}},
                 )
-                self.assertEqual(decision.reason, "impact_not_confirmed")
+        for action in (*sorted(gate._REMOVING_ACTIONS), "ARCHIVE"):
+            cases.append(
+                (
+                    "manage_training_templates",
+                    changes("manage_training_templates", action),
+                    action.lower() == "archive",
+                )
+            )
+        for payload, named in (
+            *(
+                ({"status": status}, status == "archived")
+                for status in sorted(gate._ARCHIVED_STATUSES)
+            ),
+            ({"status": "Archived"}, True),
+            ({"action": "delete"}, False),
+            ({"action": "delete", "status": "archived"}, False),
+        ):
+            cases.append(
+                (
+                    "update_training_plan",
+                    {"payload": {"plan_id": "p1", **payload}},
+                    named,
+                )
+            )
+        for tool in sorted(DELETE_TOOLS):
+            cases.append((tool, {"id": "x"}, tool in gate.MCP_FULL_DELETES))
+        for tool, arguments in (
+            ("save_body_entry", {"replace": True}),
+            ("save_zones", {"replace": True}),
+            ("save_skinfolds", {"replace": True}),
+            ("manage_nutrition_products", {"payload": {"action": "forget"}}),
+            ("manage_nutrition_products", {"payload": {"action": "cleanup"}}),
+            ("manage_nutrition_products", {"payload": {"action": "archive"}}),
+            ("save_equipment", {"payload": {"action": "delete"}}),
+        ):
+            cases.append((tool, arguments, False))
+        for tool, arguments, named in cases:
+            with self.subTest(tool=tool, arguments=arguments):
+                self.assertIn(gate.DELETE, gate.call_impact(tool, arguments))
+                full = gate.check_write(
+                    tool, gate.MCP_FULL_AUTHORITY, arguments=arguments
+                )
+                self.assertEqual(full.allowed, named, full.reason)
+                limited = gate.check_write(
+                    tool, gate.MCP_AUTHORITY, arguments=arguments
+                )
+                self.assertFalse(limited.allowed)
+        self.assertEqual(
+            {tool for tool in DELETE_TOOLS if tool in gate.MCP_FULL_DELETES},
+            {
+                "delete_competition",
+                "delete_nutrition_entry",
+                "delete_nutrition_template",
+            },
+        )
 
     def test_records_counted_in_the_turn_never_make_an_approval_bulk(self):
         # An approval writes no counted record, so the turn's bulk rule never
@@ -1321,15 +1379,10 @@ class McpFullTierTests(unittest.TestCase):
 
     def test_the_full_remote_authority_never_reaches_another_tool(self):
         remote = {"_request": {"remote_write": True, "scope": ["local_checkin"]}}
-        for tool, arguments in (
-            ("save_checkin", remote),
-            ("apply_adaptive_replan", {"sync_illness_to_intervals": True}),
-        ):
-            with self.subTest(tool=tool):
-                decision = gate.check_write(
-                    tool, gate.MCP_FULL_AUTHORITY, arguments=arguments
-                )
-                self.assertEqual(decision.reason, "remote_not_requested")
+        decision = gate.check_write(
+            "save_checkin", gate.MCP_FULL_AUTHORITY, arguments=remote
+        )
+        self.assertEqual(decision.reason, "remote_not_requested")
         # A Wahoo send or a job retry stays outside the scope.
         decision = gate.check_write(
             "resolve_training_sync_conflict",
@@ -1355,15 +1408,22 @@ class McpFullTierTests(unittest.TestCase):
         )
         self.assertEqual(decision.reason, "full_resync_not_requested")
 
-    def test_no_remote_write_no_illness_override_and_never_athlete_started(self):
+    def test_an_illness_sync_only_for_full_and_never_athlete_started(self):
         authority = gate.MCP_FULL_AUTHORITY
         self.assertFalse(authority.athlete_started or authority.remote_requested)
-        decision = gate.check_write(
-            "apply_adaptive_replan",
-            authority,
-            arguments={"sync_illness_to_intervals": True},
+        # The illness pause sync is a full credential's remote sync (#4432);
+        # Schreiben is never offered the approval at all.
+        illness_sync = {"sync_illness_to_intervals": True}
+        self.assertTrue(
+            gate.check_write(
+                "apply_adaptive_replan", authority, arguments=illness_sync
+            ).allowed
         )
-        self.assertEqual(decision.reason, "remote_not_requested")
+        self.assertFalse(
+            gate.check_write(
+                "apply_adaptive_replan", gate.MCP_AUTHORITY, arguments=illness_sync
+            ).allowed
+        )
         self.assertTrue(gate.check_write("apply_adaptive_replan", authority).allowed)
         classifier = _Classifier(_verdict(illness=True))
         self.assertFalse(

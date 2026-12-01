@@ -8,6 +8,10 @@ from contextlib import nullcontext
 from typing import Any
 
 from backend.coach.activity_read_tools import NAMED_ACTIVITY_ID, named_activity_id
+from backend.coach.adaptive_apply import (
+    MCP_ILLNESS_ACTION,
+    CoachAdaptiveApplyService,
+)
 from backend.coach.clarification import CoachClarificationService
 from backend.coach.proposal_creation import CoachProposalCreationService
 from backend.coach.read_tools import (
@@ -44,7 +48,9 @@ class CoachStructuredToolExecutionService:
         tool_dispatch: CoachToolDispatchService,
         profile_mutation_coordinator: Any,
         plan_guard: Callable[[], PlanGuardService] | None = None,
+        adaptive_apply: Callable[[], CoachAdaptiveApplyService] | None = None,
     ) -> None:
+        self._adaptive_apply = adaptive_apply
         self._plan_guard = plan_guard
         self._profile_mutation_coordinator = profile_mutation_coordinator
         self._database_manager = database_manager
@@ -88,6 +94,16 @@ class CoachStructuredToolExecutionService:
             session_csrf_hash="mcp",
             card=False,
         )
+
+    def check_mcp_illness(
+        self, arguments: dict[str, Any], action: dict[str, Any]
+    ) -> None:
+        """Refuse a full MCP replan apply whose illness decision does not match
+        the latest preview before its caps are spent; its run checks again (#4432)."""
+        if self._adaptive_apply is not None:
+            self._adaptive_apply().check_mcp_illness(
+                arguments, action.get(MCP_ILLNESS_ACTION)
+            )
 
     def _execute_tool(
         self,

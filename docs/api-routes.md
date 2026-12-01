@@ -1742,7 +1742,9 @@ EAN ist bereits einem lokalen Produkt zugeordnet."
 Request: JSON body `{"id": string, "confirmed": true, ...}` with the fields to
 change, as for the product save; they are merged into the stored product. For a
 stored database food only the nutrient values (`kcal`, `carbs_g`, `protein_g`,
-`fat_g`, `sugar_g`, `fiber_g`, `salt_g`) can change.
+`fat_g`, `sugar_g`, `fiber_g`, `salt_g`) and the sizes (`portion_amount`,
+`portion_unit`, `package_amount`, `package_unit`) can change; a changed size is
+the athlete's own and wins over the database's.
 
 Response: 200 `{"ok": true, "product", "change"}` with the updated product and
 the undo reference.
@@ -1751,7 +1753,7 @@ Errors: 400 `confirmation_required` "Das Produkt muss ausdrücklich bestätigt
 werden."; 400 "id ist erforderlich zum Aktualisieren."; 404
 `nutrition_product_not_found` "Produkt nicht gefunden."; 404 `food_not_found`
 "Datenbankeintrag nicht gefunden."; 400 `food_database_field_fixed` "Bei einem
-Datenbankeintrag sind nur die Nährwerte änderbar."; the validation errors of the
+Datenbankeintrag sind nur Nährwerte, Portion und Packung änderbar."; the validation errors of the
 product save.
 
 ### `POST /api/nutrition/products/archive`
@@ -2566,8 +2568,10 @@ Request: none.
 Response: 200 `{credentials: [{id, label, scope, created_at,
 last_used_at}], enabled, disabled_reason, push_subscribed, turns:
 [{client_turn_id, started_at, changed_at, labels, undoable, undone_at,
-credentials, full_access}]}`, the newest ten MCP turns; never a token or
-digest. `push_subscribed` is whether any device receives Web Push.
+credentials, full_access}], undoable_total, unlisted}`: the newest ten MCP
+turns and the newest 50 older undoable ones, with the count of all
+undoable turns and of those not listed; never a token or digest.
+`push_subscribed` is whether any device receives Web Push.
 
 Errors: 401 without a session.
 

@@ -164,10 +164,11 @@ test("the equipment notice reads only after the Coach view's own reads finished 
   };
   let reads = 0;
   await page.route("**/api/analysis/training-records", (route) => { reads += 1; return route.fulfill({ json: { equipment } }); });
-  // The Coach view's chat history answers late, as a slow read on a long history would.
+  // One of the start's own reads answers late, as a slow read on a long history would. Not the chat:
+  // a cold start gets its messages with the bootstrap (#4434).
   let release;
   const held = new Promise((resolve) => { release = resolve; });
-  await page.route("**/api/chat/history?limit=100", async (route) => { await held; await route.continue(); });
+  await page.route("**/api/feedback", async (route) => { await held; await route.continue(); });
   await page.goto("/#coach");
   await page.waitForFunction(() => state.data && !state.replaceDataOnLoad);
   // Past the idle callback and its 2 s fallback, the read still waits for the view.

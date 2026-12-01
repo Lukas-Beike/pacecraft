@@ -278,6 +278,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         done="Wettkampf entfernt",
         action="Wettkampf entfernen",
         deletes=True,
+        mcp=MCP_FULL,
         requirements=("competitions-and-seasons/CS4", CA4),
     ),
     ToolSpec(
@@ -340,6 +341,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         done="Mahlzeitvorlage entfernt",
         action="Mahlzeitvorlage entfernen",
         deletes=True,
+        mcp=MCP_FULL,
         requirements=(CA2, CA4),
     ),
     ToolSpec(
@@ -380,6 +382,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         done="Ernährungseintrag entfernt",
         action="Ernährungseintrag entfernen",
         deletes=True,
+        mcp=MCP_FULL,
         requirements=(CA2, CA4),
     ),
     ToolSpec(
@@ -571,7 +574,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         action="Geplante Einheiten bearbeiten",
         record_lists=("changes",),
         plan_checked=True,
-        mcp=MCP_FULL,
         requirements=("training-plans-and-adaptation/TP5", CA2),
     ),
     ToolSpec(

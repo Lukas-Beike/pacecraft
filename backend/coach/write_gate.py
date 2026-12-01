@@ -51,6 +51,7 @@ from backend.coach.tool_specs import (
     MCP_SCOPES,
     NO_RECORD_TOOLS,
     NUTRITION,
+    PLAN_CHECKED_TOOLS,
     PLANNING,
     PROFILE,
     RECORD_LISTS,
@@ -91,8 +92,9 @@ REMOTE = "remote"
 REFRESH = "refresh"
 # What a full MCP credential may confirm, by tool name (#4402): a tool not named
 # here confirms no bulk change, approval or remote write, so a tool added later
-# stays denied until it is reviewed. A delete or archive is never confirmed; a
-# remote tool's bounds are checked against stored state before it is queued.
+# stays denied until it is reviewed. A delete or archive is confirmed only as
+# MCP_FULL_DELETES names it (#4432); a remote tool's bounds are checked against
+# stored state before it is queued.
 MCP_FULL_ALLOWED: dict[str, frozenset[str]] = {
     **dict.fromkeys(
         ("start_intervals_plan_sync", "sync_competitions", "push_strength_to_garmin"),
@@ -105,19 +107,43 @@ MCP_FULL_ALLOWED: dict[str, frozenset[str]] = {
             "stage_training_plan",
             "commit_training_plan",
             "replace_training_plan",
-            "apply_training_changes",
             "apply_training_patch",
             "apply_workout_library_plan",
             "update_training_plan",
         ),
         frozenset({BULK}),
     ),
-    "apply_adaptive_replan": frozenset({APPROVAL}),
+    # Its illness pause sync to Intervals.icu is a remote sync (#4432).
+    "apply_adaptive_replan": frozenset({APPROVAL, REMOTE}),
+}
+# The illness decisions a full credential may name with illness_action, per
+# tool (#4432); the MCP write path derives each from the stored state.
+MCP_FULL_ILLNESS_ACTIONS: dict[str, frozenset[str]] = {
+    **dict.fromkeys(
+        PLAN_CHECKED_TOOLS - {"apply_adaptive_replan", "apply_training_changes"},
+        frozenset({"override"}),
+    ),
+    "save_checkin": frozenset({"end", "shorten"}),
+    "apply_adaptive_replan": frozenset({"end_pause", "approve_return"}),
 }
 # A full credential's plan sync names the units it sends: no all_pending sweep
 # and no calendar repair (#4402).
 MCP_SYNC_SCOPES = frozenset({"created", "selected"})
 _PLAN_SCOPE = "training_plan:"
+# The removing spellings a full credential may use, by tool (#4432): a delete
+# change of a planned unit in a training patch, a library archive, a plan
+# archived by its exact status, and the three delete tools. Every other spelling
+# (a hard plan delete, a template delete, an alias, forget, cleanup, replace)
+# and apply_training_changes, which MCP does not offer, stay denied for every
+# scope, and a new tool or spelling is denied until it is named here.
+MCP_FULL_DELETES: dict[str, frozenset[str]] = {
+    "apply_training_patch": frozenset({"delete"}),
+    "manage_training_templates": frozenset({"archive"}),
+    "update_training_plan": frozenset({"archived"}),
+    "delete_nutrition_entry": frozenset({"delete"}),
+    "delete_nutrition_template": frozenset({"delete"}),
+    "delete_competition": frozenset({"delete"}),
+}
 
 WRITE_CAP = 25
 # More records than one week of daily sessions in a turn is a bulk change.
@@ -924,7 +950,9 @@ def _mcp_full_denial(
     a plan sync names its units.
     """
     allowed = MCP_FULL_ALLOWED.get(tool_name, frozenset())
-    if DELETE in impact or (BULK in impact and BULK not in allowed):
+    if DELETE in impact and not _named_removal(tool_name, arguments):
+        return "impact_not_confirmed"
+    if BULK in impact and BULK not in allowed:
         return "impact_not_confirmed"
     if tool_name in APPROVAL_TOOLS and APPROVAL not in allowed:
         return "approval_not_confirmed"
@@ -933,6 +961,29 @@ def _mcp_full_denial(
     if tool_name == "start_intervals_plan_sync" and not _names_its_units(arguments):
         return "mcp_sync_scope"
     return None
+
+
+def _named_removal(tool_name: str, arguments: Mapping[str, Any] | None) -> bool:
+    """Whether every removing spelling of a full call is a pair
+    ``MCP_FULL_DELETES`` names (#4432)."""
+    named = MCP_FULL_DELETES.get(tool_name, frozenset())
+    if tool_name in DELETE_TOOLS:
+        return DELETE in named
+    values = arguments if isinstance(arguments, Mapping) else {}
+    if tool_name == "update_training_plan":
+        payload = values.get("payload")
+        payload = payload if isinstance(payload, Mapping) else {}
+        return _canonical(payload.get("action")) in {"", "update"} and (
+            _canonical(payload.get("status")) in named
+        )
+    removing = [
+        _canonical(item.get("action"))
+        for key in RECORD_LISTS.get(tool_name, ())
+        for item in _items(values, key)
+        if isinstance(item, Mapping)
+        and _canonical(item.get("action")) in _REMOVING_ACTIONS
+    ]
+    return bool(removing) and all(action in named for action in removing)
 
 
 def _names_its_units(arguments: Mapping[str, Any] | None) -> bool:

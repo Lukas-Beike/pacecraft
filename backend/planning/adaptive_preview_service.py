@@ -557,6 +557,47 @@ class AdaptiveReplanPreviewService:
                 return status, pause
         return None
 
+    def mark_pause_synced(self, adjustment_id: str) -> None:
+        """Note on an applied adjustment that its illness pause reached
+        Intervals.icu, so a later MCP illness action names it (#4432)."""
+        with self._database_manager.unit_of_work() as db:
+            row = self._adjustment_repository.get(db, adjustment_id)
+            try:
+                payload = json.loads((row or {}).get("payload") or "{}")
+            except TypeError, ValueError:
+                return
+            pause = payload.get("illness_pause") if isinstance(payload, dict) else None
+            if isinstance(pause, dict):
+                pause["synced_to_intervals"] = True
+                self._adjustment_repository.set_payload(
+                    db, adjustment_id, json.dumps(payload, ensure_ascii=False)
+                )
+
+    def pause_synced(self, pause: dict[str, Any] | None) -> bool:
+        """Whether an applied adjustment synced a pause overlapping this one."""
+        if not pause:
+            return False
+        start, end = (
+            str(pause.get("start_date") or ""),
+            str(pause.get("end_date") or ""),
+        )
+        with self._database_manager.reader() as db:
+            rows = self._adjustment_repository.list_applied(db)
+        for row in rows:
+            try:
+                payload = json.loads(row.get("payload") or "{}")
+            except TypeError, ValueError:
+                continue
+            item = payload.get("illness_pause") if isinstance(payload, dict) else None
+            if (
+                isinstance(item, dict)
+                and str(item.get("start_date") or "") <= end
+                and start <= str(item.get("end_date") or "")
+                and item.get("synced_to_intervals") is True
+            ):
+                return True
+        return False
+
     def latest_illness_return(self) -> dict[str, Any] | None:
         """The return state of the newest applied adjustment that holds one."""
         with self._database_manager.reader() as db:

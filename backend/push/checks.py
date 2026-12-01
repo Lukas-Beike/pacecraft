@@ -21,9 +21,12 @@ from backend.canonical.vocabulary import ProviderId
 from backend.db import coach_store
 from backend.performance.threshold_staleness import REASON_STALE, STALE_AFTER_DAYS
 from backend.push.events import (
+    MCP_DIGEST_HOUR,
+    MCP_STATE_KEY,
     MISSING_FEEDBACK_HOUR,
     checkin_event,
     maintenance_event,
+    mcp_digest_event,
     missing_feedback_event,
     morning_data_event,
     morning_plan_event,
@@ -139,11 +142,18 @@ class PushChecks:
             recent = new_sessions(db, since, today)
             groups = session_groups(db, recent) if analysed else {}
             units = planned_units(db, today, today + timedelta(days=1))
+            # The day's MCP deletes and archives, once, in the evening (#4432).
+            digest = (
+                mcp_digest_event(self._push.stored(db, MCP_STATE_KEY, {}), today)
+                if local.hour >= MCP_DIGEST_HOUR
+                else None
+            )
             found = [
                 *provider_problems(db, since),
                 *upcoming_competitions(db, today),
                 None if automatic_night else morning_data_event(db, today),
                 checkin_event(db, today),
+                digest,
                 new_activity_event(
                     [
                         item

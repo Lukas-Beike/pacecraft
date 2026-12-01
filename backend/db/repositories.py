@@ -82,6 +82,21 @@ def database_origin(food_id: str) -> str:
     return _DATABASE_ORIGINS[food_id.split(":", 1)[0]]
 
 
+def own_size_fields(marks: Mapping[str, Any]) -> tuple[str, ...]:
+    """The size columns of a database food that hold the athlete's own size.
+
+    A stored food keeps its database's sizes in ``details``; an edited size goes
+    to the size columns and is marked ``manual``, so it wins, also when emptied,
+    and a re-check keeps it (#4440).
+    """
+    return tuple(
+        f"{size}_{part}"
+        for size in ("portion", "package")
+        if (marks.get(f"{size}_amount") or {}).get("origin") == MANUAL_ORIGIN
+        for part in ("amount", "unit")
+    )
+
+
 def _store_fills(
     db: Any,
     product_id: str,
@@ -354,10 +369,15 @@ class NutritionProductRepository:
             product["provenance"] = json.loads(product["provenance"])
         except KeyError, TypeError, ValueError:
             product["provenance"] = {"kind": product.get("source", "manual")}
+        details = json.loads(product.pop("details"))
         # Which empty fields a database filled, with origin and fetch time.
-        product["filled_fields"] = json.loads(product.pop("details")).get(
-            "filled_fields", {}
-        )
+        product["filled_fields"] = details.get("filled_fields", {})
+        if product.get("origin", "own") != "own":
+            # A database food's sizes are its database's, unless the athlete's own.
+            own = own_size_fields(product["filled_fields"])
+            product.update(
+                (key, details.get(key)) for key in PRODUCT_SIZE_FIELDS if key not in own
+            )
         return product
 
     @staticmethod
@@ -652,8 +672,9 @@ class FoodDatabaseEntryRepository:
     _SELECT = (
         "SELECT id, barcode, name, brand, basis_amount, basis_unit, "
         + ", ".join(NUTRIENT_COLUMNS)
-        + ", source_url, details, fetched_at FROM nutrition_products "
-        "WHERE origin <> 'own'"
+        + ", source_url, details, fetched_at, "
+        + ", ".join(PRODUCT_SIZE_FIELDS)
+        + " FROM nutrition_products WHERE origin <> 'own'"
     )
     _COLUMN_FIELDS = frozenset(
         {
@@ -693,6 +714,9 @@ class FoodDatabaseEntryRepository:
         }
         for field in missing:
             entry.pop(field, None)
+        entry.update(
+            (key, row[key]) for key in own_size_fields(details.get("filled_fields", {}))
+        )
         if row["barcode"] and str(row["id"]).startswith("yazio:"):
             entry["barcode"] = row["barcode"]
         return entry
@@ -858,9 +882,10 @@ class FoodDatabaseEntryRepository:
     def edit_nutrients(
         self, db: Any, food_id: str, values: Mapping[str, Any], edited_at: str
     ) -> None:
-        """Write the athlete's nutrient values; each one is marked ``manual``.
+        """Write the athlete's nutrient values and sizes; each is marked ``manual``.
 
-        An emptied value is no longer marked.
+        An emptied nutrient is no longer marked; an emptied size stays the
+        athlete's, so the database's size does not return (#4440).
         """
         row = db.execute(
             "SELECT details FROM nutrition_products WHERE id=? AND origin <> 'own'",
@@ -871,7 +896,7 @@ class FoodDatabaseEntryRepository:
         details = json.loads(row["details"])
         marks = details.setdefault("filled_fields", {})
         for key, value in values.items():
-            if value is None:
+            if value is None and key in NUTRIENT_COLUMNS:
                 marks.pop(key, None)
             else:
                 marks[key] = {"origin": MANUAL_ORIGIN, "fetched_at": edited_at}
@@ -929,6 +954,13 @@ class KeyValueRepository:
 
     def delete(self, db: Any, key: str) -> None:
         db.execute("DELETE FROM kv WHERE key = ?", (key,))
+
+    def keys_with_prefix(self, db: Any, prefix: str) -> list[str]:
+        rows = db.execute(
+            "SELECT key FROM kv WHERE substr(key, 1, ?) = ? ORDER BY updated_at DESC",
+            (len(prefix), prefix),
+        ).fetchall()
+        return [str(row["key"]) for row in rows]
 
     def delete_prefix(self, db: Any, prefix: str) -> None:
         # substr, not LIKE: "_" in a prefix would match any character.
@@ -1216,8 +1248,26 @@ class CompetitionRepository:
         }
 
     @staticmethod
-    def clear_tombstone_label(db: Any, tombstone_id: str) -> None:
-        KeyValueRepository(str).delete(db, _TOMBSTONE_LABEL_PREFIX + tombstone_id)
+    def clear_tombstone_label(
+        db: Any, tombstone_id: str, skipped: str | None = None
+    ) -> None:
+        """Drop the label of a consumed tombstone; a deletion the sync skipped
+        keeps it with its reason, so an MCP undo knows the remote event still
+        exists (#4438)."""
+        values = KeyValueRepository(str)
+        key = _TOMBSTONE_LABEL_PREFIX + tombstone_id
+        raw = values.get(db, key) if skipped else None
+        try:
+            label = json.loads(raw or "")
+        except ValueError:
+            label = None
+        if not isinstance(label, dict):
+            values.delete(db, key)
+            return
+        db.execute(
+            "UPDATE kv SET value = ? WHERE key = ?",
+            (json.dumps({**label, "skipped": skipped}, ensure_ascii=False), key),
+        )
 
     def delete(self, db: Any, competition_id: str) -> None:
         db.execute("DELETE FROM competitions WHERE id=?", (competition_id,))
@@ -1384,6 +1434,11 @@ class PlanAdjustmentRepository:
             (adjustment_id,),
         ).fetchone()
         return dict(row) if row else None
+
+    def set_payload(self, db: Any, adjustment_id: str, payload: str) -> None:
+        db.execute(
+            "UPDATE plan_adjustments SET payload=? WHERE id=?", (payload, adjustment_id)
+        )
 
     def mark_applied(
         self, db: Any, adjustment_id: str, payload: str, status: str, applied_at: str

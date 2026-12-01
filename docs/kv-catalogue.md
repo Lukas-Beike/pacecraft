@@ -44,7 +44,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `coach_automatic_turns` | backend/settings.py:SettingsService.save_automatic_turns | - | yes | - | - |
 | `coach_pending_request` | backend/coach/clarification.py:CoachClarificationService.save_question<br>backend/coach/conversation.py:CoachConversationResetService._reset_local<br>backend/coach/tool_execution_service.py:CoachStructuredToolExecutionService._execute_tool<br>backend/coach/turn_failures.py:CoachTurnFailureService._pending_request<br>backend/coach/turn_outcome.py:CoachStructuredOutcomeService._persist_pending | - | yes | - | - |
 | `coach_plan_constraints:<value>` | backend/coach/training_patch.py:CoachTrainingPatchService._store_constraints<br>backend/planning/replacement_service.py:StructuredTrainingPlanReplacementService._copy_constraints | - | yes | - | - |
-| `competition_tombstone:<value>` | backend/db/repositories.py:CompetitionRepository.add_tombstone | backend/db/repositories.py:CompetitionRepository.clear_tombstone_label | yes | - | - |
+| `competition_tombstone:<value>` | backend/db/repositories.py:CompetitionRepository.add_tombstone<br>backend/db/repositories.py:CompetitionRepository.clear_tombstone_label | backend/db/repositories.py:CompetitionRepository.clear_tombstone_label<br>backend/db/snapshot_rows.py:drop_unnamed_labels | yes | - | - |
 | `competition_weather` | backend/weather/competition_forecast.py:CompetitionWeather.refresh | - | yes | - | - |
 | `database_backup_automatic_failure` | backend/backup/wiring.py:build_backup.record_failure | - | yes | - | - |
 | `database_backup_last` | backend/backup/database.py:DatabaseBackupService.record_delivered | - | yes | - | - |
@@ -106,7 +106,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `local_load_state` | backend/sync/local_load.py:LocalLoadStage._save | - | yes | - | - |
 | `mcp_credentials` | backend/coach/mcp_credentials.py:McpCredentialStore._save | backend/backup/restore_validation.py:DatabaseRestoreValidationService.validate<br>backend/coach/mcp_credentials.py:McpCredentialStore._save | no | - | - |
 | `mcp_snapshot:<value>` | backend/coach/mcp_snapshots.py:McpSnapshotStore.store | backend/coach/mcp_snapshots.py:McpSnapshotStore.store | yes | - | - |
-| `mcp_write_state` | backend/coach/mcp_writes.py:McpWriteService._record<br>backend/coach/mcp_writes.py:McpWriteService._reserve<br>backend/coach/mcp_writes.py:McpWriteService.cancel_jobs | - | yes | - | - |
+| `mcp_write_state` | backend/coach/mcp_snapshots.py:McpSnapshotStore.forget_removed<br>backend/coach/mcp_writes.py:McpWriteService._record<br>backend/coach/mcp_writes.py:McpWriteService._reserve<br>backend/coach/mcp_writes.py:McpWriteService.cancel_jobs | - | yes | - | - |
 | `metric_export_baseline:intervals:<value>` | backend/sync/metric_export.py:MetricExportService._record | - | yes | - | - |
 | `morning_body_battery_history` | backend/performance/morning_battery_service.py:MorningBatteryStore.persist | - | yes | - | - |
 | `morning_checkin_date` | backend/coach/morning_completion.py:MorningCoachJobCompletionService.complete | - | yes | - | - |

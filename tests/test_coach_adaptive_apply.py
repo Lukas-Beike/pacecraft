@@ -185,6 +185,91 @@ class CoachAdaptiveApplyTests(unittest.TestCase):
             service.apply(approved, intent, ""), {"ok": True, "updated": 1}
         )
 
+    def test_a_named_illness_action_lifts_only_its_own_refusal(self):
+        # #4432: end_pause and approve_return, derived from the stored preview
+        # and the applied pause; any other naming refuses before applying.
+        now = datetime(2026, 9, 7, 12, 0, tzinfo=UTC)
+        service = CoachAdaptiveApplyService(
+            self.preview, self.illness_sync, self.manager, now=lambda: now
+        )
+        pause = {"start_date": "2026-09-05", "end_date": "2026-09-10"}
+        self.preview.pause_synced.return_value = True
+        latest = {
+            "id": "adjustment-1",
+            "status": "preview",
+            "created_at": "2026-09-07T11:50:00+00:00",
+            "checkin_date": "2026-09-07",
+            "illness_pause": None,
+            "illness_return": None,
+        }
+        self.preview.latest_preview.return_value = latest
+        approved = {"adjustment_id": "adjustment-1", "approved": True}
+
+        def apply(action, *, ends_pause, pending):
+            self.preview.latest_illness_pause.return_value = (
+                ("applied", pause) if ends_pause else None
+            )
+            latest["illness_return"] = {"stage": 2, "pending": pending}
+            intent = {
+                **self.intent,
+                "mcp_full": True,
+                "request": {},
+                "mcp_illness_action": action,
+            }
+            return service.apply(approved, intent, "")
+
+        for action, ends_pause, pending in (
+            ("approve_return", True, False),
+            ("end_pause", False, True),
+            ("end_pause", False, False),
+            ("end_pause", True, True),
+        ):
+            with (
+                self.subTest(action=action, pause=ends_pause, pending=pending),
+                self.assertRaises(AppError) as raised,
+            ):
+                apply(action, ends_pause=ends_pause, pending=pending)
+            self.assertEqual(raised.exception.reason, "illness_action_mismatch")
+        self.illness_sync.apply_local.assert_not_called()
+        # A stale apply made no illness decision: nothing to announce.
+        self.illness_sync.apply_local.return_value = {
+            "status": "stale",
+            "stale": ["unit-1"],
+        }
+        stale = apply("end_pause", ends_pause=True, pending=False)
+        self.assertNotIn("mcp_illness_action", stale)
+        # A partial apply is also stale, but it made the decision (Gitar, #4437).
+        self.illness_sync.apply_local.return_value = {
+            "status": "partial",
+            "stale": ["unit-1"],
+        }
+        partial = apply("end_pause", ends_pause=True, pending=False)
+        self.assertEqual(partial["mcp_illness_action"]["action"], "end_pause")
+        self.illness_sync.apply_local.return_value = {"status": "applied", "stale": []}
+        ended = apply("end_pause", ends_pause=True, pending=False)
+        self.assertEqual(
+            ended["mcp_illness_action"],
+            {
+                "action": "end_pause",
+                "dates": ["2026-09-05", "2026-09-10"],
+                "synced": True,
+            },
+        )
+        returned = apply("approve_return", ends_pause=False, pending=True)
+        self.assertEqual(
+            returned["mcp_illness_action"],
+            {"action": "approve_return", "dates": ["2026-09-07"], "stage": 2},
+        )
+        # The pre-check refuses the same mismatch before any cap is spent.
+        self.preview.latest_illness_pause.return_value = None
+        latest["illness_return"] = {"stage": 2, "pending": True}
+        with self.assertRaises(AppError) as raised:
+            service.check_mcp_illness({"adjustment_id": "adjustment-1"}, "end_pause")
+        self.assertEqual(raised.exception.reason, "illness_action_mismatch")
+        service.check_mcp_illness({"adjustment_id": "adjustment-1"}, "approve_return")
+        # Another preview is the run's own 409; the pre-check leaves it.
+        service.check_mcp_illness({"adjustment_id": "other"}, "end_pause")
+
     def test_remote_sync_requires_target_and_explicit_scope_before_db_read(self):
         with self.assertRaises(AppError) as raised:
             self.service.apply(

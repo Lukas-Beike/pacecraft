@@ -63,6 +63,8 @@ _collected_changes: ContextVar[list[dict[str, Any]] | None] = ContextVar(
 
 
 _change_source: ContextVar[str | None] = ContextVar("change_source", default=None)
+# The stamp of an MCP call (``mcp:<credential id>``, #4389).
+MCP_SOURCE_PREFIX = "mcp:"
 
 
 @contextmanager
@@ -261,7 +263,7 @@ NUTRITION_PRODUCT_FIELDS = (
     "package_amount",
     "package_unit",
 )
-# A stored database food: its nutrient values and the basis they count on. Only
+# A stored database food: its nutrient values, sizes and the basis they count on. Only
 # a gap fill and the athlete's edit record it; a refetch replaces the values and
 # so ends undo.
 FOOD_DATABASE_ENTRY_FIELDS = (
@@ -277,6 +279,10 @@ FOOD_DATABASE_ENTRY_FIELDS = (
     "sugar_g",
     "fiber_g",
     "salt_g",
+    "portion_amount",
+    "portion_unit",
+    "package_amount",
+    "package_unit",
 )
 # One daily check-in; its entity id is the check-in date. The day status, the
 # tag answers and the complaints live beside the row and are present only once set.
@@ -496,7 +502,11 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
     # Competitions gained their location with schema v29 (#2803).
     "competition": (("location",),),
     # Gap fills of stored foods were recorded before the origin marks were.
-    "food_database_entry": (("filled_fields",),),
+    "food_database_entry": (
+        ("filled_fields",),
+        # #4440: a stored food's own portion and package size.
+        ("portion_amount", "portion_unit", "package_amount", "package_unit"),
+    ),
     # #3100: the uncertain-meal flag; schema v32 (#3234): volume and session.
     "nutrition_entry": (("estimate_uncertain",), ("volume_ml", "session_id")),
     # Schema v33 (#3452): a product's portion and package size.
@@ -609,8 +619,12 @@ def record_change(
     after_hash = audit_hash(after_projection)
     if before_hash == after_hash and action != "undo":
         return None
-    if source == "local":
-        source = _change_source.get() or source
+    own_source = source
+    stamp = _change_source.get()
+    # An MCP call's stamp wins over a service's own source, so every record it
+    # writes stays marked as MCP-written data (#4432).
+    if source == "local" or (stamp or "").startswith(MCP_SOURCE_PREFIX):
+        source = stamp or source
     record = {
         "id": str(uuid.uuid4()),
         "entity_type": entity_type,
@@ -626,7 +640,7 @@ def record_change(
             separators=(",", ":"),
         ),
     }
-    if source != "coach_replacement":
+    if own_source != "coach_replacement":
         # Room for the row inserted below, so the cap holds (#2134, G-016).
         cleanup(db, reserve=1)
     db.execute(
