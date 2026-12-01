@@ -22,8 +22,9 @@ from support import (
 import server
 from backend import change_history
 from backend.canonical.vocabulary import RemoteEntityKind
-from backend.coach import mcp_snapshots, mcp_writes
+from backend.coach import mcp_snapshots, mcp_surface, mcp_writes
 from backend.coach.mcp_credentials import McpCredentialStore
+from backend.coach.mcp_packs import McpContextPacks
 from backend.coach.mcp_snapshots import McpSnapshotStore
 from backend.coach.proposal_creation import CoachProposalCreationService
 from backend.coach.turn_undo import CoachTurnUndoService
@@ -32,6 +33,7 @@ from backend.db import snapshot_rows
 from backend.db.remote_links import RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
+from backend.nutrition.food_database import FoodDatabaseService
 from backend.planning import plan_guard_service
 from backend.planning.competitions import COMPETITION_EXTERNAL_PREFIX
 from backend.sync.competitions import CompetitionSyncReconciler
@@ -403,6 +405,75 @@ class McpWriteTests(unittest.TestCase):
             if turn["client_turn_id"] == first
         )
         self.assertTrue(undone["undone_at"])
+
+    def test_the_meal_logging_skill_path_prefers_the_saved_product(self) -> None:
+        # #4465: the skill, its pack, the lookup and the write, on the fixture.
+        skill = mcp_surface.read_skill_file("skill://meal-logging/SKILL.md")["text"]
+        self.assertIn("is not the same as reading the product list", skill)
+        catalog = server.NUTRITION_SERVICES.meal_library_service().product_catalog
+        nutrients = {"basis_amount": 100, "basis_unit": "g", "source": "manual"}
+        tomatoes = catalog.save_product(
+            {"name": "Gehackte Tomaten in Tomatensaft", "kcal": 24, **nutrients}
+        )
+        oats = catalog.save_product(
+            {"name": "Bio Hafer Flocken kernig", "kcal": 372, **nutrients}
+        )
+        catalog.save_product({"name": "Gehackte Zwiebeln", "kcal": 40, **nutrients})
+        reads = server.APP.coach_read_tools.read_service
+        surface = mcp_surface.McpCoachSurface(
+            lambda: server.APP.coach_dialogue_tools,
+            reads,
+            packs=lambda: McpContextPacks(reads, lambda: date(2026, 9, 7)),
+        )
+        pack = surface.call("read_write", "read_context_pack", {"task": "meals"})
+        listed = {p["id"] for p in pack["facts"]["diary"]["products"]}
+        self.assertTrue({tomatoes["id"], oats["id"]} <= listed)
+        with patch.object(FoodDatabaseService, "lookup") as external:
+            found = self.call(
+                "lookup_food", {"queries": ["Gehackte Tomaten Dose", "Tomaten Glas"]}
+            )
+            external.assert_not_called()
+        for result in found["results"]:
+            self.assertEqual("local_hit", result["lookup_outcome"])
+            self.assertEqual(tomatoes["id"], result["foods"][0]["id"])
+            self.assertEqual("all", result["foods"][0]["local_match"])
+        # Several external hits of different energy density come marked.
+        hits = [
+            {
+                "id": f"yazio:{n}",
+                "name": "Linsen",
+                "basis_unit": "g",
+                "per_100": {"kcal": k},
+            }
+            for n, k in enumerate((352, 116, 120, 95, 340, 110))
+        ]
+        with patch.object(
+            FoodDatabaseService, "lookup", return_value={"ok": True, "foods": hits}
+        ):
+            lentils = self.call("lookup_food", {"query": "Linsen", "source": "yazio"})
+        self.assertIs(True, lentils["ambiguous"])
+        # An external component logged although a saved product holds its words.
+        meal = _meal("Porridge")
+        meal["payload"]["components"] = [
+            {"kind": "database", "food_id": "bls:C133000", "amount": 50, "unit": "g"}
+        ]
+        for key in ("kcal", "carbs_g"):
+            del meal["payload"][key]
+        saved = self.call("save_nutrition_entry", meal)
+        self.assertTrue(saved["ok"], saved)
+        self.assertEqual(
+            [
+                {
+                    "component": "Hafer Flocken",
+                    "saved_products": [{"id": oats["id"], "name": oats["name"]}],
+                }
+            ],
+            saved["saved_products_available"],
+        )
+        self.assertIn("update_nutrition_entry", saved["notice"])
+        # A meal of saved products and an estimate carries no notice.
+        plain = self.call("save_nutrition_entry", _meal("Synthetic pasta"))
+        self.assertNotIn("saved_products_available", plain)
 
     def test_external_food_calls_are_limited_per_hour(self) -> None:
         self.service._limits = _limits(self, "read_write")

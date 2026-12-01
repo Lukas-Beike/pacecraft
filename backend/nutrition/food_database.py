@@ -50,6 +50,12 @@ DATABASE_ORIGINS = frozenset({"open_food_facts", "yazio", "bls"})
 _YAZIO_ID = re.compile(r"yazio:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
+AMBIGUOUS_ENERGY_SPREAD = 0.25
+AMBIGUITY_NOTICE = (
+    "Mehrere Treffer mit unterschiedlicher Energiedichte (kcal pro 100 in "
+    "kcal_per_100): nicht den ersten nehmen. Frag den Athleten oder nenne deine "
+    "Wahl und warum."
+)
 BLS_RESULT_LIMIT = 8
 PARTIAL_NOTICE = " Kein Treffer enthält alle Suchwörter; es sind nur Teiltreffer, deren Passung zu prüfen ist."
 # Spellings searched alike in queries and names, so "Pfeffersoße" finds sauces.
@@ -59,6 +65,20 @@ _WORD_ENDINGS = ("en", "n", "s", "e")
 _MIN_STEM = 4
 # Catches one typo ("zuccini"); 0.8 would read "Rinderhüftsteak" as Rumpsteak.
 _TYPO_CUTOFF = 0.85
+# Packaging and connector words that name no food (folded like _words); a
+# saved product is matched without them, so "Gehackte Tomaten Dose" finds
+# "Gehackte Tomaten in Tomatensaft" (#4465).
+_FILLER_WORDS = frozenset(
+    {
+        # Packaging.
+        *("dose", "dosen", "glas", "glaser", "packung", "packungen", "pack"),
+        *("beutel", "tute", "tuten", "flasche", "flaschen", "becher", "schale"),
+        *("tube", "konserve", "karton"),
+        # Connectors.
+        *("in", "im", "aus", "von", "vom", "und", "an", "auf", "zu"),
+        *("der", "die", "das"),
+    }
+)
 
 
 def page_key(url: str) -> tuple[str, str, tuple[tuple[str, str], ...]]:
@@ -143,24 +163,85 @@ def _typo_matches(term: str, words: Any) -> list[str]:
     return difflib.get_close_matches(term, words, n=3, cutoff=_TYPO_CUTOFF)
 
 
-def names_the_food(query: str, name: str, brand: str = "") -> bool:
-    """Whether a saved product is the searched food itself (#3080).
-
-    Every query word is a word of its name or brand, folded and stemmed like
-    the search ("Bananen" names "Banane", "Haferflocken kernig" names "Kernige
-    Haferflocken"), or the last part of one, as a German compound ends in what
-    it is ("Milch" names "Vollmilch", "Banane" not "Bananenbrot"). Words with
-    digits (amounts such as "500g") and single letters are not compared.
-    """
-    terms = {
-        word
-        for word in _words(query)
-        if len(word) > 1 and not any(char.isdigit() for char in word)
-    }
-    words = [*_words(name), *_words(brand)]
-    return bool(terms and _words(name)) and all(
-        _names_term(term, words) for term in terms
+def significant_terms(query: str) -> list[str]:
+    """The query words that name the food (#4465): no packaging or connector
+    word ("Dose", "in"), no single letter and no amount ("500g")."""
+    return list(
+        dict.fromkeys(
+            word
+            for word in _words(query)
+            if len(word) > 1
+            and word not in _FILLER_WORDS
+            and not any(char.isdigit() for char in word)
+        )
     )
+
+
+def token_overlap(query: str, name: str, brand: str = "") -> float:
+    """The share of the query's significant words a saved product names (#4465).
+
+    A query word is named when it is a word of the name or brand, folded and
+    stemmed like the search ("Bananen" names "Banane", "Haferflocken kernig"
+    names "Kernige Haferflocken"), or the last part of one, as a German
+    compound ends in what it is ("Milch" names "Vollmilch", "Banane" not
+    "Bananenbrot"). 1.0 means the product holds every word.
+    """
+    terms, words = significant_terms(query), [*_words(name), *_words(brand)]
+    if not terms or not _words(name):
+        return 0.0
+    named = sum(
+        _names_term(term, words) or bool(_typo_matches(term, words)) for term in terms
+    )
+    return named / len(terms)
+
+
+def names_the_food(query: str, name: str, brand: str = "") -> bool:
+    """Whether a saved product is the searched food itself (#3080)."""
+    return token_overlap(query, name, brand) == 1.0
+
+
+def rank_products(
+    query: str, products: Iterable[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The saved products that name most of the query's words, best first (#4465).
+
+    ``local_match`` is ``all`` for a product that holds every significant word
+    and ``partial`` for one that holds most (more than half); the shorter name
+    first among equals, as it is the plainer food.
+    """
+    scored = []
+    for index, product in enumerate(products):
+        name, brand = str(product.get("name") or ""), str(product.get("brand") or "")
+        overlap = token_overlap(query, name, brand)
+        if overlap > 0.5:
+            scored.append((-overlap, len(_words(name)), index, product, overlap))
+    return [
+        {**product, "local_match": "all" if overlap == 1.0 else "partial"}
+        for *_, product, overlap in sorted(scored, key=lambda item: item[:3])
+    ]
+
+
+def ambiguity(foods: Any) -> dict[str, Any]:
+    """Mark several database hits whose energy density differs (#4465).
+
+    Lentils raw and cooked, or a food with and without its sauce, are far apart
+    in kcal per 100: the first hit is not a safe pick, so the client asks the
+    athlete or names its choice. Hits without a known energy value are skipped.
+    """
+    kcal = [
+        float(food["per_100"]["kcal"])
+        for food in (foods if isinstance(foods, list) else ())
+        if isinstance(food, dict)
+        and isinstance(food.get("per_100"), dict)
+        and _usable(food)
+    ]
+    if len(kcal) < 2 or max(kcal) - min(kcal) <= AMBIGUOUS_ENERGY_SPREAD * max(kcal):
+        return {}
+    return {
+        "ambiguous": True,
+        "kcal_per_100": [round(min(kcal)), round(max(kcal))],
+        "ambiguity_notice": AMBIGUITY_NOTICE,
+    }
 
 
 def _names_term(term: str, words: list[str]) -> bool:
