@@ -724,6 +724,61 @@ class McpWriteTests(unittest.TestCase):
         capped = self.call("apply_adaptive_replan", {**apply, "approved": True})
         self.assertEqual(capped["gate_reason"], "cap_exceeded")
 
+    def test_a_full_apply_syncs_its_new_illness_pause_with_its_dates(self) -> None:
+        _full(self)
+        sync = _illness_sync(self)
+        # Schreiben names no sync: the Coach's request check refuses it.
+        self.service._limits = _limits(self, "read_write")
+        denied = self.call("apply_adaptive_replan", sync)
+        self.assertEqual(denied["reason"], "remote_scope_denied")
+        _full(self)
+        manager = server.database_manager()
+        writers: list[Any] = []
+
+        def remote_write(_pause: dict[str, Any]) -> dict[str, Any]:
+            # The local apply has committed: no writer is held over the call.
+            writers.append(manager._unit_of_work.get())
+            return {"status": "ok", "synced": 1}
+
+        with patch(
+            "backend.sync.adaptive.IllnessPauseSyncService.sync",
+            side_effect=remote_write,
+        ):
+            applied = self.call("apply_adaptive_replan", sync)
+        self.assertTrue(applied["ok"], applied)
+        self.assertEqual(writers, [None])
+        pause = applied["illness_pause"]
+        days = [
+            datetime.fromisoformat(pause[key]).strftime("%d.%m.")
+            for key in ("start_date", "end_date")
+        ]
+        self.assertEqual(
+            self.pushes[-1].body,
+            f"Über MCP: Vorschlag übernommen, Krankheitspause {days[0]}–{days[1]} "
+            "zu Intervals.icu synchronisiert",
+        )
+        # A remote sync and an approval: both caps are spent (#4432).
+        caps = _state()["full_caps"]
+        self.assertEqual((len(caps["remote"]), len(caps["approval"])), (1, 1))
+
+    def test_a_failed_illness_sync_keeps_the_local_apply_and_says_so(self) -> None:
+        _full(self)
+        sync = _illness_sync(self)
+        with patch(
+            "backend.sync.adaptive.IllnessPauseSyncService.sync",
+            side_effect=AppError(503, "Synthetic provider failure"),
+        ):
+            applied = self.call("apply_adaptive_replan", sync)
+        self.assertTrue(applied["ok"], applied)
+        self.assertEqual(applied["intervals_sync"]["status"], "error")
+        self.assertTrue(self.pushes[-1].body.endswith("nicht synchronisiert"))
+        # The local apply committed before the call and its step is kept.
+        latest = server.PLANNING_WORKFLOWS.adaptive_replan_preview_service()
+        self.assertEqual((latest.latest_preview() or {}).get("status"), "applied")
+        step = _steps(applied)[-1]
+        self.assertEqual(step["tool"], "apply_adaptive_replan")
+        self.assertEqual(step["result"]["intervals_sync"]["status"], "error")
+
     def test_the_authority_is_read_from_the_store_with_its_bound_client(self) -> None:
         store = McpCredentialStore(
             server.database_manager, server.APP.key_values, lambda: "fake-password-1"
@@ -806,8 +861,10 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(step["sync_job_ids"], [job])
         self.assertTrue(step["mcp_full"])
         self.assertIs(step["request"]["remote_write"], True)
-        # Outside 28 days: refused before a job.
-        _race("r2", "2026-10-20")
+        # A race in conflict: refused before a job, whatever the dates (#4432).
+        _race("r2", "2027-06-01")
+        with server.database_manager().unit_of_work() as db:
+            db.execute("UPDATE competitions SET sync_state='conflict' WHERE id='r1'")
         self.clock.value += mcp_writes.REPLAY_SECONDS + 1
         refused = self.call("sync_competitions", _sync())
         self.assertEqual(refused["reason"], "mcp_sync_bounds")
@@ -1017,6 +1074,33 @@ def _steps(result: dict[str, Any]) -> list[dict[str, Any]]:
             (result["receipt"]["mcp_turn_id"],),
         ).fetchone()
     return json.loads(row["receipt"])["command_receipts"]
+
+
+def _illness_sync(case: McpWriteTests) -> dict[str, Any]:
+    """A reported illness, its replan preview, and the full call that approves
+    it and syncs its new illness pause (#4432)."""
+    reported = case.call(
+        "save_checkin",
+        {
+            "payload": {"checkin_date": "2026-09-07", "illness": "Erkältung"},
+            "_request": _request(["local_checkin"]),
+        },
+    )
+    case.assertTrue(reported["ok"], reported)
+    preview = case.call(
+        "preview_adaptive_replan", {"_request": _request(["adaptive_replan"])}
+    )
+    adjustment = preview["id"]
+    return {
+        "adjustment_id": adjustment,
+        "approved": True,
+        "sync_illness_to_intervals": True,
+        "_request": _request(
+            [f"adaptive_replan:{adjustment}", "intervals_sync"],
+            target="intervals",
+            remote_write=True,
+        ),
+    }
 
 
 def _set_state(state: dict[str, Any]) -> None:

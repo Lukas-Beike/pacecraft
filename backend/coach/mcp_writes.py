@@ -173,18 +173,32 @@ def _flags(full: bool, kind: str | None) -> dict[str, bool]:
     return {"mcp_full": True, **({"mcp_bulk": True} if kind == "bulk" else {})}
 
 
+def _in_one_transaction(name: str, action: dict[str, Any]) -> bool:
+    """Whether a call and its receipt commit in one transaction. A refresh or
+    a food lookup calls out in its own; an approval that writes its illness
+    pause to Intervals.icu commits the local apply first and calls out after,
+    holding no writer, its receipt kept in a transaction of its own (#4432)."""
+    remote = (action.get("request") or {}).get("remote_write") is True
+    return name not in EXTERNAL_FOOD_LOOKUP_TOOLS | PROVIDER_READ_JOB_TOOLS and not (
+        remote and name in APPROVAL_TOOLS
+    )
+
+
 def _stepped(name: str, full: bool) -> bool:
     """Whether a call keeps a step on the MCP turn: every gated tool, and a
     full credential's refresh (#4402)."""
     return name in TOOL_DOMAIN or (full and name in MCP_FULL_ALLOWED)
 
 
-def _full_kind(name: str, impact: frozenset[str]) -> str | None:
-    """The capped kind of a full credential's call: a remote sync, a refresh,
-    bulk, approval or none."""
-    allowed = MCP_FULL_ALLOWED.get(name, frozenset()) & {REMOTE, REFRESH}
-    if allowed:
-        return next(iter(allowed))
+def _full_kind(name: str, impact: frozenset[str], remote: bool) -> str | None:
+    """The capped kind of a full credential's call: a refresh, a remote sync
+    (an approval whose illness pause it syncs too, #4432), bulk, approval or
+    none."""
+    allowed = MCP_FULL_ALLOWED.get(name, frozenset())
+    if REFRESH in allowed:
+        return REFRESH
+    if remote and REMOTE in allowed:
+        return REMOTE
     if BULK in impact:
         return "bulk"
     return "approval" if name in APPROVAL_TOOLS else None
@@ -207,6 +221,22 @@ def _spend(
 def _jobs(state: dict[str, Any]) -> list[dict[str, Any]]:
     """The jobs full calls queued, for a revoke to cancel (#4402)."""
     return [job for job in state.get("full_jobs") or [] if isinstance(job, dict)]
+
+
+def _illness_sync_label(result: dict[str, Any]) -> str:
+    """An approval whose illness pause a full credential synced, with its
+    dates and whether Intervals.icu took it (#4432)."""
+    pause = result.get("illness_pause") or {}
+    days = []
+    for key in ("start_date", "end_date"):
+        try:
+            days.append(date.fromisoformat(str(pause.get(key))[:10]).strftime("%d.%m."))
+        except ValueError:
+            days.append("?")
+    synced = (result.get("intervals_sync") or {}).get("status") == "ok"
+    return f"Vorschlag übernommen, Krankheitspause {days[0]}–{days[1]} " + (
+        "zu Intervals.icu synchronisiert" if synced else "nicht synchronisiert"
+    )
 
 
 # What an mcp_action push names for a full credential's sync (#4402).
@@ -359,16 +389,17 @@ class McpWriteService:
         calls[kind] = [*recent, now]
         return False
 
-    def _reserve(self, kind: str) -> bool:
-        """Reserve one capped operation, committed before the call runs; False
-        when the rolling cap is spent. A reservation is never refunded: a call
-        that fails still counts, which is the safer side."""
+    def _reserve(self, *kinds: str) -> bool:
+        """Reserve one capped operation of each kind, committed before the call
+        runs; False, reserving none, when a rolling cap is spent. A reservation
+        is never refunded: a call that fails still counts, the safer side."""
         with self._database_manager().unit_of_work() as db:
             state = self._state(db)
             caps = self._caps(state)
-            if len(caps[kind]) >= FULL_CAPS[kind]:
+            if any(len(caps[kind]) >= FULL_CAPS[kind] for kind in kinds):
                 return False
-            caps[kind].append(self._now())
+            for kind in kinds:
+                caps[kind].append(self._now())
             self._key_values.set(
                 db, _STATE_KEY, json.dumps({**state, "full_caps": caps})
             )
@@ -573,7 +604,9 @@ class McpWriteService:
         with its counts; a refresh has none."""
         if kind in (None, REFRESH) or result.get("ok") is False:
             return
-        if kind == REMOTE:
+        if kind == REMOTE and name in APPROVAL_TOOLS:
+            label = _illness_sync_label(result)
+        elif kind == REMOTE:
             counts = result.get("sync_counts") or {}
             # What a full sync leaves to the app is named too (#4424).
             left = counts.get("left_for_app") or 0
@@ -600,7 +633,9 @@ class McpWriteService:
     ) -> tuple[str | None, dict[str, Any] | None]:
         """The call's capped kind and its denial: the day's domain budget, the
         turn's write gate, then a full credential's rolling cap (#4402)."""
-        kind = _full_kind(name, gate.impact(name, arguments)) if full else None
+        request = arguments.get("_request")
+        remote = isinstance(request, dict) and request.get("remote_write") is True
+        kind = _full_kind(name, gate.impact(name, arguments), remote) if full else None
         domain = TOOL_DOMAIN.get(name)
         if domain is not None:
             used = self._daily(state).get(domain, {})
@@ -617,7 +652,11 @@ class McpWriteService:
         if kind == REMOTE:
             # The bounds before the cap: a refused sync spends no slot (#4402).
             self._execution.check_mcp_sync(name, arguments, action)
-        if kind is not None and not self._reserve(kind):
+        # An approval that syncs its illness pause spends both caps (#4432).
+        kinds = (
+            (kind, "approval") if kind == REMOTE and name in APPROVAL_TOOLS else (kind,)
+        )
+        if kind is not None and not self._reserve(*kinds):
             self._push(
                 f"cap:{kind}:{_iso(self._now())[:13]}", "Über MCP: Limit erreicht"
             )
@@ -640,8 +679,7 @@ class McpWriteService:
             if name in TOOL_DOMAIN
             else nullcontext([])
         )
-        # A refresh reads the provider in its own transactions.
-        local = name not in EXTERNAL_FOOD_LOOKUP_TOOLS | PROVIDER_READ_JOB_TOOLS
+        local = _in_one_transaction(name, action)
         # The jobs a call queues, kept for a revoke to cancel (#4402).
         jobs: list[str] = []
         transaction: AbstractContextManager[Any] = (

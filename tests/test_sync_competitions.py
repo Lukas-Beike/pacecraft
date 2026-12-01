@@ -520,6 +520,22 @@ class CompetitionSyncReconcilerTests(unittest.TestCase):
         finally:
             shared_lock.release()
 
+    def test_an_unmarked_identity_match_ends_in_conflict_without_an_upsert(self):
+        # A full MCP sync marks nothing local_override (#4436): a race the
+        # athlete already has at Intervals.icu is a conflict for the app.
+        self.insert_competition(self.local_competition("identity"))
+        client = FakeCompetitionClient(
+            events=[self.remote_event("remote-identity", "external-identity")]
+        )
+
+        result = self.make_sync_service(client).sync()
+
+        self.assertEqual(client.upsert_calls, [])
+        self.assertEqual(result["conflicts"], 1)
+        stored = self.stored_competition("identity")
+        self.assertEqual(stored["sync_state"], "conflict")
+        self.assertEqual(json.loads(stored["sync_conflict"])["type"], "identity_only")
+
     def test_authorized_sync_deletes_tombstones_and_upserts_outbound(self):
         row = self.local_competition("local-push")
         self.insert_competition(row)

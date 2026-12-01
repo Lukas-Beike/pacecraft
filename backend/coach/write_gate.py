@@ -112,7 +112,8 @@ MCP_FULL_ALLOWED: dict[str, frozenset[str]] = {
         ),
         frozenset({BULK}),
     ),
-    "apply_adaptive_replan": frozenset({APPROVAL}),
+    # Its illness pause sync to Intervals.icu is a remote sync (#4432).
+    "apply_adaptive_replan": frozenset({APPROVAL, REMOTE}),
 }
 # A full credential's plan sync names the units it sends: no all_pending sweep
 # and no calendar repair (#4402).

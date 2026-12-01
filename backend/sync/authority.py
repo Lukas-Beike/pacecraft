@@ -46,6 +46,15 @@ def competition_push_manifest(db: Any) -> list[dict[str, str]]:
     return manifest
 
 
+def _require_manifest(db: Any, expected_manifest: list[dict[str, str]]) -> None:
+    if competition_push_manifest(db) != expected_manifest:
+        raise AppError(
+            409,
+            "Der Wettkampfbestand hat sich seit der Freigabe geändert.",
+            reason="approval_stale",
+        )
+
+
 class PlanningAuthorityService:
     """Make explicitly selected local planning and competition data authoritative."""
 
@@ -123,17 +132,22 @@ class PlanningAuthorityService:
                 self._planning_revision_service.bump(db)
         return changed
 
+    def verify_competition_manifest(
+        self, expected_manifest: list[dict[str, str]]
+    ) -> list[dict[str, str]]:
+        """The approved manifest, unchanged and marking nothing: the job keeps
+        its identity check, so a race already at Intervals.icu ends in conflict
+        for the app instead of being taken over (a full MCP sync, #4432)."""
+        with self._database_manager.reader() as db:
+            _require_manifest(db, expected_manifest)
+        return expected_manifest
+
     def mark_competitions_authoritative(
         self, expected_manifest: list[dict[str, str]]
     ) -> list[dict[str, str]]:
         """Choose only the competition state shown in the approved preview."""
         with self._database_manager.unit_of_work() as db:
-            if competition_push_manifest(db) != expected_manifest:
-                raise AppError(
-                    409,
-                    "Der Wettkampfbestand hat sich seit der Freigabe geändert.",
-                    reason="approval_stale",
-                )
+            _require_manifest(db, expected_manifest)
             rows = db.execute(
                 "SELECT id, sync_state, sync_conflict FROM competitions "
                 "WHERE sync_dirty=1 OR sync_state='conflict'"

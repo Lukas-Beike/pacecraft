@@ -113,7 +113,7 @@ Overview, setup and operations: `README.md`.
   Named exception (athlete, 2026-11-30, #4389, #4402): MCP credentials replace the
   stored message: read_write for budgeted local writes and the #3403/#3559 body
   push; full, capped from one client, also planning bulk, whole plans, a named
-  preview approval, bounded Intervals.icu/Garmin syncs and a normal refresh
+  preview approval, bounded Intervals.icu/Garmin and illness pause syncs, normal refresh
   (remote-write and replan bullets too); never local deletes, archives but a
   replace's old plan, illness override or clearing, other syncs; read never
   writes; no guard trusts the client. Phone: Remote Control into Claude Code on
@@ -170,7 +170,7 @@ scans outgoing commits for secrets and runs the quality ratchet; never bypass ei
   its line balance: production and test lines added and removed. Exception
   (athlete, 2026-11-11, #2275): skills and their scripts may be split into
   more files, one base skill per operation.
-- OpenSpec is optional, for larger features ([runbook](docs/openspec.md)).
+- OpenSpec is optional, for larger features (`docs/openspec.md`).
 - Requested local security scans use `.agents/skills/pacecraft-codex-security/SKILL.md`
   with the Codex Security plugin or `--auth chatgpt`; no API key or GitHub
   Actions workflow for it.

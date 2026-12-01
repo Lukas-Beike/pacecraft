@@ -500,11 +500,15 @@ The system SHALL cap a full credential's operations over a rolling 24 hours acro
 
 #### Scenario: Bounded sync
 - **WHEN** a full credential runs `start_intervals_plan_sync`, `sync_competitions` or `push_strength_to_garmin`
-- **THEN** it runs without a card only when every unit or competition the client names is dated today to 28 days ahead, a plan sync is `created` or `selected` and no repair, it carries at most 14 deletions at Intervals.icu and at most 7 removals of the app's own linked Garmin workouts; otherwise it is refused with guidance naming the app before a job is queued, and the receipt and an `mcp_action` push name its created, changed and deleted counts
+- **THEN** it runs without a card at any date (#4432) only when a plan sync is `created` or `selected` and no repair, it carries at most 14 deletions at Intervals.icu and at most 7 removals of the app's own linked Garmin workouts, no unit it names is past the export horizon, hidden before today or a Garmin send before today, and no competition is in `conflict` (a competition sync sends the whole manifest and marks nothing `local_override`, so a race already at Intervals.icu ends in conflict for the app); otherwise it is refused with guidance naming the app before a job is queued, and the receipt and an `mcp_action` push name its created, changed and deleted counts
 
 #### Scenario: Leftovers the server adds
 - **WHEN** a full credential's Intervals.icu plan sync or Garmin send would also remove the provider leftovers of units deleted or replaced since (#4424)
-- **THEN** it carries only those dated today to 28 days ahead, the nearest within the 14 or 7 limit left after what the client names; the rest waits for a sync in the app, counted as `left_for_app` in the receipt and named in the push, the app's own sync carries all of them as before, and a competition sync, which binds the whole manifest, is not filtered but refused when a race lies outside the window
+- **THEN** it carries the nearest of them within the 14 or 7 limit left after what the client names; the rest waits for a sync in the app, counted as `left_for_app` in the receipt and named in the push, and the app's own sync carries all of them as before
+
+#### Scenario: Illness pause sync
+- **WHEN** a full credential's `apply_adaptive_replan` names `sync_illness_to_intervals` with `remote_write` and the `intervals_sync` scope (#4432)
+- **THEN** it runs only where the approval runs without an illness decision, spends a sync and an approval of the caps before it runs, writes the new pause to Intervals.icu only after the local apply committed (a failed write keeps the apply and its receipt says so), and an `mcp_action` push names the approval and the pause's dates; `read_write` is refused
 
 #### Scenario: Status of a queued job
 - **WHEN** a `read_write` or `full` credential calls `get_sync_job`
@@ -526,15 +530,20 @@ Evidence:
 - `backend/coach/proposal_creation.py:_carried`
 - `backend/coach/turn_undo.py:CoachTurnUndoService.undo`
 - `backend/push/service.py:mcp_action`
+- `backend/sync/authority.py:PlanningAuthorityService.verify_competition_manifest`
 - `public/provider-connections.js:renderMcpCredentials`
 - `tests/provider-connections.test.cjs:a Vollzugriff turn is marked and the card warns without a push device`
-- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_competition_sync_keeps_to_the_window`
-- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_garmin_removal_takes_only_own_future_workouts_up_to_seven`
-- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_leftover_outside_the_window_waits_for_the_app`
+- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_far_future_garmin_send_is_sent`
+- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_far_future_unit_and_leftover_are_synced`
+- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_garmin_removal_takes_only_own_workouts_up_to_seven`
 - `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_sync_in_its_window_runs_without_a_card_and_counts_its_effects`
-- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_unit_the_client_names_outside_the_window_refuses_the_sync`
+- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_more_deletions_than_14_named_by_the_client_refuse_the_sync`
+- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_past_units_are_refused_never_counted`
 - `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_the_nearest_14_intervals_leftovers_go_and_the_rest_waits`
+- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_the_whole_competition_manifest_goes_unless_a_race_conflicts`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_bulk_call_keeps_its_own_turn_whatever_is_written_next`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_failed_illness_sync_keeps_the_local_apply_and_says_so`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_full_apply_syncs_its_new_illness_pause_with_its_dates`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_full_refresh_keeps_its_step_without_a_push_or_a_full_resync`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_full_sync_is_bounded_capped_announced_and_cancelled_on_revoke`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_replace_archives_the_one_named_plan_and_undoes_from_its_snapshot`
@@ -545,3 +554,4 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_rolling_caps_deny_before_running_and_tell_the_athlete`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_sync_and_refresh_caps_deny_before_anything_is_queued`
 - `tests/test_push.py:PushServiceTests.test_the_mcp_action_push_has_no_switch_and_is_always_sent`
+- `tests/test_sync_competitions.py:CompetitionSyncReconcilerTests.test_an_unmarked_identity_match_ends_in_conflict_without_an_upsert`

@@ -1321,15 +1321,10 @@ class McpFullTierTests(unittest.TestCase):
 
     def test_the_full_remote_authority_never_reaches_another_tool(self):
         remote = {"_request": {"remote_write": True, "scope": ["local_checkin"]}}
-        for tool, arguments in (
-            ("save_checkin", remote),
-            ("apply_adaptive_replan", {"sync_illness_to_intervals": True}),
-        ):
-            with self.subTest(tool=tool):
-                decision = gate.check_write(
-                    tool, gate.MCP_FULL_AUTHORITY, arguments=arguments
-                )
-                self.assertEqual(decision.reason, "remote_not_requested")
+        decision = gate.check_write(
+            "save_checkin", gate.MCP_FULL_AUTHORITY, arguments=remote
+        )
+        self.assertEqual(decision.reason, "remote_not_requested")
         # A Wahoo send or a job retry stays outside the scope.
         decision = gate.check_write(
             "resolve_training_sync_conflict",
@@ -1355,15 +1350,22 @@ class McpFullTierTests(unittest.TestCase):
         )
         self.assertEqual(decision.reason, "full_resync_not_requested")
 
-    def test_no_remote_write_no_illness_override_and_never_athlete_started(self):
+    def test_an_illness_sync_only_for_full_and_never_athlete_started(self):
         authority = gate.MCP_FULL_AUTHORITY
         self.assertFalse(authority.athlete_started or authority.remote_requested)
-        decision = gate.check_write(
-            "apply_adaptive_replan",
-            authority,
-            arguments={"sync_illness_to_intervals": True},
+        # The illness pause sync is a full credential's remote sync (#4432);
+        # Schreiben is never offered the approval at all.
+        illness_sync = {"sync_illness_to_intervals": True}
+        self.assertTrue(
+            gate.check_write(
+                "apply_adaptive_replan", authority, arguments=illness_sync
+            ).allowed
         )
-        self.assertEqual(decision.reason, "remote_not_requested")
+        self.assertFalse(
+            gate.check_write(
+                "apply_adaptive_replan", gate.MCP_AUTHORITY, arguments=illness_sync
+            ).allowed
+        )
         self.assertTrue(gate.check_write("apply_adaptive_replan", authority).allowed)
         classifier = _Classifier(_verdict(illness=True))
         self.assertFalse(

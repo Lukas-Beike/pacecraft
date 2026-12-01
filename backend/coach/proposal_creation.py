@@ -7,7 +7,7 @@ import json
 import time
 import uuid
 from collections.abc import Callable
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from typing import Any
 
 from backend.athlete.local_date import LocalDate
@@ -48,15 +48,14 @@ from backend.sync.jobs import job_provider_payload
 _MAX_REMOTE_APPROVAL_DETAILS = 5000
 # Entries of one Garmin plan_push job (backend/sync/jobs.py).
 _MAX_GARMIN_ENTRIES = 28
-# A full MCP credential's sync (#4402): what it sends or deletes is dated today
-# to 28 days ahead, with at most 14 deletions at Intervals.icu and 7 removals
-# of the app's own Garmin workouts per call.
-MCP_SYNC_DAYS = 28
+# A full MCP credential's sync (#4402, #4432): at most 14 deletions at
+# Intervals.icu and 7 removals of the app's own Garmin workouts per call, at any
+# date, and no competition sync while a competition is in conflict.
 MCP_MAX_DELETIONS = 14
 MCP_MAX_GARMIN_REMOVALS = 7
 MCP_SYNC_GUIDANCE = (
-    "Über MCP nur Synchronisierungen von heute bis in 28 Tagen mit höchstens 14 "
-    "Löschungen bei Intervals.icu oder 7 bei Garmin; alles Weitere in der "
+    "Über MCP höchstens 14 Löschungen bei Intervals.icu oder 7 eigene Workouts "
+    "bei Garmin und keine Wettkämpfe im Konflikt; alles Weitere in der "
     "Pacecraft-App synchronisieren."
 )
 
@@ -176,15 +175,15 @@ class CoachProposalCreationService:
         ``left_for_app`` counts those it leaves to a sync in the app (#4424).
         """
         today = self._today()
-        window = (today, today + timedelta(days=MCP_SYNC_DAYS))
         with self._database_manager.reader() as db:
             if tool == "sync_competitions":
                 manifest = arguments.get("_approval_manifest") or []
-                counts = _competition_counts(db, manifest, window)
+                counts = _competition_counts(db, manifest)
             elif tool == "push_strength_to_garmin":
-                counts = _garmin_counts(db, arguments.get("entries") or [], window)
+                counts = _garmin_counts(db, arguments.get("entries") or [], today)
             else:
-                counts = _plan_sync_counts(db, arguments.get("entries") or [], window)
+                # A plan sync; an illness pause sync names no unit (#4432).
+                counts = _plan_sync_counts(db, arguments.get("entries") or [], today)
             left = _left_for_app(db, tool, arguments, today)
         if counts is None:
             raise AppError(409, MCP_SYNC_GUIDANCE, reason="mcp_sync_bounds")
@@ -332,20 +331,17 @@ def _approved_remote_arguments(
         with database_manager.reader() as db:
             return {**arguments, "_approval_manifest": competition_push_manifest(db)}
     if tool == "apply_adaptive_replan":
-        return _adaptive_approval_arguments(arguments, database_manager)
+        return _adaptive_approval_arguments(arguments, intent, database_manager)
     return dict(arguments)
 
 
 def _carried(
-    intent: dict[str, Any], today: date, items: list[Any], budget: int, room: int
+    intent: dict[str, Any], items: list[Any], budget: int, room: int
 ) -> list[Any]:
-    """The leftovers a sync carries besides what it names, up to ``room``. A
-    full MCP credential's sync carries only those dated today to
-    ``MCP_SYNC_DAYS`` ahead, the nearest ``budget`` of them; the rest waits
+    """The leftovers a sync carries besides what it names, up to ``room``; a
+    full MCP credential's sync the nearest ``budget`` of them, the rest waits
     for a sync in the app (#4424)."""
     if intent.get("mcp_full") is True:
-        window = (today, today + timedelta(days=MCP_SYNC_DAYS))
-        items = [item for item in items if _in_window(item.date, window)]
         room = min(room, budget)
     return items[: max(room, 0)]
 
@@ -367,13 +363,6 @@ def _left_for_app(db: Any, tool: str, arguments: dict[str, Any], today: date) ->
     return len(known - carried)
 
 
-def _in_window(value: Any, window: tuple[date, date]) -> bool:
-    try:
-        return window[0] <= date.fromisoformat(str(value or "")[:10]) <= window[1]
-    except ValueError:
-        return False
-
-
 def _tally(effects: list[str | None], deletions: int) -> dict[str, int] | None:
     """The created, changed and deleted counts; None when an effect is outside
     the bounds (None) or the deletions pass ``deletions``."""
@@ -382,84 +371,92 @@ def _tally(effects: list[str | None], deletions: int) -> dict[str, int] | None:
     return {kind: effects.count(kind) for kind in ("created", "changed", "deleted")}
 
 
-def _unit_effect(row: Any, window: tuple[date, date]) -> str | None:
+def _before(value: Any, today: date) -> bool:
+    try:
+        return date.fromisoformat(str(value or "")[:10]) < today
+    except ValueError:
+        return False
+
+
+def _unit_effect(row: Any, today: date) -> str | None:
     """What an Intervals.icu plan sync does with one unit: a hidden unit's
     linked event is deleted, a unit Intervals.icu skips counts nothing ("");
-    None for a unit that is missing or dated outside the window."""
+    None for a unit that is missing, a live one past the export horizon or a
+    hidden one before today, which the job would not touch (#4436)."""
     payload = parse_payload(row["payload"]) if row is not None else None
-    if not isinstance(payload, dict) or not _in_window(payload.get("date"), window):
+    if not isinstance(payload, dict):
         return None
     remote = payload.get("remote_event_id")
     linked = not isinstance(remote, bool) and bool(str(remote or "").strip())
-    if row["tombstone"] or payload.get("local_deleted") or payload.get("archived"):
+    day = payload.get("date")
+    hidden = row["tombstone"] or payload.get("local_deleted") or payload.get("archived")
+    if hidden and _before(day, today):
+        return None
+    if hidden:
         return "deleted" if linked else ""
+    if past_export_horizon(day, today):
+        return None
     if skips_intervals(payload):
         return ""
     return "changed" if linked else "created"
 
 
 def _plan_sync_counts(
-    db: Any, entries: list[Any], window: tuple[date, date]
+    db: Any, entries: list[Any], today: date
 ) -> dict[str, int] | None:
-    """An Intervals.icu plan sync's counts; only dated units go."""
+    """An Intervals.icu plan sync's counts; only stored units go."""
     ids = [str(entry.get("library_workout_id") or "") for entry in entries]
     rows = {
         str(row["local_id"]): row
         for row in planning_store.planned_unit_rows_by_ids(db, ids)
     }
-    effects = [_unit_effect(rows.get(local_id), window) for local_id in ids]
+    effects = [_unit_effect(rows.get(local_id), today) for local_id in ids]
     return _tally(effects, MCP_MAX_DELETIONS)
 
 
-def _garmin_counts(
-    db: Any, entries: list[Any], window: tuple[date, date]
-) -> dict[str, int] | None:
-    """A Garmin send's counts; a send names a unit dated in the window, and a
-    removal a workout this app sent (a linked unit) dated in the window."""
+def _garmin_counts(db: Any, entries: list[Any], today: date) -> dict[str, int] | None:
+    """A Garmin send's counts; a send names a stored unit dated today or later
+    (#4436), and a removal a workout this app sent (a linked unit)."""
     links = {
-        str(row["link_id"]): parse_payload(row["payload"])
+        str(row["link_id"])
         for row in planning_store.garmin_link_rows(
             db, ProviderId.GARMIN.value, RemoteEntityKind.PLANNED_UNIT.value
         )
     }
     ids = [str(entry.get("library_workout_id") or "") for entry in entries]
     units = {
-        str(row["local_id"]): parse_payload(row["payload"])
+        str(row["local_id"])
         for row in planning_store.planned_unit_rows_by_ids(db, ids)
+        if not _before((parse_payload(row["payload"]) or {}).get("date"), today)
     }
     effects: list[str | None] = []
     for entry, local_id in zip(entries, ids, strict=True):
-        payload = links.get(local_id)
-        if entry.get("remove") is not True:
-            # A send too stays in the window (Gitar on #4422).
-            unit = units.get(local_id)
-            dated = isinstance(unit, dict) and _in_window(unit.get("date"), window)
-            effect = "changed" if local_id in links else "created"
-            effects.append(effect if dated else None)
-        elif isinstance(payload, dict) and _in_window(payload.get("date"), window):
-            effects.append("deleted")
+        if entry.get("remove") is True:
+            effects.append("deleted" if local_id in links else None)
+        elif local_id in units:
+            effects.append("changed" if local_id in links else "created")
         else:
             effects.append(None)
     return _tally(effects, MCP_MAX_GARMIN_REMOVALS)
 
 
-def _competition_counts(
-    db: Any, manifest: list[Any], window: tuple[date, date]
-) -> dict[str, int] | None:
-    """A competition sync's counts; a deletion needs the deleted competition's
-    kept date."""
+def _competition_counts(db: Any, manifest: list[Any]) -> dict[str, int] | None:
+    """A competition sync's counts over the whole manifest; None while a
+    competition is in conflict, which only the app resolves (#4432)."""
+    if db.execute(
+        "SELECT 1 FROM competitions WHERE sync_state='conflict' LIMIT 1"
+    ).fetchone():
+        return None
     effects: list[str | None] = []
     for item in manifest:
         if item.get("type") != "competition":
-            label = CompetitionRepository.tombstone_label(db, str(item.get("id")))
-            dated = label is not None and _in_window(label["event_date"], window)
-            effects.append("deleted" if dated else None)
+            effects.append("deleted")
             continue
         row = db.execute(
-            "SELECT event_date, intervals_event_id FROM competitions WHERE id=?",
+            "SELECT intervals_event_id FROM competitions WHERE id=?",
             (item.get("id"),),
         ).fetchone()
-        if row is None or not _in_window(row["event_date"], window):
+        if row is None:
             effects.append(None)
         else:
             effects.append("changed" if row["intervals_event_id"] else "created")
@@ -467,13 +464,14 @@ def _competition_counts(
 
 
 def _adaptive_approval_arguments(
-    arguments: dict[str, Any], database_manager: DatabaseManager
+    arguments: dict[str, Any], intent: dict[str, Any], database_manager: DatabaseManager
 ) -> dict[str, Any]:
     """Bind the illness sync to the stored preview, never to the model's arguments.
 
     Only the adjustment id is read from the model; it must name the latest stored
-    preview, and every other argument is dropped. The pause that the athlete
-    approves is taken from the stored preview as the manifest.
+    preview, and every other argument is dropped, except a full MCP
+    credential's ``approved`` (#4432). The pause that the athlete approves is
+    taken from the stored preview as the manifest.
     """
     with database_manager.reader() as db:
         latest = PlanAdjustmentRepository().latest(db)
@@ -496,8 +494,10 @@ def _adaptive_approval_arguments(
             "Die adaptive Vorschau enthält keine Krankheitspause zum Synchronisieren.",
         )
     changes = stored.get("changes")
+    approved = intent.get("mcp_full") is True and arguments.get("approved") is True
     return {
         "adjustment_id": str(latest["id"]),
+        **({"approved": True} if approved else {}),
         "sync_illness_to_intervals": True,
         "_approval_manifest": {
             "adjustment_id": str(latest["id"]),
@@ -642,7 +642,6 @@ def _with_intervals_leftovers(
         budget = MCP_MAX_DELETIONS - len(leftover_ids(db, chosen))
     extra = _carried(
         intent,
-        today,
         [item for item in orphans if item.local_id not in chosen],
         budget,
         planning_library.LIBRARY_BULK_MAX_ENTRIES - len(given),
@@ -720,7 +719,7 @@ def _approved_garmin_arguments(
     extra = [item for item in orphans if item.local_id not in chosen]
     entries.extend(
         removal_entries(
-            _carried(intent, today, extra, budget, _MAX_GARMIN_ENTRIES - len(entries))
+            _carried(intent, extra, budget, _MAX_GARMIN_ENTRIES - len(entries))
         )
     )
     return {"entries": entries, "reason": str(arguments.get("reason") or "")[:200]}
