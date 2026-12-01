@@ -106,7 +106,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `local_load_state` | backend/sync/local_load.py:LocalLoadStage._save | - | yes | - | - |
 | `mcp_credentials` | backend/coach/mcp_credentials.py:McpCredentialStore._save | backend/backup/restore_validation.py:DatabaseRestoreValidationService.validate<br>backend/coach/mcp_credentials.py:McpCredentialStore._save | no | - | - |
 | `mcp_snapshot:<value>` | backend/coach/mcp_snapshots.py:McpSnapshotStore.store | backend/coach/mcp_snapshots.py:McpSnapshotStore.store | yes | - | - |
-| `mcp_write_state` | backend/coach/mcp_writes.py:McpWriteService._record<br>backend/coach/mcp_writes.py:McpWriteService._reserve | - | yes | - | - |
+| `mcp_write_state` | backend/coach/mcp_writes.py:McpWriteService._record<br>backend/coach/mcp_writes.py:McpWriteService._reserve<br>backend/coach/mcp_writes.py:McpWriteService.cancel_jobs | - | yes | - | - |
 | `metric_export_baseline:intervals:<value>` | backend/sync/metric_export.py:MetricExportService._record | - | yes | - | - |
 | `morning_body_battery_history` | backend/performance/morning_battery_service.py:MorningBatteryStore.persist | - | yes | - | - |
 | `morning_checkin_date` | backend/coach/morning_completion.py:MorningCoachJobCompletionService.complete | - | yes | - | - |

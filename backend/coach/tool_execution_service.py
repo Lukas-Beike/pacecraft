@@ -9,10 +9,7 @@ from typing import Any
 
 from backend.coach.activity_read_tools import NAMED_ACTIVITY_ID, named_activity_id
 from backend.coach.clarification import CoachClarificationService
-from backend.coach.proposal_creation import (
-    CoachProposalCreationService,
-    remote_removal_lines,
-)
+from backend.coach.proposal_creation import CoachProposalCreationService
 from backend.coach.read_tools import (
     NAMED_FOOD_SOURCES,
     athlete_request_text,
@@ -76,6 +73,22 @@ class CoachStructuredToolExecutionService:
             notes = guard.verify(before, accepted)
         return {**result, "plan_check_notes": notes} if notes else result
 
+    def check_mcp_sync(
+        self, name: str, arguments: dict[str, Any], action: dict[str, Any]
+    ) -> None:
+        """Refuse a full MCP credential's sync past its bounds before its cap is
+        spent; its run binds the stored state and checks them again (#4402)."""
+        # Nothing is kept from this check: the run binds its own turn.
+        self._proposal_creation.prepare_remote_write(
+            name,
+            arguments,
+            action,
+            conversation_id="mcp",
+            client_turn_id="mcp",
+            session_csrf_hash="mcp",
+            card=False,
+        )
+
     def _execute_tool(
         self,
         metadata: dict[str, Any],
@@ -123,7 +136,7 @@ class CoachStructuredToolExecutionService:
                 return {"ok": True, "status": "cancelled"}
             if name == "apply_training_patch":
                 return self._training_patch.apply(arguments, action)
-            removals: list[str] = []
+            extras: dict[str, Any] = {}
             if (
                 action.get("intent") == "remote_sync"
                 and (action.get("request") or {}).get("remote_write") is True
@@ -135,7 +148,9 @@ class CoachStructuredToolExecutionService:
                 }
                 # The athlete's named sync is the approval (#2342); only an
                 # explicit Garmin removal, or a retry of one, still asks on a card.
-                if self._proposal_creation.removes_garmin_workouts(name, arguments):
+                if self._proposal_creation.removes_garmin_workouts(
+                    name, arguments, action
+                ):
                     proposal = self._proposal_creation.create_remote_write(
                         name, arguments, action, **binding
                     )
@@ -148,7 +163,7 @@ class CoachStructuredToolExecutionService:
                 if accepted is not None:
                     arguments = {**arguments, PLAN_FINDINGS_ARGUMENT: accepted}
                 action = prepared["payload"]["intent"]
-                removals = remote_removal_lines(prepared["details"])
+                extras = prepared["receipt"]
             result = self._tool_dispatch.execute(
                 name,
                 arguments,
@@ -159,4 +174,4 @@ class CoachStructuredToolExecutionService:
                 sync_job_ids=sync_job_ids,
                 cancel_event=cancel_event,
             )
-            return {**result, "remote_removals": removals} if removals else result
+            return {**result, **extras} if extras else result

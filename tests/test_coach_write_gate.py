@@ -1124,6 +1124,19 @@ def _plan_request(*scope):
     return {"_request": {"scope": list(scope or ["training_plan:p1"])}}
 
 
+# A full credential's bounded sync as the Coach's preparation leaves it (#4402).
+_FULL_SYNCS = {
+    "start_intervals_plan_sync": {
+        "_request": {"sync_scope": "selected", "remote_write": True}
+    },
+    "sync_competitions": {"_request": {"sync_scope": None, "remote_write": True}},
+    "push_strength_to_garmin": {
+        "entries": [{"local_id": "u1"}, {"local_id": "u2", "remove": True}],
+        "_request": {"sync_scope": "selected", "remote_write": True},
+    },
+}
+
+
 class McpFullTierTests(unittest.TestCase):
     """The full MCP credential's explicit allowlist (#4402, CA21)."""
 
@@ -1138,7 +1151,7 @@ class McpFullTierTests(unittest.TestCase):
                 spec.name,
                 gate.MCP_FULL_AUTHORITY,
                 state=state,
-                arguments=_plan_request(),
+                arguments=_FULL_SYNCS.get(spec.name, _plan_request()),
             )
             if decision.allowed:
                 allowed.add(spec.name)
@@ -1153,20 +1166,20 @@ class McpFullTierTests(unittest.TestCase):
             "resolve_training_sync_conflict",
             "undo_training_change",
             "check_provider_connection",
-            "start_intervals_plan_sync",
-            "sync_competitions",
-            "push_strength_to_garmin",
-            "start_provider_refresh",
             *_DELETE_TOOLS,
         ):
             self.assertNotIn(name, allowed)
+        self.assertEqual(
+            {name for name, kinds in gate.MCP_FULL_ALLOWED.items() if kinds - {"bulk"}},
+            {*_FULL_SYNCS, "start_provider_refresh", "apply_adaptive_replan"},
+        )
 
     def test_a_tool_without_the_scope_is_denied_inside_the_gate(self):
         state = gate.TurnGateState()
         for tool, authority in (
             ("preview_adaptive_replan", gate.MCP_AUTHORITY),
             ("classify_calendar_event", gate.MCP_FULL_AUTHORITY),
-            ("start_provider_refresh", gate.MCP_FULL_AUTHORITY),
+            ("start_provider_refresh", gate.MCP_AUTHORITY),
             ("clarify_coach_request", gate.MCP_FULL_AUTHORITY),
         ):
             with self.subTest(tool=tool):
@@ -1263,6 +1276,84 @@ class McpFullTierTests(unittest.TestCase):
                 "apply_adaptive_replan", gate.MCP_FULL_AUTHORITY, state=state
             ).allowed
         )
+
+    def test_bounded_syncs_pass_only_for_the_full_credential(self):
+        for tool, arguments in _FULL_SYNCS.items():
+            with self.subTest(tool=tool):
+                state = gate.TurnGateState()
+                self.assertTrue(
+                    gate.check_write(
+                        tool, gate.MCP_FULL_AUTHORITY, state=state, arguments=arguments
+                    ).allowed
+                )
+                self.assertEqual(state.writes_count, 1)
+                # Lesen/Schreiben, and an in-app turn without sync wording.
+                for authority in (gate.MCP_AUTHORITY, _authority("Speicher den Plan")):
+                    self.assertFalse(
+                        gate.check_write(tool, authority, arguments=arguments).allowed
+                    )
+
+    def test_a_full_plan_sync_names_its_units_and_never_repairs(self):
+        for sync_scope in ("created", "selected"):
+            arguments = {"_request": {"sync_scope": sync_scope}}
+            self.assertTrue(
+                gate.check_write(
+                    "start_intervals_plan_sync",
+                    gate.MCP_FULL_AUTHORITY,
+                    arguments=arguments,
+                ).allowed
+            )
+        for arguments in (
+            {"_request": {"sync_scope": "all_pending"}},
+            {"_request": {"sync_scope": None}},
+            {},
+            None,
+            {"_request": {"sync_scope": "selected"}, "repair": True},
+            {"_request": {"sync_scope": "selected"}, "repair": "true"},
+        ):
+            with self.subTest(arguments=arguments):
+                decision = gate.check_write(
+                    "start_intervals_plan_sync",
+                    gate.MCP_FULL_AUTHORITY,
+                    arguments=arguments,
+                )
+                self.assertEqual(decision.reason, "mcp_sync_scope")
+
+    def test_the_full_remote_authority_never_reaches_another_tool(self):
+        remote = {"_request": {"remote_write": True, "scope": ["local_checkin"]}}
+        for tool, arguments in (
+            ("save_checkin", remote),
+            ("apply_adaptive_replan", {"sync_illness_to_intervals": True}),
+        ):
+            with self.subTest(tool=tool):
+                decision = gate.check_write(
+                    tool, gate.MCP_FULL_AUTHORITY, arguments=arguments
+                )
+                self.assertEqual(decision.reason, "remote_not_requested")
+        # A Wahoo send or a job retry stays outside the scope.
+        decision = gate.check_write(
+            "resolve_training_sync_conflict",
+            gate.MCP_FULL_AUTHORITY,
+            arguments={
+                "job_id": "j1",
+                "_request": {"target": "wahoo", "remote_write": True},
+            },
+        )
+        self.assertEqual(decision.reason, "remote_wahoo_not_requested")
+
+    def test_a_full_refresh_is_a_normal_one_never_a_full_resync(self):
+        refresh = {"_request": {"target": "garmin"}}
+        self.assertTrue(
+            gate.check_write(
+                "start_provider_refresh", gate.MCP_FULL_AUTHORITY, arguments=refresh
+            ).allowed
+        )
+        decision = gate.check_write(
+            "start_provider_refresh",
+            gate.MCP_FULL_AUTHORITY,
+            arguments={**refresh, "full_resync": True},
+        )
+        self.assertEqual(decision.reason, "full_resync_not_requested")
 
     def test_no_remote_write_no_illness_override_and_never_athlete_started(self):
         authority = gate.MCP_FULL_AUTHORITY

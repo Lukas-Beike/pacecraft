@@ -10,12 +10,14 @@ validation, preparation, replay, the plan guard, the transaction, the change
 history and the receipt.
 
 A full credential ("Vollzugriff", #4402) also runs the planning bulk changes,
-whole plans and preview approvals ``write_gate.MCP_FULL_ALLOWED`` names, each
-reserved against a rolling 24-hour cap before it runs, each bulk call with an
-undo snapshot (``mcp_snapshots``), each announced by an ``mcp_action`` push.
+whole plans, preview approvals, bounded syncs and a normal refresh that
+``write_gate.MCP_FULL_ALLOWED`` names, each reserved against a rolling 24-hour
+cap before it runs or its job is queued, each bulk call with an undo snapshot
+(``mcp_snapshots``), each but a refresh announced by an ``mcp_action`` push.
 Its authority is read from the credential store under the write lock, with its
-bound client. Over any MCP credential a check-in never ends an illness the
-plan guard reads as reported.
+bound client; revoking it cancels the jobs its calls queued that have not
+started. Over any MCP credential a check-in never ends an illness the plan
+guard reads as reported.
 
 All MCP writes share one server-owned turn, a ``coach_commands`` row with the
 ``client_turn_id`` ``mcp:<uuid>``. It opens with a write and closes after
@@ -59,6 +61,7 @@ from backend.coach.tool_specs import (
     EXTERNAL_FOOD_LOOKUP_TOOLS,
     OPERATION_LABELS,
     PROFILE_MUTATING_TOOLS,
+    PROVIDER_READ_JOB_TOOLS,
     READ_ONLY_TOOLS,
     TOOL_DOMAIN,
 )
@@ -69,7 +72,13 @@ from backend.coach.turn_write_gate import (
     CoachTurnWriteGate,
     CoachWriteGateService,
 )
-from backend.coach.write_gate import BULK, record_count
+from backend.coach.write_gate import (
+    BULK,
+    MCP_FULL_ALLOWED,
+    REFRESH,
+    REMOTE,
+    record_count,
+)
 from backend.db import coach_store, planning_store
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import KeyValueRepository
@@ -95,7 +104,8 @@ DOMAIN_BUDGETS = {
 DEFAULT_BUDGET = (10, 10)
 # A full credential's operations per rolling 24 hours, across credentials
 # (#4402): counted when reserved, before the call runs, and never refunded.
-FULL_CAPS = {"bulk": 3, "approval": 3}
+# A job retry the sync worker makes is no new call and counts nothing.
+FULL_CAPS = {"bulk": 3, "approval": 3, REMOTE: 4, REFRESH: 4}
 CAP_WINDOW_SECONDS = 24 * 3600
 _STATE_KEY = "mcp_write_state"
 _RATE_LIMITS = {"food": (30, 3600)}
@@ -109,12 +119,18 @@ _REPLAYED_NOTICE = (
     "saved. Report the change once."
 )
 _FULL = "full"
+# The jobs full calls queued, kept for a revoke to cancel those not yet run.
+_JOBS_KEPT = 50
+# A queued job over MCP: its status and counts, no payload or provider text.
+_JOB_TOOL = "get_sync_job"
+_JOB_FIELDS = ("id", "provider", "type", "status", "progress")
 
 
 class McpWriteLimits:
     """Process-wide: one gated MCP write at a time, its authority read from the
     credential store under the lock, the hourly call counts, the plan guard's
-    reported illness an MCP check-in may not end, and the ``mcp_action`` push."""
+    reported illness an MCP check-in may not end, the ``mcp_action`` push and
+    the cancel of queued jobs."""
 
     def __init__(
         self,
@@ -122,11 +138,16 @@ class McpWriteLimits:
         *,
         illness: Callable[[], str],
         notify: Callable[[Notification], Any],
+        cancel_queued: Callable[[list[str]], tuple[int, list[str]]] = (
+            lambda _jobs: (0, [])
+        ),
     ) -> None:
         self.lock = threading.Lock()
         self.authority_of = authority_of
         self.illness = illness
         self.notify = notify
+        # The sync queue's cancel of jobs that have not started (#4402).
+        self.cancel_queued = cancel_queued
         self.calls: dict[str, list[float]] = {}
 
 
@@ -152,11 +173,48 @@ def _flags(full: bool, kind: str | None) -> dict[str, bool]:
     return {"mcp_full": True, **({"mcp_bulk": True} if kind == "bulk" else {})}
 
 
+def _stepped(name: str, full: bool) -> bool:
+    """Whether a call keeps a step on the MCP turn: every gated tool, and a
+    full credential's refresh (#4402)."""
+    return name in TOOL_DOMAIN or (full and name in MCP_FULL_ALLOWED)
+
+
 def _full_kind(name: str, impact: frozenset[str]) -> str | None:
-    """The capped kind of a full credential's call: bulk, approval or none."""
+    """The capped kind of a full credential's call: a remote sync, a refresh,
+    bulk, approval or none."""
+    allowed = MCP_FULL_ALLOWED.get(name, frozenset()) & {REMOTE, REFRESH}
+    if allowed:
+        return next(iter(allowed))
     if BULK in impact:
         return "bulk"
     return "approval" if name in APPROVAL_TOOLS else None
+
+
+def _spend(
+    domains: dict[str, dict[str, int]], metadata: dict[str, Any], *, records: bool
+) -> None:
+    """Spend one write, and with ``records`` its records, from the day's budget
+    of the tool's domain; a refresh has none, its cap counts it (#4402)."""
+    domain = TOOL_DOMAIN.get(metadata["name"])
+    if domain is None:
+        return
+    used = domains.setdefault(domain, {"writes": 0, "records": 0})
+    used["writes"] += 1
+    if records:
+        used["records"] += record_count(metadata["name"], metadata["arguments"])
+
+
+def _jobs(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """The jobs full calls queued, for a revoke to cancel (#4402)."""
+    return [job for job in state.get("full_jobs") or [] if isinstance(job, dict)]
+
+
+# What an mcp_action push names for a full credential's sync (#4402).
+_SYNC_LABELS = {
+    "start_intervals_plan_sync": "Plan zu Intervals.icu synchronisiert",
+    "sync_competitions": "Wettkämpfe zu Intervals.icu synchronisiert",
+    "push_strength_to_garmin": "Einheiten an Garmin gesendet",
+}
 
 
 class McpWriteService:
@@ -352,6 +410,8 @@ class McpWriteService:
             raise AppError(
                 429, "Zu viele Aufrufe dieses Werkzeugs.", reason="rate_limited"
             )
+        if name == _JOB_TOOL:
+            return self._sync_job(credential_id, arguments)
         if name in READ_ONLY_TOOLS:
             # A food lookup writes nothing: no lock around its network call.
             return self._call(credential_id, False, name, arguments)
@@ -364,10 +424,37 @@ class McpWriteService:
         self._deliver()
         return result
 
-    def _request(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """The Coach's request envelope; the server sets provenance and sync."""
+    def _sync_job(
+        self, credential_id: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        """A job an MCP call queued (kept for a revoke, or a step of the open
+        turn): its status and counts only, never its payload or provider text."""
+        with self._database_manager().reader() as db:
+            state = self._state(db)
+            _turn_id, receipts = self._open_turn(db, state)
+        known = {str(job.get("job")) for job in _jobs(state)} | {
+            str(job) for step in receipts for job in step.get("sync_job_ids") or []
+        }
+        if str(arguments.get("job_id") or "") not in known:
+            return _denied("sync_job_unknown", MCP_GUIDANCE)
+        result = self._call(credential_id, False, _JOB_TOOL, arguments)
+        job = result.get("job")
+        if not isinstance(job, dict):
+            return result
+        return {
+            "ok": True,
+            "job": {key: job.get(key) for key in _JOB_FIELDS},
+        }
+
+    def _request(
+        self, name: str, full: bool, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        """The Coach's request envelope; the server sets provenance and the sync
+        fields, except for a full credential's sync, whose fields the Coach's
+        request validation checks as in the app (#4402)."""
         given = arguments.get("_request")
         given = given if isinstance(given, dict) else {}
+        remote = full and REMOTE in MCP_FULL_ALLOWED.get(name, frozenset())
         return {
             "source_message_ids": [MCP_SOURCE_MESSAGE_ID],
             "target": given.get("target", "local"),
@@ -376,9 +463,9 @@ class McpWriteService:
             # Constraints would persist as plan constraints: none over MCP.
             "constraints": [],
             "period": given.get("period"),
-            # No remote write over MCP, a full credential's included (#4402).
-            "remote_write": False,
-            "sync_scope": None,
+            # No remote write over MCP but a full credential's sync (#4402).
+            "remote_write": given.get("remote_write", False) if remote else False,
+            "sync_scope": given.get("sync_scope") if remote else None,
         }
 
     def _call(
@@ -388,7 +475,7 @@ class McpWriteService:
             state = self._state(db)
             turn_id, receipts = self._open_turn(db, state)
             closed = self._closed_bulk_steps(db, state)
-        gated = name in TOOL_DOMAIN
+        gated = _stepped(name, full)
         if name in BODY_TOOLS and not self._recent_day(arguments.get("date")):
             return _denied(
                 "body_date_outside_window",
@@ -397,7 +484,7 @@ class McpWriteService:
             )
         # Every non-read Coach tool carries the request envelope (refreshes too).
         if name not in READ_ONLY_TOOLS:
-            arguments = {**arguments, "_request": self._request(arguments)}
+            arguments = {**arguments, "_request": self._request(name, full, arguments)}
         item = {
             "name": name,
             "call_id": "mcp-" + self._new_id(),
@@ -434,11 +521,16 @@ class McpWriteService:
                 **metadata["arguments"],
                 "_request": action.get("request"),
             }
-            kind, denial = self._admit(name, full, gate, gate_arguments, state)
+            # Read by the adaptive apply's MCP approval rule and the sync
+            # bounds (#4402).
+            action["mcp_full"] = full
+            kind, denial = self._admit(name, full, gate, gate_arguments, action, state)
             if denial is not None:
                 return denial
-            # Read by the adaptive apply's MCP approval rule (#4402).
-            action["mcp_full"] = full
+            if kind == REMOTE and turn_id is None:
+                # A sync binds to the turn it opens, a new one after a bulk
+                # call closed its own (#4402).
+                turn_id = MCP_TURN_PREFIX + self._new_id()
             flags = _flags(full, kind)
             if kind == "bulk":
                 # Its own MCP turn, so its snapshot stays the turn's whole undo
@@ -477,14 +569,21 @@ class McpWriteService:
     def _announce(
         self, kind: str | None, name: str, call_id: str, result: dict[str, Any]
     ) -> None:
-        """The mcp_action push of a full credential's bulk call or approval."""
-        if kind is None or result.get("ok") is False:
+        """The mcp_action push of a full credential's bulk call, approval or sync
+        with its counts; a refresh has none."""
+        if kind in (None, REFRESH) or result.get("ok") is False:
             return
-        label = (
-            "Vorschlag übernommen"
-            if kind == "approval"
-            else OPERATION_LABELS.get(name, name)
-        )
+        if kind == REMOTE:
+            counts = result.get("sync_counts") or {}
+            label = (
+                f"{_SYNC_LABELS.get(name, name)} ({counts.get('created', 0)} neu, "
+                f"{counts.get('changed', 0)} geändert, "
+                f"{counts.get('deleted', 0)} gelöscht)"
+            )
+        elif kind == "approval":
+            label = "Vorschlag übernommen"
+        else:
+            label = OPERATION_LABELS.get(name, name)
         self._push(f"{kind}:{call_id}", f"Über MCP: {label}")
 
     def _admit(
@@ -493,6 +592,7 @@ class McpWriteService:
         full: bool,
         gate: CoachTurnWriteGate,
         arguments: dict[str, Any],
+        action: dict[str, Any],
         state: dict[str, Any],
     ) -> tuple[str | None, dict[str, Any] | None]:
         """The call's capped kind and its denial: the day's domain budget, the
@@ -511,6 +611,9 @@ class McpWriteService:
         denial = gate.denial(name, arguments)
         if denial is not None:
             return kind, denial
+        if kind == REMOTE:
+            # The bounds before the cap: a refused sync spends no slot (#4402).
+            self._execution.check_mcp_sync(name, arguments, action)
         if kind is not None and not self._reserve(kind):
             self._push(
                 f"cap:{kind}:{_iso(self._now())[:13]}", "Über MCP: Limit erreicht"
@@ -529,13 +632,15 @@ class McpWriteService:
     ) -> dict[str, Any]:
         name = metadata["name"]
         turn_id, receipts = turn
-        gated = name in TOOL_DOMAIN
         recorder: AbstractContextManager[list[dict[str, str]]] = (
             change_history.collect_changes(MCP_TURN_PREFIX + credential_id)
-            if gated
+            if name in TOOL_DOMAIN
             else nullcontext([])
         )
-        local = name not in EXTERNAL_FOOD_LOOKUP_TOOLS
+        # A refresh reads the provider in its own transactions.
+        local = name not in EXTERNAL_FOOD_LOOKUP_TOOLS | PROVIDER_READ_JOB_TOOLS
+        # The jobs a call queues, kept for a revoke to cancel (#4402).
+        jobs: list[str] = []
         transaction: AbstractContextManager[Any] = (
             self._database_manager().unit_of_work() if local else nullcontext()
         )
@@ -561,7 +666,7 @@ class McpWriteService:
                 conversation_id=MCP_TURN_PREFIX + credential_id,
                 client_turn_id=turn_id or "",
                 session_csrf_hash=MCP_TURN_PREFIX + credential_id,
-                sync_job_ids=[],
+                sync_job_ids=jobs,
                 cancel_event=None,
             )
             if reports_complaint(illness) and not reports_complaint(
@@ -570,11 +675,12 @@ class McpWriteService:
                 # Over MCP a check-in may set or extend an illness, never end
                 # one the plan guard reads as reported (#4402).
                 raise AppError(409, MCP_GUIDANCE, reason="illness_clear_denied")
-            if not gated:
+            if not _stepped(name, bool(flags)):
                 return result
             # The receipt and the budgets commit with the write, or neither does;
             # a tool that commits on its own (a food lookup inside) gets its own.
-            steps = [*receipts, command_step(metadata, action, result, changes)]
+            step = command_step(metadata, action, result, changes)
+            steps = [*receipts, {**step, "sync_job_ids": jobs}]
             rows = (
                 changed_rows(before, planning_store.snapshot_rows(db))
                 if before is not None
@@ -657,12 +763,17 @@ class McpWriteService:
             )
         state = self._state(db)
         domains = self._daily(state)
-        used = domains.setdefault(
-            str(TOOL_DOMAIN.get(metadata["name"])), {"writes": 0, "records": 0}
+        _spend(
+            domains,
+            metadata,
+            # A failed write counts, as in a Coach turn, its records do not.
+            records=result.get("ok") is not False and not step.get("mcp_bulk"),
         )
-        used["writes"] += 1  # a failed write counts, as in a Coach turn
-        if result.get("ok") is not False and not step.get("mcp_bulk"):
-            used["records"] += record_count(metadata["name"], metadata["arguments"])
+        queued = [
+            {"credential": credential_id, "job": job, "at": now}
+            for job in step.get("sync_job_ids") or []
+        ]
+        state["full_jobs"] = [*_jobs(state), *queued][-_JOBS_KEPT:]
         state.update(
             {
                 "turn_id": turn_id,
@@ -673,6 +784,33 @@ class McpWriteService:
         )
         self._key_values.set(db, _STATE_KEY, json.dumps(state))
         return turn_id, summary
+
+    def cancel_jobs(self, credential_id: str) -> int:
+        """Cancel the jobs a revoked credential's calls queued that have not
+        started (#4402); one still running fails if it returns to the queue.
+        Under the write lock, so a call that was running records its job first.
+        It fails closed: the entries go only after the cancel, and a running
+        job's entry stays."""
+        with self._limits.lock:
+            with self._database_manager().reader() as db:
+                jobs = [
+                    str(job.get("job"))
+                    for job in _jobs(self._state(db))
+                    if job.get("credential") == credential_id
+                ]
+            if not jobs:
+                return 0
+            cancelled, running = self._limits.cancel_queued(jobs)
+            with self._database_manager().unit_of_work() as db:
+                state = self._state(db)
+                state["full_jobs"] = [
+                    job
+                    for job in _jobs(state)
+                    if job.get("credential") != credential_id
+                    or job.get("job") in running
+                ]
+                self._key_values.set(db, _STATE_KEY, json.dumps(state))
+            return cancelled
 
     def budget_use(self, db: Any) -> dict[str, Any]:
         """Today's use of each domain budget, counts only (#4401)."""

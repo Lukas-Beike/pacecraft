@@ -7,6 +7,7 @@ from typing import Any
 from backend.athlete.local_date import LocalDate
 from backend.canonical.labels import provider_name
 from backend.canonical.vocabulary import ProviderId
+from backend.coach.authorization import MCP_SOURCE_MESSAGE_ID
 from backend.coach.proposal_models import (
     COACH_ACTION_TYPES,
     LOCAL_COACH_WRITE_TOOLS,
@@ -99,6 +100,11 @@ def _validate_remote_coach_write(payload: dict[str, Any]) -> None:
         and 1 <= len(source_ids) <= 24
         and all(type(value) is int and value > 0 for value in source_ids)
         and len(source_ids) == len(set(source_ids))
+    ) or (
+        # A full MCP credential's bounded sync names no athlete message (#4402).
+        isinstance(intent, dict)
+        and intent.get("mcp_full") is True
+        and source_ids == [MCP_SOURCE_MESSAGE_ID]
     )
     if (
         tool not in REMOTE_COACH_WRITE_TOOLS
