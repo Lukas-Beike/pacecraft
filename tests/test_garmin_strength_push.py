@@ -29,6 +29,7 @@ from backend.coach.proposal_creation import (
 from backend.db import DatabaseManager, row_factory
 from backend.db.remote_links import RemoteLink, RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
+from backend.diagnostics.plan_sync import summarize_garmin_own_workouts
 from backend.errors import AppError
 from backend.planning import planned_units, session_focus, strength_structure
 from backend.planning.garmin_orphans import find_orphans, removal_entries
@@ -191,6 +192,7 @@ class MappingTests(unittest.TestCase):
                     "warmup",
                     "BENCH_PRESS",
                     "INCLINE_BARBELL_BENCH_PRESS",
+                    "reps",
                     12.0,
                     1.0,
                     20.0,
@@ -199,11 +201,20 @@ class MappingTests(unittest.TestCase):
                     "interval",
                     "BENCH_PRESS",
                     "INCLINE_BARBELL_BENCH_PRESS",
+                    "reps",
                     8.0,
                     3.0,
                     40.0,
                 ),
-                ("interval", "TRICEPS_EXTENSION", "BODY_WEIGHT_DIP", 10.0, 4.0, None),
+                (
+                    "interval",
+                    "TRICEPS_EXTENSION",
+                    "BODY_WEIGHT_DIP",
+                    "reps",
+                    10.0,
+                    4.0,
+                    None,
+                ),
             ],
             mapping.workout_exercise_steps(document),
         )
@@ -272,11 +283,128 @@ class MappingTests(unittest.TestCase):
         self.assertNotIn("weightValue", plank["workoutSteps"][0])
         self.assertEqual(
             [
-                ("interval", "SQUAT", "BARBELL_BACK_SQUAT", 5.0, 4.0, 80.0),
-                ("interval", "PLANK", "SIDE_PLANK", 1.0, 2.0, None),
+                ("interval", "SQUAT", "BARBELL_BACK_SQUAT", "reps", 5.0, 4.0, 80.0),
+                ("interval", "PLANK", "SIDE_PLANK", "reps", 1.0, 2.0, None),
             ],
             mapping.workout_exercise_steps(document),
         )
+
+    def test_a_hold_ends_on_time_and_a_per_side_set_is_a_left_and_a_right_step(
+        self,
+    ) -> None:
+        # #4453: a Copenhagen plank of 3 x 30 s per side, a plank of 45 s and
+        # Bulgarian split squats of 3 x 8 per side with one warm-up set.
+        copenhagen = {
+            "name": "Copenhagen Plank",
+            "garmin_exercise": "Side Plank",
+            "sets": 3,
+            "seconds": 30,
+            "per_side": True,
+            "rest_s": 60,
+            "note": "ruhig atmen",
+        }
+        hold = {"name": "Plank", "sets": 3, "seconds": 45}
+        split = {
+            "name": "Bulgarian Split Squat",
+            "sets": 3,
+            "reps": 8,
+            "per_side": True,
+            "kg": 12,
+            "warmup": {"sets": 1, "reps": 10},
+        }
+        document = mapping.strength_workout(
+            name="Rumpf", description="", exercises=[copenhagen, hold, split]
+        )
+        side, plank, warmup, working = document["workoutSegments"][0]["workoutSteps"]
+        left, right, rest = side["workoutSteps"]
+        self.assertEqual(3, side["numberOfIterations"])
+        for step, note in (
+            (left, "links · ruhig atmen"),
+            (right, "rechts · ruhig atmen"),
+        ):
+            self.assertEqual(
+                ("time", 30.0, note),
+                (
+                    step["endCondition"]["conditionTypeKey"],
+                    step["endConditionValue"],
+                    step["description"],
+                ),
+            )
+        self.assertEqual(
+            ("rest", 60.0), (rest["stepType"]["stepTypeKey"], rest["endConditionValue"])
+        )
+        self.assertEqual(
+            ("time", 45.0),
+            (
+                plank["workoutSteps"][0]["endCondition"]["conditionTypeKey"],
+                plank["workoutSteps"][0]["endConditionValue"],
+            ),
+        )
+        self.assertEqual(
+            [["links", "rechts"], ["links", "rechts"]],
+            [
+                [step["description"] for step in group["workoutSteps"]]
+                for group in (warmup, working)
+            ],
+        )
+        orders = [
+            order
+            for group in (side, plank, warmup, working)
+            for order in (
+                group["stepOrder"],
+                *(step["stepOrder"] for step in group["workoutSteps"]),
+            )
+        ]
+        self.assertEqual(list(range(1, 13)), orders)
+        self.assertEqual(
+            [
+                ("interval", "PLANK", "SIDE_PLANK", "time", 30.0, 3.0, None),
+                ("interval", "PLANK", "SIDE_PLANK", "time", 30.0, 3.0, None),
+                ("interval", "PLANK", "PLANK", "time", 45.0, 3.0, None),
+                (
+                    "warmup",
+                    "LUNGE",
+                    "DUMBBELL_BULGARIAN_SPLIT_SQUAT",
+                    "reps",
+                    10.0,
+                    1.0,
+                    None,
+                ),
+                (
+                    "warmup",
+                    "LUNGE",
+                    "DUMBBELL_BULGARIAN_SPLIT_SQUAT",
+                    "reps",
+                    10.0,
+                    1.0,
+                    None,
+                ),
+                (
+                    "interval",
+                    "LUNGE",
+                    "DUMBBELL_BULGARIAN_SPLIT_SQUAT",
+                    "reps",
+                    8.0,
+                    3.0,
+                    12.0,
+                ),
+                (
+                    "interval",
+                    "LUNGE",
+                    "DUMBBELL_BULGARIAN_SPLIT_SQUAT",
+                    "reps",
+                    8.0,
+                    3.0,
+                    12.0,
+                ),
+            ],
+            mapping.workout_exercise_steps(document),
+        )
+        # Garmin turning a hold into reps fails the read-back check.
+        saved = json.loads(json.dumps(document))
+        step = saved["workoutSegments"][0]["workoutSteps"][1]["workoutSteps"][0]
+        step["endCondition"] = dict(mapping._REPS_END)
+        self.assertFalse(mapping.exercise_steps_match(saved, document))
 
     def test_the_read_back_compares_reps_sets_and_weight_in_kilograms(self) -> None:
         sent = mapping.strength_workout(name="Kraft", description="", exercises=[SQUAT])
@@ -993,6 +1121,24 @@ class PushTests(PushHarness):
             db.execute("UPDATE planned_units SET tombstone=1 WHERE local_id=?", (U1,))
             db.execute("DELETE FROM planned_units WHERE local_id=?", (U2,))
         self.assertEqual({U1, U2}, set(self.orphan_ids()))
+        # #4456: the diagnostics count both links, the deleted one without a day.
+        with self.database_manager.reader() as db:
+            self.assertEqual(
+                {
+                    "total": 2,
+                    "past": 0,
+                    "future": 1,
+                    "without_day": 1,
+                    "orphans": 2,
+                    "future_days": {
+                        "days_0_6": 1,
+                        "days_7_13": 0,
+                        "days_14_27": 0,
+                        "days_28_plus": 0,
+                    },
+                },
+                summarize_garmin_own_workouts(db, TODAY),
+            )
 
         result = self.service.sync(
             {"entries": removal_entries(find_orphans_listed(self.database_manager))}

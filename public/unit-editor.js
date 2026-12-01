@@ -73,8 +73,16 @@ function unitStepsMinutes(rows) {
 
 function unitExerciseRow(item = {}) {
   const load = ["kg", "pct_1rm", "rpe", "rir"].find((key) => item[key] != null) || "";
-  const base = { name: "", sets: 3, reps: 8, kg: null, pct_1rm: null, rpe: null, rir: null, rest_s: null, warmup: null, note: null, garmin_exercise: null, ...item };
-  return { base, load, shown: load, amount: load ? String(item[load]) : "" };
+  const base = { name: "", sets: 3, reps: 8, seconds: null, per_side: null, kg: null, pct_1rm: null, rpe: null, rir: null, rest_s: null, warmup: null, note: null, garmin_exercise: null, ...item };
+  // A hold counts seconds instead of reps (#4453); the row keeps both, so switching back restores the other.
+  return { base, load, shown: load, amount: load ? String(item[load]) : "", timed: base.seconds != null, reps: base.reps ?? 8, seconds: base.seconds ?? 30 };
+}
+
+// Sets and their amount as the server writes them: 4x5, 3x45 s or 3x8 pro Seite.
+function unitExerciseAmount(item) {
+  const amount = item.seconds == null ? item.reps : `${item.seconds} s`;
+  const side = item.per_side ? " pro Seite" : "";
+  return `${item.sets}x${amount}${side}`;
 }
 
 // The row edits one load; a further stored one (kg beside an RPE) stays as it is.
@@ -87,7 +95,9 @@ function unitExercises(rows) {
       if (row.load !== "kg") for (const key of ["pct_1rm", "rpe", "rir"]) loads[key] = null;
       loads[row.load] = row.amount === "" ? null : Number(row.amount);
     }
-    return { ...row.base, name: row.base.name.trim(), ...loads };
+    // A hold takes no warm-up sets (they count reps), so switching to seconds drops a stored one.
+    const amount = row.timed ? { reps: null, seconds: row.seconds, warmup: null } : { reps: row.reps, seconds: null };
+    return { ...row.base, name: row.base.name.trim(), ...amount, per_side: row.base.per_side ? true : null, ...loads };
   });
 }
 
@@ -115,7 +125,7 @@ function unitContentFields(editor) {
   if (editor.sport === "WeightTraining") {
     const structure = unitExercises(editor.exercises);
     // The server writes the text from the exercises; the lines only name them.
-    return { strength_intensity: editor.intensity || null, strength_structure: structure, description: structure.map((item) => `${item.name}: ${item.sets}x${item.reps}`).join("\n"), duration_minutes: Number(editor.duration) };
+    return { strength_intensity: editor.intensity || null, strength_structure: structure, description: structure.map((item) => `${item.name}: ${unitExerciseAmount(item)}`).join("\n"), duration_minutes: Number(editor.duration) };
   }
   const text = editor.textMode ? editor.text.trim() : unitStepsText(editor.rows);
   return { strength_intensity: null, description: text, duration_minutes: editor.textMode ? Number(editor.duration) : unitStepsMinutes(editor.rows) };
@@ -241,18 +251,23 @@ function unitExerciseList(editor, redraw) {
   for (const row of editor.exercises) {
     const name = h("input", { type: "text", maxLength: 80, value: row.base.name, placeholder: "Übung", "aria-label": "Übung" });
     name.addEventListener("input", () => { row.base.name = name.value; });
-    const numbers = [["sets", "Sätze", 1, 10], ["reps", "Wiederholungen", 1, 100]].map(([key, label, min, max]) => {
-      const input = h("input", { type: "number", min, max, inputmode: "numeric", value: row.base[key], "aria-label": label });
-      input.addEventListener("input", () => { row.base[key] = Number(input.value) || min; });
-      return input;
-    });
+    const sets = h("input", { type: "number", min: 1, max: 10, inputmode: "numeric", value: row.base.sets, "aria-label": "Sätze" });
+    sets.addEventListener("input", () => { row.base.sets = Number(sets.value) || 1; });
+    const [key, label, min, max] = row.timed ? ["seconds", "Sekunden", 5, 600] : ["reps", "Wiederholungen", 1, 100];
+    const count = h("input", { type: "number", min, max, inputmode: "numeric", value: row[key], "aria-label": label });
+    count.addEventListener("input", () => { row[key] = Number(count.value) || min; });
+    const mode = unitChips(`Zählung ${editor.exercises.indexOf(row) + 1}`, [["reps", "Wdh."], ["seconds", "Sek."]], key, (value) => { row.timed = value === "seconds"; redraw(); });
+    const side = h("input", { type: "checkbox", checked: Boolean(row.base.per_side) });
+    side.addEventListener("change", () => { row.base.per_side = side.checked; });
+    // The side is its own choice, beside the reps/seconds radio group rather than in it.
+    const choices = h("div", "chip-group", mode, h("label", "chip", side, h("span", null, "pro Seite")));
     const load = h("select", { "aria-label": "Last" }, UNIT_LOADS.map(([value, label]) => h("option", { value, selected: value === row.load }, label)));
     const amount = h("input", { type: "number", min: 0, step: "any", inputmode: "decimal", value: row.amount, disabled: !row.load, "aria-label": "Wert der Last" });
     load.addEventListener("change", () => { row.load = load.value; amount.disabled = !row.load; if (!row.load) { amount.value = ""; } row.amount = amount.value; });
     amount.addEventListener("input", () => { row.amount = amount.value; });
     const remove = messageActionButton("trash", "Übung entfernen");
     remove.addEventListener("click", () => { editor.exercises.splice(editor.exercises.indexOf(row), 1); redraw(); });
-    list.append(h("li", "unit-exercise", name, h("div", "unit-row", ...numbers, remove), h("div", "unit-row", load, amount)));
+    list.append(h("li", "unit-exercise", name, h("div", "unit-row", sets, count, remove), choices, h("div", "unit-row", load, amount)));
   }
   return list;
 }

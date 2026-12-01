@@ -128,6 +128,11 @@ SECTION_FIELDS = {
         r"status|garmin\.(units|changed_since_push|without_structure|one_exercise"
         r"|several_exercises|with_kg)|intervals\.(units|without_structure)"
     ),
+    # The app's own Garmin workouts by day, and their orphans (#4456).
+    "garmin_own_workouts": re.compile(
+        r"status|total|past|future|without_day|orphans"
+        r"|future_days\.days_(0_6|7_13|14_27|28_plus)"
+    ),
     # Past Garmin days without daily calories (#3157).
     "garmin_daily_calories": re.compile(
         r"status|days|complete|partial|without_calories|without_summary"
@@ -166,11 +171,15 @@ SECTION_FIELDS = {
     # The Coach's current_performance blocks by size, counts only (#4323).
     "coach_current_performance": re.compile(r"[a-z0-9_]+"),
     # The energy table's basis and its formula rows' body fat (#3100, #3336, #3362).
-    "energy_balance": re.compile(
+    # An alternation of exact field names; it grows by one name per field (#4455).
+    "energy_balance": re.compile(  # NOSONAR - python:S5843, an allow-list of names
         r"status|latest_window_(complete_days|weighins|insufficient)|windows"
         r"|windows_with_estimate|calibration_windows|days|logged_days|flagged_days"
         r"|weighins|sessions|unpriced_sessions|rmr_source|skinfolds_with_body_fat"
         r"|newest_skinfold_age_days|body_resolved|body_missing|body_source"
+        # Every skinfold measurement and the body fat's kind and age (#4455).
+        r"|skinfold_measurements|newest_measurement_age_days|body_fat_kind"
+        r"|body_fat_age_days"
         r"|body_source_windows\.(skinfold|entered|device|none)"
         r"|today_resting_days_back"
         # Formulas whose learned everyday fit lies below 0 (#3577).
@@ -316,6 +325,9 @@ STATES |= {
     "skinfold",
     "entered",
     "device",
+    # The body fat's kind: a skinfold measurement or a dated profile value (#4455).
+    "measurement",
+    "profile",
     # NEAT's step length source (#3611).
     "walks",
     "height",

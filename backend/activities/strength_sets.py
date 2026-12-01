@@ -20,7 +20,9 @@ small alias list). A planned exercise without a known category is ``unknown``,
 never a miss; so is one whose category was not recognized in a session that
 has unrecognized sets. A planned exercise counts its sets by reps (athlete,
 #3521): done reps over planned reps, each set at most 1, so 12 of 15 counts 0.8;
-a set without reported reps counts as done, as nothing shows it fell short.
+a set without reported reps counts as done, as nothing shows it fell short. A
+planned hold counts its sets by seconds the same way, and a per-side exercise
+expects each set twice, left and right (#4453).
 The plan is the structure the athlete trained: a version the unit had at the
 session's start (``trained_structure``), never a later edit.
 """
@@ -125,6 +127,7 @@ def strength_summary(item: StoredDetailSet, *, set_list: bool) -> dict[str, Any]
     reps = [s.reps for s in active if s.reps is not None]
     volume = [s.reps * s.weight_kg for s in active if s.reps and s.weight_kg]
     by_category: dict[str, list[int | None]] = {}
+    seconds_by_category: dict[str, list[int | None]] = {}
     unrecognized = 0
     for item_set in active:
         category = item_set.exercise_category
@@ -132,6 +135,9 @@ def strength_summary(item: StoredDetailSet, *, set_list: bool) -> dict[str, Any]
             unrecognized += 1
         else:
             by_category.setdefault(category.value, []).append(item_set.reps)
+            seconds_by_category.setdefault(category.value, []).append(
+                None if item_set.duration_s is None else round(item_set.duration_s)
+            )
     summary: dict[str, Any] = {
         "source": detail.source.value,
         "provider": item.provider,
@@ -140,9 +146,10 @@ def strength_summary(item: StoredDetailSet, *, set_list: bool) -> dict[str, Any]
         "volume_kg": round(sum(volume), 1) if volume else None,
         "leg": _leg(group["category"] for group in exercises),
         "upper": _upper(group["category"] for group in exercises),
-        # Reps per recognized category over every active set, for the plan
-        # comparison; the exercise list below is bounded for display.
+        # Reps and seconds per recognized category over every active set, for
+        # the plan comparison; the exercise list below is bounded for display.
         "by_category": by_category,
+        "seconds_by_category": seconds_by_category,
         "unrecognized_sets": unrecognized,
         "exercises": [
             _exercise_entry(group, set_list=set_list)
@@ -321,14 +328,24 @@ def plan_comparison(
     """Planned against executed sets per exercise, or None without a usable side.
 
     Executed sets of one category go to the planned exercises of that category
-    in plan order. ``completed_sets`` counts each set by done over planned reps,
-    at most 1 (#3521); ``percentage`` is its share of the planned sets of the
-    matched exercises; None when nothing matched.
+    in plan order. ``completed_sets`` counts each set by done over planned reps
+    or seconds, at most 1 (#3521); ``percentage`` is its share of the expected
+    sets (planned sets, twice per side) of the matched exercises; None when
+    nothing matched.
     """
     by_category = summary.get("by_category")
     if not structure or not isinstance(by_category, Mapping) or not by_category:
         return None
-    pools = {key: list(value) for key, value in by_category.items()}
+    seconds = summary.get("seconds_by_category")
+    seconds = seconds if isinstance(seconds, Mapping) else {}
+    pools = {
+        key: [
+            (reps, held[index] if index < len(held) else None)
+            for index, reps in enumerate(value)
+        ]
+        for key, value in by_category.items()
+        for held in [list(seconds.get(key) or [])]
+    }
     unrecognized = bool(summary.get("unrecognized_sets"))
     rows: list[dict[str, Any]] = []
     planned_total = 0
@@ -336,7 +353,7 @@ def plan_comparison(
     for item in structure:
         rows.append(row := _planned_row(item, pools, unrecognized=unrecognized))
         if row["status"] == "matched":
-            planned_total += row["planned_sets"]
+            planned_total += row["expected_sets"]
             done_total += row["completed_sets"]
     return {
         "basis": "strength_sets",
@@ -351,18 +368,23 @@ def plan_comparison(
 
 def _planned_row(
     item: Mapping[str, Any],
-    pools: dict[str, list[int | None]],
+    pools: dict[str, list[tuple[int | None, int | None]]],
     *,
     unrecognized: bool,
 ) -> dict[str, Any]:
     category = planned_category(item)
     planned_sets = int(item.get("sets") or 0)
-    planned_reps = int(item.get("reps") or 0)
+    # A hold plans seconds instead of reps; the executed pair is (reps, seconds).
+    amount = 1 if item.get("seconds") is not None else 0
+    planned = int(item.get(("reps", "seconds")[amount]) or 0)
+    sides = 2 if item.get("per_side") else 1
     row: dict[str, Any] = {
         "name": item.get("name"),
         "category": None if category is None else category.value,
         "planned_sets": planned_sets,
-        "planned_reps": planned_reps,
+        "planned_reps": item.get("reps"),
+        "planned_seconds": item.get("seconds"),
+        "per_side": sides == 2,
         "planned_kg": item.get("kg"),
     }
     pool = [] if category is None else pools.get(category.value, [])
@@ -377,23 +399,26 @@ def _planned_row(
     # working sets count as warm-ups, so a skipped warm-up costs no working set.
     warmup = item.get("warmup")
     warmup_sets = int(warmup.get("sets") or 0) if isinstance(warmup, Mapping) else 0
-    skip = min(warmup_sets, max(0, len(pool) - planned_sets))
+    expected = planned_sets * sides
+    skip = min(warmup_sets * sides, max(0, len(pool) - expected))
     pool = pool[skip:]
-    taken, pools[category.value] = pool[:planned_sets], pool[planned_sets:]
+    taken, pools[category.value] = pool[:expected], pool[expected:]
     return {
         **row,
         "status": "matched",
+        "expected_sets": expected,
         "done_sets": len(taken),
         "completed_sets": round(
-            sum(_set_share(reps, planned_reps) for reps in taken), 2
+            sum(_set_share(pair[amount], planned) for pair in taken), 2
         ),
-        "reps": taken,
+        "reps": [reps for reps, _held in taken],
+        "seconds": [held for _reps, held in taken],
     }
 
 
-def _set_share(reps: int | None, planned_reps: int) -> float:
-    """One set's share of the plan: done over planned reps, at most 1 (#3521);
-    a set without reported reps or a plan without reps counts as done."""
-    if reps is None or planned_reps <= 0:
+def _set_share(done: int | None, planned: int) -> float:
+    """One set's share of the plan: done over planned reps or seconds, at most 1
+    (#3521); a set without a reported value or a plan without one counts as done."""
+    if done is None or planned <= 0:
         return 1.0
-    return min(reps, planned_reps) / planned_reps
+    return min(done, planned) / planned

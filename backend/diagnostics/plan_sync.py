@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from typing import Any
 
 from backend.canonical.vocabulary import ProviderId, RemoteEntityKind, Sport
 from backend.db import planning_store
 from backend.db.repositories import KeyValueRepository
 from backend.planning.exercise_mappings import remembered_exercises
+from backend.planning.garmin_orphans import find_orphans
 from backend.planning.push_state import garmin_fingerprint, skips_intervals
+from backend.planning.repository import parse_payload
 from backend.planning.sport import planned_sport_environment
 from backend.sync.garmin_strength_push import APP_WORKOUT_CLEANUP_KEY
 from backend.sync.jobs import list_jobs, status_counts, stuck_counts
@@ -119,6 +122,46 @@ def summarize_garmin_removal(db: Any) -> dict[str, Any]:
         "last_run_at": last_run if isinstance(last_run, str) else None,
         "last_outcome": outcome if outcome in _OUTCOMES else None,
         "past_links_pending": _count(state.get("pending")),
+    }
+
+
+def summarize_garmin_own_workouts(db: Any, today: date) -> dict[str, Any]:
+    """Counts only: the Garmin workouts this app sent and still links (#4456).
+
+    One link per unit, so a unit never counts twice; ``past`` are the links the
+    removal after a refresh still has to take, ``without_day`` those of units
+    deleted for good, which carry no day, and ``orphans`` every link whose unit
+    can no longer be sent (``planning.garmin_orphans``). ``future_days`` splits
+    the links from ``today`` on by how far ahead their day lies.
+    """
+    days = {"days_0_6": 0, "days_7_13": 0, "days_14_27": 0, "days_28_plus": 0}
+    counts = {"total": 0, "past": 0, "future": 0, "without_day": 0}
+    for row in planning_store.garmin_link_rows(
+        db, ProviderId.GARMIN.value, RemoteEntityKind.PLANNED_UNIT.value
+    ):
+        counts["total"] += 1
+        payload = parse_payload(row["payload"]) if row["unit_id"] else None
+        try:
+            ahead = (
+                date.fromisoformat(str((payload or {}).get("date") or "")[:10]) - today
+            ).days
+        except ValueError:
+            counts["without_day"] += 1
+            continue
+        if ahead < 0:
+            counts["past"] += 1
+            continue
+        counts["future"] += 1
+        band = next(
+            (key for key, last in (("days_0_6", 6), ("days_7_13", 13),
+             ("days_14_27", 27)) if ahead <= last),
+            "days_28_plus",
+        )  # fmt: skip
+        days[band] += 1
+    return {
+        **counts,
+        "orphans": find_orphans(db, today, limit=0)[1],
+        "future_days": days,
     }
 
 

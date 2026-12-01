@@ -851,12 +851,27 @@ class SkinfoldBodyTests(unittest.TestCase):
                 "newest_skinfold_age_days": 0,
                 "body_resolved": True,
                 "body_missing": None,
+                # #4455: the measurement without a body fat counts too.
+                "skinfold_measurements": 2,
+                "newest_measurement_age_days": 0,
+                "body_fat_kind": "measurement",
+                "body_fat_age_days": 0,
             },
             {key: resolved[key] for key in SKINFOLD_KEYS},
         )
         missing = energy_basis(None, skinfold_sources([]), DAY3)
         self.assertEqual(
-            (0, None, False, "no_skinfold"), tuple(missing[k] for k in SKINFOLD_KEYS)
+            (0, None, False, "no_skinfold", 0, None, None, None),
+            tuple(missing[k] for k in SKINFOLD_KEYS),
+        )
+        # #4455: newer folds without a body fat leave a dated profile skinfold
+        # in effect; the diagnostics say so.
+        src = skinfold_sources([folds_on(DAY2, None)])
+        src = replace(src, body_fat=lambda _db, _s, _e: {DAY1: 14.3})
+        stale = energy_basis(None, src, DAY3)
+        self.assertEqual(
+            (0, None, True, None, 1, 0, "profile", 1),
+            tuple(stale[k] for k in SKINFOLD_KEYS),
         )
 
 
@@ -1046,6 +1061,10 @@ SKINFOLD_KEYS = (
     "newest_skinfold_age_days",
     "body_resolved",
     "body_missing",
+    "skinfold_measurements",
+    "newest_measurement_age_days",
+    "body_fat_kind",
+    "body_fat_age_days",
 )
 
 

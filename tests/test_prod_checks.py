@@ -608,6 +608,11 @@ class ProdChecksTests(unittest.TestCase):
                 "body_source_windows": {"skinfold": 0, "device": 2, "entered": 9},
                 "skinfolds_with_body_fat": 0,
                 "newest_skinfold_age_days": None,
+                # #4455: every measurement and the body fat's kind and age.
+                "skinfold_measurements": 3,
+                "newest_measurement_age_days": 0,
+                "body_fat_kind": "profile",
+                "body_fat_age_days": 17,
                 "today_resting_days_back": 1,
                 # #3577: formulas whose learned everyday fit lies below 0.
                 "learned_everyday_negative": 1,
@@ -656,6 +661,10 @@ class ProdChecksTests(unittest.TestCase):
             f'{prefix}rmr_source "{RESTING_FROM_SKINFOLDS}"',
             f'{prefix}latest_window_insufficient "weight_span"',
             f"{prefix}newest_skinfold_age_days null",
+            f"{prefix}skinfold_measurements 3",
+            f"{prefix}newest_measurement_age_days 0",
+            f'{prefix}body_fat_kind "profile"',
+            f"{prefix}body_fat_age_days 17",
             f"{prefix}today_resting_days_back 1",
             f"{prefix}learned_everyday_negative 1",
             f"{prefix}learned_everyday_state.provisional 1",
@@ -792,6 +801,15 @@ class ProdChecksTests(unittest.TestCase):
                 "intervals": {"units": 2, "without_structure": 1},
                 "unit_name": "text never printed",
             },
+            "garmin_own_workouts": {
+                "total": 5,
+                "past": 1,
+                "future": 3,
+                "without_day": 1,
+                "orphans": 2,
+                "future_days": {"days_0_6": 2, "days_28_plus": 1},
+                "unit_name": "text never printed",
+            },
             "garmin_body_push": {
                 "sent": 3,
                 "removed": 0,
@@ -903,6 +921,10 @@ class ProdChecksTests(unittest.TestCase):
             "garmin_strength_push": [
                 "garmin.several_exercises 1", "garmin.units 2", "garmin.with_kg 1",
                 "intervals.units 2", "intervals.without_structure 1",
+            ],
+            "garmin_own_workouts": [
+                "future 3", "future_days.days_0_6 2", "future_days.days_28_plus 1",
+                "orphans 2", "past 1", "total 5", "without_day 1",
             ],
             "backup": [
                 "age_hours 3.5", "bytes 4096", "known true", "verified true",

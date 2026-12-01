@@ -712,7 +712,11 @@ The system SHALL take the current weight and body fat only from the body records
 - **WHEN** the only weight is Wahoo's stored profile weight
 - **THEN** the current weight is missing; Wahoo's stored weight never counts as a weigh-in (#3557).
 
-Evidence: `backend/athlete/body_records.py:read_current_body`, `backend/athlete/body_records.py:body_fat_on`, `backend/performance/current_metrics.py:_performance_body_metrics`, `backend/nutrition/macro_context.py:body_weight`; `tests/test_performance_current_metrics.py::test_the_profile_and_wahoo_weight_and_the_profile_body_fat_are_no_source`, `tests/test_body_records.py::CurrentBodyTests`, `tests/test_performance_canonical_current_metrics.py::CurrentBodyReadTests`, `tests/test_energy_inputs.py::BodyFatFallbackTests`, `tests/test_nutrition_macro_ranges.py::test_body_weight_keeps_its_source_and_has_no_profile_fallback`.
+#### Scenario: The body fat history shows the skinfold measurements
+- **WHEN** Körper holds a skinfold measurement with a body fat on a day that also has an entered body fat or Garmin's copy of its push
+- **THEN** the body history shows the measurement's body fat on that day, labelled "Hautfalten", so the KFA row, the lean mass, the energy rows and the Coach name the same newest measurement (#4455).
+
+Evidence: `backend/performance/canonical_body.py:read_body_inputs`, `tests/test_performance_canonical_body_history.py:test_a_skinfold_measurement_wins_its_day_over_garmins_echo`, `backend/athlete/body_records.py:read_current_body`, `backend/athlete/body_records.py:body_fat_on`, `backend/performance/current_metrics.py:_performance_body_metrics`, `backend/nutrition/macro_context.py:body_weight`; `tests/test_performance_current_metrics.py::test_the_profile_and_wahoo_weight_and_the_profile_body_fat_are_no_source`, `tests/test_body_records.py::CurrentBodyTests`, `tests/test_performance_canonical_current_metrics.py::CurrentBodyReadTests`, `tests/test_energy_inputs.py::BodyFatFallbackTests`, `tests/test_nutrition_macro_ranges.py::test_body_weight_keeps_its_source_and_has_no_profile_fallback`.
 
 ### Requirement: Performance inputs come from canonical observations only
 The system SHALL read the performance inputs only from canonical observations and activity summaries; the body history carries Garmin weight and body fat. Performance readers SHALL NOT read snapshot wellness rows or stored Intervals.icu wellness days. Without canonical inputs these values SHALL be absent.

@@ -66,6 +66,8 @@ function renderNutritionSegments(route) {
   const week = route === "nutrition/week";
   const products = route === "nutrition/products";
   const body = route === "nutrition/body";
+  // A failed skinfold read is read again on the next visit of Körper (#4455).
+  if (body) forgetFailedSkinfolds();
   const names = { "nutrition/diary": "Tagebuch", "nutrition/week": "Verlauf", "nutrition/body": "Körper", "nutrition/products": "Produkte" };
   document.querySelector("#nutritionRefreshButton").setAttribute("aria-label", `Ernährung aktualisieren: ${names[route] || "Tagebuch"}`);
   document.querySelector("#nutritionDiary").hidden = week || products || body;
@@ -1291,17 +1293,17 @@ async function useNutritionProduct(product, edit = null) {
   const status = document.querySelector("#nutritionProductUseStatus");
   // A save still running from an earlier open keeps no spinner on the reopened dialog (#4268).
   setSaving(addButton, false);
-  select.replaceChildren(...NUTRITION_NEW_MEALS.map(([type, label]) => h("option", { value: type ? `new:${type}` : "", selected: !type }, label))); addButton.disabled = true; status.textContent = "";
+  select.replaceChildren(...NUTRITION_NEW_MEALS.map(([type, label]) => h("option", { value: type ? `new:${type}` : "", selected: !type }, label))); status.textContent = "";
   // A queued meal keeps its stored type: no choice of a new or an existing meal, no Coach draft.
   select.closest("label").hidden = Boolean(edit);
   document.querySelector("#nutritionProductUseCoach").hidden = Boolean(edit);
   if (edit) {
     amount.value = edit.payload.amount;
     for (const chip of document.querySelectorAll("#nutritionProductUseSizes input")) chip.checked = Number(chip.value) === Number(amount.value);
-    addButton.disabled = false;
     dialog.showModal();
     return;
   }
+  // The button never waits for the meals below: the default, a new snack, needs no read (#4450).
   dialog.showModal();
   const generation = state.sessionGeneration;
   try {
@@ -1312,8 +1314,6 @@ async function useNutritionProduct(product, edit = null) {
     }
   } catch (error) {
     if (generation === state.sessionGeneration && useSequence === nutritionProductUseSequence) status.textContent = `Mahlzeiten konnten nicht geladen werden: ${error.message}`;
-  } finally {
-    if (generation === state.sessionGeneration && useSequence === nutritionProductUseSequence) addButton.disabled = false;
   }
 }
 
@@ -1331,7 +1331,7 @@ function renderNutritionProductUseSizes(product, unit) {
   const choices = nutritionProductSizes(product).flatMap(({ size, amount }) => size === "portion"
     ? [["1 Portion", amount]]
     : [["½ Packung", amount / 2], ["1 Packung", amount]])
-    // The amount field takes steps of 0.1, so a chip fills a value it accepts.
+    // A chip shows its amount to one decimal.
     .map(([text, value]) => [text, Math.round(value * 10) / 10]);
   const portion = choices.find(([text]) => text === "1 Portion")?.[1];
   group.replaceChildren(...choices.map(([text, value]) => h("label", "chip",

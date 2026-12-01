@@ -289,6 +289,40 @@ class PlanComparisonTests(unittest.TestCase):
         self.assertEqual(comparison["exercises"][0]["completed_sets"], 2.8)
         self.assertEqual(comparison["percentage"], 93)
 
+    def test_a_hold_counts_seconds_and_a_per_side_set_counts_twice(self) -> None:
+        # #4453: 3 x 30 s per side expects 6 sets; 30, 30, 30, 30, 24, 15 s are
+        # 1 + 1 + 1 + 1 + 0.8 + 0.5 = 5.3 of 6. Split squats 2 x 8 per side,
+        # done 8, 8, 8, 4 = 3.5 of 4: 8.8 of 10 sets.
+        plank = ExerciseCategory.PLANK
+        lunge = ExerciseCategory.LUNGE
+        rows = [
+            (ACTIVE, plank, None, None, None, held) for held in (30, 30, 30, 30, 24, 15)
+        ] + [(ACTIVE, lunge, None, reps, 12.0, 40.0) for reps in (8, 8, 8, 4)]
+        summary = strength_summary(stored(set_list(rows)), set_list=False)
+        hold = {
+            **planned("Side Plank", "PLANK", "SIDE_PLANK", 3, 1),
+            "seconds": 30,
+            "per_side": True,
+        }
+        del hold["reps"]
+        split = {
+            **planned("Split Squat", "LUNGE", "DUMBBELL_BULGARIAN_SPLIT_SQUAT", 2, 8),
+            "per_side": True,
+        }
+        comparison = plan_comparison([hold, split], summary)
+        assert comparison is not None
+        side, lunges = comparison["exercises"]
+        self.assertEqual(
+            (side["planned_sets"], side["expected_sets"], side["planned_seconds"]),
+            (3, 6, 30),
+        )
+        self.assertIsNone(side["planned_reps"])
+        self.assertEqual(side["seconds"], [30, 30, 30, 30, 24, 15])
+        self.assertEqual(side["completed_sets"], 5.3)
+        self.assertEqual((lunges["expected_sets"], lunges["completed_sets"]), (4, 3.5))
+        self.assertEqual(comparison["planned_sets"], 10)
+        self.assertEqual(comparison["percentage"], 88)
+
     def test_a_session_keeps_the_plan_it_trained_after_a_later_edit(self) -> None:
         # #3521: version A (2 x 5) was trained at 18:00; the Coach changed it to B
         # (3 x 15) at 20:00. The session is compared with A, a later one with B.
