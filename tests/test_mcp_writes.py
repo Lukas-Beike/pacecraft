@@ -724,6 +724,56 @@ class McpWriteTests(unittest.TestCase):
         capped = self.call("apply_adaptive_replan", {**apply, "approved": True})
         self.assertEqual(capped["gate_reason"], "cap_exceeded")
 
+    def test_a_full_apply_syncs_its_new_illness_pause_with_its_dates(self) -> None:
+        _full(self)
+        reported = self.call(
+            "save_checkin",
+            {
+                "payload": {"checkin_date": "2026-09-07", "illness": "Erkältung"},
+                "_request": _request(["local_checkin"]),
+            },
+        )
+        self.assertTrue(reported["ok"], reported)
+        preview = self.call(
+            "preview_adaptive_replan", {"_request": _request(["adaptive_replan"])}
+        )
+        adjustment = preview["id"]
+        sync = {
+            "adjustment_id": adjustment,
+            "approved": True,
+            "sync_illness_to_intervals": True,
+            "_request": _request(
+                [f"adaptive_replan:{adjustment}", "intervals_sync"],
+                target="intervals",
+                remote_write=True,
+            ),
+        }
+        # Schreiben names no sync: the Coach's request check refuses it.
+        self.service._limits = _limits(self, "read_write")
+        denied = self.call("apply_adaptive_replan", sync)
+        self.assertEqual(denied["reason"], "remote_scope_denied")
+        _full(self)
+        with patch(
+            "backend.sync.adaptive.IllnessPauseSyncService.sync",
+            return_value={"status": "ok", "synced": 1},
+        ) as remote:
+            applied = self.call("apply_adaptive_replan", sync)
+        self.assertTrue(applied["ok"], applied)
+        remote.assert_called_once()
+        pause = applied["illness_pause"]
+        days = [
+            datetime.fromisoformat(pause[key]).strftime("%d.%m.")
+            for key in ("start_date", "end_date")
+        ]
+        self.assertEqual(
+            self.pushes[-1].body,
+            f"Über MCP: Vorschlag übernommen, Krankheitspause {days[0]}–{days[1]} "
+            "zu Intervals.icu synchronisiert",
+        )
+        # A remote sync and an approval: both caps are spent (#4432).
+        caps = _state()["full_caps"]
+        self.assertEqual((len(caps["remote"]), len(caps["approval"])), (1, 1))
+
     def test_the_authority_is_read_from_the_store_with_its_bound_client(self) -> None:
         store = McpCredentialStore(
             server.database_manager, server.APP.key_values, lambda: "fake-password-1"
@@ -806,8 +856,10 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(step["sync_job_ids"], [job])
         self.assertTrue(step["mcp_full"])
         self.assertIs(step["request"]["remote_write"], True)
-        # Outside 28 days: refused before a job.
-        _race("r2", "2026-10-20")
+        # A race in conflict: refused before a job, whatever the dates (#4432).
+        _race("r2", "2027-06-01")
+        with server.database_manager().unit_of_work() as db:
+            db.execute("UPDATE competitions SET sync_state='conflict' WHERE id='r1'")
         self.clock.value += mcp_writes.REPLAY_SECONDS + 1
         refused = self.call("sync_competitions", _sync())
         self.assertEqual(refused["reason"], "mcp_sync_bounds")

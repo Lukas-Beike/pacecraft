@@ -976,12 +976,11 @@ def _unit_id(index: int) -> str:
 
 
 class McpFullSyncBoundsTests(unittest.TestCase):
-    """A full MCP credential's sync (#4402): no card, units dated today to 28
-    days ahead (2026-11-09 to 2026-12-07 here), at most 14 deletions at
-    Intervals.icu and 7 removals of the app's own Garmin workouts. What the
-    client names is refused past those bounds before anything is queued; the
-    leftovers the server adds are filtered to them, and the rest is counted as
-    left for the app (#4424)."""
+    """A full MCP credential's sync (#4402, #4432): no card, at any date, at
+    most 14 deletions at Intervals.icu and 7 removals of the app's own Garmin
+    workouts. What the client names is refused past those bounds before
+    anything is queued; of the leftovers the server adds, the nearest are
+    carried within them and the rest is counted as left for the app (#4424)."""
 
     def setUp(self) -> None:
         self.flow = wire_card_flow(self)
@@ -1015,25 +1014,30 @@ class McpFullSyncBoundsTests(unittest.TestCase):
         skipped = run_in_turn(self.flow, _ride_sync(self.flow, WEEK[1][0]))
         self.assertEqual(0, skipped["sync_counts"]["created"])
 
-    def test_a_unit_the_client_names_outside_the_window_refuses_the_sync(
-        self,
-    ) -> None:
-        for day in ("2026-12-08", "2026-11-08"):
-            with self.subTest(day=day):
-                self.flow = wire_card_flow(self)
-                _add_unit(self.flow, _unit_id(903), day)
-                self.refused(_ride_sync(self.flow, _unit_id(903)))
-
-    def test_a_leftover_outside_the_window_waits_for_the_app(self) -> None:
-        near, late = _unit_id(904), _unit_id(905)
-        _add_unit(self.flow, near, "2026-11-21", archived=True, remote_event_id="e1")
-        _add_unit(self.flow, late, "2026-12-20", archived=True, remote_event_id="e2")
-        result = run_in_turn(self.flow, _ride_sync(self.flow, WEEK[4][0]))
+    def test_a_far_future_unit_and_leftover_are_synced(self) -> None:
+        far, late = _unit_id(903), _unit_id(905)
+        _add_unit(self.flow, far, "2027-05-01")
+        _add_unit(self.flow, late, "2027-04-20", archived=True, remote_event_id="e2")
+        result = run_in_turn(self.flow, _ride_sync(self.flow, far))
         self.assertEqual(
-            {"created": 1, "changed": 0, "deleted": 1, "left_for_app": 1},
+            {"created": 1, "changed": 0, "deleted": 1, "left_for_app": 0},
             result["sync_counts"],
         )
-        self.assertEqual({WEEK[4][0], near}, _queued_units(self.flow))
+        self.assertEqual({far, late}, _queued_units(self.flow))
+
+    def test_more_deletions_than_14_named_by_the_client_refuse_the_sync(
+        self,
+    ) -> None:
+        hidden = [_unit_id(300 + index) for index in range(15)]
+        for index, local_id in enumerate(hidden):
+            _add_unit(
+                self.flow,
+                local_id,
+                "2027-01-10",
+                archived=True,
+                remote_event_id=f"e-{index}",
+            )
+        self.refused(_ride_sync(self.flow, *hidden))
 
     def test_the_nearest_14_intervals_leftovers_go_and_the_rest_waits(self) -> None:
         for index in range(16):
@@ -1081,7 +1085,7 @@ class McpFullSyncBoundsTests(unittest.TestCase):
         # those in the window along with the chosen one, at most 7 in all.
         leftovers = [(_unit_id(910 + index), "2026-11-30") for index in range(7)]
         for case, extra, left in (
-            ("past day", [(_unit_id(904), "2026-11-01")], 1),
+            ("past day", [(_unit_id(904), "2026-11-01")], 0),
             ("seven", leftovers[:6], 0),
             ("eight", leftovers, 1),
         ):
@@ -1100,25 +1104,32 @@ class McpFullSyncBoundsTests(unittest.TestCase):
                     (counts["deleted"], counts["left_for_app"]),
                 )
 
-    def test_a_garmin_send_keeps_to_the_window(self) -> None:
-        # Gitar on #4422: a send, not only a removal, stays within the window.
+    def test_a_far_future_garmin_send_is_sent(self) -> None:
         late = _unit_id(950)
-        _add_unit(self.flow, late, "2026-12-20", type="WeightTraining")
-        self.refused(_garmin_send(self.flow, late))
+        _add_unit(self.flow, late, "2027-05-20", type="WeightTraining")
+        result = run_in_turn(self.flow, _garmin_send(self.flow, late))
+        self.assertEqual(1, result["sync_counts"]["created"])
 
-    def test_a_competition_sync_keeps_to_the_window(self) -> None:
-        # Not filtered (#4424): the competition push binds and pushes the whole
-        # manifest (mark_competitions_authoritative, the job's records), so a
-        # race outside the window still refuses the sync.
+    def test_the_whole_competition_manifest_goes_unless_a_race_conflicts(
+        self,
+    ) -> None:
+        # The competition push binds and pushes the whole manifest
+        # (mark_competitions_authoritative, the job's records), races months
+        # ahead included (#4432).
+        with self.flow.database.unit_of_work() as db:
+            db.execute(
+                "UPDATE competitions SET event_date='2027-08-01' WHERE id=?", (RACE,)
+            )
         result = run_in_turn(self.flow, _mcp(_competition_call(self.flow)))
         self.assertEqual(
             {"created": 1, "changed": 0, "deleted": 0, "left_for_app": 0},
             result["sync_counts"],
         )
+        # A race in conflict is resolved only in the app, never silently.
         self.flow = wire_card_flow(self)
         with self.flow.database.unit_of_work() as db:
             db.execute(
-                "UPDATE competitions SET event_date='2027-03-01' WHERE id=?", (RACE,)
+                "UPDATE competitions SET sync_state='conflict' WHERE id=?", (RACE,)
             )
         self.refused(_mcp(_competition_call(self.flow)))
 
