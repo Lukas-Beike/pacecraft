@@ -31,6 +31,8 @@ import hashlib
 import json
 from typing import Any
 
+from backend.coach.service import command_receipt
+from backend.db import coach_store
 from backend.db import snapshot_rows as rows_store
 from backend.db.repositories import KeyValueRepository
 from backend.db.snapshot_rows import Rows
@@ -253,13 +255,18 @@ class McpSnapshotStore:
         """How many of the rows ``ids`` of ``table`` that a sync deletes at its
         provider an MCP turn removed, per turn, newest first (#4438): a row
         its snapshot holds as removed, still as the call or a sync carrying
-        it left it (a competition's by its tombstone)."""
+        it left it (a competition's by its tombstone). An undone turn removed
+        nothing: the same row deleted again later is not its removal."""
         wanted = set(ids)
         turns: dict[str, int] = {}
         if not wanted:
             return turns
         current = rows_store.snapshot_rows(db, (table,))
         for key in self._key_values.keys_with_prefix(db, SNAPSHOT_PREFIX):
+            row = coach_store.command_row(db, key[len(SNAPSHOT_PREFIX) :])
+            receipt = command_receipt(row["receipt"]) if row is not None else {}
+            if (receipt.get("change_summary") or {}).get("undone_at"):
+                continue
             for row_id, item in _removals(self._calls(db, key), table):
                 if row_id in wanted and _since(current, table, row_id, item) != (
                     "changed"

@@ -1555,6 +1555,8 @@ class McpWriteTests(unittest.TestCase):
         )
         self.assertTrue(removed["ok"], removed)
         turn = removed["receipt"]["mcp_turn_id"]
+        with server.database_manager().reader() as db:
+            deleted = snapshot_rows.snapshot_rows(db)["planned_units"][unit]
         plan = {"entries": [{"library_workout_id": unit}]}
         garmin = {"entries": [{"library_workout_id": unit, "remove": True}]}
         caused = {"mcp_deleted": 1, "mcp_turns": [turn]}
@@ -1607,6 +1609,12 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(_bounds("start_intervals_plan_sync", plan)["created"], 1)
         send = {"entries": [{"library_workout_id": unit}]}
         self.assertEqual(_bounds("push_strength_to_garmin", send)["created"], 1)
+        # The same delete made again in the app is not the undone turn's
+        # (Gitar on #4442).
+        with server.database_manager().unit_of_work() as db:
+            snapshot_rows.restore_snapshot_row(db, "planned_units", unit, deleted)
+        again = _bounds("start_intervals_plan_sync", plan)
+        self.assertEqual((again["mcp_deleted"], again["mcp_turns"]), (0, []))
 
 
 def _checkin_illness() -> str:
