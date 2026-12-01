@@ -786,3 +786,45 @@ Evidence:
 - `backend/coach/write_gate.py:check_write`
 - `tests/test_mcp.py:SurfaceTests.test_a_tool_without_an_mcp_scope_is_never_offered`
 - `tests/test_mcp_writes.py:McpWriteTests.test_guards_keyed_on_the_athlete_stay_closed_for_mcp`
+
+### Requirement: CA21 MCP full authority
+The system SHALL decide a `full` MCP credential's calls with an authority marked `mcp_origin` and `mcp_full`, never `athlete_started` and without classifier (#4402), against `MCP_FULL_ALLOWED` inside `check_write`: bulk only for the named planning tools, approval only for `apply_adaptive_replan`; a tool its scope does not offer is denied in the gate, `remote_write` is forced off, and no delete, archive, illness override or illness clear is confirmed.
+
+#### Scenario: Allowlist from the tool specs
+- **WHEN** the deny matrix is generated from `TOOL_SPECS`
+- **THEN** every tool is either allowed by name with its kinds or denied, a new tool is denied by default, and `resolve_training_sync_conflict`, `undo_training_change`, `check_provider_connection`, the sync tools and the delete tools are denied
+
+#### Scenario: Whole plan and the one archive
+- **WHEN** a full credential commits or replaces a whole plan or changes more than 7 planning records within its caps
+- **THEN** `check_write` admits it with the plan guard and every request check; a replace names exactly one plan, the one superseded plan it may archive, and every removing action or archived status alias in `apply_training_changes`, `apply_training_patch` and `update_training_plan` is denied
+
+#### Scenario: A plan staged over MCP
+- **WHEN** a full credential stages a plan and a credential commits it
+- **THEN** no athlete message is required, the staged plan belongs to the staging credential's MCP conversation, and only that credential commits it (another gets 409 `artifact_conversation_conflict`); the in-app rule is unchanged
+
+#### Scenario: Approval
+- **WHEN** a full credential's `apply_adaptive_replan` names the latest stored preview, at most 30 minutes old and not yet applied, with `approved: true`
+- **THEN** it applies that preview once, unless it would end an approved illness pause or change the stage of the return after an illness (both stay in the app); any other preview or a call without `approved: true` is refused without effect, and records counted in the turn never make it bulk
+
+#### Scenario: Illness over MCP
+- **WHEN** an MCP plan write produces a blocking `illness_hard` finding, or an MCP check-in of any scope would end an illness the plan guard reads as reported
+- **THEN** it is refused with guidance naming the app; a check-in may still set or extend an illness
+
+Pending: the three remote sync tools and the refresh follow with their bounds (#4402 E3).
+
+Evidence:
+- `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService._require_mcp_approval`
+- `backend/coach/dialogue_plan_scope.py:CoachDialoguePlanScopeService.validate`
+- `backend/coach/mcp_writes.py:McpWriteService._execute`
+- `backend/coach/tool_specs.py:MCP_SCOPES`
+- `backend/coach/write_gate.py:MCP_FULL_ALLOWED`
+- `backend/coach/write_gate.py:check_write`
+- `tests/test_coach_adaptive_apply.py:CoachAdaptiveApplyTests.test_a_full_mcp_credential_names_a_fresh_preview_and_ends_no_pause`
+- `tests/test_coach_adaptive_apply.py:CoachAdaptiveApplyTests.test_a_full_mcp_credential_never_changes_an_illness_return_stage`
+- `tests/test_coach_dialogue_plan_scope.py:CoachDialoguePlanScopeServiceTests.test_an_mcp_draft_binds_only_to_an_mcp_request_and_is_never_explicit`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_every_removing_action_and_archived_status_is_denied`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_records_counted_in_the_turn_never_make_an_approval_bulk`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_the_deny_matrix_follows_the_tool_specs`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_named_preview_is_approved_once_within_its_cap`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_plan_staged_over_mcp_is_committed_only_by_its_credential`
+- `tests/test_mcp_writes.py:McpWriteTests.test_an_mcp_check_in_never_ends_a_reported_illness`

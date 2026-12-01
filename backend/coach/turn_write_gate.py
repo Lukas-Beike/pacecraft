@@ -12,6 +12,7 @@ from backend.coach.write_gate import (
     CLASSIFIER_INSTRUCTIONS,
     CLASSIFIER_SCHEMA,
     MCP_AUTHORITY,
+    MCP_FULL_AUTHORITY,
     REMOTE_DENIALS,
     REMOTE_GARMIN,
     REMOTE_INTERVALS,
@@ -23,6 +24,7 @@ from backend.coach.write_gate import (
     TurnAuthority,
     TurnGateState,
     build_turn_authority,
+    call_impact,
     check_write,
     classifier_input,
     count_records,
@@ -120,6 +122,11 @@ MCP_GUIDANCE = "Nicht über MCP möglich; in der Pacecraft-App erledigen."
 MCP_CAP_GUIDANCE = (
     "Das MCP-Budget dieser Runde oder des Tages ist aufgebraucht; in der "
     "Pacecraft-App weitermachen."
+)
+# The rolling 24-hour caps of a full credential (#4402).
+MCP_FULL_CAP_GUIDANCE = (
+    "Das Vollzugriff-Limit der letzten 24 Stunden ist erreicht (3 Planänderungen "
+    "in großem Umfang, 3 Freigaben); in der Pacecraft-App weitermachen."
 )
 
 
@@ -266,6 +273,19 @@ class CoachTurnWriteGate:
             self._previous,
         )
 
+    def impact(
+        self, tool_name: str, arguments: Mapping[str, Any] | None
+    ) -> frozenset[str]:
+        """The high-impact kinds the next call would have in this turn."""
+        state = self._state
+        return call_impact(
+            tool_name,
+            arguments,
+            state.records_count,
+            state.tool_records.get(tool_name, 0),
+            state.tool_record_ids.get(tool_name, frozenset()),
+        )
+
     def denial(
         self, tool_name: str, arguments: Mapping[str, Any] | None
     ) -> dict[str, Any] | None:
@@ -363,10 +383,11 @@ class CoachWriteGateService:
         )
 
     def open_mcp_turn(
-        self, command_receipts: list[dict[str, Any]]
+        self, command_receipts: list[dict[str, Any]], *, full: bool = False
     ) -> CoachTurnWriteGate:
         """The gate of an MCP turn (#4389): no athlete text, no model, so no
-        classifier verdict and no named sync; only plain local writes pass."""
+        classifier verdict and no named sync; only plain local writes pass,
+        and for a full credential what ``MCP_FULL_ALLOWED`` names (#4402)."""
         return CoachTurnWriteGate(
             message="",
             context={},
@@ -375,5 +396,5 @@ class CoachWriteGateService:
             read_only_tools=self._read_only_tools,
             classifier_factory=self._classifier_factory,
             logger=self._logger,
-            authority=MCP_AUTHORITY,
+            authority=MCP_FULL_AUTHORITY if full else MCP_AUTHORITY,
         )

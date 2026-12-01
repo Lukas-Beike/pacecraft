@@ -547,7 +547,7 @@ class PlanGuardService:
                 units=units,
                 completed=completed,
                 competitions=self._competitions(),
-                illness=self._reported_illness(),
+                illness=self.reported_illness(),
                 return_stage=self._current_return_stage(),
                 complaints=self._complaints(),
                 thresholds=self._load_thresholds(),
@@ -575,8 +575,11 @@ class PlanGuardService:
             first_threshold_estimated(profile),
         )
 
-    def _reported_illness(self) -> str:
-        """One snapshot per service: check-ins a write creates itself do not count."""
+    def reported_illness(self) -> str:
+        """One snapshot per service: check-ins a write creates itself do not count.
+
+        An MCP check-in compares two services' snapshots, so it never ends an
+        illness this reads as reported (#4402)."""
         if self._illness_cache is None:
             self._illness_cache = (self._illness(),)
         return self._illness_cache[0]

@@ -527,6 +527,23 @@ test("credential changes invalidate pending GET and POST status results", async 
   }
 });
 
+test("a Vollzugriff credential shows its marked chip and its client", () => {
+  const harness = loadProviderConnections();
+  const { context, fn } = harness;
+  context.h = (tag, props, ...children) => ({ tag, props, children: children.flat() });
+  context.messageActionButton = (icon, label) => ({ icon, label, addEventListener() {} });
+  context.formatTime = (value) => `T(${value})`;
+  const row = fn("mcpCredentialRow")({
+    id: "a1b2c3d4", label: "Desktop", scope: "full", created_at: "2026-12-01T07:00:00+00:00",
+    client_address: "192.168.1.30",
+  });
+  const [head, meta] = row.children[0].children;
+  const chip = head.children[1];
+  assert.equal(chip.props, "credential-source is-full");
+  assert.deepEqual(chip.children, ["Vollzugriff"]);
+  assert.deepEqual(meta.children, ["Erstellt T(2026-12-01T07:00:00+00:00) · noch nicht benutzt · 192.168.1.30"]);
+});
+
 test("the MCP card lists recent operations with the Coach receipt line and names", () => {
   const harness = loadProviderConnections();
   const { context, element, fn } = harness;
@@ -555,4 +572,24 @@ test("the MCP card lists recent operations with the Coach receipt line and names
   assert.equal(typeof lines[0].onUndone, "function");
   fn("renderMcpCredentials")({ enabled: true, credentials: [], turns: [] });
   assert.equal(element("mcpTurns").hidden, true);
+});
+
+test("a Vollzugriff turn is marked and the card warns without a push device", () => {
+  const harness = loadProviderConnections();
+  const { context, element, fn } = harness;
+  context.h = (tag, props, ...children) => ({ tag, props, children: children.flat() });
+  context.messageActionButton = (icon, label) => ({ icon, label, addEventListener() {} });
+  context.formatTime = (value) => `T(${value})`;
+  context.changesLine = () => ({});
+  let rows = null;
+  element("mcpTurnList").replaceChildren = (...children) => { rows = children; };
+  const full = { id: "a1b2c3d4", label: "Desktop", scope: "full", created_at: "2026-12-01T07:00:00+00:00" };
+  const turn = { client_turn_id: "mcp:1", changed_at: "2026-12-01T07:42:00+00:00", labels: ["Trainingsplan ersetzt"], undoable: true, credentials: ["a1b2c3d4"], full_access: true };
+  fn("renderMcpCredentials")({ enabled: true, push_subscribed: false, credentials: [full], turns: [turn] });
+  assert.deepEqual(rows[0].children[0].children, ["T(2026-12-01T07:42:00+00:00) · Desktop · Vollzugriff"]);
+  assert.equal(element("mcpPushWarning").hidden, false);
+  fn("renderMcpCredentials")({ enabled: true, push_subscribed: true, credentials: [full], turns: [] });
+  assert.equal(element("mcpPushWarning").hidden, true);
+  fn("renderMcpCredentials")({ enabled: true, push_subscribed: false, credentials: [{ ...full, scope: "read_write" }], turns: [] });
+  assert.equal(element("mcpPushWarning").hidden, true);
 });

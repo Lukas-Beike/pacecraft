@@ -7,6 +7,10 @@ token and ``check`` over the id. A changed APP_PASSWORD therefore leaves no
 stored digest valid, and ``check`` lets the next access delete those records.
 A credential unused for 90 days is deleted the same way. Unknown ids, wrong
 secrets and malformed tokens take one comparison path and give one answer.
+
+A ``full`` credential ("Vollzugriff", #4402) exists at most once, expires
+after 30 idle days and is bound to one client address: from any other
+socket peer its token authenticates nothing, before its last use is touched.
 """
 
 from __future__ import annotations
@@ -27,9 +31,11 @@ from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
 from backend.provider_credentials import MCP_CREDENTIALS_KEY
 
-SCOPES = ("read", "read_write")
+SCOPES = ("read", "read_write", "full")
+WRITE_SCOPES = frozenset({"read_write", "full"})
 MAX_CREDENTIALS = 5
 IDLE_EXPIRY_SECONDS = 90 * 86400
+FULL_IDLE_EXPIRY_SECONDS = 30 * 86400
 _LAST_USED_STEP = 300
 _TOKEN = re.compile(r"pcmcp_([0-9a-f]{8})_([A-Za-z0-9_-]{43})")
 _KEY_CONTEXT = b"pacecraft-mcp-credential-v1"
@@ -42,14 +48,21 @@ def _iso(seconds: float | None) -> str | None:
     return datetime.fromtimestamp(seconds, UTC).isoformat(timespec="seconds")
 
 
+class McpWrongPeer(Exception):
+    """A valid full token from a socket peer other than its bound client."""
+
+
 def _view(record: dict[str, Any]) -> dict[str, Any]:
-    return {
+    view = {
         "id": record["id"],
         "label": record["label"],
         "scope": record["scope"],
         "created_at": _iso(record["created_at"]),
         "last_used_at": _iso(record.get("last_used_at")),
     }
+    if record["scope"] == "full":
+        view["client_address"] = record.get("client")
+    return view
 
 
 class McpCredentialStore:
@@ -79,8 +92,15 @@ class McpCredentialStore:
     def _valid(self, record: Any, now: float) -> bool:
         if not isinstance(record, dict) or record.get("scope") not in SCOPES:
             return False
+        if record.get("scope") == "full" and not record.get("client"):
+            return False
+        expiry = (
+            FULL_IDLE_EXPIRY_SECONDS
+            if record.get("scope") == "full"
+            else IDLE_EXPIRY_SECONDS
+        )
         last = record.get("last_used_at") or record.get("created_at") or 0
-        return now - float(last) < IDLE_EXPIRY_SECONDS and hmac.compare_digest(
+        return now - float(last) < expiry and hmac.compare_digest(
             str(record.get("check", "")), self._mac(str(record.get("id", "")))
         )
 
@@ -134,17 +154,40 @@ class McpCredentialStore:
             self._prune()
         return [_view(record) for record in records]
 
-    def create(self, label: Any, scope: Any) -> dict[str, Any]:
+    def create(
+        self,
+        label: Any,
+        scope: Any,
+        *,
+        confirm_full: Any = False,
+        client_address: str | None = None,
+    ) -> dict[str, Any]:
+        """A new credential and its token; ``full`` needs the confirmation and
+        the client address the route already checked (#4402)."""
         text = label.strip() if isinstance(label, str) else ""
         if not 1 <= len(text) <= 60 or any(ord(char) < 32 for char in text):
             raise AppError(400, "Der Name muss 1 bis 60 Zeichen lang sein.")
         if scope not in SCOPES:
             raise AppError(400, "Unbekannte Rechte.")
+        if scope == "full" and (confirm_full is not True or not client_address):
+            raise AppError(
+                400,
+                "Vollzugriff braucht die Bestätigung und eine Client-Adresse.",
+                reason="mcp_full_unconfirmed",
+            )
         with self._database_manager().unit_of_work() as db:
             records = self._records(db)
             if len(records) >= MAX_CREDENTIALS:
                 raise AppError(
                     409, "Es gibt schon 5 Zugänge. Widerrufe zuerst einen davon."
+                )
+            full = next((r for r in records if r["scope"] == "full"), None)
+            if scope == "full" and full is not None:
+                raise AppError(
+                    409,
+                    f"Es gibt schon einen Vollzugriff ({full['label']}). Widerrufe "
+                    "ihn zuerst.",
+                    reason="mcp_full_exists",
                 )
             used = {record["id"] for record in records}
             credential_id = self._token_bytes(4).hex()
@@ -164,6 +207,7 @@ class McpCredentialStore:
                 "check": self._mac(credential_id),
                 "created_at": self._now(),
                 "last_used_at": None,
+                **({"client": client_address} if scope == "full" else {}),
             }
             self._save(db, [*records, record])
         return {"token": token, "credential": _view(record)}
@@ -176,16 +220,23 @@ class McpCredentialStore:
                 raise AppError(404, "Zugang nicht gefunden.")
             self._save(db, kept)
 
-    def may_write(self, credential_id: str) -> bool:
-        """Whether the credential is still valid with the ``read_write`` scope."""
+    def authority_of(self, credential_id: str, peer: str | None) -> str | None:
+        """The writing scope of a still valid credential, read from the store
+        alone; a full one only from its bound client (#4402), else None."""
         records, _stale = self._read()
-        return any(
-            record["id"] == credential_id and record["scope"] == "read_write"
-            for record in records
-        )
+        record = next((r for r in records if r["id"] == credential_id), None)
+        if record is None or record["scope"] not in WRITE_SCOPES:
+            return None
+        if record["scope"] == "full" and peer != record.get("client"):
+            return None
+        return str(record["scope"])
 
-    def verify(self, token: Any) -> dict[str, Any] | None:
-        """The credential view for a valid token, else None, on one path."""
+    def verify(self, token: Any, peer: str | None = None) -> dict[str, Any] | None:
+        """The credential view for a valid token, else None, on one path.
+
+        A valid full token from another ``peer`` than its bound client
+        raises ``McpWrongPeer`` before its last use is touched (#4402).
+        """
         text = token if isinstance(token, str) else ""
         match = _TOKEN.fullmatch(text)
         credential_id = match.group(1) if match else ""
@@ -199,6 +250,8 @@ class McpCredentialStore:
             if stale:
                 self._prune()
             return None
+        if found["scope"] == "full" and peer != found.get("client"):
+            raise McpWrongPeer
         if (
             stale
             or self._now() - float(found.get("last_used_at") or 0) >= _LAST_USED_STEP

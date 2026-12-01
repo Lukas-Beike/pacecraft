@@ -556,7 +556,7 @@ async function loadYazioStatus() {
 
 // MCP access tokens (#4389): the list shows no secret; a new token lives only in
 // the card's one input until the card closes, never in state or the device snapshot.
-const MCP_SCOPE_LABELS = { read: "Lesen", read_write: "Schreiben" };
+const MCP_SCOPE_LABELS = { read: "Lesen", read_write: "Schreiben", full: "Vollzugriff" };
 let mcpGeneration = 0;
 
 function mcpCredentialRow(credential) {
@@ -565,8 +565,8 @@ function mcpCredentialRow(credential) {
   remove.addEventListener("click", () => void revokeMcpCredential(credential));
   return h("li", "mcp-credential",
     h("div", null,
-      h("div", "credential-row-head", h("strong", null, credential.label), h("span", "credential-source", MCP_SCOPE_LABELS[credential.scope] || credential.scope)),
-      h("small", "credential-current", `Erstellt ${formatTime(credential.created_at)} · ${used}`)),
+      h("div", "credential-row-head", h("strong", null, credential.label), h("span", credential.scope === "full" ? "credential-source is-full" : "credential-source", MCP_SCOPE_LABELS[credential.scope] || credential.scope)),
+      h("small", "credential-current", [`Erstellt ${formatTime(credential.created_at)}`, used, credential.client_address].filter(Boolean).join(" · "))),
     remove);
 }
 
@@ -580,6 +580,8 @@ function renderMcpCredentials(result) {
   detail.textContent = result?.disabled_reason || "";
   detail.hidden = !result?.disabled_reason;
   $("#mcpCredentialList").replaceChildren(...credentials.map(mcpCredentialRow));
+  // A Vollzugriff acts unseen without a device for its push (#4402).
+  $("#mcpPushWarning").hidden = !(result?.push_subscribed === false && credentials.some((credential) => credential.scope === "full"));
   const names = Object.fromEntries(credentials.map((credential) => [credential.id, credential.label]));
   const turns = Array.isArray(result?.turns) ? result.turns : [];
   $("#mcpTurnList").replaceChildren(...turns.map((turn) => mcpTurnRow(turn, names)));
@@ -592,7 +594,7 @@ function mcpTurnRow(turn, names) {
   const who = (turn.credentials || []).map((id) => names[id] || "widerrufener Zugang").join(", ");
   const changes = { labels, undoable: turn.undoable === true, undone_at: turn.undone_at || null };
   return h("li", "mcp-turn",
-    h("small", "credential-current", [formatTime(turn.changed_at), who].filter(Boolean).join(" · ")),
+    h("small", "credential-current", [formatTime(turn.changed_at), who, turn.full_access ? "Vollzugriff" : ""].filter(Boolean).join(" · ")),
     changesLine({ client_turn_id: turn.client_turn_id }, changes, labels, () => void loadMcpCredentials()));
 }
 
@@ -616,8 +618,14 @@ async function createMcpCredential(event) {
   const scope = $("#mcp-credential-form input[name=mcpScope]:checked")?.value || "read";
   const submit = $("#mcpCredentialSubmit");
   const payload = { label: label.value.trim(), scope, app_password: password.value };
-  // The password is sent once and never kept in the form.
+  if (scope === "full") {
+    payload.client_address = $("#mcpClientAddress").value.trim();
+    payload.confirm_full = $("#mcpFullConfirm").checked;
+  }
+  // The password, address and confirmation are sent once, never kept.
   password.value = "";
+  $("#mcpClientAddress").value = "";
+  $("#mcpFullConfirm").checked = false;
   setCredentialError("mcpCredentialError", "");
   submit.disabled = true;
   try {
@@ -634,6 +642,13 @@ async function createMcpCredential(event) {
     submit.disabled = false;
     await loadMcpCredentials();
   }
+}
+
+// Vollzugriff (#4402) names its one client and is confirmed when created.
+function syncMcpScopeFields() {
+  const full = $("#mcp-credential-form input[name=mcpScope]:checked")?.value === "full";
+  $("#mcpFullFields").hidden = !full;
+  if (!full) $("#mcpFullConfirm").checked = false;
 }
 
 async function copyMcpToken() {

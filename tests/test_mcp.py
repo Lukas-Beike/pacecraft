@@ -23,7 +23,7 @@ from backend.backup import restore_validation
 from backend.backup.export import application_state
 from backend.coach import mcp_surface
 from backend.coach.auto_turns import MORNING_MESSAGE
-from backend.coach.mcp_credentials import McpCredentialStore
+from backend.coach.mcp_credentials import McpCredentialStore, McpWrongPeer
 from backend.coach.mcp_packs import McpContextPacks
 from backend.coach.playbooks import nutrition_playbook, playbook_for
 from backend.coach.tool_specs import (
@@ -60,6 +60,15 @@ _READ_WRITE = {
     "save_skinfolds",
     "update_nutrition_entry",
     "update_training_plan",
+}
+# Vollzugriff's own tools (#4402).
+_FULL = {
+    "apply_adaptive_replan",
+    "apply_training_changes",
+    "commit_training_plan",
+    "preview_adaptive_replan",
+    "replace_training_plan",
+    "stage_training_plan",
 }
 _LOCAL_READS = {
     "read_coach_context",
@@ -166,13 +175,46 @@ class CredentialStoreTests(unittest.TestCase):
         self.assertIsNone(self.store.verify(token))
         self.assertFalse(self.store.any_active())
 
+    def test_a_full_credential_is_confirmed_single_and_bound(self) -> None:
+        with self.assertRaises(AppError) as raised:
+            self.store.create("Desktop", "full", client_address="192.168.1.30")
+        self.assertEqual(raised.exception.reason, "mcp_full_unconfirmed")
+        with self.assertRaises(AppError):
+            self.store.create("Desktop", "full", confirm_full=True)
+        created = self.store.create(
+            "Desktop", "full", confirm_full=True, client_address="192.168.1.30"
+        )
+        self.assertEqual(created["credential"]["client_address"], "192.168.1.30")
+        with self.assertRaises(AppError) as raised:
+            self.store.create(
+                "Laptop", "full", confirm_full=True, client_address="192.168.1.31"
+            )
+        self.assertEqual(raised.exception.status, 409)
+        token = created["token"]
+        # Another machine: refused before its last use is touched.
+        with self.assertRaises(McpWrongPeer):
+            self.store.verify(token, "192.168.1.31")
+        self.assertIsNone(self.store.list()[0]["last_used_at"])
+        verified = self.store.verify(token, "192.168.1.30")
+        assert verified is not None
+        self.assertEqual(verified["scope"], "full")
+        # The write lock's re-check reads the store and the bound client.
+        self.assertEqual(
+            self.store.authority_of(verified["id"], "192.168.1.30"), "full"
+        )
+        self.assertIsNone(self.store.authority_of(verified["id"], "192.168.1.31"))
+        self.assertIsNone(self.store.authority_of(verified["id"], None))
+        # 30 idle days, not 90.
+        self.clock.value += 31 * 86400
+        self.assertIsNone(self.store.verify(token, "192.168.1.30"))
+
     def test_only_a_valid_read_write_credential_may_write(self) -> None:
         reader = self.store.create("Phone", "read")["credential"]["id"]
         writer = self.store.create("Desktop", "read_write")["credential"]["id"]
-        self.assertFalse(self.store.may_write(reader))
-        self.assertTrue(self.store.may_write(writer))
+        self.assertIsNone(self.store.authority_of(reader, None))
+        self.assertEqual(self.store.authority_of(writer, None), "read_write")
         self.store.revoke(writer)
-        self.assertFalse(self.store.may_write(writer))
+        self.assertIsNone(self.store.authority_of(writer, None))
 
     def test_a_revoke_between_read_and_write_authenticates_nothing(self) -> None:
         token = self.store.create("Desktop", "read")["token"]
@@ -277,15 +319,20 @@ class SurfaceTests(unittest.TestCase):
             {name for name, level in MCP_SCOPES.items() if level == "read_write"},
             _READ_WRITE,
         )
+        self.assertEqual(
+            {name for name, level in MCP_SCOPES.items() if level == "full"}, _FULL
+        )
         for spec in TOOL_SPECS:
             with self.subTest(tool=spec.name):
                 if spec.mcp is None:
                     continue
-                # No delete, whole-plan, approval, remote or control effect (D6).
-                self.assertFalse(spec.deletes or spec.whole_plan or spec.needs_approval)
-                self.assertNotIn(
-                    spec.effect, {"remote_write", "conditional_remote_write", "control"}
-                )
+                # No delete, remote or control effect for any scope; whole
+                # plans and approvals only for Vollzugriff (D6, #4402).
+                self.assertFalse(spec.deletes)
+                self.assertNotIn(spec.effect, {"remote_write", "control"})
+                if spec.mcp != "full":
+                    self.assertFalse(spec.whole_plan or spec.needs_approval)
+                    self.assertNotEqual(spec.effect, "conditional_remote_write")
                 self.assertNotEqual(spec.name, "search_web_for_product_values")
                 if spec.external_food_lookup:
                     self.assertEqual(spec.mcp, "read_write")
@@ -394,6 +441,7 @@ class SurfaceTests(unittest.TestCase):
         # Nested private keys (a unit's _computed_hard) are dropped too.
         writes.call.assert_called_once_with(
             "c1",
+            None,
             "save_checkin",
             {"_request": {"target": "local"}, "payload": {"units": [{"name": "Run"}]}},
         )
@@ -462,7 +510,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "2"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "3"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
@@ -481,7 +529,7 @@ class SurfaceTests(unittest.TestCase):
             with self.subTest(skill=name):
                 text = mcp_surface.read_skill_file(f"skill://{name}/SKILL.md")["text"]
                 self.assertTrue(text.startswith(f"---\nname: {name}\ndescription: "))
-                self.assertIn('metadata:\n  version: "2"\n---', text)
+                self.assertIn('metadata:\n  version: "3"\n---', text)
                 self.assertIn("Start with read_context_pack and task ", text)
                 self.assertIn(source, text)
                 rules = mcp_surface.read_skill_file(f"skill://{name}/coach-rules.md")[
@@ -707,6 +755,7 @@ class EndpointTests(unittest.TestCase):
                 "denials_by_reason",
                 "cap_hits",
                 "protocol_revisions",
+                "wrong_peer",
             },
         )
 
@@ -974,6 +1023,137 @@ class EndpointTests(unittest.TestCase):
         path = f"/api/settings/mcp/{created['credential']['id']}/revoke"
         dispatch_route(self.routes, revoke, path, method="POST")
         self.assertIsNone(self.store.verify(created["token"]))
+
+    def test_a_full_credential_names_an_allowed_client_and_is_bound_to_it(
+        self,
+    ) -> None:
+        def create(address: str) -> SimpleNamespace:
+            handler = _handler(
+                {
+                    "label": "Desktop",
+                    "scope": "full",
+                    "app_password": PASSWORD,
+                    "confirm_full": True,
+                    "client_address": address,
+                }
+            )
+            dispatch_route(self.routes, handler, "/api/settings/mcp", method="POST")
+            return handler
+
+        for address in ("x", "127.0.0.1", "10.0.0.5"):
+            with self.subTest(address=address), self.assertRaises(AppError) as raised:
+                create(address)
+            self.assertEqual(raised.exception.reason, "mcp_client_address")
+        self.routes._own_addresses = lambda: {"192.168.1.30"}
+        with self.assertRaises(AppError):
+            create("192.168.1.30")
+        self.routes._own_addresses = lambda: {"192.168.1.99"}
+        self.routes._gateways = (ipaddress.ip_address("192.168.1.30"),)
+        with self.assertRaises(AppError):
+            create("192.168.1.30")
+        self.routes._gateways = ()
+        token = create("192.168.1.30").send_json.call_args.args[1]["token"]
+        listed = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        self.assertEqual(self._status(listed, token), 200)
+        # The same token from another allowed machine: one 401, counted.
+        self.config = make_config(
+            app_password=PASSWORD, mcp_allowed_networks=_networks("192.168.1.0/24")
+        )
+        self.assertEqual(self._status(listed, token, peer="192.168.1.31"), 401)
+        self.assertEqual(self.routes._usage.summary()["wrong_peer"], 1)
+
+    def _create_full(self, address: str) -> SimpleNamespace:
+        handler = _handler(
+            {
+                "label": "Desktop",
+                "scope": "full",
+                "app_password": PASSWORD,
+                "confirm_full": True,
+                "client_address": address,
+            }
+        )
+        dispatch_route(self.routes, handler, "/api/settings/mcp", method="POST")
+        return handler
+
+    def test_full_client_addresses_are_unwrapped_and_checked(self) -> None:
+        self.routes._own_addresses = lambda: {"192.168.1.99"}
+        self.config = make_config(
+            app_password=PASSWORD,
+            mcp_allowed_networks=_networks("192.168.1.0/24", "fd00::5/128"),
+            trusted_proxies=_networks("192.168.1.6/32"),
+        )
+        for address in ("::ffff:127.0.0.1", "192.168.1.6"):
+            with self.subTest(address=address), self.assertRaises(AppError) as raised:
+                self._create_full(address)
+            self.assertEqual(raised.exception.reason, "mcp_client_address")
+        # Unknown own addresses fail closed.
+        self.routes._own_addresses = set
+        with self.assertRaises(AppError) as raised:
+            self._create_full("192.168.1.30")
+        self.assertEqual(raised.exception.status, 503)
+        self.routes._own_addresses = lambda: {"192.168.1.99"}
+        # A mapped allowed address is stored unwrapped; an IPv6 /128 is a client.
+        for address, stored in (
+            ("::ffff:192.168.1.30", "192.168.1.30"),
+            ("fd00::5", "fd00::5"),
+        ):
+            with self.subTest(address=address):
+                created = self._create_full(address).send_json.call_args.args[1]
+                self.assertEqual(created["credential"]["client_address"], stored)
+                self.store.revoke(created["credential"]["id"])
+
+    def test_wrong_peers_answer_like_bad_tokens_and_are_never_refunded(self) -> None:
+        self.routes._own_addresses = lambda: {"192.168.1.99"}
+        self.config = make_config(
+            app_password=PASSWORD, mcp_allowed_networks=_networks("192.168.1.0/24")
+        )
+        token = self._create_full("192.168.1.30").send_json.call_args.args[1]["token"]
+        listed = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        wrong_peer = self._post(listed, token, peer="192.168.1.31")
+        bad_token = self._post(listed, token[:-1] + ("A" if token[-1] != "A" else "B"))
+        self.assertEqual(
+            json.dumps(wrong_peer.send_json.call_args.args, sort_keys=True),
+            json.dumps(bad_token.send_json.call_args.args, sort_keys=True),
+        )
+        for _ in range(9):
+            self.assertEqual(self._status(listed, token, peer="192.168.1.31"), 401)
+        # Ten failures from that address: the next answers 429, nothing refunded.
+        self.assertEqual(self._status(listed, token, peer="192.168.1.31"), 429)
+        self.assertEqual(self.routes._usage.summary()["wrong_peer"], 10)
+
+    def test_a_full_credential_is_told_and_its_calls_carry_the_peer(self) -> None:
+        # The mcp_action push on a wrong peer, the card's warning without a
+        # push device, and the socket peer for the write lock (#4402).
+        push = Mock()
+        push.state.return_value = {"subscribed": False}
+        self.routes._push = lambda: push
+        self.routes._own_addresses = lambda: {"192.168.1.99"}
+        self.config = make_config(
+            app_password=PASSWORD, mcp_allowed_networks=_networks("192.168.1.0/24")
+        )
+        token = self._create_full("192.168.1.30").send_json.call_args.args[1]["token"]
+        listed = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        self.assertEqual(self._status(listed, token, peer="192.168.1.31"), 401)
+        (notification,) = push.notify.call_args.args
+        self.assertEqual(notification.type, "mcp_action")
+        self.assertEqual(notification.body, "Vollzugriff von fremder Adresse abgelehnt")
+        listing = _handler(None)
+        dispatch_route(self.routes, listing, "/api/settings/mcp")
+        self.assertIs(listing.send_json.call_args.args[1]["push_subscribed"], False)
+        # A failing push never changes the answer.
+        push.notify.side_effect = RuntimeError("offline")
+        self.assertEqual(self._status(listed, token, peer="192.168.1.31"), 401)
+        surface = Mock()
+        surface.call.return_value = {"ok": True}
+        self.routes._surface = surface
+        called = {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "save_checkin", "arguments": {}},
+        }
+        self.assertEqual(self._status(called, token, peer="192.168.1.30"), 200)
+        self.assertEqual(surface.call.call_args.args[-1], "192.168.1.30")
 
 
 class ExampleTests(unittest.TestCase):

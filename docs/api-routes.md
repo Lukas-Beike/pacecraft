@@ -2564,23 +2564,29 @@ Loopback verwenden." (`ANTHROPIC_BASE_URL` for the other field); 409
 Request: none.
 
 Response: 200 `{credentials: [{id, label, scope, created_at,
-last_used_at}], enabled, disabled_reason, turns: [{client_turn_id,
-started_at, changed_at, labels, undoable, undone_at, credentials}]}`, the
-newest ten MCP turns; never a token or digest.
+last_used_at}], enabled, disabled_reason, push_subscribed, turns:
+[{client_turn_id, started_at, changed_at, labels, undoable, undone_at,
+credentials, full_access}]}`, the newest ten MCP turns; never a token or
+digest. `push_subscribed` is whether any device receives Web Push.
 
 Errors: 401 without a session.
 
 ### `POST /api/settings/mcp`
 
 Request: JSON `{label, scope, app_password}`: label 1 to 60 characters,
-scope `read` or `read_write`, and the APP_PASSWORD entered again (checked
-in constant time, 10 attempts per 15 minutes and client address).
+scope `read`, `read_write` or `full`, and the APP_PASSWORD entered again
+(checked in constant time, 10 attempts per 15 minutes and client
+address). `full` ("Vollzugriff", #4402) also needs `confirm_full: true`
+and `client_address`: one address inside `MCP_ALLOWED_NETWORKS` that is
+no default gateway, trusted proxy, loopback or address of this server.
 
 Response: 201 `{token, credential}` with `Cache-Control: no-store`; the
-token is never shown again.
+token is never shown again. A full credential names its
+`client_address`; its token works only from that socket peer.
 
-Errors: 403 for a missing or wrong APP_PASSWORD; 400 for the label or
-scope; 409 when 5 credentials exist; 429 when rate limited.
+Errors: 403 for a missing or wrong APP_PASSWORD; 400 for the label,
+scope, a missing confirmation or a refused client address; 409 when 5
+credentials or a full credential already exist; 429 when rate limited.
 
 ### `POST /api/settings/mcp/{id}/revoke`
 

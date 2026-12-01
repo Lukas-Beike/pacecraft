@@ -2136,7 +2136,7 @@
     "percent_covered": 93.54855670645145
   },
   "instruction_words": {
-    "AGENTS.md": 2049,
+    "AGENTS.md": 2048,
     ".github/AGENTS.md": 286,
     "backend/AGENTS.md": 230,
     "e2e/AGENTS.md": 183,

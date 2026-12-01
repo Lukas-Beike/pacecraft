@@ -20,13 +20,14 @@ import binascii
 import ipaddress
 import json
 import re
+import socket
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Any
 
-from backend.coach.mcp_credentials import McpCredentialStore
+from backend.coach.mcp_credentials import McpCredentialStore, McpWrongPeer
 from backend.coach.mcp_surface import (
     INSTRUCTIONS,
     PACK_TOOL,
@@ -47,6 +48,7 @@ from backend.http_api.auth import SessionAuthService
 from backend.http_api.responses import response_headers
 from backend.http_api.route_table import Access, Route, RouteRequest
 from backend.observability import McpUsageCounts
+from backend.push.service import mcp_action
 
 MCP_PATH = "/mcp"
 SETTINGS_PATH = "/api/settings/mcp"
@@ -120,6 +122,33 @@ def _ipv6_gateways(route_file: Path) -> list[Any]:
             if not hop.is_unspecified:
                 gateways.append(hop)
     return gateways
+
+
+# Documentation addresses (RFC 5737, RFC 3849): a connected UDP socket
+# toward them names the outgoing interface's address; no packet is sent.
+_ROUTE_PROBES = (
+    (socket.AF_INET, str(ipaddress.IPv4Address(0xC0000201))),
+    (socket.AF_INET6, str(ipaddress.IPv6Address(0x20010DB8 << 96 | 1))),
+)
+
+
+def local_addresses() -> set[str]:
+    """This host's own addresses, never a full credential's client (#4402):
+    the host name's addresses and each family's outgoing interface address."""
+    found: set[str] = set()
+    try:
+        infos = socket.getaddrinfo(socket.gethostname(), None)
+    except OSError:
+        infos = []
+    found.update(str(info[4][0]).split("%")[0] for info in infos)
+    for family, probe in _ROUTE_PROBES:
+        try:
+            with socket.socket(family, socket.SOCK_DGRAM) as udp:
+                udp.connect((probe, 9))
+                found.add(str(udp.getsockname()[0]).split("%")[0])
+        except OSError:
+            continue
+    return found
 
 
 def default_gateways(
@@ -199,7 +228,13 @@ class McpRoutes:
         read_gate: Callable[[], AbstractContextManager[Any]] = nullcontext,
         turns: Callable[[], list[dict[str, Any]]] = list,
         usage: McpUsageCounts | None = None,
+        own_addresses: Callable[[], set[str]] = local_addresses,
+        push: Callable[[], Any] = lambda: None,
     ) -> None:
+        # The Web Push service: the mcp_action push and the card's warning (#4402).
+        self._push = push
+        # This server's own addresses, never a full credential's client.
+        self._own_addresses = own_addresses
         # Counts for the diagnostics (#4401).
         self._usage = usage or McpUsageCounts()
         # The newest MCP turns with their receipts, for the MCP card (#4389).
@@ -306,11 +341,21 @@ class McpRoutes:
             )
         header = str(handler.headers.get("Authorization") or "")
         scheme, _, token = header.partition(" ")
-        credential = (
-            self._credentials.verify(token.strip())
-            if scheme.casefold() == "bearer"
-            else self._credentials.verify("")
-        )
+        peer = _peer(handler)
+        try:
+            credential = self._credentials.verify(
+                token.strip() if scheme.casefold() == "bearer" else "",
+                str(peer) if peer is not None else None,
+            )
+        except McpWrongPeer:
+            # A valid full token from another machine (#4402): the same
+            # answer and failed-auth bucket as a bad token, counted and told.
+            self._usage.wrong_peer()
+            self._notify(
+                f"wrong_peer:{time.strftime('%Y-%m-%dT%H', time.gmtime())}",
+                "Vollzugriff von fremder Adresse abgelehnt",
+            )
+            credential = None
         if credential is None:
             self._log(_REJECTED, reason="credential")
             raise AppError(401, "Anmeldung erforderlich.", reason="mcp_credential")
@@ -327,6 +372,18 @@ class McpRoutes:
                 retry_after_seconds=retry_after,
             )
         return credential
+
+    def _notify(self, event: str, body: str) -> None:
+        """The informational mcp_action push; a failure never changes the answer."""
+        push = self._push()
+        if push is None:
+            return
+        try:
+            push.notify(mcp_action(event, body))
+        except Exception:  # noqa: BLE001 - informational only
+            self._logger.warning(
+                "MCP push failed", extra={"event": "mcp_push_failed", "context": {}}
+            )
 
     def _message(self, handler: Any) -> Any:
         if "application/json" not in str(handler.headers.get("Content-Type", "")):
@@ -457,7 +514,10 @@ class McpRoutes:
         meta = {"io.modelcontextprotocol/serverInfo": self._server_info()}
         if method == "tools/call":
             name = str(params.get("name") or "")
-            called = self._call(credential, name, params)
+            peer = _peer(handler)
+            called = self._call(
+                credential, name, params, str(peer) if peer is not None else None
+            )
             return 200, _rpc_result(request_id, {**called, "_meta": meta}), name
         result = self._result(credential, str(method), params, modern, request_id)
         if result is None:
@@ -522,7 +582,11 @@ class McpRoutes:
             ) from exc
 
     def _call(
-        self, credential: dict[str, Any], name: str, params: dict[str, Any]
+        self,
+        credential: dict[str, Any],
+        name: str,
+        params: dict[str, Any],
+        peer: str | None = None,
     ) -> dict[str, Any]:
         try:
             # Only reads share the heavy view gate; a write or an outside
@@ -537,6 +601,7 @@ class McpRoutes:
                     name,
                     params.get("arguments") or {},
                     credential["id"],
+                    peer,
                 )
         except AppError as exc:
             reason = getattr(exc, "reason", None) or "tool_failed"
@@ -577,18 +642,21 @@ class McpRoutes:
         Request: none.
 
         Response: 200 `{credentials: [{id, label, scope, created_at,
-        last_used_at}], enabled, disabled_reason, turns: [{client_turn_id,
-        started_at, changed_at, labels, undoable, undone_at, credentials}]}`, the
-        newest ten MCP turns; never a token or digest.
+        last_used_at}], enabled, disabled_reason, push_subscribed, turns:
+        [{client_turn_id, started_at, changed_at, labels, undoable, undone_at,
+        credentials, full_access}]}`, the newest ten MCP turns; never a token or
+        digest. `push_subscribed` is whether any device receives Web Push.
 
         Errors: 401 without a session.
         """
+        push = self._push()
         handler.send_json(
             200,
             {
                 "credentials": self._credentials.list(),
                 "enabled": self.disabled_reason() is None,
                 "disabled_reason": self.disabled_reason(),
+                "push_subscribed": bool(push and push.state()["subscribed"]),
                 "turns": self._turns(),
             },
         )
@@ -597,18 +665,31 @@ class McpRoutes:
         """Create an MCP credential and show its token once.
 
         Request: JSON `{label, scope, app_password}`: label 1 to 60 characters,
-        scope `read` or `read_write`, and the APP_PASSWORD entered again (checked
-        in constant time, 10 attempts per 15 minutes and client address).
+        scope `read`, `read_write` or `full`, and the APP_PASSWORD entered again
+        (checked in constant time, 10 attempts per 15 minutes and client
+        address). `full` ("Vollzugriff", #4402) also needs `confirm_full: true`
+        and `client_address`: one address inside `MCP_ALLOWED_NETWORKS` that is
+        no default gateway, trusted proxy, loopback or address of this server.
 
         Response: 201 `{token, credential}` with `Cache-Control: no-store`; the
-        token is never shown again.
+        token is never shown again. A full credential names its
+        `client_address`; its token works only from that socket peer.
 
-        Errors: 403 for a missing or wrong APP_PASSWORD; 400 for the label or
-        scope; 409 when 5 credentials exist; 429 when rate limited.
+        Errors: 403 for a missing or wrong APP_PASSWORD; 400 for the label,
+        scope, a missing confirmation or a refused client address; 409 when 5
+        credentials or a full credential already exist; 429 when rate limited.
         """
         body = handler.read_json()
         self._auth().require_password(handler, body.get("app_password"))
-        created = self._credentials.create(body.get("label"), body.get("scope"))
+        client = None
+        if body.get("scope") == "full":
+            client = self._client_address(body.get("client_address"))
+        created = self._credentials.create(
+            body.get("label"),
+            body.get("scope"),
+            confirm_full=body.get("confirm_full"),
+            client_address=client,
+        )
         self._logger.info(
             "MCP credential created",
             extra={
@@ -617,6 +698,47 @@ class McpRoutes:
             },
         )
         handler.send_json(201, created)
+
+    def _client_address(self, value: Any) -> str:
+        """The one client a full credential is bound to (#4402): an address in
+        MCP_ALLOWED_NETWORKS that is no gateway, trusted proxy, loopback or
+        address of this server."""
+        try:
+            address = ipaddress.ip_address(str(value or "").strip())
+        except ValueError:
+            raise AppError(
+                400, "Die Client-Adresse ist ungültig.", reason="mcp_client_address"
+            ) from None
+        address = getattr(address, "ipv4_mapped", None) or address
+        config = self._config()
+        own = self._own_addresses()
+        if not own:
+            # Unknown own addresses could hide this server: fail closed.
+            raise AppError(
+                503,
+                "Die eigenen Adressen des Servers sind nicht bestimmbar.",
+                reason="mcp_own_addresses",
+            )
+        refused = (
+            address.is_loopback
+            or address in self._gateways
+            or str(address) in own
+            or any(
+                address.version == proxy.version and address in proxy
+                for proxy in config.trusted_proxies
+            )
+            or not any(
+                address.version == network.version and address in network
+                for network in config.mcp_allowed_networks
+            )
+        )
+        if refused:
+            raise AppError(
+                400,
+                "Diese Adresse ist kein erlaubter MCP-Client.",
+                reason="mcp_client_address",
+            )
+        return str(address)
 
     def _revoke(self, handler: Any, request: RouteRequest) -> None:
         """Revoke an MCP credential; its next request is refused.
