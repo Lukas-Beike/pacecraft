@@ -1250,6 +1250,20 @@ class McpFullTierTests(unittest.TestCase):
                 )
                 self.assertEqual(decision.reason, "impact_not_confirmed")
 
+    def test_records_counted_in_the_turn_never_make_an_approval_bulk(self):
+        # An approval writes no counted record, so the turn's bulk rule never
+        # turns it into a misleading impact_not_confirmed (#4419 review).
+        state = gate.TurnGateState(records_count=3 * gate.BULK_THRESHOLD)
+        self.assertEqual(
+            gate.call_impact("apply_adaptive_replan", {}, state.records_count),
+            frozenset(),
+        )
+        self.assertTrue(
+            gate.check_write(
+                "apply_adaptive_replan", gate.MCP_FULL_AUTHORITY, state=state
+            ).allowed
+        )
+
     def test_no_remote_write_no_illness_override_and_never_athlete_started(self):
         authority = gate.MCP_FULL_AUTHORITY
         self.assertFalse(authority.athlete_started or authority.remote_requested)

@@ -110,7 +110,8 @@ class CoachAdaptiveApplyService:
         so the call names the latest stored preview (checked by the caller),
         at most 30 minutes old, with ``approved: true``. Applying sets the
         preview's status, so it applies once. It never ends an approved
-        illness pause: that stays an app decision."""
+        illness pause or changes the stage of the return after an illness:
+        those stay app decisions."""
         created = _parse_time(latest.get("created_at"))
         if (
             arguments.get("approved") is not True
@@ -139,6 +140,14 @@ class CoachAdaptiveApplyService:
                 409,
                 "Nicht über MCP möglich; in der Pacecraft-App erledigen.",
                 reason="illness_pause_end_denied",
+            )
+        block = latest.get("illness_return")
+        if isinstance(block, dict) and block.get("pending"):
+            # A new stage of the return after an illness stays an app decision.
+            raise AppError(
+                409,
+                "Nicht über MCP möglich; in der Pacecraft-App erledigen.",
+                reason="illness_return_denied",
             )
 
     def _require_next_message(

@@ -35,7 +35,7 @@ class CoachDialoguePlanScopeServiceTests(unittest.TestCase):
             db.executescript(
                 "CREATE TABLE planned_units (local_id TEXT PRIMARY KEY, payload TEXT);"
                 "CREATE TABLE messages (id INTEGER PRIMARY KEY, client_turn_id TEXT, role TEXT);"
-                "CREATE TABLE coach_plan_artifacts (id TEXT PRIMARY KEY, client_turn_id TEXT, payload TEXT, status TEXT);"
+                "CREATE TABLE coach_plan_artifacts (id TEXT PRIMARY KEY, client_turn_id TEXT, payload TEXT, status TEXT, conversation_id TEXT);"
             )
             db.execute(
                 "INSERT INTO planned_units VALUES (?, ?)",
@@ -47,10 +47,12 @@ class CoachDialoguePlanScopeServiceTests(unittest.TestCase):
             )
             artifact_payload = json.dumps({"workouts": [{"date": "2026-09-26"}]})
             db.executemany(
-                "INSERT INTO coach_plan_artifacts VALUES (?, ?, ?, 'draft')",
+                "INSERT INTO coach_plan_artifacts VALUES (?, ?, ?, 'draft', ?)",
                 [
-                    ("draft-1", "turn-1", artifact_payload),
-                    ("draft-foreign", "turn-foreign", artifact_payload),
+                    ("draft-1", "turn-1", artifact_payload, "conversation-1"),
+                    ("draft-foreign", "turn-foreign", artifact_payload, "c-2"),
+                    # Staged over MCP (#4402): no athlete message for its turn.
+                    ("draft-mcp", "mcp:turn", artifact_payload, "mcp:a1b2c3d4"),
                 ],
             )
         self.backend.statements.clear()
@@ -172,6 +174,32 @@ class CoachDialoguePlanScopeServiceTests(unittest.TestCase):
         self.service.validate("commit_training_plan", {}, action)
 
         self.assertIs(action["_artifact_explicit"], True)
+
+    def test_an_mcp_draft_binds_only_to_an_mcp_request_and_is_never_explicit(
+        self,
+    ) -> None:
+        # Over MCP no athlete message exists; the commit checks the draft's MCP
+        # conversation (its credential), so the draft is never marked explicit.
+        action = self.action(source_ids=[-1])
+        action["artifact_id"] = "draft-mcp"
+        self.service.validate("commit_training_plan", {}, action)
+        self.assertNotIn("_artifact_explicit", action)
+        for artifact, source_ids in (("draft-mcp", [11]), ("draft-1", [-1])):
+            with self.subTest(artifact=artifact), self.assertRaises(AppError) as raised:
+                action = self.action(source_ids=source_ids)
+                action["artifact_id"] = artifact
+                self.service.validate("commit_training_plan", {}, action)
+            self.assertEqual(raised.exception.reason, "artifact_conversation_conflict")
+        with self.database.unit_of_work() as db:
+            db.execute(
+                "UPDATE coach_plan_artifacts SET payload=? WHERE id='draft-mcp'",
+                (json.dumps({"workouts": [{"date": "2026-10-11"}]}),),
+            )
+        action = self.action(source_ids=[-1])
+        action["artifact_id"] = "draft-mcp"
+        with self.assertRaises(AppError) as raised:
+            self.service.validate("commit_training_plan", {}, action)
+        self.assertEqual(raised.exception.reason, "request_period")
 
     def test_rejects_draft_with_workout_outside_period_without_setting_flag(
         self,

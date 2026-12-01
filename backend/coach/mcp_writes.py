@@ -40,6 +40,7 @@ from typing import Any
 
 from backend import change_history
 from backend.athlete.checkins import reports_complaint
+from backend.coach.authorization import MCP_SOURCE_MESSAGE_ID, MCP_TURN_PREFIX
 from backend.coach.change_receipts import change_summary
 from backend.coach.mcp_snapshots import (
     RETENTION_SECONDS,
@@ -77,10 +78,7 @@ from backend.planning.plan_guard_service import illness_confirmation
 from backend.push.service import Notification, mcp_action
 
 _LOGGER = logging.getLogger("intervals_coach")
-MCP_TURN_PREFIX = "mcp:"
 MCP_TURN_INTENT = "mcp_turn"
-# The stored-message id an MCP request names: no athlete message has it.
-MCP_SOURCE_MESSAGE_ID = -1
 TURN_IDLE_SECONDS = 30 * 60
 # An identical call within this window is a client retry and is replayed; a
 # later identical call (a second coffee) is a new entry (#4397 review).
@@ -210,10 +208,17 @@ class McpWriteService:
     def _open_turn(
         self, db: Any, state: dict[str, Any]
     ) -> tuple[str | None, list[Any]]:
-        """The open turn's id and receipts, or (None, []) when none is open."""
+        """The open turn's id and receipts, or (None, []) when none is open.
+
+        A full credential's bulk call closes its own turn (#4402).
+        """
         turn_id = state.get("turn_id")
         last = float(state.get("last_write_at") or 0)
-        if not isinstance(turn_id, str) or self._now() - last >= TURN_IDLE_SECONDS:
+        if (
+            not isinstance(turn_id, str)
+            or state.get("turn_closed") is True
+            or self._now() - last >= TURN_IDLE_SECONDS
+        ):
             return None, []
         row = coach_store.command_row(db, turn_id, "status, receipt")
         if row is None:
@@ -415,6 +420,10 @@ class McpWriteService:
             # Read by the adaptive apply's MCP approval rule (#4402).
             action["mcp_full"] = full
             flags = _flags(full, kind)
+            if kind == "bulk":
+                # Its own MCP turn, so its snapshot stays the turn's whole undo
+                # whatever is written next (#4402).
+                turn_id, receipts = None, []
             result = self._execute(
                 credential_id, metadata, action, context, (turn_id, receipts), flags
             )
@@ -527,7 +536,9 @@ class McpWriteService:
                 metadata,
                 action=action,
                 context=context,
-                conversation_id="",
+                # A staged plan belongs to this credential's MCP conversation:
+                # only the same credential commits it (#4402).
+                conversation_id=MCP_TURN_PREFIX + credential_id,
                 client_turn_id=turn_id or "",
                 session_csrf_hash=MCP_TURN_PREFIX + credential_id,
                 sync_job_ids=[],
@@ -636,6 +647,7 @@ class McpWriteService:
             {
                 "turn_id": turn_id,
                 "last_write_at": now,
+                "turn_closed": step.get("mcp_bulk") is True,
                 "daily": {"day": self._local_day(), "domains": domains},
             }
         )

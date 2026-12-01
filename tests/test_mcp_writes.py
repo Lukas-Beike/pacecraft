@@ -472,6 +472,117 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(_plans(), {"Alter Plan": "planned"})
         self.assertEqual(_planning_rows(), before)
 
+    def test_a_bulk_call_keeps_its_own_turn_whatever_is_written_next(self) -> None:
+        # Fable review of #4419: an untracked write joining the bulk call's
+        # turn must not make its snapshot unreachable.
+        _full(self)
+        plan = _old_plan()
+        server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
+            [_swim("2026-09-20")], plan_name="Anderer Plan"
+        )
+        other = next(
+            item["id"]
+            for item in server.PLANNING_DATA.training_plan().list()
+            if item["name"] == "Anderer Plan"
+        )
+        before = _planning_rows()["training_plans"][plan]
+        earlier = self.call("save_nutrition_entry", _meal())["receipt"]["mcp_turn_id"]
+        replaced = self.call(
+            "replace_training_plan", _replace([f"training_plan:{plan}"])
+        )
+        bulk_turn = replaced["receipt"]["mcp_turn_id"]
+        self.assertNotEqual(bulk_turn, earlier)
+        # An untracked plan edit and an approval right after it.
+        renamed = self.call(
+            "update_training_plan",
+            {
+                "payload": {"plan_id": other, "name": "Umbenannt"},
+                "_request": _request([f"training_plan:{other}"]),
+            },
+        )
+        self.assertTrue(renamed["ok"], renamed)
+        self.assertNotEqual(renamed["receipt"]["mcp_turn_id"], bulk_turn)
+        preview = self.call(
+            "preview_adaptive_replan", {"_request": _request(["adaptive_replan"])}
+        )
+        applied = self.call(
+            "apply_adaptive_replan",
+            {
+                "adjustment_id": preview["id"],
+                "approved": True,
+                "_request": _request([f"adaptive_replan:{preview['id']}"]),
+            },
+        )
+        # Many records counted in the turn never make an approval bulk.
+        self.assertTrue(applied["ok"], applied)
+        turns = {turn["client_turn_id"]: turn for turn in self.service.recent_turns()}
+        self.assertTrue(turns[bulk_turn]["undoable"])
+        self.assertEqual(_undo(bulk_turn)["status"], "undone")
+        self.assertEqual(_planning_rows()["training_plans"][plan], before)
+        self.assertEqual(_plans(), {"Alter Plan": "planned", "Umbenannt": "planned"})
+
+    def test_a_plan_staged_over_mcp_is_committed_only_by_its_credential(self) -> None:
+        _full(self)
+        period = {"start": "2026-09-07", "end": "2026-09-30"}
+        staged = self.call(
+            "stage_training_plan",
+            {
+                "payload": {
+                    "plan_name": "MCP Plan",
+                    "goal": "Synthetic goal",
+                    "workouts": [_swim("2026-09-10"), _swim("2026-09-12")],
+                },
+                "_request": _request(["local_plan"], period=period),
+            },
+        )
+        self.assertTrue(staged["ok"], staged)
+        artifact = staged["artifact_id"]
+        commit = {
+            "artifact_id": artifact,
+            "_request": _request([f"artifact:{artifact}"], period=period),
+        }
+        foreign = self.service.call("e5f6a7b8", PEER, "commit_training_plan", commit)
+        self.assertEqual(foreign["reason"], "artifact_conversation_conflict")
+        self.assertNotIn("MCP Plan", _plans())
+        committed = self.call("commit_training_plan", commit)
+        self.assertTrue(committed["ok"], committed)
+        self.assertEqual(committed["status"], "committed")
+        self.assertEqual(_plans(), {"MCP Plan": "planned"})
+        self.assertTrue(committed["receipt"]["undoable"])
+
+    def test_single_undos_of_a_restored_bulk_call_fail_without_a_write(self) -> None:
+        _full(self)
+        plan = _old_plan()
+        with server.database_manager().reader() as db:
+            known = {row["id"] for row in db.execute("SELECT id FROM change_history")}
+        replaced = self.call(
+            "replace_training_plan", _replace([f"training_plan:{plan}"])
+        )
+        _undo(replaced["receipt"]["mcp_turn_id"])
+        restored = _planning_rows()
+        with server.database_manager().reader() as db:
+            entries = [
+                row
+                for row in db.execute(
+                    "SELECT id, entity_type, action, after_hash FROM change_history"
+                )
+                if row["id"] not in known
+            ]
+        # A create, an update (the archived plan) and a delete (archived units).
+        self.assertLessEqual(
+            {"create", "update", "delete"}, {row["action"] for row in entries}
+        )
+        undo = server.APP.history.undo_service()
+        for row in entries:
+            with (
+                self.subTest(entity=row["entity_type"], action=row["action"]),
+                self.assertRaises(AppError),
+            ):
+                undo.apply(
+                    {"change_id": row["id"], "expected_current_hash": row["after_hash"]}
+                )
+            self.assertEqual(_planning_rows(), restored)
+
     def test_an_undo_refuses_a_plan_changed_since_and_keeps_everything(self) -> None:
         _full(self)
         plan = _old_plan()

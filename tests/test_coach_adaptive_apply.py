@@ -157,6 +157,34 @@ class CoachAdaptiveApplyTests(unittest.TestCase):
             service.apply(approved, intent, "")
         self.assertEqual(raised.exception.status, 409)
 
+    def test_a_full_mcp_credential_never_changes_an_illness_return_stage(self):
+        now = datetime(2026, 9, 7, 12, 0, tzinfo=UTC)
+        service = CoachAdaptiveApplyService(
+            self.preview, self.illness_sync, self.manager, now=lambda: now
+        )
+        self.preview.latest_illness_pause.return_value = None
+        latest = {
+            "id": "adjustment-1",
+            "status": "preview",
+            "created_at": "2026-09-07T11:50:00+00:00",
+            "checkin_date": "2026-09-07",
+            "illness_pause": None,
+            "illness_return": {"stage": 2, "pending": True},
+        }
+        self.preview.latest_preview.return_value = latest
+        intent = {**self.intent, "mcp_full": True, "request": {}}
+        approved = {"adjustment_id": "adjustment-1", "approved": True}
+        with self.assertRaises(AppError) as raised:
+            service.apply(approved, intent, "")
+        self.assertEqual(raised.exception.reason, "illness_return_denied")
+        self.assertIn("Pacecraft-App", raised.exception.message)
+        self.illness_sync.apply_local.assert_not_called()
+        # A held stage (nothing pending) is no stage change.
+        latest["illness_return"] = {"stage": 2, "pending": False}
+        self.assertEqual(
+            service.apply(approved, intent, ""), {"ok": True, "updated": 1}
+        )
+
     def test_remote_sync_requires_target_and_explicit_scope_before_db_read(self):
         with self.assertRaises(AppError) as raised:
             self.service.apply(

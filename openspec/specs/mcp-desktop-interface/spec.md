@@ -479,7 +479,11 @@ The system SHALL cap a full credential's operations over a rolling 24 hours acro
 
 #### Scenario: Undo from the snapshot
 - **WHEN** the athlete undoes an MCP turn with snapshotted calls
-- **THEN** the planning rows are restored newest call first, all-or-nothing, and the undo refuses when a row or its remote links changed since the call
+- **THEN** the planning rows are restored newest call first, all-or-nothing, and the undo refuses when a row or its remote links changed since the call; a single undo of one of that call's change-history entries afterwards fails without a write
+
+#### Scenario: A bulk call's own turn
+- **WHEN** a full credential's bulk or whole-plan call runs while an MCP turn is open, or another write follows it
+- **THEN** the call opens and closes its own MCP turn, so a later untracked write or approval never makes its snapshot unreachable
 
 #### Scenario: Visible afterwards
 - **WHEN** a full credential's call is a step of an MCP turn
@@ -497,9 +501,11 @@ Evidence:
 - `backend/push/service.py:mcp_action`
 - `public/provider-connections.js:renderMcpCredentials`
 - `tests/provider-connections.test.cjs:a Vollzugriff turn is marked and the card warns without a push device`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_bulk_call_keeps_its_own_turn_whatever_is_written_next`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_replace_archives_the_one_named_plan_and_undoes_from_its_snapshot`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_snapshot_over_its_limit_refuses_the_call_before_any_write`
 - `tests/test_mcp_writes.py:McpWriteTests.test_an_undo_refuses_a_plan_changed_since_and_keeps_everything`
+- `tests/test_mcp_writes.py:McpWriteTests.test_single_undos_of_a_restored_bulk_call_fail_without_a_write`
 - `tests/test_mcp_writes.py:McpWriteTests.test_snapshots_are_kept_30_days_and_always_the_newest_three`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_rolling_caps_deny_before_running_and_tell_the_athlete`
 - `tests/test_push.py:PushServiceTests.test_the_mcp_action_push_has_no_switch_and_is_always_sent`

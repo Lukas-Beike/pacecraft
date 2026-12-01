@@ -15,6 +15,10 @@ TRAINING_PLAN_SCOPE_PREFIX = "training_plan:"
 # The turn ids of automatic turns (#4274); no athlete request may carry one, and
 # their stored prompt never authorizes a write.
 AUTOMATIC_TURN_PREFIX = "auto:"
+# MCP turns and conversations (#4389): ``mcp:<id>``; an MCP request names the
+# stored-message id no athlete message has.
+MCP_TURN_PREFIX = "mcp:"
+MCP_SOURCE_MESSAGE_ID = -1
 LOCAL_REQUEST_TARGET = "local"
 
 
