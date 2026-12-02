@@ -449,6 +449,8 @@ function appendPlanNotes(node, planNotes) {
     leg_strength_frequency: ["Beinkraft pro Woche", "Rønnestad & Mujika 2014, Blagrove 2018; Schwellen praxisbasiert"],
     calendar_load: ["Kalender und Einheit", "Terminüberschneidung oder stark belegter Tag"],
     all_day_event: ["Ganztägiger Termin", "Kalender; weicher Hinweis"],
+    template_scaled: ["Vorlage skaliert", "Deine Regel: eine Variante ändert nur Last und Intensität"],
+    complaint_recurring: ["Wiederkehrende Beschwerden", "Deine Check-ins; Schwellen sind Produktregeln, keine medizinischen Grenzen"],
   };
   for (const { code, severity, days } of groupPlanNotes(planNotes, planNoteLabels)) {
     const label = planNoteLabels[code];
