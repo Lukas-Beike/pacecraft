@@ -54,7 +54,10 @@ from backend.errors import AppError
 from backend.planning import library as planning_library
 from backend.planning import planned_units, strength_structure
 from backend.planning.exercise_mappings import remembered_exercises
-from backend.planning.garmin_orphans import removable_after_refresh
+from backend.planning.garmin_orphans import (
+    due_after_refresh,
+    removable_after_refresh,
+)
 from backend.planning.push_state import (
     GARMIN_HORIZON_DAYS,
     WORKOUT_MARKER,
@@ -322,7 +325,7 @@ class GarminStrengthPushService:
         """The links of units deleted, archived or moved beyond the horizon that
         are not past ones, nearest day first."""
         links = []
-        past = self._due_ids(gone=False)
+        past = {local_id for local_id, _workout, _schedule in self._past_links()}
         with self._database_manager().unit_of_work() as db:
             for local_id in removable_after_refresh(db, self._today()):
                 link = _REMOTE_LINKS.get(
@@ -331,14 +334,6 @@ class GarminStrengthPushService:
                 if link is not None and local_id not in past:
                     links.append((local_id, link.remote_id, link.remote_external_id))
         return links
-
-    def _due_ids(self, *, gone: bool = True) -> set[str]:
-        """The units whose linked workout the removal takes now."""
-        ids = {local_id for local_id, _workout, _schedule in self._past_links()}
-        if gone:
-            with self._database_manager().unit_of_work() as db:
-                ids |= set(removable_after_refresh(db, self._today()))
-        return ids
 
     def _remove_links(
         self,
@@ -360,7 +355,9 @@ class GarminStrengthPushService:
         for local_id, workout_id, schedule_id in links:
             if removed[0] >= _PAST_REMOVAL_BATCH or used >= attempts:
                 break
-            if local_id not in self._due_ids():
+            with self._database_manager().unit_of_work() as db:
+                due = due_after_refresh(db, local_id, self._today())
+            if not due:
                 continue
             used += 1
             try:

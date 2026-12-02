@@ -88,6 +88,22 @@ def find_orphans(
     return cap(ordered, limit), len(ordered)
 
 
+def due_after_refresh(db: Any, local_id: str, today: date) -> bool:
+    """Whether the removal after a refresh still takes this one unit's
+    linked workout: its day has passed, or it is gone or beyond the horizon.
+    Read again right before each removal, since local edits take no lock."""
+    row = planning_store.planned_unit_row(db, local_id)
+    if row is None or row["tombstone"]:
+        return True
+    payload = parse_payload(row["payload"])
+    if not isinstance(payload, dict):
+        return False  # a damaged unit is neither past nor gone
+    if payload.get("local_deleted") or payload.get("archived"):
+        return True
+    day = str(payload.get("date") or "")[:10]
+    return bool(day) and (day < today.isoformat() or beyond_garmin_horizon(day, today))
+
+
 def removable_after_refresh(db: Any, today: date) -> list[str]:
     """Unit ids whose linked workout the refresh removes: the unit is missing,
     deleted, archived or moved beyond the horizon, nearest day first. A live
