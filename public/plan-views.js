@@ -2831,7 +2831,8 @@ function renderPlannedWeek(view) {
   week.append(days);
   const legend = plannedZoneLegend(days);
   if (legend) week.append(legend);
-  if (weekHasPlan && weekKey >= planWeekStart(todayKey)) week.append(plannedWeekChecks(weekKey, todayKey));
+  // The running week always asks: a finding without days belongs to it, even when it has no plan (Gitar #4498).
+  if (weekKey === planWeekStart(todayKey) || (weekHasPlan && weekKey > todayKey)) week.append(plannedWeekChecks(weekKey, todayKey, weekHasPlan));
   // The plan line and the review count the whole week, so a sport filter leaves both out.
   const closing = calendarSport === "all" ? plannedWeekClosing(view, weekEntries, weekHasPlan, figures) : null;
   week.append(closing || h("div", "planned-week-end", figures));
@@ -2862,8 +2863,8 @@ function planCheckFindingsOfWeek(findings, weekKey, thisWeek) {
 }
 
 // "Plan-Prüfung" under a running or coming week with a plan: what the plan checks find in it now,
-// as a planning receipt names it; without findings it says so.
-function plannedWeekChecks(weekKey, todayKey) {
+// as a planning receipt names it; without findings it says so, and a week without a plan shows no card.
+function plannedWeekChecks(weekKey, todayKey, weekHasPlan) {
   const thisWeek = weekKey === planWeekStart(todayKey);
   const head = h("header", "week-review-head", h("h5", { id: "planCheckTitle" }, "Plan-Prüfung"), h("span", null, `KW ${isoWeekNumber(weekKey)}`));
   const card = h("section", { className: "plan-check", dataset: { planCheck: weekKey }, "aria-labelledby": "planCheckTitle" }, head, createLoadingState("Plan-Prüfung wird geladen…"));
@@ -2872,9 +2873,12 @@ function plannedWeekChecks(weekKey, todayKey) {
     if (session !== state.sessionGeneration) return;
     const notes = h("p", "plan-check-notes");
     appendPlanNotes(notes, planCheckFindingsOfWeek(findings, weekKey, thisWeek));
-    card.replaceChildren(head, notes.childElementCount ? notes : h("p", "plan-check-notes", "Keine Befunde"));
+    if (!weekHasPlan && !notes.childElementCount) card.remove();
+    else card.replaceChildren(head, notes.childElementCount ? notes : h("p", "plan-check-notes", "Keine Befunde"));
   }, () => {
-    if (session === state.sessionGeneration) card.replaceChildren(head, h("p", "plan-check-notes", "Plan-Prüfung gerade nicht verfügbar"));
+    if (session !== state.sessionGeneration) return;
+    if (weekHasPlan) card.replaceChildren(head, h("p", "plan-check-notes", "Plan-Prüfung gerade nicht verfügbar"));
+    else card.remove();
   });
   return card;
 }

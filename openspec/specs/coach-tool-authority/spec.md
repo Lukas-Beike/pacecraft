@@ -541,11 +541,11 @@ Coach plan writes SHALL report a non-blocking note for a long or hard unit on a 
 Evidence: `backend/planning/plan_checks.py:check_plan`, `backend/coach/change_receipts.py:change_summary`, `public/shared.js:appendPlanNotes`; `tests/test_plan_guard_service.py:test_calendar_conflict_is_saved_as_note`, `tests/calendar-badges.test.cjs:a planning receipt shows the plan checks' notes the write returned (#4404 G4)`, `tests/coach-turn-undo.test.cjs`, `e2e/coach-plan-notes.spec.js`, `tests/test_plan_checks.py:test_every_note_code_has_a_label_on_the_ui_receipt`.
 
 ### Requirement: Plan check in the calendar week
-The calendar SHALL show, under each running or coming week with a plan, a "Plan-Prüfung" card with the findings the plan checks raise on the planned units now, read through `GET /api/plan/checks` without any write and without the Coach (#4404 G5).
+The calendar SHALL show, under the running week and each coming week with a plan, a "Plan-Prüfung" card with the findings the plan checks raise on the planned units now, read through `GET /api/plan/checks` without any write and without the Coach (#4404 G5).
 
 #### Scenario: Findings of a week
 - **WHEN** the plan checks raise a finding on a day of a running or coming week with a plan
-- **THEN** that week's card names it as a planning receipt does ("Warnung" or "Hinweis", label, the days in that week, evidence); a distribution note belongs to the week of its first day, a finding without days to the running week, and a week without findings says "Keine Befunde"
+- **THEN** that week's card names it as a planning receipt does ("Warnung" or "Hinweis", label, the days in that week, evidence); a distribution note belongs to the week of its first day, a finding without days to the running week, whose card shows even without a plan, and a week with a plan but without findings says "Keine Befunde"
 
 #### Scenario: Read fails
 - **WHEN** the read fails

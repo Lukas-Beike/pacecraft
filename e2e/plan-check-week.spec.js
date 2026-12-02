@@ -20,7 +20,7 @@ test("@responsive a coming week shows what the plan checks find in it, without t
     await route.fulfill({ response, json: body });
   });
   await page.route("**/api/plan/checks", async (route) => {
-    await route.fulfill({ json: { findings: [{ code: "run_spike", blocking: false, dates: [unitDate], message: "x", evidence_strength: "x", evidence: { severity: "warning" } }] } });
+    await route.fulfill({ json: { findings: [{ code: "run_spike", blocking: false, dates: [unitDate], message: "x", evidence_strength: "x", evidence: { severity: "warning" } }, { code: "complaint_recurring", blocking: false, dates: [], message: "x", evidence_strength: "x", evidence: {} }] } });
   });
   await page.goto("/#plan/overview");
   await page.waitForFunction(() => state.initialStateLoaded);
@@ -29,10 +29,12 @@ test("@responsive a coming week shows what the plan checks find in it, without t
   const card = page.locator(".plan-check");
   await expect(card).toBeVisible();
   await expect(card.getByRole("heading", { name: "Plan-Prüfung" })).toBeVisible();
-  const note = card.locator(".message-plan-note");
-  await expect(note).toHaveCount(1);
+  const note = card.locator(".message-plan-note").filter({ hasText: "Laufsprung" });
   await expect(note).toContainText("Warnung: Laufsprung am");
   await expect(note).toHaveClass(/is-warning/);
+  // A finding without days belongs to the running week, with or without a plan there (Gitar #4498).
+  await showCalendarDay(page, todayIn("UTC"));
+  await expect(page.locator(".plan-check .message-plan-note").filter({ hasText: "Hinweis: Wiederkehrende Beschwerden" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
