@@ -133,8 +133,16 @@ async function showView(page, route, calendarView) {
   await page.evaluate((target) => AppRouter.navigate(target, { historyMode: "replace" }), route);
   await settle(page, route);
   if (route === "plan/overview" && calendarView === "month") {
-    await page.locator('.planned-view-switch [data-view="month"]').click();
-    await expect(page.locator('.planned-view-switch [data-view="month"]')).toHaveAttribute("aria-pressed", "true");
+    // A render that lands between the click and the check can swap the switch (the dark sweep failed here once on a
+    // loaded runner, #4339): click again until the choice shows, and name the page's state when it never does.
+    const month = page.locator('.planned-view-switch [data-view="month"]');
+    await expect(async () => {
+      await month.click();
+      await expect(month).toHaveAttribute("aria-pressed", "true", { timeout: 3_000 });
+    }).toPass({ timeout: 30_000 }).catch(async (error) => {
+      const view = await page.evaluate(() => `calendarView ${calendarView}, today focus pending ${state.plannedTodayFocusPending}, areas ${[...state.loadedAreas]}`);
+      throw new Error(`the month view did not stay selected (${view}): ${error.message}`);
+    });
     await waitForOlderSessions(page);
     // The month shows the week of a tapped day with sessions below the grid.
     await page.locator(".planned-month-day:not([disabled]):has(.planned-month-mark)").last().click();
