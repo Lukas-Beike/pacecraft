@@ -21,7 +21,9 @@ class PlanningGetRoutes:
         library_page_service: Callable[[], LibraryPageService],
         planned_unit_service: Callable[[], Any] | None = None,
         library_plan_service: Callable[[], Any] | None = None,
+        plan_guard_service: Callable[[], Any] | None = None,
     ) -> None:
+        self._plan_guard_service = plan_guard_service
         self._planned_unit_service = planned_unit_service
         self._library_plan_service = library_plan_service
         self._public_plan_state_service = public_plan_state_service
@@ -52,7 +54,27 @@ class PlanningGetRoutes:
                     self._library_blocked_days,
                 )
             )
+        if self._plan_guard_service is not None:
+            routes.append(
+                Route("GET", "/api/plan/checks", Access.SESSION, self._plan_checks)
+            )
         return routes
+
+    def _plan_checks(self, handler: Any, _request: RouteRequest) -> None:
+        """The plan checks' findings on the planned units now. A read; nothing is written.
+
+        Request: no parameters.
+
+        Response: 200 `{"findings": [{"code", "blocking", "dates", "message",
+        "evidence_strength", "evidence"}, ...]}`, shaped like the `plan_check_notes`
+        of a planning write; the calendar shows them per week (#4404 G5).
+
+        Errors: none beyond the common ones.
+        """
+        assert self._plan_guard_service is not None
+        handler.send_json(
+            200, {"findings": self._plan_guard_service().standing_findings()}
+        )
 
     def _library_blocked_days(self, handler: Any, request: RouteRequest) -> None:
         """Name the days a library entry could not be planned on. A read; nothing is written.

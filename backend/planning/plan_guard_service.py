@@ -42,6 +42,8 @@ from backend.planning.session_focus import session_focus
 from backend.planning.sport import planned_sport_environment
 
 PLAN_FINDINGS_ARGUMENT = "accept_plan_findings"
+# What a plan-check note shows the athlete: on a write's receipt and in the week's plan check.
+NOTE_KEYS = ("code", "blocking", "dates", "message", "evidence_strength", "evidence")
 BRIEF_WEEKS = 6
 BRIEF_SPORTS = ("run", "ride", "strength")
 BRIEF_COMPETITIONS = 3
@@ -578,6 +580,13 @@ class PlanGuardService:
             if iso_date_prefix(row.get("started_at_local")) >= first
         ]
 
+    def standing_findings(self) -> list[dict[str, Any]]:
+        """Every finding the plan checks raise on the planned units now (#4404 G5).
+
+        Shaped like the notes a planning write returns; a read, nothing is written.
+        """
+        return [{key: item[key] for key in NOTE_KEYS} for item in self.findings()]
+
     def findings(self) -> list[dict[str, Any]]:
         today = self._today()
         units = self._planned_units()
@@ -735,20 +744,7 @@ class PlanGuardService:
             if item["code"] in plan_checks.STANDING_NOTE_CODES
             and plan_checks.finding_key(item) not in known
         ]
-        return [
-            {
-                key: item[key]
-                for key in (
-                    "code",
-                    "blocking",
-                    "dates",
-                    "message",
-                    "evidence_strength",
-                    "evidence",
-                )
-            }
-            for item in new
-        ]
+        return [{key: item[key] for key in NOTE_KEYS} for item in new]
 
     @staticmethod
     def _require_illness_confirmation(

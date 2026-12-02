@@ -336,3 +336,23 @@ test("a planning receipt shows the plan checks' notes the write returned (#4404 
   libraryReceiptLine(plain, "w1", { text: "Eingeplant: Do 4.12." });
   assert.equal(plain.children.filter((node) => node.className?.startsWith?.("message-plan-note")).length, 0);
 });
+
+test("the week's plan check takes each finding with its days in that week (#4404 G5)", () => {
+  const { planCheckFindingsOfWeek } = extractFunctions("plan-views.js", ["planCheckFindingsOfWeek"], { addDateKey: (key, days) => new Date(Date.parse(`${key}T00:00:00Z`) + days * 864e5).toISOString().slice(0, 10) });
+  const findings = [
+    { code: "back_to_back_hard", dates: ["2099-01-04", "2099-01-05", "2099-01-12"] },
+    { code: "intensity_distribution", dates: ["2099-01-12", "2099-01-06"] },
+    { code: "load_unknown", dates: [] },
+    { code: "run_spike", dates: ["2099-01-20"] },
+  ];
+  // The week of Monday 2099-01-05: the pair keeps its day in the week, the distribution note
+  // belongs to the week of its first day, an undated finding shows only in this week.
+  assert.deepEqual(JSON.parse(JSON.stringify(planCheckFindingsOfWeek(findings, "2099-01-05", true))), [
+    { code: "back_to_back_hard", dates: ["2099-01-05"] },
+    { code: "load_unknown", dates: [] },
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(planCheckFindingsOfWeek(findings, "2099-01-12", false))), [
+    { code: "back_to_back_hard", dates: ["2099-01-12"] },
+    { code: "intensity_distribution", dates: ["2099-01-12"] },
+  ]);
+});

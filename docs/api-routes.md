@@ -145,6 +145,7 @@ handler's docstring. Regenerate it with
 | GET | `/api/nutrition/yazio/status` | Session | no | Last local Yazio authentication check, without contacting Yazio. |
 | GET | `/api/performance` | Session | no | Performance projection. |
 | GET | `/api/plan` | Session | no | Planning projection. |
+| GET | `/api/plan/checks` | Session | no | The plan checks' findings on the planned units now. A read; nothing is written. |
 | POST | `/api/planned-units/{id}/archive` | Session + CSRF | after access | Archive a planned unit out of the calendar; its receipt offers the undo. |
 | GET | `/api/planned-units/{id}/blocked-days` | Session | no | Name the days a move of one planned unit would be refused. A read; nothing is written. |
 | POST | `/api/planned-units/{id}/date` | Session + CSRF | after access | Move a planned unit to another day without a remote write. |
@@ -2058,6 +2059,16 @@ Response: 200 with `plans`, `planned`, `training_calendar`, `calendar`,
 `external_calendar`, `daily_planning_context`, `planning` and
 `coach_quick_actions`, composed by `PublicPlanStateService.read_public`
 from one database snapshot.
+
+Errors: none beyond the common ones.
+
+### `GET /api/plan/checks`
+
+Request: no parameters.
+
+Response: 200 `{"findings": [{"code", "blocking", "dates", "message",
+"evidence_strength", "evidence"}, ...]}`, shaped like the `plan_check_notes`
+of a planning write; the calendar shows them per week (#4404 G5).
 
 Errors: none beyond the common ones.
 

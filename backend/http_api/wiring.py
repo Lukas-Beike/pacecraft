@@ -485,6 +485,7 @@ def _read_routes(
             library_page_service,
             ctx.planning.planned_unit,
             ctx.planning_workflows.workout_library_plan_service,
+            ctx.plan_guard.plan_guard_service,
         ),
         SyncGetRoutes(
             ctx.sync_job_queue.service,

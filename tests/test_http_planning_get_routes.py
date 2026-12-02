@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 from support import dispatch_route
 
@@ -104,6 +104,25 @@ class PlanningGetRoutesTests(unittest.TestCase):
         self.handler.send_json.assert_called_once_with(
             200, {"blocked": {"2026-09-22": ["Reise"]}}
         )
+
+    def test_plan_checks_return_the_guard_findings(self):
+        # #4404 G5: the week's plan check reads the guard's findings, writing nothing.
+        guard = Mock()
+        guard.standing_findings.return_value = [{"code": "back_to_back_hard"}]
+        routes = PlanningGetRoutes(
+            Mock(return_value=self.plan),
+            Mock(return_value=self.weather),
+            Mock(return_value=self.library),
+            plan_guard_service=Mock(return_value=guard),
+        )
+        self.handler.path = "/api/plan/checks"
+
+        self.assertTrue(dispatch_route(routes, self.handler, "/api/plan/checks"))
+
+        self.handler.send_json.assert_called_once_with(
+            200, {"findings": [{"code": "back_to_back_hard"}]}
+        )
+        self.assertEqual(guard.method_calls, [call.standing_findings()])
 
     def test_unknown_route_resolves_no_factory(self):
         factories = [

@@ -540,6 +540,19 @@ Coach plan writes SHALL report a non-blocking note for a long or hard unit on a 
 
 Evidence: `backend/planning/plan_checks.py:check_plan`, `backend/coach/change_receipts.py:change_summary`, `public/shared.js:appendPlanNotes`; `tests/test_plan_guard_service.py:test_calendar_conflict_is_saved_as_note`, `tests/calendar-badges.test.cjs:a planning receipt shows the plan checks' notes the write returned (#4404 G4)`, `tests/coach-turn-undo.test.cjs`, `e2e/coach-plan-notes.spec.js`, `tests/test_plan_checks.py:test_every_note_code_has_a_label_on_the_ui_receipt`.
 
+### Requirement: Plan check in the calendar week
+The calendar SHALL show, under the running week and each coming week with a plan, a "Plan-Prüfung" card with the findings the plan checks raise on the planned units now, read through `GET /api/plan/checks` without any write and without the Coach (#4404 G5).
+
+#### Scenario: Findings of a week
+- **WHEN** the plan checks raise a finding on a day of a running or coming week with a plan
+- **THEN** that week's card names it as a planning receipt does ("Warnung" or "Hinweis", label, the days in that week, evidence); a distribution note belongs to the week of its first day, a finding without days to the running week, whose card shows even without a plan, and a week with a plan but without findings says "Keine Befunde"
+
+#### Scenario: Read fails
+- **WHEN** the read fails
+- **THEN** the card says "Plan-Prüfung gerade nicht verfügbar" and the next calendar state reads again
+
+Evidence: `backend/planning/plan_guard_service.py:PlanGuardService.standing_findings`, `backend/http_api/planning_get.py`, `public/plan-views.js:plannedWeekChecks`, `public/plan-views.js:planCheckFindingsOfWeek`; `tests/test_plan_guard_service.py:test_standing_findings_show_the_plan_as_it_stands`, `tests/test_http_planning_get_routes.py:test_plan_checks_return_the_guard_findings`, `tests/calendar-badges.test.cjs:the week's plan check takes each finding with its days in that week (#4404 G5)`, `e2e/plan-check-week.spec.js`.
+
 ### Requirement: Coach structures strength sessions
 The Coach plan and template tools SHALL accept `strength_structure` (strict plan payloads require it, null for free text), validate it on the server, and the plan playbook SHALL give progression rules: heavy strength 2 times per week in base and build, 1 in the competition phase, load or reps rising across weeks, a deload in the lighter week. Heavy and leg checks read the structure-derived intensity before words; only count and intensity of leg sessions are checked, never tonnage.
 

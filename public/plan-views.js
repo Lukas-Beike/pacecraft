@@ -2831,10 +2831,56 @@ function renderPlannedWeek(view) {
   week.append(days);
   const legend = plannedZoneLegend(days);
   if (legend) week.append(legend);
+  // The running week always asks: a finding without days belongs to it, even when it has no plan (Gitar #4498).
+  if (weekKey === planWeekStart(todayKey) || (weekHasPlan && weekKey > todayKey)) week.append(plannedWeekChecks(weekKey, todayKey, weekHasPlan));
   // The plan line and the review count the whole week, so a sport filter leaves both out.
   const closing = calendarSport === "all" ? plannedWeekClosing(view, weekEntries, weekHasPlan, figures) : null;
   week.append(closing || h("div", "planned-week-end", figures));
   return week;
+}
+
+// The plan checks' findings on the planned units (#4404 G5): one read per calendar state, shared by
+// the weeks shown from it; the next state reads them again.
+let planChecks = { source: null, request: null };
+
+function planCheckFindings() {
+  if (planChecks.source !== renderedCalendar) {
+    planChecks = { source: renderedCalendar, request: api("/api/plan/checks").then((result) => (Array.isArray(result?.findings) ? result.findings : [])) };
+  }
+  return planChecks.request;
+}
+
+// A finding counts for the week its days fall in, with only those days; a distribution note by its
+// week's first day; a finding without days (unknown load, a recurring complaint) for this week.
+function planCheckFindingsOfWeek(findings, weekKey, thisWeek) {
+  const end = addDateKey(weekKey, 6);
+  return findings.flatMap((finding) => {
+    const days = (Array.isArray(finding?.dates) ? finding.dates : []).map((day) => String(day).slice(0, 10));
+    if (!days.length) return thisWeek ? [finding] : [];
+    const shown = (finding.code === "intensity_distribution" ? days.slice(0, 1) : days).filter((day) => day >= weekKey && day <= end);
+    return shown.length ? [{ ...finding, dates: shown }] : [];
+  });
+}
+
+// "Plan-Prüfung" under a running or coming week with a plan: what the plan checks find in it now,
+// as a planning receipt names it; without findings it says so, and a week without a plan shows no card.
+function plannedWeekChecks(weekKey, todayKey, weekHasPlan) {
+  const thisWeek = weekKey === planWeekStart(todayKey);
+  const head = h("header", "week-review-head", h("h5", { id: "planCheckTitle" }, "Plan-Prüfung"), h("span", null, `KW ${isoWeekNumber(weekKey)}`));
+  const card = h("section", { className: "plan-check", dataset: { planCheck: weekKey }, "aria-labelledby": "planCheckTitle" }, head, createLoadingState("Plan-Prüfung wird geladen…"));
+  const session = state.sessionGeneration;
+  planCheckFindings().then((findings) => {
+    if (session !== state.sessionGeneration) return;
+    const notes = h("p", "plan-check-notes");
+    appendPlanNotes(notes, planCheckFindingsOfWeek(findings, weekKey, thisWeek));
+    if (!weekHasPlan && !notes.childElementCount) card.remove();
+    else card.replaceChildren(head, notes.childElementCount ? notes : h("p", "plan-check-notes", "Keine Befunde"));
+  }, () => {
+    if (session !== state.sessionGeneration) return;
+    if (weekHasPlan) card.replaceChildren(head, h("p", "plan-check-notes", "Plan-Prüfung gerade nicht verfügbar"));
+    else card.remove();
+  });
+  return card;
 }
 
 // The week's last line: the review of a past or running week the server reviews, whose Plan tile
