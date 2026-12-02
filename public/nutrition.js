@@ -1260,7 +1260,7 @@ function renderNutritionProducts(products, { local = true, targetId = "#nutritio
   if (newSearch && !nutritionProductSearchShown) nutritionProductSectionsBeforeSearch = { ...nutritionProductSectionsOpen };
   if (!search && nutritionProductSectionsBeforeSearch) { Object.assign(nutritionProductSectionsOpen, nutritionProductSectionsBeforeSearch); nutritionProductSectionsBeforeSearch = null; }
   nutritionProductSearchShown = search || "";
-  target.append(...NUTRITION_PRODUCT_SECTIONS.map(([key, title]) => nutritionProductSection(key, title, key === "favorites" ? items.filter((product) => product.favorite) : items, newSearch)));
+  target.append(...NUTRITION_PRODUCT_SECTIONS.map(([key, title]) => nutritionProductSection(key, title, items.filter((product) => Boolean(product.favorite) === (key === "favorites")), newSearch)));
 }
 
 // The queued meal the open dialog replaces (an edit from the outbox, #3817), else null.

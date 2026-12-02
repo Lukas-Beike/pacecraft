@@ -167,14 +167,17 @@ test("@responsive nutrition product library supports review, local save, favorit
   await page.reload();
   await openProductSection(page, "all");
   await card.getByRole("button", { name: /Als Favorit markieren/ }).click();
-  await expect(card.getByRole("button", { name: /Favorit entfernen/ })).toHaveAttribute("aria-pressed", "true");
+  // The card moves from Alle Produkte to Favoriten: a favorite is not listed twice.
+  await expect(card).toHaveCount(0);
   const favorites = await openProductSection(page, "favorites");
-  await expect(favorites.filter({ hasText: productName })).toHaveCount(1);
+  card = favorites.filter({ hasText: productName });
+  await expect(card).toHaveCount(1);
+  await expect(card.getByRole("button", { name: /Favorit entfernen/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(cards.filter({ hasText: productName })).toHaveCount(0);
 
   // An own product is archived at once (G-03); its undo line follows.
   await card.getByRole("button", { name: "Löschen" }).click();
   await expect(card).toHaveCount(0);
-  await expect(favorites.filter({ hasText: productName })).toHaveCount(0);
 });
 
 // #3435: every product shows how often it was logged, most used first; a new product is
@@ -340,7 +343,7 @@ test("@responsive the product list has sections, markers and the same four actio
   const favoritesSummary = productSection(page, "favorites").locator("summary");
   const allSummary = productSection(page, "all").locator("summary");
   await expect(favoritesSummary).toHaveText("Favoriten (1)");
-  await expect(allSummary).toHaveText("Alle Produkte (4) ⚠ 2 unvollständig");
+  await expect(allSummary).toHaveText("Alle Produkte (3) ⚠ 2 unvollständig");
   await expect(allSummary.getByRole("img", { name: "2 unvollständig" })).toBeVisible();
   await expect(favoritesSummary.getByRole("img")).toHaveCount(0);
   await expect(productSection(page, "favorites")).not.toHaveAttribute("open", "");
@@ -350,25 +353,32 @@ test("@responsive the product list has sections, markers and the same four actio
 
   // One list by name; each card names its origin and what it lacks.
   const cards = await openProductSection(page, "all");
-  await expect(cards).toHaveCount(4);
-  await expect(cards.locator("h3")).toHaveText(["Apfelmus", "Beispiel · Haferdrink", "Fixture · Müsli", "Fixture · Whey"]);
+  // The favorite Apfelmus is listed under Favoriten only, not again here.
+  await expect(cards).toHaveCount(3);
+  await expect(cards.locator("h3")).toHaveText(["Beispiel · Haferdrink", "Fixture · Müsli", "Fixture · Whey"]);
+  await expect(cards.filter({ hasText: "Apfelmus" })).toHaveCount(0);
   const oat = cards.filter({ hasText: "Haferdrink" });
   await expect(oat).toContainText("Datenbank · Stand 01.10.2026");
   await expect(oat).toContainText("EAN 4006381333931 · Basis: 100 g");
   await expect(oat.getByRole("img", { name: "Unvollständig, es fehlen: Zucker, Salz" })).toHaveText("⚠ fehlt: Zucker, Salz");
   await expect(cards.filter({ hasText: "Whey" })).toContainText("eigen");
   await expect(cards.filter({ hasText: "Whey" }).getByRole("img")).toHaveCount(0);
-  for (const name of ["Verwenden", "Bearbeiten", "Aktualisieren", "Löschen"]) await expect(cards.getByRole("button", { name })).toHaveCount(4);
-  await expect(cards.getByRole("button", { name: /Favorit/ })).toHaveCount(4);
+  for (const name of ["Verwenden", "Bearbeiten", "Aktualisieren", "Löschen"]) await expect(cards.getByRole("button", { name })).toHaveCount(3);
+  await expect(cards.getByRole("button", { name: /Favorit/ })).toHaveCount(3);
   await expect(page.getByRole("button", { name: "Lokal speichern" })).toHaveCount(0);
 
-  // A database entry can be marked as a favorite.
+  // A database entry can be marked as a favorite; its card moves from Alle Produkte to Favoriten.
   await oat.getByRole("button", { name: /Als Favorit markieren/ }).click();
   await expect(favoritesSummary).toHaveText("Favoriten (2) ⚠ 1 unvollständig");
+  await expect(allSummary).toHaveText("Alle Produkte (2) ⚠ 1 unvollständig");
   expect(requests.favorite).toEqual([{ id: "off:4006381333931", favorite: true }]);
+  await expect(cards.filter({ hasText: "Haferdrink" })).toHaveCount(0);
+  const favoriteCards = await openProductSection(page, "favorites");
+  const favoriteOat = favoriteCards.filter({ hasText: "Haferdrink" });
+  await expect(favoriteOat).toHaveCount(1);
 
   // Its editor shows name, brand, EAN and basis read only and sends only nutrient values and sizes (#4440).
-  await oat.getByRole("button", { name: "Bearbeiten" }).click();
+  await favoriteOat.getByRole("button", { name: "Bearbeiten" }).click();
   const editor = page.locator("#nutritionExtraction");
   await expect(editor).toBeVisible();
   for (const name of ["name", "brand", "barcode", "basis_amount", "basis_unit"]) await expect(editor.locator(`[name="${name}"]`)).toBeDisabled();
@@ -378,8 +388,9 @@ test("@responsive the product list has sections, markers and the same four actio
   await editor.getByRole("button", { name: "Nährwerte speichern" }).click();
   await expect(page.locator("#nutritionProductStatus")).toContainText("Nährwerte von „Haferdrink“ gespeichert.");
   expect(requests.put).toEqual([{ id: "off:4006381333931", kcal: 46, carbs_g: 6.7, protein_g: 1, fat_g: 1.5, sugar_g: 3.5, fiber_g: 0, salt_g: 0.1, portion_amount: null, portion_unit: null, package_amount: null, package_unit: null, confirmed: true }]);
-  await expect(allSummary).toHaveText("Alle Produkte (4) ⚠ 1 unvollständig");
-  await expect(oat.getByRole("img")).toHaveCount(0);
+  await expect(favoritesSummary).toHaveText("Favoriten (2)");
+  await expect(allSummary).toHaveText("Alle Produkte (2) ⚠ 1 unvollständig");
+  await expect(favoriteOat.getByRole("img")).toHaveCount(0);
 
   // An own product without an EAN cannot be re-checked: no request goes out; the editor takes the EAN.
   const musli = cards.filter({ hasText: "Müsli" });
@@ -392,10 +403,11 @@ test("@responsive the product list has sections, markers and the same four actio
   await editor.getByRole("button", { name: "Abbrechen" }).click();
 
   // Deleting a database entry asks first and removes it from the database.
-  await oat.getByRole("button", { name: "Löschen" }).click();
+  await favoriteOat.getByRole("button", { name: "Löschen" }).click();
   await expect(page.locator("#confirmationDialog")).toContainText("Der Eintrag „Haferdrink“ wird aus der Datenbank entfernt.");
   await page.locator("#confirmationDialogAccept").click();
-  await expect(cards).toHaveCount(3);
+  await expect(favoriteCards).toHaveCount(1);
+  await expect(cards).toHaveCount(2);
   expect(requests.forget).toEqual([{ id: "off:4006381333931", confirmed: true }]);
   await expect(page.locator("#nutritionProductStatus")).toContainText("aus der Datenbank entfernt");
 
