@@ -171,7 +171,9 @@ def _transient_login_failure(error: BaseException) -> str | None:
     """``RATE_LIMITED`` or ``unavailable`` for a login that failed without a rejection.
 
     The SDK classifies a failed login since 0.3.21 (#4379). The provider transport
-    re-raises it with the SDK error as ``__cause__``, so the chain is searched.
+    re-raises it with the SDK error as ``__cause__``, so the chain is searched. The
+    SDK's transport raises a 401/403 as a connection error and the login then wraps
+    it in an authentication error, so an authentication error ends the search.
     """
     if capability_failure_class(error) == RATE_LIMITED:
         return RATE_LIMITED
@@ -179,7 +181,10 @@ def _transient_login_failure(error: BaseException) -> str | None:
     for _ in range(5):
         if link is None:
             return None
-        if "GarminConnectConnectionError" in {c.__name__ for c in type(link).__mro__}:
+        names = {c.__name__ for c in type(link).__mro__}
+        if "GarminConnectAuthenticationError" in names:
+            return None
+        if "GarminConnectConnectionError" in names:
             return "unavailable"
         link = link.__cause__
     return None
