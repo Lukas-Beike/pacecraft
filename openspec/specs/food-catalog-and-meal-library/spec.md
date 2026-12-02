@@ -216,7 +216,7 @@ The client SHALL present product and label candidates for review and explicit lo
 
 #### Scenario: Favorite products
 - **WHEN** the athlete marks a product, own or from a database, as a favorite
-- **THEN** it is listed under "Favoriten" and still under "Alle Produkte", and saving, editing or re-checking the product keeps the mark.
+- **THEN** it is listed under "Favoriten" and not under "Alle Produkte", also in a search, moves back when the mark is removed, and saving, editing or re-checking the product keeps the mark.
 
 #### Scenario: Add a product to a logged meal
 - **WHEN** the athlete adds a saved product and quantity to a logged meal
@@ -641,7 +641,7 @@ Evidence:
 - `tests/test_nutrition_products.py::NutritionProductContractTests.test_the_merged_list_holds_own_products_and_stored_foods_by_name`
 
 ### Requirement: One product list with sections and incomplete markers
-The product page SHALL show "Favoriten (n)" and "Alle Produkte (n)" as collapsible sections, both collapsed when the page opens, each total followed by the number of incomplete entries. Every card SHALL show its origin and, when incomplete, the names of its missing fields, and SHALL offer Verwenden, Bearbeiten, Aktualisieren and Löschen.
+The product page SHALL show "Favoriten (n)" and "Alle Produkte (n)" as collapsible sections, "Alle Produkte" holding the products that are not favorites, both collapsed when the page opens, each total followed by the number of incomplete entries. Every card SHALL show its origin and, when incomplete, the names of its missing fields, and SHALL offer Verwenden, Bearbeiten, Aktualisieren and Löschen.
 
 #### Scenario: Page opens
 - **WHEN** the athlete opens Ernährung › Produkte

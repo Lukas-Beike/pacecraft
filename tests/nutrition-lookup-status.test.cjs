@@ -173,11 +173,25 @@ test("both sections start collapsed and name their total and their incomplete en
   context.renderNutritionProducts([OWN, FOOD]);
   const [favorites, all] = target.children;
   assert.deepEqual([favorites, all].map((section) => section.open), [false, false]);
-  assert.deepEqual([favorites, all].map((section) => textOf(section.children[0])), ["Favoriten (1)", "Alle Produkte (2) ⚠ 1 unvollständig"]);
+  assert.deepEqual([favorites, all].map((section) => textOf(section.children[0])), ["Favoriten (1)", "Alle Produkte (1) ⚠ 1 unvollständig"]);
   assert.equal(withClass(all.children[0], "nutrition-incomplete")[0].attributes["aria-label"], "1 unvollständig");
   assert.equal(withClass(favorites.children[0], "nutrition-incomplete").length, 0);
-  assert.equal(all.children[1].children.length, 2);
+  assert.equal(all.children[1].children.length, 1);
   assert.equal(favorites.children[1].children.length, 1);
+});
+
+test("a favorite is listed under Favoriten only and moves back when the mark is removed", () => {
+  const { context, target } = listContext();
+  const names = (section) => section.children[1].children.map((card) => textOf(withClass(card, "nutrition-product-head")[0].children[0]));
+  context.renderNutritionProducts([OWN, FOOD]);
+  assert.deepEqual([names(target.children[0]), names(target.children[1])], [["Fixture · Whey"], ["Beispiel · Haferdrink"]]);
+  // A search lists the favorite under Favoriten only as well.
+  context.renderNutritionProducts([OWN, FOOD], { search: "e" });
+  assert.deepEqual(target.children.map((section) => textOf(section.children[0]).replace(/ ⚠.*/, "")), ["Favoriten (1)", "Alle Produkte (1)"]);
+  context.renderNutritionProducts([OWN, { ...FOOD, favorite: 1 }]);
+  assert.deepEqual(target.children.map((section) => textOf(section.children[0]).replace(/ ⚠.*/, "")), ["Favoriten (2)", "Alle Produkte (0)"]);
+  context.renderNutritionProducts([{ ...OWN, favorite: 0 }, FOOD]);
+  assert.deepEqual(target.children.map((section) => textOf(section.children[0]).replace(/ ⚠.*/, "")), ["Favoriten (0)", "Alle Produkte (2)"]);
 });
 
 test("an opened section stays open on the next render until the page is left", () => {
@@ -215,7 +229,8 @@ test("a new search opens sections with hits once, keeps toggles, and ends as bef
 test("every card shows its origin, its missing fields and the same actions and star", () => {
   const { context, target } = listContext();
   context.renderNutritionProducts([OWN, FOOD]);
-  const [own, food] = target.children[1].children[1].children;
+  const [own] = target.children[0].children[1].children;
+  const [food] = target.children[1].children[1].children;
   // An own product names where its values came from.
   assert.match(textOf(withClass(own, "nutrition-origin")[0]), /^eigen( · .+)?$/);
   assert.equal(textOf(withClass(food, "nutrition-origin")[0]), "Datenbank · Stand 01.10.2026");
