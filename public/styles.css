@@ -570,7 +570,7 @@ h2 {
 .message-model { display: block; margin-top: 8px; color: var(--muted); font-size: .8rem; }
 .message.assistant.is-failed { padding: 12px 14px; border: 1px solid var(--danger-border-strong); border-radius: 16px; background: var(--surface-raised); }
 .message-retry { display: block; min-height: 44px; margin-top: 10px; }
-.message-plan-note { margin-top: 4px; color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
+.message-plan-note { display: block; margin-top: 4px; color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
 .message-plan-note.is-warning { color: var(--ink); font-weight: 700; }
 .message-changes-details { margin: 6px 0 0; padding: 0 0 0 18px; color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
 .message-changes-note { margin: 4px 0 0; color: var(--muted); font-size: .8rem; }

@@ -417,3 +417,55 @@ async function downloadRequest(path, fallback, timeoutMs = 25_000) {
     if (generation === state.sessionGeneration) showLogin();
   });
 }
+
+// The plan checks' notes on a receipt: the Coach's answer and every planning receipt of the UI (#4404 G4).
+// One entry per known finding and severity, its dates merged (#2617); a
+// distribution note covers a week, named by its first planned day.
+function groupPlanNotes(planNotes, labels) {
+  const groups = new Map();
+  for (const note of Array.isArray(planNotes) ? planNotes : []) {
+    if (!labels[note?.code]) continue;
+    const key = `${note.code}|${note.severity}`;
+    if (!groups.has(key)) groups.set(key, { code: note.code, severity: note.severity, days: [] });
+    const days = Array.isArray(note.dates) ? note.dates : [];
+    groups.get(key).days.push(...(note.code === "intensity_distribution" ? days.slice(0, 1) : days));
+  }
+  return groups.values();
+}
+
+function appendPlanNotes(node, planNotes) {
+  const planNoteLabels = {
+    run_spike: ["Laufsprung", "Beobachtungsstudie, mittlere Evidenz"],
+    load_spike: ["Lastsprung", "Aus Distanzstudien übertragen, nicht direkt validiert"],
+    weekly_load_rise: ["Wochenlast steigt", "Planungskonvention: gegen die höchste der letzten 4 Wochen"],
+    lighter_week_missing: ["Keine leichtere Woche", "Praxisregel: alle 3 bis 4 Wochen eine leichtere Woche"],
+    load_unknown: ["Last unbekannt", "Aus Distanzstudien übertragen, nicht direkt validiert"],
+    back_to_back_hard: ["Harte Tage in Folge", "Praxisbasiert"],
+    strength_hard_same_day: ["Kraft und harte Einheit", "Begrenzte Evidenz"],
+    missing_taper: ["Wettkampf-Taper", "Starke Evidenz; Schwelle lokal gewählt"],
+    illness_hard: ["Belastung bei Krankheit", "Medizinische Vorsicht"],
+    intensity_distribution: ["Intensitätsverteilung", "Praxisbasierte Referenzbereiche"],
+    leg_strength_before_key_session: ["Beinkraft vor Schlüsseleinheit", "Begrenzte Evidenz"],
+    leg_strength_frequency: ["Beinkraft pro Woche", "Rønnestad & Mujika 2014, Blagrove 2018; Schwellen praxisbasiert"],
+    calendar_load: ["Kalender und Einheit", "Terminüberschneidung oder stark belegter Tag"],
+    all_day_event: ["Ganztägiger Termin", "Kalender; weicher Hinweis"],
+  };
+  for (const { code, severity, days } of groupPlanNotes(planNotes, planNoteLabels)) {
+    const label = planNoteLabels[code];
+    // A distribution note covers a week, named by its Monday like every week in the app.
+    const isos = [...new Set(days.map((day) => (code === "intensity_distribution" ? weekMonday(day) : day)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const dates = isos.map((day) => AppFormat.date(day)).filter(Boolean);
+    const weeks = dates.length > 1 ? "den Wochen" : "der Woche";
+    let when = "";
+    if (dates.length) when = code === "intensity_distribution" ? ` in ${weeks} ab ${dates.join(", ")}` : ` am ${dates.join(", ")}`;
+    node.append(h("span", `message-plan-note${severity === "warning" ? " is-warning" : ""}`, `${severity === "warning" ? "Warnung" : "Hinweis"}: ${label[0]}${when} (${label[1]}).`));
+  }
+}
+
+// The Monday of an ISO day's week, as an ISO day (empty for an unreadable day).
+function weekMonday(iso) {
+  const day = new Date(`${String(iso).slice(0, 10)}T12:00:00Z`);
+  if (Number.isNaN(day.getTime())) return "";
+  day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() + 6) % 7));
+  return day.toISOString().slice(0, 10);
+}
