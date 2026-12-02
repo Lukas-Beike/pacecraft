@@ -312,3 +312,18 @@ test("a competition's pencil and source sit beside its details, not in the summa
   const row = card.children.find((node) => node.className === "competition-card-source");
   assert.equal(row.descendants().filter((node) => node.tag === "button").length, 1);
 });
+
+test("a planning receipt shows the plan checks' notes the write returned (#4404 G4)", () => {
+  const notes = extractFunctions("shared.js", ["groupPlanNotes", "appendPlanNotes", "weekMonday"], { AppFormat: require("../public/format.js"), document: fakeDocument() });
+  const { libraryReceiptLine } = extractFunctions("plan-views.js", ["libraryReceipts", "libraryReceiptLine"], { appendPlanNotes: notes.appendPlanNotes, document: fakeDocument() });
+  const status = new FakeElement("p");
+  libraryReceiptLine(status, "w1", { text: "Eingeplant: Do 4.12.", notes: [{ code: "back_to_back_hard", severity: "warning", dates: ["2099-01-03"] }, { code: "unknown_code", severity: "notice" }] });
+  const lines = status.children.filter((node) => node.className?.startsWith?.("message-plan-note"));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].className, "message-plan-note is-warning");
+  assert.match(textOf(lines[0]), /^Warnung: Harte Tage in Folge am .+ \(Praxisbasiert\)\.$/);
+  // Without notes the receipt is its text alone.
+  const plain = new FakeElement("p");
+  libraryReceiptLine(plain, "w1", { text: "Eingeplant: Do 4.12." });
+  assert.equal(plain.children.filter((node) => node.className?.startsWith?.("message-plan-note")).length, 0);
+});

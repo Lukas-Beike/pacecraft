@@ -2,13 +2,17 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { extractFunctions, fakeDocument, FakeElement } = require("./frontend-harness.cjs");
 
-const TURN_RENDERERS = ["appendMessageChanges", "changesLine", "groupPlanNotes", "appendPlanNotes", "weekMonday", "appendChangeLines", "undoCoachTurn", "FAILURE_NEEDS_CONNECTIONS", "appendFailedTurnActions", "resendChatText", "profileSetupButton"];
+const TURN_RENDERERS = ["appendMessageChanges", "changesLine", "appendChangeLines", "undoCoachTurn", "FAILURE_NEEDS_CONNECTIONS", "appendFailedTurnActions", "resendChatText", "profileSetupButton"];
+// The plan notes render on every planning receipt, so they live in shared.js (#4404 G4).
+const NOTE_RENDERERS = ["groupPlanNotes", "appendPlanNotes", "weekMonday"];
 
 function harness({ confirmed = true, apiResult, apiError } = {}) {
   const calls = { api: [], confirm: [], toasts: [], loads: [], renders: 0 };
   const state = { data: { messages: [] } };
+  const notes = extractFunctions("shared.js", NOTE_RENDERERS, { AppFormat: require("../public/format.js"), document: fakeDocument() });
   const context = extractFunctions("coach.js", TURN_RENDERERS, {
     state,
+    appendPlanNotes: notes.appendPlanNotes,
     AppFormat: require("../public/format.js"),
     document: fakeDocument(),
     async requestConfirmation(message, options) {
@@ -24,6 +28,7 @@ function harness({ confirmed = true, apiResult, apiError } = {}) {
     toast(message, isError) { calls.toasts.push({ message, isError: Boolean(isError) }); },
     async load(url, areas) { calls.loads.push({ url, areas: [...areas] }); },
   });
+  for (const name of NOTE_RENDERERS) context[name] = notes[name];
   return { context, state, calls };
 }
 

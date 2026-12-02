@@ -1002,7 +1002,7 @@ async function applyReplan(preview, button, status, accept = false) {
     const result = await api("/api/planning/replan/apply", { method: "POST", body: JSON.stringify(body) });
     // Units that changed since the preview stay as they are; the receipt says how many.
     const skipped = result.stale?.length ? ` · ${result.stale.length} unverändert, da inzwischen geändert` : "";
-    replanReceipt = { previewId: preview.id, text: `Angepasst: ${result.updated ?? 0} Einheit${result.updated === 1 ? "" : "en"}${skipped}`, changes: result.changes || [] };
+    replanReceipt = { previewId: preview.id, text: `Angepasst: ${result.updated ?? 0} Einheit${result.updated === 1 ? "" : "en"}${skipped}`, changes: result.changes || [], notes: result.plan_check_notes };
     await globalThis.load?.();
     announcePlanChange(replanReceipt.text);
   } catch (error) {
@@ -1033,6 +1033,7 @@ function replanReceiptLine() {
   const receipt = replanReceipt;
   const status = h("p", { className: "planned-move-status", role: "status" }, receipt.text);
   if (receipt.changes.length) status.append(" ", batchUndoButton(receipt.changes, status, () => { replanReceipt = { previewId: receipt.previewId, text: "Zurückgenommen.", changes: [] }; }));
+  appendPlanNotes(status, receipt.notes);
   return status;
 }
 
@@ -1660,6 +1661,7 @@ function plannedUnitActions(entry, dateKey, todayKey) {
   };
   const receipt = plannedMoveReceipts.get(key);
   if (receipt) status.append(receipt.text, ...(receipt.change?.id ? plannedMoveUndo(key, receipt, status) : []));
+  if (receipt) appendPlanNotes(status, receipt.notes);
   const [remove, confirm] = plannedDeleteControls(entry, dateKey, key);
   const edit = messageActionButton("edit", `Einheit bearbeiten: ${entry.name || "Trainingseinheit"}`);
   edit.addEventListener("click", () => openUnitEditor({ kind: "unit", entry, onSaved: plannedUnitSaved }));
@@ -1674,7 +1676,7 @@ function plannedUnitActions(entry, dateKey, todayKey) {
 async function plannedUnitSaved(result, editor) {
   const key = `local:${result.local_id}`;
   const text = `Gespeichert: ${editor.name.trim()}`;
-  plannedMoveReceipts.set(key, { text, change: result.change, from: String(editor.entry.date).slice(0, 10) });
+  plannedMoveReceipts.set(key, { text, change: result.change, from: String(editor.entry.date).slice(0, 10), notes: result.plan_check_notes });
   plannedForceOpen.add(key);
   showPlannedDay(editor.date);
   await globalThis.load?.();
@@ -3317,7 +3319,7 @@ function libraryActions(workout) {
       const result = await api(`/api/library/${encodeURIComponent(id)}/schedule`, { method: "POST", body: JSON.stringify(body) });
       const text = `Eingeplant: ${MOVE_DAY_FORMAT.format(dateFromKey(day))}`;
       libraryReceipts.clear();
-      libraryReceipts.set(id, { text, change: result.change });
+      libraryReceipts.set(id, { text, change: result.change, notes: result.plan_check_notes });
       await globalThis.load?.();
       announcePlanChange(text);
     } catch (error) {
@@ -3391,7 +3393,7 @@ const PLAN_STATUS_LABELS = { draft: "Entwurf", planned: "Geplant", active: "Akti
 
 async function planChanged(text, result) {
   planReceipts.clear();
-  planReceipts.set(String(result.plan_id), { text, change: result.change, changes: result.changes });
+  planReceipts.set(String(result.plan_id), { text, change: result.change, changes: result.changes, notes: result.plan_check_notes });
   await globalThis.load?.();
   announcePlanChange(text);
 }
@@ -3414,6 +3416,7 @@ function planRestoredStatus(plan) {
 function planReceiptLine(status, id, receipt) {
   if (!receipt.changes?.length) return libraryReceiptLine(status, id, receipt, planReceipts);
   status.append(receipt.text, " ", batchUndoButton(receipt.changes, status, () => planReceipts.set(id, { text: "Zurückgenommen." })));
+  appendPlanNotes(status, receipt.notes);
   return status;
 }
 
@@ -3539,6 +3542,7 @@ function archivedLibraryCard(workout) {
 
 function libraryReceiptLine(status, id, receipt, receipts = libraryReceipts) {
   status.append(receipt.text, ...(receipt.change?.id ? plannedMoveUndo(id, receipt, status, receipts) : []));
+  appendPlanNotes(status, receipt.notes);
   return status;
 }
 
