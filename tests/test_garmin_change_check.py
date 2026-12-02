@@ -202,6 +202,7 @@ class GarminChangeCheckTests(unittest.TestCase):
                 "daytime_failed": 0,
                 "throttled": 0,
                 "failed": 0,
+                "active_refresh_passes": 0,
             },
             self.check.counts,
         )
@@ -387,6 +388,39 @@ class GarminChangeCheckTests(unittest.TestCase):
 
         self.assertEqual(["activities"], self.personal.calls)
         self.assertEqual(0, writes.call_count)
+
+    def test_a_running_refresh_keeps_the_day_read_but_never_waits_for_its_lock(
+        self,
+    ) -> None:
+        # #4507: while a Garmin refresh job runs, the scheduler asks no change,
+        # but today's values keep the 10-minute cadence; a held lock is busy.
+        coordination, writes = self.daytime_check()
+        self.check.during_refresh()  # 10:00: stored, no activity read
+        self.assertEqual(
+            ["summary"], [c for c in self.personal.calls if c != "battery"]
+        )
+        self.assertEqual(1, writes.call_count)
+        self.local += timedelta(minutes=5)
+        self.check.during_refresh()  # inside the cadence: no read
+        self.assertEqual(1, self.personal.calls.count("summary"))
+        # The refresh holds Garmin's lock: the store only tries it.
+        self.assertTrue(coordination.acquire())
+        self.mono += 600
+        self.local += timedelta(minutes=5)
+        self.check.during_refresh()
+        coordination.release()
+        status = self.check.status()
+        self.assertEqual(
+            (3, 1, 1, 10),
+            (status["active_refresh_passes"], status["daytime"],
+             status["daytime_busy"], status["active_refresh_minutes"]),
+        )  # fmt: skip
+        self.assertEqual(0, status["changes"])
+        # The refresh ended: the scheduler asks the check again.
+        self.mono += 600
+        self.local += timedelta(minutes=10)
+        self.due()
+        self.assertIsNone(self.check.status()["active_refresh_minutes"])
 
     def test_a_throttled_day_read_backs_off_like_the_check(self) -> None:
         _coordination, writes = self.daytime_check()

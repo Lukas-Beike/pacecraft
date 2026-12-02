@@ -400,6 +400,9 @@ DAYTIME_BUSY_FAIL = 3
 # The day cadence must have run this long (since 05:00 or the restart) before
 # the check judges: one stale window and one read interval (#4471).
 DAYTIME_GRACE_MINUTES = 40
+# A Garmin refresh job that kept the change check aside this long fails the
+# check: the day read then runs beside it, but a refresh should not (#4507).
+DAYTIME_REFRESH_FAIL_MINUTES = 60
 # Seconds between two reads of `--wait-ready` (#3346).
 WAIT_POLL_S = 15
 # The Analyse view's all-time read, which starts a `pending` curve build.
@@ -760,7 +763,8 @@ def daytime_line(result: dict[str, Any]) -> tuple[str, str]:
     """By day with a Personal API key, once the day cadence ran 40 minutes,
     today's Garmin summary read over 30 minutes ago or not at all fails, and so
     do 3 daytime reads in a row that another Garmin read kept from storing,
-    or a failed section (#4471)."""
+    or a failed section (#4471). A Garmin refresh active for 60 minutes fails
+    at any hour (#4507)."""
     daytime = result.get("garmin_daytime")
     if not isinstance(daytime, dict):
         return ("info", "Garmin daytime reads: no section")
@@ -768,6 +772,9 @@ def daytime_line(result: dict[str, Any]) -> tuple[str, str]:
         return mark(False, "Garmin daytime reads: section unavailable")
     if not daytime.get("active"):
         return ("info", "Garmin daytime reads: no Personal API key")
+    active = daytime.get("active_refresh_minutes")
+    if isinstance(active, int) and active >= DAYTIME_REFRESH_FAIL_MINUTES:
+        return mark(False, f"Garmin refresh active for {active} min")
     minutes = daytime.get("today_summary_fetched_minutes")
     text = (
         "Garmin day summary not read today"

@@ -316,6 +316,9 @@ class ProdChecksTests(unittest.TestCase):
             # At night neither staleness nor an evening busy streak fails.
             ({**day, "day_cadence": False, "day_cadence_minutes": None, "today_summary_fetched_minutes": 200, "daytime_busy_streak": 3}, ("info", "Garmin day summary fetched 200 min ago")),
             ({**day, "daytime_busy_streak": 3, "today_summary_fetched_minutes": 5}, ("FAIL", "Garmin daytime store busy 3 reads in a row")),
+            # #4507: a refresh that kept the check aside an hour fails, by night too.
+            ({**day, "today_summary_fetched_minutes": 5, "active_refresh_minutes": 59}, ("ok", "Garmin day summary fetched 5 min ago")),
+            ({**day, "day_cadence": False, "active_refresh_minutes": 60}, ("FAIL", "Garmin refresh active for 60 min")),
             ({"active": False}, ("info", "Garmin daytime reads: no Personal API key")),
             ({"status": "unavailable"}, ("FAIL", "Garmin daytime reads: section unavailable")),
         )  # fmt: skip

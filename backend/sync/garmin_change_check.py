@@ -92,12 +92,18 @@ class GarminChangeCheck:
         # ``daytime`` counts the stored daytime reads; the others split the
         # rest: unchanged, busy (another Garmin read held the store) and failed
         # (#4471).
+        # ``active_refresh_passes`` counts the scheduler passes a running
+        # Garmin refresh kept from the check (#4507).
         self.counts = dict.fromkeys(
             ("checks", "changes", "daily", "daytime", "daytime_unchanged",
-             "daytime_busy", "daytime_failed", "throttled", "failed"),
+             "daytime_busy", "daytime_failed", "throttled", "failed",
+             "active_refresh_passes"),
             0,
         )  # fmt: skip
         self._busy_streak = 0
+        # Athlete-local time of the first pass of the current run of passes
+        # during an active refresh; None once a pass found none (#4507).
+        self._refresh_active_since: datetime | None = None
         # Athlete-local times of the last stored or unchanged daytime read and
         # of the wellness end it named (#4471).
         self._daytime_read_at: datetime | None = None
@@ -149,6 +155,13 @@ class GarminChangeCheck:
                 self._wellness_end_at, local
             ),
             "daytime_busy_streak": self._busy_streak,
+            # Minutes an active Garmin refresh has kept the check aside, None
+            # when the last pass found none (#4507).
+            "active_refresh_minutes": None
+            if self._refresh_active_since is None
+            else max(
+                0, round((local - self._refresh_active_since).total_seconds() / 60)
+            ),
             **self.counts,
             "failures": self._failures,
             "held": len(self._held),
@@ -180,6 +193,7 @@ class GarminChangeCheck:
         """
         local = self._local_now()
         self._started_at = self._started_at or local
+        self._refresh_active_since = None
         today = local.date()
         if (
             local.hour >= DAILY_REFRESH_HOUR
@@ -223,6 +237,25 @@ class GarminChangeCheck:
                 nights=sum(key.startswith("night:") for key in changes),
             )
             return True
+
+    def during_refresh(self) -> None:
+        """A Garmin refresh job is active: today's daytime values keep their cadence.
+
+        The scheduler asks no change while a refresh runs, so the day's summary
+        and steps would wait for its end (#4507). This pass reads them at the
+        check's cadence and queues nothing; the store only tries Garmin's lock,
+        so a held one counts as busy and never delays the refresh.
+        """
+        local = self._local_now()
+        self._started_at = self._started_at or local
+        with self._lock:
+            self.counts["active_refresh_passes"] += 1
+            self._refresh_active_since = self._refresh_active_since or local
+            now = self._monotonic()
+            if self._next_check_at is not None and now < self._next_check_at:
+                return
+            self._next_check_at = now + check_seconds(local)
+            self._refresh_daytime(local, now)
 
     def _last_local(self, local: datetime) -> datetime | None:
         """The last successful refresh in the athlete's zone."""
