@@ -35,8 +35,8 @@ plain JavaScript, athlete data, and local-action contracts; see
   app's own helpers (`h`, `analysisChart`, `analysisChartGroup`) into a holder prepended to
   `document.body`, outside the view the router re-renders; `--selector` captures that holder,
   and `--width`, `--theme` and `--wait-for` set the rest (#3820, #3942).
-  Without the fixture, `python scripts/mockup_page.py --body <fragment>
-  --out <temp .html>` inlines `public/styles.css` without viewport units
+  Without the fixture, `python scripts/mockup_page.py < fragment.html >
+  <temp .html>` inlines `public/styles.css` without viewport units
   (`html_preview` refuses them), sets `--theme`, wraps the fragment (#4472).
 - Give the primary decision visual priority. Group content by meaning, preserve
   reading order, and use spacing and typography before adding more cards, borders,
