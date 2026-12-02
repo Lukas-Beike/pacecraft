@@ -184,6 +184,7 @@ class GarminStrengthPushService:
         auto_candidates: Callable[[], list[dict[str, Any]]] | None = None,
         illness_unit_ids: Callable[[], set[str]] = set,
         completed_unit_ids: Callable[[], set[str]] = set,
+        own_cleanup: Any = None,
     ) -> None:
         self._configured = configured
         # The calendar's projection of the upcoming units with their push state,
@@ -193,6 +194,8 @@ class GarminStrengthPushService:
         self._auto_candidates = auto_candidates
         self._illness_unit_ids = illness_unit_ids
         self._completed_unit_ids = completed_unit_ids
+        # The one-time clean-up of the app's own surplus workouts (#4456).
+        self._own_cleanup = own_cleanup
         # The Garmin library of one run, read once for the reconcile.
         self._library: list[dict[str, Any]] | None = None
         # False without an SDK login or while the latest refresh could not log it in.
@@ -490,6 +493,32 @@ class GarminStrengthPushService:
             _LOGGER.warning(
                 "Garmin automatic send state not stored",
                 extra={"event": "garmin_auto_send_state_failed"},
+            )
+
+    def own_cleanup(self) -> None:
+        """Run the asked check or the confirmed clean-up after a refresh (#4456).
+
+        It needs the SDK login of the latest refresh; a failure is logged and
+        never fails the refresh, and the confirmed ids wait for the next one.
+        """
+        if self._own_cleanup is None:
+            return
+        try:
+            if not (
+                self._configured()
+                and self._write_ready()
+                and self._own_cleanup.pending()
+            ):
+                return
+            operation = (
+                self._gate.operation() if self._gate is not None else nullcontext()
+            )
+            with operation, self._lock, self._sdk_session() as client:
+                self._own_cleanup.run(client)
+        except Exception:  # noqa: BLE001 - the refresh outcome stays unchanged
+            _LOGGER.warning(
+                "Garmin own workout clean-up failed",
+                extra={"event": "garmin_own_cleanup_failed"},
             )
 
     def _record_run(self, removed: int, outcome: str) -> None:

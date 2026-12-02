@@ -79,6 +79,8 @@ class GarminServices:
     wellness_history_service: Callable[[], GarminWellnessHistoryService]
     stream_backfill_service: Callable[[], StreamBackfillService]
     projection_service: Callable[[], GarminProjectionService]
+    # The one-time clean-up of the app's own Garmin workouts (#4456).
+    own_cleanup: Callable[[], Any]
 
 
 @contextmanager
@@ -222,6 +224,15 @@ def build_garmin(
             ),
             illness_unit_ids=illness_unit_ids,
             completed_unit_ids=lambda: _completed_today(ctx, local_today()),
+            own_cleanup=own_cleanup(),
+        )
+
+    def own_cleanup() -> Any:
+        """The one-time clean-up of the app's own Garmin workouts (#4456)."""
+        from backend.sync.garmin_own_cleanup import GarminOwnCleanup
+
+        return GarminOwnCleanup(
+            database_manager=ctx.database, today=local_today, now=_datetime_now
         )
 
     def body_push_service() -> Any:
@@ -451,4 +462,5 @@ def build_garmin(
         wellness_history_service,
         stream_backfill_service,
         projection_service,
+        own_cleanup,
     )

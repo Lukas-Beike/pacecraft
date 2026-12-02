@@ -23,7 +23,12 @@ from backend.coach.mcp_snapshots import McpSnapshotStore
 from backend.coach.mcp_surface import McpCoachSurface
 from backend.coach.turn_undo import CoachTurnUndoService
 from backend.diagnostics.readiness_probe import ReadinessProbeService
-from backend.errors import COACH_OFF_ERROR, INTERNAL_SERVER_ERROR, coach_off_error
+from backend.errors import (
+    COACH_OFF_ERROR,
+    INTERNAL_SERVER_ERROR,
+    AppError,
+    coach_off_error,
+)
 from backend.http_api.activity_route_post import ActivityRoutePostRoutes
 from backend.http_api.adaptive_replan_post import AdaptiveReplanPostRoutes
 from backend.http_api.analysis import AnalysisRoutes
@@ -49,7 +54,7 @@ from backend.http_api.equipment_post import EquipmentPostRoutes
 from backend.http_api.export_streams import ExportStreamTransport
 from backend.http_api.feedback_post import FeedbackPostRoutes
 from backend.http_api.first_threshold_post import FirstThresholdPostRoutes
-from backend.http_api.garmin_post import GarminPostRoutes
+from backend.http_api.garmin_post import GarminOwnWorkoutRoutes, GarminPostRoutes
 from backend.http_api.handler import (
     HttpRequestHandlerDependencies,
     create_request_handler,
@@ -92,7 +97,10 @@ from backend.http_api.state_events_get import StateEventsGetRoutes
 from backend.http_api.state_events_transport import StateEventTransport
 from backend.http_api.state_versions import StateVersionService
 from backend.http_api.static_assets import StaticAssetService
-from backend.http_api.sync_commands import SyncCommandEndpoint
+from backend.http_api.sync_commands import (
+    PROVIDER_NOT_CONFIGURED_MESSAGES,
+    SyncCommandEndpoint,
+)
 from backend.http_api.sync_commands_post import SyncCommandPostRoute
 from backend.http_api.sync_get import SyncGetRoutes
 from backend.http_api.training_plan_post import TrainingPlanPostRoutes
@@ -424,6 +432,18 @@ def _sync_command_endpoint(
     )
 
 
+def _garmin_refresh(ctx: Any) -> dict[str, Any]:
+    """Queue the Garmin refresh that runs the own-workout check or clean-up."""
+    garmin = ProviderId.GARMIN.value
+    if not ctx.garmin.sync_service().configured():
+        raise AppError(
+            409, PROVIDER_NOT_CONFIGURED_MESSAGES[garmin], reason="not_configured"
+        )
+    return ctx.sync_job_queue.service().enqueue(
+        garmin, "refresh", {"reason": "manual"}, requested_by="user"
+    )
+
+
 def _competition_manifest(ctx: Any) -> list[dict[str, str]]:
     with ctx.database().reader() as db:
         return competition_push_manifest(db)
@@ -697,6 +717,11 @@ def _domain_routes(
         ProviderConnectionPostRoutes(lambda: ctx.provider_connection_checks),
         MetricExportPostRoutes(lambda: ctx.metric_export),
         GarminPostRoutes(lambda: ctx.garmin_login),
+        GarminOwnWorkoutRoutes(
+            lambda: ctx.garmin.own_cleanup(),
+            lambda: _garmin_refresh(ctx),
+            lambda: bool(ctx.garmin.sync_service().configured()),
+        ),
         PushRoutes(lambda: ctx.push),
     )
 
@@ -844,6 +869,7 @@ def build_http_api(
         provider_connection_post,
         metric_export_post,
         garmin_post,
+        garmin_own_workouts,
         push_routes,
     ) = _domain_routes(
         ctx, session_auth_service, export_stream_transport, sync_command_endpoint
@@ -894,6 +920,7 @@ def build_http_api(
                     equipment_post,
                     metric_export_post,
                     garmin_post,
+                    garmin_own_workouts,
                     push_routes,
                     first_threshold_post,
                     second_threshold_post,

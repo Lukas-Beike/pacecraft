@@ -155,7 +155,11 @@ function renderMaintenanceStatus(maintenance) {
 
 function handleSyncStatus(status) {
   if (!status || typeof status !== "object") return;
-  if (connectionsShown()) void loadYazioStatus();
+  if (connectionsShown()) {
+    void loadYazioStatus();
+    // The own-workout check and clean-up advance with the Garmin refreshes (#4456).
+    void loadGarminOwnWorkouts();
+  }
   if (status.operation_id && status.running) {
     state.syncPoll.operationId = status.operation_id;
   }
