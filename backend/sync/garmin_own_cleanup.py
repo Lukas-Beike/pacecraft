@@ -31,6 +31,7 @@ import json
 import uuid
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
+from itertools import takewhile
 from typing import Any
 
 from backend.canonical.vocabulary import ProviderId, RemoteEntityKind
@@ -69,6 +70,17 @@ _CONFIRM_HOURS = 24
 _TOKEN = "pacecraft:"
 # A workout the check could not read: gone, or refused by Garmin.
 _UNREAD: Any = object()
+# What a refresh writes back; a stop or a new confirmation bumps the generation.
+_RUN_FIELDS = (
+    "confirmed",
+    "removed",
+    "refused",
+    "progress_at",
+    "scan",
+    "not_own",
+    "check",
+    "requested",
+)
 # The most rows the library list returns (``_library_rows``: 10 pages of 100).
 _LIBRARY_CAP = 1000
 
@@ -120,6 +132,8 @@ class GarminOwnCleanup:
         """Stop a running clean-up: the workouts not handled yet stay."""
         state = self._state()
         state.update(confirmed=[], total=0, removed=0, refused={})
+        # A refresh running now drops what it would write over this.
+        state["generation"] = _generation(state) + 1
         self._save(state)
         return self.view()
 
@@ -160,6 +174,7 @@ class GarminOwnCleanup:
             refused={},
             requested=False,
             progress_at=self._now().astimezone(UTC).isoformat(),
+            generation=_generation(state) + 1,
         )
         # The check is used up: only a new one can be confirmed again.
         state.pop("check", None)
@@ -177,32 +192,60 @@ class GarminOwnCleanup:
         """Remove a batch of the confirmed ids, or check when asked; a finished
         clean-up checks again at once."""
         state = self._state()
+        start = (_generation(state), bool(state.get("requested")))
         checking = bool(state.get("requested")) and self._stalled(state)
         if state.get("confirmed") and not checking:
             try:
-                self._remove_batch(client, state)
+                self._remove_batch(client, state, start[0])
             finally:
                 # A Garmin outage keeps what this batch already removed; an
                 # emptied set asks for its check before anything can fail.
                 if not state["confirmed"]:
                     state["requested"] = True
-                self._save(state)
+                self._save_run(state, start)
             if state["confirmed"]:
                 return
+            # The check this run just asked for is its own, not a new request.
+            start = (start[0], True)
         if state.get("requested"):
             try:
                 self._check_step(client, state)
             finally:
-                self._save(state)
+                self._save_run(state, start)
 
-    def _remove_batch(self, client: Any, state: dict[str, Any]) -> None:
+    def _save_run(self, state: dict[str, Any], start: tuple[int, bool]) -> None:
+        """Store what a refresh changed, unless the athlete stopped or replaced
+        the clean-up meanwhile; a check asked for meanwhile stays asked."""
+        generation, asked = start
+        with self._database_manager().unit_of_work() as db:
+            current = _parse_state(_KEY_VALUES.get(db, OWN_CLEANUP_KEY))
+            if _generation(current) != generation:
+                return
+            merged = dict(current)
+            for key in _RUN_FIELDS:
+                if key in state:
+                    merged[key] = state[key]
+                else:
+                    merged.pop(key, None)
+            if current.get("requested") and not asked:
+                merged["requested"] = True
+            _KEY_VALUES.set(db, OWN_CLEANUP_KEY, json.dumps(merged))
+
+    def _remove_batch(
+        self, client: Any, state: dict[str, Any], generation: int
+    ) -> None:
         """Handle up to 20 confirmed workouts. One Garmin refuses goes to the
-        end and leaves after 3 refusals; 3 refusals in a row end the run."""
+        end and leaves after 3 refusals; 3 refusals in a row end the run; a stop
+        or a new confirmation meanwhile ends it after the workout in flight."""
         keep = {remote_id for remote_id, _day in self._live_links().values()}
         schedules = _schedules(client, self._today())
         refused = state.setdefault("refused", {})
         in_row = 0
-        for workout_id in list(state["confirmed"])[:_PER_RUN]:
+        batch = takewhile(
+            lambda _workout: _generation(self._state()) == generation,
+            list(state["confirmed"])[:_PER_RUN],
+        )
+        for workout_id in batch:
             try:
                 if workout_id not in keep and self._remove_one(
                     client, workout_id, schedules.get(workout_id, [])
@@ -233,12 +276,11 @@ class GarminOwnCleanup:
         """Unschedule each calendar entry, then delete the workout; False when
         it is gone already or not the app's (left alone)."""
         try:
+            # A refused read raises: never deleted blind, retried up to 3 times.
             if not _app_created(_call(client.get_workout_by_id, workout_id)):
                 return False
         except _Missing:
             return False
-        except AppError:
-            return False  # Garmin refused the read: never deleted blind
         for schedule_id, _day in entries:
             try:
                 _call(client.unschedule_workout, schedule_id)
@@ -409,16 +451,24 @@ class GarminOwnCleanup:
 
     def _state(self) -> dict[str, Any]:
         with self._database_manager().unit_of_work() as db:
-            raw = _KEY_VALUES.get(db, OWN_CLEANUP_KEY)
-        try:
-            value = json.loads(raw or "{}")
-        except TypeError, ValueError:
-            value = {}
-        return value if isinstance(value, dict) else {}
+            return _parse_state(_KEY_VALUES.get(db, OWN_CLEANUP_KEY))
 
     def _save(self, state: dict[str, Any]) -> None:
         with self._database_manager().unit_of_work() as db:
             _KEY_VALUES.set(db, OWN_CLEANUP_KEY, json.dumps(state))
+
+
+def _parse_state(raw: Any) -> dict[str, Any]:
+    try:
+        value = json.loads(raw or "{}")
+    except TypeError, ValueError:
+        value = {}
+    return value if isinstance(value, dict) else {}
+
+
+def _generation(state: dict[str, Any]) -> int:
+    value = state.get("generation")
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def _schedules(client: Any, today: date) -> dict[str, list[tuple[str, str]]]:

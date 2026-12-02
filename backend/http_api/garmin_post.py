@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from backend.errors import AppError
 from backend.http_api.route_table import Access, Route, RouteRequest
 from backend.sync.garmin_login import GarminLoginService
 
@@ -81,9 +82,11 @@ class GarminOwnWorkoutRoutes:
         self,
         cleanup: Callable[[], Any],
         enqueue_refresh: Callable[[], dict[str, Any]],
+        configured: Callable[[], bool],
     ) -> None:
         self._cleanup = cleanup
         self._enqueue_refresh = enqueue_refresh
+        self._configured = configured
 
     def routes(self) -> list[Route]:
         return [
@@ -121,8 +124,13 @@ class GarminOwnWorkoutRoutes:
         `vergangen`, `doppelt` and `ohne_einheit`; `intervals_copies` counts
         workouts that look like Intervals.icu uploads of the same units.
 
-        Errors: none beyond the session check; it reads local state only.
+        Errors: 409 `not_configured` when Garmin is not set up, so the card
+        hides the section.
         """
+        if not self._configured():
+            raise AppError(
+                409, "Garmin ist nicht eingerichtet.", reason="not_configured"
+            )
         handler.send_json(200, self._cleanup().view())
 
     def _check(self, handler: Any, _request: RouteRequest) -> None:

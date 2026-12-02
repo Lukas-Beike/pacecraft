@@ -718,7 +718,9 @@ def _domain_routes(
         MetricExportPostRoutes(lambda: ctx.metric_export),
         GarminPostRoutes(lambda: ctx.garmin_login),
         GarminOwnWorkoutRoutes(
-            lambda: ctx.garmin.own_cleanup(), lambda: _garmin_refresh(ctx)
+            lambda: ctx.garmin.own_cleanup(),
+            lambda: _garmin_refresh(ctx),
+            lambda: bool(ctx.garmin.sync_service().configured()),
         ),
         PushRoutes(lambda: ctx.push),
     )

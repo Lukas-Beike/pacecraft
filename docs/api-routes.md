@@ -1295,7 +1295,8 @@ workouts handled) or `clean`. `counts` splits the surplus into
 `vergangen`, `doppelt` and `ohne_einheit`; `intervals_copies` counts
 workouts that look like Intervals.icu uploads of the same units.
 
-Errors: none beyond the session check; it reads local state only.
+Errors: 409 `not_configured` when Garmin is not set up, so the card
+hides the section.
 
 ### `POST /api/garmin/own-workouts/cancel`
 

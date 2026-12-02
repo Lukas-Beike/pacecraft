@@ -2541,7 +2541,8 @@ class PastWorkoutRemovalTests(unittest.TestCase):
             queued.append("r")
             return {"type": "refresh"}
 
-        routes = GarminOwnWorkoutRoutes(lambda: cleanup, enqueue)
+        configured = [True]
+        routes = GarminOwnWorkoutRoutes(lambda: cleanup, enqueue, lambda: configured[0])
         sent: list[tuple[int, dict]] = []
         body: dict = {}
 
@@ -2574,6 +2575,87 @@ class PastWorkoutRemovalTests(unittest.TestCase):
         dispatch_route(routes, Handler(), OWN_WORKOUTS_CLEANUP_PATH, method="POST")
         self.assertEqual((202, "running"), (sent[-1][0], sent[-1][1]["status"]))
         self.assertEqual(2, len(queued))
+        # Gitar on #4476: without Garmin the card gets a refusal and hides.
+        configured[0] = False
+        with self.assertRaises(AppError) as raised:
+            dispatch_route(routes, Handler(), OWN_WORKOUTS_PATH, method="GET")
+        self.assertEqual("not_configured", raised.exception.reason)
+
+    def test_a_stop_during_a_refresh_is_never_overwritten(self) -> None:
+        # Gitar on #4476: the run writes back only while nothing stopped or
+        # replaced the clean-up; a check asked for meanwhile stays asked.
+        self.linked(U1, "2026-11-09")
+        for workout_id in ("801", "802"):
+            self.own(workout_id, name=f"Alt {workout_id}")
+        cleanup = self.own_cleanup()
+        cleanup.request_check()
+        cleanup.run(self.garmin)
+        cleanup.confirm(cleanup.view()["check_id"])
+        remove_one = cleanup._remove_one
+        stopped: list[dict] = []
+
+        def stop_meanwhile(client, workout_id, entries):
+            if not stopped:
+                stopped.append(cleanup.cancel())
+            return remove_one(client, workout_id, entries)
+
+        with patch.object(cleanup, "_remove_one", side_effect=stop_meanwhile):
+            cleanup.run(self.garmin)
+
+        # The workout in flight went; the stop ended the batch and stays.
+        self.assertEqual(
+            ("idle", 0), tuple(cleanup.view()[k] for k in ("status", "total"))
+        )
+        self.assertEqual(1, len({"801", "802"} & set(self.garmin.workouts)))
+        self.assertFalse(cleanup.pending())
+
+    def test_a_check_asked_for_during_a_refresh_stays_asked(self) -> None:
+        self.linked(U1, "2026-11-09")
+        for index in range(3):
+            self.own(str(800 + index), name=f"Alt {index}")
+        cleanup = self.own_cleanup()
+        cleanup.request_check()
+        with patch(f"{GarminOwnCleanup.__module__}._PER_RUN", 1):
+            cleanup.run(self.garmin)
+            cleanup.confirm(cleanup.view()["check_id"])
+            remove_one = cleanup._remove_one
+
+            def ask_meanwhile(client, workout_id, entries):
+                cleanup.request_check()
+                return remove_one(client, workout_id, entries)
+
+            with patch.object(cleanup, "_remove_one", side_effect=ask_meanwhile):
+                cleanup.run(self.garmin)
+
+        state = cleanup._state()
+        self.assertTrue(state["requested"])
+        self.assertEqual(2, len(state["confirmed"]))
+
+    def test_a_refused_read_before_the_delete_counts_as_a_refusal(self) -> None:
+        self.linked(U1, "2026-11-09")
+        for workout_id in ("801", "802"):
+            self.own(workout_id, name=f"Alt {workout_id}")
+        cleanup = self.own_cleanup()
+        cleanup.request_check()
+        cleanup.run(self.garmin)
+        cleanup.confirm(cleanup.view()["check_id"])
+        read = self.garmin.get_workout_by_id
+
+        def refuse_801(workout_id):
+            if workout_id == "801":
+                raise _http_error(403)
+            return read(workout_id)
+
+        with patch.object(self.garmin, "get_workout_by_id", side_effect=refuse_801):
+            cleanup.run(self.garmin)
+
+        # 801 waits at the end for its next try; 802 is gone.
+        self.assertEqual(
+            ("running", 1, 2),
+            tuple(cleanup.view()[k] for k in ("status", "done", "total")),
+        )
+        self.assertIn("801", self.garmin.workouts)
+        self.assertNotIn("802", self.garmin.workouts)
 
     def test_a_busy_or_unconfigured_garmin_removes_nothing(self) -> None:
         self.linked(U1, "2026-11-05")
