@@ -96,9 +96,25 @@ MCP_FIELDS = (
     r"protocol_revisions\.[a-z0-9-]+",
     r"budget_use\.[a-z_]+\.[a-z_]+",
 )
+
+
+def _under(prefix: str, *tails: str) -> list[str]:
+    """``prefix.tail`` for each tail; an empty tail is the prefix itself."""
+    return [f"{prefix}.{tail}" if tail else prefix for tail in tails]
+
+
+class FieldNames(frozenset[str]):
+    """An allow-list of exact dotted field names that answers ``fullmatch`` like a
+    compiled pattern; a long list stays out of one regular expression, which
+    Sonar's complexity rule (S5843) measures as a whole (#4467)."""
+
+    def fullmatch(self, path: str) -> bool:
+        return path in self
+
+
 # What `--section` prints of a section: dotted paths of numbers and flags, and
 # state words from STATES; nothing else of the section is printed (#2779, #2781).
-SECTION_FIELDS = {
+SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames] = {
     # Storage and runtime health for the post-release check (#2848).
     "database": re.compile(
         "|".join(("schema_version", *COUNTS, *STORAGE))
@@ -171,66 +187,93 @@ SECTION_FIELDS = {
     # The Coach's current_performance blocks by size, counts only (#4323).
     "coach_current_performance": re.compile(r"[a-z0-9_]+"),
     # The energy table's basis and its formula rows' body fat (#3100, #3336, #3362).
-    # An alternation of exact field names; it grows by one name per field (#4455).
-    "energy_balance": re.compile(  # NOSONAR - python:S5843, an allow-list of names
-        r"status|latest_window_(complete_days|weighins|insufficient)|windows"
-        r"|windows_with_estimate|calibration_windows|days|logged_days|flagged_days"
-        r"|weighins|sessions|unpriced_sessions|rmr_source|skinfolds_with_body_fat"
-        r"|newest_skinfold_age_days|body_resolved|body_missing|body_source"
-        # Every skinfold measurement and the body fat's kind and age (#4455).
-        r"|skinfold_measurements|newest_measurement_age_days|body_fat_kind"
-        r"|body_fat_age_days"
-        r"|body_source_windows\.(skinfold|entered|device|none)"
-        r"|today_resting_days_back"
-        # Formulas whose learned everyday fit lies below 0 (#3577).
-        r"|learned_everyday_negative"
-        # The formula rows' learned everyday per state, counts only (#3723).
-        r"|learned_everyday_state\.(none|provisional|qualified)"
-        # The 3-month deficit's weigh-ins per edge window, counts only (#3739).
-        r"|deficit_edge_weighins_91d(\.(first|last))?"
-        # The daily estimate's 12-week base, counts only (#3687).
-        r"|base_windows|base_weight_sum_tenths|base_unstable"
-        # Days of the last week whose Garmin summary names its wellness end (#3530).
-        r"|wellness_end_days"
-        # Past days of the latest window whose summary ended early (#3612).
-        r"|latest_window_unfinished_days"
-        # Estimated windows by the measurements' weight in their fat share (#3555).
-        r"|fat_share_measured_windows\.(0|1-24|25-49|50-100)"
-        # Weigh-in days per source and dropped days per provider (#3557).
-        r"|latest_window_weighin_sources\.(by_source\.(app|garmin)"
-        r"|dropped_days\.(garmin|wahoo|intervals))"
-        # Complete days the former activity-scaled rule dropped (#3553).
-        r"|latest_window_former_rule_days"
-        # The fit's estimated windows per store rule (#3554).
-        r"|calibration_store_methods\.(measured|prior)"
-        # Windows failing the neighbour check, their largest spread and the
-        # weigh-in days per source over their span (#3614).
-        r"|unstable_windows|largest_unstable_spread_kcal"
-        # The fat share's prior source and percent (#3684).
-        r"|fat_prior_source|fat_prior_pct"
-        # Windows whose complete days span too little to price (#3667).
-        r"|windows_span_short"
-        # Windows mixing both weigh-in sources and each source's mean residual
-        # around their lines, to 0.1 kg (#3638).
-        r"|weighin_source_offset\.(mixed_windows|mean_residual_kg\.(app|garmin))"
-        # The unstable windows' TDEE and logged-intake gaps to 50 kcal, and the
-        # share of narrowly complete days (#3658).
-        r"|unstable_tdee_gap_kcal|unstable_intake_gap_kcal"
-        r"|narrow_complete_day_pct\.(unstable|stable)"
-        r"|unstable_span_weighin_sources(\.(by_source\.(app|garmin)"
-        r"|dropped_days\.(garmin|wahoo|intervals)))?"
-        # The walks behind NEAT's step length and its source (#3611).
-        r"|step_source|step_walks\.(walks|used|no_steps|implausible"
-        r"|without_recorded_steps|zero_cadence|short_moving_time|cadence_over_80"
-        r"|former_implausible)"
-        # Garmin's weight rows by origin and the days before the first weigh-in
-        # list day (#3718).
-        r"|garmin_weight_origins\.((current|not_current)\.(weigh_in_list"
-        r"|performance_history|other)"
-        r"|(current|not_current)_days_before_first_weighin_list_day"
-        r"|answer_weighin_days|answer_days_without_current_row"
-        r"|current_list_days_in_answer_span|current_list_days_before_answer"
-        r"|refetch_state|refetch_added_days)"
+    # Exact field names; it grows by one name per field (#4455, #4467).
+    "energy_balance": FieldNames(
+        (
+            *["status", "latest_window_complete_days", "latest_window_weighins"],
+            *["latest_window_insufficient", "windows", "windows_with_estimate"],
+            *["calibration_windows", "days", "logged_days", "flagged_days", "weighins"],
+            *["sessions", "unpriced_sessions", "rmr_source", "skinfolds_with_body_fat"],
+            *["newest_skinfold_age_days", "body_resolved", "body_missing"],
+            *["body_source", "today_resting_days_back"],
+            # Every skinfold measurement and the body fat's kind and age (#4455).
+            *["skinfold_measurements", "newest_measurement_age_days", "body_fat_kind"],
+            *["body_fat_age_days"],
+            *_under("body_source_windows", "skinfold", "entered", "device", "none"),
+            # Formulas whose learned everyday fit lies below 0 (#3577), and per
+            # state, counts only (#3723).
+            "learned_everyday_negative",
+            *_under("learned_everyday_state", "none", "provisional", "qualified"),
+            # The 3-month deficit's weigh-ins per edge window, counts only (#3739).
+            *_under("deficit_edge_weighins_91d", "", "first", "last"),
+            # The daily estimate's 12-week base, counts only (#3687); days of the
+            # last week whose Garmin summary names its wellness end (#3530); past
+            # days of the latest window whose summary ended early (#3612).
+            *["base_windows", "base_weight_sum_tenths", "base_unstable"],
+            *["wellness_end_days", "latest_window_unfinished_days"],
+            # Estimated windows by the measurements' weight in their fat share (#3555).
+            *_under("fat_share_measured_windows", "0", "1-24", "25-49", "50-100"),
+            # Weigh-in days per source and dropped days per provider (#3557).
+            *_under("latest_window_weighin_sources.by_source", "app", "garmin"),
+            *_under(
+                "latest_window_weighin_sources.dropped_days",
+                "garmin",
+                "wahoo",
+                "intervals",
+            ),
+            # Complete days the former activity-scaled rule dropped (#3553), the
+            # fit's estimated windows per store rule (#3554).
+            "latest_window_former_rule_days",
+            *_under("calibration_store_methods", "measured", "prior"),
+            # Windows failing the neighbour check, their largest spread (#3614), the
+            # fat share's prior source and percent (#3684), windows whose complete
+            # days span too little to price (#3667).
+            *["unstable_windows", "largest_unstable_spread_kcal", "fat_prior_source"],
+            *["fat_prior_pct", "windows_span_short"],
+            # Windows mixing both weigh-in sources and each source's mean residual
+            # around their lines, to 0.1 kg (#3638).
+            "weighin_source_offset.mixed_windows",
+            *_under("weighin_source_offset.mean_residual_kg", "app", "garmin"),
+            # The unstable windows' TDEE and logged-intake gaps to 50 kcal, and the
+            # share of narrowly complete days (#3658), by weigh-in source.
+            "unstable_tdee_gap_kcal",
+            "unstable_intake_gap_kcal",
+            *_under("narrow_complete_day_pct", "unstable", "stable"),
+            *_under("unstable_span_weighin_sources", ""),
+            *_under("unstable_span_weighin_sources.by_source", "app", "garmin"),
+            *_under(
+                "unstable_span_weighin_sources.dropped_days",
+                "garmin",
+                "wahoo",
+                "intervals",
+            ),
+            # The walks behind NEAT's step length and its source (#3611).
+            "step_source",
+            *_under(
+                "step_walks",
+                *["walks", "used", "no_steps", "implausible", "without_recorded_steps"],
+                *["zero_cadence", "short_moving_time", "cadence_over_80"],
+                *["former_implausible"],
+            ),
+            # Garmin's weight rows by origin and the days before the first weigh-in
+            # list day (#3718).
+            *(
+                f"garmin_weight_origins.{state}.{origin}"
+                for state in ("current", "not_current")
+                for origin in ("weigh_in_list", "performance_history", "other")
+            ),
+            *(
+                f"garmin_weight_origins.{state}_days_before_first_weighin_list_day"
+                for state in ("current", "not_current")
+            ),
+            *_under(
+                "garmin_weight_origins",
+                *["answer_weighin_days", "answer_days_without_current_row"],
+                *["current_list_days_in_answer_span"],
+                *["current_list_days_before_answer", "refetch_state"],
+                *["refetch_added_days"],
+            ),
+        )
     ),
     # Garmin day steps of the last week and today's state, counts only (#4457).
     "garmin_day_steps": re.compile(

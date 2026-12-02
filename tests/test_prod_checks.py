@@ -678,6 +678,35 @@ class ProdChecksTests(unittest.TestCase):
             ],
         )
 
+    def test_field_names_allow_exact_names_and_their_patterns(self):
+        # #4467: an allow-list of exact names, not one long regular expression.
+        allowed = prod_diagnostics.FieldNames(
+            ("status", *prod_diagnostics._under("a.b", "x", ""))
+        )
+        for path in ("status", "a.b.x", "a.b"):
+            self.assertTrue(allowed.fullmatch(path), path)
+        for path in ("statu", "a.b.y", "a", "xstatus", "a.b.x.y"):
+            self.assertFalse(allowed.fullmatch(path), path)
+        energy = prod_diagnostics.SECTION_FIELDS["energy_balance"]
+        # Converted from one alternation of 94 names: none lost, none added.
+        self.assertEqual(94, len(energy))
+        for path in (
+            "garmin_weight_origins.not_current.other",
+            "garmin_weight_origins.current_days_before_first_weighin_list_day",
+            "deficit_edge_weighins_91d",
+            "deficit_edge_weighins_91d.last",
+            "unstable_span_weighin_sources.dropped_days.wahoo",
+            "fat_share_measured_windows.1-24",
+        ):
+            self.assertTrue(energy.fullmatch(path), path)
+        for path in (
+            "body_source_windows.other",
+            "unstable_span_weighin_sources.by_source",
+            "garmin_weight_origins.current",
+            "step_walks",
+        ):
+            self.assertFalse(energy.fullmatch(path), path)
+
     def test_energy_balance_prints_the_body_codes_and_counts(self):
         # #3362: the energy table's body source and reason are readable on prod.
         report = {
