@@ -134,6 +134,7 @@ expression. Other inline status lines are not listed.
 
 | Function | Helper | Text | Detail |
 | --- | --- | --- | --- |
+| `plannedWeekChecks` | `createLoadingState` | Plan-Prüfung wird geladen… |  |
 | `plannedWeekReview` | `createLoadingState` | Wochenrückblick wird geladen… |  |
 | `weekReviewFailed` | `h(.empty)` | Wochenrückblick gerade nicht verfügbar |  |
 | `retryWeekReview` | `createLoadingState` | Wochenrückblick wird geladen… |  |

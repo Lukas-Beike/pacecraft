@@ -60,7 +60,7 @@ class PlanningGetRoutes:
             )
         return routes
 
-    def _plan_checks(self, handler: Any, request: RouteRequest) -> None:
+    def _plan_checks(self, handler: Any, _request: RouteRequest) -> None:
         """The plan checks' findings on the planned units now. A read; nothing is written.
 
         Request: no parameters.
