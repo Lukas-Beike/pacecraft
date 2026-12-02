@@ -844,7 +844,7 @@ def image_matches_source(processes, containers, image_id, root):
 
     for attempt in (1, 2):
         try:
-            code, output = run_source_check(processes, containers, image_id)
+            code, output = run_source_check(processes, containers, image_id, attempt)
             break
         except RunnerError as error:
             if attempt == 2:
@@ -857,16 +857,18 @@ def image_matches_source(processes, containers, image_id, root):
     return output.strip() == source_digest(root, APPLICATION_SOURCES)
 
 
-def run_source_check(processes, containers, image_id):
+def run_source_check(processes, containers, image_id, attempt=1):
     """The digest container's exit code and output; RunnerError names why it
-    could not start or did not finish."""
+    could not start or did not finish. Each attempt has a name of its own: a
+    `docker create` that timed out can still have made its container, and the
+    retry under the same name died on "already in use" (#4339)."""
     script = (
         inspect.getsource(source_digest)
         + f"print(source_digest('/app', {list(APPLICATION_SOURCES)!r}))"
     )
     try:
         cid = containers.create(
-            "acb-" + containers.run_id + "-source",
+            f"acb-{containers.run_id}-source-{attempt}",
             [
                 "--network",
                 "none",

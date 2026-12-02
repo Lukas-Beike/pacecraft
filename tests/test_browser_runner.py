@@ -977,6 +977,12 @@ class BrowserRunnerTests(unittest.TestCase):
                         )
                     self.assertIn("stalled; retrying once", stderr.getvalue())
                     self.assertEqual(2, containers.create.call_count)
+                    # A create that timed out can still have made its container:
+                    # the retry has a name of its own, never "already in use" (#4339).
+                    self.assertEqual(
+                        ["acb-run-source-1", "acb-run-source-2"],
+                        [call.args[0] for call in containers.create.call_args_list],
+                    )
             containers.create.reset_mock(side_effect=True)
             processes.run.reset_mock(side_effect=True)
 
