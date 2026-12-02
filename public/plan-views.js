@@ -975,6 +975,8 @@ function announcePlanChange(message) {
 // preview. The receipt offers "Rückgängig" for the whole change; nothing goes to a provider.
 let dismissedReplanId = "";
 let replanReceipt = null;
+// The id of a preview the athlete asked for that changed nothing, so its card says so.
+let replanChecked = "";
 const REPLAN_UNDO_KEY = "pacecraft.replanDismissed";
 
 function replanDismissed() {
@@ -1040,7 +1042,38 @@ function replanReceiptLine() {
 // What the calendar's redraw check reads of the replan preview.
 function replanSnapshot() {
   const preview = state.data?.planning?.latest_replan;
-  return [preview?.id, preview?.status, replanDismissed(), replanReceipt?.text];
+  return [preview?.id, preview?.status, replanDismissed(), replanReceipt?.text, replanChecked];
+}
+
+// "Plan prüfen" and "Neu prüfen" (#4404 G10): a fresh preview from today's check-in, weather and
+// calendar; it changes no unit until "Übernehmen", and the card then shows it.
+function replanCheckButton(label, status) {
+  const button = h("button", { type: "button", className: "secondary-button" }, label);
+  button.addEventListener("click", async () => {
+    setSaving(button, true);
+    status.textContent = "";
+    try {
+      const preview = await api("/api/planning/replan/preview", { method: "POST" });
+      const count = Array.isArray(preview?.changes) ? preview.changes.length : 0;
+      replanChecked = count ? "" : String(preview?.id || "");
+      await globalThis.load?.();
+      const units = count === 1 ? "1 Einheit" : `${count} Einheiten`;
+      announcePlanChange(count ? `Plananpassung: ${units}` : "Keine Anpassung nötig");
+    } catch (error) {
+      setSaving(button, false);
+      status.textContent = error.message;
+    }
+  });
+  return button;
+}
+
+// Under the calendar while no preview is open: "Plan prüfen" asks for one.
+function replanCheckCard() {
+  const status = h("p", { className: "planned-delete-note", role: "status" });
+  const checked = replanChecked && state.data?.planning?.latest_replan?.id === replanChecked;
+  return h("section", "library-card planned-replan planned-replan-check",
+    h("div", null, h("h4", null, "Plananpassung"), h("span", null, checked ? "keine nötig" : "keine offen")),
+    h("div", "planned-activity-actions", replanCheckButton("Plan prüfen", status)), status);
 }
 
 function plannedReplanCard() {
@@ -1054,6 +1087,7 @@ function plannedReplanCard() {
   const apply = h("button", { type: "button", className: "push-button" }, "Übernehmen");
   const discard = h("button", { type: "button", className: "secondary-button" }, "Verwerfen");
   const status = h("p", { className: "planned-delete-note", role: "status" });
+  const recheck = replanCheckButton("Neu prüfen", status);
   apply.addEventListener("click", () => void applyReplan(preview, apply, status, apply.dataset.accept === "1"));
   discard.addEventListener("click", () => {
     dismissedReplanId = preview.id;
@@ -1064,7 +1098,7 @@ function plannedReplanCard() {
     h("div", null, h("h4", null, "Plananpassung"), h("span", null, `${changes.length} Einheit${changes.length === 1 ? "" : "en"}`)),
     h("ul", "replan-rows", changes.map(replanRow)),
     pause ? h("p", null, `Krankheitspause bis ${dateLabel(pause.end_date)}: Übernehmen trägt den heutigen Check-in als krank ein.`) : null,
-    h("div", "planned-activity-actions", apply, discard), status);
+    h("div", "planned-activity-actions", apply, recheck, discard), status);
 }
 
 function renderAdaptivePlanning(data) {
@@ -3305,6 +3339,7 @@ function renderPlanned(trainingCalendar) {
   const week = renderPlannedWeek(view);
   openDefaultPlannedEntry(week);
   root.append(week);
+  if (!root.querySelector(".planned-replan")) root.append(replanCheckCard());
   placePlanRefresh();
   keepCalendarSportVisible(week);
   restorePlannedEntryFocus(root, focusedEntry);

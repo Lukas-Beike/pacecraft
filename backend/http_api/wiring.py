@@ -617,7 +617,8 @@ def _athlete_write_routes(
                 ctx.planning_workflows.adaptive_replan_preview_service,
                 ctx.sync_commands.illness_pause,
                 ctx.plan_guard.plan_guard_service,
-            )
+            ),
+            ctx.planning_workflows.adaptive_replan_preview_service,
         ),
         CredentialsPutRoutes(
             ctx.provider_credential_service,
