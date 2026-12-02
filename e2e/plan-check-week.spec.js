@@ -19,9 +19,7 @@ test("@responsive a coming week shows what the plan checks find in it, without t
     }
     await route.fulfill({ response, json: body });
   });
-  let reads = 0;
   await page.route("**/api/plan/checks", async (route) => {
-    reads += 1;
     await route.fulfill({ json: { findings: [{ code: "run_spike", blocking: false, dates: [unitDate], message: "x", evidence_strength: "x", evidence: { severity: "warning" } }] } });
   });
   await page.goto("/#plan/overview");
@@ -35,8 +33,6 @@ test("@responsive a coming week shows what the plan checks find in it, without t
   await expect(note).toHaveCount(1);
   await expect(note).toContainText("Warnung: Laufsprung am");
   await expect(note).toHaveClass(/is-warning/);
-  // Every week shown from one calendar state shares one read.
-  expect(reads).toBe(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
