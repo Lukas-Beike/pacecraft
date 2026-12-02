@@ -112,6 +112,29 @@ def illness_confirmation(confirm: Callable[[], bool]) -> Iterator[None]:
         _ILLNESS_CONFIRMATION.reset(token)
 
 
+def illness_waiting_units(
+    guard: Any,
+    units_between: Callable[[date, date], Sequence[Mapping[str, Any]]],
+    today: date,
+) -> set[str]:
+    """The units the automatic Garmin send leaves for an illness (#4456): those a
+    plan check flags (``illness_hard``), and while an illness is reported every
+    unit of its 5 days, today included, as the check counts them."""
+    ids = {
+        str(local_id)
+        for finding in guard.findings()
+        if finding["code"] == "illness_hard"
+        for local_id in finding["local_ids"]
+    }
+    if guard.reported_illness():
+        last = today + timedelta(days=4)
+        ids |= {
+            str(unit.get("local_id") or unit.get("id") or "")
+            for unit in units_between(today, last)
+        }
+    return ids
+
+
 def read_completed(
     database_manager: Any, activities: Any, today: date, days: int = 60
 ) -> Any:

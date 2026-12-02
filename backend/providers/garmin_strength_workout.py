@@ -64,8 +64,8 @@ _NO_TARGET: Final = {
 }
 # Bump when the workout document changes for the same unit: it enters the push
 # fingerprint, so units sent in the old form show as changed and can be re-sent.
-# 2: weightValue in kilograms (1 sent grams).
-PAYLOAD_VERSION: Final = 2
+# 2: weightValue in kilograms (1 sent grams). 3: the unit's token line (#4456).
+PAYLOAD_VERSION: Final = 3
 # The workout-service payload takes weightValue in the tagged unit: kilograms.
 # (The factor is the unit's size in grams; sending grams showed 40 kg as
 # "40,000 kg" in Garmin Connect.)

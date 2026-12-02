@@ -194,3 +194,28 @@ After each Garmin `refresh` job, the system SHALL unschedule and delete the link
 - **THEN** a removal run logs `garmin_past_workouts_removed` with its count, zero included, or `garmin_past_workout_removal_failed`, and stores its time, its outcome, the running total of removals and the linked workouts it left (past days and gone or later units); a refresh whose SDK login was skipped logs `garmin_past_workout_removal_skipped`, stores the outcome `skipped` and makes no Garmin call; the diagnostics section `garmin_past_workout_removal` reports only these counts, the outcome and the last run time (#2408).
 
 Evidence: `backend/sync/garmin_strength_push.py:GarminStrengthPushService.remove_past`, `backend/sync/garmin_strength_push.py:GarminStrengthPushService._remove_unlinked`, `backend/sync/executor.py:GarminJobAdapter`, `backend/diagnostics/plan_sync.py:summarize_garmin_removal`; `backend/planning/garmin_orphans.py:removable_after_refresh`; `tests/test_garmin_strength_push.py:PastWorkoutRemovalTests` (including `test_a_linked_run_workout_of_a_past_day_is_removed`, `test_a_refresh_removes_upcoming_workouts_of_gone_or_later_units`), `tests/test_diagnostic_plan_sync.py:GarminRemovalDiagnosticsTests`.
+
+### Requirement: Units inside the horizon are sent automatically after a refresh
+After each Garmin `refresh` job and its removal, the system SHALL send the strength and run units Garmin waits for (the calendar's push state) inside the 14-day horizon through the explicit push, nearest day first, at most 7 per refresh and 28 per local day (athlete decision 2026-12-01, #4456). It SHALL never fail the refresh and SHALL store counts only.
+
+#### Scenario: Bounds
+- **WHEN** nine units wait and none was sent today
+- **THEN** a refresh sends the nearest seven, counts two as left for the budget, and the next refresh sends the other two; a day that already sent 28 sends none.
+
+#### Scenario: Units that wait
+- **WHEN** a unit is flagged by a plan check for an illness (`illness_hard`), lies within the 5 days of a reported illness, was completed today by a recorded activity, was removed with an explicit Garmin removal while still sendable, has failed twice today, keeps failing on several days (it waits 1, 2, 4 ... days), or cannot be sent (no structure, unmapped exercise)
+- **THEN** it is not sent and counted by reason; the units with fewer failed attempts today go first, then the nearest day, and a unit a local check refuses uses none of the run's sends; any explicit send (week sync, Coach or MCP) ends a removal in the transaction that completes it, and the marks of units gone from today on are dropped.
+
+#### Scenario: Deleted in Garmin Connect
+- **WHEN** the automatic send finds a linked workout missing at Garmin
+- **THEN** its schedule is unscheduled, its link dropped and the unit left off the automatic send; nothing is uploaded again.
+
+#### Scenario: Lost upload answer
+- **WHEN** a unit without a link is sent, automatically or explicitly
+- **THEN** the push first looks among the unlinked library workouts of the same name and sport (at most 3 read) for one whose description ends with the unit's token line `pacecraft:<unit id>` (a listed description is used at once, else the newest are read first), and links and updates it instead of uploading a second workout.
+
+#### Scenario: Diagnostics
+- **WHEN** the diagnostics report is generated
+- **THEN** `garmin_auto_send` shows the last run's time and outcome, sends by kind (created, updated, reconciled, left off, failed), the units left by reason, today's sends and the number of units removed on purpose; never ids or names.
+
+Evidence: `backend/sync/garmin_strength_push.py:GarminStrengthPushService.auto_send`, `backend/sync/garmin_strength_push.py:GarminStrengthPushService._reconcile`, `backend/sync/executor.py:GarminJobAdapter`, `backend/sync/garmin_wiring.py:build_garmin`, `backend/diagnostics/plan_sync.py:summarize_garmin_auto_send`; `tests/test_garmin_strength_push.py:AutoSendTests`, `tests/test_diagnostic_report.py:test_report_shape_counts_redaction_and_privacy`, `tests/test_prod_checks.py`.

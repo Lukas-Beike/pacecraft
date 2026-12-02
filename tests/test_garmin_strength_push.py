@@ -6,6 +6,7 @@ import json
 import unittest
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
@@ -29,7 +30,10 @@ from backend.coach.proposal_creation import (
 from backend.db import DatabaseManager, row_factory
 from backend.db.remote_links import RemoteLink, RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
-from backend.diagnostics.plan_sync import summarize_garmin_own_workouts
+from backend.diagnostics.plan_sync import (
+    summarize_garmin_auto_send,
+    summarize_garmin_own_workouts,
+)
 from backend.errors import AppError
 from backend.planning import planned_units, session_focus, strength_structure
 from backend.planning.garmin_orphans import find_orphans, removal_entries
@@ -45,6 +49,8 @@ from backend.providers import garmin_strength_workout as mapping
 from backend.sync.executor import GarminJobAdapter
 from backend.sync.garmin_strength_push import (
     APP_WORKOUT_CLEANUP_KEY,
+    AUTO_OFF_KEY,
+    AUTO_SEND_KEY,
     GarminStrengthPushService,
 )
 from backend.sync.jobs import JobValidationError, normalize_sync_job_request
@@ -668,12 +674,16 @@ class FakeGarmin:
             raise _not_found()
 
     def get_workouts(self, start, limit):
+        self._check()
         self.calls.append(("list", start))
         rows = [
             {
                 "workoutId": int(workout_id),
+                "workoutName": workout.get("workoutName"),
                 "sportType": {
-                    "sportTypeKey": workout.get("sport", "strength_training")
+                    "sportTypeKey": workout.get("sport")
+                    or (workout.get("sportType") or {}).get("sportTypeKey")
+                    or "strength_training"
                 },
             }
             for workout_id, workout in self.workouts.items()
@@ -765,8 +775,18 @@ class PushTests(PushHarness):
 
         self.assertEqual("ok", result["status"])
         self.assertEqual(
-            [("upload", "501"), ("get", "501"), ("schedule", "501", "2026-11-09")],
+            [
+                ("list", 0),
+                ("upload", "501"),
+                ("get", "501"),
+                ("schedule", "501", "2026-11-09"),
+            ],
             self.garmin.calls,
+        )
+        # The description ends with the unit's token (#4456).
+        self.assertEqual(
+            f"pacecraft:{U1}",
+            self.garmin.workouts["501"]["description"].splitlines()[-1],
         )
         link = self.link(U1)
         # The link keeps the Garmin fingerprint, not the payload hash, so later
@@ -1266,6 +1286,8 @@ class PushTests(PushHarness):
                 ("update", "501"),
                 ("unschedule", "502"),
                 ("delete", "501"),
+                # An earlier upload whose answer was lost is looked for first.
+                ("list", 0),
                 ("upload", "503"),
                 ("get", "503"),
                 ("schedule", "503", "2026-11-09"),
@@ -1355,6 +1377,276 @@ class PushTests(PushHarness):
         self.assertEqual(0, self.sessions)
 
 
+@needs_catalogue
+class AutoSendTests(PushHarness):
+    """After a refresh Garmin gets the units it waits for inside the horizon
+    (athlete decision 2026-12-01, #4456)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.illness: set[str] = set()
+        self.service._auto_candidates = self.candidates
+        self.service._illness_unit_ids = lambda: set(self.illness)
+
+    def candidates(self) -> list[dict]:
+        """The calendar's projection, as ``PlannedUnitService.list`` makes it."""
+        with self.database_manager.reader() as db:
+            rows = db.execute(
+                "SELECT * FROM planned_units WHERE tombstone=0"
+            ).fetchall()
+            pairs = [(row, json.loads(row["payload"])) for row in rows]
+            for _row, payload in pairs:
+                payload["local_id"] = _row["local_id"]
+            attach_push_state(pairs, garmin_baselines(db), {}, set(), today=TODAY)
+        return [payload for _row, payload in pairs]
+
+    def state(self) -> dict:
+        with self.database_manager.reader() as db:
+            return json.loads(KeyValueRepository(str).get(db, AUTO_SEND_KEY) or "{}")
+
+    def test_it_sends_the_nearest_units_within_the_run_and_day_bounds(self) -> None:
+        units = [f"{index:08d}-1111-4111-8111-111111111111" for index in range(9)]
+        for index, local_id in enumerate(units):
+            self.insert(local_id, {**UNIT, "date": f"2026-11-{6 + index:02d}"})
+        # Past the horizon and a ride: Garmin never waits for them.
+        self.insert(U1, {**UNIT, "date": "2026-11-20"})
+        self.insert(U2, {**UNIT, "sport": "Ride"})
+
+        # A Garmin refresh job removes, then sends.
+        GarminJobAdapter(jobs=Mock(), plan_push=self.service).execute(
+            {"id": "j"}, {}, "r", job_type="refresh"
+        )
+
+        self.assertEqual(units[:7], sorted(u for u in units if self.link(u)))
+        self.assertEqual({"budget": 2}, self.state()["last"]["skipped"])
+        with self.database_manager.reader() as db:
+            report = summarize_garmin_auto_send(db, TODAY)
+            # A later day has sent nothing yet.
+            later = summarize_garmin_auto_send(db, date(2026, 11, 7))
+        self.assertEqual(
+            (7, 7, 2, "ok"),
+            (
+                report["sent_today"],
+                report["created"],
+                report["skipped"]["budget"],
+                report["last_outcome"],
+            ),
+        )
+        self.assertNotIn(units[0], json.dumps(report))
+        self.assertEqual(0, later["sent_today"])
+        self.assertEqual(2, self.service.auto_send())
+        self.assertEqual(0, self.service.auto_send())
+        self.assertIsNone(self.link(U1))
+        self.assertIsNone(self.link(U2))
+        self.assertEqual(
+            (9, "ok"), (self.state()["sent"], self.state()["last_outcome"])
+        )
+        # 28 a day: a day that already sent 27 sends one more.
+        changed = [
+            self.update(local_id, {**UNIT, "name": "B", "date": f"2026-11-{6 + i:02d}"})
+            for i, local_id in enumerate(units)
+        ]
+        self.assertEqual(9, len(changed))
+        with self.database_manager.unit_of_work() as db:
+            KeyValueRepository(str).set(
+                db, AUTO_SEND_KEY, json.dumps({**self.state(), "sent": 27})
+            )
+        self.assertEqual(1, self.service.auto_send())
+
+    def test_illness_removal_on_purpose_and_blocked_units_wait(self) -> None:
+        self.push((U1, self.insert(U1, UNIT)))
+        # "Aus Garmin entfernen" in the app: the unit stays off.
+        self.service.sync({"entries": [{"library_workout_id": U1, "remove": True}]})
+        self.insert(U2, UNIT)
+        self.illness.add(U2)
+        self.insert(U3, {**UNIT, "strength_structure": []})
+        self.garmin.calls.clear()
+
+        self.assertEqual(0, self.service.auto_send())
+
+        self.assertEqual([], self.garmin.calls)
+        self.assertEqual(
+            {"left_off": 1, "illness": 1, "blocked": 1},
+            self.state()["last"]["skipped"],
+        )
+        # The athlete's own send ends the removal on purpose.
+        self.push((U1, planned_units.plan_push_payload_hash(json.dumps(UNIT))))
+        self.update(U1, {**UNIT, "name": "Kraft B"})
+        self.illness.clear()
+        self.assertEqual(2, self.service.auto_send())
+
+    def test_a_workout_deleted_in_garmin_connect_is_not_uploaded_again(self) -> None:
+        self.insert(U1, UNIT)
+        self.assertEqual(1, self.service.auto_send())
+        del self.garmin.workouts["501"]
+        self.update(U1, {**UNIT, "name": "Kraft B"})
+        self.garmin.calls.clear()
+
+        self.assertEqual(0, self.service.auto_send())
+
+        self.assertNotIn("upload", [call[0] for call in self.garmin.calls])
+        self.assertIsNone(self.link(U1))
+        self.assertEqual({}, self.garmin.schedules)
+        self.assertEqual(1, self.state()["last"]["left_off"])
+        self.assertEqual(0, self.service.auto_send())
+
+    def test_a_lost_upload_answer_is_taken_instead_of_a_second_upload(self) -> None:
+        digest = self.insert(U1, UNIT)
+        upload = self.garmin.upload_workout
+
+        def lost(document):
+            upload(document)
+            raise _http_error(503)
+
+        with patch.object(self.garmin, "upload_workout", side_effect=lost):
+            self.assertEqual("error", self.push((U1, digest))["status"])
+        self.assertIsNone(self.link(U1))
+        # Another unit of the same name without the token is never taken.
+        self.garmin.workouts["900"] = {
+            "workoutName": "Kraft A",
+            "description": "Pacecraft\npacecraft:other",
+        }
+        self.garmin.calls.clear()
+
+        self.assertEqual("ok", self.push((U1, digest))["status"])
+
+        self.assertEqual({"501", "900"}, set(self.garmin.workouts))
+        self.assertEqual("501", self.link(U1).remote_id)
+        self.assertNotIn("upload", [call[0] for call in self.garmin.calls])
+        self.assertIn(("update", "501"), self.garmin.calls)
+
+    def test_a_unit_failing_twice_waits_for_the_next_day(self) -> None:
+        self.insert(U1, UNIT)
+        with patch.object(
+            self.garmin, "upload_workout", side_effect=_http_error(400)
+        ) as upload:
+            self.assertEqual(0, self.service.auto_send())
+            self.assertEqual(0, self.service.auto_send())
+            self.assertEqual(0, self.service.auto_send())
+
+        self.assertEqual(2, upload.call_count)
+        self.assertEqual({"failed_today": 1}, self.state()["last"]["skipped"])
+
+    def test_a_failing_unit_goes_last_and_backs_off_over_days(self) -> None:
+        # Fable on #4466: failures never starve the others, and a unit that keeps
+        # failing waits 1, 2, 4 ... days.
+        self.insert(U1, {**UNIT, "date": "2026-11-06"})
+        self.insert(U2, {**UNIT, "name": "Kraft B", "date": "2026-11-08"})
+        upload = self.garmin.upload_workout
+
+        def refuse_first(document):
+            if document["workoutName"] == "Kraft A":
+                raise _http_error(400)
+            return upload(document)
+
+        with (
+            patch.object(self.garmin, "upload_workout", side_effect=refuse_first),
+            patch(f"{GarminStrengthPushService.__module__}._AUTO_PER_RUN", 1),
+        ):
+            self.assertEqual(0, self.service.auto_send())  # U1, the nearest, fails
+            self.assertEqual(1, self.service.auto_send())  # U2 goes before it now
+            self.assertEqual(0, self.service.auto_send())  # U1's second attempt
+            self.assertEqual(0, self.service.auto_send())
+            self.assertEqual({"failed_today": 1}, self.state()["last"]["skipped"])
+            # A second failing day makes it wait two days.
+            self.update(U1, {**UNIT, "date": "2026-11-12"})
+            for day, tried in (
+                (date(2026, 11, 7), 2),
+                (date(2026, 11, 8), 0),
+                (date(2026, 11, 9), 2),
+            ):
+                self.service._today = partial(_same, day)
+                with self.subTest(day=day):
+                    calls = len(self.garmin.calls)
+                    self.service.auto_send()
+                    self.service.auto_send()
+                    uploads = [c for c in self.garmin.calls[calls:] if c[0] == "list"]
+                    self.assertEqual(tried, len(uploads))
+
+    def test_the_reconcile_takes_the_newest_copy_of_the_unit(self) -> None:
+        # Fable on #4466: an older copy must not win over the lost upload.
+        digest = self.insert(U1, UNIT)
+        for workout_id in ("300", "950"):
+            self.garmin.workouts[workout_id] = {
+                "workoutName": "Kraft A",
+                "description": f"Pacecraft\nKniebeuge\npacecraft:{U1}",
+            }
+
+        self.assertEqual("ok", self.push((U1, digest))["status"])
+
+        self.assertEqual("950", self.link(U1).remote_id)
+        self.assertNotIn(("get", "300"), self.garmin.calls)
+
+    def test_a_unit_refused_locally_uses_no_send(self) -> None:
+        self.insert(U1, {**UNIT, "date": "2026-11-06"})
+        self.insert(U2, {**UNIT, "name": "Kraft B", "date": "2026-11-08"})
+        stale = self.candidates()
+        for unit in stale:
+            if unit["local_id"] == U1:
+                unit["payload_hash"] = "0" * 64  # changed since the projection
+        self.service._auto_candidates = lambda: stale
+
+        with patch(f"{GarminStrengthPushService.__module__}._AUTO_PER_RUN", 1):
+            self.assertEqual(1, self.service.auto_send())
+
+        self.assertIsNone(self.link(U1))
+        self.assertIsNotNone(self.link(U2))
+
+    def test_a_unit_completed_today_is_not_sent(self) -> None:
+        self.insert(U1, {**UNIT, "date": "2026-11-06"})
+        self.service._completed_unit_ids = lambda: {U1}
+
+        self.assertEqual(0, self.service.auto_send())
+
+        self.assertEqual({"completed": 1}, self.state()["last"]["skipped"])
+
+    def test_left_off_marks_of_gone_units_are_pruned(self) -> None:
+        self.insert(U1, {**UNIT, "date": "2026-11-06"})
+        with self.database_manager.unit_of_work() as db:
+            KeyValueRepository(str).set(db, AUTO_OFF_KEY, json.dumps([U1, U2]))
+
+        self.assertEqual(0, self.service.auto_send())
+
+        with self.database_manager.reader() as db:
+            marks = json.loads(KeyValueRepository(str).get(db, AUTO_OFF_KEY) or "[]")
+        self.assertEqual([U1], marks)
+
+    def test_an_outage_uses_no_attempt_of_the_units_it_left_untried(self) -> None:
+        self.insert(U1, UNIT)
+        self.insert(U2, {**UNIT, "date": "2026-11-07"})
+        self.garmin.fail = _http_error(503)
+
+        self.assertEqual(0, self.service.auto_send())
+
+        # The nearer unit failed; the later one was never tried and keeps its tries.
+        self.assertEqual({U2: 1}, self.state()["attempts"])
+        self.assertEqual(
+            (1, 1), (self.state()["last"]["failed"], self.state()["last"]["stopped"])
+        )
+        self.garmin.fail = None
+        self.assertEqual(2, self.service.auto_send())
+
+    def test_a_broken_state_read_never_fails_the_refresh(self) -> None:
+        self.insert(U1, UNIT)
+        with patch.object(self.service, "_auto_state", side_effect=RuntimeError("db")):
+            GarminJobAdapter(jobs=Mock(), plan_push=self.service).execute(
+                {"id": "j"}, {}, "r", job_type="refresh"
+            )
+        self.assertEqual({}, self.state())
+
+    def test_a_removal_on_purpose_landing_before_the_run_is_respected(self) -> None:
+        self.insert(U1, UNIT)
+        candidates = self.candidates()
+        with self.database_manager.unit_of_work() as db:
+            KeyValueRepository(str).set(db, AUTO_OFF_KEY, json.dumps([U1]))
+        self.service._auto_candidates = lambda: candidates
+
+        self.assertEqual(0, self.service.auto_send())
+
+        self.assertIsNone(self.link(U1))
+        self.assertEqual({"left_off": 1}, self.state()["last"]["skipped"])
+
+
 class RunPushTests(PushHarness):
     """Run units reach Garmin as running workouts; they need no exercise catalogue."""
 
@@ -1370,12 +1662,19 @@ class RunPushTests(PushHarness):
 
         self.assertEqual("ok", result["status"])
         self.assertEqual(
-            [("upload", "501"), ("get", "501"), ("schedule", "501", "2026-11-09")],
+            [
+                ("list", 0),
+                ("upload", "501"),
+                ("get", "501"),
+                ("schedule", "501", "2026-11-09"),
+            ],
             self.garmin.calls,
         )
         workout = self.garmin.workouts["501"]
         self.assertEqual("running", workout["sportType"]["sportTypeKey"])
-        self.assertEqual("Pacecraft\n" + RUN["description"], workout["description"])
+        self.assertEqual(
+            f"Pacecraft\n{RUN['description']}\npacecraft:{U1}", workout["description"]
+        )
         first = self.steps()[0]
         self.assertEqual((102, 119), (first["targetValueOne"], first["targetValueTwo"]))
         link = self.link(U1)
@@ -1511,7 +1810,7 @@ class RunPushTests(PushHarness):
         self.assertIn("LSHF", result["results"][0]["error"])
         self.assertEqual("synced", result["results"][1]["status"])
         self.assertIsNone(self.link(U1))
-        self.assertEqual([("upload", "501")], self.garmin.calls[:1])
+        self.assertEqual([("list", 0), ("upload", "501")], self.garmin.calls[:2])
         self.assertEqual(["501"], list(self.garmin.workouts))
 
     def test_a_relative_target_without_zones_writes_nothing(self) -> None:
@@ -1573,6 +1872,10 @@ class RunPushTests(PushHarness):
         self.assertEqual(
             [U1], [i.local_id for i in find_orphans_listed(self.database_manager)]
         )
+
+
+def _same(value: Any) -> Any:
+    return value
 
 
 def find_orphans_listed(database_manager: DatabaseManager) -> list:

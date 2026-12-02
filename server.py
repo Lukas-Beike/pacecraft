@@ -106,6 +106,7 @@ from backend.planning import training_plans as planning_training_plans
 from backend.planning.block_review import block_review, last_completed_test
 from backend.planning.leg_strength import sides as strength_sides
 from backend.planning.plan_guard_service import (
+    illness_waiting_units,
     read_load_thresholds,
 )
 from backend.planning.revision import PlanningRevisionService
@@ -608,6 +609,11 @@ GARMIN_ASSEMBLY: GarminServices = build_garmin(
     ),
     tokens=GARMIN_TOKENS,
     run_zones=lambda: RUN_LTHR.zones_resolver(),
+    illness_unit_ids=lambda: illness_waiting_units(
+        PLAN_GUARD.plan_guard_service(),
+        lambda first, last: APP.planning.planned_unit().list_between(first, last),
+        APP.clock.now().date(),
+    ),
 )
 APP.garmin = GARMIN_ASSEMBLY
 

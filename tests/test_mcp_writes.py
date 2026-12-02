@@ -1695,6 +1695,60 @@ class McpWriteTests(unittest.TestCase):
             [link["provider"] for link in row[snapshot_rows.SNAPSHOT_LINKS]],
         )
 
+    def test_an_automatic_garmin_send_since_never_blocks_the_undo(self) -> None:
+        # Fable on #4466: the automatic send gives the changed unit a new Garmin
+        # copy; the undo restores the unit with the copy Garmin holds now, and
+        # waits while a Garmin refresh is queued or running.
+        _old_plan()
+        unit = _linked_unit()
+        store = McpSnapshotStore(KeyValueRepository(lambda: "2026-09-08"))
+        with server.database_manager().unit_of_work() as db:
+            before = snapshot_rows.snapshot_rows(db, ("planned_units",))
+            db.execute(
+                "UPDATE planned_units SET payload = json_set(payload, '$.date', "
+                "'2026-09-10') WHERE local_id = ?",
+                (unit,),
+            )
+            after = snapshot_rows.snapshot_rows(db, ("planned_units",))
+            reference = store.store(
+                db, "mcp:auto", mcp_snapshots.changed_rows(before, after), "2026-08-01"
+            )
+            db.execute(
+                "UPDATE remote_links SET remote_id = 'g-auto' "
+                "WHERE provider = 'garmin' AND local_id = ?",
+                (unit,),
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO sync_jobs(id, provider, type, status, "
+                "payload, requested_by, created_at, updated_at) VALUES "
+                "('g1', 'garmin', 'refresh', 'queued', '{}', 'user', 'now', 'now')"
+            )
+        with (
+            self.assertRaises(AppError) as raised,
+            server.database_manager().unit_of_work() as db,
+        ):
+            store.restore(db, reference)
+        self.assertEqual(raised.exception.reason, "snapshot_sync_running")
+        with server.database_manager().unit_of_work() as db:
+            db.execute("UPDATE sync_jobs SET status = 'completed'")
+            self.assertEqual(1, store.restore(db, reference))
+        with server.database_manager().reader() as db:
+            row = snapshot_rows.snapshot_rows(db)["planned_units"][unit]
+        self.assertEqual(
+            json.loads(before["planned_units"][unit]["payload"])["date"],
+            json.loads(row["payload"])["date"],
+        )
+        self.assertEqual(
+            {("garmin", "g-auto"), ("intervals", None)},
+            {
+                (
+                    link["provider"],
+                    link["remote_id"] if link["provider"] == "garmin" else None,
+                )
+                for link in row[snapshot_rows.SNAPSHOT_LINKS]
+            },
+        )
+
     def test_a_failed_sync_of_a_unit_delete_is_not_told_as_removed_there(
         self,
     ) -> None:
