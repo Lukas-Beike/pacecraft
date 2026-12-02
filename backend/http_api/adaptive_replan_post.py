@@ -51,7 +51,8 @@ class AdaptiveReplanPostRoutes:
         "illness_return", "message", ...}`, the stored preview the calendar's
         "Plananpassung" card then shows.
 
-        Errors: none beyond the common ones.
+        Errors: 409 when more than 500 future local units exist, so the preview
+        cannot be built completely (the message asks to archive unneeded units).
         """
         assert self._preview_service is not None
         handler.send_json(200, self._preview_service().preview())

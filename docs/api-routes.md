@@ -2215,7 +2215,8 @@ Response: 200 `{"id", "status": "preview", "changes", "illness_pause",
 "illness_return", "message", ...}`, the stored preview the calendar's
 "Plananpassung" card then shows.
 
-Errors: none beyond the common ones.
+Errors: 409 when more than 500 future local units exist, so the preview
+cannot be built completely (the message asks to archive unneeded units).
 
 ### `GET /api/privacy/backup`
 
