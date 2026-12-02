@@ -20,7 +20,9 @@ units of the run, so a Garmin outage never turns into a burst of requests.
 
 The one write without a request (athlete decision 2026-11-11, #2185): after each
 Garmin refresh, ``remove_past`` unschedules and deletes the linked workouts whose
-planned day has passed, so they do not fill the watch's workout list. It touches
+planned day has passed, so they do not fill the watch's workout list, and (athlete
+decision 2026-12-01, #4456) those whose unit was deleted, archived or moved past
+the 14-day horizon, which no push sends to. It touches
 only linked ids of any sport, never a recorded activity. Once (athlete decision 2026-11-12,
 #2373) it also removes the app's own older strength workouts that lost their
 unit: only those whose description starts with ``WORKOUT_MARKER``, that no unit
@@ -52,8 +54,14 @@ from backend.errors import AppError
 from backend.planning import library as planning_library
 from backend.planning import planned_units, strength_structure
 from backend.planning.exercise_mappings import remembered_exercises
+from backend.planning.garmin_orphans import (
+    due_after_refresh,
+    removable_after_refresh,
+)
 from backend.planning.push_state import (
+    GARMIN_HORIZON_DAYS,
     WORKOUT_MARKER,
+    beyond_garmin_horizon,
     garmin_fingerprint,
     run_document,
     run_document_digest,
@@ -234,13 +242,23 @@ class GarminStrengthPushService:
         failed = False
         try:
             cleanup = self._cleanup_state()
-            if self._past_links() or not cleanup["done"]:
+            if self._due_links() or not cleanup["done"]:
                 operation = (
                     self._gate.operation() if self._gate is not None else nullcontext()
                 )
                 with operation, self._lock, self._sdk_session() as client:
-                    # Read again under the lock: a push may have moved a unit meanwhile.
-                    self._remove_links(client, self._past_links(), removed)
+                    # A push takes this lock; a local edit does not, so each
+                    # removal checks its unit again right before it.
+                    past, gone = self._past_links(), self._gone_links()
+                    # The gone units keep their own share of the attempts, so
+                    # past links Garmin keeps refusing never starve them.
+                    reserved = min(len(gone), _PAST_REMOVAL_ATTEMPTS // 2)
+                    used = self._remove_links(
+                        client, past, removed, _PAST_REMOVAL_ATTEMPTS - reserved
+                    )
+                    self._remove_links(
+                        client, gone, removed, _PAST_REMOVAL_ATTEMPTS - used
+                    )
                     if not cleanup["done"]:
                         self._remove_unlinked(client, cleanup, removed)
         except Exception:  # noqa: BLE001 - the refresh outcome stays unchanged
@@ -273,8 +291,8 @@ class GarminStrengthPushService:
                     "removed": state["removed"] + removed,
                     "last_run_at": self._now().astimezone(UTC).isoformat(),
                     "last_outcome": outcome,
-                    # Athlete-local cutoff, the one the removal itself uses.
-                    "pending": len(self._past_links()),
+                    # The links the removal itself takes, gone units' too (#4456).
+                    "pending": len(self._due_links()),
                 }
             )
         except Exception:  # noqa: BLE001 - a status write never fails the refresh
@@ -298,21 +316,50 @@ class GarminStrengthPushService:
             for row in rows
         ]
 
+    def _due_links(self) -> list[tuple[str, str | None, str | None]]:
+        """The past links, then those of units deleted, archived or moved beyond
+        the horizon (athlete decision 2026-12-01, #4456), nearest day first."""
+        return [*self._past_links(), *self._gone_links()]
+
+    def _gone_links(self) -> list[tuple[str, str | None, str | None]]:
+        """The links of units deleted, archived or moved beyond the horizon that
+        are not past ones, nearest day first."""
+        links = []
+        past = {local_id for local_id, _workout, _schedule in self._past_links()}
+        with self._database_manager().unit_of_work() as db:
+            for local_id in removable_after_refresh(db, self._today()):
+                link = _REMOTE_LINKS.get(
+                    db, RemoteEntityKind.PLANNED_UNIT, local_id, GARMIN
+                )
+                if link is not None and local_id not in past:
+                    links.append((local_id, link.remote_id, link.remote_external_id))
+        return links
+
     def _remove_links(
         self,
         client: Any,
         links: list[tuple[str, str | None, str | None]],
         removed: list[int],
-    ) -> None:
-        """Remove up to one batch with a bounded number of attempts.
+        attempts: int,
+    ) -> int:
+        """Remove up to one batch with at most ``attempts`` attempts; return
+        how many it used.
 
         A refused workout keeps its link and uses an attempt but no removal slot,
         so a few refusals never block the later workouts and many never turn into
-        a burst of requests. An outage stops the run and is logged by the caller.
+        a burst of requests. A unit edited since the list was read (moved back
+        inside the horizon, restored) is skipped. An outage stops the run and is
+        logged by the caller.
         """
-        for attempt, (local_id, workout_id, schedule_id) in enumerate(links):
-            if removed[0] >= _PAST_REMOVAL_BATCH or attempt >= _PAST_REMOVAL_ATTEMPTS:
-                return
+        used = 0
+        for local_id, workout_id, schedule_id in links:
+            if removed[0] >= _PAST_REMOVAL_BATCH or used >= attempts:
+                break
+            with self._database_manager().unit_of_work() as db:
+                due = due_after_refresh(db, local_id, self._today())
+            if not due:
+                continue
+            used += 1
             try:
                 self._discard(client, workout_id, schedule_id)
             except AppError:
@@ -322,6 +369,7 @@ class GarminStrengthPushService:
                     db, RemoteEntityKind.PLANNED_UNIT, local_id, GARMIN
                 )
             removed[0] += 1
+        return used
 
     def _remove_unlinked(
         self, client: Any, state: dict[str, Any], removed: list[int]
@@ -505,6 +553,10 @@ class GarminStrengthPushService:
             raise ValueError("Die Einheit hat kein gültiges Datum.") from None
         if day < self._today():
             raise ValueError("Vergangene Einheiten werden nicht an Garmin gesendet.")
+        if beyond_garmin_horizon(plan_date, self._today()):
+            raise ValueError(
+                f"Garmin bekommt nur die nächsten {GARMIN_HORIZON_DAYS} Tage."
+            )
         if sport is Sport.RUN:
             return plan_date, run_document(unit, zones_for(unit))
         exercises = strength_structure.normalize_structure(

@@ -500,7 +500,7 @@ The system SHALL cap a full credential's operations over a rolling 24 hours acro
 
 #### Scenario: Bounded sync
 - **WHEN** a full credential runs `start_intervals_plan_sync`, `sync_competitions` or `push_strength_to_garmin`
-- **THEN** it runs without a card at any date (#4432) only when a plan sync is `created` or `selected` and no repair, it carries at most 14 deletions at Intervals.icu and at most 7 removals of the app's own linked Garmin workouts, no unit it names is past the export horizon, hidden before today or a Garmin send before today, and no competition is in `conflict` (a competition sync sends the whole manifest and marks nothing `local_override`, so a race already at Intervals.icu ends in conflict for the app); otherwise it is refused with guidance naming the app before a job is queued, and the receipt and an `mcp_action` push name its created, changed and deleted counts
+- **THEN** it runs without a card at any date (#4432) only when a plan sync is `created` or `selected` and no repair, it carries at most 14 deletions at Intervals.icu and at most 7 removals of the app's own linked Garmin workouts, no unit it names is past the export horizon, hidden before today or a Garmin send before today or 14 or more days ahead (#4456), and no competition is in `conflict` (a competition sync sends the whole manifest and marks nothing `local_override`, so a race already at Intervals.icu ends in conflict for the app); otherwise it is refused with guidance naming the app before a job is queued, and the receipt and an `mcp_action` push name its created, changed and deleted counts
 
 #### Scenario: Leftovers the server adds
 - **WHEN** a full credential's Intervals.icu plan sync or Garmin send would also remove the provider leftovers of units deleted or replaced since (#4424)
@@ -533,7 +533,7 @@ Evidence:
 - `backend/sync/authority.py:PlanningAuthorityService.verify_competition_manifest`
 - `public/provider-connections.js:renderMcpCredentials`
 - `tests/provider-connections.test.cjs:a Vollzugriff turn is marked and the card warns without a push device`
-- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_far_future_garmin_send_is_sent`
+- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_garmin_send_reaches_only_the_next_14_days`
 - `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_far_future_unit_and_leftover_are_synced`
 - `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_garmin_removal_takes_only_own_workouts_up_to_seven`
 - `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_sync_in_its_window_runs_without_a_card_and_counts_its_effects`
@@ -607,6 +607,10 @@ The system SHALL let a `full` MCP credential use only the named removing (tool, 
 - **WHEN** the athlete undoes an MCP delete or archive turn after a sync carried it to Intervals.icu or Garmin (#4438)
 - **THEN** a unit or template that differs only in what a sync writes, or a competition whose tombstone the sync consumed, comes back unlinked and pending with only the remote copies that still exist, the undo counts the rows that lost a remote id or link and the next sync creates them again; a competition whose deletion the sync left alone while its event still exists comes back with its ids and link; any other change since still refuses the undo
 
+#### Scenario: Restored after the Garmin removal
+- **WHEN** the athlete undoes an MCP turn that left a unit linked at Garmin whose link the removal after a Garmin refresh has since dropped (#4456)
+- **THEN** the unit comes back as the turn found it, without that Garmin link, and the undo counts it as having lost a link; any other change since still refuses the undo
+
 #### Scenario: A sync names MCP deletes
 - **WHEN** a full credential's sync carries deletions (#4438)
 - **THEN** its receipt counts those that come from MCP deletes still in a snapshot (`mcp_deleted`) and names their MCP turns (`mcp_turns`), and its `mcp_action` push names that count and how many turns
@@ -624,6 +628,8 @@ Evidence:
 - `backend/coach/mcp_snapshots.py:McpSnapshotStore.removals_by_turn`
 - `backend/coach/mcp_snapshots.py:_require_no_sync`
 - `backend/coach/mcp_snapshots.py:_unlinked`
+- `backend/coach/mcp_snapshots.py:_garmin_free`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_garmin_link_the_refresh_removal_dropped_never_blocks_the_undo`
 - `backend/coach/mcp_snapshots.py:capture`
 - `backend/coach/mcp_snapshots.py:removed_counts`
 - `backend/coach/mcp_writes.py:McpWriteService.recent_turns`

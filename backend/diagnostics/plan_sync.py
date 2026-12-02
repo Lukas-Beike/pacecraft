@@ -102,8 +102,9 @@ def _skipped_by_intervals(raw_payload: Any) -> bool:
 def summarize_garmin_removal(db: Any) -> dict[str, Any]:
     """Counts only: the one-time removal's state, removals and the last run.
 
-    ``past_links_pending`` counts the past linked workouts the last run left,
-    by the athlete-local day the removal uses.
+    ``past_links_pending`` counts the linked workouts the last run left, by
+    the athlete-local day the removal uses: past days and, since #4456, units
+    gone or moved past the Garmin horizon.
     """
     try:
         state = json.loads(

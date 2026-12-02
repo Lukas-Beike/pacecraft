@@ -1144,11 +1144,19 @@ class McpFullSyncBoundsTests(unittest.TestCase):
                 _add_unit(self.flow, local_id, day, **fields)
                 self.refused(build(self.flow, local_id))
 
-    def test_a_far_future_garmin_send_is_sent(self) -> None:
-        late = _unit_id(950)
-        _add_unit(self.flow, late, "2027-05-20", type="WeightTraining")
-        result = run_in_turn(self.flow, _garmin_send(self.flow, late))
+    def test_a_garmin_send_reaches_only_the_next_14_days(self) -> None:
+        # Garmin takes today and the next 13 days, over MCP too (athlete
+        # decision 2026-12-01, #4456); today is 2026-11-09.
+        last = _unit_id(950)
+        _add_unit(self.flow, last, "2026-11-22", type="WeightTraining")
+        result = run_in_turn(self.flow, _garmin_send(self.flow, last))
         self.assertEqual(1, result["sync_counts"]["created"])
+        for day in ("2026-11-23", "2027-05-20"):
+            with self.subTest(day=day):
+                self.flow = wire_card_flow(self)
+                late = _unit_id(951)
+                _add_unit(self.flow, late, day, type="WeightTraining")
+                self.refused(_garmin_send(self.flow, late))
 
     def test_the_whole_competition_manifest_goes_unless_a_race_conflicts(
         self,

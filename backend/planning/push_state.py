@@ -61,6 +61,21 @@ _INTERVALS_PENDING: Final = frozenset({"local", "sync_error"})
 _REMOTE_LINKS = RemoteLinkRepository()
 # First line of every Garmin workout description, so one this app sent can be told apart.
 WORKOUT_MARKER: Final = "Pacecraft"
+# Garmin holds the app's workouts of today and the next 13 days only, so the
+# watch never runs out of room for them (athlete decision 2026-12-01, #4456).
+GARMIN_HORIZON_DAYS: Final = 14
+
+
+def beyond_garmin_horizon(planned_date: Any, today: date) -> bool:
+    """Whether a unit's day lies after the last day Garmin holds; ``today``
+    ``date.min`` (a caller without a day) sets no horizon."""
+    try:
+        day = date.fromisoformat(str(planned_date or "")[:10])
+    except ValueError:
+        return False
+    return today > date.min and (day - today).days >= GARMIN_HORIZON_DAYS
+
+
 INTERVALS_INDOOR_RIDES_ONLY: Final = (
     "Geht nicht an Intervals.icu: nur Indoor-Radeinheiten"
 )
@@ -217,9 +232,14 @@ def _digest(content: Mapping[str, Any]) -> str:
 
 
 def pushable_fingerprint(
-    payload: dict[str, Any], remembered: Mapping[str, GarminExercise]
+    payload: dict[str, Any],
+    remembered: Mapping[str, GarminExercise],
+    today: date = date.min,
 ) -> tuple[str | None, str | None]:
     """The Garmin fingerprint when every exercise maps, else why Garmin is blocked.
+
+    A unit beyond the Garmin horizon from ``today`` returns ``(None, None)``:
+    Garmin waits for it until it moves inside (#4456).
 
     A strength unit without a valid structure is ``no_structure``; one with an
     unmapped exercise is ``unmapped``, since every push would fail. No button is
@@ -230,6 +250,8 @@ def pushable_fingerprint(
     texts the calendar shows for a blocked unit do not fit a run. Problems that
     depend on the athlete's references surface when the push runs.
     """
+    if beyond_garmin_horizon(payload.get("date"), today):
+        return None, None
     fingerprint = garmin_fingerprint(payload, remembered)
     sport, _environment = planned_sport_environment(payload)
     if sport is Sport.RUN:
@@ -361,7 +383,7 @@ def attach_push_state(
         pending: dict[str, bool] = {
             ProviderId.INTERVALS.value: _intervals_pending(row, payload)
         }
-        fingerprint, blocked = pushable_fingerprint(payload, remembered or {})
+        fingerprint, blocked = pushable_fingerprint(payload, remembered or {}, today)
         if fingerprint is not None:
             local_id = str(row["local_id"])
             pending[ProviderId.GARMIN.value] = (
