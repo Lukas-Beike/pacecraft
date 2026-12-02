@@ -41,8 +41,8 @@ Extra scope for a lane gets its own issue with one owner and claim; never add
 never one announced before it exists.
 
 An issue or lane message that asserts a production fact from a diagnostics
-value first quotes the key's definition from `docs/operations.md`: keys read
-like ages or states (`wellness_end_days 8` is a day count, not an age; #4481).
+value first quotes that key's clause from `docs/operations.md`: keys read like
+ages (`wellness_end_days 8` counts days, 8 is the maximum; #4481).
 
 Before moving queued issues from a lane to another thread, ask the lane which
 of them it has started. It pushes those as branches, stops work on every moved
@@ -76,7 +76,8 @@ athlete decision 2026-11-17).
       memory and the ledger; process-only lessons in the handoff's lessons
 - [ ] Successor launched from a turn the athlete started (a relaunch from a
       scheduled turn was refused with `parent_not_active`)
-- [ ] ... with `runtimeMode: full-access` (`runtime_mode_escalation_denied`)
+- [ ] ... with `runtimeMode: full-access` (V7 in `auto` could not reach the
+      full-access lanes: `runtime_mode_escalation_denied`)
 - [ ] ... from local `develop` fast-forwarded to `origin/develop`
       (`git fetch`, then `git merge --ff-only origin/develop` on `develop`),
       with `startFromOrigin: false` (launches from origin failed in workspace
@@ -86,7 +87,8 @@ athlete decision 2026-11-17).
 - [ ] Its first check confirmed that the predecessor's retro issues exist and
       have owners
 - [ ] Every lane got the successor's thread id (and `environmentId` when it
-      runs on another machine); lanes kept reporting to the old orchestrator
+      runs on another machine); lanes kept reporting to the old orchestrator,
+      which forwarded their messages (3 times at V6 -> V7, 2 at V7 -> V8)
 - [ ] ... as a `steer` to a running lane, an ordinary message to an idle one
       (a queued repoint waited 71 minutes behind a turn at V8 -> V9, #3457)
 - [ ] The successor's periodic check runs as the skill's cron (see
@@ -117,9 +119,8 @@ athlete decision 2026-11-17).
 
 A question dialog blocks the turn until the athlete answers, and with it every
 periodic check, merge watch and release. Twice it waited all night: V6
-2026-11-14 22:58 to 05:41 on a release-timing question, while `develop` went
-red unnoticed and lanes idled; V7 2026-11-15 21:55 to 05:23 on a calorie-gap
-question (#3348). So:
+2026-11-14 on a release-timing question, while `develop` went red unnoticed
+and lanes idled; V7 2026-11-15 on a calorie-gap question (#3348). So:
 
 - Never ask from a periodic-check turn; this wins over the rules below.
 - Ask only while the athlete is active (they wrote within about the last 15
