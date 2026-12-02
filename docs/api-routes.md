@@ -1294,9 +1294,10 @@ workouts; `check_id` names it), `running` (`done` of `total` confirmed
 workouts handled) or `clean`. `counts` splits the surplus into
 `vergangen`, `doppelt` and `ohne_einheit`; `intervals_copies` counts
 workouts that look like Intervals.icu uploads of the same units.
+Without Garmin set up it answers only `{"status": "unconfigured"}` and
+the card hides the section (a refusal would log a browser error).
 
-Errors: 409 `not_configured` when Garmin is not set up, so the card
-hides the section.
+Errors: none beyond the session check; it reads local state only.
 
 ### `POST /api/garmin/own-workouts/cancel`
 

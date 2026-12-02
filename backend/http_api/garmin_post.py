@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from backend.errors import AppError
 from backend.http_api.route_table import Access, Route, RouteRequest
 from backend.sync.garmin_login import GarminLoginService
 
@@ -123,14 +122,14 @@ class GarminOwnWorkoutRoutes:
         workouts handled) or `clean`. `counts` splits the surplus into
         `vergangen`, `doppelt` and `ohne_einheit`; `intervals_copies` counts
         workouts that look like Intervals.icu uploads of the same units.
+        Without Garmin set up it answers only `{"status": "unconfigured"}` and
+        the card hides the section (a refusal would log a browser error).
 
-        Errors: 409 `not_configured` when Garmin is not set up, so the card
-        hides the section.
+        Errors: none beyond the session check; it reads local state only.
         """
         if not self._configured():
-            raise AppError(
-                409, "Garmin ist nicht eingerichtet.", reason="not_configured"
-            )
+            handler.send_json(200, {"status": "unconfigured"})
+            return
         handler.send_json(200, self._cleanup().view())
 
     def _check(self, handler: Any, _request: RouteRequest) -> None:

@@ -2575,11 +2575,11 @@ class PastWorkoutRemovalTests(unittest.TestCase):
         dispatch_route(routes, Handler(), OWN_WORKOUTS_CLEANUP_PATH, method="POST")
         self.assertEqual((202, "running"), (sent[-1][0], sent[-1][1]["status"]))
         self.assertEqual(2, len(queued))
-        # Gitar on #4476: without Garmin the card gets a refusal and hides.
+        # Gitar on #4476: without Garmin the card hides the section; a 200
+        # keeps the browser console free of a refused load.
         configured[0] = False
-        with self.assertRaises(AppError) as raised:
-            dispatch_route(routes, Handler(), OWN_WORKOUTS_PATH, method="GET")
-        self.assertEqual("not_configured", raised.exception.reason)
+        dispatch_route(routes, Handler(), OWN_WORKOUTS_PATH, method="GET")
+        self.assertEqual((200, {"status": "unconfigured"}), sent[-1])
 
     def test_a_stop_during_a_refresh_is_never_overwritten(self) -> None:
         # Gitar on #4476: the run writes back only while nothing stopped or

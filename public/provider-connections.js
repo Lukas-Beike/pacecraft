@@ -558,8 +558,8 @@ function renderGarminOwnWorkouts(view) {
   const section = $("#garmin-own-workouts");
   if (!section) return;
   garminOwnView = view;
-  section.hidden = !view;
-  if (!view) return;
+  section.hidden = !view || view.status === "unconfigured";
+  if (section.hidden) return;
   const shown = garminOwnWorkoutsView(view, garminOwnDismissed);
   $("#garminOwnPlanned").textContent = shown.planned;
   $("#garminOwnStatus").textContent = shown.line;
