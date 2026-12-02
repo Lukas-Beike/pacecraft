@@ -13,14 +13,14 @@ plain JavaScript, athlete data, and local-action contracts; see
 ## Ground the change in the athlete's task
 
 - Read root and `public/AGENTS.md` instructions, then locate the relevant screen,
-  state owner, CSS tokens, reusable controls, and neighboring flows. Use synthetic fixture data for every preview or screenshot.
+  state owner, CSS tokens, reusable controls, and neighboring flows. Scan sources first. Use synthetic fixture data for every preview or screenshot.
 - Describe the athlete's goal, primary action, key information, and states that
   affect the decision. Resolve routine choices from the existing product; ask
   only when a preference changes scope.
 - For a substantial screen change, sketch a compact hierarchy or wireframe before
   editing. Extend existing spacing, color, type, icon, and control conventions.
   Do not rebrand a routine fix or add a framework, font service, dependency,
-  or build step for a new look.
+  or build step for looks.
 
 ## Make the state and actions legible
 
@@ -40,7 +40,8 @@ plain JavaScript, athlete data, and local-action contracts; see
   (`html_preview` refuses them), sets `--theme`, wraps the fragment (#4472).
 - Give the primary decision visual priority. Group content by meaning, preserve
   reading order, and use spacing and typography before adding more cards, borders,
-  decoration, or animation.- Distinguish missing, zero, stale, loading, estimated, and failed data. Preserve
+  decoration, or animation.
+- Distinguish missing, zero, stale, loading, estimated, and failed data. Preserve
   units, dates, athlete-local time, and provider/derived/AI source labels; design
   with both sparse and complete synthetic data, never invented athlete facts.
 - Use the existing German product vocabulary and short, concrete action verbs.
@@ -75,6 +76,6 @@ plain JavaScript, athlete data, and local-action contracts; see
   version contracts in `public/AGENTS.md`.
 - Use the product-native preview when available and follow
   [the fixture/browser workflow](../pacecraft-pwa-e2e/SKILL.md). Inspect screenshots
-  and interactions; remove clutter.
+  and interactions.
 - Run [affected checks](../pacecraft-validation/SKILL.md). Report what changed,
   which viewports/states were actually verified, and any unverified behavior.
