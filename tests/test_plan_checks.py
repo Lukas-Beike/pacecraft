@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import unittest
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any
 
 from backend.activities.zone_settings import ZoneSettings
@@ -155,6 +157,17 @@ class PlanCheckRuleTests(unittest.TestCase):
         self.assertEqual(("illness_hard",), plan_checks.BLOCKING_CODES)
         hard = unit("a", "2026-11-04", "run", planned_intensity=0.9)
         self.assertTrue(check([hard], illness="Fieber")[0]["blocking"])
+
+    def test_every_note_code_has_a_label_on_the_ui_receipt(self) -> None:
+        # #4404 D3: a note the UI cannot label is dropped from the receipt.
+        source = Path(__file__).resolve().parents[1] / "public" / "shared.js"
+        labels = source.read_text(encoding="utf-8").split("planNoteLabels = {")[1]
+        labelled = set(
+            re.findall(r"^\s+(\w+): \[", labels.split("};")[0], re.MULTILINE)
+        )
+        notes = set(plan_checks.FINDING_CODES) - set(plan_checks.REQUIRED_CODES)
+        self.assertEqual(sorted(notes - labelled), [])
+        self.assertEqual(sorted(labelled - notes), [])
 
     def test_a_recurring_complaint_is_a_note_per_area_and_never_blocks(self) -> None:
         # #3766 (athlete): only illness blocks; a recurring complaint is named.
