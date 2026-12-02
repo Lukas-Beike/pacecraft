@@ -165,7 +165,7 @@ The system SHALL read the Garmin families the official Personal API serves throu
 
 #### Scenario: SDK login skipped
 - **WHEN** a key is configured and the SDK login fails or needs MFA
-- **THEN** only the SDK-only families are dropped, the reason `login_failed` or `mfa_required` and its time are kept so the card asks for a new login, and the next successful SDK login clears it.
+- **THEN** only the SDK-only families are dropped, the reason `login_failed` or `mfa_required` and its time are kept so the card asks for a new login, and the next successful SDK login clears it; a login that failed only through an outage or a rate limit drops the families for that run and keeps no reason, and the stored-login check then answers 503 or 429 instead of `reconnect_required`.
 
 #### Scenario: SDK threshold reads fail
 - **WHEN** an SDK login is configured and the reads of cycling FTP, FTP history or lactate threshold failed in three syncs in a row

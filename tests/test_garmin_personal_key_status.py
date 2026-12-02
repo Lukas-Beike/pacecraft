@@ -279,6 +279,40 @@ class SdkSkipHintTests(unittest.TestCase):
         working._state_service.clear_sdk_skipped.assert_called_once_with()
         working._state_service.record_sdk_skipped.assert_not_called()
 
+    def test_an_outage_or_rate_limit_at_login_asks_for_no_new_login(self) -> None:
+        config = _config(garmin_email="athlete@example.invalid", garmin_password="x")
+        for name in (
+            "GarminConnectConnectionError",
+            "GarminConnectTooManyRequestsError",
+        ):
+            error_class = type(name, (Exception,), {})
+
+            def fail(_argument: Any, raised_class: type = error_class) -> Any:
+                raise raised_class("synthetic")
+
+            reader = _reader(config, _factory(fail))
+            with self.subTest(name):
+                client, _argument = reader._authenticated_client(_external_call)
+                self.assertIsNone(client.sdk)
+                reader._state_service.record_sdk_skipped.assert_not_called()
+
+    def test_a_rejected_login_with_an_outage_class_cause_still_asks_for_a_new_login(
+        self,
+    ) -> None:
+        connection = type("GarminConnectConnectionError", (Exception,), {})
+        rejected = type("GarminConnectAuthenticationError", (Exception,), {})(
+            "synthetic"
+        )
+        rejected.__cause__ = connection("synthetic")
+
+        def fail(_argument: Any) -> Any:
+            raise rejected
+
+        config = _config(garmin_email="athlete@example.invalid", garmin_password="x")
+        reader = _reader(config, _factory(fail))
+        reader._authenticated_client(_external_call)
+        reader._state_service.record_sdk_skipped.assert_called_once_with("login_failed")
+
     def test_threshold_failure_needs_a_configured_sdk(self) -> None:
         failure = {"reason": "login_failed", "at": "2026-11-06T08:00:00Z"}
         configured = _reader(
@@ -399,6 +433,42 @@ class CheckStoredLoginTests(unittest.TestCase):
             reader.check_stored_login()
         personal.verify_key.assert_called_once_with()
         self.assertEqual(raised.exception.reason, "reconnect_required")
+
+    def test_login_failures_classified_by_the_sdk_need_a_reconnect_only_when_rejected(
+        self,
+    ) -> None:
+        # The SDK names its classes; garminconnect 0.3.21 raises them from login().
+        connection = type("GarminConnectConnectionError", (Exception,), {})
+        auth = type("GarminConnectAuthenticationError", (Exception,), {})
+        # The SDK transport raises a 401/403 as a connection error and login()
+        # wraps it: a rejection with an outage-class cause is still a rejection.
+        rejected = auth("synthetic")
+        rejected.__cause__ = connection("synthetic")
+        cases = (
+            (auth("synthetic"), 401),
+            (rejected, 401),
+            (connection("synthetic"), 503),
+            # A subclass of the connection error, as in the SDK.
+            (type("GarminConnectNotFoundError", (connection,), {})("synthetic"), 503),
+            (type("GarminConnectTooManyRequestsError", (Exception,), {})("x"), 429),
+        )
+        reasons = {401: "reconnect_required", 503: "upstream_unavailable", 429: None}
+        for index, (error, status) in enumerate(cases):
+
+            def fail(_argument: Any, raised: Exception = error) -> Any:
+                raise raised
+
+            reader = _reader(
+                _config(garmin_personal_api_key=""), _factory(fail), _Tokens(True)
+            )
+            with (
+                self.subTest(f"{index} {type(error).__name__}"),
+                self.assertRaises(AppError) as raised,
+            ):
+                reader.check_stored_login()
+            self.assertEqual(raised.exception.status, status)
+            self.assertEqual(raised.exception.reason, reasons[status])
+            reader._state_service.clear_capability_state.assert_not_called()
 
 
 class GarminProbeTests(unittest.TestCase):
