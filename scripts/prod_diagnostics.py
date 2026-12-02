@@ -35,7 +35,6 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -104,20 +103,13 @@ def _under(prefix: str, *tails: str) -> list[str]:
     return [f"{prefix}.{tail}" if tail else prefix for tail in tails]
 
 
-class FieldNames:
-    """An allow-list of exact dotted field names, with its few patterns.
-
-    It answers ``fullmatch`` like a compiled pattern. Exact names keep a long
-    list out of one regular expression, which Sonar's complexity rule (S5843)
-    measures as a whole (#4467).
-    """
-
-    def __init__(self, names: Iterable[str], *patterns: str) -> None:
-        self.names = frozenset(names)
-        self._patterns = [re.compile(pattern) for pattern in patterns]
+class FieldNames(frozenset[str]):
+    """An allow-list of exact dotted field names that answers ``fullmatch`` like a
+    compiled pattern; a long list stays out of one regular expression, which
+    Sonar's complexity rule (S5843) measures as a whole (#4467)."""
 
     def fullmatch(self, path: str) -> bool:
-        return path in self.names or any(p.fullmatch(path) for p in self._patterns)
+        return path in self
 
 
 # What `--section` prints of a section: dotted paths of numbers and flags, and

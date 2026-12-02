@@ -681,13 +681,15 @@ class ProdChecksTests(unittest.TestCase):
     def test_field_names_allow_exact_names_and_their_patterns(self):
         # #4467: an allow-list of exact names, not one long regular expression.
         allowed = prod_diagnostics.FieldNames(
-            ("status", *prod_diagnostics._under("a.b", "x", "")), r"c\.[a-z]+"
+            ("status", *prod_diagnostics._under("a.b", "x", ""))
         )
-        for path in ("status", "a.b.x", "a.b", "c.zz"):
+        for path in ("status", "a.b.x", "a.b"):
             self.assertTrue(allowed.fullmatch(path), path)
-        for path in ("statu", "a.b.y", "a", "c.Z", "xstatus", "a.b.x.y"):
+        for path in ("statu", "a.b.y", "a", "xstatus", "a.b.x.y"):
             self.assertFalse(allowed.fullmatch(path), path)
         energy = prod_diagnostics.SECTION_FIELDS["energy_balance"]
+        # Converted from one alternation of 94 names: none lost, none added.
+        self.assertEqual(94, len(energy))
         for path in (
             "garmin_weight_origins.not_current.other",
             "garmin_weight_origins.current_days_before_first_weighin_list_day",
