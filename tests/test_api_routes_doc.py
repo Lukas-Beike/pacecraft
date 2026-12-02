@@ -155,6 +155,8 @@ class ApiRoutesDocTests(unittest.TestCase):
         outside = document.split("## Outside the matrix\n\n")[1].split("\n\n")[0]
         mechanics = set(re.findall(r"`([a-z_]+)`", outside))
         self.assertLessEqual(mechanics, tools)
+        # An MCP tool always needs its row; only unscoped specs may sit outside.
+        self.assertEqual(sorted(name for name in mechanics if scopes[name]), [])
         self.assertEqual(sorted(tools - named_tools - mechanics), [])
         self.assertNotIn("\nCounts:", document)
 
