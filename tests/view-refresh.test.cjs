@@ -31,7 +31,8 @@ test("posts the selected view and reloads after a synchronous successful respons
   const c = setup({ response: { status: "ok" } });
   await c.refresh();
   assert.equal(JSON.stringify(c.calls), JSON.stringify([
-    ["/api/nutrition/refresh", { method: "POST", body: '{"area":"diary","date":"2026-10-20"}' }],
+    // The provider reads take longer than an ordinary call's 25 s (#4507).
+    ["/api/nutrition/refresh", { method: "POST", body: '{"area":"diary","date":"2026-10-20"}', timeoutMs: 90_000 }],
     ["reload", "nutrition/diary", { path: "/api/nutrition/refresh", body: { area: "diary", date: "2026-10-20" } }],
   ]));
   assert.equal(c.status.textContent, "Aktualisiert.");

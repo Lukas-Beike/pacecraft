@@ -1,4 +1,7 @@
 globalThis.AppViewRefresh = (() => {
+  // A view refresh reads its providers before it answers; 25 s cut a 26 s Analyse refresh (#4507).
+  const REFRESH_TIMEOUT_MS = 90_000;
+
   function create({ api, waitForJob, getRoute, getRequest, getViewKey = () => null, reload, button, status }) {
     let running = false;
     const isCurrent = (route, requestKey) => getRoute() === route
@@ -38,7 +41,7 @@ globalThis.AppViewRefresh = (() => {
       button.setAttribute("aria-busy", "true");
       status.textContent = "Aktualisierung läuft …";
       try {
-        let result = await api(request.path, { method: "POST", body: JSON.stringify(request.body) });
+        let result = await api(request.path, { method: "POST", body: JSON.stringify(request.body), timeoutMs: REFRESH_TIMEOUT_MS });
         const jobId = result?.id || result?.job_id || result?.job?.id;
         if (jobId) result = await waitForJob(jobId);
         await showResult(result, route, request, requestKey);

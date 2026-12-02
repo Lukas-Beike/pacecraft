@@ -227,8 +227,24 @@ class DailySyncSchedulerTests(unittest.TestCase):
                 self.asked += 1
                 return self.due
 
+            def during_refresh(self):
+                self.during = getattr(self, "during", 0) + 1
+
             def refresh_payload(self, _trigger, reason):
                 return {"reason": reason}
+
+        # #4507: while its refresh is active the policy keeps its light read,
+        # asks no change and queues nothing.
+        policy = ChangeChecked(True)
+        queue = _Queue({"garmin"})
+        DailySyncScheduler(
+            queue,
+            _Markers(),
+            MaintenanceGate(),
+            config=DailySyncSchedulerConfig(auto_update_label="automatic refresh"),
+            schedule_policies={"garmin": policy},
+        ).schedule()
+        self.assertEqual((1, 0, []), (policy.during, policy.asked, queue.jobs))
 
         for due in (True, False):
             with self.subTest(due=due):

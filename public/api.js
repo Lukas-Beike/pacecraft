@@ -92,7 +92,9 @@
 
   async function readResponse(response, onUnauthorized) {
     let payload;
-    try { payload = await response.json(); } catch (_) {
+    try { payload = await response.json(); } catch (error) {
+      // A timeout that ends the body read is a timeout, not an unreadable answer (#4507).
+      if (error?.name === "AbortError") throw error;
       throw responseError(response, response.ok ? "Ungültige Serverantwort: JSON erwartet. Bitte den gespeicherten Stand prüfen." : safeErrorMessage(response, {}), "invalid_json");
     }
     if (!response.ok) {

@@ -1827,7 +1827,7 @@ Section emission order (`_SECTION_ORDER`, exported as `GARMIN_HEALTH_SECTION_NAM
 | `daily_stats` | `get_daily_summaries(start, end)` (Personal `/usersummary-service/v2/dailysummaries`), per-day `get_user_summary(day)` fallback and `_with_resting_energy` | `_GROUPED_SECTIONS["daily_stats"]` after `flatten_daily_summary` | observed `garmin_personal_dailysummaries` |
 | `body_battery` | `get_body_battery(start, end)` (Personal `/wellness-service/wellness/bodyBattery/reports/daily`), read by the morning flow (`garmin_morning.py`), by the first refresh of each local day over the last 7 days (`_collect_body_battery`) and by the wellness history backfill in ranges of at most 31 days | `_GROUPED_SECTIONS["body_battery"]` + `_map_body_battery_levels` | documented, fixture `body_battery` |
 | `race_predictions` | SDK `get_race_predictions()` | `_map_race_predictions` | documented, fixture `race_predictions` |
-| `personal_records` | SDK `get_personal_record()` | `_map_personal_records` | documented (garminconnect 0.3.20 `get_personal_record` type ids) |
+| `personal_records` | SDK `get_personal_record()` | `_map_personal_records` | documented (garminconnect 0.3.21 `get_personal_record` type ids) |
 | `endurance_score` | SDK `get_endurance_score(start, end, aggregation="daily")` | `_GROUPED_SECTIONS["endurance_score"]` | documented, fixture `endurance_score` |
 | `performance_history` | none: written by `append_garmin_performance_history` (90 days of `{date, metrics}`) | `_map_performance_history` | documented |
 | training sections | SDK calls named in "Training sections" | `training_values`, `endurance_group_values` | documented |
@@ -2007,7 +2007,7 @@ The module docstring says deeper nesting is not searched; the code searches nest
 
 #### Personal records (`personal_records`)
 
-One record per running type, read by the `typeId` that garminconnect 0.3.20 documents in `get_personal_record`. Day =
+One record per running type, read by the `typeId` that garminconnect 0.3.21 documents in `get_personal_record`. Day =
 `prStartTimeLocalFormatted`, else the `prStartTimeLocal` epoch milliseconds; a record without either is MISSING, an
 unreadable one INVALID_TYPE. A record without a running `activityType` (another sport, or none for steps and goals) is
 skipped; running type 2 (mile) and 7 (longest run) are skipped; another or non-integer running type is UNKNOWN_VALUE.

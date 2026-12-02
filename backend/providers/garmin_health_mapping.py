@@ -330,7 +330,7 @@ _DAILY_STATS: Final = "daily_stats"
 _ENDURANCE_SCORE: Final = "endurance_score"
 _RACE_PREDICTIONS: Final = "race_predictions"
 _PERSONAL_RECORDS: Final = "personal_records"
-# Running record types as the pinned garminconnect 0.3.20 documents them in
+# Running record types as the pinned garminconnect 0.3.21 documents them in
 # ``get_personal_record``: 1 = 1 km, 2 = 1 mile, 3 = 5 km, 4 = 10 km, 5 = half
 # marathon, 6 = marathon, 7 = longest run (#2806). The mile and the longest run
 # have no canonical kind; another running type is unknown.
