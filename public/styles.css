@@ -1187,6 +1187,8 @@ output.planned-move-status { display: block; }
 .planned-conflict-button { min-height: 44px; margin-left: auto; }
 .planned-card-actions { display: grid; gap: 6px; padding: 0 10px 8px; }
 .planned-garmin-exercise { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; }
+.planned-garmin-other { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 14rem; }
+.planned-garmin-other input { flex: 1 1 8rem; min-width: 0; min-height: 44px; }
 .planned-suggestion-chip[aria-disabled="true"] { opacity: .55; cursor: wait; }
 .planned-suggestion-chip { min-height: 44px; padding: 4px 12px; border: 1px dashed currentColor; border-radius: 999px; background: none; color: inherit; font: inherit; font-size: .75rem; cursor: pointer; }
 .planned-group-items { display: grid; gap: 6px; padding: 0 6px 6px; }

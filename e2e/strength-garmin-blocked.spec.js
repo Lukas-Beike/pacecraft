@@ -59,7 +59,6 @@ test("@responsive a strength unit says why it does not reach Garmin and offers t
   await showCalendarDay(page, markedDates[1]);
   const unmapped = page.locator(".planned-garmin-blocked").filter({ hasText: "Keine Garmin-Übung: Kabelrudern eng" }).first();
   await unmapped.scrollIntoViewIfNeeded();
-  await expect(unmapped.getByRole("button", { name: "Andere…" })).toBeVisible();
   const card = unmapped.locator("xpath=ancestor::div[contains(@class,'planned-card')]/details");
   const wasOpen = await card.evaluate((element) => element.open);
   await unmapped.getByRole("button", { name: "V-grip Cable Row" }).click();
@@ -72,6 +71,12 @@ test("@responsive a strength unit says why it does not reach Garmin and offers t
   expect(["", "garmin:0:V-grip Cable Row"]).toContain(await page.evaluate(() => document.activeElement?.dataset.action || ""));
   // A chip beside the card keeps the card as it was.
   expect(await card.evaluate((element) => element.open)).toBe(wasOpen);
+  // Any other catalogue name goes through the field, without the Coach (#4404 G9).
+  const other = page.getByRole("textbox", { name: "Andere Garmin-Übung für Kabelrudern eng" }).first();
+  await other.fill("Seated Cable Row");
+  await other.press("Enter");
+  await expect.poll(() => posted.length).toBe(2);
+  expect(posted[1]).toMatchObject({ exercise_index: 0, garmin_exercise: "Seated Cable Row" });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });

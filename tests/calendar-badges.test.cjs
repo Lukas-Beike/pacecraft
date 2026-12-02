@@ -290,15 +290,16 @@ test("a calendar card keeps its warning and buttons beside the details, not in t
   assert.equal(actions.className, "planned-card-actions");
   assert.deepEqual(interactiveInSummaries(wrapper), []);
   const labels = actions.descendants().filter((node) => node.tag === "button").map((node) => node.textContent);
-  assert.deepEqual(labels, ["Mit Coach besprechen", "V-grip", "Andere…"]);
+  assert.deepEqual(labels, ["Mit Coach besprechen", "V-grip", "Zuordnen"]);
   // While the in-app Coach is off (#4404) the conflict moves the unit; the Coach
   // hand-over is marked so the stylesheet hides it.
   context.inAppCoach = () => false;
   const buttons = context.renderPlannedEntry(entry, "2099-01-02", "2099-01-01", {}, true).children[1]
     .descendants().filter((node) => node.tag === "button");
   // Without its stored version a unit has no day strip, so the hint stands alone.
-  assert.deepEqual(buttons.map((node) => node.textContent), ["V-grip", "Andere…"]);
-  assert.match(buttons[1].className, /\bcoach-only\b/);
+  assert.deepEqual(buttons.map((node) => node.textContent), ["V-grip", "Zuordnen"]);
+  // The field for any other Garmin exercise works without the Coach (#4404 G9).
+  assert.doesNotMatch(buttons[1].className, /\bcoach-only\b/);
   const hint = context.plannedConflict({ ...entry, payload_hash: "h1" }, "2099-01-02");
   const move = hint.descendants().filter((node) => node.tag === "button");
   assert.deepEqual(move.map((node) => node.textContent), ["Verschieben"]);
