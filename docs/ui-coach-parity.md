@@ -132,7 +132,7 @@ that added a row conflicted on it (#4092).
 
 Coach dialogue mechanics, not athlete actions on data (they go in 2.3.0):
 `clarify_coach_request`, `cancel_coach_request`. The spec
-`apply_training_changes` is the change schema behind `apply_training_patch`,
+`apply_training_changes` is the change schema behind the training patch tool,
 not a tool of its own.
 
 Write routes that are no athlete action on data: `POST /api/login`,
