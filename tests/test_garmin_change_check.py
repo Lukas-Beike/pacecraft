@@ -416,9 +416,20 @@ class GarminChangeCheckTests(unittest.TestCase):
              status["daytime_busy"], status["active_refresh_minutes"]),
         )  # fmt: skip
         self.assertEqual(0, status["changes"])
+        # No pass for over 10 minutes (a hold after the refresh, say): the
+        # minutes stop counting instead of growing on.
+        self.local += timedelta(minutes=11)
+        self.assertIsNone(self.check.status()["active_refresh_minutes"])
+        # At night a pass during a refresh reads nothing.
+        self.local = self.local.replace(hour=23, minute=30)
+        self.mono += 1800
+        reads = len(self.personal.calls)
+        self.check.during_refresh()
+        self.assertEqual(reads, len(self.personal.calls))
+        self.assertEqual(4, self.check.status()["active_refresh_passes"])
         # The refresh ended: the scheduler asks the check again.
-        self.mono += 600
-        self.local += timedelta(minutes=10)
+        self.mono += 1800
+        self.local += timedelta(minutes=5)
         self.due()
         self.assertIsNone(self.check.status()["active_refresh_minutes"])
 

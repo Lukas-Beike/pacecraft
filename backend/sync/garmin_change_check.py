@@ -50,6 +50,9 @@ ACTIVITY_DAYS = 2
 # Daytime reads in a row that another Garmin read kept from storing, from
 # which each one is logged (#4471): 30 minutes by day.
 BUSY_STREAK_LOG = 3
+# A pass during an active refresh older than this (two 5-minute loop passes)
+# no longer counts as one running now (#4507).
+REFRESH_PASS_STALE = timedelta(minutes=10)
 
 
 def check_seconds(local: datetime) -> int:
@@ -101,9 +104,11 @@ class GarminChangeCheck:
             0,
         )  # fmt: skip
         self._busy_streak = 0
-        # Athlete-local time of the first pass of the current run of passes
-        # during an active refresh; None once a pass found none (#4507).
+        # Athlete-local times of the first and the latest pass of the current
+        # run of passes during an active refresh; None once a pass found none
+        # (#4507).
         self._refresh_active_since: datetime | None = None
+        self._refresh_pass_at: datetime | None = None
         # Athlete-local times of the last stored or unchanged daytime read and
         # of the wellness end it named (#4471).
         self._daytime_read_at: datetime | None = None
@@ -157,11 +162,7 @@ class GarminChangeCheck:
             "daytime_busy_streak": self._busy_streak,
             # Minutes an active Garmin refresh has kept the check aside, None
             # when the last pass found none (#4507).
-            "active_refresh_minutes": None
-            if self._refresh_active_since is None
-            else max(
-                0, round((local - self._refresh_active_since).total_seconds() / 60)
-            ),
+            "active_refresh_minutes": self._active_refresh_minutes(local),
             **self.counts,
             "failures": self._failures,
             "held": len(self._held),
@@ -251,11 +252,21 @@ class GarminChangeCheck:
         with self._lock:
             self.counts["active_refresh_passes"] += 1
             self._refresh_active_since = self._refresh_active_since or local
+            self._refresh_pass_at = local
             now = self._monotonic()
             if self._next_check_at is not None and now < self._next_check_at:
                 return
             self._next_check_at = now + check_seconds(local)
             self._refresh_daytime(local, now)
+
+    def _active_refresh_minutes(self, local: datetime) -> int | None:
+        """Minutes the current refresh has kept the check aside; None when no
+        pass saw one for over two loop passes, so a pass that never came back
+        (a hold or a block after the refresh) does not count on (#4507)."""
+        since, latest = self._refresh_active_since, self._refresh_pass_at
+        if since is None or latest is None or local - latest > REFRESH_PASS_STALE:
+            return None
+        return max(0, round((local - since).total_seconds() / 60))
 
     def _last_local(self, local: datetime) -> datetime | None:
         """The last successful refresh in the athlete's zone."""
