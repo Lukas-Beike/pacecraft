@@ -133,8 +133,18 @@ async function showView(page, route, calendarView) {
   await page.evaluate((target) => AppRouter.navigate(target, { historyMode: "replace" }), route);
   await settle(page, route);
   if (route === "plan/overview" && calendarView === "month") {
-    await page.locator('.planned-view-switch [data-view="month"]').click();
-    await expect(page.locator('.planned-view-switch [data-view="month"]')).toHaveAttribute("aria-pressed", "true");
+    // Entering the calendar queues a jump to today that resets the view to the week while it is pending (the dark
+    // sweep failed here once on a loaded runner, #4339): the click waits until that jump has run. One click and the
+    // strict check stay; a failure names the page's state.
+    await page.waitForFunction(() => state.loadedAreas.has("plan") && !state.plannedTodayFocusPending);
+    const month = page.locator('.planned-view-switch [data-view="month"]');
+    await month.click();
+    try {
+      await expect(month).toHaveAttribute("aria-pressed", "true");
+    } catch (error) {
+      const view = await page.evaluate(() => `calendarView ${calendarView}, today focus pending ${state.plannedTodayFocusPending}`).catch(() => "page state unreadable");
+      throw new Error(`the month view did not stay selected (${view})`, { cause: error });
+    }
     await waitForOlderSessions(page);
     // The month shows the week of a tapped day with sessions below the grid.
     await page.locator(".planned-month-day:not([disabled]):has(.planned-month-mark)").last().click();
