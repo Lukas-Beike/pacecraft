@@ -12,13 +12,18 @@ from backend.planning.plan_guard_service import PlanCheckError
 
 
 class AdaptiveReplanPostRoutes:
-    """The Coach's `apply_adaptive_replan` for the athlete; the preview comes from the stored one."""
+    """The Coach's `preview_adaptive_replan` and `apply_adaptive_replan` for the athlete."""
 
-    def __init__(self, replan_service: Callable[[], Any]):
+    def __init__(
+        self,
+        replan_service: Callable[[], Any],
+        preview_service: Callable[[], Any] | None = None,
+    ):
         self._replan_service = replan_service
+        self._preview_service = preview_service
 
     def routes(self) -> list[Route]:
-        return [
+        routes = [
             Route(
                 "POST",
                 "/api/planning/replan/apply",
@@ -26,6 +31,31 @@ class AdaptiveReplanPostRoutes:
                 self._apply,
             ),
         ]
+        if self._preview_service is not None:
+            routes.append(
+                Route(
+                    "POST",
+                    "/api/planning/replan/preview",
+                    Access.SESSION_CSRF,
+                    self._preview,
+                )
+            )
+        return routes
+
+    def _preview(self, handler: Any, _request: RouteRequest) -> None:
+        """Compute and store a fresh replan preview (#4404 G10); no unit changes until it is applied.
+
+        Request: no body. The preview reads today's check-in, weather and calendar.
+
+        Response: 200 `{"id", "status": "preview", "changes", "illness_pause",
+        "illness_return", "message", ...}`, the stored preview the calendar's
+        "Plananpassung" card then shows.
+
+        Errors: 409 when more than 500 future local units exist, so the preview
+        cannot be built completely (the message asks to archive unneeded units).
+        """
+        assert self._preview_service is not None
+        handler.send_json(200, self._preview_service().preview())
 
     def _apply(self, handler: Any, _request: RouteRequest) -> None:
         """Apply the shown preview to future local units; nothing is written remotely.

@@ -385,6 +385,10 @@ The client SHALL present domain-provided planning, performance, activity, and eq
 - **WHEN** a stored adaptive preview with changes exists
 - **THEN** a card "Plananpassung" above the week lists each changed unit with its day and before and after ("Grundlage 60 min → 40 min") and, for an illness pause, that applying records today's check-in as ill; "Übernehmen" posts `confirmed` and the preview id to `POST /api/planning/replan/apply`, the Coach's local apply under the plan checks (an illness check offers "Trotzdem übernehmen"), and the receipt "Angepasst: n Einheiten" offers "Rückgängig" for all changes at once (`POST /api/change-history/undo-batch`); "Verwerfen" hides it until a newer preview; nothing is written remotely, the Intervals.icu entry of an illness pause stays with the named sync.
 
+#### Scenario: Ask for a fresh replan preview
+- **WHEN** the athlete taps "Plan prüfen" on the card "Plananpassung" under the calendar while no preview is open, or "Neu prüfen" beside "Übernehmen" on a shown preview
+- **THEN** `POST /api/planning/replan/preview` computes and stores a fresh preview from today's check-in, weather and calendar, as the Coach's `preview_adaptive_replan` did, and changes no unit; a preview with changes shows as the card above the week, one without says "keine nötig" (#4404 G10)
+
 #### Scenario: Planned steps as a list
 - **WHEN** the athlete opens a planned unit whose workout has structured steps
 - **THEN** the pane lists one row per step with its zone colour mark, duration or distance, zone, and the target range right-aligned ("110–128 bpm", "≤ 109 bpm", pace in min/km) from the zones in effect on the unit's day; a step without a range shows none; the description keeps only its free text, and the stored workout text and its export stay unchanged.

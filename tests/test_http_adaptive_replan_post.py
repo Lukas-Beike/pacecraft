@@ -68,6 +68,21 @@ class AdaptiveReplanPostRoutesTests(unittest.TestCase):
             (status, body["updated"], body["changes"]),
         )
 
+    def test_a_fresh_preview_is_computed_on_request(self) -> None:
+        # #4404 G10: "Plan prüfen" recalculates the preview; nothing is applied.
+        preview = Mock()
+        preview.preview.return_value = {"id": ID, "status": "preview", "changes": []}
+        routes = AdaptiveReplanPostRoutes(lambda: self.service, lambda: preview)
+        handler = self.handler({})
+        path = "/api/planning/replan/preview"
+        self.assertTrue(dispatch_route(routes, handler, path, method="POST"))
+        handler.send_json.assert_called_once_with(
+            200, {"id": ID, "status": "preview", "changes": []}
+        )
+        self.service.apply.assert_not_called()
+        # Without the preview service the route is not offered.
+        self.assertFalse(dispatch_route(self.routes, handler, path, method="POST"))
+
     def test_an_illness_check_answers_for_a_second_tap(self) -> None:
         self.service.apply.side_effect = PlanCheckError(
             [{"code": "illness_hard", "message": "m"}]

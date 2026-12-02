@@ -294,6 +294,44 @@ test("@responsive the calendar applies a shown replan preview and Rückgängig t
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
+// #4404 G10: "Plan prüfen" asks for a fresh preview without the Coach; "Neu prüfen" recomputes a shown one.
+test("@responsive the calendar asks for a fresh replan preview with Plan prüfen and Neu prüfen", async ({ page, request }) => {
+  test.setTimeout(180_000);
+  const previews = [{ id: "p2", status: "preview", changes: [] }];
+  await page.route("**/api/planning/replan/preview", async (route) => {
+    expect(route.request().method()).toBe("POST");
+    await route.fulfill({ json: previews.shift() || { id: "p4", status: "preview", changes: [] } });
+  });
+  await openApp(page, request, "/#plan/overview");
+  // The server does not know the routed previews, so a reload takes the last answer and redraws.
+  await page.evaluate(() => {
+    const ask = globalThis.api;
+    globalThis.api = async (path, options) => {
+      const result = await ask(path, options);
+      if (path === "/api/planning/replan/preview") state.data.planning = { ...state.data.planning, latest_replan: result };
+      return result;
+    };
+    globalThis.load = async () => renderPlanned(state.data.training_calendar);
+    state.data.planning = { ...state.data.planning, latest_replan: null };
+    renderPlanned(state.data.training_calendar);
+  });
+  const check = page.locator(".planned-replan-check");
+  await expect(check).toContainText("keine offen");
+  await check.getByRole("button", { name: "Plan prüfen" }).click();
+  await expect(check).toContainText("keine nötig");
+  // A preview with changes shows above the week, with "Neu prüfen" beside "Übernehmen".
+  const day = new Date(Date.parse(`${todayIn("UTC")}T12:00:00Z`) + 2 * 86_400_000).toISOString().slice(0, 10);
+  previews.push({ id: "p3", status: "preview", changes: [{ date: day, name: "Grundlage", blocking_triggers: ["weather"], before: { duration_minutes: 60 }, after: { duration_minutes: 45 } }] });
+  await check.getByRole("button", { name: "Plan prüfen" }).click();
+  const card = page.locator(".planned-replan").filter({ has: page.locator(".replan-row") });
+  await expect(card.locator(".replan-row")).toContainText("Grundlage 60 min → 45 min · Wetter");
+  await expect(page.locator(".planned-replan-check")).toHaveCount(0);
+  await card.getByRole("button", { name: "Neu prüfen" }).click();
+  await expect(page.locator(".planned-replan-check")).toContainText("keine nötig");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 // #4024: "Zeitraum ersetzen" on a plan card lists what is archived and what is new and replaces them as one change.
 test("@responsive a plan's period is replaced in one change and Rückgängig takes the whole change back", async ({ page, request }) => {
   test.setTimeout(240_000);

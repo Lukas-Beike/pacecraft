@@ -154,6 +154,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/planned-units/{id}/garmin-exercise` | Session + CSRF | after access | Assign the Garmin catalogue exercise of one strength exercise of a unit. |
 | POST | `/api/planned-units/{id}/update` | Session + CSRF | after access | Change a unit's content or day without a remote write. |
 | POST | `/api/planning/replan/apply` | Session + CSRF | after access | Apply the shown preview to future local units; nothing is written remotely. |
+| POST | `/api/planning/replan/preview` | Session + CSRF | after access | Compute and store a fresh replan preview (#4404 G10); no unit changes until it is applied. |
 | GET | `/api/privacy/backup` | Session | no | Download the encrypted database backup. |
 | POST | `/api/privacy/delete` | Session + CSRF | after access | Delete the local athlete data after the typed confirmation (`confirm`). |
 | GET | `/api/privacy/delete/preview` | Session | no | Preview of the local data deletion. |
@@ -2205,6 +2206,17 @@ Errors: 409 `confirmation_required` without `confirmed: true`; 409
 `preview_outdated` when a newer preview replaced it; 409 `illness_hard` for
 a hard or long unit within days of a reported illness; 400 for an id that
 is no UUID; 404 "Plananpassung nicht gefunden.".
+
+### `POST /api/planning/replan/preview`
+
+Request: no body. The preview reads today's check-in, weather and calendar.
+
+Response: 200 `{"id", "status": "preview", "changes", "illness_pause",
+"illness_return", "message", ...}`, the stored preview the calendar's
+"Plananpassung" card then shows.
+
+Errors: 409 when more than 500 future local units exist, so the preview
+cannot be built completely (the message asks to archive unneeded units).
 
 ### `GET /api/privacy/backup`
 
