@@ -251,7 +251,10 @@ class GarminChangeCheck:
         self._started_at = self._started_at or local
         with self._lock:
             self.counts["active_refresh_passes"] += 1
-            self._refresh_active_since = self._refresh_active_since or local
+            # A run whose last pass went stale is over: a later refresh starts
+            # its own minutes (Gitar on #4508).
+            if self._active_refresh_minutes(local) is None:
+                self._refresh_active_since = local
             self._refresh_pass_at = local
             now = self._monotonic()
             if self._next_check_at is not None and now < self._next_check_at:
