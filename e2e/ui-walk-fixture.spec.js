@@ -13,7 +13,9 @@ const { pathToFileURL } = require("node:url");
 // The fixture stores no adaptive replan preview, so the calendar shows no replan card (#4020).
 // The fixture holds no competition with a sync conflict, so no card shows its choices (#4021).
 // The fixture sends nothing to Garmin, so no planned unit has a Garmin copy to remove (#4022); how many units are tried depends on the day.
+// The fixture configures no Garmin write login, so the Garmin card hides its own-workout section (#4456).
 const FIXTURE_SKIPS = {
+  "Mehr: Garmin-Workouts": /^skip \(not found \(Garmin not set up\)\)$/,
   "Pläne: aktiver Plan": /^skip \(not found \(no active plan\)\)$/,
   "Kalender: Aus Garmin entfernen": /^skip \(none of [1-9]\d* has it \(no unit linked to Garmin\)\)$/,
   "Wettkämpfe: Konflikt": /^skip \(not found \(no competition conflict\)\)$/,
