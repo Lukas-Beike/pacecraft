@@ -116,6 +116,12 @@ class GarminSchedulePolicy:
             return marker_due()
         return self._change_check.refresh_due(marker_due)
 
+    def during_refresh(self) -> None:
+        """While a Garmin refresh runs, the change check still reads today's
+        daytime values (#4507)."""
+        if self._change_check is not None and self._change_check.active():
+            self._change_check.during_refresh()
+
     def configured(self) -> bool:
         return self._garmin.configured()
 

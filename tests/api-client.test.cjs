@@ -52,6 +52,15 @@ test("each call arms its own timeout, and an explicit timeout wins", async () =>
   assert.deepEqual(downloads.delays, [25_000]);
 });
 
+test("a timeout that ends the body read is a timeout; an unreadable body is not JSON (#4507)", async () => {
+  const aborted = { ok: true, status: 200, headers: new Headers(), json: async () => { throw new DOMException("aborted", "AbortError"); } };
+  const late = await client(() => aborted).api.request("/api/analysis/refresh", { method: "POST" }).catch((caught) => caught);
+  assert.equal(late.message, "Der Server antwortet nicht innerhalb von 25 Sekunden.");
+  const unreadable = await client(() => new Response("<html>", { status: 200 })).api.request("/api/profile").catch((caught) => caught);
+  assert.equal(unreadable.reason, "invalid_json");
+  assert.match(unreadable.message, /JSON erwartet/);
+});
+
 test("a state-changing request carries the CSRF token, a read does not", async () => {
   const { api, requests } = client();
   await api.request("/api/profile");

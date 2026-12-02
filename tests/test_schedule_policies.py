@@ -185,6 +185,16 @@ class GarminSchedulePolicyTests(unittest.TestCase):
         gate.end_reset()
         self.assertFalse(policy.blocked())
 
+    def test_during_a_refresh_only_an_active_change_check_reads_the_day(self) -> None:
+        # #4507: without a Personal API key there is no light read to keep.
+        for active in (True, False):
+            check = Mock(active=Mock(return_value=active))
+            GarminSchedulePolicy(
+                cast(Any, _Garmin()), 7, change_check=check
+            ).during_refresh()
+            self.assertEqual(int(active), check.during_refresh.call_count)
+        GarminSchedulePolicy(cast(Any, _Garmin()), 7).during_refresh()
+
     def test_configured_reads_live_service_and_is_never_blocked(self) -> None:
         garmin = _Garmin(configured=False)
         policy = GarminSchedulePolicy(cast(Any, garmin), 7)

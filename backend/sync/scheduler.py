@@ -99,7 +99,13 @@ class DailySyncScheduler:
     ) -> None:
         if not policy.configured():
             return
-        if policy.blocked() or self._queue.active(provider_id):
+        if policy.blocked():
+            return
+        if self._queue.active(provider_id):
+            # A policy may keep a light read going while its refresh runs (#4507).
+            during = getattr(policy, "during_refresh", None)
+            if callable(during):
+                during()
             return
         if self._retry_held is not None and self._retry_held(provider_id):
             return
