@@ -16,7 +16,7 @@ plain JavaScript, athlete data, and local-action contracts; see
   state owner, CSS tokens, reusable controls, and neighboring flows. Use synthetic fixture data for every preview or screenshot.
 - Describe the athlete's goal, primary action, key information, and states that
   affect the decision. Resolve routine choices from the existing product; ask
-  only when an open preference changes scope.
+  only when a preference changes scope.
 - For a substantial screen change, sketch a compact hierarchy or wireframe before
   editing. Extend existing spacing, color, type, icon, and control conventions.
   Do not rebrand a routine fix or add a framework, font service, dependency,
@@ -27,8 +27,8 @@ plain JavaScript, athlete data, and local-action contracts; see
 - Put a design or UI question to the athlete only with rendered mockups of the
   options (an HTML page rendered in the session), never as a text description;
   ask through AskUserQuestion with the recommendation first. Each question asks
-  one decision with its own mockup set (layout and density are separate
-  questions, at most four per call).
+  one decision with its own mockup set, and every option answers only that
+  decision (layout and density are separate questions, at most four per call).
   For an app-style mockup, start the demo fixture (`scripts/demo-container.ps1`)
   and run `node scripts/mockup_capture.mjs --url <demo> --route <view> --out
   <png in the scratchpad>`. A script piped in with `--inject - < part.js` draws the new part with the
@@ -36,13 +36,11 @@ plain JavaScript, athlete data, and local-action contracts; see
   `document.body`, outside the view the router re-renders; `--selector` captures that holder,
   and `--width`, `--theme` and `--wait-for` set the rest (#3820, #3942).
   Without the fixture, `python scripts/mockup_page.py --body <fragment>
-  --out <html in the temp directory>` inlines `public/styles.css` without
-  viewport units (`html_preview` refuses them), sets `--theme` and puts the
-  fragment in `#mockup` (#4472).
+  --out <temp .html>` inlines `public/styles.css` without viewport units
+  (`html_preview` refuses them), sets `--theme`, wraps the fragment (#4472).
 - Give the primary decision visual priority. Group content by meaning, preserve
   reading order, and use spacing and typography before adding more cards, borders,
-  decoration, or animation.
-- Distinguish missing, zero, stale, loading, estimated, and failed data. Preserve
+  decoration, or animation.- Distinguish missing, zero, stale, loading, estimated, and failed data. Preserve
   units, dates, athlete-local time, and provider/derived/AI source labels; design
   with both sparse and complete synthetic data, never invented athlete facts.
 - Use the existing German product vocabulary and short, concrete action verbs.

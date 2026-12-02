@@ -9,8 +9,8 @@
 refuses a page that holds them. The page sets the theme tokens through
 `<html data-theme>` (dark is the app's default) and puts the fragment in
 `<main id="mockup">`, centred at `--width` pixels. `--font` embeds the app's
-Inter font (about 470 KB more); without it the system font shows. Exit 0
-written, 2 bad input.
+Inter font (about 470 KB more); without it the system font shows. The file
+is overwritten. Exit 0 written, 2 bad input or a failed write.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VIEWPORT_UNIT = re.compile(r"(\d{1,4}(?:\.\d{1,3})?)[dsl]?vh\b")
+VIEWPORT_UNIT = re.compile(r"(?<![\w.])(\d{0,4}\.?\d{1,4})[dsl]?vh\b")
 FONT_URL = 'url("/InterVariable.woff2")'
 PAGE = """<!doctype html>
 <html lang="de" data-theme="{theme}">
@@ -62,6 +62,8 @@ def page(
     """The mockup page for an HTML fragment."""
     css = viewport_free((ROOT / "public" / "styles.css").read_text("utf-8"), height)
     if font:
+        if FONT_URL not in css:
+            raise ValueError("styles.css no longer names /InterVariable.woff2")
         data = (ROOT / "public" / "InterVariable.woff2").read_bytes()
         encoded = base64.b64encode(data).decode("ascii")
         css = css.replace(FONT_URL, f'url("data:font/woff2;base64,{encoded}")')
@@ -78,8 +80,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--font", action="store_true")
     try:
         args = parser.parse_args(argv)
-    except SystemExit:
-        return 2
+    except SystemExit as exit_request:  # --help is 0, bad usage 2
+        return int(exit_request.code or 0)
     out = Path(args.out)
     temp = Path(tempfile.gettempdir()).resolve()
     if out.suffix.lower() != ".html" or not 280 <= args.width <= 1920:
@@ -100,14 +102,19 @@ def main(argv: list[str]) -> int:
     except OSError as exc:
         print(f"cannot read the body: {exc}", file=sys.stderr)
         return 2
-    text = page(
-        body,
-        theme=args.theme,
-        width=args.width,
-        height=args.viewport_height,
-        font=args.font,
-    )
-    out.write_text(text, encoding="utf-8")
+    try:
+        text = page(
+            body,
+            theme=args.theme,
+            width=args.width,
+            height=args.viewport_height,
+            font=args.font,
+        )
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        print(f"cannot write the page: {exc}", file=sys.stderr)
+        return 2
     print(f"mockup written: {out} ({len(text)} bytes)")
     return 0
 

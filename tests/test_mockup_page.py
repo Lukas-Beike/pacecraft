@@ -23,14 +23,15 @@ class MockupPageTests(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_viewport_heights_become_pixels_of_the_chosen_height(self):
-        css = "a{min-height:100dvh}b{height:calc(40vh - 8px)}c{top:12.5svh}d{x:1lvh}"
+        css = "a{min-height:100dvh}b{height:calc(40vh - 8px)}c{top:12.5svh}d{x:1lvh}g{y:.5vh}"
         self.assertEqual(
-            "a{min-height:800px}b{height:calc(320px - 8px)}c{top:100px}d{x:8px}",
+            "a{min-height:800px}b{height:calc(320px - 8px)}c{top:100px}d{x:8px}g{y:4px}",
             mockup_page.viewport_free(css, 800),
         )
         # A longer unit name or an unrelated word is left alone.
         self.assertEqual(
-            "e{--vh:1}f{x:2vhx}", mockup_page.viewport_free("e{--vh:1}f{x:2vhx}", 800)
+            "e{--vh:1}f{x:2vhx}h{x:a100vh}",
+            mockup_page.viewport_free("e{--vh:1}f{x:2vhx}h{x:a100vh}", 800),
         )
 
     def test_the_page_holds_the_app_css_the_theme_and_the_body_slot(self):
@@ -71,6 +72,23 @@ class MockupPageTests(unittest.TestCase):
             ):
                 with self.subTest(argv=argv):
                     self.assertEqual(2, self.run_main(*argv)[0])
+        # --help is no failure; a missing output folder is created; --font
+        # fails loudly when the stylesheet no longer names the font file.
+        self.assertEqual(0, self.run_main("--help")[0])
+        with tempfile.TemporaryDirectory() as folder:
+            body = Path(folder, "body.html")
+            body.write_text("<p>x</p>", encoding="utf-8")
+            nested = Path(folder, "new", "page.html")
+            self.assertEqual(
+                0, self.run_main("--body", str(body), "--out", str(nested))[0]
+            )
+            self.assertTrue(nested.exists())
+            with mock.patch.object(mockup_page, "FONT_URL", "url(missing)"):
+                code, _, err = self.run_main(
+                    "--body", str(body), "--out", str(nested), "--font"
+                )
+            self.assertEqual(2, code)
+            self.assertIn("no longer names", err)
         # Never a file outside the temp directory (the repository's own files).
         root_file = Path(mockup_page.ROOT, "README.html")
         self.assertEqual(2, self.run_main("--body", "-", "--out", str(root_file))[0])
