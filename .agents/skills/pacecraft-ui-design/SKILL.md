@@ -13,32 +13,35 @@ plain JavaScript, athlete data, and local-action contracts; see
 ## Ground the change in the athlete's task
 
 - Read root and `public/AGENTS.md` instructions, then locate the relevant screen,
-  state owner, CSS tokens, reusable controls, and neighboring flows. Scan sources
-  first. Use synthetic fixture data for every preview or screenshot.
-- Describe the athlete's goal, primary action, most important information, and
-  states that affect the decision. Resolve routine choices from the existing
-  product; request clarification only when an unresolved preference changes scope.
+  state owner, CSS tokens, reusable controls, and neighboring flows. Use synthetic fixture data for every preview or screenshot.
+- Describe the athlete's goal, primary action, key information, and states that
+  affect the decision. Resolve routine choices from the existing product; ask
+  only when an open preference changes scope.
 - For a substantial screen change, sketch a compact hierarchy or wireframe before
   editing. Extend existing spacing, color, type, icon, and control conventions.
-  Do not rebrand a routine fix or introduce a framework, font service, dependency,
-  or build step merely to produce a new look.
+  Do not rebrand a routine fix or add a framework, font service, dependency,
+  or build step for a new look.
 
 ## Make the state and actions legible
 
 - Put a design or UI question to the athlete only with rendered mockups of the
   options (an HTML page rendered in the session), never as a text description;
   ask through AskUserQuestion with the recommendation first. Each question asks
-  one decision with its own mockup set, and every option answers only that
-  decision (layout and density are separate questions, at most four per call).
+  one decision with its own mockup set (layout and density are separate
+  questions, at most four per call).
   For an app-style mockup, start the demo fixture (`scripts/demo-container.ps1`)
   and run `node scripts/mockup_capture.mjs --url <demo> --route <view> --out
   <png in the scratchpad>`. A script piped in with `--inject - < part.js` draws the new part with the
   app's own helpers (`h`, `analysisChart`, `analysisChartGroup`) into a holder prepended to
   `document.body`, outside the view the router re-renders; `--selector` captures that holder,
   and `--width`, `--theme` and `--wait-for` set the rest (#3820, #3942).
+  Without the fixture, `python scripts/mockup_page.py --body <fragment>
+  --out <html in the temp directory>` inlines `public/styles.css` without
+  viewport units (`html_preview` refuses them), sets `--theme` and puts the
+  fragment in `#mockup` (#4472).
 - Give the primary decision visual priority. Group content by meaning, preserve
   reading order, and use spacing and typography before adding more cards, borders,
-  decoration, or animation. Keep dense metrics readable on a narrow screen.
+  decoration, or animation.
 - Distinguish missing, zero, stale, loading, estimated, and failed data. Preserve
   units, dates, athlete-local time, and provider/derived/AI source labels; design
   with both sparse and complete synthetic data, never invented athlete facts.
@@ -53,7 +56,7 @@ plain JavaScript, athlete data, and local-action contracts; see
   Preserve separate approvals and durable-effect receipts; a new layout must not
   silently turn a preview or chat response into a write.
 - Cover initial, empty, loading, ready, partial, error/retry, disabled, and success
-  states relevant to the flow. Preserve entered values through recoverable errors
+  states. Preserve entered values through recoverable errors
   and avoid misleading success feedback while a job is still running.
 
 ## Build and inspect
@@ -61,7 +64,7 @@ plain JavaScript, athlete data, and local-action contracts; see
 - Preserve semantic controls, visible keyboard focus, labels, WCAG AA contrast,
   touch targets of at least 44 px, screen-reader feedback, and reduced motion.
   Never convey source, severity, selection, or errors only through color. Keep
-  DOM and visual order aligned; avoid focus loss when dynamic content updates.
+  DOM and visual order aligned; avoid focus loss on dynamic updates.
 - Add colors only as semantic tokens in both `:root` and `:root[data-theme="light"]`
   of `public/styles.css`; component rules use `var()`. Add new text/background
   pairs to `tests/test_css_design_tokens.py`. Put component rules in `@layer app`
@@ -74,6 +77,6 @@ plain JavaScript, athlete data, and local-action contracts; see
   version contracts in `public/AGENTS.md`.
 - Use the product-native preview when available and follow
   [the fixture/browser workflow](../pacecraft-pwa-e2e/SKILL.md). Inspect screenshots
-  and interactions, then remove visual clutter that does not help the task.
+  and interactions; remove clutter.
 - Run [affected checks](../pacecraft-validation/SKILL.md). Report what changed,
   which viewports/states were actually verified, and any unverified behavior.
