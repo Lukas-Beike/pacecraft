@@ -2293,7 +2293,11 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .activity-dynamics-reference[data-band="red"] { --band: var(--danger); }
 .activity-dynamics-bands { display: grid; gap: 8px; }
 /* The week review under the calendar week (#3298, layout B). */
-.week-review { margin: 4px 12px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-raised); }
+.week-review, .plan-check { margin: 4px 12px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-raised); }
+.plan-check > .loading-state { margin: 0 12px 12px; }
+.plan-check-notes { margin: 0; padding: 0 12px 12px; color: var(--muted); font-size: .8rem; }
+.plan-check-notes .message-plan-note { margin-top: 0; }
+.plan-check-notes .message-plan-note + .message-plan-note { margin-top: 4px; }
 .week-review-head { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px; }
 .week-review > .planned-week-figures { padding: 0 12px 10px; }
 .week-review-head h5 { margin: 0; font-size: .85rem; font-weight: 750; }

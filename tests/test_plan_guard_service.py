@@ -252,6 +252,20 @@ class PlanGuardWriteTests(unittest.TestCase):
         self.assertEqual("back_to_back_hard", note["code"])
         self.assertIn("practice-based", note["evidence_strength"])
 
+    def test_standing_findings_show_the_plan_as_it_stands(self) -> None:
+        # #4404 G5: the week's plan check reads the findings without a write,
+        # shaped like the notes of a write.
+        self.illness = ""
+        self.units = hard_pair()
+        findings = self.guard.standing_findings()
+        hard = next(item for item in findings if item["code"] == "back_to_back_hard")
+        self.assertEqual(
+            set(hard),
+            {"code", "blocking", "dates", "message", "evidence_strength", "evidence"},
+        )
+        self.assertFalse(hard["blocking"])
+        self.assertEqual(0, self.stored())
+
     def test_calendar_conflict_is_saved_as_note(self) -> None:
         self.illness = ""
         self.guard = PlanGuardService(
