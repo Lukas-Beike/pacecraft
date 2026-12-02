@@ -1516,7 +1516,7 @@ function plannedConflictMove(button) {
 
 // Why a strength or run unit cannot reach the watch, with the action that fixes it:
 // the Coach structures a free-text unit; an unmatched exercise takes one of
-// the catalogue suggestions or goes to the Coach.
+// the catalogue suggestions or any other catalogue name.
 function plannedGarminBlocked(entry, dateKey, todayKey, actual) {
   const reason = entry.push_blocked?.[providerIds().garmin] || (plannedGarminSdkRequired(entry, state.data?.garmin) ? "sdk_required" : "");
   if (!reason || actual || dateKey < todayKey || !entry.local_id || entry.is_completed_activity) return null;
@@ -1533,34 +1533,45 @@ function plannedGarminBlocked(entry, dateKey, todayKey, actual) {
     return block;
   }
   const unmapped = Array.isArray(entry.push_unmapped) ? entry.push_unmapped : [];
-  block.append(...unmapped.map((exercise) => plannedUnmappedExercise(entry, exercise, unit)));
+  block.append(...unmapped.map((exercise) => plannedUnmappedExercise(entry, exercise)));
   return block.childElementCount ? block : null;
 }
 
 // One unmatched exercise: its catalogue suggestions, each a one-tap pick
-// that is remembered for the exercise name, and "Andere…" for the Coach.
-function plannedUnmappedExercise(entry, exercise, unit) {
+// that is remembered for the exercise name, and a field for any other catalogue name (#4404 G9).
+function plannedUnmappedExercise(entry, exercise) {
   const row = h("span", "planned-garmin-exercise", h("span", null, `Keine Garmin-Übung: ${exercise.name}`));
+  const assign = async (name, control) => {
+    // Not `disabled`: a disabled button drops keyboard focus while the pick is saved.
+    if (control.ariaDisabled === "true") return false;
+    control.ariaDisabled = "true";
+    try {
+      await api(`/api/planned-units/${encodeURIComponent(entry.local_id)}/garmin-exercise`, { method: "POST", body: JSON.stringify({ exercise_index: exercise.index, garmin_exercise: name, expected_payload_hash: entry.payload_hash }) });
+      await globalThis.load?.();
+      announcePlanChange(`Garmin-Übung „${name}“ zugeordnet`);
+      return true;
+    } catch (error) {
+      control.ariaDisabled = "false";
+      globalThis.toast?.(error.message, true);
+      return false;
+    }
+  };
   for (const suggestion of Array.isArray(exercise.suggestions) ? exercise.suggestions : []) {
     const chip = h("button", { type: "button", className: "planned-suggestion-chip", dataset: { action: `garmin:${exercise.index}:${suggestion}` } }, suggestion);
-    chip.addEventListener("click", async () => {
-      // Not `disabled`: a disabled button drops keyboard focus while the pick is saved.
-      if (chip.ariaDisabled === "true") return;
-      chip.ariaDisabled = "true";
-      try {
-        await api(`/api/planned-units/${encodeURIComponent(entry.local_id)}/garmin-exercise`, { method: "POST", body: JSON.stringify({ exercise_index: exercise.index, garmin_exercise: suggestion, expected_payload_hash: entry.payload_hash }) });
-        await globalThis.load?.();
-        announcePlanChange(`Garmin-Übung „${suggestion}“ zugeordnet`);
-      } catch (error) {
-        chip.ariaDisabled = "false";
-        globalThis.toast?.(error.message, true);
-      }
-    });
+    chip.addEventListener("click", () => { void assign(suggestion, chip); });
     row.append(chip);
   }
-  const other = plannedCoachButton("Andere…", `Ordne in der Krafteinheit ${unit} der Übung „${exercise.name}“ die passende Garmin-Übung zu. Frag mich mit Vorschlägen aus dem Katalog.`);
-  other.dataset.action = `garmin-other:${exercise.index}`;
-  row.append(other);
+  // An unknown name is refused with the catalogue's suggestions in the message.
+  const input = h("input", { type: "text", maxLength: 80, autocomplete: "off", placeholder: "Andere Garmin-Übung" });
+  input.setAttribute("aria-label", `Andere Garmin-Übung für ${exercise.name}`);
+  const submit = h("button", { type: "submit", className: "planned-suggestion-chip", dataset: { action: `garmin-other:${exercise.index}` } }, "Zuordnen");
+  const form = h("form", "planned-garmin-other", input, submit);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = input.value.trim();
+    if (name) void assign(name, submit);
+  });
+  row.append(form);
   return row;
 }
 
