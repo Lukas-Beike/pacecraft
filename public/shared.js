@@ -420,13 +420,16 @@ async function downloadRequest(path, fallback, timeoutMs = 25_000) {
 
 // The plan checks' notes on a receipt: the Coach's answer and every planning receipt of the UI (#4404 G4).
 // One entry per known finding and severity, its dates merged (#2617); a
-// distribution note covers a week, named by its first planned day.
+// distribution note covers a week, named by its first planned day. The Coach's
+// receipt names the severity; a planning route returns the finding itself, whose
+// severity is in its evidence and an accepted blocking finding is a warning.
 function groupPlanNotes(planNotes, labels) {
   const groups = new Map();
   for (const note of Array.isArray(planNotes) ? planNotes : []) {
     if (!labels[note?.code]) continue;
-    const key = `${note.code}|${note.severity}`;
-    if (!groups.has(key)) groups.set(key, { code: note.code, severity: note.severity, days: [] });
+    const severity = note.severity || (note.blocking === true || note.evidence?.severity === "warning" ? "warning" : "notice");
+    const key = `${note.code}|${severity}`;
+    if (!groups.has(key)) groups.set(key, { code: note.code, severity, days: [] });
     const days = Array.isArray(note.dates) ? note.dates : [];
     groups.get(key).days.push(...(note.code === "intensity_distribution" ? days.slice(0, 1) : days));
   }

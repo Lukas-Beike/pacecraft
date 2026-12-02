@@ -318,11 +318,19 @@ test("a planning receipt shows the plan checks' notes the write returned (#4404 
   const notes = extractFunctions("shared.js", ["groupPlanNotes", "appendPlanNotes", "weekMonday"], { AppFormat: require("../public/format.js"), document: fakeDocument() });
   const { libraryReceiptLine } = extractFunctions("plan-views.js", ["libraryReceipts", "libraryReceiptLine"], { appendPlanNotes: notes.appendPlanNotes, document: fakeDocument() });
   const status = new FakeElement("p");
-  libraryReceiptLine(status, "w1", { text: "Eingeplant: Do 4.12.", notes: [{ code: "back_to_back_hard", severity: "warning", dates: ["2099-01-03"] }, { code: "unknown_code", severity: "notice" }] });
+  // A planning route returns the findings as the guard made them: the severity sits in the evidence.
+  const notes_ = [
+    { code: "run_spike", blocking: false, dates: ["2099-01-03"], evidence: { severity: "warning" } },
+    { code: "back_to_back_hard", blocking: false, dates: ["2099-01-03"], evidence: {} },
+    { code: "illness_hard", blocking: true, dates: ["2099-01-04"], evidence: {} },
+    { code: "unknown_code", blocking: false, dates: [], evidence: {} },
+  ];
+  libraryReceiptLine(status, "w1", { text: "Eingeplant: Do 4.12.", notes: notes_ });
   const lines = status.children.filter((node) => node.className?.startsWith?.("message-plan-note"));
-  assert.equal(lines.length, 1);
-  assert.equal(lines[0].className, "message-plan-note is-warning");
-  assert.match(textOf(lines[0]), /^Warnung: Harte Tage in Folge am .+ \(Praxisbasiert\)\.$/);
+  assert.deepEqual(lines.map((line) => line.className), ["message-plan-note is-warning", "message-plan-note", "message-plan-note is-warning"]);
+  assert.match(textOf(lines[0]), /^Warnung: Laufsprung am .+ \(Beobachtungsstudie, mittlere Evidenz\)\.$/);
+  assert.match(textOf(lines[1]), /^Hinweis: Harte Tage in Folge am .+ \(Praxisbasiert\)\.$/);
+  assert.match(textOf(lines[2]), /^Warnung: Belastung bei Krankheit am /);
   // Without notes the receipt is its text alone.
   const plain = new FakeElement("p");
   libraryReceiptLine(plain, "w1", { text: "Eingeplant: Do 4.12." });
