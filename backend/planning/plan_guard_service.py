@@ -42,6 +42,8 @@ from backend.planning.session_focus import session_focus
 from backend.planning.sport import planned_sport_environment
 
 PLAN_FINDINGS_ARGUMENT = "accept_plan_findings"
+# What a plan-check note shows the athlete: on a write's receipt and in the week's plan check.
+NOTE_KEYS = ("code", "blocking", "dates", "message", "evidence_strength", "evidence")
 BRIEF_WEEKS = 6
 BRIEF_SPORTS = ("run", "ride", "strength")
 BRIEF_COMPETITIONS = 3
@@ -110,6 +112,29 @@ def illness_confirmation(confirm: Callable[[], bool]) -> Iterator[None]:
         yield
     finally:
         _ILLNESS_CONFIRMATION.reset(token)
+
+
+def illness_waiting_units(
+    guard: Any,
+    units_between: Callable[[date, date], Sequence[Mapping[str, Any]]],
+    today: date,
+) -> set[str]:
+    """The units the automatic Garmin send leaves for an illness (#4456): those a
+    plan check flags (``illness_hard``), and while an illness is reported every
+    unit of its 5 days, today included, as the check counts them."""
+    ids = {
+        str(local_id)
+        for finding in guard.findings()
+        if finding["code"] == "illness_hard"
+        for local_id in finding["local_ids"]
+    }
+    if guard.reported_illness():
+        last = today + timedelta(days=4)
+        ids |= {
+            str(unit.get("local_id") or unit.get("id") or "")
+            for unit in units_between(today, last)
+        }
+    return ids
 
 
 def read_completed(
@@ -555,6 +580,13 @@ class PlanGuardService:
             if iso_date_prefix(row.get("started_at_local")) >= first
         ]
 
+    def standing_findings(self) -> list[dict[str, Any]]:
+        """Every finding the plan checks raise on the planned units now (#4404 G5).
+
+        Shaped like the notes a planning write returns; a read, nothing is written.
+        """
+        return [{key: item[key] for key in NOTE_KEYS} for item in self.findings()]
+
     def findings(self) -> list[dict[str, Any]]:
         today = self._today()
         units = self._planned_units()
@@ -712,20 +744,7 @@ class PlanGuardService:
             if item["code"] in plan_checks.STANDING_NOTE_CODES
             and plan_checks.finding_key(item) not in known
         ]
-        return [
-            {
-                key: item[key]
-                for key in (
-                    "code",
-                    "blocking",
-                    "dates",
-                    "message",
-                    "evidence_strength",
-                    "evidence",
-                )
-            }
-            for item in new
-        ]
+        return [{key: item[key] for key in NOTE_KEYS} for item in new]
 
     @staticmethod
     def _require_illness_confirmation(

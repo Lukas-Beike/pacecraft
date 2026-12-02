@@ -43,7 +43,7 @@ from backend.planning.intervals_orphans import (
     leftover_ids,
     sync_entries,
 )
-from backend.planning.push_state import skips_intervals
+from backend.planning.push_state import beyond_garmin_horizon, skips_intervals
 from backend.planning.repository import parse_payload
 from backend.planning.workout_export import past_export_horizon
 from backend.providers.intervals_workouts import intervals_record_type
@@ -55,13 +55,14 @@ _MAX_REMOTE_APPROVAL_DETAILS = 5000
 _MAX_GARMIN_ENTRIES = 28
 # A full MCP credential's sync (#4402, #4432): at most 14 deletions at
 # Intervals.icu and 7 removals of the app's own Garmin workouts per call, at any
-# date, and no competition sync while a competition is in conflict.
+# date, Garmin sends only within its 14-day horizon (#4456), and no competition
+# sync while a competition is in conflict.
 MCP_MAX_DELETIONS = 14
 MCP_MAX_GARMIN_REMOVALS = 7
 MCP_SYNC_GUIDANCE = (
     "Über MCP höchstens 14 Löschungen bei Intervals.icu oder 7 eigene Workouts "
-    "bei Garmin und keine Wettkämpfe im Konflikt; alles Weitere in der "
-    "Pacecraft-App synchronisieren."
+    "bei Garmin, an Garmin nur die nächsten 14 Tage und keine Wettkämpfe im "
+    "Konflikt; alles Weitere in der Pacecraft-App synchronisieren."
 )
 
 
@@ -459,7 +460,9 @@ def _garmin_counts(
     units = {
         str(row["local_id"])
         for row in planning_store.planned_unit_rows_by_ids(db, ids)
-        if not _before((parse_payload(row["payload"]) or {}).get("date"), today)
+        if not _before(day := (parse_payload(row["payload"]) or {}).get("date"), today)
+        # Garmin takes the next 14 days only, over MCP too (#4456).
+        and not beyond_garmin_horizon(day, today)
     }
     effects: list[str | None] = []
     for entry, local_id in zip(entries, ids, strict=True):

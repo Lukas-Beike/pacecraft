@@ -12,9 +12,10 @@
     "@playwright/test": "1.65.1",
     "eslint": "10.16.0",
     "eslint-plugin-sonarjs": "4.2.3",
-    "modern-web-guidance": "1.0.2"
+    "modern-web-guidance": "1.0.3"
   },
   "overrides": {
-    "minimatch": "11.0.1"
+    "cross-spawn": "7.1.2",
+    "minimatch": "11.0.10"
   }
 }

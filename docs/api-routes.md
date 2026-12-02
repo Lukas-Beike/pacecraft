@@ -93,6 +93,10 @@ handler's docstring. Regenerate it with
 | POST | `/api/garmin/full-resync` | Session + CSRF | after access | Start the confirmed full resync in the background (`202` with `operation_id`; `200` `already_running` while one runs). |
 | POST | `/api/garmin/login` | Session + CSRF | after access | Connect Garmin with credentials or an MFA code, or disconnect it. |
 | POST | `/api/garmin/login/mfa` | Session + CSRF | after access | Connect Garmin with credentials or an MFA code, or disconnect it. |
+| GET | `/api/garmin/own-workouts` | Session | no | The state of the app's own Garmin workouts for the Garmin card. |
+| POST | `/api/garmin/own-workouts/cancel` | Session + CSRF | after access | Stop a running clean-up of the app's own Garmin workouts. |
+| POST | `/api/garmin/own-workouts/check` | Session + CSRF | after access | Ask for a check of the app's own Garmin workouts. |
+| POST | `/api/garmin/own-workouts/cleanup` | Session + CSRF | after access | Remove exactly the surplus workouts one check found. |
 | POST | `/api/garmin/sync` | Session + CSRF | after access | Queue a provider synchronization, or a targeted refresh of the external calendars or the weather. |
 | GET | `/api/health` | Public | no | Liveness and maintenance state. |
 | POST | `/api/infection-hint/ill` | Session + CSRF | after access | Answer today's infection hint with "Ich bin krank" (#3821). |
@@ -145,6 +149,7 @@ handler's docstring. Regenerate it with
 | GET | `/api/nutrition/yazio/status` | Session | no | Last local Yazio authentication check, without contacting Yazio. |
 | GET | `/api/performance` | Session | no | Performance projection. |
 | GET | `/api/plan` | Session | no | Planning projection. |
+| GET | `/api/plan/checks` | Session | no | The plan checks' findings on the planned units now. A read; nothing is written. |
 | POST | `/api/planned-units/{id}/archive` | Session + CSRF | after access | Archive a planned unit out of the calendar; its receipt offers the undo. |
 | GET | `/api/planned-units/{id}/blocked-days` | Session | no | Name the days a move of one planned unit would be refused. A read; nothing is written. |
 | POST | `/api/planned-units/{id}/date` | Session + CSRF | after access | Move a planned unit to another day without a remote write. |
@@ -153,6 +158,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/planned-units/{id}/garmin-exercise` | Session + CSRF | after access | Assign the Garmin catalogue exercise of one strength exercise of a unit. |
 | POST | `/api/planned-units/{id}/update` | Session + CSRF | after access | Change a unit's content or day without a remote write. |
 | POST | `/api/planning/replan/apply` | Session + CSRF | after access | Apply the shown preview to future local units; nothing is written remotely. |
+| POST | `/api/planning/replan/preview` | Session + CSRF | after access | Compute and store a fresh replan preview (#4404 G10); no unit changes until it is applied. |
 | GET | `/api/privacy/backup` | Session | no | Download the encrypted database backup. |
 | POST | `/api/privacy/delete` | Session + CSRF | after access | Delete the local athlete data after the typed confirmation (`confirm`). |
 | GET | `/api/privacy/delete/preview` | Session | no | Preview of the local data deletion. |
@@ -1276,6 +1282,56 @@ Anbindungen bei Garmin anmelden oder einen Schlüssel der Garmin Personal
 API hinterlegen." or "Wahoo ist nicht verbunden. Bitte Wahoo in den
 Einstellungen verbinden."
 
+### `GET /api/garmin/own-workouts`
+
+Request: `GET /api/garmin/own-workouts`, no query.
+
+Response: 200 `{"status", "planned", "horizon_days", "check_id",
+"surplus", "counts", "intervals_copies", "done", "removed", "total"}`.
+`status` is `idle`, `checking` (a check waits for the next Garmin
+refresh), `preview` (a check younger than 24 hours found `surplus`
+workouts; `check_id` names it), `running` (`done` of `total` confirmed
+workouts handled) or `clean`. `counts` splits the surplus into
+`vergangen`, `doppelt` and `ohne_einheit`; `intervals_copies` counts
+workouts that look like Intervals.icu uploads of the same units.
+Without Garmin set up it answers only `{"status": "unconfigured"}` and
+the card hides the section (a refusal would log a browser error).
+
+Errors: none beyond the session check; it reads local state only.
+
+### `POST /api/garmin/own-workouts/cancel`
+
+Request: `POST /api/garmin/own-workouts/cancel`, no body.
+
+Response: 200 with the view of `GET /api/garmin/own-workouts`; the
+workouts not handled yet stay at Garmin and nothing is queued.
+
+Errors: none beyond the session and CSRF checks.
+
+### `POST /api/garmin/own-workouts/check`
+
+Request: `POST /api/garmin/own-workouts/check`, no body. It queues a
+Garmin refresh, after which the check reads Garmin; while a confirmed
+clean-up runs, the check follows it and never adds to it.
+
+Response: 202 with the view of `GET /api/garmin/own-workouts`.
+
+Errors: 409 `not_configured` when Garmin is not set up.
+
+### `POST /api/garmin/own-workouts/cleanup`
+
+Request: `POST /api/garmin/own-workouts/cleanup` with `{"check_id":
+string}` from the view's `preview`.
+
+Response: 202 with the view (`running`); a Garmin refresh is queued and
+each refresh removes at most 20 until all are handled.
+
+Errors: 409 `garmin_cleanup_stale` "Diese Prüfung ist nicht mehr gültig;
+bitte neu prüfen." for another, older than 24 hours or empty check; 409
+`garmin_cleanup_running` "Die Bereinigung läuft noch." while one runs
+(one without progress for 24 hours gives way to a newer check); 409
+`not_configured` when Garmin is not set up.
+
 ### `GET /api/health`
 
 Request: no body.
@@ -1926,8 +1982,11 @@ intake logged for that performed session, facts only: `session_id`,
 step, `notable` true only when the rate is more than 20 % below the
 advised lower bound, `volume_ml` and `ml_per_h` with an entry without ml
 counted as 0 ml, `entries_without_volume` naming how many;
-unknown values are `null`, never 0) and `before` (list of `carbs_g`,
-`minutes_before`).
+unknown values are `null`, never 0), `before` (list of `carbs_g`,
+`minutes_before`) and `after` (list of `carbs_g`, `minutes_after`). An
+entry of any meal type counts by its time: before up to 4 hours ahead of
+the start, during from start to end (both included), after up to 2 hours
+past the end; one inside another session's window belongs to that one, and one after a session and before another is listed for both with `shared` true.
 
 Errors: 400 `invalid_session_fuelling` "Ungültige Angaben für die
 Verpflegungsempfehlung." for a missing or invalid query value; 404
@@ -2055,6 +2114,16 @@ Response: 200 with `plans`, `planned`, `training_calendar`, `calendar`,
 `external_calendar`, `daily_planning_context`, `planning` and
 `coach_quick_actions`, composed by `PublicPlanStateService.read_public`
 from one database snapshot.
+
+Errors: none beyond the common ones.
+
+### `GET /api/plan/checks`
+
+Request: no parameters.
+
+Response: 200 `{"findings": [{"code", "blocking", "dates", "message",
+"evidence_strength", "evidence"}, ...]}`, shaped like the `plan_check_notes`
+of a planning write; the calendar shows them per week (#4404 G5).
 
 Errors: none beyond the common ones.
 
@@ -2191,6 +2260,17 @@ Errors: 409 `confirmation_required` without `confirmed: true`; 409
 `preview_outdated` when a newer preview replaced it; 409 `illness_hard` for
 a hard or long unit within days of a reported illness; 400 for an id that
 is no UUID; 404 "Plananpassung nicht gefunden.".
+
+### `POST /api/planning/replan/preview`
+
+Request: no body. The preview reads today's check-in, weather and calendar.
+
+Response: 200 `{"id", "status": "preview", "changes", "illness_pause",
+"illness_return", "message", ...}`, the stored preview the calendar's
+"Plananpassung" card then shows.
+
+Errors: 409 when more than 500 future local units exist, so the preview
+cannot be built completely (the message asks to archive unneeded units).
 
 ### `GET /api/privacy/backup`
 

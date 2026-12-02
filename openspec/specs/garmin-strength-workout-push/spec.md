@@ -52,7 +52,7 @@ A strength or run planned unit SHALL reach Garmin only through an explicit `plan
 - **THEN** a running workout is uploaded from its step text, the heart-rate cap as bpm and percent and zone targets resolved into absolute watts, bpm or m/s from one snapshot of the athlete's run zones per push run, read back, compared step by step with the sent one, scheduled on the unit's date and linked; a changed read-back deletes the new workout or unschedules the updated one and fails the unit.
 
 #### Scenario: Rejected locally
-- **WHEN** a unit is stale, deleted, archived, in the past, neither strength nor run, has no structure, or is a run unit with a relative target and no reference value, a ramp or another target the document cannot express (that unit alone fails, naming the reason)
+- **WHEN** a unit is stale, deleted, archived, in the past, 14 or more days ahead (the Garmin horizon of today and the next 13 days, athlete decision 2026-12-01, #4456: "Garmin bekommt nur die nächsten 14 Tage."; the calendar offers no Garmin sync for it and a full MCP credential's send naming it is refused before anything is queued), neither strength nor run, has no structure, or is a run unit with a relative target and no reference value, a ramp or another target the document cannot express (that unit alone fails, naming the reason)
 - **THEN** it is reported as conflict or error and no Garmin login or write happens for it.
 
 #### Scenario: Whole job refused
@@ -167,11 +167,15 @@ Detailed contract: an orphan belongs to the week button of its day; an undated o
 Evidence: `backend/planning/garmin_orphans.py`, `backend/planning/push_state.py:attach_push_state`, `backend/coach/proposal_creation.py:_approved_garmin_arguments`, `backend/db/remote_links.py:RemoteLinkRepository.delete_for_entity`, `public/plan-views.js:plannedLeftoversByWeek`; `tests/test_garmin_strength_push.py` (PushTests orphan tests, RunPushTests `test_a_deleted_run_unit_is_an_orphan_and_a_valid_one_is_not`, `test_a_linked_unit_that_became_unpushable_is_an_orphan`, `test_a_unit_with_an_unreadable_payload_is_no_orphan`), `tests/plan-views-sync-button.test.cjs`, `tests/test_sync_jobs.py:test_one_stored_item_keeps_a_failure_among_several_results`.
 
 ### Requirement: Past Garmin workouts are removed after a refresh
-After each Garmin `refresh` job, the system SHALL unschedule and delete the linked workout of every planned unit dated before the athlete's local today and drop its link, at most 20 per refresh, oldest day first. This is the one Garmin write without an athlete request (athlete decision 2026-11-11). It SHALL touch only linked ids, never a recorded activity or an unlinked workout, SHALL try no SDK login the latest refresh could not make, and SHALL never change the refresh result.
+After each Garmin `refresh` job, the system SHALL unschedule and delete the linked workout of every unit dated before the athlete's local today or gone or moved past the Garmin horizon, and drop its link, at most 20 per refresh, without a request (athlete decisions 2026-11-11, 2026-12-01). It SHALL touch only linked ids, never a recorded activity or an unlinked workout, SHALL try no SDK login the latest refresh could not make, and SHALL never change the refresh result.
 
 #### Scenario: Day passed
 - **WHEN** a Garmin refresh finishes and a linked unit's day lies before today
 - **THEN** its workout is unscheduled and deleted at Garmin and its link is dropped, while today's linked workout stays.
+
+#### Scenario: Unit gone or moved past the horizon
+- **WHEN** a Garmin refresh finishes and a linked unit from today on was deleted, archived, tombstoned or deleted for good, or now lies 14 or more days ahead
+- **THEN** after the past ones (oldest first) its workout is unscheduled and deleted at Garmin, nearest day first, and its link is dropped (#4456); a unit inside the horizon, a live unit that only became unsendable and a workout without a link stay.
 
 #### Scenario: Garmin failure
 - **WHEN** Garmin answers the removal with a server error, or the Garmin login is busy
@@ -187,6 +191,48 @@ After each Garmin `refresh` job, the system SHALL unschedule and delete the link
 
 #### Scenario: Every run is visible
 - **WHEN** a Garmin refresh finishes
-- **THEN** a removal run logs `garmin_past_workouts_removed` with its count, zero included, or `garmin_past_workout_removal_failed`, and stores its time, its outcome, the running total of removals and the past linked workouts it left; a refresh whose SDK login was skipped logs `garmin_past_workout_removal_skipped`, stores the outcome `skipped` and makes no Garmin call; the diagnostics section `garmin_past_workout_removal` reports only these counts, the outcome and the last run time (#2408).
+- **THEN** a removal run logs `garmin_past_workouts_removed` with its count, zero included, or `garmin_past_workout_removal_failed`, and stores its time, its outcome, the running total of removals and the linked workouts it left (past days and gone or later units); a refresh whose SDK login was skipped logs `garmin_past_workout_removal_skipped`, stores the outcome `skipped` and makes no Garmin call; the diagnostics section `garmin_past_workout_removal` reports only these counts, the outcome and the last run time (#2408).
 
-Evidence: `backend/sync/garmin_strength_push.py:GarminStrengthPushService.remove_past`, `backend/sync/garmin_strength_push.py:GarminStrengthPushService._remove_unlinked`, `backend/sync/executor.py:GarminJobAdapter`, `backend/diagnostics/plan_sync.py:summarize_garmin_removal`; `tests/test_garmin_strength_push.py:PastWorkoutRemovalTests` (including `test_a_linked_run_workout_of_a_past_day_is_removed`), `tests/test_diagnostic_plan_sync.py:GarminRemovalDiagnosticsTests`.
+Evidence: `backend/sync/garmin_strength_push.py:GarminStrengthPushService.remove_past`, `backend/sync/garmin_strength_push.py:GarminStrengthPushService._remove_unlinked`, `backend/sync/executor.py:GarminJobAdapter`, `backend/diagnostics/plan_sync.py:summarize_garmin_removal`; `backend/planning/garmin_orphans.py:removable_after_refresh`; `tests/test_garmin_strength_push.py:PastWorkoutRemovalTests` (including `test_a_linked_run_workout_of_a_past_day_is_removed`, `test_a_refresh_removes_upcoming_workouts_of_gone_or_later_units`), `tests/test_diagnostic_plan_sync.py:GarminRemovalDiagnosticsTests`.
+
+### Requirement: Units inside the horizon are sent automatically after a refresh
+After each Garmin `refresh` job and its removal, the system SHALL send the strength and run units Garmin waits for (the calendar's push state) inside the 14-day horizon through the explicit push, nearest day first, at most 7 per refresh and 28 per local day (athlete decision 2026-12-01, #4456). It SHALL never fail the refresh and SHALL store counts only.
+
+#### Scenario: Bounds
+- **WHEN** nine units wait and none was sent today
+- **THEN** a refresh sends the nearest seven, counts two as left for the budget, and the next refresh sends the other two; a day that already sent 28 sends none.
+
+#### Scenario: Units that wait
+- **WHEN** a unit is flagged by a plan check for an illness (`illness_hard`), lies within the 5 days of a reported illness, was completed today by a recorded activity, was removed with an explicit Garmin removal while still sendable, has failed twice today, keeps failing on several days (it waits 1, 2, 4 ... days), or cannot be sent (no structure, unmapped exercise)
+- **THEN** it is not sent and counted by reason; the units with fewer failed attempts today go first, then the nearest day, and a unit a local check refuses uses none of the run's sends; any explicit send (week sync, Coach or MCP) ends a removal in the transaction that completes it, and the marks of units gone from today on are dropped.
+
+#### Scenario: Deleted in Garmin Connect
+- **WHEN** the automatic send finds a linked workout missing at Garmin
+- **THEN** its schedule is unscheduled, its link dropped and the unit left off the automatic send; nothing is uploaded again.
+
+#### Scenario: Lost upload answer
+- **WHEN** a unit without a link is sent, automatically or explicitly
+- **THEN** the push first looks among the unlinked library workouts of the same name and sport (at most 3 read) for one whose description ends with the unit's token line `pacecraft:<unit id>` (a listed description is used at once, else the newest are read first), and links and updates it instead of uploading a second workout.
+
+#### Scenario: Diagnostics
+- **WHEN** the diagnostics report is generated
+- **THEN** `garmin_auto_send` shows the last run's time and outcome, sends by kind (created, updated, reconciled, left off, failed), the units left by reason, today's sends and the number of units removed on purpose; never ids or names.
+
+Evidence: `backend/sync/garmin_strength_push.py:GarminStrengthPushService.auto_send`, `backend/sync/garmin_strength_push.py:GarminStrengthPushService._reconcile`, `backend/sync/executor.py:GarminJobAdapter`, `backend/sync/garmin_wiring.py:build_garmin`, `backend/diagnostics/plan_sync.py:summarize_garmin_auto_send`; `tests/test_garmin_strength_push.py:AutoSendTests`, `tests/test_diagnostic_report.py:test_report_shape_counts_redaction_and_privacy`, `tests/test_prod_checks.py`.
+
+### Requirement: One-time clean-up of the app's own surplus Garmin workouts
+The Garmin card SHALL let the athlete check the app's own Garmin workouts and remove exactly the surplus of one check after an explicit confirmation, in the app only (athlete decisions 2026-12-01, #4456). Only workouts whose description starts with "Pacecraft" SHALL ever be removed.
+
+#### Scenario: Check
+- **WHEN** the athlete presses "Eigene Workouts prüfen"
+- **THEN** a Garmin refresh is queued, after which the library and the calendar (a year back to 90 days ahead, in slices of at most 90 days) are read without any write, at most 60 workout details per refresh and the check goes on with the next refreshes (workouts whose listed description shows the marker first; ids read as not the app's are remembered), and the card shows counts only (a check with a capped library list or a refused read shows "Nicht alles gelesen · erneut prüfen" instead of clean): the planned units, the surplus split into vergangen, doppelt and ohne Einheit, and workouts without the marker that look like Intervals.icu uploads of the same units with the hint to switch off that upload; the one linked workout per live unit inside the horizon, and an unlinked own workout of a unit inside the horizon that has none (the next send takes it), are not surplus.
+
+#### Scenario: Confirm
+- **WHEN** the athlete presses "N entfernen" for a check younger than 24 hours
+- **THEN** exactly that check's workouts are confirmed and the check is used up; another or older check is refused ("Diese Prüfung ist nicht mehr gültig; bitte neu prüfen.") and a second confirmation while one runs is refused ("Die Bereinigung läuft noch."), unless the running one made no progress for 24 hours: then a new check runs and its confirmation replaces it. "Abbrechen" stops a running clean-up; the workouts not handled yet stay.
+
+#### Scenario: Clean-up
+- **WHEN** a Garmin refresh runs with confirmed workouts left
+- **THEN** at most 20 are handled, each read again and kept when it is gone, not the app's or the linked workout of a live unit inside the horizon; each other is unscheduled from every calendar entry first, then deleted, and its link dropped; a workout Garmin refuses goes to the end and leaves after 3 refusals, and 3 refusals in a row end the run; on an outage the workout goes to the end and the run stops; the rest follow on the next refreshes without a new confirmation, the card shows "Läuft noch · X von Y", and when none is left a check runs at once, so the card shows "Sauber · N geplant"; a check asked for meanwhile never adds to the confirmed workouts.
+
+Evidence: `backend/sync/garmin_own_cleanup.py:GarminOwnCleanup`, `backend/sync/garmin_strength_push.py:GarminStrengthPushService.own_cleanup`, `backend/http_api/garmin_post.py:GarminOwnWorkoutRoutes`, `public/provider-connections.js:garminOwnWorkoutsView`; `tests/test_garmin_strength_push.py:PastWorkoutRemovalTests` (`test_the_check_sorts_the_apps_surplus_and_counts_intervals_copies`, `test_only_a_fresh_check_is_confirmed_and_exactly_its_ids_go`, `test_a_clean_up_runs_20_per_refresh_and_ends_clean`, `test_a_refused_workout_never_blocks_the_clean_up`, `test_a_failed_final_check_never_shows_the_used_check_again`, `test_a_check_that_could_not_read_everything_is_never_clean`, `test_a_long_library_is_checked_over_several_refreshes`, `test_an_outage_moves_the_workout_behind_the_others`, `test_a_running_clean_up_can_be_stopped_or_replaced_when_stalled`, `test_the_card_routes_check_confirm_and_name_no_workout`), `tests/provider-connections.test.cjs`.

@@ -70,7 +70,7 @@ class DocumentTests(unittest.TestCase):
         document = self.document()
         steps = document["workoutSegments"][0]["workoutSteps"]
 
-        self.assertEqual(1, PAYLOAD_VERSION)
+        self.assertEqual(2, PAYLOAD_VERSION)
         self.assertEqual(80, len(document["workoutName"]))
         self.assertEqual(1000, len(document["description"]))
         self.assertEqual(

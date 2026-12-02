@@ -788,7 +788,7 @@ Strength units and templates SHALL carry an optional local `strength_structure` 
 - **THEN** its description is generated from it, a free-text description edit without a structure drops it, and `strength_intensity` and leg involvement are derived and labelled `derived` (heavy from 80 % 1RM, RPE 8 or 2 RIR) unless a focus or intensity is set.
 
 #### Scenario: Garmin catalogue exercise
-- **WHEN** an exercise names a Garmin catalogue exercise, or the athlete picks one of the suggested chips of an exercise without a match
+- **WHEN** an exercise names a Garmin catalogue exercise, or the athlete picks one of the suggested chips of an exercise without a match or types any other catalogue name into its field
 - **THEN** the name is checked against the catalogue and its category and exercise pair is derived on write, never taken from the request; an unknown name is rejected with suggestions; a pick through `POST /api/planned-units/<id>/garmin-exercise` needs the current payload hash, is remembered for the same exercise name in other units and does not change the Intervals.icu sync state.
 
 #### Scenario: Export

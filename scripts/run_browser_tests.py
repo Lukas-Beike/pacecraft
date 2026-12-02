@@ -859,14 +859,17 @@ def image_matches_source(processes, containers, image_id, root):
 
 def run_source_check(processes, containers, image_id):
     """The digest container's exit code and output; RunnerError names why it
-    could not start or did not finish."""
+    could not start or did not finish. Every check has a name of its own, also
+    the retry and the second compare of --build: a `docker create` that timed
+    out can still have made its container, and a retry under the same name
+    died on "already in use" (#4339)."""
     script = (
         inspect.getsource(source_digest)
         + f"print(source_digest('/app', {list(APPLICATION_SOURCES)!r}))"
     )
     try:
         cid = containers.create(
-            "acb-" + containers.run_id + "-source",
+            f"acb-{containers.run_id}-source-{uuid.uuid4().hex[:12]}",
             [
                 "--network",
                 "none",

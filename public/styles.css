@@ -570,7 +570,7 @@ h2 {
 .message-model { display: block; margin-top: 8px; color: var(--muted); font-size: .8rem; }
 .message.assistant.is-failed { padding: 12px 14px; border: 1px solid var(--danger-border-strong); border-radius: 16px; background: var(--surface-raised); }
 .message-retry { display: block; min-height: 44px; margin-top: 10px; }
-.message-plan-note { margin-top: 4px; color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
+.message-plan-note { display: block; margin-top: 4px; color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
 .message-plan-note.is-warning { color: var(--ink); font-weight: 700; }
 .message-changes-details { margin: 6px 0 0; padding: 0 0 0 18px; color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
 .message-changes-note { margin: 4px 0 0; color: var(--muted); font-size: .8rem; }
@@ -1187,6 +1187,8 @@ output.planned-move-status { display: block; }
 .planned-conflict-button { min-height: 44px; margin-left: auto; }
 .planned-card-actions { display: grid; gap: 6px; padding: 0 10px 8px; }
 .planned-garmin-exercise { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; }
+.planned-garmin-other { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 14rem; }
+.planned-garmin-other input { flex: 1 1 8rem; min-width: 0; min-height: 44px; }
 .planned-suggestion-chip[aria-disabled="true"] { opacity: .55; cursor: wait; }
 .planned-suggestion-chip { min-height: 44px; padding: 4px 12px; border: 1px dashed currentColor; border-radius: 999px; background: none; color: inherit; font: inherit; font-size: .75rem; cursor: pointer; }
 .planned-group-items { display: grid; gap: 6px; padding: 0 6px 6px; }
@@ -2291,7 +2293,11 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .activity-dynamics-reference[data-band="red"] { --band: var(--danger); }
 .activity-dynamics-bands { display: grid; gap: 8px; }
 /* The week review under the calendar week (#3298, layout B). */
-.week-review { margin: 4px 12px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-raised); }
+.week-review, .plan-check { margin: 4px 12px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-raised); }
+.plan-check > .loading-state { margin: 0 12px 12px; }
+.plan-check-notes { margin: 0; padding: 0 12px 12px; color: var(--muted); font-size: .8rem; }
+.plan-check-notes .message-plan-note { margin-top: 0; }
+.plan-check-notes .message-plan-note + .message-plan-note { margin-top: 4px; }
 .week-review-head { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px; }
 .week-review > .planned-week-figures { padding: 0 12px 10px; }
 .week-review-head h5 { margin: 0; font-size: .85rem; font-weight: 750; }

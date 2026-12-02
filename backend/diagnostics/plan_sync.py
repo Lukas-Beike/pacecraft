@@ -14,7 +14,11 @@ from backend.planning.garmin_orphans import find_orphans
 from backend.planning.push_state import garmin_fingerprint, skips_intervals
 from backend.planning.repository import parse_payload
 from backend.planning.sport import planned_sport_environment
-from backend.sync.garmin_strength_push import APP_WORKOUT_CLEANUP_KEY
+from backend.sync.garmin_strength_push import (
+    APP_WORKOUT_CLEANUP_KEY,
+    AUTO_OFF_KEY,
+    AUTO_SEND_KEY,
+)
 from backend.sync.jobs import list_jobs, status_counts, stuck_counts
 
 _OUTCOMES = frozenset({"ok", "failed", "skipped"})
@@ -102,8 +106,9 @@ def _skipped_by_intervals(raw_payload: Any) -> bool:
 def summarize_garmin_removal(db: Any) -> dict[str, Any]:
     """Counts only: the one-time removal's state, removals and the last run.
 
-    ``past_links_pending`` counts the past linked workouts the last run left,
-    by the athlete-local day the removal uses.
+    ``past_links_pending`` counts the linked workouts the last run left, by
+    the athlete-local day the removal uses: past days and, since #4456, units
+    gone or moved past the Garmin horizon.
     """
     try:
         state = json.loads(
@@ -122,6 +127,60 @@ def summarize_garmin_removal(db: Any) -> dict[str, Any]:
         "last_run_at": last_run if isinstance(last_run, str) else None,
         "last_outcome": outcome if outcome in _OUTCOMES else None,
         "past_links_pending": _count(state.get("pending")),
+    }
+
+
+def summarize_garmin_auto_send(db: Any, today: date) -> dict[str, Any]:
+    """Counts only: the automatic Garmin send after a refresh (#4456).
+
+    The last run's time, outcome and sends by kind (created, updated, taken
+    from a lost upload, left off after a delete in Garmin Connect, failed,
+    stopped by an outage before it was tried), the units it left by reason,
+    the sends of ``today`` (none when the last run was another day), the units
+    waiting after failing on several days and those removed on purpose.
+    """
+    values = KeyValueRepository(str)
+    try:
+        state = json.loads(values.get(db, AUTO_SEND_KEY) or "{}")
+        left_off = json.loads(values.get(db, AUTO_OFF_KEY) or "[]")
+    except TypeError, ValueError:
+        state, left_off = {}, []
+    state = _mapping(state)
+    last = _mapping(state.get("last"))
+    skipped = _mapping(last.get("skipped"))
+    outcome = state.get("last_outcome")
+    last_run = state.get("last_run_at")
+    return {
+        "last_run_at": last_run if isinstance(last_run, str) else None,
+        "last_outcome": outcome if outcome in _OUTCOMES else None,
+        "sent_today": _count(state.get("sent"))
+        if state.get("day") == today.isoformat()
+        else 0,
+        "left_off_units": len(left_off) if isinstance(left_off, list) else 0,
+        "backoff_units": len(_mapping(state.get("backoff"))),
+        **{
+            key: _count(last.get(key))
+            for key in (
+                "created",
+                "updated",
+                "reconciled",
+                "left_off",
+                "failed",
+                "stopped",
+            )
+        },
+        "skipped": {
+            key: _count(skipped.get(key))
+            for key in (
+                "blocked",
+                "left_off",
+                "illness",
+                "completed",
+                "failed_today",
+                "backoff",
+                "budget",
+            )
+        },
     }
 
 
@@ -241,6 +300,10 @@ def _shape(exercises: list[dict[str, Any]]) -> str:
     if not exercises:
         return "without_structure"
     return "one_exercise" if len(exercises) == 1 else "several_exercises"
+
+
+def _mapping(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _count(value: Any) -> int:

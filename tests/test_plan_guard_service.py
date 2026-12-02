@@ -9,6 +9,7 @@ import unittest
 from contextlib import closing
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 
@@ -29,6 +30,7 @@ from backend.planning.plan_guard_service import (
     PlanGuardService,
     build_planning_brief,
     illness_confirmation,
+    illness_waiting_units,
     last_tests,
     read_progress,
     recent_illness,
@@ -249,6 +251,20 @@ class PlanGuardWriteTests(unittest.TestCase):
         note = result["plan_check_notes"][0]
         self.assertEqual("back_to_back_hard", note["code"])
         self.assertIn("practice-based", note["evidence_strength"])
+
+    def test_standing_findings_show_the_plan_as_it_stands(self) -> None:
+        # #4404 G5: the week's plan check reads the findings without a write,
+        # shaped like the notes of a write.
+        self.illness = ""
+        self.units = hard_pair()
+        findings = self.guard.standing_findings()
+        hard = next(item for item in findings if item["code"] == "back_to_back_hard")
+        self.assertEqual(
+            set(hard),
+            {"code", "blocking", "dates", "message", "evidence_strength", "evidence"},
+        )
+        self.assertFalse(hard["blocking"])
+        self.assertEqual(0, self.stored())
 
     def test_calendar_conflict_is_saved_as_note(self) -> None:
         self.illness = ""
@@ -772,6 +788,29 @@ class PlanBriefTests(unittest.TestCase):
         for other in (None, "progress_review", "session_analysis"):
             selection = select_coach_context("Plane", {}, request_kind=other)
             self.assertNotIn("planning_brief", selection.sections)
+
+    def test_the_automatic_garmin_send_waits_for_an_illness(self) -> None:
+        # Fable on #4466: a flagged unit always waits; while an illness is
+        # reported, every unit of its 5 days does too.
+        asked: list[tuple[date, date]] = []
+
+        def units(first: date, last: date) -> list[dict]:
+            asked.append((first, last))
+            return [{"local_id": "u2"}, {"id": "u3"}]
+
+        for illness, expected in (("", {"u1"}), ("Erkältung", {"u1", "u2", "u3"})):
+            guard = SimpleNamespace(
+                findings=lambda: [
+                    {"code": "illness_hard", "local_ids": ["u1"]},
+                    {"code": "long_run", "local_ids": ["u9"]},
+                ],
+                reported_illness=lambda illness=illness: illness,
+            )
+            with self.subTest(illness=illness):
+                self.assertEqual(
+                    expected, illness_waiting_units(guard, units, date(2026, 11, 6))
+                )
+        self.assertEqual([(date(2026, 11, 6), date(2026, 11, 10))], asked)
 
     def test_recent_illness_reads_latest_checkin(self) -> None:
         rows = [

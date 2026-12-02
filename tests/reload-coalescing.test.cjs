@@ -141,12 +141,17 @@ test("sync status refreshes Yazio only while the connections panel is shown", ()
   const panel = { open: true };
   app.context.connectionsShown = () => panel.open;
   let checks = 0;
+  let ownWorkouts = 0;
   app.context.loadYazioStatus = async () => { checks += 1; };
+  // The Garmin card's own-workout check follows the refreshes too (#4456).
+  app.context.loadGarminOwnWorkouts = async () => { ownWorkouts += 1; };
   app.context.handleSyncStatus({ running: false });
   assert.equal(checks, 1);
+  assert.equal(ownWorkouts, 1);
   panel.open = false;
   app.context.handleSyncStatus({ running: false });
   assert.equal(checks, 1);
+  assert.equal(ownWorkouts, 1);
 });
 
 test("reloads requested during a load run as one follow-up", async () => {

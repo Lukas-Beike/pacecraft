@@ -975,6 +975,8 @@ function announcePlanChange(message) {
 // preview. The receipt offers "Rückgängig" for the whole change; nothing goes to a provider.
 let dismissedReplanId = "";
 let replanReceipt = null;
+// The id of a preview the athlete asked for that changed nothing, so its card says so.
+let replanChecked = "";
 const REPLAN_UNDO_KEY = "pacecraft.replanDismissed";
 
 function replanDismissed() {
@@ -1002,7 +1004,7 @@ async function applyReplan(preview, button, status, accept = false) {
     const result = await api("/api/planning/replan/apply", { method: "POST", body: JSON.stringify(body) });
     // Units that changed since the preview stay as they are; the receipt says how many.
     const skipped = result.stale?.length ? ` · ${result.stale.length} unverändert, da inzwischen geändert` : "";
-    replanReceipt = { previewId: preview.id, text: `Angepasst: ${result.updated ?? 0} Einheit${result.updated === 1 ? "" : "en"}${skipped}`, changes: result.changes || [] };
+    replanReceipt = { previewId: preview.id, text: `Angepasst: ${result.updated ?? 0} Einheit${result.updated === 1 ? "" : "en"}${skipped}`, changes: result.changes || [], notes: result.plan_check_notes };
     await globalThis.load?.();
     announcePlanChange(replanReceipt.text);
   } catch (error) {
@@ -1033,13 +1035,45 @@ function replanReceiptLine() {
   const receipt = replanReceipt;
   const status = h("p", { className: "planned-move-status", role: "status" }, receipt.text);
   if (receipt.changes.length) status.append(" ", batchUndoButton(receipt.changes, status, () => { replanReceipt = { previewId: receipt.previewId, text: "Zurückgenommen.", changes: [] }; }));
+  appendPlanNotes(status, receipt.notes);
   return status;
 }
 
 // What the calendar's redraw check reads of the replan preview.
 function replanSnapshot() {
   const preview = state.data?.planning?.latest_replan;
-  return [preview?.id, preview?.status, replanDismissed(), replanReceipt?.text];
+  return [preview?.id, preview?.status, replanDismissed(), replanReceipt?.text, replanChecked];
+}
+
+// "Plan prüfen" and "Neu prüfen" (#4404 G10): a fresh preview from today's check-in, weather and
+// calendar; it changes no unit until "Übernehmen", and the card then shows it.
+function replanCheckButton(label, status) {
+  const button = h("button", { type: "button", className: "secondary-button" }, label);
+  button.addEventListener("click", async () => {
+    setSaving(button, true);
+    status.textContent = "";
+    try {
+      const preview = await api("/api/planning/replan/preview", { method: "POST" });
+      const count = Array.isArray(preview?.changes) ? preview.changes.length : 0;
+      replanChecked = count ? "" : String(preview?.id || "");
+      await globalThis.load?.();
+      const units = count === 1 ? "1 Einheit" : `${count} Einheiten`;
+      announcePlanChange(count ? `Plananpassung: ${units}` : "Keine Anpassung nötig");
+    } catch (error) {
+      setSaving(button, false);
+      status.textContent = error.message;
+    }
+  });
+  return button;
+}
+
+// Under the calendar while no preview is open: "Plan prüfen" asks for one.
+function replanCheckCard() {
+  const status = h("p", { className: "planned-delete-note", role: "status" });
+  const checked = replanChecked && state.data?.planning?.latest_replan?.id === replanChecked;
+  return h("section", "library-card planned-replan planned-replan-check",
+    h("div", null, h("h4", null, "Plananpassung"), h("span", null, checked ? "keine nötig" : "keine offen")),
+    h("div", "planned-activity-actions", replanCheckButton("Plan prüfen", status)), status);
 }
 
 function plannedReplanCard() {
@@ -1053,6 +1087,7 @@ function plannedReplanCard() {
   const apply = h("button", { type: "button", className: "push-button" }, "Übernehmen");
   const discard = h("button", { type: "button", className: "secondary-button" }, "Verwerfen");
   const status = h("p", { className: "planned-delete-note", role: "status" });
+  const recheck = replanCheckButton("Neu prüfen", status);
   apply.addEventListener("click", () => void applyReplan(preview, apply, status, apply.dataset.accept === "1"));
   discard.addEventListener("click", () => {
     dismissedReplanId = preview.id;
@@ -1063,7 +1098,7 @@ function plannedReplanCard() {
     h("div", null, h("h4", null, "Plananpassung"), h("span", null, `${changes.length} Einheit${changes.length === 1 ? "" : "en"}`)),
     h("ul", "replan-rows", changes.map(replanRow)),
     pause ? h("p", null, `Krankheitspause bis ${dateLabel(pause.end_date)}: Übernehmen trägt den heutigen Check-in als krank ein.`) : null,
-    h("div", "planned-activity-actions", apply, discard), status);
+    h("div", "planned-activity-actions", apply, recheck, discard), status);
 }
 
 function renderAdaptivePlanning(data) {
@@ -1515,7 +1550,7 @@ function plannedConflictMove(button) {
 
 // Why a strength or run unit cannot reach the watch, with the action that fixes it:
 // the Coach structures a free-text unit; an unmatched exercise takes one of
-// the catalogue suggestions or goes to the Coach.
+// the catalogue suggestions or any other catalogue name.
 function plannedGarminBlocked(entry, dateKey, todayKey, actual) {
   const reason = entry.push_blocked?.[providerIds().garmin] || (plannedGarminSdkRequired(entry, state.data?.garmin) ? "sdk_required" : "");
   if (!reason || actual || dateKey < todayKey || !entry.local_id || entry.is_completed_activity) return null;
@@ -1532,34 +1567,45 @@ function plannedGarminBlocked(entry, dateKey, todayKey, actual) {
     return block;
   }
   const unmapped = Array.isArray(entry.push_unmapped) ? entry.push_unmapped : [];
-  block.append(...unmapped.map((exercise) => plannedUnmappedExercise(entry, exercise, unit)));
+  block.append(...unmapped.map((exercise) => plannedUnmappedExercise(entry, exercise)));
   return block.childElementCount ? block : null;
 }
 
 // One unmatched exercise: its catalogue suggestions, each a one-tap pick
-// that is remembered for the exercise name, and "Andere…" for the Coach.
-function plannedUnmappedExercise(entry, exercise, unit) {
+// that is remembered for the exercise name, and a field for any other catalogue name (#4404 G9).
+function plannedUnmappedExercise(entry, exercise) {
   const row = h("span", "planned-garmin-exercise", h("span", null, `Keine Garmin-Übung: ${exercise.name}`));
+  const assign = async (name, control) => {
+    // Not `disabled`: a disabled button drops keyboard focus while the pick is saved.
+    if (control.ariaDisabled === "true") return false;
+    control.ariaDisabled = "true";
+    try {
+      await api(`/api/planned-units/${encodeURIComponent(entry.local_id)}/garmin-exercise`, { method: "POST", body: JSON.stringify({ exercise_index: exercise.index, garmin_exercise: name, expected_payload_hash: entry.payload_hash }) });
+      await globalThis.load?.();
+      announcePlanChange(`Garmin-Übung „${name}“ zugeordnet`);
+      return true;
+    } catch (error) {
+      control.ariaDisabled = "false";
+      globalThis.toast?.(error.message, true);
+      return false;
+    }
+  };
   for (const suggestion of Array.isArray(exercise.suggestions) ? exercise.suggestions : []) {
     const chip = h("button", { type: "button", className: "planned-suggestion-chip", dataset: { action: `garmin:${exercise.index}:${suggestion}` } }, suggestion);
-    chip.addEventListener("click", async () => {
-      // Not `disabled`: a disabled button drops keyboard focus while the pick is saved.
-      if (chip.ariaDisabled === "true") return;
-      chip.ariaDisabled = "true";
-      try {
-        await api(`/api/planned-units/${encodeURIComponent(entry.local_id)}/garmin-exercise`, { method: "POST", body: JSON.stringify({ exercise_index: exercise.index, garmin_exercise: suggestion, expected_payload_hash: entry.payload_hash }) });
-        await globalThis.load?.();
-        announcePlanChange(`Garmin-Übung „${suggestion}“ zugeordnet`);
-      } catch (error) {
-        chip.ariaDisabled = "false";
-        globalThis.toast?.(error.message, true);
-      }
-    });
+    chip.addEventListener("click", () => { void assign(suggestion, chip); });
     row.append(chip);
   }
-  const other = plannedCoachButton("Andere…", `Ordne in der Krafteinheit ${unit} der Übung „${exercise.name}“ die passende Garmin-Übung zu. Frag mich mit Vorschlägen aus dem Katalog.`);
-  other.dataset.action = `garmin-other:${exercise.index}`;
-  row.append(other);
+  // An unknown name is refused with the catalogue's suggestions in the message.
+  const input = h("input", { type: "text", maxLength: 80, autocomplete: "off", placeholder: "Andere Garmin-Übung" });
+  input.setAttribute("aria-label", `Andere Garmin-Übung für ${exercise.name}`);
+  const submit = h("button", { type: "submit", className: "planned-suggestion-chip", dataset: { action: `garmin-other:${exercise.index}` } }, "Zuordnen");
+  const form = h("form", "planned-garmin-other", input, submit);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = input.value.trim();
+    if (name) void assign(name, submit);
+  });
+  row.append(form);
   return row;
 }
 
@@ -1660,6 +1706,7 @@ function plannedUnitActions(entry, dateKey, todayKey) {
   };
   const receipt = plannedMoveReceipts.get(key);
   if (receipt) status.append(receipt.text, ...(receipt.change?.id ? plannedMoveUndo(key, receipt, status) : []));
+  if (receipt) appendPlanNotes(status, receipt.notes);
   const [remove, confirm] = plannedDeleteControls(entry, dateKey, key);
   const edit = messageActionButton("edit", `Einheit bearbeiten: ${entry.name || "Trainingseinheit"}`);
   edit.addEventListener("click", () => openUnitEditor({ kind: "unit", entry, onSaved: plannedUnitSaved }));
@@ -1674,7 +1721,7 @@ function plannedUnitActions(entry, dateKey, todayKey) {
 async function plannedUnitSaved(result, editor) {
   const key = `local:${result.local_id}`;
   const text = `Gespeichert: ${editor.name.trim()}`;
-  plannedMoveReceipts.set(key, { text, change: result.change, from: String(editor.entry.date).slice(0, 10) });
+  plannedMoveReceipts.set(key, { text, change: result.change, from: String(editor.entry.date).slice(0, 10), notes: result.plan_check_notes });
   plannedForceOpen.add(key);
   showPlannedDay(editor.date);
   await globalThis.load?.();
@@ -2818,10 +2865,56 @@ function renderPlannedWeek(view) {
   week.append(days);
   const legend = plannedZoneLegend(days);
   if (legend) week.append(legend);
+  // The running week always asks: a finding without days belongs to it, even when it has no plan (Gitar #4498).
+  if (weekKey === planWeekStart(todayKey) || (weekHasPlan && weekKey > todayKey)) week.append(plannedWeekChecks(weekKey, todayKey, weekHasPlan));
   // The plan line and the review count the whole week, so a sport filter leaves both out.
   const closing = calendarSport === "all" ? plannedWeekClosing(view, weekEntries, weekHasPlan, figures) : null;
   week.append(closing || h("div", "planned-week-end", figures));
   return week;
+}
+
+// The plan checks' findings on the planned units (#4404 G5): one read per calendar state, shared by
+// the weeks shown from it; the next state reads them again.
+let planChecks = { source: null, request: null };
+
+function planCheckFindings() {
+  if (planChecks.source !== renderedCalendar) {
+    planChecks = { source: renderedCalendar, request: api("/api/plan/checks").then((result) => (Array.isArray(result?.findings) ? result.findings : [])) };
+  }
+  return planChecks.request;
+}
+
+// A finding counts for the week its days fall in, with only those days; a distribution note by its
+// week's first day; a finding without days (unknown load, a recurring complaint) for this week.
+function planCheckFindingsOfWeek(findings, weekKey, thisWeek) {
+  const end = addDateKey(weekKey, 6);
+  return findings.flatMap((finding) => {
+    const days = (Array.isArray(finding?.dates) ? finding.dates : []).map((day) => String(day).slice(0, 10));
+    if (!days.length) return thisWeek ? [finding] : [];
+    const shown = (finding.code === "intensity_distribution" ? days.slice(0, 1) : days).filter((day) => day >= weekKey && day <= end);
+    return shown.length ? [{ ...finding, dates: shown }] : [];
+  });
+}
+
+// "Plan-Prüfung" under a running or coming week with a plan: what the plan checks find in it now,
+// as a planning receipt names it; without findings it says so, and a week without a plan shows no card.
+function plannedWeekChecks(weekKey, todayKey, weekHasPlan) {
+  const thisWeek = weekKey === planWeekStart(todayKey);
+  const head = h("header", "week-review-head", h("h5", { id: "planCheckTitle" }, "Plan-Prüfung"), h("span", null, `KW ${isoWeekNumber(weekKey)}`));
+  const card = h("section", { className: "plan-check", dataset: { planCheck: weekKey }, "aria-labelledby": "planCheckTitle" }, head, createLoadingState("Plan-Prüfung wird geladen…"));
+  const session = state.sessionGeneration;
+  planCheckFindings().then((findings) => {
+    if (session !== state.sessionGeneration) return;
+    const notes = h("p", "plan-check-notes");
+    appendPlanNotes(notes, planCheckFindingsOfWeek(findings, weekKey, thisWeek));
+    if (!weekHasPlan && !notes.childElementCount) card.remove();
+    else card.replaceChildren(head, notes.childElementCount ? notes : h("p", "plan-check-notes", "Keine Befunde"));
+  }, () => {
+    if (session !== state.sessionGeneration) return;
+    if (weekHasPlan) card.replaceChildren(head, h("p", "plan-check-notes", "Plan-Prüfung gerade nicht verfügbar"));
+    else card.remove();
+  });
+  return card;
 }
 
 // The week's last line: the review of a past or running week the server reviews, whose Plan tile
@@ -3246,6 +3339,7 @@ function renderPlanned(trainingCalendar) {
   const week = renderPlannedWeek(view);
   openDefaultPlannedEntry(week);
   root.append(week);
+  if (!root.querySelector(".planned-replan")) root.append(replanCheckCard());
   placePlanRefresh();
   keepCalendarSportVisible(week);
   restorePlannedEntryFocus(root, focusedEntry);
@@ -3317,7 +3411,7 @@ function libraryActions(workout) {
       const result = await api(`/api/library/${encodeURIComponent(id)}/schedule`, { method: "POST", body: JSON.stringify(body) });
       const text = `Eingeplant: ${MOVE_DAY_FORMAT.format(dateFromKey(day))}`;
       libraryReceipts.clear();
-      libraryReceipts.set(id, { text, change: result.change });
+      libraryReceipts.set(id, { text, change: result.change, notes: result.plan_check_notes });
       await globalThis.load?.();
       announcePlanChange(text);
     } catch (error) {
@@ -3391,7 +3485,7 @@ const PLAN_STATUS_LABELS = { draft: "Entwurf", planned: "Geplant", active: "Akti
 
 async function planChanged(text, result) {
   planReceipts.clear();
-  planReceipts.set(String(result.plan_id), { text, change: result.change, changes: result.changes });
+  planReceipts.set(String(result.plan_id), { text, change: result.change, changes: result.changes, notes: result.plan_check_notes });
   await globalThis.load?.();
   announcePlanChange(text);
 }
@@ -3414,6 +3508,7 @@ function planRestoredStatus(plan) {
 function planReceiptLine(status, id, receipt) {
   if (!receipt.changes?.length) return libraryReceiptLine(status, id, receipt, planReceipts);
   status.append(receipt.text, " ", batchUndoButton(receipt.changes, status, () => planReceipts.set(id, { text: "Zurückgenommen." })));
+  appendPlanNotes(status, receipt.notes);
   return status;
 }
 
@@ -3539,6 +3634,7 @@ function archivedLibraryCard(workout) {
 
 function libraryReceiptLine(status, id, receipt, receipts = libraryReceipts) {
   status.append(receipt.text, ...(receipt.change?.id ? plannedMoveUndo(id, receipt, status, receipts) : []));
+  appendPlanNotes(status, receipt.notes);
   return status;
 }
 

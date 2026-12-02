@@ -26,7 +26,7 @@ from backend.sync.garmin_strength_push import WORKOUT_MARKER
 
 # (PAYLOAD_VERSION, sha256 of the canonical JSON of every document below).
 PINNED: Final = (
-    2,
+    3,
     "a4d6ffc116ed563e674f43fae09f777605b24199a41f936b7f80a92741cd1216",
 )
 

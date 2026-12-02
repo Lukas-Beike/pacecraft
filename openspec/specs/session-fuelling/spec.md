@@ -61,3 +61,21 @@ Evidence:
 - `tests/test_activity_detail_contract.py` (summary sweat loss)
 - `tests/test_nutrition_api_and_sync.py` (session fuelling route)
 - `tests/test_nutrition_session_fuelling.py` (read and invalid queries)
+
+### Requirement: SF3 Intake around a session counts by its time
+The intake report of a performed session SHALL count every logged entry with a known time by that time, whatever its meal type: before from four hours ahead of the start (edge included) up to the start, during from the start to the end (both included), after up to two hours past the end. An entry inside another session's window SHALL belong to that session; an entry without a known time SHALL count in none. A session-slot entry attached to the session SHALL keep counting as before or during.
+
+#### Scenario: A snack before a run
+- **WHEN** a snack is logged at 11:50 and the run starts at 12:31
+- **THEN** the report's `before` lists it with `minutes_before` 41; a lunch logged 19 minutes after the run's end is in `after`.
+
+#### Scenario: Two sessions on one day
+- **WHEN** a ride ends at 12:25 and a run starts at 17:30
+- **THEN** an entry at 11:00 counts during the ride only, one at 14:00 is listed after the ride and before the run, marked `shared` in both.
+
+Evidence:
+- `backend/nutrition/session_fuelling.py:timed_intake`
+- `backend/nutrition/session_fuelling.py:session_intake`
+- `tests/test_nutrition_session_fuelling.py::SessionIntakeTests::test_a_snack_before_a_run_is_intake_before_it`
+- `tests/test_nutrition_session_fuelling.py::SessionIntakeTests::test_every_window_edge_belongs_to_exactly_one_side`
+- `tests/test_nutrition_session_fuelling.py::SessionIntakeTests::test_two_sessions_on_one_day_each_take_the_entries_around_them`

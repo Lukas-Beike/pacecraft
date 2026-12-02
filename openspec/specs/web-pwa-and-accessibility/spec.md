@@ -385,6 +385,10 @@ The client SHALL present domain-provided planning, performance, activity, and eq
 - **WHEN** a stored adaptive preview with changes exists
 - **THEN** a card "Plananpassung" above the week lists each changed unit with its day and before and after ("Grundlage 60 min → 40 min") and, for an illness pause, that applying records today's check-in as ill; "Übernehmen" posts `confirmed` and the preview id to `POST /api/planning/replan/apply`, the Coach's local apply under the plan checks (an illness check offers "Trotzdem übernehmen"), and the receipt "Angepasst: n Einheiten" offers "Rückgängig" for all changes at once (`POST /api/change-history/undo-batch`); "Verwerfen" hides it until a newer preview; nothing is written remotely, the Intervals.icu entry of an illness pause stays with the named sync.
 
+#### Scenario: Ask for a fresh replan preview
+- **WHEN** the athlete taps "Plan prüfen" on the card "Plananpassung" under the calendar while no preview is open, or "Neu prüfen" beside "Übernehmen" on a shown preview
+- **THEN** `POST /api/planning/replan/preview` computes and stores a fresh preview from today's check-in, weather and calendar, as the Coach's `preview_adaptive_replan` did, and changes no unit; a preview with changes shows as the card above the week, one without says "keine nötig" (#4404 G10)
+
 #### Scenario: Planned steps as a list
 - **WHEN** the athlete opens a planned unit whose workout has structured steps
 - **THEN** the pane lists one row per step with its zone colour mark, duration or distance, zone, and the target range right-aligned ("110–128 bpm", "≤ 109 bpm", pace in min/km) from the zones in effect on the unit's day; a step without a range shows none; the description keeps only its free text, and the stored workout text and its export stay unchanged.
@@ -817,7 +821,7 @@ Under a Coach reply the client SHALL show its change labels joined by " · ", th
 - **WHEN** a turn reports command receipts
 - **THEN** one toast joins the distinct titles with " · ", failures first and the toast red when one failed; each tool has a fixed German title (for example `save_checkin` is "Tages-Check-in gespeichert"), read-only refresh and sync tools are left out unless they failed, a staged plan is left out when the turn also commits, and only the final plan commit counts
 
-Evidence: `public/coach.js::appendMessageChanges`; `public/coach.js::appendPlanNotes`; `public/coach.js::messageAttachmentLabel`; `public/coach.js::receiptIsVisible`; `public/coach.js::toastCoachReceipts`; `public/coach.js` (`COACH_RECEIPT_LABELS`, `HIDDEN_CHAT_RECEIPT_TOOLS`). Tests: `tests/coach-turn-undo.test.cjs::plan notes render safe labels, dates, evidence and warning emphasis`; `tests/coach-turn-undo.test.cjs::repeated plan notes condense to one line, distribution weeks by their first day (#2617)`; `tests/coach-receipts.test.cjs::a Coach action announces itself in one toast with its failures first`; `tests/coach-receipts.test.cjs::synchronization progress does not create chat cards`; `e2e/coach-plan-notes.spec.js`; `e2e/coach-tool-receipts.spec.js`.
+Evidence: `public/coach.js::appendMessageChanges`; `public/shared.js::appendPlanNotes`; `public/coach.js::messageAttachmentLabel`; `public/coach.js::receiptIsVisible`; `public/coach.js::toastCoachReceipts`; `public/coach.js` (`COACH_RECEIPT_LABELS`, `HIDDEN_CHAT_RECEIPT_TOOLS`). Tests: `tests/coach-turn-undo.test.cjs::plan notes render safe labels, dates, evidence and warning emphasis`; `tests/coach-turn-undo.test.cjs::repeated plan notes condense to one line, distribution weeks by their first day (#2617)`; `tests/coach-receipts.test.cjs::a Coach action announces itself in one toast with its failures first`; `tests/coach-receipts.test.cjs::synchronization progress does not create chat cards`; `e2e/coach-plan-notes.spec.js`; `e2e/coach-tool-receipts.spec.js`.
 
 ### Requirement: Follow-latest and history paging rules
 

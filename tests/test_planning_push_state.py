@@ -458,6 +458,13 @@ class PushStateTests(unittest.TestCase):
                 self.assertEqual(
                     {"intervals": False, "garmin": expected}, payload["push_pending"]
                 )
+        # Garmin waits only for the next 14 days (#4456): from 2026-10-27 the
+        # run's day is the 13th day ahead, from 2026-10-26 the 14th.
+        for today, offered in ((date(2026, 10, 27), True), (date(2026, 10, 26), False)):
+            with self.subTest(today=today):
+                payload = {**RUN}
+                attach_push_state([(row, payload)], baselines, {}, {"r1"}, today=today)
+                self.assertEqual(offered, "garmin" in payload["push_pending"])
 
     def test_the_run_fingerprint_follows_the_cap_the_push_applies(self) -> None:
         # A focus change switches the effective cap on or off: Garmin is pending.

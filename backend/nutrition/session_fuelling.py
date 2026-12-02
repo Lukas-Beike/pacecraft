@@ -138,6 +138,8 @@ def read_session_fuelling(
 
 # A pre-session entry attaches to a start at most this long after it.
 PRE_SESSION_WINDOW: Final = timedelta(hours=4)
+# Intake logged this long after a session's end counts as after it (#4477).
+POST_SESSION_WINDOW: Final = timedelta(hours=2)
 # Carbohydrates are notable below 4/5 of the advised lower bound (more than 20 % under).
 NOTABLE_SHARE: Final = (4, 5)
 SESSION_QUESTION: Final = "Zu welcher Einheit gehört das?"
@@ -231,19 +233,90 @@ def attach(
     return None, [session_brief(session) for session in candidates]
 
 
-def session_intake(
-    session: dict[str, Any], entries: list[dict[str, Any]]
-) -> dict[str, Any]:
-    """Facts on the intake attached to one session; unknown values stay None, never 0.
+def timed_intake(
+    window: tuple[datetime, datetime] | None,
+    entries: Iterable[dict[str, Any]],
+    others: Iterable[dict[str, Any]] = (),
+) -> dict[str, list[dict[str, Any]]]:
+    """The entries of any meal type that lie around a session by their time (#4477).
 
+    ``before`` reaches four hours ahead of the start (the edge included),
+    ``during`` runs from the start to the end (both included) and ``after``
+    two hours past the end. An entry inside another session's window belongs
+    to that session, and an entry without a known time to none. An entry that
+    is after one session and before another is listed in both, marked
+    ``shared``; per day it is one entry.
+    """
+    found: dict[str, list[dict[str, Any]]] = {"before": [], "during": [], "after": []}
+    if window is None:
+        return found
+    elsewhere = [w for w in map(session_window, others) if w]
+    for entry in entries:
+        if not entry.get("logged_time_known", True):
+            continue
+        side, shared = _place(wall_clock(entry["logged_at"]), window, elsewhere)
+        if side:
+            found[side].append({**entry, "shared": True} if shared else entry)
+    return found
+
+
+def _place(
+    moment: datetime,
+    window: tuple[datetime, datetime],
+    elsewhere: list[tuple[datetime, datetime]],
+) -> tuple[str | None, bool]:
+    """Where a time lies around a session (``before``, ``during``, ``after`` or
+    None) and whether another session's report places it too (``shared``)."""
+    side = _side(moment, window, elsewhere)
+    shared = bool(side) and any(
+        _side(moment, other, [window, *(w for w in elsewhere if w is not other)])
+        for other in elsewhere
+    )
+    return side, shared
+
+
+def _side(
+    moment: datetime,
+    window: tuple[datetime, datetime],
+    elsewhere: list[tuple[datetime, datetime]],
+) -> str | None:
+    start, end = window
+    # Without a known duration nothing is known to lie during or after it.
+    known = end > start
+    if known and start <= moment <= end:
+        return "during"
+    if any(w[0] <= moment <= w[1] for w in elsewhere):
+        return None
+    if start - PRE_SESSION_WINDOW <= moment < start:
+        return "before"
+    if known and end < moment <= end + POST_SESSION_WINDOW:
+        return "after"
+    return None
+
+
+def session_intake(
+    session: dict[str, Any],
+    entries: list[dict[str, Any]],
+    timed: Iterable[dict[str, Any]] = (),
+    others: Iterable[dict[str, Any]] = (),
+) -> dict[str, Any]:
+    """Facts on the intake of one session; unknown values stay None, never 0.
+
+    ``entries`` are the slot entries attached to it; ``timed`` the other
+    entries of the days around it, which count by their time whatever their
+    meal type (#4477), ``others`` the day's other sessions.
     ``notable`` is true only when the carbohydrate rate lies more than 20 %
     below the advised lower bound; the none and mouth-rinse steps have no gram
     rate and are never checked.
     """
     window = session_window(session)
+    by_time = timed_intake(window, timed, others)
     seconds = None if window is None else (window[1] - window[0]).total_seconds()
     hours = seconds / 3600 if seconds else None
-    during = [e for e in entries if e["meal_type"] == "during_session"]
+    during = [
+        *(e for e in entries if e["meal_type"] == "during_session"),
+        *by_time["during"],
+    ]
     carbs = _sum_known(e.get("carbs_g") for e in during)
     # An entry without ml counts as 0 ml, e.g. a gel; the report names how many
     # had none (athlete decision 2026-11-16, #3234).
@@ -270,9 +343,26 @@ def session_intake(
             "entries_without_volume": sum(e.get("volume_ml") is None for e in during),
         },
         "before": [
-            {"carbs_g": e.get("carbs_g"), "minutes_before": _minutes_before(window, e)}
-            for e in entries
-            if e["meal_type"] == "pre_session"
+            {
+                "carbs_g": e.get("carbs_g"),
+                "minutes_before": _minutes_before(window, e),
+                **_shared(e),
+            }
+            for e in sorted(
+                [
+                    *(e for e in entries if e["meal_type"] == "pre_session"),
+                    *by_time["before"],
+                ],
+                key=lambda e: wall_clock(e["logged_at"]),
+            )
+        ],
+        "after": [
+            {
+                "carbs_g": e.get("carbs_g"),
+                "minutes_after": _minutes_after(window, e),
+                **_shared(e),
+            }
+            for e in by_time["after"]
         ],
     }
 
@@ -335,6 +425,19 @@ def _sum_known(values: Iterable[Any]) -> float | None:
     if not numbers or any(value is None for value in numbers):
         return None
     return float(sum(numbers))
+
+
+def _shared(entry: dict[str, Any]) -> dict[str, Any]:
+    """``shared: true`` for an entry the report of another session lists too."""
+    return {"shared": True} if entry.get("shared") else {}
+
+
+def _minutes_after(
+    window: tuple[datetime, datetime] | None, entry: dict[str, Any]
+) -> float | None:
+    if window is None or not entry.get("logged_time_known", True):
+        return None
+    return (wall_clock(entry["logged_at"]) - window[1]).total_seconds() / 60
 
 
 def _minutes_before(

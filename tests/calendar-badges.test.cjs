@@ -290,15 +290,16 @@ test("a calendar card keeps its warning and buttons beside the details, not in t
   assert.equal(actions.className, "planned-card-actions");
   assert.deepEqual(interactiveInSummaries(wrapper), []);
   const labels = actions.descendants().filter((node) => node.tag === "button").map((node) => node.textContent);
-  assert.deepEqual(labels, ["Mit Coach besprechen", "V-grip", "Andere…"]);
+  assert.deepEqual(labels, ["Mit Coach besprechen", "V-grip", "Zuordnen"]);
   // While the in-app Coach is off (#4404) the conflict moves the unit; the Coach
   // hand-over is marked so the stylesheet hides it.
   context.inAppCoach = () => false;
   const buttons = context.renderPlannedEntry(entry, "2099-01-02", "2099-01-01", {}, true).children[1]
     .descendants().filter((node) => node.tag === "button");
   // Without its stored version a unit has no day strip, so the hint stands alone.
-  assert.deepEqual(buttons.map((node) => node.textContent), ["V-grip", "Andere…"]);
-  assert.match(buttons[1].className, /\bcoach-only\b/);
+  assert.deepEqual(buttons.map((node) => node.textContent), ["V-grip", "Zuordnen"]);
+  // The field for any other Garmin exercise works without the Coach (#4404 G9).
+  assert.doesNotMatch(buttons[1].className, /\bcoach-only\b/);
   const hint = context.plannedConflict({ ...entry, payload_hash: "h1" }, "2099-01-02");
   const move = hint.descendants().filter((node) => node.tag === "button");
   assert.deepEqual(move.map((node) => node.textContent), ["Verschieben"]);
@@ -311,4 +312,47 @@ test("a competition's pencil and source sit beside its details, not in the summa
   assert.deepEqual(interactiveInSummaries(card), []);
   const row = card.children.find((node) => node.className === "competition-card-source");
   assert.equal(row.descendants().filter((node) => node.tag === "button").length, 1);
+});
+
+test("a planning receipt shows the plan checks' notes the write returned (#4404 G4)", () => {
+  const notes = extractFunctions("shared.js", ["groupPlanNotes", "appendPlanNotes", "weekMonday"], { AppFormat: require("../public/format.js"), document: fakeDocument() });
+  const { libraryReceiptLine } = extractFunctions("plan-views.js", ["libraryReceipts", "libraryReceiptLine"], { appendPlanNotes: notes.appendPlanNotes, document: fakeDocument() });
+  const status = new FakeElement("p");
+  // A planning route returns the findings as the guard made them: the severity sits in the evidence.
+  const notes_ = [
+    { code: "run_spike", blocking: false, dates: ["2099-01-03"], evidence: { severity: "warning" } },
+    { code: "back_to_back_hard", blocking: false, dates: ["2099-01-03"], evidence: {} },
+    { code: "illness_hard", blocking: true, dates: ["2099-01-04"], evidence: {} },
+    { code: "unknown_code", blocking: false, dates: [], evidence: {} },
+  ];
+  libraryReceiptLine(status, "w1", { text: "Eingeplant: Do 4.12.", notes: notes_ });
+  const lines = status.children.filter((node) => node.className?.startsWith?.("message-plan-note"));
+  assert.deepEqual(lines.map((line) => line.className), ["message-plan-note is-warning", "message-plan-note", "message-plan-note is-warning"]);
+  assert.match(textOf(lines[0]), /^Warnung: Laufsprung am .+ \(Beobachtungsstudie, mittlere Evidenz\)\.$/);
+  assert.match(textOf(lines[1]), /^Hinweis: Harte Tage in Folge am .+ \(Praxisbasiert\)\.$/);
+  assert.match(textOf(lines[2]), /^Warnung: Belastung bei Krankheit am /);
+  // Without notes the receipt is its text alone.
+  const plain = new FakeElement("p");
+  libraryReceiptLine(plain, "w1", { text: "Eingeplant: Do 4.12." });
+  assert.equal(plain.children.filter((node) => node.className?.startsWith?.("message-plan-note")).length, 0);
+});
+
+test("the week's plan check takes each finding with its days in that week (#4404 G5)", () => {
+  const { planCheckFindingsOfWeek } = extractFunctions("plan-views.js", ["planCheckFindingsOfWeek"], { addDateKey: (key, days) => new Date(Date.parse(`${key}T00:00:00Z`) + days * 864e5).toISOString().slice(0, 10) });
+  const findings = [
+    { code: "back_to_back_hard", dates: ["2099-01-04", "2099-01-05", "2099-01-12"] },
+    { code: "intensity_distribution", dates: ["2099-01-12", "2099-01-06"] },
+    { code: "load_unknown", dates: [] },
+    { code: "run_spike", dates: ["2099-01-20"] },
+  ];
+  // The week of Monday 2099-01-05: the pair keeps its day in the week, the distribution note
+  // belongs to the week of its first day, an undated finding shows only in this week.
+  assert.deepEqual(JSON.parse(JSON.stringify(planCheckFindingsOfWeek(findings, "2099-01-05", true))), [
+    { code: "back_to_back_hard", dates: ["2099-01-05"] },
+    { code: "load_unknown", dates: [] },
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(planCheckFindingsOfWeek(findings, "2099-01-12", false))), [
+    { code: "back_to_back_hard", dates: ["2099-01-12"] },
+    { code: "intensity_distribution", dates: ["2099-01-12"] },
+  ]);
 });

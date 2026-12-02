@@ -55,9 +55,11 @@ Overview, setup and operations: `README.md`.
   validated, data-preserving migrations; encryption must remain enabled.
 - Coach- or UI-created workouts are local library entries until the
   athlete explicitly syncs them to Intervals.icu. Do not add
-  implicit remote workout writes. Exception: deleting the
-  app's own linked Garmin workouts once their day has passed, after a Garmin
-  refresh (athlete, 2026-11-11, #2185). Named exception (athlete,
+  implicit remote workout writes. Exceptions after a Garmin refresh: the app
+  sends run and strength units of the next 14 days, bounded (athlete,
+  2026-12-01, #4456), and deletes its linked workouts whose day has passed
+  (athlete, 2026-11-11, #2185) or whose unit was deleted or archived, or lies
+  beyond those days (athlete, 2026-12-01, #4456). Named exception (athlete,
   2026-11-17, #3403): saving, changing or removing an entered weight or body fat
   writes, updates or deletes that day's Garmin entry; nothing else is written.
   Named exception (athlete, 2026-11-18, #3559): saving, changing or removing an
@@ -127,7 +129,7 @@ Overview, setup and operations: `README.md`.
   and configuration. Only OpenAI Responses (including compatible
   `OPENAI_BASE_URL` endpoints) or the Anthropic Messages API, explicitly
   selected; no Chat Completions and no cross-provider fallback. There is no
-  in-app voice input: the athlete dictates with the phone keyboard (#3045).
+  in-app voice input (#3045).
 - `APP_VERSION` in `server.py` must match the release tag. Daily release version
   changes require a PR, never a direct protected-`main` push; publishing rejects
   version mismatches.
@@ -164,9 +166,8 @@ scans outgoing commits for secrets and runs the quality ratchet; never bypass ei
 - Never relax a guard, test, or check to make something pass. Report behavior,
   evidence, and unrun checks. Keep temporary plans and reports out of tracked
   source.
-- On the Windows host the shell tool collapses `\\` to `\` even inside a quoted
-  heredoc. Write file content and edit scripts with Write or Edit, never
-  through a heredoc or a `-c` one-liner (#2723).
+- On Windows, write file content and edit scripts with Write or Edit,
+  never through a heredoc or a `-c` one-liner (#2723).
 - Stop line growth: answer a static-analysis finding without splitting a module
   into more files, pass-through classes, or wrapper functions; if it cannot be
   fixed without new indirection, say so in the PR. Every PR description states
@@ -196,12 +197,11 @@ files with the [dependency recipe](docs/dependencies.md).
 
 ### Local runtime (Windows)
 
-Use Docker for application and UI integration (the pinned SQLCipher dependency
-has no Windows wheel) and never bypass encrypted startup. Rebuild the image after
+Use Docker for application and UI integration and never bypass encrypted startup. Rebuild the image after
 application, dependency, or startup changes; keep the data mount, token store,
 and recovery backups when recreating the container, and never use
 `docker rm -v`. `docs/setup.md` is the single runbook for setup and
-Garmin login; development details are in `docs/development.md`.
+Garmin login.
 
 ## Git conventions
 

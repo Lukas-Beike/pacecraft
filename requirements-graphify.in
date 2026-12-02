@@ -1,2 +1,2 @@
-graphifyy[mcp]==0.9.123
+graphifyy[mcp]==0.9.124
 pywin32>=311; sys_platform == "win32"

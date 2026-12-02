@@ -536,6 +536,109 @@ class SessionIntakeTests(unittest.TestCase):
             ),
         )
 
+    def intake(self, session_id):
+        return self.service.session_intake(session_id, DAY)
+
+    def test_a_snack_before_a_run_is_intake_before_it(self):
+        # #4477: a 4Enduranz product logged as a snack at 11:50, run at 12:31.
+        self.store(brief("act_c", "2026-11-14T12:31:00", 3000, "run"))
+        self.log("snack", "11:50")
+        report = self.intake("act_c")
+        self.assertEqual([{"carbs_g": 25, "minutes_before": 41.0}], report["before"])
+        self.assertEqual((0, []), (report["during"]["entries"], report["after"]))
+        # Whatever the meal type, and an unknown time counts nowhere.
+        for meal_type in ("breakfast", "lunch", "dinner"):
+            self.log(meal_type, "12:00")
+        self.log("snack", None)
+        self.assertEqual(4, len(self.intake("act_c")["before"]))
+
+    def test_the_time_decides_during_and_after_whatever_the_meal_type(self):
+        self.store(brief("act_c", "2026-11-14T12:31:00", 3000, "run"))
+        self.log("snack", "12:45", volume_ml=500)
+        self.log("lunch", "13:40")
+        report = self.intake("act_c")
+        # The run lasts 50 min, ends 13:21: 25 g during, the lunch 19 min after.
+        self.assertEqual(
+            (1, 25.0, 500.0),
+            tuple(report["during"][k] for k in ("entries", "carbs_g", "volume_ml")),
+        )
+        self.assertEqual([{"carbs_g": 25, "minutes_after": 19.0}], report["after"])
+
+    def test_every_window_edge_belongs_to_exactly_one_side(self):
+        self.store(RUN)  # 17:30 to 18:30
+        for time in ("13:29", "13:30", "17:30", "18:30", "18:31", "20:30", "20:31"):
+            self.log("snack", time)
+        report = self.intake("act_b")
+        # Four hours ahead is in, a minute more is out; the start and the end
+        # are during; two hours after the end is in, a minute more is out.
+        self.assertEqual([240.0], [e["minutes_before"] for e in report["before"]])
+        self.assertEqual(2, report["during"]["entries"])
+        self.assertEqual([1.0, 120.0], [e["minutes_after"] for e in report["after"]])
+
+    def test_two_sessions_on_one_day_each_take_the_entries_around_them(self):
+        self.store(RIDE, RUN)  # 09:15 to 12:25, 17:30 to 18:30
+        for time in ("08:30", "11:00", "13:00", "14:00", "17:45"):
+            self.log("snack", time)
+        ride, run = self.intake("act_a"), self.intake("act_b")
+        self.assertEqual([45.0], [e["minutes_before"] for e in ride["before"]])
+        self.assertEqual(1, ride["during"]["entries"])
+        # 13:00 and 14:00 follow the ride (35 and 95 min); only 14:00 is within
+        # four hours of the run. 11:00 lies inside the ride, so not before the run.
+        self.assertEqual([35.0, 95.0], [e["minutes_after"] for e in ride["after"]])
+        self.assertEqual([210.0], [e["minutes_before"] for e in run["before"]])
+        self.assertEqual(1, run["during"]["entries"])
+        # The 14:00 snack is after the ride and before the run: listed in both,
+        # marked shared; the 13:00 one and the 08:30 one are not.
+        self.assertEqual([False, True], ["shared" in e for e in ride["after"]])
+        self.assertEqual([True], [e.get("shared") for e in run["before"]])
+        self.assertNotIn("shared", ride["before"][0])
+
+    def test_a_slot_entry_of_a_hidden_session_counts_by_its_time(self):
+        self.store(RIDE)
+        self.log("during_session", "10:30")  # attached to the ride
+        self.assertEqual(1, self.intake("act_a")["during"]["entries"])
+        # The ride is hidden; the gel reads as unattached and counts by its
+        # time for the session that now holds 10:30.
+        self.set_state("act_a", "hidden")
+        self.store(brief("act_d", "2026-11-14T10:00:00", 3600))
+        self.assertEqual(1, self.intake("act_d")["during"]["entries"])
+
+    def test_an_entry_two_reports_place_is_shared_exactly_then(self):
+        # A gel at 10:00 lies within four hours before both sessions.
+        self.store(
+            brief("act_e", "2026-11-14T11:00:00", 1800),
+            brief("act_f", "2026-11-14T13:00:00", 1800, "run"),
+        )
+        self.log("snack", "10:00")
+        for session_id in ("act_e", "act_f"):
+            self.assertEqual(
+                [True], [e.get("shared") for e in self.intake(session_id)["before"]]
+            )
+
+    def test_a_session_without_a_duration_shares_nothing_after_it(self):
+        # No end is known, so no "after" lists the 12:30 snack: not shared.
+        self.store(
+            brief("act_g", "2026-11-14T12:00:00", None),
+            brief("act_f", "2026-11-14T13:00:00", 1800, "run"),
+        )
+        self.log("snack", "12:30")
+        self.assertEqual(
+            [(30.0, None)],
+            [
+                (e["minutes_before"], e.get("shared"))
+                for e in self.intake("act_f")["before"]
+            ],
+        )
+
+    def test_a_slot_entry_keeps_its_session_and_counts_once(self):
+        self.store(RIDE, RUN)
+        self.log("pre_session", "17:00")
+        self.log("snack", "17:00")
+        # The slot entry belongs to the run the athlete's picker or the attach
+        # rule chose; the ride, whose window is long over, takes neither.
+        self.assertEqual(2, len(self.intake("act_b")["before"]))
+        self.assertEqual([], self.intake("act_a")["before"])
+
     def test_day_summary_lists_the_sessions_and_each_slot_entrys_session(self):
         self.store(RIDE, RUN)
         attached = self.log("during_session", "10:30")
@@ -671,6 +774,30 @@ class SessionIntakeReportTests(unittest.TestCase):
             ride, [self.entry("pre_session", 60, at="2026-11-14T08:45:00+01:00")]
         )
         self.assertEqual(30.0, report["before"][0]["minutes_before"])
+
+    def test_before_lists_slot_and_timed_entries_in_the_order_they_were_eaten(self):
+        ride = brief("act_a", "2026-11-14T09:15:00", 10800)
+        report = session_intake(
+            ride,
+            [self.entry("pre_session", 60, at="2026-11-14T08:45:00")],
+            [self.entry("snack", 20, at="2026-11-14T08:00:00")],
+        )
+        self.assertEqual([75.0, 30.0], [e["minutes_before"] for e in report["before"]])
+
+    def test_without_a_known_duration_nothing_lies_during_or_after(self):
+        ride = brief("act_a", "2026-11-14T09:15:00", None)
+        report = session_intake(
+            ride,
+            [],
+            [
+                self.entry("snack", 20, at="2026-11-14T09:35:00"),
+                self.entry("snack", 20, at="2026-11-14T08:35:00"),
+            ],
+        )
+        self.assertEqual(
+            (1, 0, []),
+            (len(report["before"]), report["during"]["entries"], report["after"]),
+        )
 
 
 if __name__ == "__main__":

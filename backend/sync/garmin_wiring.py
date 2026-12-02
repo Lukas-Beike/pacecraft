@@ -79,6 +79,8 @@ class GarminServices:
     wellness_history_service: Callable[[], GarminWellnessHistoryService]
     stream_backfill_service: Callable[[], StreamBackfillService]
     projection_service: Callable[[], GarminProjectionService]
+    # The one-time clean-up of the app's own Garmin workouts (#4456).
+    own_cleanup: Callable[[], Any]
 
 
 @contextmanager
@@ -101,6 +103,23 @@ def _datetime_now() -> datetime:
     return datetime.now(UTC)
 
 
+def _completed_today(ctx: AppContext, today: date) -> set[str]:
+    """Today's units a recorded activity completed, as the calendar matches
+    them; the automatic Garmin send leaves them (#4456)."""
+    from backend.activities.matching import match_planned_workouts
+    from backend.calendar.canonical import canonical_planned_workouts
+    from backend.planning.plan_guard_service import read_completed
+
+    planned = canonical_planned_workouts(
+        ctx.planning.planned_unit().list_between(today, today)
+    )
+    activities = read_completed(ctx.database(), ctx.canonical_read, today, 1)
+    return {
+        str(planned[index].get("local_id") or "")
+        for index in match_planned_workouts(planned, activities)
+    }
+
+
 def build_garmin(
     ctx: AppContext,
     *,
@@ -115,12 +134,14 @@ def build_garmin(
     metric_export: Callable[[], dict[str, Any] | None],
     tokens: Any,
     run_zones: Callable[[], Callable[[Mapping[str, Any]], ZoneSettings | None]],
+    illness_unit_ids: Callable[[], set[str]] = set,
 ) -> GarminServices:
     """Garmin services over the live context.
 
     The composition root passes the data root, the history bounds, the sync state
     and daily marker lookups, the Garmin resync gate, the lock wait, the metric
-    export hook, the token store and the run zone lookup.
+    export hook, the token store, the run zone lookup and the units a plan
+    check flags for an illness, which the automatic send leaves (#4456).
     """
     utc_now = runtime_clock.utc_now
     # One change check and one reader per configuration, so the cadence
@@ -198,6 +219,20 @@ def build_garmin(
             gate=resync_gate,
             write_ready=sdk_write_ready_now,
             run_zones=run_zones,
+            auto_candidates=lambda: ctx.planning.planned_unit().list(
+                1000, future_only=True, push_state=True
+            ),
+            illness_unit_ids=illness_unit_ids,
+            completed_unit_ids=lambda: _completed_today(ctx, local_today()),
+            own_cleanup=own_cleanup(),
+        )
+
+    def own_cleanup() -> Any:
+        """The one-time clean-up of the app's own Garmin workouts (#4456)."""
+        from backend.sync.garmin_own_cleanup import GarminOwnCleanup
+
+        return GarminOwnCleanup(
+            database_manager=ctx.database, today=local_today, now=_datetime_now
         )
 
     def body_push_service() -> Any:
@@ -427,4 +462,5 @@ def build_garmin(
         wellness_history_service,
         stream_backfill_service,
         projection_service,
+        own_cleanup,
     )
