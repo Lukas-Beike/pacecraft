@@ -21,6 +21,7 @@ from backend.calendar.external import ExternalCalendarReader
 from backend.canonical.garmin_payload import RETIRED_SNAPSHOT_KEY, STATE_KEY
 from backend.canonical.vocabulary import ProviderId
 from backend.coach.auto_turns import diagnostics as automatic_turn_diagnostics
+from backend.coach.mcp_credentials import stored_scope_counts
 from backend.coach.mcp_surface import SKILL_VERSION
 from backend.coach.morning import MorningCheckinStateService
 from backend.config import DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_OPENAI_BASE_URL, Config
@@ -172,10 +173,16 @@ _PAYLOAD_KEYS = (STATE_KEY, RETIRED_SNAPSHOT_KEY, DIAGNOSTIC_CAPTURE_ENTRIES_KEY
 
 
 def _mcp_summary(deps: DiagnosticReportDependencies, db: Any) -> dict[str, Any]:
-    """MCP use since start, today's budget use and the skill version (#4401)."""
+    """MCP use since start, today's budget use, the stored accesses per level
+    (#4519) and the skill version (#4401)."""
     usage = deps.mcp_usage() if deps.mcp_usage else {}
     budget = deps.mcp_budget_use(db) if deps.mcp_budget_use else {}
-    return {**usage, "budget_use": budget, "skill_version": SKILL_VERSION}
+    return {
+        **usage,
+        "budget_use": budget,
+        "credentials_by_scope": stored_scope_counts(deps.key_values, db),
+        "skill_version": SKILL_VERSION,
+    }
 
 
 class DiagnosticReportService:

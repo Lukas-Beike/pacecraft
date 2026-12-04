@@ -110,7 +110,8 @@ class McpWriteTests(unittest.TestCase):
         self.cancel_queued = service._limits.cancel_queued
         self.pushes: list[Any] = []
         self.service = service
-        service._limits = _limits(self, "read_write")
+        # Schreibend, the one writing level (#4519).
+        service._limits = _limits(self, "full")
 
     def call(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         return self.service.call(CREDENTIAL, PEER, name, arguments)
@@ -134,7 +135,7 @@ class McpWriteTests(unittest.TestCase):
 
     def test_the_server_sets_provenance_and_never_a_remote_write(self) -> None:
         # A full credential sets its sync fields only on its sync tools (#4402).
-        for authority in ("read_write", "full"):
+        for authority in ("full",):
             with self.subTest(authority=authority):
                 self.service._limits = _limits(self, authority)
                 arguments = _meal(f"Synthetic pasta {authority}")
@@ -425,7 +426,7 @@ class McpWriteTests(unittest.TestCase):
             reads,
             packs=lambda: McpContextPacks(reads, lambda: date(2026, 9, 7)),
         )
-        pack = surface.call("read_write", "read_context_pack", {"task": "meals"})
+        pack = surface.call("full", "read_context_pack", {"task": "meals"})
         listed = {p["id"] for p in pack["facts"]["diary"]["products"]}
         self.assertTrue({tomatoes["id"], oats["id"]} <= listed)
         with patch.object(FoodDatabaseService, "lookup") as external:
@@ -484,7 +485,6 @@ class McpWriteTests(unittest.TestCase):
         self.assertNotIn("saved_products_available", again)
 
     def test_external_food_calls_are_limited_per_hour(self) -> None:
-        self.service._limits = _limits(self, "read_write")
         food = [self.service._rate_limited("lookup_food") for _ in range(31)]
         self.assertEqual(food.count(False), 30)
         self.assertTrue(food[-1])
@@ -524,7 +524,7 @@ class McpWriteTests(unittest.TestCase):
         before = _planning_rows()
         unnamed = self.call("replace_training_plan", _replace(["local_plan"]))
         self.assertEqual(unnamed["gate_reason"], "impact_not_confirmed")
-        # The same call over a read_write credential is no full call.
+        # A former read_write authority is no writing one (#4519): nothing runs.
         self.service._limits = _limits(self, "read_write")
         denied = self.call("replace_training_plan", _replace([f"training_plan:{plan}"]))
         self.assertEqual(denied["status"], "not_performed")
@@ -781,7 +781,7 @@ class McpWriteTests(unittest.TestCase):
         before = _planning_rows()
         denied = self.call("replace_training_plan", _replace([f"training_plan:{plan}"]))
         self.assertEqual(denied["gate_reason"], "cap_exceeded")
-        self.assertIn("Vollzugriff-Limit", denied["message"])
+        self.assertIn("MCP-Limit der letzten 24 Stunden", denied["message"])
         self.assertEqual(_planning_rows(), before)
         self.assertEqual(
             [push.body for push in self.pushes], ["Über MCP: Limit erreicht"]
@@ -902,9 +902,11 @@ class McpWriteTests(unittest.TestCase):
         self,
     ) -> None:
         _race("r1", "2026-09-20")
-        # Schreiben names no sync: the Coach's request check refuses it.
+        # A former read_write authority names no sync (#4519).
+        self.service._limits = _limits(self, "read_write")
         denied = self.call("sync_competitions", _sync())
-        self.assertEqual(denied["reason"], "remote_scope_denied")
+        self.assertIs(denied["ok"], False)
+        self.assertEqual(_jobs(), {})
         _full(self)
         plan = _old_plan()
         replaced = self.call(
@@ -950,8 +952,8 @@ class McpWriteTests(unittest.TestCase):
         }
         self.assertTrue(turns[bulk_turn]["undoable"])
         job = synced["sync_job_id"]
-        # Any writing access reads that job, as status and counts only.
-        for authority in ("read_write", "full"):
+        # The writing access reads that job, as status and counts only.
+        for authority in ("full",):
             self.service._limits = _limits(self, authority)
             seen = self.call("get_sync_job", {"job_id": job})["job"]
             self.assertEqual(
@@ -1012,6 +1014,7 @@ class McpWriteTests(unittest.TestCase):
     def test_a_full_refresh_keeps_its_step_without_a_push_or_a_full_resync(
         self,
     ) -> None:
+        self.service._limits = _limits(self, "read_write")
         self.assertEqual(
             self.call("start_provider_refresh", _refresh())["gate_reason"],
             "mcp_scope_denied",
@@ -1042,7 +1045,7 @@ class McpWriteTests(unittest.TestCase):
                 },
             )
 
-        for authority in ("read_write", "full"):
+        for authority in ("full",):
             with self.subTest(authority=authority):
                 self.service._limits = _limits(self, authority)
                 self.assertTrue(checkin(illness=f"Erkältung {authority}")["ok"])
@@ -1108,9 +1111,11 @@ class McpWriteTests(unittest.TestCase):
         self,
     ) -> None:
         self.assertTrue(self.checkin(illness="Erkältung")["ok"])
-        # read_write never names one, whatever the effect.
+        # A former read_write authority names none, whatever the effect (#4519).
+        self.service._limits = _limits(self, "read_write")
         refused = self.checkin(illness_action="end", clear_fields=["illness"])
-        self.assertEqual(refused["gate_reason"], "illness_action_mismatch")
+        self.assertIs(refused["ok"], False)
+        self.assertEqual(_checkin_illness(), "Erkältung")
         _full(self)
         for name, arguments in (
             # A value that is no string is refused before any lookup.

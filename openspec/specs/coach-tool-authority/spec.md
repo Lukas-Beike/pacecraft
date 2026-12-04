@@ -787,7 +787,7 @@ Evidence: `backend/coach/profile_update.py:CoachProfileUpdateService.apply`, `ba
 The system SHALL treat a Coach tool call over MCP as its own origin (athlete decision 2026-11-30, #4389): the athlete's MCP credential replaces the stored athlete message only for offered ordinary local writes without delete or bulk impact and the body push of the named exceptions #3403/#3559; the authority is marked `mcp_origin`, never `athlete_started`, and has no classifier, remote request or approval.
 
 #### Scenario: Ordinary local write over MCP
-- **WHEN** an MCP call with a `read_write` credential makes an offered local write within the MCP budgets
+- **WHEN** an MCP call with a `full` credential ("Schreibend", #4519) makes an offered local write within the MCP budgets
 - **THEN** `check_write` admits it under the MCP authority and the Coach's scope, object, period and plan checks still apply
 
 #### Scenario: Guard that does not know MCP
@@ -873,9 +873,9 @@ The system SHALL let the full MCP authority confirm DELETE impact only for the (
 - **WHEN** the matrix runs every named pair and every removing alias of the gate (`_REMOVING_ACTIONS`, `_ARCHIVED_STATUSES`, the delete tools, replace, forget, cleanup) against `read_write` and `full`
 - **THEN** only the named pairs pass, and only for `full`; `read` offers no write tool
 
-#### Scenario: read_write unchanged
-- **WHEN** a `read_write` MCP credential calls a delete, an archive or an illness action
-- **THEN** it is denied as before
+#### Scenario: A former read_write credential only reads (#4519)
+- **WHEN** a stored `read_write` MCP credential calls a delete, an archive, an illness action or any other write
+- **THEN** it is denied: the credential has no writing authority and its tool list holds the read tools only
 
 Evidence:
 - `backend/coach/tool_specs.py:MCP_SCOPES`

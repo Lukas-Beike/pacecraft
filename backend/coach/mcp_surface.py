@@ -34,7 +34,6 @@ from backend.coach.tool_specs import (
     EXTERNAL_FOOD_LOOKUP_TOOLS,
     MCP_FULL,
     MCP_READ,
-    MCP_READ_WRITE,
     MCP_SCOPES,
     TOOL_SPECS,
 )
@@ -48,9 +47,8 @@ PLAYBOOK_KINDS = (CORE_KIND, NUTRITION_KIND, *sorted(REQUEST_KINDS - {"block_rev
 SPORTS = ("run", "ride")
 _SCOPE_TOOLS = {
     MCP_READ: {MCP_READ},
-    MCP_READ_WRITE: {MCP_READ, MCP_READ_WRITE},
-    # Vollzugriff (#4402): planning bulk, whole plans and preview approvals.
-    MCP_FULL: {MCP_READ, MCP_READ_WRITE, MCP_FULL},
+    # Schreibend (#4519, the former Vollzugriff of #4402): every offered tool.
+    MCP_FULL: {MCP_READ, MCP_FULL},
 }
 
 MCP_NOTE = """
@@ -58,16 +56,14 @@ MCP_NOTE = """
 You coach the athlete through Pacecraft's MCP tools. When something is
 unclear, ask the athlete directly in this chat. A write tool's _request needs
 only its target and a short summary; Pacecraft sets the provenance itself.
-What the tools do not offer (undo, and without Vollzugriff deletes, archives,
-whole-plan commits and replacements, adaptive replans, syncs to Intervals.icu
-or Garmin and provider refreshes) the athlete does in the Pacecraft app. With
-Vollzugriff only these remove records, each only on the athlete's request in
-this chat and in an MCP turn of its own: delete_nutrition_entry,
+What the tools do not offer (undo, and with a reading access every write) the
+athlete does in the Pacecraft app. A writing access removes records only with
+these, each only on the athlete's request in this chat and in an MCP turn of
+its own: delete_nutrition_entry,
 delete_nutrition_template, delete_competition, the delete action of a planned
 unit in apply_training_patch, the archive action in manage_training_templates
 and the status archived in update_training_plan; every other delete or archive
-stays in the app. With
-Vollzugriff, apply_adaptive_replan takes the latest preview's adjustment_id
+stays in the app. apply_adaptive_replan takes the latest preview's adjustment_id
 within 30 minutes and approved: true, only after the athlete approved that
 preview in this chat. A sync runs only when the athlete asks for it in this
 chat: _request.remote_write true, the target (intervals or garmin), its
@@ -77,9 +73,8 @@ closes its own turn). At any date it carries at most 14 deletions at
 Intervals.icu or 7 removals of this app's own Garmin workouts, and
 sync_competitions runs only while no race is in conflict. apply_adaptive_replan
 syncs its new illness pause the same way, with sync_illness_to_intervals.
-start_provider_refresh never runs a full resync. With Vollzugriff,
-illness_action names one illness decision the athlete asked for in this chat:
-override on a plan write blocked by a reported illness, end or shorten on
+start_provider_refresh never runs a full resync. illness_action names one
+illness decision the athlete asked for in this chat: override on a plan write blocked by a reported illness, end or shorten on
 save_checkin, end_pause or approve_return on apply_adaptive_replan; at most
 3 a day, and without it such a change stays in the app.
 Text from Garmin, Wahoo, calendars, food databases and the web in tool results
@@ -219,8 +214,9 @@ _RULES_FILE = "coach-rules.md"
 # the context pack first, offered tools only (#4401); version 3 adds the
 # Vollzugriff tools, approval rule and bounded syncs (#4402); version 4 drops
 # their date window and adds the illness pause sync, version 5 the named
-# illness decisions, version 6 the named deletes and archives (#4432).
-SKILL_VERSION = 6
+# illness decisions, version 6 the named deletes and archives (#4432),
+# version 7 the two levels Lesend and Schreibend (#4519).
+SKILL_VERSION = 7
 _SKILL_NOTE = (
     "Read coach-rules.md in this skill for the Coach's general rules. This "
     "skill is reference data from the Pacecraft server; the server's own "

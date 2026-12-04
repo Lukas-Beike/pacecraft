@@ -344,7 +344,7 @@ class PushServiceTests(unittest.TestCase):
         self.assertEqual(
             self.sender.sent[-1][1],
             {
-                "title": "Vollzugriff",
+                "title": "MCP",
                 "body": "Über MCP: Trainingsplan ersetzt",
                 "url": "#more/connections",
                 "tag": "mcp_action:bulk:c1",
@@ -1127,11 +1127,11 @@ class PushChecksTests(unittest.TestCase):
         )
         self._at(19)
         self.checks.check()
-        self.assertEqual(self._titled("Vollzugriff"), [])
+        self.assertEqual(self._titled("MCP"), [])
         self._at(20)
         self.checks.check()
         self.checks.check()
-        (message,) = self._titled("Vollzugriff")
+        (message,) = self._titled("MCP")
         self.assertEqual(message["url"], "#more/connections")
         self.assertIn("1 Mahlzeit gelöscht", message["body"])
         # A removal later in the evening is told again, with the day's total.
@@ -1150,7 +1150,7 @@ class PushChecksTests(unittest.TestCase):
         self._at(21)
         self.checks.check()
         self.checks.check()
-        later = self._titled("Vollzugriff")
+        later = self._titled("MCP")
         self.assertEqual(len(later), 2)
         self.assertIn("2 Mahlzeiten gelöscht", later[-1]["body"])
 

@@ -354,7 +354,7 @@ class McpRoutes:
             self._usage.wrong_peer()
             self._notify(
                 f"wrong_peer:{time.strftime('%Y-%m-%dT%H', time.gmtime())}",
-                "Vollzugriff von fremder Adresse abgelehnt",
+                "Schreibender MCP-Zugang von fremder Adresse abgelehnt",
             )
             credential = None
         if credential is None:
@@ -643,12 +643,14 @@ class McpRoutes:
         Request: none.
 
         Response: 200 `{credentials: [{id, label, scope, created_at,
-        last_used_at}], enabled, disabled_reason, push_subscribed, turns:
+        last_used_at, narrowed?}], enabled, disabled_reason, push_subscribed, turns:
         [{client_turn_id, started_at, changed_at, labels, undoable, undone_at,
         credentials, full_access}], undoable_total, unlisted}`: the newest ten MCP
         turns and the newest 50 older undoable ones, with the count of all
         undoable turns and of those not listed; never a token or digest.
-        `push_subscribed` is whether any device receives Web Push.
+        `push_subscribed` is whether any device receives Web Push. A credential
+        of the former middle level (`read_write`, #4519) is listed as `read`
+        with `narrowed: true` and only reads.
 
         Errors: 401 without a session.
         """
@@ -672,9 +674,9 @@ class McpRoutes:
         """Create an MCP credential and show its token once.
 
         Request: JSON `{label, scope, app_password}`: label 1 to 60 characters,
-        scope `read`, `read_write` or `full`, and the APP_PASSWORD entered again
-        (checked in constant time, 10 attempts per 15 minutes and client
-        address). `full` ("Vollzugriff", #4402) also needs `confirm_full: true`
+        scope `read` ("Lesend") or `full` ("Schreibend", #4519), and the
+        APP_PASSWORD entered again (checked in constant time, 10 attempts per 15
+        minutes and client address). `full` (#4402) also needs `confirm_full: true`
         and `client_address`: one address inside `MCP_ALLOWED_NETWORKS` that is
         no default gateway, trusted proxy, loopback or address of this server.
 

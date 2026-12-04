@@ -473,8 +473,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # Web Push reads its counts and subscriptions, two more (#3914).
         # The sleep key names read their state, one more (#4017), and the one-time
         # Garmin store its state, one more (#4135). The automatic Coach turns
-        # read their counts, one more (#4274).
-        self.assertEqual(self.key_values.get.call_count, 27)
+        # read their counts, one more (#4274). The MCP credentials per level
+        # (#4519), one more.
+        self.assertEqual(self.key_values.get.call_count, 28)
 
     def test_storage_and_recovery_copies_are_sizes_and_ages_only(self):
         # Stat only: sizes, free space and the newest copy's age; no name or path.
