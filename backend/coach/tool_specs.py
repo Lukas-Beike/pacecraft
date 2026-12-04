@@ -15,10 +15,10 @@ from dataclasses import dataclass
 READ = "read"
 CONTROL = "control"
 # The MCP credential scope that offers a tool (#4389); a tool without one is
-# never offered over MCP, so a new tool stays excluded until reviewed.
+# never offered over MCP, so a new tool stays excluded until reviewed. Two
+# levels (#4519): "Lesend" reads, "Schreibend" (the former Vollzugriff,
+# #4402) also writes under the full-scope rules.
 MCP_READ = "read"
-MCP_READ_WRITE = "read_write"
-# Vollzugriff (#4402): planning bulk, whole plans and a named preview approval.
 MCP_FULL = "full"
 PROVIDER_READ_JOB = "provider_read_job"
 REMOTE_WRITE = "remote_write"
@@ -176,7 +176,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     _read(
         "get_sync_job",
         SYNC,
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=("coach-context-and-provenance/CP6",),
     ),
     # It contacts the provider (a Garmin check logs in), so it is no plain read:
@@ -213,13 +213,13 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     _read(
         "lookup_food",
         external_food_lookup=True,
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=(CA1, "coach-context-and-provenance/CP8"),
     ),
     _read(
         "calculate_food_nutrition",
         external_food_lookup=True,
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=(CA1, CA2),
     ),
     ToolSpec(
@@ -237,7 +237,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=CHECKIN,
         done="Tages-Check-in gespeichert",
         action="Tages-Check-in speichern",
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=(
             "athlete-profile-and-checkins/AP4",
             "athlete-profile-and-checkins/AP5",
@@ -250,7 +250,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=CHECKIN,
         done="Aktivitätsfeedback gespeichert",
         action="Aktivitätsfeedback speichern",
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=("athlete-profile-and-checkins/AP7",),
     ),
     ToolSpec(
@@ -268,7 +268,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=COMPETITION,
         done="Wettkampf gespeichert",
         action="Wettkampf speichern",
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=("competitions-and-seasons/CS1", "competitions-and-seasons/CS2"),
     ),
     ToolSpec(
@@ -288,7 +288,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         done="Mahlzeitvorlage gespeichert",
         action="Mahlzeitvorlage speichern",
         external_food_lookup=True,
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=(CA6, "coach-tool-authority/CA10"),
     ),
     ToolSpec(
@@ -298,7 +298,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         done="Produkt lokal gespeichert",
         action="Produkt lokal speichern",
         external_food_lookup=True,
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=(CA6, "coach-tool-authority/CA10"),
     ),
     ToolSpec(
@@ -350,7 +350,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=NUTRITION,
         done="Verzehr gespeichert",
         action="Verzehr erfassen",
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=(CA2, "coach-tool-authority/CA9"),
     ),
     ToolSpec(
@@ -359,7 +359,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=NUTRITION,
         done="Ernährungseintrag gespeichert",
         action="Ernährungseintrag speichern",
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=(
             CA2,
             "coach-tool-authority/CA3",
@@ -372,7 +372,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=NUTRITION,
         done="Ernährungseintrag korrigiert",
         action="Ernährungseintrag korrigieren",
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=(CA2, "coach-tool-authority/CA3"),
     ),
     ToolSpec(
@@ -391,7 +391,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=BODY,
         done="Körperwert gespeichert",
         action="Körperwert speichern",
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=(BODY_ENTRIES,),
     ),
     ToolSpec(
@@ -409,7 +409,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=BODY,
         done="Hautfalten gespeichert",
         action="Hautfalten speichern",
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=(BODY_ENTRIES,),
     ),
     ToolSpec(
@@ -470,7 +470,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=PROFILE,
         done="Aufzeichnungen bestätigt",
         action="Aufzeichnungen bestätigen",
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=(
             ATHLETE_SESSION_CORRECTIONS,
             CA2,
@@ -584,7 +584,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         action="Geplante Einheiten anpassen",
         record_lists=("changes", "workouts"),
         plan_checked=True,
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=("training-plans-and-adaptation/TP5", CA2),
     ),
     ToolSpec(
@@ -594,7 +594,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         done="Trainingsvorlagen bearbeitet",
         action="Trainingsvorlagen bearbeiten",
         record_lists=("templates",),
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=(
             "training-library/TL1",
             "training-library/TL2",
@@ -609,7 +609,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         action="Vorlagen einplanen",
         record_lists=("entries",),
         plan_checked=True,
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=("training-library/TL3", "training-library/TL4"),
     ),
     ToolSpec(
@@ -713,7 +713,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=PLANNING,
         done="Planinformationen bearbeitet",
         action="Planinformationen bearbeiten",
-        mcp=MCP_READ_WRITE,
+        mcp=MCP_FULL,
         requirements=("training-plans-and-adaptation/TP4", CA4),
     ),
     ToolSpec(

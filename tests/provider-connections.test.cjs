@@ -528,7 +528,7 @@ test("credential changes invalidate pending GET and POST status results", async 
   }
 });
 
-test("a Vollzugriff credential shows its marked chip and its client", () => {
+test("a Schreibend credential shows its marked chip and its client", () => {
   const harness = loadProviderConnections();
   const { context, fn } = harness;
   context.h = (tag, props, ...children) => ({ tag, props, children: children.flat() });
@@ -541,8 +541,13 @@ test("a Vollzugriff credential shows its marked chip and its client", () => {
   const [head, meta] = row.children[0].children;
   const chip = head.children[1];
   assert.equal(chip.props, "credential-source is-full");
-  assert.deepEqual(chip.children, ["Vollzugriff"]);
+  assert.deepEqual(chip.children, ["Schreibend"]);
   assert.deepEqual(meta.children, ["Erstellt T(2026-12-01T07:00:00+00:00) · noch nicht benutzt · 192.168.1.30"]);
+  // A key of the former middle level reads only and says so (#4519).
+  const narrowed = fn("mcpCredentialRow")({ id: "b2c3d4e5", label: "Handy", scope: "read", narrowed: true, created_at: "2026-11-30T07:00:00+00:00" });
+  const narrowedChip = narrowed.children[0].children[0].children[1];
+  assert.equal(narrowedChip.props, "credential-source");
+  assert.deepEqual(narrowedChip.children, ["Lesend (früher Schreiben)"]);
 });
 
 test("the MCP card lists recent operations with the Coach receipt line and names", () => {
@@ -560,7 +565,7 @@ test("the MCP card lists recent operations with the Coach receipt line and names
   element("mcpTurnList").replaceChildren = (...children) => { rows = children; };
   fn("renderMcpCredentials")({
     enabled: true,
-    credentials: [{ id: "a1b2c3d4", label: "Handy", scope: "read_write", created_at: "2026-11-30T07:00:00+00:00" }],
+    credentials: [{ id: "a1b2c3d4", label: "Handy", scope: "full", created_at: "2026-11-30T07:00:00+00:00" }],
     turns: [
       { client_turn_id: "mcp:1", changed_at: "2026-11-30T07:42:00+00:00", labels: ["Ernährungseintrag gespeichert"], undoable: true, undone_at: null, credentials: ["a1b2c3d4", "00000000"] },
       { client_turn_id: "mcp:2", changed_at: "2026-11-29T19:10:00+00:00", labels: ["Feedback gespeichert"], undoable: false, undone_at: "2026-11-29T20:00:00+00:00", credentials: [] },
@@ -578,7 +583,7 @@ test("the MCP card lists recent operations with the Coach receipt line and names
   assert.equal(element("mcpTurns").hidden, true);
 });
 
-test("a Vollzugriff turn is marked and the card warns without a push device", () => {
+test("a turn names its time and access, and the card warns without a push device", () => {
   const harness = loadProviderConnections();
   const { context, element, fn } = harness;
   context.h = (tag, props, ...children) => ({ tag, props, children: children.flat() });
@@ -590,11 +595,12 @@ test("a Vollzugriff turn is marked and the card warns without a push device", ()
   const full = { id: "a1b2c3d4", label: "Desktop", scope: "full", created_at: "2026-12-01T07:00:00+00:00" };
   const turn = { client_turn_id: "mcp:1", changed_at: "2026-12-01T07:42:00+00:00", labels: ["Trainingsplan ersetzt"], undoable: true, credentials: ["a1b2c3d4"], full_access: true };
   fn("renderMcpCredentials")({ enabled: true, push_subscribed: false, credentials: [full], turns: [turn] });
-  assert.deepEqual(rows[0].children[0].children, ["T(2026-12-01T07:42:00+00:00) · Desktop · Vollzugriff"]);
+  // One writing level (#4519): no level word on the turn.
+  assert.deepEqual(rows[0].children[0].children, ["T(2026-12-01T07:42:00+00:00) · Desktop"]);
   assert.equal(element("mcpPushWarning").hidden, false);
   fn("renderMcpCredentials")({ enabled: true, push_subscribed: true, credentials: [full], turns: [] });
   assert.equal(element("mcpPushWarning").hidden, true);
-  fn("renderMcpCredentials")({ enabled: true, push_subscribed: false, credentials: [{ ...full, scope: "read_write" }], turns: [] });
+  fn("renderMcpCredentials")({ enabled: true, push_subscribed: false, credentials: [{ ...full, scope: "read", narrowed: true }], turns: [] });
   assert.equal(element("mcpPushWarning").hidden, true);
 });
 

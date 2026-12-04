@@ -94,7 +94,7 @@ _MORE = {
     ),
     "meals": (
         "read_nutrition with start and end for a range; lookup_food and "
-        "calculate_food_nutrition (Schreiben) for new foods"
+        "calculate_food_nutrition (Schreibend) for new foods"
     ),
     "checkin": "read_training_state for revisions before a plan change",
 }

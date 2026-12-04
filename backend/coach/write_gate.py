@@ -47,7 +47,6 @@ from backend.coach.tool_specs import (
     DELETE_TOOLS,
     DISTINCT_RECORD_TOOLS,
     MCP_FULL,
-    MCP_READ_WRITE,
     MCP_SCOPES,
     NO_RECORD_TOOLS,
     NUTRITION,
@@ -999,8 +998,8 @@ def _mcp_offers(tool_name: str, authority: TurnAuthority) -> bool:
     only by the offered list, so no other path reaches an unoffered tool."""
     if not authority.mcp_origin:
         return True
-    scope = MCP_SCOPES.get(tool_name)
-    return scope == MCP_READ_WRITE or (scope == MCP_FULL and authority.mcp_full)
+    # Only Schreibend writes (#4519); the former middle level reads only.
+    return MCP_SCOPES.get(tool_name) == MCP_FULL and authority.mcp_full
 
 
 def illness_override_confirmed(

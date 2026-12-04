@@ -9,7 +9,8 @@ stay denied. Every other step is the Coach's: request
 validation, preparation, replay, the plan guard, the transaction, the change
 history and the receipt.
 
-A full credential ("Vollzugriff", #4402) also runs the planning bulk changes,
+A full credential ("Schreibend", the only writing level since #4519; the
+former "Vollzugriff" of #4402) also runs the planning bulk changes,
 whole plans, preview approvals, bounded syncs and a normal refresh that
 ``write_gate.MCP_FULL_ALLOWED`` names, each reserved against a rolling 24-hour
 cap before it runs or its job is queued, each bulk call with an undo snapshot
@@ -190,7 +191,7 @@ def _denied(reason: str, message: str) -> dict[str, Any]:
 
 
 def _flags(full: bool, kind: str | None, removing: bool = False) -> dict[str, bool]:
-    """The marks a full credential's step keeps: the turn's "Vollzugriff", a
+    """The marks a full credential's step keeps: the turn's full access, a
     bulk call whose records count against the tool's own limits, and a bulk
     or removing call that keeps an undo snapshot in a turn of its own."""
     if not full:

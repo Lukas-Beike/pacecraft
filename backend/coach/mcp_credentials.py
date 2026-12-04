@@ -8,9 +8,13 @@ stored digest valid, and ``check`` lets the next access delete those records.
 A credential unused for 90 days is deleted the same way. Unknown ids, wrong
 secrets and malformed tokens take one comparison path and give one answer.
 
-A ``full`` credential ("Vollzugriff", #4402) exists at most once, expires
-after 30 idle days and is bound to one client address: from any other
-socket peer its token authenticates nothing, before its last use is touched.
+Two levels exist (athlete, 2026-12-04, #4519): ``read`` ("Lesend") and
+``full`` ("Schreibend", the former "Vollzugriff" of #4402). A ``full``
+credential exists at most once, expires after 30 idle days and is bound to one
+client address: from any other socket peer its token authenticates nothing,
+before its last use is touched. A ``read_write`` credential of the former
+middle level is never escalated: it stays stored as created but reads only,
+shown as ``read`` and marked ``narrowed``.
 """
 
 from __future__ import annotations
@@ -31,8 +35,11 @@ from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
 from backend.provider_credentials import MCP_CREDENTIALS_KEY
 
-SCOPES = ("read", "read_write", "full")
-WRITE_SCOPES = frozenset({"read_write", "full"})
+SCOPES = ("read", "full")
+# The former middle level (#4389): still read and kept, never created again.
+NARROWED_SCOPE = "read_write"
+_STORED_SCOPES = (*SCOPES, NARROWED_SCOPE)
+WRITE_SCOPES = frozenset({"full"})
 MAX_CREDENTIALS = 5
 IDLE_EXPIRY_SECONDS = 90 * 86400
 FULL_IDLE_EXPIRY_SECONDS = 30 * 86400
@@ -53,16 +60,33 @@ class McpWrongPeer(Exception):
 
 
 def _view(record: dict[str, Any]) -> dict[str, Any]:
+    narrowed = record["scope"] == NARROWED_SCOPE
     view = {
         "id": record["id"],
         "label": record["label"],
-        "scope": record["scope"],
+        "scope": "read" if narrowed else record["scope"],
         "created_at": _iso(record["created_at"]),
         "last_used_at": _iso(record.get("last_used_at")),
     }
+    if narrowed:
+        view["narrowed"] = True
     if record["scope"] == "full":
         view["client_address"] = record.get("client")
     return view
+
+
+def stored_scope_counts(key_values: KeyValueRepository, db: Any) -> dict[str, int]:
+    """The stored credentials per scope, counts only, for the diagnostics (#4519)."""
+    try:
+        stored = json.loads(key_values.get(db, MCP_CREDENTIALS_KEY) or "[]")
+    except ValueError:
+        stored = []
+    scopes = [
+        record.get("scope")
+        for record in (stored if isinstance(stored, list) else [])
+        if isinstance(record, dict)
+    ]
+    return {scope: scopes.count(scope) for scope in _STORED_SCOPES}
 
 
 class McpCredentialStore:
@@ -90,7 +114,7 @@ class McpCredentialStore:
         return hmac.new(key, value.encode("utf-8"), hashlib.sha256).hexdigest()
 
     def _valid(self, record: Any, now: float) -> bool:
-        if not isinstance(record, dict) or record.get("scope") not in SCOPES:
+        if not isinstance(record, dict) or record.get("scope") not in _STORED_SCOPES:
             return False
         if record.get("scope") == "full" and not record.get("client"):
             return False
@@ -172,7 +196,7 @@ class McpCredentialStore:
         if scope == "full" and (confirm_full is not True or not client_address):
             raise AppError(
                 400,
-                "Vollzugriff braucht die Bestätigung und eine Client-Adresse.",
+                "Schreibend braucht die Bestätigung und eine Client-Adresse.",
                 reason="mcp_full_unconfirmed",
             )
         with self._database_manager().unit_of_work() as db:
@@ -185,7 +209,7 @@ class McpCredentialStore:
             if scope == "full" and full is not None:
                 raise AppError(
                     409,
-                    f"Es gibt schon einen Vollzugriff ({full['label']}). Widerrufe "
+                    f"Es gibt schon einen schreibenden Zugang ({full['label']}). Widerrufe "
                     "ihn zuerst.",
                     reason="mcp_full_exists",
                 )
