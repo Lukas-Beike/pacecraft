@@ -539,20 +539,20 @@ class WorktreePreparationTests(unittest.TestCase):
         selected = prepare.quality_requirements(lock)
         names = set(re.findall(r"(?m)^([A-Za-z0-9][\w.-]*)==", selected))
         self.assertLessEqual({"ruff", "mypy", "librt", "pathspec"}, names)
-        self.assertNotIn("sqlcipher3-binary", names)
+        self.assertNotIn("sqlcipher3", names)
         self.assertNotIn("tzdata", names)
         blocks = re.split(r"(?m)^(?=[A-Za-z0-9][\w.-]*==)", selected)[1:]
         self.assertTrue(all("--hash=sha256:" in block for block in blocks))
         with self.assertRaises(OSError):
             prepare.quality_requirements("requests==2.0.0\n")
         # #4164: the tests' interpreter gets the whole runtime lock but SQLCipher,
-        # which has no Windows wheel.
+        # whose tests run in the container suite.
         runtime_lock = (root / "requirements.txt").read_text(encoding="utf-8")
         runtime = prepare.runtime_requirements(runtime_lock)
         pinned = set(re.findall(r"(?m)^([A-Za-z0-9][\w.-]*)==", runtime_lock))
         self.assertEqual(
             set(re.findall(r"(?m)^([A-Za-z0-9][\w.-]*)==", runtime)),
-            pinned - {"sqlcipher3-binary"},
+            pinned - {"sqlcipher3"},
         )
         self.assertLessEqual({"cryptography", "cffi", "pycparser", "tzdata"}, pinned)
         with (

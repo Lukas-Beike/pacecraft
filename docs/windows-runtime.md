@@ -1,6 +1,6 @@
 # Local Windows runtime
 
-Because native Windows environments often lack compatible pre-compiled wheels for `sqlcipher3-binary`, the canonical development and testing environment is the local Docker container.
+The canonical development and testing environment is the local Docker container, which runs the app and its SQLCipher tests.
 
 1. **Clone and Prepare**:
    ```powershell

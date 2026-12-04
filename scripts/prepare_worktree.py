@@ -14,8 +14,9 @@ from pathlib import Path
 
 QUALITY_TOOLS = ("ruff", "mypy")
 QUALITY_TOOLS_DIR = ".quality-tools"  # tools/quality_baseline.py runs them from here
-# No Windows wheel; the app image installs it, and its tests skip without it.
-DOCKER_ONLY = ("sqlcipher3-binary",)
+# The app image installs it; the host interpreter stays without it, so the
+# SQLCipher tests keep running in the container suite and skip on the host.
+DOCKER_ONLY = ("sqlcipher3",)
 LOCK_BLOCK = re.compile(r"(?m)^(?=[A-Za-z0-9][\w.-]*==)")
 PIP_INPUTS = ("requirements.in", "requirements-dev.in", "requirements-graphify.in")
 PYPI_URL = "https://pypi.org/pypi/{}/json"

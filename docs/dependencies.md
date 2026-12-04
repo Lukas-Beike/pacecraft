@@ -6,8 +6,7 @@ hashes. Docker and CI install only the app/development locks with `--require-has
 the Graphify lock is used only by its separate shared development environment.
 Dependabot recognizes this `.in`/`.txt` pairing and updates both files for the
 app and development pairs. When
-regenerating locally, use Python 3.14 on Linux (the SQLCipher wheel is not
-available on native Windows):
+regenerating locally, use Python 3.14 on Linux, the platform of Docker and CI:
 
 ```text
 pip-compile --allow-unsafe --generate-hashes --output-file=requirements.txt requirements.in
