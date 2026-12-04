@@ -569,7 +569,7 @@ A profile save SHALL send only the fields whose text differs from the values the
 
 #### Scenario: Whole-profile saves keep the LT1 (#4522)
 - **WHEN** a cached client, the Coach or an undo of an older profile change writes the whole profile
-- **THEN** the stored LT1 fields of the profile stay as they are, whatever the payload holds; only a changed `first_threshold_hr` or origin in a PATCH becomes a dated run LT1, and its response may add `first_threshold_hint`
+- **THEN** the stored LT1 fields of the profile stay as they are, whatever the payload holds; only a changed `first_threshold_hr` or origin in a PATCH becomes a dated run LT1, and its response may add `first_threshold_hint`; the undo of an older profile change whose LT1 differs from the profile's own puts that LT1 back as the run LT1 from today, unchecked
 
 Evidence: `public/settings.js::determineChangedProfileFields`; `public/settings.js::profileSaveConfirmed`; `public/settings.js::adoptFirstThreshold`; `public/index.html` (profile form). Tests: `tests/frontend-write-safety.test.cjs::profile save sends only the fields the athlete edited`; `tests/frontend-write-safety.test.cjs::a profile save sends no Garmin export and reports its own failure`; `e2e/body-analysis.spec.js::the profile holds no weight or body fat and Körper still enters both`; `tests/first-threshold-estimate.test.cjs::the form is clean again when the adopted value was its only edit`; `backend/athlete/profile.py:ProfileService.patch`; `tests/test_first_threshold_estimate.py:test_no_profile_save_or_restore_rewrites_the_first_threshold`; `tests/test_first_threshold_estimate.py:test_the_profile_put_route_stores_the_run_lt1_from_today`.
 

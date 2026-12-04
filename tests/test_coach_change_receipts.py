@@ -329,6 +329,28 @@ class ChangeSummaryTests(unittest.TestCase):
             detail_line("profile", "update", detail), "Profil: Gewicht 70 → 72 kg"
         )
 
+    def test_an_lt1_from_the_beginning_names_no_calendar_day(self) -> None:
+        # #4522: the one-time copy is dated 0001-01-01, never "Mo 1.1.".
+        after = {
+            "date": "0001-01-01",
+            "sport": "run",
+            "value": 150.0,
+            "origin": "measured",
+        }
+        detail = change_detail("first_threshold", None, after)
+        self.assertEqual(
+            "Erste Schwelle, von Beginn an: neu",
+            detail_line("first_threshold", "create", detail),
+        )
+        dated = change_detail(
+            "first_threshold", {**after, "date": "2026-11-22"},
+            {**after, "date": "2026-11-22", "value": 145.0},
+        )  # fmt: skip
+        self.assertEqual(
+            "Erste Schwelle, So 22.11.: Wert 150 → 145",
+            detail_line("first_threshold", "update", dated),
+        )
+
     def test_the_model_never_receives_undo_references(self) -> None:
         steps = [_step("update_profile", changes=[_PROFILE_CHANGE])]
 

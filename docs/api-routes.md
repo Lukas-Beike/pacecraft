@@ -2946,7 +2946,7 @@ Prozentgrenzen", "3 bis 7 {field} erforderlich", "Schwelle", "Maximum",
 LSHF liegen."; 400 "Die Zonenobergrenzen dürfen nicht über der
 maximalen Herzfrequenz liegen."; 400 "Die LSHF muss über der ersten
 Schwelle ({bpm} bpm) liegen." for a run or ride threshold HR at or below
-that sport's LT1 on its first day (#4522); 400 "Das Datum „Gilt ab“ darf
+any LT1 of that sport in the span it holds (#4522); 400 "Das Datum „Gilt ab“ darf
 nicht in der Zukunft liegen.".
 
 The route exists only where zone editing is configured.

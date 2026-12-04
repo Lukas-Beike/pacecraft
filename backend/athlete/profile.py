@@ -575,11 +575,31 @@ class ProfileService:
         current: dict[str, Any] | None,
         target: dict[str, Any] | None,
     ) -> dict[str, str]:
-        """Put a recorded profile back; the stored LT1 fields stay (#4522)."""
+        """Put a recorded profile back; the stored LT1 fields stay (#4522).
+
+        A recorded LT1 other than the profile's own (only a row from before
+        #4522 changed it) goes back as the run LT1 from today in the dated
+        store, unchecked: it was valid once.
+        """
         restored = dict(current or DEFAULT_PROFILE)
         restored.update(target or DEFAULT_PROFILE)
         normalized = normalize_profile(_without_lt1(restored))
         previous = self.get_from_db(db)
+        recorded = normalize_profile(self._with_legacy_bpm(dict(target or {}), db))
+        own = normalize_profile(self._with_legacy_bpm(self._stored(db), db))
+        lt1 = [
+            tuple(view[key] for key in LT1_FIELDS) for view in (recorded, own, previous)
+        ]
+        if lt1[0] not in lt1[1:]:
+            if self._first_thresholds is None:
+                raise AppError(409, "Die erste Schwelle lässt sich nicht zurücknehmen.")
+            self._first_thresholds().save_in_transaction(
+                db,
+                Sport.RUN,
+                first_threshold_bpm(recorded[FIRST_THRESHOLD_FIELD]),
+                recorded[FIRST_THRESHOLD_ORIGIN_FIELD],
+                checked=False,
+            )
         kept = _with_stored_lt1(self._stored(db), normalized)
         self._profile_repository.set(db, json.dumps(kept, ensure_ascii=False))
         self._on_location_changed(

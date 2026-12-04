@@ -92,6 +92,23 @@ class DatedFirstThresholds:
             return values[index - 1]
         return self._legacy_run if sport is Sport.RUN else None
 
+    def in_span(
+        self, sport: Sport, start: date, end: date | None
+    ) -> list[FirstThreshold]:
+        """Every LT1 of ``sport`` in effect on a day from ``start`` to before
+        ``end`` (None: open-ended)."""
+        first = self.on(sport, start)
+        return [
+            *([] if first is None else [first]),
+            *(
+                value
+                for value in self._by_sport.get(sport, [])
+                if value.valid_from
+                and start < value.valid_from
+                and (end is None or value.valid_from < end)
+            ),
+        ]
+
     def bpm_on(self, sport: Sport, day: date) -> float | None:
         found = self.on(sport, day)
         return None if found is None else found.bpm
@@ -139,7 +156,7 @@ def read_rows(db: Any) -> list[tuple[Sport, FirstThreshold]]:
 def shown_run(db: Any) -> dict[str, str] | None:
     """The profile's LT1 fields from the latest run row, or None without one.
 
-    A row is never dated after the day it was saved, so the latest is today's.
+    A save retires the rows dated after its day, so the latest is in effect.
     """
     runs = [value for sport, value in read_rows(db) if sport is Sport.RUN]
     if not runs:
@@ -271,10 +288,21 @@ class FirstThresholdStore:
             return self.save_in_transaction(db, sport, bpm, origin)
 
     def save_in_transaction(
-        self, db: Any, sport: object, bpm: float | None, origin: str
+        self,
+        db: Any,
+        sport: object,
+        bpm: float | None,
+        origin: str,
+        *,
+        checked: bool = True,
     ) -> dict[str, Any]:
         """Store ``bpm`` (None clears) with ``origin`` from today; returns the
-        ``hint`` (empty, or why the value is unusual) and the ``change``."""
+        ``hint`` (empty, or why the value is unusual) and the ``change``.
+
+        ``checked`` False skips the threshold check: an undo puts back a value
+        that was valid once. Rows dated after today (only after a move west)
+        are retired in the same change, so they never override this one.
+        """
         chosen = sport_of(sport)
         today = self._today()
         if bpm is not None:
@@ -289,7 +317,18 @@ class FirstThresholdStore:
                     400,
                     "Die Herkunft der ersten Schwelle muss gemessen oder geschätzt sein.",
                 )
-        hint = self._checked(chosen, bpm, today)
+        hint = self._checked(chosen, bpm, today) if checked else ""
+        for found_sport, later in read_rows(db):
+            if found_sport is chosen and later.valid_from and later.valid_from > today:
+                _retire(db, chosen, later.valid_from, self._now())
+                change_history.record_change(
+                    db,
+                    ENTITY_TYPE,
+                    entity_id(chosen, later.valid_from),
+                    "delete",
+                    _audit(chosen, later),
+                    None,
+                )
         value = FirstThreshold(bpm, origin if bpm is not None else "", today)
         before = _stored_on(db, chosen, today)
         _store(db, chosen, value, self._now())
@@ -347,15 +386,25 @@ class FirstThresholdStore:
             )
         return ""
 
-    def check_threshold(self, db: Any, sport: Sport, lthr: float, day: date) -> None:
-        """Refuse a threshold HR from ``day`` at or below that sport's own LT1."""
+    def check_threshold(
+        self,
+        db: Any,
+        sport: Sport,
+        lthr: float,
+        start: date | None,
+        end: date | None,
+    ) -> None:
+        """Refuse a threshold HR in effect from ``start`` (None: the beginning)
+        to before ``end`` (None: open-ended) at or below any own LT1 of that
+        sport in effect in that span."""
         if sport not in SPORTS:
             return
-        found = self.dated(db).on(sport, day)
-        if found is not None and found.bpm and lthr <= found.bpm:
+        values = self.dated(db).in_span(sport, start or BEGINNING, end)
+        highest = max((value.bpm for value in values if value.bpm), default=None)
+        if highest is not None and lthr <= highest:
             raise AppError(
                 400,
-                f"Die LSHF muss über der ersten Schwelle ({found.bpm:.0f} bpm) liegen.",
+                f"Die LSHF muss über der ersten Schwelle ({highest:.0f} bpm) liegen.",
             )
 
     # Change history's reader and restorer (``record_services``); the record

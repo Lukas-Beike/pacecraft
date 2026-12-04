@@ -1016,6 +1016,58 @@ class AdoptFlowTests(unittest.TestCase):
         )
         # A ride without its own LT1 has nothing to check against.
         zones.save({**payload, "sport": "ride", "threshold": 140})
+        # The check covers the whole span a configuration holds: the ride's
+        # own LT1 is 140 bpm from 10-01 and 155 bpm from 11-05.
+        for day, ride_bpm in ((date(2026, 10, 1), 140.0), (date(2026, 11, 5), 155.0)):
+            self.today = day
+            self.lt1_store.save(Sport.RIDE, ride_bpm, ORIGIN_MEASURED)
+        self.today = TODAY
+        ride = {**payload, "sport": "ride"}
+        for name, change, refused in (
+            # 11-01 onward, nothing later: 150 bpm would govern days under 155.
+            ("past start, open", {"threshold": 150, "valid_from": "2026-11-01"}, 155),
+            ("next value from 11-05", {"threshold": 170, "valid_from": "2026-11-05"}, None),
+            # The beginning up to 11-05 only meets 140 bpm, not today's 155.
+            ("from the beginning", {"threshold": 150, "from_beginning": True}, None),
+            ("past start, closed", {"threshold": 150, "valid_from": "2026-11-01"}, None),
+        ):  # fmt: skip
+            with self.subTest(name):
+                if refused is None:
+                    zones.save({**ride, **change})
+                    continue
+                with self.assertRaises(AppError) as raised:
+                    zones.save({**ride, **change})
+                self.assertEqual(
+                    f"Die LSHF muss über der ersten Schwelle ({refused} bpm) liegen.",
+                    str(raised.exception),
+                )
+
+    def test_a_row_dated_after_today_never_overrides_a_later_edit(self) -> None:
+        # After a move west "today" is a day earlier than the latest row's day.
+        self.today = date(2026, 11, 10)
+        self.profile.patch({FIRST_THRESHOLD_FIELD: "145"})
+        self.today = TODAY
+        saved = self.profile.patch({FIRST_THRESHOLD_FIELD: "150"})
+        self.assertEqual("150", saved[FIRST_THRESHOLD_FIELD])
+        self.assertEqual(
+            150.0, self.lt1_store.dated().bpm_on(Sport.RUN, date(2026, 11, 10))
+        )
+        with self.manager.reader() as db:
+            actions = [
+                (row["entity_id"], row["action"])
+                for row in db.execute(
+                    "SELECT entity_id, action FROM change_history "
+                    "WHERE entity_type = 'first_threshold' ORDER BY rowid"
+                )
+            ]
+        self.assertEqual(
+            [
+                ("run:2026-11-10", "create"),
+                ("run:2026-11-10", "delete"),
+                ("run:2026-11-09", "create"),
+            ],
+            actions,
+        )
 
     def test_the_profile_lt1_is_copied_once_as_valid_from_the_beginning(self) -> None:
         # Athlete decision D-a (2026-12-04, #4522): stamped, recorded, once.
@@ -1130,6 +1182,21 @@ class AdoptFlowTests(unittest.TestCase):
         self.assertEqual("150", self.profile.get()[FIRST_THRESHOLD_FIELD])
         self.assertEqual(
             FirstThreshold(150.0, "measured", None),
+            self.lt1_store.dated().on(Sport.RUN, TODAY),
+        )
+        # Undoing a clear puts the cleared value back.
+        self.profile.patch({FIRST_THRESHOLD_FIELD: "145"})
+        self.profile.patch({FIRST_THRESHOLD_FIELD: ""})
+        self.assertEqual("", self.profile.get()[FIRST_THRESHOLD_FIELD])
+        with self.manager.reader() as db:
+            row = db.execute(
+                "SELECT id, after_hash FROM change_history WHERE entity_type = "
+                "'first_threshold' AND action = 'update' ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+        with self.manager.unit_of_work() as db:
+            undo.apply_many(db, [{"id": row["id"], "after_hash": row["after_hash"]}])
+        self.assertEqual(
+            FirstThreshold(145.0, "measured", TODAY),
             self.lt1_store.dated().on(Sport.RUN, TODAY),
         )
 
@@ -1329,11 +1396,13 @@ class LegacyPercentTests(unittest.TestCase):
                 "name": "Bea",
             }
         )
+        same_lt1 = {
+            FIRST_THRESHOLD_FIELD: "150",
+            FIRST_THRESHOLD_ORIGIN_FIELD: "measured",
+        }
         with self.manager.unit_of_work() as db:
             restored = service.restore_in_transaction(
-                db,
-                service.get_from_db(db),
-                {"first_threshold_pct": "", FIRST_THRESHOLD_FIELD: "", "name": "Cleo"},
+                db, service.get_from_db(db), {**same_lt1, "name": "Cleo"}
             )
         raw = self.raw()
         self.assertEqual(
@@ -1350,6 +1419,28 @@ class LegacyPercentTests(unittest.TestCase):
         saved = service.patch({FIRST_THRESHOLD_FIELD: "150", "name": "Dana"})
         self.assertEqual(("150", "Dana"), (saved[FIRST_THRESHOLD_FIELD], saved["name"]))
         self.assertEqual([], history(self))
+        # Undoing a row from before #4522 that changed the LT1 really puts the
+        # recorded 175 bpm back, as the run LT1 from today and unchecked (it is
+        # above today's LSHF of 170 bpm); the profile's own fields stay.
+        with self.manager.unit_of_work() as db:
+            service.restore_in_transaction(
+                db,
+                service.get_from_db(db),
+                {
+                    FIRST_THRESHOLD_FIELD: "175",
+                    FIRST_THRESHOLD_ORIGIN_FIELD: "measured",
+                    "name": "Eve",
+                },
+            )
+        self.assertEqual(
+            ("150", "Eve"), (self.raw()[FIRST_THRESHOLD_FIELD], self.raw()["name"])
+        )
+        self.assertEqual(
+            FirstThreshold(175.0, "measured", TODAY),
+            self.lt1_store.dated().on(Sport.RUN, TODAY),
+        )
+        self.assertEqual("175", service.get()[FIRST_THRESHOLD_FIELD])
+        self.assertEqual(1, len(history(self)))
 
     def test_an_implausible_share_keeps_the_stand_in(self) -> None:
         self.assertEqual(0.9, own_lt1_share(153.0, 170.0))
