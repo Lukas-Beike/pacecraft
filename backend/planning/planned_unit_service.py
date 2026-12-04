@@ -9,7 +9,7 @@ from datetime import date
 from typing import Any
 
 from backend import change_history
-from backend.activities.hr_cap import stored_cap
+from backend.activities.hr_cap import ORIGIN_KEY, stored_cap, without_origin
 from backend.athlete.local_date import LocalDate
 from backend.calendar.canonical import canonical_planned_workouts
 from backend.canonical.planning_fields import (
@@ -80,9 +80,10 @@ def _without_unset_focus(
 def _differs_only_in_focus(restored: dict[str, Any], current: dict[str, Any]) -> bool:
     """Whether an undo changes nothing but the local focus (sync state stays).
 
-    A focus that changes the effective heart-rate cap changes the exported text.
+    A focus that changes the effective heart-rate cap changes the exported text;
+    the cap's origin alone does not (#4523).
     """
-    if stored_cap(restored) != stored_cap(current):
+    if without_origin(stored_cap(restored)) != without_origin(stored_cap(current)):
         return False
     ignored = {
         *(key for key in FOCUS_KEYS if key != HR_CAP),
@@ -166,6 +167,8 @@ class PlannedUnitService:
             lambda _db, _payloads: set()
         ),
         follow_plans: Callable[[Any, set[str]], None] = lambda _db, _ids: None,
+        *,
+        cap_origin: Callable[[], Callable[[dict[str, Any]], Any]] | None = None,
     ):
         self._database_manager = database_manager
         self._planning_revision_service = planning_revision_service
@@ -177,6 +180,16 @@ class PlannedUnitService:
         self._publish_change = publish_change
         self._hr_cap_resync = hr_cap_resync
         self._follow_plans = follow_plans
+        # A written cap without an origin gets one (``RunLthr.origin_resolver``,
+        # #4523); without it the cap stays manual.
+        self._cap_origin = cap_origin
+
+    def _with_cap_origin(self, entry: dict[str, Any], values: Any = None) -> None:
+        """Give the cap of a new unit, or the one ``values`` set, its origin."""
+        cap = stored_cap(entry)
+        written = values is None or (isinstance(values, dict) and HR_CAP in values)
+        if written and self._cap_origin and cap is not None and ORIGIN_KEY not in cap:
+            entry[HR_CAP] = self._cap_origin()(entry)
 
     def _follow(
         self,
@@ -440,6 +453,7 @@ class PlannedUnitService:
             workout, local_id=local_id, external_id=None, sync_status="local"
         )
         workouts.validate_workout_description(entry)
+        self._with_cap_origin(entry)
 
         def persist(connection: Any) -> None:
             if (
@@ -678,6 +692,7 @@ class PlannedUnitService:
         updated = planned_units.normalized_planned_workout_update(
             candidate, current, row, normalized_id, action, values
         )
+        self._with_cap_origin(updated, values)
         self._save_update(
             db,
             normalized_id,
@@ -687,8 +702,10 @@ class PlannedUnitService:
             focus_only=action == "update"
             and (remote_neutral or _is_focus_only(values))
             # A focus that turns the exported heart-rate cap on or off, or
-            # changes it, is a content change the provider must be offered.
-            and stored_cap(updated) == stored_cap(current),
+            # changes it, is a content change the provider must be offered;
+            # its origin is none (#4523).
+            and without_origin(stored_cap(updated))
+            == without_origin(stored_cap(current)),
         )
         return {
             "status": "local",
@@ -819,6 +836,7 @@ class PlannedUnitService:
         skip_calendar_conflict: bool = False,
         bump_planning_revision: bool = True,
         db: Any = None,
+        remote_neutral: bool = False,
     ) -> dict[str, Any]:
         """Edit or tombstone a dated local plan without writing to a provider."""
         if db is not None:
@@ -828,6 +846,7 @@ class PlannedUnitService:
                 values,
                 skip_calendar_conflict=skip_calendar_conflict,
                 bump_planning_revision=bump_planning_revision,
+                remote_neutral=remote_neutral,
             )
         with self._database_manager.unit_of_work() as own_db:
             result = self._update_in_db(

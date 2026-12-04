@@ -6,6 +6,7 @@ export port existed, so every caller sees the same errors.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date, timedelta
 from typing import Any
 
@@ -45,12 +46,17 @@ def validated_duration_minutes(value: Any) -> int:
 
 
 def build_planned_workout_export(
-    workout: dict[str, Any], *, today: date, run_lthr: float | None = None
+    workout: dict[str, Any],
+    *,
+    today: date,
+    hr_cap: Mapping[str, Any] | None = None,
+    run_lthr: float | None = None,
 ) -> PlannedWorkoutExport:
     """Validate one planned unit and derive its provider-neutral export values.
 
-    ``run_lthr`` is the run threshold HR in effect on the unit's date; it resolves
-    a stored heart-rate cap (percent) to the bpm range the Garmin watch needs.
+    ``hr_cap`` is the unit's effective cap and ``run_lthr`` the run threshold HR
+    in effect on its date; it resolves the cap (percent) to the bpm range the
+    Garmin watch needs.
     """
     structured_seconds = validate_workout_description(workout)
     try:
@@ -72,7 +78,7 @@ def build_planned_workout_export(
         sport_token=_export_sport_token(workout, stored),
         name=str(workout.get("name") or "Coach workout")[:200],
         description=capped_description(
-            str(workout.get("description") or "")[:12000], workout, lthr=run_lthr
+            str(workout.get("description") or "")[:12000], hr_cap, lthr=run_lthr
         ),
         duration_seconds=round(structured_seconds)
         if structured_seconds is not None

@@ -6,16 +6,29 @@ estimated: ``None`` when no threshold HR is known. Dependencies are explicit; th
 owner reads the thresholds, this class only looks one date up; ``zones_resolver``
 gives the whole run ``ZoneSettings`` of that date, for the Garmin run push, and
 ``resync`` names the pushed run units that resolve differently since (#2546).
+With the dated LT1 (``first_thresholds``) it also gives a unit's effective
+heart-rate cap on its date and the origin of a cap (#4523).
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
+from backend.activities.hr_cap import (
+    ORIGIN_KEY,
+    ORIGIN_LT1,
+    ORIGIN_MANUAL,
+    effective_cap,
+    rule_cap,
+    stored_cap,
+    with_origin,
+)
 from backend.activities.zone_settings import ZoneSettings
+from backend.athlete.first_threshold_store import DatedFirstThresholds
 from backend.canonical.vocabulary import Sport
+from backend.db import planning_store
 from backend.errors import AppError
 from backend.planning.load_checks import LoadThresholds
 from backend.planning.push_state import (
@@ -24,8 +37,21 @@ from backend.planning.push_state import (
     run_document_digest,
     run_sent_key,
 )
+from backend.planning.repository import parse_payload
+from backend.planning.run_hr_cap import capped_focus
 from backend.planning.running_week import unit_date as _unit_day
 from backend.planning.sport import planned_sport_environment
+
+# A unit's effective cap and the run threshold HR of its date.
+ResolvedCap = tuple[dict[str, Any] | None, float | None]
+
+
+def _created_day(row: Mapping[str, Any], today: date) -> date:
+    """The day a stored unit was created, never after ``today``."""
+    try:
+        return min(date.fromisoformat(str(row["created_at"])[:10]), today)
+    except ValueError:
+        return today
 
 
 class RunLthr:
@@ -36,10 +62,12 @@ class RunLthr:
         thresholds: Callable[[], LoadThresholds | None],
         today: Callable[[], date],
         key_values: Any,
+        first_thresholds: Callable[[], DatedFirstThresholds | None] = lambda: None,
     ) -> None:
         self._thresholds = thresholds
         self._today = today
         self._key_values = key_values
+        self._first_thresholds = first_thresholds
 
     def zones_resolver(self) -> Callable[[Mapping[str, Any]], ZoneSettings | None]:
         """One snapshot of the resolved thresholds as a zones lookup for a unit's date."""
@@ -82,6 +110,85 @@ class RunLthr:
             return None
         return thresholds.for_sport(sport, day=day)
 
+    def run_resolver(
+        self,
+    ) -> Callable[[Mapping[str, Any]], tuple[ZoneSettings | None, dict | None]]:
+        """One snapshot: a unit's run thresholds and its ``effective_cap`` on its date."""
+        zones_for = self.zones_resolver()
+        lt1_for = self._lt1_resolver()
+
+        def resolve(unit: Mapping[str, Any]) -> tuple[ZoneSettings | None, dict | None]:
+            zones = zones_for(unit)
+            lthr = None if zones is None else zones.lthr
+            return zones, effective_cap(unit, lthr, *lt1_for(unit))
+
+        return resolve
+
+    def cap_resolver(self) -> Callable[[Mapping[str, Any]], ResolvedCap]:
+        """One snapshot: a unit's effective cap and the run threshold HR of its date."""
+        resolve = self.run_resolver()
+
+        def cap_for(unit: Mapping[str, Any]) -> ResolvedCap:
+            zones, cap = resolve(unit)
+            return cap, None if zones is None else zones.lthr
+
+        return cap_for
+
+    def origin_resolver(self) -> Callable[[Mapping[str, Any]], dict | None]:
+        """One snapshot: a unit's stored cap with an origin (``with_origin``)."""
+        lthr_for = self.resolver()
+        lt1_for = self._lt1_resolver()
+        return lambda unit: with_origin(unit, lthr_for(unit), *lt1_for(unit))
+
+    def _lt1_resolver(
+        self,
+    ) -> Callable[[Mapping[str, Any]], tuple[float | None, bool]]:
+        """The run LT1 (bpm, estimated) on a unit's date, from one snapshot."""
+        found = self._first_thresholds()
+        today = self._today()
+
+        def lt1_for(unit: Mapping[str, Any]) -> tuple[float | None, bool]:
+            if found is None:
+                return None, False
+            return found.cap_basis(_unit_day(unit) or today)
+
+        return lt1_for
+
+    def cap_origins(self, db: Any) -> list[tuple[str, dict[str, Any]]]:
+        """The origin each active capped run unit dated from today gets once (#4523).
+
+        ``lt1`` when its stored cap equals exactly the LT1 rule of its focus for
+        the run LTHR and LT1 in effect on any day from the unit's creation to
+        today, else ``manual``. A cap that has an origin keeps it.
+        """
+        today = self._today()
+        lthr_for = self.resolver()
+        lt1_for = self._lt1_resolver()
+        rules: dict[tuple[Any, str, date], dict[str, Any]] = {}
+
+        def rule_on(unit: Mapping[str, Any], focus: str, day: date) -> dict[str, Any]:
+            key = (planned_sport_environment(unit)[1], focus, day)
+            if key not in rules:
+                on_day = {**unit, "date": day.isoformat()}
+                rules[key] = rule_cap(focus, lthr_for(on_day), *lt1_for(on_day))
+            return rules[key]
+
+        marked = []
+        for row in planning_store.active_units_from(db, today):
+            unit = parse_payload(row["payload"]) or {}
+            focus = capped_focus(unit)
+            cap = None if focus is None else stored_cap(unit)
+            if focus is None or cap is None or ORIGIN_KEY in cap:
+                continue
+            days = (today - _created_day(row, today)).days
+            follows = any(
+                cap == rule_on(unit, focus, today - timedelta(days=back))
+                for back in range(days + 1)
+            )
+            origin = ORIGIN_LT1 if follows else ORIGIN_MANUAL
+            marked.append((str(row["local_id"]), {**cap, ORIGIN_KEY: origin}))
+        return marked
+
     def resync(self, db: Any, payloads: list[dict[str, Any]]) -> set[str]:
         """Run units linked at Garmin whose steps resolve differently than when pushed.
 
@@ -89,7 +196,7 @@ class RunLthr:
         built now (the push reports that), is never flagged.
         """
         linked = garmin_baselines(db)
-        zones_for = self.zones_resolver()
+        resolve = self.run_resolver()
         moved: set[str] = set()
         for payload in payloads:
             local_id = str(payload.get("local_id") or "")
@@ -102,7 +209,7 @@ class RunLthr:
             if not sent:
                 continue
             try:
-                document = run_document(payload, zones_for(payload))
+                document = run_document(payload, *resolve(payload))
             except AppError, ValueError:
                 continue
             if run_document_digest(document) != sent:

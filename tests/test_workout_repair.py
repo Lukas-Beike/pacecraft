@@ -319,7 +319,10 @@ class WorkoutRepairTests(DialogueHarness, unittest.TestCase):
             )
         self.mirror_sent = True
         lthr = 170.0
-        with patch.object(server.RUN_LTHR, "resolver", return_value=lambda _unit: lthr):
+        # The unit's effective cap and LTHR on its date (#4523).
+        with patch.object(
+            server.RUN_LTHR, "cap_resolver", return_value=lambda _unit: (cap, lthr)
+        ):
             result = self.repair(local_id)
         self.assertTrue(result["ok"], result)
         low, high = resolved_range(cap, lthr)

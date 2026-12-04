@@ -28,7 +28,6 @@ from backend.activities.hr_cap import (
     PERCENT_KEY,
     percent_text,
     resolved_range,
-    stored_cap,
 )
 from backend.activities.workout_text import _target_match, _workout_quantity
 
@@ -55,13 +54,13 @@ def export_target(
 
 def capped_description(
     description: str,
-    unit: Mapping[str, Any],
+    cap: Mapping[str, Any] | None,
     *,
     lthr: float | None = None,
     percent_basis: bool = False,
 ) -> str:
-    """The description with the unit's cap as the heart-rate range; unchanged without a cap."""
-    cap = stored_cap(unit)
+    """The description with ``cap`` (the unit's ``stored_cap`` or ``effective_cap``)
+    as the heart-rate range; unchanged without a cap."""
     if cap is None:
         return description
     target = export_target(cap, lthr, percent_basis=percent_basis)

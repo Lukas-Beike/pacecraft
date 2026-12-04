@@ -455,11 +455,11 @@ class CoachPlanningContextReader:
         training_plan_service: Any,
         adaptive_replan_preview_service: Any,
         today: Callable[[], date],
-        lthr_for: Callable[[], Callable[[Mapping[str, Any]], float | None]] = lambda: (
-            lambda unit: None
-        ),
+        cap_for: Callable[
+            [], Callable[[Mapping[str, Any]], tuple[Any, Any]]
+        ] = lambda: lambda unit: (None, None),
     ) -> None:
-        self._lthr_for = lthr_for
+        self._cap_for = cap_for
         self._planned_unit_service = planned_unit_service
         self._daily_planning_context_service = daily_planning_context_service
         self._external_calendar_reader = external_calendar_reader
@@ -477,12 +477,13 @@ class CoachPlanningContextReader:
         return self._with_cap_bpm(units)
 
     def _with_cap_bpm(self, units: Any) -> Any:
-        """Units whose stored cap resolves to bpm with the threshold HR on their
-        date carry it (#4286), as the calendar shows it."""
+        """Units carry their effective cap on their date and the bpm it resolves
+        to with the threshold HR of that date (#4286, #4523), as the calendar
+        shows it."""
         if not isinstance(units, list) or not any(map(_run_cap, units)):
             return units
         try:
-            lthr_for = self._lthr_for()
+            cap_for = self._cap_for()
         except Exception:  # noqa: BLE001 - the rows keep the percent, only the bpm is missing
             LOGGER.warning(
                 "Coach cap threshold lookup failed",
@@ -491,9 +492,14 @@ class CoachPlanningContextReader:
             return units
         resolved = []
         for unit in units:
-            cap = _run_cap(unit)
-            bpm = None if cap is None else resolve_bpm(cap[PERCENT_KEY], lthr_for(unit))
-            resolved.append(unit if bpm is None else {**unit, PLANNED_CAP_BPM: bpm})
+            if _run_cap(unit) is None:
+                resolved.append(unit)
+                continue
+            cap, lthr = cap_for(unit)
+            bpm = None if cap is None else resolve_bpm(cap[PERCENT_KEY], lthr)
+            resolved.append(
+                {**unit, HR_CAP: cap} | ({} if bpm is None else {PLANNED_CAP_BPM: bpm})
+            )
         return resolved
 
     def daily(self, planned: Any, weather: Any, checkins: Any) -> Any:

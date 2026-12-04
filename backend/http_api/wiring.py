@@ -313,6 +313,7 @@ def build_public_state(
                 ),
                 zone_configurations=athlete.zones().configurations,
                 sport_thresholds=plan_zone_thresholds,
+                first_thresholds=lambda db: athlete.first_thresholds().dated(db),
                 template_names=lambda: {
                     str(item["id"]): str(item.get("name") or "")
                     for item in planning.workout_library().list(

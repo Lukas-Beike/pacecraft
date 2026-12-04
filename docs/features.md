@@ -121,6 +121,9 @@
 - **Run Heart-Rate Caps**: Recovery, easy, endurance ("Grundlage") and long run units carry a local `hr_cap` that is stored in percent only: the cap in percent of the run threshold heart rate ("LSHF"), the lower bound of the exported range and the cap source (default, measured, or estimated).
   The bpm is never stored: wherever it is shown, checked or exported it is resolved from the threshold in effect on the unit's date (local zones, then the dated Garmin watch zone set), so an adopted threshold applies without editing a unit; without a known threshold only the percent is shown.
   The card reads "≤ <percent> % LSHF · <bpm> bpm · <source>".
+  A cap also says where it comes from (#4523): one written from the LT1 rule follows the run LT1 and threshold of its date wherever it is read or exported, so an LT1 or threshold change moves it without a unit edit; a hand-set cap keeps its percent but never exceeds that rule.
+  Recovery follows the easy cap. Library entries and the Wahoo plans built from them keep the stored percent.
+  A one-time upgrade step marks each planned run cap dated today or later as following LT1 when it equals the rule exactly, else as hand-set; it writes nothing to a provider, and the existing 14-day Garmin push may resend a unit whose bpm moved.
   The cap values per run type live in one table (`HR_CAP_PERCENT` in `backend/activities/hr_cap.py`).
   A Coach write of such a unit is rejected by the plan check `hr_cap_invalid` when the cap is missing, above the effective cap or its lower bound or source does not match; the message names the percentages.
   The athlete may enter a measured first threshold in bpm (More → Profil → Zonen & Schwellen, or the profile API; the Coach reads it but never sets it); it is stored in bpm, and easy, endurance and long caps then equal its percent of today's threshold, without a margin (#4254), with recovery below them.

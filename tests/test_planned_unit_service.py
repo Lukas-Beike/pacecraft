@@ -8,16 +8,19 @@ import unittest
 import uuid
 from contextlib import contextmanager
 from datetime import date
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from support import temp_database
 
 from backend import change_history
 from backend.activities.hr_cap import HR_CAP_PERCENT, hr_cap
-from backend.canonical.vocabulary import RemoteEntityKind, RemoteLinkState
+from backend.activities.zone_settings import ZoneSettings
+from backend.athlete.first_threshold_store import DatedFirstThresholds, FirstThreshold
+from backend.canonical.vocabulary import RemoteEntityKind, RemoteLinkState, Sport
 from backend.db import row_factory
 from backend.db.remote_links import RemoteLink, RemoteLinkRepository
-from backend.db.repositories import PlanningStateRepository
+from backend.db.repositories import KeyValueRepository, PlanningStateRepository
 from backend.db.schema import initialize_schema
 from backend.errors import AppError
 from backend.history.service import ChangeHistoryService
@@ -28,8 +31,15 @@ from backend.planning.changes import StructuredTrainingChangeValidator
 from backend.planning.intervals_orphans import find_intervals_orphans
 from backend.planning.local_start import known_start
 from backend.planning.planned_unit_service import PlannedUnitService
+from backend.planning.push_state import (
+    garmin_fingerprint,
+    run_document,
+    run_document_digest,
+)
 from backend.planning.revision import PlanningRevisionService
+from backend.planning.run_lthr import RunLthr
 from backend.providers import garmin_strength_workout
+from backend.sync.cap_origin_backfill import CapOriginBackfill
 
 NOW = "2026-09-20T08:00:00+00:00"
 TODAY = date(2026, 9, 20)
@@ -868,6 +878,151 @@ class PlannedUnitServiceTests(unittest.TestCase):
                 db, str(self.id), dict(current), target, "undo"
             )
         self.assertEqual(self.sync_state(), ("local", 1))
+
+    def run_lthr(self, lt1_rows=()):
+        """Run thresholds of an LTHR of 160 bpm and the given dated run LT1."""
+        thresholds = SimpleNamespace(
+            unavailable=False,
+            for_sport=lambda *_args: ZoneSettings(lthr=160.0, max_hr=190.0),
+        )
+        return RunLthr(
+            lambda: thresholds,
+            lambda: TODAY,
+            None,
+            lambda: DatedFirstThresholds(
+                [
+                    (Sport.RUN, FirstThreshold(bpm, "measured", day))
+                    for day, bpm in lt1_rows
+                ]
+            ),
+        )
+
+    def capped(self, local_id, day, percent, created_at=NOW):
+        self.id = uuid.UUID(local_id)
+        self.service.create(
+            self.workout(
+                date=day,
+                description="- 30m Z2 HR",
+                session_focus="easy",
+                hr_cap=hr_cap(percent, "measured"),
+            )
+        )
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "UPDATE planned_units SET created_at=?, sync_state='synced', "
+                "sync_dirty=0 WHERE local_id=?",
+                (created_at, local_id),
+            )
+        return local_id
+
+    def stored(self, local_id):
+        with self.manager.reader() as db:
+            row = db.execute(
+                "SELECT payload, sync_state, sync_dirty FROM planned_units "
+                "WHERE local_id=?",
+                (local_id,),
+            ).fetchone()
+        return json.loads(row["payload"]), (row["sync_state"], row["sync_dirty"])
+
+    def test_a_written_cap_gets_its_origin_from_the_rule_of_its_day(self):
+        # #4523: LT1 144 bpm of 160 is 90 %; the Coach never sends an origin.
+        run_lthr = self.run_lthr([(TODAY, 144.0)])
+        self.service = PlannedUnitService(
+            self.manager,
+            PlanningRevisionService(PlanningStateRepository(), lambda: NOW),
+            lambda: NOW,
+            lambda: TODAY,
+            lambda: self.id,
+            str,
+            self.calendar_conflicts,
+            lambda: None,
+            cap_origin=run_lthr.origin_resolver,
+        )
+        self.capped("00000000-0000-0000-0000-000000000001", "2026-09-21", 90.0)
+        payload, _state = self.stored("00000000-0000-0000-0000-000000000001")
+        self.assertEqual("lt1", payload["hr_cap"]["origin"])
+        local_id = self.capped(
+            "00000000-0000-0000-0000-000000000002", "2026-09-21", 87.0
+        )
+        self.assertEqual("manual", self.stored(local_id)[0]["hr_cap"]["origin"])
+        # A changed cap is derived again; another edit keeps the origin.
+        self.service.update(local_id, {"hr_cap": hr_cap(90.0, "measured")})
+        self.assertEqual("lt1", self.stored(local_id)[0]["hr_cap"]["origin"])
+        self.service.update(local_id, {"name": "Anders"})
+        self.assertEqual("lt1", self.stored(local_id)[0]["hr_cap"]["origin"])
+
+    def test_the_backfill_marks_caps_from_today_once_without_a_provider_change(self):
+        # #4523: LT1 140.8 bpm (88 %) from 2026-09-01, 144 bpm (90 %) from 09-15.
+        lt1_rows = [(date(2026, 9, 1), 140.8), (date(2026, 9, 15), 144.0)]
+        run_lthr = self.run_lthr(lt1_rows)
+        follows = self.capped(
+            "00000000-0000-0000-0000-000000000001", "2026-09-21", 90.0
+        )
+        old_rule = self.capped(
+            "00000000-0000-0000-0000-000000000002", "2026-09-22", 87.0
+        )
+        past = self.capped("00000000-0000-0000-0000-000000000003", "2026-09-19", 90.0)
+        earlier = self.capped(
+            "00000000-0000-0000-0000-000000000004",
+            "2026-09-23",
+            88.0,
+            "2026-09-10T08:00:00+00:00",
+        )
+        before = {}
+        for local_id in (follows, old_rule, past):
+            payload = self.stored(local_id)[0]
+            zones, cap = run_lthr.run_resolver()(payload)
+            before[local_id] = (
+                garmin_fingerprint(payload),
+                run_document_digest(run_document(payload, zones, cap)),
+            )
+        stage = CapOriginBackfill(
+            key_values=KeyValueRepository(lambda: NOW),
+            cap_origins=run_lthr.cap_origins,
+            update_unit=self.service.update,
+            clock=lambda: NOW,
+        )
+        with self.manager.unit_of_work() as db:
+            report = stage.run_batch(db)
+        self.assertEqual(3, report.items)
+        origins = {
+            local_id: self.stored(local_id)[0]["hr_cap"].get("origin")
+            for local_id in (follows, old_rule, past, earlier)
+        }
+        self.assertEqual(
+            {follows: "lt1", old_rule: "manual", past: None, earlier: "lt1"}, origins
+        )
+        for local_id in (follows, old_rule, past, earlier):
+            self.assertEqual(("synced", 0), self.stored(local_id)[1])
+        # Nothing a provider receives changed for a cap still on its rule.
+        for local_id in (follows, old_rule, past):
+            payload = self.stored(local_id)[0]
+            zones, cap = run_lthr.run_resolver()(payload)
+            self.assertEqual(
+                before[local_id],
+                (
+                    garmin_fingerprint(payload),
+                    run_document_digest(run_document(payload, zones, cap)),
+                ),
+            )
+        # The cap matched under the earlier LT1 follows today's: 90 % = 144 bpm.
+        cap, lthr = run_lthr.cap_resolver()(self.stored(earlier)[0])
+        self.assertEqual((90.0, 160.0), (cap["percent_lthr"], lthr))
+        with self.manager.reader() as db:
+            sources = db.execute(
+                "SELECT entity_id, source FROM change_history "
+                "WHERE action='update' ORDER BY rowid"
+            ).fetchall()
+        self.assertEqual(
+            {(local_id, "system:#4523") for local_id in (follows, old_rule, earlier)},
+            {(row["entity_id"], row["source"]) for row in sources},
+        )
+        # Once complete it never runs again.
+        with self.manager.unit_of_work() as db:
+            self.assertEqual(0, stage.run_batch(db).items)
+            self.assertEqual(
+                {"lt1": 2, "manual": 1, "skipped": 0}, stage.state(db)["counts"]
+            )
 
     def test_archive_and_restore_are_dirty_local_updates(self):
         self.service.create(self.workout())
