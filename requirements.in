@@ -1,5 +1,5 @@
 garminconnect==0.3.21
 curl_cffi==0.17.0
-sqlcipher3-binary==0.6.0
+sqlcipher3==0.6.5
 tzdata==2026.6
 cryptography==50.0.2
