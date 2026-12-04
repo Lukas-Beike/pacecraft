@@ -42,11 +42,15 @@ The image SHALL run `python /app/server.py` as user `app` (UID 100, GID 101) on 
 - **WHEN** the container runs with `--read-only`, `--security-opt no-new-privileges:true` and `--cap-drop=ALL`
 - **THEN** startup, the database under `/data` and the container test suite work, because application code under `/app` is never written
 
+#### Scenario: Image start in CI
+- **WHEN** a pull request changes more than documentation
+- **THEN** the `Container unit tests` job starts the built image read-only and unprivileged with its own `CMD` and waits until its `HEALTHCHECK` reports healthy, with only the probe's interval and start period shortened; the job fails with the container log tail otherwise, and no agent builds or starts the image locally (#4539)
+
 #### Scenario: Host directory ownership
 - **WHEN** a host directory is bind-mounted to `/data`
 - **THEN** it must be writable by UID 100 / GID 101
 
-Evidence: `Dockerfile` (`ENV`, `USER`, `VOLUME`, `HEALTHCHECK`); `.github/workflows/publish-container.yml` job `container_tests`. Tests: `tests/test_container_delivery.py::test_app_code_is_not_writable_by_the_app_user`; `tests/test_container_delivery.py::test_app_user_ids_match_the_documented_bind_mount_owner`; `tests/test_ci_contracts.py::test_container_job_runs_the_container_suite_with_matching_mounts`. No test pins the health check parameters.
+Evidence: `Dockerfile` (`ENV`, `USER`, `VOLUME`, `HEALTHCHECK`); `.github/workflows/publish-container.yml` job `container_tests`. Tests: `tests/test_container_delivery.py::test_app_code_is_not_writable_by_the_app_user`; `tests/test_container_delivery.py::test_app_user_ids_match_the_documented_bind_mount_owner`; `tests/test_ci_contracts.py::test_container_job_runs_the_container_suite_with_matching_mounts` (also the image start step). No test pins the health check parameters.
 
 ### Requirement: Hash-locked dependency inputs
 

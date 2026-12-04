@@ -1,6 +1,6 @@
 # Local Windows runtime
 
-The canonical development and testing environment is the local Docker container, which runs the app and its SQLCipher tests.
+The athlete's Windows machine runs the app in a local Docker container. Agents do not build or run it: image builds and container validation run in the PR's CI ([testing](testing.md#native-linux-host)).
 
 1. **Clone and Prepare**:
    ```powershell

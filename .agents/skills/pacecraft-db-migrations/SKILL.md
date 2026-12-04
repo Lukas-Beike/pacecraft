@@ -35,8 +35,7 @@ description: Plan, implement, or review SQLCipher schema migrations and released
 5. Trace backup/restore compatibility and existing-record edits after upgrade.
    Use existing tests such as `tests/test_db_migrations.py` and restore-validation
    tests; select checks with [validation](../pacecraft-validation/SKILL.md).
-   Run encrypted integration evidence through the repository Docker/SQLCipher
-   workflow. Plain SQLite unit tests alone do not prove encrypted startup.
+   Encrypted evidence comes from CI's shards and container suite. Plain SQLite unit tests alone do not prove encrypted startup.
 
 Report a supported-schema matrix: starting release/version, populated upgrade,
 rollback, restart, and encrypted-runtime evidence, each passed/failed/not run.

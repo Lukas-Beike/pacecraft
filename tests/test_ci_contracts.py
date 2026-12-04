@@ -1302,6 +1302,15 @@ class ContainerSuiteContractTests(unittest.TestCase):
             0
         ]
         self.assertIn("python /review/tests/run_tests.py --suite container", container)
+        # The real CMD and HEALTHCHECK start in CI only; no agent builds the image (#4539).
+        start = container.split(
+            "- name: Start the image and wait for its health check\n"
+        )[1]
+        self.assertIn("docker run --detach --read-only", start)
+        self.assertIn("{{.State.Health.Status}}", start)
+        self.assertIn("pacecraft:ci)", start)
+        self.assertNotIn("--no-healthcheck", start)
+        self.assertNotIn("--health-cmd", start)
         local = (root / "tests/run_sqlcipher_tests.ps1").read_text(encoding="utf-8")
         from scripts import run_sqlcipher_tests as supervisor
 

@@ -11,6 +11,31 @@ python -m unittest discover -s tests -v
 python -m compileall -q server.py backend tests
 ```
 
+## Native Linux host
+Docker validation is CI's (#4539): the PR's `Build CI image and SBOM` job builds
+the image, `Container unit tests` runs the container suite in it and starts it
+with its own `CMD` until its `HEALTHCHECK` reports healthy, and `Browser checks`
+start fixtures from it. No agent builds an image or starts a container.
+
+On Linux, the `sqlcipher3` 0.6.5 wheel (manylinux/musllinux, Python 3.9 to 3.15)
+carries its own SQLCipher, so the SQLCipher tests run without Docker. CI's four
+native shards already do this on `ubuntu-latest`: they install `requirements.txt`
+with hashes and run `tests/run_tests.py`, where a SQLCipher test skipped although
+`sqlcipher3` is installed fails the run. On a Linux host:
+
+```text
+python -m pip install --require-hashes --only-binary=:all: -r requirements.txt -r requirements-dev.txt
+python tests/run_tests.py --suite container
+python tests/run_tests.py --changed
+```
+
+`prepare_worktree.py` leaves `sqlcipher3` out of the host install, so this install
+is a separate step there. What stays CI-only is what needs the image: the
+read-only non-root run of `Container unit tests`, the image start, and
+`scripts/run_browser_tests.py`, whose fixtures and browser run in containers.
+Not run on a Linux host here: the commands above are the CI shards' steps, not a
+separate local run. The Windows skips are unchanged.
+
 ## Changed-Test Selection
 Local runs can skip modules a change cannot affect. `--changed` compares the
 merge base with `--base` (default `origin/develop`), including uncommitted and
@@ -178,17 +203,19 @@ and failed/partial/list runs never overwrite the authoritative recording.
 ## Playwright Browser E2E Tests
 
 The shared runner lists the locked Playwright selection and gives every spec its
-own disposable SQLCipher fixture. `python scripts/prepare_worktree.py` prepares
-the locked native browser and the image; after source changes, rebuild the
-image before running locally:
+own disposable SQLCipher fixture in a container of the application image.
+`python scripts/prepare_worktree.py` prepares the locked native browser; it builds
+no image, because image builds and container runs happen only in CI (#4539), whose
+`Browser checks` run the selection on the CI image. `--list` needs no Docker; a
+host that has its own Docker engine (the athlete's) builds the image with
+`--build` and runs the selection:
 
 ```powershell
 npm ci --ignore-scripts
 node node_modules/@playwright/test/cli.js install chromium
-docker build -t "$(python scripts/run_browser_tests.py --print-image)" .
 python scripts/run_browser_tests.py --project all --list
-python scripts/run_browser_tests.py --project mobile --spec e2e/css-cascade.spec.js
-python scripts/run_browser_tests.py --project all --jobs 1 --cache-state warm
+python scripts/run_browser_tests.py --project mobile --spec e2e/css-cascade.spec.js --build
+python scripts/run_browser_tests.py --project all --jobs 1 --cache-state warm --build
 ```
 
 The image tag is per checkout, so parallel worktrees keep their own builds.

@@ -67,10 +67,10 @@ python scripts/run_browser_tests.py --project all --keep-going
   setup is skipped and every test gets an empty session; a spec that needs the
   app fails without a server. CI refuses the switch, and without it a missing
   `E2E_APP_PASSWORD` still stops the run at once (#3026).
-- Rebuild the image (`docker build -t "$(python scripts/run_browser_tests.py --print-image)" .`)
-  after application changes, or pass `--build` for local runs: it builds a
-  missing or stale image, then checks it again (#3106). Without it, a run
-  against an image that differs from the source stops before any fixture starts.
+- Agents run no image or fixture locally (#4539): CI's `Browser checks` run the
+  selection. Locally: `--list` and the server-free specs below. A host with Docker
+  passes `--build` (#3106): it builds a missing or stale image; without it, a
+  stale image stops the run before any fixture starts.
 - "The Docker engine does not answer" (#3304): Docker Desktop is stopped or
   stuck "starting" (its `docker-desktop` WSL distro stopped), and every Docker
   call answers HTTP 500. Start it; if it stays "starting", quit it, run

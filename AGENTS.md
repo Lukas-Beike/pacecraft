@@ -185,11 +185,12 @@ Run from the repository root the tests the change affects (commands and the one
 live model run are in [tests](tests/AGENTS.md)); CI runs the full suite on every
 PR; run it locally only on a selector fallback, to reproduce a CI
 failure, or when asked. Tests use temporary data and mocked services, never real
-`.env`, `/data`, or OpenAI/Anthropic/Intervals.icu/Garmin/Wahoo accounts. For
-Dockerfile, dependency, startup, or deployment changes also run
-`docker build -t pacecraft:local .`. Browser changes run their browser
-selection through `scripts/run_browser_tests.py` (selection
-per [browser-tests](.agents/skills/pacecraft-browser-tests/SKILL.md)) and, when a
+`.env`, `/data`, or OpenAI/Anthropic/Intervals.icu/Garmin/Wahoo accounts.
+Image builds and container runs happen only in the PR's CI (athlete, 2026-12-04,
+#4539): agents build no image and run no container; `test`, `Container unit
+tests` and `Browser checks` are the Docker validation.
+Browser changes list their selection with `scripts/run_browser_tests.py --list` (per
+[browser-tests](.agents/skills/pacecraft-browser-tests/SKILL.md)) and, when a
 browser is available, check login, fresh PWA install/offline assets, safe
 Markdown, Enter versus Shift+Enter, notifications, and the changed flow.
 
@@ -199,11 +200,9 @@ files with the [dependency recipe](docs/dependencies.md).
 
 ### Local runtime (Windows)
 
-Use Docker for application and UI integration and never bypass encrypted startup. Rebuild the image after
-application, dependency, or startup changes; keep the data mount, token store,
-and recovery backups when recreating the container, and never use
-`docker rm -v`. `docs/setup.md` is the single runbook for setup and
-Garmin login.
+The runtime uses Docker: never bypass encrypted startup or use
+`docker rm -v`; keep the data mount, token store, and recovery backups when
+recreating the container. Runbook: `docs/setup.md`.
 
 ## Git conventions
 
