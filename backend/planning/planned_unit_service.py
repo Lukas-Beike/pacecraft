@@ -65,11 +65,15 @@ def _is_focus_only(values: dict[str, Any]) -> bool:
 def _without_unset_focus(
     current: dict[str, Any], target: dict[str, Any]
 ) -> dict[str, Any]:
-    """Current payload minus focus keys the audited target does not name."""
+    """Current payload minus the focus keys the audited target clears.
+
+    A history target names the changed fields only: a focus key it leaves out
+    was unchanged and stays (an undone day move keeps the focus and its cap).
+    """
     return {
         key: value
         for key, value in current.items()
-        if key not in {*FOCUS_KEYS, TEMPLATE_ID} or key in target
+        if key not in {*FOCUS_KEYS, TEMPLATE_ID} or target.get(key, value) is not None
     }
 
 
@@ -318,7 +322,12 @@ class PlannedUnitService:
         archived, local_deleted, restored_from_hidden = self._restore_visibility_state(
             current_payload, target, history_action
         )
-        restored_target = dict(target)
+        # A focus key the earlier state lacked is removed, not stored as null.
+        restored_target = {
+            key: value
+            for key, value in target.items()
+            if value is not None or key not in {*FOCUS_KEYS, TEMPLATE_ID}
+        }
         if restore_date:
             suffix = (
                 _start_time_suffix(str(target.get("starts_at_local") or ""))
