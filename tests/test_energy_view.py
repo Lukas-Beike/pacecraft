@@ -1022,6 +1022,20 @@ class EnergyGoalTests(unittest.TestCase):
             },
             check,
         )
+        # Garmin without days in the latest window has no 4w miss: it does not
+        # reach back to an older window, so all sources share the same four.
+        older = [window(END - timedelta(days=28), 2700.0), *windows()]
+        early = {
+            day: values
+            for day, values in garmin().items()
+            if date.fromisoformat(day) <= END - timedelta(days=28)
+        }
+        errors = energy_goal_check(inputs(), older, early, LOSE)[
+            "signed_error_by_source"
+        ]["4w"]
+        self.assertEqual(
+            {"katch_mcardle": 0, "cunningham": 150, "device": None}, errors
+        )
         # One window with a residual resting rate learns Katch-McArdle +8 (0)
         # and Cunningham -106 (-100), as the rows above; the store's 565 kcal
         # a day out of the body is a deficit of 550.

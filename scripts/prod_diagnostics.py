@@ -214,6 +214,23 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames] = {
             *_under("learned_everyday_state", "none", "provisional", "qualified"),
             # The 3-month deficit's weigh-ins per edge window, counts only (#3739).
             *_under("deficit_edge_weighins_91d", "", "first", "last"),
+            # The source pricing the diary goal against the weighed TDEE, kcal
+            # to 50 (#4542).
+            *_under(
+                "energy_goal_check",
+                *["outlined", "best", "measured_deficit_28d", "goal_kcal"],
+                *["neat_latest_vs_base", "calibration_factor"],
+            ),
+            *(
+                f"energy_goal_check.signed_error_by_source.{span}.{source}"
+                for span in ("4w", "6w")
+                for source in ("katch_mcardle", "cunningham", "device")
+            ),
+            *_under(
+                "energy_goal_check.learned_raw_by_formula",
+                "katch_mcardle",
+                "cunningham",
+            ),
             # The daily estimate's 12-week base, counts only (#3687); days of the
             # last week whose Garmin summary names its wellness end (#3530); past
             # days of the latest window whose summary ended early (#3612).

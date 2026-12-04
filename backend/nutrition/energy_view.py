@@ -1803,13 +1803,15 @@ def _fifty(value: float | None) -> int | None:
 def _signed_error(
     values: Sequence[Prediction], windows: Sequence[EnergyWindow], count: int
 ) -> int | None:
-    """The mean of total − adaptive TDEE over the newest ``count`` windows
-    where both exist, None with fewer."""
-    gaps = [
-        total - tdee.kcal
+    """The mean of total − adaptive TDEE over the newest ``count`` estimated
+    windows, the same for every source; None with fewer, or when the source
+    has no total in one of them."""
+    estimated = [
+        (total, tdee.kcal)
         for (_, _, total, _), w in zip(values, windows, strict=True)
-        if total is not None and (tdee := w.adaptive_tdee) is not None
+        if (tdee := w.adaptive_tdee) is not None
     ][-count:]
+    gaps = [total - tdee for total, tdee in estimated if total is not None]
     return _fifty(statistics.fmean(gaps)) if len(gaps) == count else None
 
 
