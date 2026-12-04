@@ -2925,7 +2925,8 @@ let equipmentTab = "bike";
 async function renderTrainingRecords({ background = false } = {}) { // NOSONAR
   if (!state.data || !equipmentRouteActive()) return;
   const editing = [...document.querySelectorAll("#equipmentItems .equipment-form:not([hidden])")].some((form) => form.checkVisibility?.() ?? form.offsetParent !== null);
-  if (background && editing) return;
+  // A default-equipment save in flight holds back a background refresh too, so its select and status stay one pair.
+  if (background && (editing || document.querySelector("#equipmentItems .equipment-rules select:disabled"))) return;
   const generation = ++trainingRecordsGeneration;
   const session = state.sessionGeneration;
   const gear = document.getElementById("equipmentItems");
@@ -2940,6 +2941,8 @@ async function renderTrainingRecords({ background = false } = {}) { // NOSONAR
     // A background refresh of the same tab and session keeps the maintenance receipt and its undo.
     const receipt = gear.querySelector(":scope > .maintenance-receipt");
     const keep = receipt?.dataset.tab === equipmentTab && receipt.dataset.session === String(session);
+    // It keeps the default-equipment status too (the earlier-sessions question, its receipt).
+    const ruleStatus = new Map(background ? [...gear.querySelectorAll(".equipment-rules")].map((section) => [section.dataset.key, section.querySelector(".equipment-rule-status")]) : []);
     gear.replaceChildren(heading(), ...(keep ? [receipt] : []));
     const equipment = result.equipment || {};
     // The notice reuses this read, so it does not read the same state a second time (#2809).
@@ -2996,7 +2999,7 @@ async function renderTrainingRecords({ background = false } = {}) { // NOSONAR
       for (const item of groups[key].items) panel.append(card(key)({ item, source: "local" }));
       for (const item of garminGroups[key]) panel.append(card(key)({ item, source: "provider" }));
       // The defaults choose among items, so they wait until there is one (#3936 G-13); they follow the cards as a flat section.
-      if (groups[key].items.length) panel.append(equipmentRuleTable(key, equipment.rules, groups[key].items));
+      if (groups[key].items.length) panel.append(equipmentRuleTable(key, equipment.rules, groups[key].items, ruleStatus.get(key)));
       if (archivedGroups[key].length) panel.append(archive(key, archivedGroups[key]));
       if (!groups[key].items.length && !garminGroups[key].length && !archivedGroups[key].length) {
         panel.append(h("p", "muted", key === "bike" ? "Noch keine Fahrräder oder Komponenten erfasst." : "Noch keine Laufschuhe erfasst."));
@@ -3514,8 +3517,7 @@ function equipmentRuleItems(kind, items) {
     && (!kind.startsWith("ride:") || indoor(item) === (kind === "ride:indoor")));
 }
 
-function equipmentRuleTable(key, rules, items) {
-  const status = h("div", { className: "equipment-rule-status", "aria-live": "polite" });
+function equipmentRuleTable(key, rules, items, status = h("div", { className: "equipment-rule-status", "aria-live": "polite" })) {
   const body = h("tbody");
   for (const [kind, label] of EQUIPMENT_RULE_ROWS[key]) {
     const rule = { revision: 0, ...rules?.[kind] };
@@ -3525,7 +3527,7 @@ function equipmentRuleTable(key, rules, items) {
     select.addEventListener("change", () => void saveEquipmentRule(status, kind, select, rule));
     body.append(h("tr", { dataset: { ruleKind: kind } }, h("th", { scope: "row" }, label), h("td", null, select)));
   }
-  return h("section", { className: "equipment-rules", "aria-label": "Standard-Ausrüstung" },
+  return h("section", { className: "equipment-rules", dataset: { key }, "aria-label": "Standard-Ausrüstung" },
     h("h4", null, "Standard-Ausrüstung"), h("table", "race-predictions-table", body), status);
 }
 

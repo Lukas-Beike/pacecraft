@@ -162,6 +162,8 @@ function renderActiveRoute(mainRoute, panelRoute) {
     document.querySelectorAll("#equipmentItems [aria-expanded='true']").forEach((toggle) => toggle.setAttribute("aria-expanded", "false"));
     // A maintenance receipt belongs to its visit, like the open cards.
     document.querySelector("#equipmentItems > .maintenance-receipt")?.remove();
+    // So does a default-equipment status, which a background refresh keeps within a visit.
+    document.querySelectorAll("#equipmentItems .equipment-rule-status").forEach((status) => status.replaceChildren());
   }
   shownMoreSegment = moreSegment;
   openOfferSportFromHash();
