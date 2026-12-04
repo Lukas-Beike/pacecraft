@@ -1309,6 +1309,7 @@ class ContainerSuiteContractTests(unittest.TestCase):
         self.assertIn("docker run --detach --read-only", start)
         self.assertIn("{{.State.Health.Status}}", start)
         self.assertIn("pacecraft:ci)", start)
+        self.assertIn('docker logs --tail 50 "$cid"\n          exit 1', start)
         self.assertNotIn("--no-healthcheck", start)
         self.assertNotIn("--health-cmd", start)
         local = (root / "tests/run_sqlcipher_tests.ps1").read_text(encoding="utf-8")

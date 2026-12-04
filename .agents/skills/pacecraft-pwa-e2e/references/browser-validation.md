@@ -5,8 +5,8 @@ Run from the repository root. Never use
 
 Use the shared runner commands in
 [testing docs](../../../../docs/testing.md#playwright-browser-e2e-tests) as the
-maintained setup and operational runbook. Build current source, prepare the
-locked native browser once, and use explicit `--project`/`--spec` selections or
+maintained setup and operational runbook. Prepare the locked native browser
+once; CI builds the image, and use explicit `--project`/`--spec` selections or
 `--project all` for the complete five-project set. `--list` starts no fixtures.
 The runner preserves fresh SQLCipher state per spec, bounded readiness, stable
 prewarm-slot networking, one Playwright worker, unique resources/private auth,

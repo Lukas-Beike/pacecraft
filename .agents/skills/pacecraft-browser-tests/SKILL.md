@@ -9,7 +9,7 @@ The runner gives every spec its own disposable SQLCipher fixture; do not call
 `npm run test:e2e` against a live installation. Projects: `mobile` (390x844),
 `tablet-landscape` (844x390), `desktop` (1440x1000). One-time setup is in
 [docs/testing.md](../../../docs/testing.md#playwright-browser-e2e-tests):
-install the locked Chromium and build the app image.
+install the locked Chromium (CI builds the image).
 
 ```powershell
 python scripts/run_browser_tests.py --project changed --list
@@ -22,7 +22,7 @@ python scripts/run_browser_tests.py --project all --keep-going
   (default `origin/develop`), from `.github/scripts/ci_changes.py` (#2759):
   nothing for documentation only (exit 0, no run, as CI), `desktop` without a
   UI change, otherwise `all`; one project takes 28-32 min locally (`--jobs 1`), so
-  locally run the affected specs on desktop and leave `all` to CI (#3983). Run the
+  a host with Docker runs the affected specs on desktop and leaves `all` to CI (#3983). Run the
   smallest selection that covers the change: the affected spec on the affected
   project, then the other viewports for layout changes. A backend read or
   projection change affects the specs of every view that shows the read, not
@@ -50,7 +50,8 @@ python scripts/run_browser_tests.py --project all --keep-going
 - A browser test the PR adds or changes that fails even once in that PR's CI
   runs `--project <failing> --spec <its spec> --repeat-each 20 --grep "<its
   title>"` (only that test; see the fresh-state note above) before auto-merge,
-  with the result in the PR body; a passing rerun alone is no evidence (#3458).
+  on a host with Docker, else the PR body says not run; a passing rerun alone
+  is no evidence (#3458).
 - Weekday: `--today YYYY-MM-DD` pins the fixture's athlete day and, in specs
   that import `test` from `e2e/helpers/today.js`, the browser clock (#3200).
   The runner names each selected spec without the helper ("--today pins only
@@ -67,10 +68,9 @@ python scripts/run_browser_tests.py --project all --keep-going
   setup is skipped and every test gets an empty session; a spec that needs the
   app fails without a server. CI refuses the switch, and without it a missing
   `E2E_APP_PASSWORD` still stops the run at once (#3026).
-- Agents run no image or fixture locally (#4539): CI's `Browser checks` run the
-  selection. Locally: `--list` and the server-free specs below. A host with Docker
-  passes `--build` (#3106): it builds a missing or stale image; without it, a
-  stale image stops the run before any fixture starts.
+- No image or fixture runs locally (#4539); CI's `Browser checks` run the
+  selection. A host with Docker passes `--build` (#3106): it builds a missing or
+  stale image; without it, a stale image stops the run before any fixture starts.
 - "The Docker engine does not answer" (#3304): Docker Desktop is stopped or
   stuck "starting" (its `docker-desktop` WSL distro stopped), and every Docker
   call answers HTTP 500. Start it; if it stays "starting", quit it, run

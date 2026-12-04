@@ -20,8 +20,10 @@ start fixtures from it. No agent builds an image or starts a container.
 On Linux, the `sqlcipher3` 0.6.5 wheel (manylinux/musllinux, Python 3.9 to 3.15)
 carries its own SQLCipher, so the SQLCipher tests run without Docker. CI's four
 native shards already do this on `ubuntu-latest`: they install `requirements.txt`
-with hashes and run `tests/run_tests.py`, where a SQLCipher test skipped although
-`sqlcipher3` is installed fails the run. On a Linux host:
+with hashes and run `tests/run_tests.py`, where a SQLCipher skip in the schema
+evidence modules (`test_db_migrations`, `test_db_encrypted_upgrade_matrix`,
+`test_database_restore_validation`) fails the run while `sqlcipher3` is
+installed (#3542). On a Linux host:
 
 ```text
 python -m pip install --require-hashes --only-binary=:all: -r requirements.txt -r requirements-dev.txt
