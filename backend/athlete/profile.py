@@ -585,12 +585,19 @@ class ProfileService:
         restored.update(target or DEFAULT_PROFILE)
         normalized = normalize_profile(_without_lt1(restored))
         previous = self.get_from_db(db)
-        recorded = normalize_profile(self._with_legacy_bpm(dict(target or {}), db))
+        # Only a row that changed the LT1 names it; its unchanged origin comes
+        # from the current state (a history target holds the changed fields only).
+        names_lt1 = any(
+            key in (target or {}) for key in (*LT1_FIELDS, LEGACY_PERCENT_FIELD)
+        )
+        recorded = normalize_profile(
+            self._with_legacy_bpm({**(current or {}), **(target or {})}, db)
+        )
         own = normalize_profile(self._with_legacy_bpm(self._stored(db), db))
         lt1 = [
             tuple(view[key] for key in LT1_FIELDS) for view in (recorded, own, previous)
         ]
-        if lt1[0] not in lt1[1:]:
+        if names_lt1 and lt1[0] not in lt1[1:]:
             if self._first_thresholds is None:
                 raise AppError(409, "Die erste Schwelle lässt sich nicht zurücknehmen.")
             self._first_thresholds().save_in_transaction(

@@ -1441,6 +1441,16 @@ class LegacyPercentTests(unittest.TestCase):
         )
         self.assertEqual("175", service.get()[FIRST_THRESHOLD_FIELD])
         self.assertEqual(1, len(history(self)))
+        # Undoing a row that did not touch the LT1 (a name edit, a creation)
+        # leaves the LT1 in effect alone: a history target names changed fields only.
+        for target in ({"name": "Fay"}, None):
+            with self.subTest(target=target), self.manager.unit_of_work() as db:
+                service.restore_in_transaction(db, service.get_from_db(db), target)
+            self.assertEqual(
+                FirstThreshold(175.0, "measured", TODAY),
+                self.lt1_store.dated().on(Sport.RUN, TODAY),
+            )
+            self.assertEqual(1, len(history(self)))
 
     def test_an_implausible_share_keeps_the_stand_in(self) -> None:
         self.assertEqual(0.9, own_lt1_share(153.0, 170.0))
