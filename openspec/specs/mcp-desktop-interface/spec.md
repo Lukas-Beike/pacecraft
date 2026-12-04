@@ -215,15 +215,15 @@ The system SHALL let an MCP client analyse sessions, read nutrition and read pla
 
 #### Scenario: Meal logging
 - **WHEN** a `full` credential logs or edits a meal within the budgets
-- **THEN** it may look up foods within 30 calls per hour, the entry is saved with its receipt, and a delete of an entry, template or product is denied
+- **THEN** it may look up foods within 30 calls per hour, the entry is saved with its receipt, and a delete of a product is denied; an entry or template is removed only as MD19 names it
 
 #### Scenario: Single future unit
 - **WHEN** a `full` credential creates or edits one future unit within the budgets
 - **THEN** the plan guard checks it and it is saved with its receipt
 
 #### Scenario: Week plan
-- **WHEN** an MCP client tries to write a week plan beyond 7 counted records or to commit or replace a whole plan
-- **THEN** it is denied without effect, and the guidance names the app until the confirmation stage exists
+- **WHEN** an MCP client writes a week plan beyond 7 counted records or commits or replaces a whole plan
+- **THEN** it runs only as a `full` credential's bulk or whole-plan call within the MD15 caps; a `read` credential is denied without effect
 
 Evidence:
 - `backend/coach/mcp_surface.py:McpCoachSurface.call`
