@@ -4,7 +4,7 @@ import tempfile
 import threading
 import unittest
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -530,10 +530,16 @@ class ProviderReviewTests(unittest.TestCase):
                     )
 
     def test_garmin_raw_duplicate_records_survive_fixture_and_sdk_sync(self):
+        # A ride three days before the athlete's today: the Garmin card counts
+        # recent activities only, so a fixed date fell out of its window.
+        now = server.ATHLETE_CLOCK.now()
+        day = now.date() - timedelta(days=3)
+        started = datetime.combine(day, time(10), tzinfo=now.tzinfo)
+        utc_start = started.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         original = {
             "activityId": 123,
             "activityName": "Synthetic ride",
-            "startTimeLocal": "2026-09-04 10:00:00",
+            "startTimeLocal": f"{day.isoformat()} 10:00:00",
             "activityType": {"typeKey": "cycling"},
             "duration": 3600,
             "distance": 30000,
@@ -544,18 +550,14 @@ class ProviderReviewTests(unittest.TestCase):
         with server.database_manager().unit_of_work() as db:
             ingest_wahoo(
                 db,
-                [
-                    wahoo_row(
-                        "8001", starts="2026-09-04T08:00:00.000Z", distance="30000"
-                    )
-                ],
+                [wahoo_row("8001", starts=utc_start, distance="30000")],
             )
         for fixture in (False, True):
             with self.subTest(fixture=fixture):
                 payload = {
-                    "synced_at": "2026-09-05T00:00:00+00:00",
-                    "start": "2026-09-04",
-                    "end": server.ATHLETE_CLOCK.now().date().isoformat(),
+                    "synced_at": now.astimezone(UTC).isoformat(),
+                    "start": day.isoformat(),
+                    "end": now.date().isoformat(),
                     "activities": [dict(original)],
                     "errors": [],
                     "provider_sync": {"pagination": {"activities": {"complete": True}}},
@@ -612,7 +614,8 @@ class ProviderReviewTests(unittest.TestCase):
                 # The tables merge the Garmin copy into the Intervals.icu
                 # session, so the Coach sees the activity once.
                 self.assertEqual(
-                    context.count('"started_at_local":"2026-09-04T10:00:00"'), 1
+                    context.count(f'"started_at_local":"{day.isoformat()}T10:00:00"'),
+                    1,
                 )
 
 
