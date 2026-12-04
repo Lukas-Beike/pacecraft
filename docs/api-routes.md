@@ -2649,7 +2649,9 @@ Request: none.
 Response: 200 `{credentials: [{id, label, scope, created_at,
 last_used_at, narrowed?}], enabled, disabled_reason, push_subscribed, turns:
 [{client_turn_id, started_at, changed_at, labels, undoable, undone_at,
-credentials, full_access}], undoable_total, unlisted}`: the newest ten MCP
+credentials, credential_labels, full_access}], undoable_total, unlisted}`:
+`credential_labels` maps each writing credential to its label when it
+wrote (#4533); the newest ten MCP
 turns and the newest 50 older undoable ones, with the count of all
 undoable turns and of those not listed; never a token or digest.
 `push_subscribed` is whether any device receives Web Push. A credential
