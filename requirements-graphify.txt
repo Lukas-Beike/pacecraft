@@ -190,9 +190,9 @@ cryptography==50.0.2 \
     --hash=sha256:fa8f5efb344d6908a1ce62f4a24e2e5780f825d6f53f5f50ec5ffacac72936cb \
     --hash=sha256:fdd28f912fccfec1846a94e2e1e8f9b0012f557f0c46fe4f3eb0d7a87afcf90b
     # via pyjwt
-graphifyy==0.9.124 \
-    --hash=sha256:61f880a73fe3ab747cceb46f7680c37b55b92ee04e1ddb14acba9e14cdbff3d6 \
-    --hash=sha256:c810ea2a8a3cc9b6680b959d6ad783aa3bc764af3b262df3d82c0387b977cd2f
+graphifyy==0.9.125 \
+    --hash=sha256:0f3ddf1fb102f4ea70954b84e7626fac03ea67312dec574a200b7d238ca54ec9 \
+    --hash=sha256:bad185a23e8ac954d9ae9e27f19ecde723781cc80bef568698c95475c35dc6ab
     # via -r requirements-graphify.in
 h11==0.16.0 \
     --hash=sha256:4e35b956cf45792e4caa5885e69fba00bdbc6ffafbfa020300e549b208ee5ff1 \

@@ -771,10 +771,13 @@ class PlannedUnitServiceTests(unittest.TestCase):
             current = db.execute(
                 "SELECT * FROM planned_units WHERE local_id=?", (str(self.id),)
             ).fetchone()
-        target = {**json.loads(current["payload"])}
-        target.pop("session_focus")
-        # The undo also drops a template link the earlier state lacked (#2379).
-        target.pop("template_id")
+            row = db.execute(
+                "SELECT * FROM change_history ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+        # The history target names the changed fields only; the undo also drops
+        # a template link the earlier state lacked (#2379).
+        target, _ = ChangeHistoryService.target(dict(row))
+        self.assertEqual({"session_focus": None, "template_id": None}, target)
         with self.manager.unit_of_work() as db:
             self.service.restore_in_transaction(
                 db, str(self.id), dict(current), target, "undo"
@@ -786,6 +789,32 @@ class PlannedUnitServiceTests(unittest.TestCase):
         )
         self.assertNotIn("session_focus", json.loads(planned[0]["payload"]))
         self.assertNotIn("template_id", json.loads(planned[0]["payload"]))
+
+    def test_an_undone_day_move_keeps_the_focus_and_its_cap(self):
+        # The history target names the moved day only; the unchanged focus and
+        # heart-rate cap stay (they were lost before, so the watch got no cap).
+        cap = hr_cap(HR_CAP_PERCENT["easy"])
+        self.service.create(self.workout(session_focus="easy", hr_cap=cap))
+        with change_history.collect_changes() as changes:
+            self.service.update(str(self.id), {"date": "2026-09-22"})
+        undo = HistoryUndoService(
+            self.manager,
+            ChangeHistoryService(self.manager, None),
+            None,
+            None,
+            None,
+            self.service,
+            None,
+            PlanningRevisionService(PlanningStateRepository(), lambda: NOW),
+            profile_mutation_coordinator=threading.RLock(),
+        )
+        undo.apply_batch({"changes": changes})
+        planned, _history, _revision = self.state()
+        payload = json.loads(planned[0]["payload"])
+        self.assertEqual(
+            ("2026-09-21", "easy", cap),
+            (payload["date"], payload["session_focus"], payload["hr_cap"]),
+        )
 
     def mark_synced(self):
         with self.manager.unit_of_work() as db:
