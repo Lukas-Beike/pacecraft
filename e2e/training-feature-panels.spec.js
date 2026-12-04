@@ -425,6 +425,8 @@ test("@responsive default equipment per kind saves from today and applies to ear
   await expect(rulesTable.getByRole("combobox", { name: "Standard Langer Lauf" })).toHaveValue("a");
   await rulesTable.getByRole("combobox", { name: "Standard Locker" }).selectOption("b");
   await expect.poll(() => posts[0]).toEqual({ kind: "run:easy", equipment_id: "b", expected_revision: 0 });
+  // A background refresh landing during or after the save keeps the status and its question (#4514).
+  await page.evaluate(() => renderTrainingRecords({ background: true }));
   const status = rulesTable.locator(".equipment-rule-status");
   await expect(status).toContainText("Gespeichert. Auch 23 frühere Einheiten ohne eigene Wahl?");
   // Nothing earlier changes before the athlete confirms.
@@ -435,6 +437,11 @@ test("@responsive default equipment per kind saves from today and applies to ear
   await status.getByRole("button", { name: "Rückgängig" }).click();
   await expect.poll(() => undone).toEqual({ change_id: "change-apply", expected_current_hash: "hash-apply" });
   await expect(status).toHaveText("Zurückgenommen.");
+  // The status belongs to its visit: leaving the page and coming back clears it.
+  const goTo = (hash) => page.evaluate((target) => new Promise((resolve) => { addEventListener("hashchange", resolve, { once: true }); location.hash = target; }), hash);
+  await goTo("#more/profile");
+  await goTo("#more/equipment");
+  await expect(status).toHaveText("");
   await page.getByRole("tab", { name: "Fahrrad" }).click();
   const bikeRules = page.locator("#equipmentPanel-bike .equipment-rules");
   await expect(bikeRules.locator("th")).toHaveText(["Drinnen", "Draußen"]);
