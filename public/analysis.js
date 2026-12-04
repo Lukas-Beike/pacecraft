@@ -2926,7 +2926,8 @@ async function renderTrainingRecords({ background = false } = {}) { // NOSONAR
   if (!state.data || !equipmentRouteActive()) return;
   const editing = [...document.querySelectorAll("#equipmentItems .equipment-form:not([hidden])")].some((form) => form.checkVisibility?.() ?? form.offsetParent !== null);
   // A default-equipment save in flight holds back a background refresh too, so its select and status stay one pair.
-  if (background && (editing || document.querySelector("#equipmentItems .equipment-rules select:disabled"))) return;
+  const ruleSaving = () => background && document.querySelector("#equipmentItems .equipment-rules select:disabled");
+  if (background && (editing || ruleSaving())) return;
   const generation = ++trainingRecordsGeneration;
   const session = state.sessionGeneration;
   const gear = document.getElementById("equipmentItems");
@@ -2936,13 +2937,13 @@ async function renderTrainingRecords({ background = false } = {}) { // NOSONAR
   if (!rendered()) gear.replaceChildren(heading(), createLoadingState("Ausrüstung wird geladen…"));
   try {
     const result = await requestAnalysisReport("/api/analysis/training-records");
-    if (generation !== trainingRecordsGeneration || session !== state.sessionGeneration) return;
+    if (generation !== trainingRecordsGeneration || session !== state.sessionGeneration || ruleSaving()) return;
     const openDetails = new Set([...gear.querySelectorAll("details[open]")].map((details) => details.dataset.key));
     // A background refresh of the same tab and session keeps the maintenance receipt and its undo.
     const receipt = gear.querySelector(":scope > .maintenance-receipt");
     const keep = receipt?.dataset.tab === equipmentTab && receipt.dataset.session === String(session);
-    // It keeps the default-equipment status too (the earlier-sessions question, its receipt).
-    const ruleStatus = new Map(background ? [...gear.querySelectorAll(".equipment-rules")].map((section) => [section.dataset.key, section.querySelector(".equipment-rule-status")]) : []);
+    // It keeps the default-equipment status too (the earlier-sessions question, its receipt) within the same login session.
+    const ruleStatus = new Map(background ? [...gear.querySelectorAll(".equipment-rules")].map((section) => [section.dataset.key, section.querySelector(".equipment-rule-status")]).filter(([, node]) => node?.dataset.session === String(session)) : []);
     gear.replaceChildren(heading(), ...(keep ? [receipt] : []));
     const equipment = result.equipment || {};
     // The notice reuses this read, so it does not read the same state a second time (#2809).
@@ -3517,7 +3518,7 @@ function equipmentRuleItems(kind, items) {
     && (!kind.startsWith("ride:") || indoor(item) === (kind === "ride:indoor")));
 }
 
-function equipmentRuleTable(key, rules, items, status = h("div", { className: "equipment-rule-status", "aria-live": "polite" })) {
+function equipmentRuleTable(key, rules, items, status = h("div", { className: "equipment-rule-status", "aria-live": "polite", dataset: { session: String(state.sessionGeneration) } })) {
   const body = h("tbody");
   for (const [kind, label] of EQUIPMENT_RULE_ROWS[key]) {
     const rule = { revision: 0, ...rules?.[kind] };
