@@ -153,15 +153,15 @@ def read_rows(db: Any) -> list[tuple[Sport, FirstThreshold]]:
     return found
 
 
-def shown_run(db: Any) -> dict[str, str] | None:
-    """The profile's LT1 fields from the latest run row, or None without one.
+def shown_run(db: Any, today: date) -> dict[str, str] | None:
+    """The profile's LT1 fields from the run row in effect ``today``, or None.
 
-    A save retires the rows dated after its day, so the latest is in effect.
+    A row dated after ``today`` (only after a time-zone move west) is not yet
+    in effect; the next save retires it.
     """
-    runs = [value for sport, value in read_rows(db) if sport is Sport.RUN]
-    if not runs:
+    latest = DatedFirstThresholds(read_rows(db)).on(Sport.RUN, today)
+    if latest is None:
         return None
-    latest = runs[-1]
     return {
         "first_threshold_hr": "" if latest.bpm is None else f"{round(latest.bpm)}",
         "first_threshold_origin": latest.origin,

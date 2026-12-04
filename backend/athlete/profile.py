@@ -484,7 +484,9 @@ class ProfileService:
     def get_from_db(self, db: Any) -> dict[str, str]:
         """The profile; its LT1 fields show the run LT1 of the dated store (#4522)."""
         stored = self._stored(db)
-        shown = None if self._first_thresholds is None else shown_run(db)
+        # Today in the stored time zone: the athlete clock reads this profile.
+        today = datetime.now(ZoneInfo(timezone_name(stored.get("timezone")))).date()
+        shown = None if self._first_thresholds is None else shown_run(db, today)
         if shown is not None:
             return normalize_profile({**stored, **shown})
         return normalize_profile(self._with_legacy_bpm(stored, db))

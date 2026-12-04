@@ -30,7 +30,11 @@ from backend.activities.zone_settings import (
     effective_zone_configuration,
     own_lt1_share,
 )
-from backend.athlete.first_threshold_store import FirstThreshold, FirstThresholdStore
+from backend.athlete.first_threshold_store import (
+    FirstThreshold,
+    FirstThresholdStore,
+    shown_run,
+)
 from backend.athlete.profile import (
     COACH_READ_ONLY_FIELDS,
     DEFAULT_PROFILE,
@@ -1046,6 +1050,14 @@ class AdoptFlowTests(unittest.TestCase):
         # After a move west "today" is a day earlier than the latest row's day.
         self.today = date(2026, 11, 10)
         self.profile.patch({FIRST_THRESHOLD_FIELD: "145"})
+        # Until a save retires it, the profile shows the row in effect, not
+        # the one dated after today (Gitar, #4541).
+        with self.manager.reader() as db:
+            self.assertIsNone(shown_run(db, date(2026, 11, 9)))
+            self.assertEqual(
+                {"first_threshold_hr": "145", "first_threshold_origin": "measured"},
+                shown_run(db, date(2026, 11, 10)),
+            )
         self.today = TODAY
         saved = self.profile.patch({FIRST_THRESHOLD_FIELD: "150"})
         self.assertEqual("150", saved[FIRST_THRESHOLD_FIELD])
