@@ -384,7 +384,7 @@ def removed_label(counts: dict[str, Any]) -> str:
 def mcp_action(event: str, body: str) -> Notification:
     """The informational push of one full MCP credential event (#4402)."""
     return Notification(
-        MCP_ACTION, f"{MCP_ACTION}:{event}", "Vollzugriff", body, "#more/connections"
+        MCP_ACTION, f"{MCP_ACTION}:{event}", "MCP", body, "#more/connections"
     )
 
 

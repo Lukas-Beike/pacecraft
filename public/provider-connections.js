@@ -644,7 +644,12 @@ async function loadYazioStatus() {
 
 // MCP access tokens (#4389): the list shows no secret; a new token lives only in
 // the card's one input until the card closes, never in state or the device snapshot.
-const MCP_SCOPE_LABELS = { read: "Lesen", read_write: "Schreiben", full: "Vollzugriff" };
+// Two levels (#4519); a key of the former middle level reads only and says so.
+const MCP_SCOPE_LABELS = { read: "Lesend", full: "Schreibend" };
+
+function mcpScopeLabel(credential) {
+  return credential.narrowed ? "Lesend (früher Schreiben)" : MCP_SCOPE_LABELS[credential.scope] || credential.scope;
+}
 let mcpGeneration = 0;
 
 function mcpCredentialRow(credential) {
@@ -653,7 +658,7 @@ function mcpCredentialRow(credential) {
   remove.addEventListener("click", () => void revokeMcpCredential(credential));
   return h("li", "mcp-credential",
     h("div", null,
-      h("div", "credential-row-head", h("strong", null, credential.label), h("span", credential.scope === "full" ? "credential-source is-full" : "credential-source", MCP_SCOPE_LABELS[credential.scope] || credential.scope)),
+      h("div", "credential-row-head", h("strong", null, credential.label), h("span", credential.scope === "full" ? "credential-source is-full" : "credential-source", mcpScopeLabel(credential))),
       h("small", "credential-current", [`Erstellt ${formatTime(credential.created_at)}`, used, credential.client_address].filter(Boolean).join(" · "))),
     remove);
 }
@@ -668,7 +673,7 @@ function renderMcpCredentials(result) {
   detail.textContent = result?.disabled_reason || "";
   detail.hidden = !result?.disabled_reason;
   $("#mcpCredentialList").replaceChildren(...credentials.map(mcpCredentialRow));
-  // A Vollzugriff acts unseen without a device for its push (#4402).
+  // A writing access acts unseen without a device for its push (#4402).
   $("#mcpPushWarning").hidden = !(result?.push_subscribed === false && credentials.some((credential) => credential.scope === "full"));
   const names = Object.fromEntries(credentials.map((credential) => [credential.id, credential.label]));
   const turns = Array.isArray(result?.turns) ? result.turns : [];
@@ -684,7 +689,7 @@ function mcpTurnRow(turn, names) {
   const who = (turn.credentials || []).map((id) => names[id] || "widerrufener Zugang").join(", ");
   const changes = { labels, undoable: turn.undoable === true, undone_at: turn.undone_at || null };
   return h("li", "mcp-turn",
-    h("small", "credential-current", [formatTime(turn.changed_at), who, turn.full_access ? "Vollzugriff" : ""].filter(Boolean).join(" · ")),
+    h("small", "credential-current", [formatTime(turn.changed_at), who].filter(Boolean).join(" · ")),
     changesLine({ client_turn_id: turn.client_turn_id }, changes, labels, () => void loadMcpCredentials()));
 }
 
@@ -722,7 +727,7 @@ async function createMcpCredential(event) {
     const created = await api("/api/settings/mcp", { method: "POST", body: JSON.stringify(payload) });
     label.value = "";
     $("#mcpTokenLabel").textContent = created.credential.label;
-    $("#mcpTokenScope").textContent = MCP_SCOPE_LABELS[created.credential.scope] || created.credential.scope;
+    $("#mcpTokenScope").textContent = mcpScopeLabel(created.credential);
     $("#mcpTokenValue").value = created.token;
     $("#mcpTokenOnce").hidden = false;
     toast("Zugang erstellt");
@@ -734,7 +739,7 @@ async function createMcpCredential(event) {
   }
 }
 
-// Vollzugriff (#4402) names its one client and is confirmed when created.
+// Schreibend (#4402, #4519) names its one client and is confirmed when created.
 function syncMcpScopeFields() {
   const full = $("#mcp-credential-form input[name=mcpScope]:checked")?.value === "full";
   $("#mcpFullFields").hidden = !full;

@@ -23,7 +23,11 @@ from backend.backup import restore_validation
 from backend.backup.export import application_state
 from backend.coach import mcp_surface
 from backend.coach.auto_turns import MORNING_MESSAGE
-from backend.coach.mcp_credentials import McpCredentialStore, McpWrongPeer
+from backend.coach.mcp_credentials import (
+    McpCredentialStore,
+    McpWrongPeer,
+    stored_scope_counts,
+)
 from backend.coach.mcp_packs import McpContextPacks
 from backend.coach.playbooks import nutrition_playbook, playbook_for
 from backend.coach.tool_specs import (
@@ -42,7 +46,9 @@ from backend.http_api.route_table import Access, Route
 from backend.provider_credentials import CREDENTIAL_KV_KEYS, MCP_CREDENTIALS_KEY
 
 PASSWORD = "fake-app-password-1234"
-_READ_WRITE = {
+# The budgeted local writes of the former middle level, offered to Schreibend
+# since the two levels (#4519).
+_LOCAL_WRITES = {
     "apply_training_patch",
     "apply_workout_library_plan",
     "calculate_food_nutrition",
@@ -62,7 +68,8 @@ _READ_WRITE = {
     "update_nutrition_entry",
     "update_training_plan",
 }
-# Vollzugriff's own tools (#4402).
+# The former Vollzugriff's own tools (#4402), with the local writes above the
+# whole of Schreibend.
 _FULL = {
     "apply_adaptive_replan",
     "commit_training_plan",
@@ -216,13 +223,33 @@ class CredentialStoreTests(unittest.TestCase):
         self.clock.value += 31 * 86400
         self.assertIsNone(self.store.verify(token, "192.168.1.30"))
 
-    def test_only_a_valid_read_write_credential_may_write(self) -> None:
+    def test_a_former_read_write_credential_reads_only_and_none_is_created(
+        self,
+    ) -> None:
+        # Two levels (#4519): the middle one is never created again, and a
+        # stored one is narrowed to reading, never widened to Schreibend.
+        with self.assertRaises(AppError) as refused:
+            self.store.create("Desktop", "read_write")
+        self.assertEqual(refused.exception.status, 400)
         reader = self.store.create("Phone", "read")["credential"]["id"]
-        writer = self.store.create("Desktop", "read_write")["credential"]["id"]
+        token = self.store.create("Desktop", "read")["token"]
+        legacy = self.store.list()[1]["id"]
+        with self.store._database_manager().unit_of_work() as db:
+            records = json.loads(self.store._key_values.get(db, MCP_CREDENTIALS_KEY))
+            records[1]["scope"] = "read_write"
+            self.store._key_values.set(db, MCP_CREDENTIALS_KEY, json.dumps(records))
         self.assertIsNone(self.store.authority_of(reader, None))
-        self.assertEqual(self.store.authority_of(writer, None), "read_write")
-        self.store.revoke(writer)
-        self.assertIsNone(self.store.authority_of(writer, None))
+        self.assertIsNone(self.store.authority_of(legacy, None))
+        verified = self.store.verify(token)
+        assert verified is not None
+        self.assertEqual((verified["scope"], verified["narrowed"]), ("read", True))
+        self.assertEqual(
+            [(item["scope"], item.get("narrowed")) for item in self.store.list()],
+            [("read", None), ("read", True)],
+        )
+        with self.store._database_manager().reader() as db:
+            counts = stored_scope_counts(self.store._key_values, db)
+        self.assertEqual(counts, {"read": 1, "full": 0, "read_write": 1})
 
     def test_a_revoke_between_read_and_write_authenticates_nothing(self) -> None:
         token = self.store.create("Desktop", "read")["token"]
@@ -323,12 +350,11 @@ class SurfaceTests(unittest.TestCase):
         reads = {name for name, level in MCP_SCOPES.items() if level == "read"}
         self.assertEqual(reads, _LOCAL_READS)
         self.assertLessEqual(reads, READ_ONLY_TOOLS)
+        # Two levels only (#4519): every offered write is Schreibend's.
+        self.assertEqual(set(MCP_SCOPES.values()), {"read", "full"})
         self.assertEqual(
-            {name for name, level in MCP_SCOPES.items() if level == "read_write"},
-            _READ_WRITE,
-        )
-        self.assertEqual(
-            {name for name, level in MCP_SCOPES.items() if level == "full"}, _FULL
+            {name for name, level in MCP_SCOPES.items() if level == "full"},
+            _LOCAL_WRITES | _FULL,
         )
         for spec in TOOL_SPECS:
             with self.subTest(tool=spec.name):
@@ -336,9 +362,9 @@ class SurfaceTests(unittest.TestCase):
                     continue
                 # No control effect for any scope; whole plans, approvals, the
                 # bounded syncs, a refresh and the named delete tools only for
-                # Vollzugriff (D6, #4402, #4432).
+                # Schreibend (D6, #4402, #4432, #4519), and only those of _FULL.
                 self.assertNotEqual(spec.effect, "control")
-                if spec.mcp != "full":
+                if spec.mcp != "full" or spec.name in _LOCAL_WRITES:
                     self.assertFalse(spec.deletes)
                     self.assertFalse(spec.whole_plan or spec.needs_approval)
                     self.assertNotIn(
@@ -351,7 +377,7 @@ class SurfaceTests(unittest.TestCase):
                     )
                 self.assertNotEqual(spec.name, "search_web_for_product_values")
                 if spec.external_food_lookup:
-                    self.assertEqual(spec.mcp, "read_write")
+                    self.assertIn(spec.name, _LOCAL_WRITES)
 
     def test_read_scope_lists_the_coach_schemas_plus_the_playbook_tool(self) -> None:
         tools = self.surface.tools("read")
@@ -404,10 +430,14 @@ class SurfaceTests(unittest.TestCase):
         for scope, name in (
             ("read", "save_nutrition_entry"),
             ("read", "lookup_food"),
-            ("read_write", "delete_competition"),
-            ("read_write", "search_web_for_product_values"),
-            ("read_write", "sync_competitions"),
-            ("read_write", "unknown"),
+            ("read", "delete_competition"),
+            ("read", "sync_competitions"),
+            # A former middle-level credential is listed as read (#4519); its
+            # raw scope offers nothing either.
+            ("read_write", "save_nutrition_entry"),
+            ("full", "search_web_for_product_values"),
+            ("full", "delete_zones"),
+            ("full", "unknown"),
         ):
             with (
                 self.subTest(scope=scope, tool=name),
@@ -450,9 +480,7 @@ class SurfaceTests(unittest.TestCase):
             lambda: dialogue, lambda: self.read_tools, lambda: writes
         )
         tool = next(
-            item
-            for item in surface.tools("read_write")
-            if item["name"] == "save_checkin"
+            item for item in surface.tools("full") if item["name"] == "save_checkin"
         )
         request = tool["inputSchema"]["properties"]["_request"]
         self.assertEqual(set(request["properties"]), {"target", "summary"})
@@ -469,7 +497,7 @@ class SurfaceTests(unittest.TestCase):
         self.assertFalse(tool["annotations"]["readOnlyHint"])
         self.assertEqual(
             surface.call(
-                "read_write",
+                "full",
                 "save_checkin",
                 {
                     "_named_x": 1,
@@ -554,7 +582,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "6"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "7"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
@@ -572,7 +600,7 @@ class SurfaceTests(unittest.TestCase):
             with self.subTest(skill=name):
                 text = mcp_surface.read_skill_file(f"skill://{name}/SKILL.md")["text"]
                 self.assertTrue(text.startswith(f"---\nname: {name}\ndescription: "))
-                self.assertIn('metadata:\n  version: "6"\n---', text)
+                self.assertIn('metadata:\n  version: "7"\n---', text)
                 self.assertIn("Start with read_context_pack and task ", text)
                 self.assertIn(source, text)
                 rules = mcp_surface.read_skill_file(f"skill://{name}/coach-rules.md")[
@@ -1188,7 +1216,9 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(self._status(listed, token, peer="192.168.1.31"), 401)
         (notification,) = push.notify.call_args.args
         self.assertEqual(notification.type, "mcp_action")
-        self.assertEqual(notification.body, "Vollzugriff von fremder Adresse abgelehnt")
+        self.assertEqual(
+            notification.body, "Schreibender MCP-Zugang von fremder Adresse abgelehnt"
+        )
         listing = _handler(None)
         dispatch_route(self.routes, listing, "/api/settings/mcp")
         self.assertIs(listing.send_json.call_args.args[1]["push_subscribed"], False)
