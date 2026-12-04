@@ -100,20 +100,21 @@ Overview, setup and operations: `README.md`.
   workout library, and the canonical provider records (Garmin, Wahoo).
   Preserve source labels for Garmin, Wahoo, derived values, and AI estimates.
 - Confirmed local profile/competition records are authoritative; OpenAI Conversation
-  state is dialogue continuity only. Durable profile, competition, check-in, and
-  planning mutations come from an explicit API/UI action or from a Coach turn
-  started by the athlete's own stored message, never from an unattended turn. Named
+  state is dialogue continuity only. Durable profile, competition, check-in and
+  planning mutations come from an explicit API/UI action or a Coach turn of the
+  athlete's stored message, never an unattended turn. Named
   exceptions: archived never-synced library templates are deleted 30 days after
   archiving (athlete, 2026-11-15, #3141); an upgrade stores Garmin's LT2 in effect
-  once as local (athlete, 2026-11-24, #4135). Coach writes need no extra UI
-  confirmation; guard them server-side by impact: each change shows a receipt, with
-  whole-turn undo only when every applied write is fully tracked; deletes/archives
-  and bulk changes need a confirmed request in their own domain, and Intervals.icu
-  writes need the athlete to name the sync (by Intervals.icu or a sync verb). A
-  named Intervals.icu or Garmin sync runs without a card and covers the remote
-  deletions it carries; an explicit Garmin removal keeps its card (#2342).
-  Named exception (athlete, 2026-11-30/12-04, #4389, #4402, #4432, #4519): MCP
-  credentials replace the stored message. Schreibend, capped from one client:
+  (athlete, 2026-11-24, #4135) and the profile's run LT1 dated (athlete,
+  2026-12-04, #4522) once as local. Coach writes need no UI
+  confirmation; guard them server-side by impact: each change shows a receipt,
+  whole-turn undo only if every write is fully tracked; deletes/archives
+  and bulk changes need a confirmed request in their domain, and Intervals.icu
+  writes need the athlete's named sync (Intervals.icu or a sync verb). A
+  named Intervals.icu or Garmin sync runs without a card and covers its remote
+  deletions; an explicit Garmin removal keeps its card (#2342).
+  Named exception (athlete, 2026-11-30/12-04, #4389, #4402, #4432, #4519, #4533): MCP
+  credentials replace the stored message. Schreibend, capped across clients:
   budgeted local writes, #3403/#3559 body push, planning bulk, whole plans,
   named preview approval, illness actions,
   bounded Intervals.icu/Garmin and illness pause syncs, normal refresh

@@ -10,12 +10,13 @@ thresholds and configurations are never read. No I/O.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from datetime import date
 from typing import Any
 
 from backend.activities.zone_settings import ZoneSettings, own_lt1_share
+from backend.athlete.first_threshold_store import DatedFirstThresholds
 from backend.canonical.activity_summary import summary_local_date
 from backend.canonical.domain_records import ZoneConfiguration
 from backend.canonical.records import Observation
@@ -72,21 +73,43 @@ def session_zone_settings(
     return zone_settings_for(sport, environment, day, thresholds, configurations)
 
 
+def lt1_share_on(
+    first_thresholds: DatedFirstThresholds | None,
+    sport: Sport | None,
+    day: date,
+    lthr_of: Callable[[Sport], float | None],
+) -> float | None:
+    """The LT1 share of the threshold HR of ``sport`` on ``day`` (#3915, #4522).
+
+    A ride with its own LT1 of that day takes it over the ride threshold HR;
+    every other session takes the run LT1 of the day over the run threshold HR,
+    so a ride without its own LT1 follows the run's. None: the stand-in.
+    """
+    if first_thresholds is None:
+        return None
+    if sport is Sport.RIDE:
+        ride = first_thresholds.bpm_on(Sport.RIDE, day)
+        if ride:
+            return own_lt1_share(ride, lthr_of(Sport.RIDE))
+    run = first_thresholds.bpm_on(Sport.RUN, day)
+    return own_lt1_share(run, lthr_of(Sport.RUN)) if run else None
+
+
 def with_own_lt1(
     settings: ZoneSettings | None,
     thresholds: DatedThresholds,
     day: date,
-    first_threshold_bpm: float | None,
+    first_thresholds: DatedFirstThresholds | None,
+    sport: Sport | None = None,
 ) -> ZoneSettings | None:
-    """``settings`` with the stored first threshold as its LT1 share (#3915).
-
-    The share is the bpm over the run threshold HR of ``day``, so a ride's band
-    split follows the same LT1 as a run's; without either it stays the stand-in.
-    """
-    if settings is None or not first_threshold_bpm:
+    """``settings`` with the LT1 of ``day`` as its LT1 share (``lt1_share_on``)."""
+    if settings is None:
         return settings
-    run = thresholds.threshold(MetricKind.THRESHOLD_HR, Sport.RUN, day)
-    share = own_lt1_share(first_threshold_bpm, None if run is None else run.value)
+
+    def lthr_of(of: Sport) -> float | None:
+        return _value(thresholds.threshold(MetricKind.THRESHOLD_HR, of, day))
+
+    share = lt1_share_on(first_thresholds, sport, day, lthr_of)
     return settings if share is None else replace(settings, lt1_share=share)
 
 

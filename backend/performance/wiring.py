@@ -25,11 +25,11 @@ from backend.athlete.body_entry import (
 from backend.athlete.checkins import CheckinService
 from backend.athlete.equipment import EquipmentService
 from backend.athlete.equipment_history import equipment_history_records
+from backend.athlete.first_threshold_store import FirstThresholdStore
 from backend.athlete.profile import ProfileService
 from backend.athlete.skinfolds import SkinfoldService
 from backend.athlete.zones import ZoneConfigurationService
 from backend.canonical.activity_summary import ActivitySummary
-from backend.canonical.first_threshold import FIRST_THRESHOLD_FIELD
 from backend.canonical.validation import HEART_RATE_BOUNDS
 from backend.canonical.vocabulary import ProviderId
 from backend.db import canonical_store
@@ -216,6 +216,8 @@ class AthleteDataServices:
         [Callable[[int], Sequence[Mapping[str, Any]]]], SecondThresholdService
     ]
     profile: Callable[[], ProfileService]
+    # The LT1 per sport, dated (#4522).
+    first_thresholds: Callable[[], FirstThresholdStore]
     # The athlete's 3-site skinfolds and the body fat they give (#3099).
     # The body services take an optional ``on_change(day)`` that mirrors a
     # changed day to Garmin Connect (#3403); the HTTP routes pass it.
@@ -279,9 +281,7 @@ def build_athlete_data(
         """
         invalidate_for_location_change(previous, current, **kwargs)
         if any(
-            previous.get(field) != current.get(field)
-            # The first threshold moves the stored band times (#3915).
-            for field in ("timezone", "sex", FIRST_THRESHOLD_FIELD)
+            previous.get(field) != current.get(field) for field in ("timezone", "sex")
         ):
             load_inputs_changed()
 
@@ -293,10 +293,22 @@ def build_athlete_data(
             on_location_changed=profile_changed,
             mutation_coordinator=profile_mutation_coordinator,
             run_lthr_on=lambda day: run_lthr().on(day),
+            first_thresholds=first_thresholds,
         )
 
     def profile() -> ProfileService:
         return profile_for(database_manager())
+
+    def first_thresholds() -> FirstThresholdStore:
+        # The LT1 moves the stored band times of the days it is valid on (#4522).
+        return FirstThresholdStore(
+            database_manager(),
+            utc_now,
+            local_date,
+            legacy=lambda db: profile().legacy_first_threshold(db),
+            zones_on=lambda sport, day: run_lthr().zones_on(sport, day),
+            on_change=load_inputs_changed,
+        )
 
     def first_threshold() -> FirstThresholdService:
         return FirstThresholdService(
@@ -325,6 +337,9 @@ def build_athlete_data(
                 "heart_rate": HR_ZONE_LIMITS,
                 "pace": PACE_ZONE_LIMITS,
             },
+            first_threshold_check=lambda *args: first_thresholds().check_threshold(
+                *args
+            ),
         )
 
     return AthleteDataServices(
@@ -365,6 +380,7 @@ def build_athlete_data(
         ),
         profile=profile,
         profile_for=profile_for,
+        first_thresholds=first_thresholds,
         skinfolds=lambda on_change=None: SkinfoldService(
             database_manager(), profiles.get, utc_now, local_date, on_change
         ),

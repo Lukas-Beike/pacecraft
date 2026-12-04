@@ -167,6 +167,7 @@ class CanonicalVocabularyTests(unittest.TestCase):
                 "skinfold_thigh": "mm",
                 "skinfold_triceps": "mm",
                 "skinfold_suprailiac": "mm",
+                "first_threshold_hr": "bpm",
             },
             {kind.value: kind.unit for kind in MetricKind},
         )

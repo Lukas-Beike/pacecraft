@@ -39,8 +39,9 @@ class FirstThresholdPostRoutes:
 
         Response: 200 `{"profile": object, "first_threshold_estimate": object,
         "adopted": boolean}`. The estimate is stored in bpm of today's run
-        threshold HR with origin `estimated`; `adopted` is `false` without a profile
-        write when that value is already stored.
+        threshold HR with origin `estimated` as the run LT1 valid from today
+        (#4522); `adopted` is `false` without a write when that value is already
+        in effect.
 
         Errors: 409 "Es liegt keine Schätzung der ersten Schwelle vor."; 409 "Die
         Schätzung hat sich geändert. Bitte die Anzeige aktualisieren." when
@@ -49,7 +50,9 @@ class FirstThresholdPostRoutes:
         `replace_measured`; 409 "Dieser Stufentest liefert keinen guten Wert der
         ersten Schwelle."; 409 "Der Wert der ersten Schwelle ist nicht
         plausibel."; 409 "Ohne LSHF lässt sich der Wert nicht
-        speichern."; 404 for an unknown session.
+        speichern."; 400 "Die erste Schwelle muss unter der LSHF ({bpm} bpm)
+        liegen." or "... unter der maximalen Herzfrequenz ({bpm} bpm) liegen.";
+        404 for an unknown session.
         """
         payload = handler.read_json()
         # The step test's detail read happens before the writer lease (#3833).

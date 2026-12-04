@@ -436,11 +436,15 @@ Evidence:
 - `tests/provider-connections.test.cjs:a Schreibend credential shows its marked chip and its client`
 
 ### Requirement: MD14 Full-access MCP credential
-The system SHALL offer the MCP scope `full` ("Schreibend", #4402, #4519): created with `APP_PASSWORD`, `confirm_full: true` and one client address inside `MCP_ALLOWED_NETWORKS`, at most one at a time, expiring after 30 idle days, never upgraded in place, and refused from any socket peer but its bound client before its last use is touched; under the write lock each call re-reads its scope and bound client from the store; a revoke cancels its queued jobs.
+The system SHALL offer the MCP scope `full` ("Schreibend", #4402, #4519): created with `APP_PASSWORD`, `confirm_full: true` and one client address inside `MCP_ALLOWED_NETWORKS`, several at a time (#4533), expiring after 30 idle days, never upgraded in place, and refused from any socket peer but its bound client before its last use is touched; under the write lock each call re-reads its scope and bound client from the store; a revoke cancels its queued jobs.
 
 #### Scenario: Creating a full credential
 - **WHEN** the athlete creates a `full` credential with the app password, the confirmation and a client address
-- **THEN** it is stored with that client and listed with the marked "Schreibend" chip and its address; a create without the confirmation or address, while another full credential exists, or with an address that is invalid, outside `MCP_ALLOWED_NETWORKS`, a default gateway, a trusted proxy, loopback or one of the server's own addresses fails with 400 or 409 and stores nothing
+- **THEN** it is stored with that client and listed with the marked "Schreibend" chip and its address; a create without the confirmation or address, with the label of an existing credential (409 `mcp_label_taken`), or with an address that is invalid, outside `MCP_ALLOWED_NETWORKS`, a default gateway, a trusted proxy, loopback or one of the server's own addresses fails with 400 or 409 and stores nothing
+
+#### Scenario: Several full credentials share the limits
+- **WHEN** two full credentials, each bound to its own client (two may share one address, never a label), write
+- **THEN** the daily domain budgets and the rolling caps are spent jointly, never once per credential; each step names its credential, a call replays only that credential's own identical step, the turn's receipt keeps each writing credential's label so "Änderungen über MCP" names it after a revoke, and revoking one leaves the other's authority and queued jobs intact
 
 #### Scenario: Bound to one client
 - **WHEN** the full token is presented from a socket peer other than its bound address
@@ -479,12 +483,13 @@ Evidence:
 - `public/provider-connections.js:mcpCredentialRow`
 - `tests/provider-connections.test.cjs:a Schreibend credential shows its marked chip and its client`
 - `tests/test_mcp.py:test_a_former_read_write_credential_reads_only_and_none_is_created`
-- `tests/test_mcp.py:CredentialStoreTests.test_a_full_credential_is_confirmed_single_and_bound`
+- `tests/test_mcp.py:CredentialStoreTests.test_a_full_credential_is_confirmed_and_bound`
 - `tests/test_mcp.py:EndpointTests.test_a_full_credential_is_told_and_its_calls_carry_the_peer`
 - `tests/test_mcp.py:EndpointTests.test_a_full_credential_names_an_allowed_client_and_is_bound_to_it`
 - `tests/test_mcp.py:EndpointTests.test_settings_routes_create_list_and_revoke`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_full_sync_is_bounded_capped_announced_and_cancelled_on_revoke`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_authority_is_read_from_the_store_with_its_bound_client`
+- `tests/test_mcp_writes.py:McpWriteTests.test_several_full_credentials_share_the_limits_and_are_named`
 - `tests/test_sync_jobs.py:SyncJobStoreTests.test_a_cancelled_running_job_fails_when_it_returns_to_the_queue`
 - `tests/test_sync_jobs.py:SyncJobStoreTests.test_cancel_fails_only_jobs_that_have_not_started`
 

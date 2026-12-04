@@ -117,11 +117,11 @@ PINNED: Final[dict[str, tuple[tuple[int, ...], str]]] = {
     ),
     "canonical.validation": (
         (13, 14, 21, 28, 8, 2),
-        "da43456050d5763e2f48e0dc28d2d0e5fb131a36a836be5441ba1ac4bc832dfa",
+        "b9b56f5f7e42bce359d332340172ffb23fc7bfff5f6c46fb12403089341ee015",
     ),
     "canonical.vocabulary": (
         (13, 14, 21, 28, 8, 2),
-        "955f8bae501843c175fe3b4b7e8e6cb44e897c58bcdbdc0aa25e3aba8ed47749",
+        "54c13ec1ab387d43edf15722d810a4b4e0d8029096dea263fd8e965bf1fabcfe",
     ),
     "fit_activity_detail_mapping": (
         (13, 14),

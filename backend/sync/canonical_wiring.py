@@ -15,6 +15,7 @@ from functools import partial
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
+from backend.athlete.first_threshold_store import DatedFirstThresholds
 from backend.athlete.profile import timezone_name
 from backend.db.repositories import CompetitionRepository, KeyValueRepository
 from backend.performance.session_rpe_load import FeedbackLookup
@@ -86,7 +87,7 @@ def build_canonical_backfill(
     session_feedback: FeedbackLookup | None = None,
     planned_units: PlannedUnits = list,
     athlete_sex: Callable[[Any], str | None] = lambda _db: None,
-    first_threshold_bpm: Callable[[Any], float | None] = lambda _db: None,
+    first_thresholds: Callable[[Any], DatedFirstThresholds | None] = lambda _db: None,
     extra_followups: Sequence[BackfillStage] = (),
     activity_weather_fetch: Fetch | None = None,
     home_location: HomeLocation = lambda _db: None,
@@ -116,7 +117,7 @@ def build_canonical_backfill(
         zone_provider=zone_provider,
         clock=clock,
         planned_units=planned_units,
-        first_threshold_bpm=first_threshold_bpm,
+        first_thresholds=first_thresholds,
     )
     # The weather during outdoor sessions (#1868); without a fetch there is none.
     activity_weather = (

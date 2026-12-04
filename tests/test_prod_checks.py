@@ -691,9 +691,13 @@ class ProdChecksTests(unittest.TestCase):
         for path in ("statu", "a.b.y", "a", "xstatus", "a.b.x.y"):
             self.assertFalse(allowed.fullmatch(path), path)
         energy = prod_diagnostics.SECTION_FIELDS["energy_balance"]
-        # Converted from one alternation of 94 names: none lost, none added.
-        self.assertEqual(94, len(energy))
+        # Converted from one alternation of 94 names: none lost; the goal
+        # check added 14 (#4542).
+        self.assertEqual(108, len(energy))
         for path in (
+            "energy_goal_check.outlined",
+            "energy_goal_check.signed_error_by_source.6w.device",
+            "energy_goal_check.learned_raw_by_formula.cunningham",
             "garmin_weight_origins.not_current.other",
             "garmin_weight_origins.current_days_before_first_weighin_list_day",
             "deficit_edge_weighins_91d",

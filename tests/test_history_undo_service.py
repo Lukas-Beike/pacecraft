@@ -664,6 +664,8 @@ class HistoryBuilderTests(unittest.TestCase):
                 "equipment",
                 # An entered weight or body fat of one day (#3640).
                 "body_entry",
+                # A dated LT1 of one sport and day (#4522).
+                "first_threshold",
             ],
             list(undo.call_args.kwargs["record_services"]),
         )

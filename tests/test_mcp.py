@@ -190,7 +190,7 @@ class CredentialStoreTests(unittest.TestCase):
         self.assertIsNone(self.store.verify(token))
         self.assertFalse(self.store.any_active())
 
-    def test_a_full_credential_is_confirmed_single_and_bound(self) -> None:
+    def test_a_full_credential_is_confirmed_and_bound(self) -> None:
         with self.assertRaises(AppError) as raised:
             self.store.create("Desktop", "full", client_address="192.168.1.30")
         self.assertEqual(raised.exception.reason, "mcp_full_unconfirmed")
@@ -200,16 +200,41 @@ class CredentialStoreTests(unittest.TestCase):
             "Desktop", "full", confirm_full=True, client_address="192.168.1.30"
         )
         self.assertEqual(created["credential"]["client_address"], "192.168.1.30")
+        # Several Schreibend credentials, each bound to its client; two may
+        # share an address, never a label (#4533).
+        laptop = self.store.create(
+            "Laptop", "full", confirm_full=True, client_address="192.168.1.31"
+        )
+        self.store.create(
+            "Container", "full", confirm_full=True, client_address="192.168.1.31"
+        )
         with self.assertRaises(AppError) as raised:
             self.store.create(
-                "Laptop", "full", confirm_full=True, client_address="192.168.1.31"
+                "laptop", "full", confirm_full=True, client_address="192.168.1.32"
             )
-        self.assertEqual(raised.exception.status, 409)
+        self.assertEqual(
+            (raised.exception.status, raised.exception.reason),
+            (409, "mcp_label_taken"),
+        )
+        self.assertEqual(
+            [(item["label"], item["client_address"]) for item in self.store.list()],
+            [
+                ("Desktop", "192.168.1.30"),
+                ("Laptop", "192.168.1.31"),
+                ("Container", "192.168.1.31"),
+            ],
+        )
         token = created["token"]
-        # Another machine: refused before its last use is touched.
+        # Another machine, even one with its own Schreibend credential:
+        # refused before its last use is touched.
         with self.assertRaises(McpWrongPeer):
             self.store.verify(token, "192.168.1.31")
+        with self.assertRaises(McpWrongPeer):
+            self.store.verify(laptop["token"], "192.168.1.30")
         self.assertIsNone(self.store.list()[0]["last_used_at"])
+        # Revoking one leaves the others' authority intact.
+        self.store.revoke(laptop["credential"]["id"])
+        self.assertEqual(len(self.store.list()), 2)
         verified = self.store.verify(token, "192.168.1.30")
         assert verified is not None
         self.assertEqual(verified["scope"], "full")
@@ -518,6 +543,7 @@ class SurfaceTests(unittest.TestCase):
             None,
             "save_checkin",
             {"_request": {"target": "local"}, "payload": {"units": [{"name": "Run"}]}},
+            "",
         )
         self.assertEqual(
             {item["name"] for item in surface.tools("read")},
@@ -1237,7 +1263,8 @@ class EndpointTests(unittest.TestCase):
             "params": {"name": "save_checkin", "arguments": {}},
         }
         self.assertEqual(self._status(called, token, peer="192.168.1.30"), 200)
-        self.assertEqual(surface.call.call_args.args[-1], "192.168.1.30")
+        # The peer for the write lock, the label for the receipt (#4533).
+        self.assertEqual(surface.call.call_args.args[-2:], ("192.168.1.30", "Desktop"))
 
 
 class ExampleTests(unittest.TestCase):

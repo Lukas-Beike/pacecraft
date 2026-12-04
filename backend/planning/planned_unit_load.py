@@ -6,7 +6,8 @@ from datetime import date
 from typing import Any
 
 from backend.activities.workout_load import WorkoutEstimate, estimate_workout
-from backend.activities.zone_settings import ZoneSettings, own_lt1_share
+from backend.activities.zone_settings import ZoneSettings
+from backend.athlete.first_threshold_store import DatedFirstThresholds
 from backend.athlete.local_date import iso_date_prefix
 from backend.athlete.measurements import number
 from backend.canonical.domain_records import ZoneConfiguration
@@ -17,6 +18,7 @@ from backend.canonical.vocabulary import (
 )
 from backend.performance.canonical_current import read_zone_thresholds
 from backend.performance.canonical_inputs import resolve_reader
+from backend.performance.session_zones import lt1_share_on
 from backend.planning.sport import planned_sport_environment
 
 
@@ -76,15 +78,22 @@ def unit_thresholds(
     it absolute pace targets stay unknown.
     """
     sport, environment = planned_sport_environment(unit)
+    return resolve_thresholds(
+        sport_thresholds, zone_configurations, sport, environment, _unit_day(unit)
+    )
+
+
+def _unit_day(unit: Mapping[str, Any]) -> date | None:
     try:
-        day = date.fromisoformat(
+        return date.fromisoformat(
             iso_date_prefix(unit.get("date") or unit.get("starts_at_local") or "")
         )
     except ValueError:
-        day = None
-    return resolve_thresholds(
-        sport_thresholds, zone_configurations, sport, environment, day
-    )
+        return None
+
+
+# The unit sport names whose threshold HR an LT1 share is taken of.
+_SPORT_NAMES = {Sport.RUN: "Run", Sport.RIDE: "Ride"}
 
 
 class PlannedUnitEstimator:
@@ -101,14 +110,14 @@ class PlannedUnitEstimator:
         observation_reader: Callable[[], Any],
         zone_configurations: Callable[[], Sequence[ZoneConfiguration]],
         today: Callable[[], date] = date.today,
-        first_threshold_bpm: Callable[[], float | None] = lambda: None,
+        first_thresholds: Callable[[], DatedFirstThresholds | None] = lambda: None,
         heart_rate_references: Callable[[], Any] | None = None,
     ) -> None:
         self._database_manager = database_manager
-        # The stored first threshold moves the heart-rate band split (#3915);
-        # read once with the thresholds.
-        self._first_threshold_bpm = first_threshold_bpm
-        self._bpm: float | None = None
+        # The LT1 of the unit's day and sport moves the heart-rate band split
+        # (#3915, #4522); read once with the thresholds.
+        self._first_thresholds = first_thresholds
+        self._lt1: DatedFirstThresholds | None = None
         self._today = today
         self._observation_reader = observation_reader
         self._read_configurations = zone_configurations
@@ -142,15 +151,22 @@ class PlannedUnitEstimator:
     def thresholds(self, unit: Mapping[str, Any]) -> ZoneSettings:
         """The current thresholds of the unit's sport, as its estimate uses.
 
-        With a stored first threshold, its bpm over the run threshold HR of the
-        unit's day is the LT1 share of the heart-rate bands (#3915).
+        The LT1 of the unit's day over that day's threshold HR is the LT1 share
+        of the heart-rate bands (``lt1_share_on``, #3915, #4522).
         """
         if self._inputs is None:
             self._inputs = self._read_inputs()
-            self._bpm = self._first_threshold_bpm()
+            self._lt1 = self._first_thresholds()
         settings = unit_thresholds(unit, *self._inputs)
-        if not self._bpm:
+        if self._lt1 is None:
             return settings
-        run = unit_thresholds({**unit, "sport": "Run"}, *self._inputs).lthr
-        share = own_lt1_share(self._bpm, run)
+        inputs = self._inputs
+        share = lt1_share_on(
+            self._lt1,
+            planned_sport_environment(unit)[0],
+            _unit_day(unit) or self._today(),
+            lambda sport: (
+                unit_thresholds({**unit, "sport": _SPORT_NAMES[sport]}, *inputs).lthr
+            ),
+        )
         return settings if share is None else replace(settings, lt1_share=share)

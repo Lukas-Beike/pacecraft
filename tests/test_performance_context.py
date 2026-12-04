@@ -10,8 +10,10 @@ from canonical_recovery_support import (
 )
 from performance_day_support import canonical_from_snapshot
 
+from backend.athlete.first_threshold_store import DatedFirstThresholds, FirstThreshold
 from backend.canonical.coverage import ProviderCoverage
-from backend.canonical.vocabulary import MetricKind, ProviderId
+from backend.canonical.vocabulary import MetricKind, ProviderId, Sport
+from backend.coach.context import coach_performance_projection
 from backend.performance import threshold_evidence
 from backend.performance.canonical_body import CanonicalBodyInputs
 from backend.performance.canonical_inputs import (
@@ -23,6 +25,11 @@ from backend.performance.canonical_inputs import (
 )
 from backend.performance.context import current_performance_context
 from backend.performance.freshness import GarminSyncStatus
+from tests.test_coach_context_budget import TODAY as BUDGET_TODAY
+from tests.test_coach_context_budget import _garmin_payload as budget_garmin_payload
+from tests.test_coach_context_budget import (
+    _performance_inputs as budget_performance_inputs,
+)
 
 
 class PerformanceContextTests(unittest.TestCase):
@@ -636,6 +643,44 @@ class PerformanceContextTests(unittest.TestCase):
         self.assertIsNone(threshold_evidence.recorded_max_hr_above(189, recorded))
         self.assertIsNone(threshold_evidence.recorded_max_hr_above(None, recorded))
         self.assertIsNone(threshold_evidence.recorded_max_hr_above(180, None))
+
+    def test_each_sport_shows_its_own_lt1_with_origin_and_valid_from(self):
+        # #4522 with the synced Garmin athlete of the Coach budget (run LSHF 168,
+        # ride 163 bpm): the run's 145 bpm from the beginning became an adopted
+        # 150 bpm on 09-27 and drives the caps (150 / 168 = 89.3 %); the ride's
+        # own 140 bpm holds from 10-04 instead of the run's share (136 bpm).
+        lt1 = DatedFirstThresholds(
+            [
+                (Sport.RUN, FirstThreshold(145.0, "measured", date(1, 1, 1))),
+                (Sport.RUN, FirstThreshold(150.0, "estimated", date(2026, 9, 27))),
+                (Sport.RIDE, FirstThreshold(140.0, "measured", date(2026, 10, 4))),
+            ]
+        )
+        payload = budget_garmin_payload()
+        thresholds = coach_performance_projection(
+            current_performance_context(
+                GarminSyncStatus.from_state(payload),
+                {"timezone": "Europe/Berlin"},
+                BUDGET_TODAY,
+                canonical=budget_performance_inputs(payload),
+                first_thresholds=lt1,
+            )
+        )["thresholds"]
+        self.assertEqual(
+            {
+                "run": (150, "estimated", "2026-09-27"),
+                "ride": (140, "measured", "2026-10-04"),
+            },
+            {
+                sport: (value["hr_bpm"], value["hr_origin"], value["hr_valid_from"])
+                for sport, value in thresholds["first_thresholds"].items()
+            },
+        )
+        basis = thresholds["run_hr_cap_basis"]
+        self.assertEqual(
+            ("adopted_estimate", 150, 89.3),
+            (basis["lt1"], basis["lt1_bpm"], basis["lt1_pct"]),
+        )
 
 
 if __name__ == "__main__":

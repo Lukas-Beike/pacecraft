@@ -2438,15 +2438,19 @@ characters. Fields: `name`, `goals`, `sports`, `training_background`,
 day, 0 to 1500, required for `lose` and `build`, empty for `hold`),
 `learned_everyday_checked` (`YYYY-MM-DD` the athlete took the learned
 everyday term over, or empty; the Coach cannot set it, #3577),
-`first_threshold_hr` (bpm, 60 to 220, stored as entered, #3915; a changed
-value without an origin is `measured`), `first_threshold_origin`
-(`measured`, `estimated` or empty) and `preferred_source_thresholds`,
+`first_threshold_hr` (bpm, 60 to 220, #3915) with `first_threshold_origin`
+(`measured`, `estimated` or empty): a change is the run LT1 valid from
+today (#4522), earlier days keep theirs, a changed value without an origin
+is `measured` and an empty one clears it from today; and
+`preferred_source_thresholds`,
 `_body`, `_hrv`, `_resting_hr`, `_sleep` (`garmin` or empty). `weight_kg` and
 `body_fat_pct` are no profile fields (#3640): Körper enters them
 (`/api/body/weight`, `/api/body/body-fat`, skinfolds); a sent value is
 ignored and the stored one stays as data.
 
-Response: 200 with the saved profile (every field as a string).
+Response: 200 with the saved profile (every field as a string; the LT1
+fields show today's run LT1), plus `first_threshold_hint` when a stored
+LT1 lies outside 75 to 95 % of the threshold HR.
 
 Errors: 400 "Die Zeitzone muss eine gültige IANA-Zeitzone sein."; 400
 "Unbekanntes Trainingsmodell; erlaubt: pyramidal, polarized, threshold,
@@ -2456,7 +2460,9 @@ Geburtsjahr muss zwischen 1920 und 2010 liegen."; 400 "Die Größe muss
 zwischen 50 und 250 cm liegen.", "Das Schlafziel muss zwischen 4 und 12
 Stunden liegen."; 400
 "Die Herkunft der ersten Schwelle muss gemessen oder geschätzt sein."; 400
-"Die gemessene erste Schwelle muss zwischen 60 und 220 bpm liegen.".
+"Die gemessene erste Schwelle muss zwischen 60 und 220 bpm liegen."; 400
+"Die erste Schwelle muss unter der LSHF ({bpm} bpm) liegen."; 400 "Die
+erste Schwelle muss unter der maximalen Herzfrequenz ({bpm} bpm) liegen.".
 
 ### `POST /api/profile/first-threshold/adopt`
 
@@ -2471,8 +2477,9 @@ test with that session id (#3833) in bpm (#3915);
 
 Response: 200 `{"profile": object, "first_threshold_estimate": object,
 "adopted": boolean}`. The estimate is stored in bpm of today's run
-threshold HR with origin `estimated`; `adopted` is `false` without a profile
-write when that value is already stored.
+threshold HR with origin `estimated` as the run LT1 valid from today
+(#4522); `adopted` is `false` without a write when that value is already
+in effect.
 
 Errors: 409 "Es liegt keine Schätzung der ersten Schwelle vor."; 409 "Die
 Schätzung hat sich geändert. Bitte die Anzeige aktualisieren." when
@@ -2481,7 +2488,9 @@ ist gespeichert. Zum Ersetzen bitte bestätigen." without
 `replace_measured`; 409 "Dieser Stufentest liefert keinen guten Wert der
 ersten Schwelle."; 409 "Der Wert der ersten Schwelle ist nicht
 plausibel."; 409 "Ohne LSHF lässt sich der Wert nicht
-speichern."; 404 for an unknown session.
+speichern."; 400 "Die erste Schwelle muss unter der LSHF ({bpm} bpm)
+liegen." or "... unter der maximalen Herzfrequenz ({bpm} bpm) liegen.";
+404 for an unknown session.
 
 ### `GET /api/providers/connections`
 
@@ -2649,7 +2658,9 @@ Request: none.
 Response: 200 `{credentials: [{id, label, scope, created_at,
 last_used_at, narrowed?}], enabled, disabled_reason, push_subscribed, turns:
 [{client_turn_id, started_at, changed_at, labels, undoable, undone_at,
-credentials, full_access}], undoable_total, unlisted}`: the newest ten MCP
+credentials, credential_labels, full_access}], undoable_total, unlisted}`:
+`credential_labels` maps each writing credential to its label when it
+wrote (#4533); the newest ten MCP
 turns and the newest 50 older undoable ones, with the count of all
 undoable turns and of those not listed; never a token or digest.
 `push_subscribed` is whether any device receives Web Push. A credential
@@ -2673,7 +2684,8 @@ token is never shown again. A full credential names its
 
 Errors: 403 for a missing or wrong APP_PASSWORD; 400 for the label,
 scope, a missing confirmation or a refused client address; 409 when 5
-credentials or a full credential already exist; 429 when rate limited.
+credentials or one with the same label already exist (several full
+credentials may, #4533); 429 when rate limited.
 
 ### `POST /api/settings/mcp/{id}/revoke`
 
@@ -2932,8 +2944,10 @@ named in German ("Sportart", "Messgröße", "Umgebung", "Obergrenzen oder
 Prozentgrenzen", "3 bis 7 {field} erforderlich", "Schwelle", "Maximum",
 "LSHF fehlt", "FTP fehlt", "Gültig ab"); 400 "Die maximale Herzfrequenz darf nicht unter der
 LSHF liegen."; 400 "Die Zonenobergrenzen dürfen nicht über der
-maximalen Herzfrequenz liegen."; 400 "Das Datum „Gilt ab“ darf nicht in der
-Zukunft liegen.".
+maximalen Herzfrequenz liegen."; 400 "Die LSHF muss über der ersten
+Schwelle ({bpm} bpm) liegen." for a run or ride threshold HR at or below
+any LT1 of that sport in the span it holds (#4522); 400 "Das Datum „Gilt ab“ darf
+nicht in der Zukunft liegen.".
 
 The route exists only where zone editing is configured.
 
