@@ -294,8 +294,15 @@ class ZoneConfigurationService:
         on_change: Callable[[], None] = lambda: None,
         threshold_warnings: Callable[[], dict[str, Any] | None] = lambda: None,
         default_limits: Mapping[str, tuple[float, ...]] | None = None,
+        first_threshold_check: Callable[
+            [Any, Sport, float, date | None, date | None], None
+        ]
+        | None = None,
     ) -> None:
         self._database_manager = database_manager
+        # Refuses a threshold HR at or below any LT1 of the sport in the span the
+        # configuration is in effect (#4522).
+        self._first_threshold_check = first_threshold_check
         # The standard zones in effect when no configuration exists, in percent of
         # the threshold, per metric (named by the activities owner).
         self._default_limits = dict(default_limits or {})
@@ -371,6 +378,19 @@ class ZoneConfigurationService:
             raise AppError(400, "Das Datum „Gilt ab“ darf nicht in der Zukunft liegen.")
         key = canonical_domain_store.zone_configuration_key(configuration)
         with self._database_manager.unit_of_work() as db:
+            if (
+                self._first_threshold_check is not None
+                and configuration.metric is ZoneConfigurationMetric.HEART_RATE
+                and configuration.sport is not None
+                and configuration.threshold is not None
+            ):
+                self._first_threshold_check(
+                    db,
+                    configuration.sport,
+                    configuration.threshold,
+                    configuration.valid_from,
+                    self._next_local_start(db, configuration),
+                )
             current, _ = self.current(db, key)
             canonical_domain_store.upsert_local_zone_configuration(
                 db, configuration, now=self._now()
@@ -385,6 +405,29 @@ class ZoneConfigurationService:
             )
         self._on_change()
         return self._receipt(public_configuration(configuration), change)
+
+    def _next_local_start(
+        self, db: Any, configuration: ZoneConfiguration
+    ) -> date | None:
+        """The first day of the next local configuration of the same sport,
+        metric and environment, where ``configuration`` stops being in effect."""
+        start = configuration.valid_from
+        return min(
+            (
+                other.valid_from
+                for other in self._reader.zone_configurations(db)
+                if other.provenance.provider is None
+                and (other.sport, other.metric, other.environment)
+                == (
+                    configuration.sport,
+                    configuration.metric,
+                    configuration.environment,
+                )
+                and other.valid_from is not None
+                and (start is None or other.valid_from > start)
+            ),
+            default=None,
+        )
 
     def remove(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         """Retire one local configuration; the request must be confirmed."""

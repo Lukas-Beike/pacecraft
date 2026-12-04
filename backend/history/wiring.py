@@ -43,6 +43,8 @@ def build_history(ctx: AppContext) -> HistoryServices:
             # An undone body entry reaches Garmin and, for a weight, Wahoo with
             # their next refresh (#3640).
             "body_entry": athlete.body_entry_history(restored),
+            # A dated LT1 edit puts the day's previous LT1 back (#4522).
+            "first_threshold": athlete.first_thresholds(),
         }
 
     def change_history_service() -> ChangeHistoryService:

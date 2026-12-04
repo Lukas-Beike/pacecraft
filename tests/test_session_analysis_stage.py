@@ -11,6 +11,12 @@ from datetime import UTC, date, datetime
 from typing import Any
 from unittest.mock import Mock, patch
 
+from backend.athlete.first_threshold_store import (
+    DatedFirstThresholds,
+    FirstThreshold,
+    FirstThresholdStore,
+    legacy_value,
+)
 from backend.canonical.activity_detail import (
     ActivityLap,
     ActivityLapSet,
@@ -50,6 +56,7 @@ from backend.sync.canonical_backfill import BatchReport
 from backend.sync.canonical_backfill_worker import CanonicalBackfillWorker
 from backend.sync.canonical_table_reader import CanonicalTableReader
 from backend.sync.canonical_wiring import build_canonical_backfill
+from backend.sync.first_threshold_seed import FirstThresholdSeed
 from backend.sync.local_load import stored_local_loads
 from backend.sync.session_analysis_stage import (
     SessionAnalysisStage,
@@ -593,6 +600,71 @@ class SessionAnalysisStageTests(unittest.TestCase):
         }
         # 200 W is 50 % of 400 W: Z1.
         self.assertEqual(float(SECONDS), power["Z1"])
+
+    def _lt1_sessions(self) -> None:
+        """The ride act_g1 (09-10) and the runs act_r1 (09-12) and act_r2 (10-10),
+        with streams and a run threshold HR of 170 bpm since 09-01."""
+        for record, session, day in (
+            ("r1", "act_r1", "09-12"),
+            ("r2", "act_r2", "10-10"),
+        ):
+            add_session_record(
+                self.manager, GARMIN, record, session, sport="run",
+                started_at=f"2026-{day}T05:00:00+00:00",
+            )  # fmt: skip
+        self._write(
+            *(
+                lambda db, key=key: _streams(db, GARMIN, key)
+                for key in ("g1", "r1", "r2")
+            ),
+            lambda db: _threshold_hr(db, GARMIN, 170.0),
+        )
+
+    def test_an_lt1_edit_recomputes_only_the_sessions_from_its_day(self) -> None:
+        # #4522 (C4): the run LT1 edited to 140 bpm from 10-01 moves the band
+        # split of the 10-10 run only; the earlier run and ride keep 150 / 170.
+        self._lt1_sessions()
+        lt1 = [DatedFirstThresholds(legacy_run=legacy_value(150.0, "measured"))]
+        stage = SessionAnalysisStage(
+            key_values=self.key_values, zone_provider=lambda: ZONE, clock=lambda: NOW,
+            first_thresholds=lambda _db: lt1[0],
+        )  # fmt: skip
+        self.assertEqual(3, self._run(stage)["counts"]["computed"])
+        before = {key: self._row(key) for key in ("act_g1", "act_r1", "act_r2")}
+        lt1[0] = DatedFirstThresholds(
+            [(Sport.RUN, FirstThreshold(140.0, "measured", date(2026, 10, 1)))],
+            legacy_value(150.0, "measured"),
+        )
+        self.assertEqual(1, self._run(stage)["counts"]["computed"])
+        after = {key: self._row(key) for key in before}
+        self.assertEqual(before["act_g1"], after["act_g1"])
+        self.assertEqual(before["act_r1"], after["act_r1"])
+        assert before["act_r2"] is not None and after["act_r2"] is not None
+        self.assertNotEqual(
+            before["act_r2"]["input_sha256"], after["act_r2"]["input_sha256"]
+        )
+
+    def test_copying_the_profile_lt1_recomputes_no_run_or_ride(self) -> None:
+        # The deploy of #4522: before the copy the profile's 150 bpm applies,
+        # after it the dated value from the beginning: the same shares.
+        self._lt1_sessions()
+        store = FirstThresholdStore(
+            self.manager, lambda: NOW, lambda: date(2026, 12, 4),
+            legacy=lambda _db: (150.0, "measured"),
+        )  # fmt: skip
+        stage = SessionAnalysisStage(
+            key_values=self.key_values, zone_provider=lambda: ZONE, clock=lambda: NOW,
+            first_thresholds=store.dated,
+        )  # fmt: skip
+        self.assertEqual(3, self._run(stage)["counts"]["computed"])
+        seed = FirstThresholdSeed(
+            key_values=self.key_values, store=lambda: store,
+            legacy=lambda _db: (150.0, "measured"), clock=lambda: NOW,
+        )  # fmt: skip
+        with self.manager.unit_of_work() as db:
+            self.assertEqual(1, seed.run_batch(db).items)
+        self.assertEqual(150.0, store.dated().bpm_on(Sport.RUN, date(2026, 9, 10)))
+        self.assertEqual(0, self._run(stage)["counts"]["computed"])
 
     def test_new_default_heart_rate_limits_recompute_the_zone_times(self) -> None:
         # #1773: a row stored under the former seven-zone default limits is stale.

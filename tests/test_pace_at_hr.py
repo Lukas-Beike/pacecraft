@@ -3,6 +3,8 @@
 import unittest
 from datetime import date
 
+from backend.athlete.first_threshold_store import DatedFirstThresholds, FirstThreshold
+from backend.canonical.vocabulary import Sport
 from backend.performance.context import first_threshold_history
 from backend.performance.current_metrics import first_thresholds
 from backend.performance.pace_at_hr import (
@@ -442,6 +444,26 @@ class FirstThresholdHistoryTests(unittest.TestCase):
             (today["pace_seconds_per_km"], today["pace_origin"], today["hr_bpm"]),
             (points[-1]["value"], points[-1]["origin"], points[-1]["hr_bpm"]),
         )
+
+    def test_each_week_reads_the_lt1_in_effect_on_its_day(self):
+        # #4522: a measured 155 bpm from 10-20 leaves the week of 10-11 on the
+        # fixed share (144 bpm, 333 s/km from its sessions); from 10-25 on no
+        # session lies at 155 bpm, a gap. The undated profile value moved both.
+        records = [self._run(f"2026-10-0{day}") for day in (5, 6, 7)]
+        dated = DatedFirstThresholds(
+            [(Sport.RUN, FirstThreshold(155.0, "measured", date(2026, 10, 20)))]
+        )
+        for name, profile, lt1, expected in (
+            ("dated", {}, dated, (333, None)),
+            ("undated profile", {"first_threshold_hr": "155"}, None, (None, None)),
+        ):
+            with self.subTest(name):
+                points = first_threshold_history(
+                    {}, profile, self.TODAY, garmin_history=LT1_GARMIN_HISTORY,
+                    records=records, first_thresholds=lt1,
+                )["run"]  # fmt: skip
+                week = {point["date"]: point["value"] for point in points}
+                self.assertEqual(expected, (week["2026-10-11"], week["2026-10-25"]))
 
     def test_fewer_than_three_sessions_leave_past_weeks_empty(self):
         records = [self._run(f"2026-10-0{day}") for day in (5, 6)]

@@ -43,6 +43,7 @@ from backend.activities.detail_merge import MergedDetail, merge_details
 from backend.activities.stream_zones import LABEL as ZONE_LABEL
 from backend.activities.stream_zones import zone_sources, zone_times
 from backend.activities.zone_settings import ZoneSettings
+from backend.athlete.first_threshold_store import DatedFirstThresholds
 from backend.canonical.activity_summary import (
     stored_activity_key,
     summary_is_indoor,
@@ -148,15 +149,16 @@ def _own_lt1_zones(
     summary: Mapping[str, Any],
     thresholds: DatedThresholds,
     configurations: Sequence[ZoneConfiguration],
-    first_threshold_bpm: float | None,
+    first_thresholds: DatedFirstThresholds | None,
 ) -> ZoneSettings | None:
-    """The session's zones with the stored first threshold as its LT1 share."""
+    """The session's zones with the LT1 of its day and sport as its LT1 share."""
     zones = session_zone_settings(summary, thresholds, configurations)
     try:
         day = date.fromisoformat(summary_local_date(summary))
+        sport = Sport(str(summary.get("sport")))
     except ValueError:
         return zones
-    return with_own_lt1(zones, thresholds, day, first_threshold_bpm)
+    return with_own_lt1(zones, thresholds, day, first_thresholds, sport)
 
 
 def _thresholds(
@@ -241,7 +243,9 @@ class SessionAnalysisStage:
         planned_units: PlannedUnits = list,
         reader: CanonicalTableReader | None = None,
         batch_size: int = DEFAULT_BATCH_SIZE,
-        first_threshold_bpm: Callable[[Any], float | None] = lambda _db: None,
+        first_thresholds: Callable[[Any], DatedFirstThresholds | None] = (
+            lambda _db: None
+        ),
     ) -> None:
         if batch_size < 1:
             raise ValueError("batch_size must be at least 1")
@@ -251,8 +255,8 @@ class SessionAnalysisStage:
         self._planned_units = planned_units
         self._reader = reader or CanonicalTableReader()
         self._batch_size = batch_size
-        # The athlete's stored first threshold (bpm) moves the band split (#3915).
-        self._first_threshold_bpm = first_threshold_bpm
+        # The athlete's LT1 of each session's day moves its band split (#3915, #4522).
+        self._first_thresholds = first_thresholds
         self._prepared: dict[str, tuple[str, _Analysed]] | None = None
         # The clock reading the prefetch froze targets with.
         self._prepared_at: str | None = None
@@ -375,7 +379,7 @@ class SessionAnalysisStage:
             },
         )
         thresholds, configurations = _thresholds(db, self._reader)
-        first_threshold = self._first_threshold_bpm(db)
+        first_threshold = self._first_thresholds(db)
         sessions: list[tuple[_Session, Mapping[str, Any] | None]] = []
         for summary in summaries:
             session_id = str(summary["id"])

@@ -26,7 +26,6 @@ from backend.athlete.profile import DEFAULT_PROFILE
 from backend.athlete.sessions import AthleteSessionService
 from backend.backup.staging_sweep import remove_orphaned_staging_files
 from backend.backup.wiring import build_backup
-from backend.canonical.first_threshold import stored_bpm
 from backend.canonical.vocabulary import GARMIN_ID, WAHOO_ID
 from backend.coach import limits as coach_limits
 from backend.coach.conversation_gate import CoachConversationGate
@@ -166,6 +165,7 @@ from backend.sync.execution_wiring import (
     provider_configured_checks,
 )
 from backend.sync.executor import chained_after_job
+from backend.sync.first_threshold_seed import FirstThresholdSeed
 from backend.sync.flow_wiring import (
     build_export_thresholds,
     build_external_calendar,
@@ -932,6 +932,14 @@ GARMIN_THRESHOLD_STORE = GarminThresholdStore(
     clock=runtime_clock.utc_now,
 )
 
+# The profile's run LT1 becomes a dated local LT1 valid from the beginning once (#4522).
+FIRST_THRESHOLD_SEED = FirstThresholdSeed(
+    key_values=KEY_VALUE_REPOSITORY,
+    store=ATHLETE_DATA.first_thresholds,
+    legacy=lambda db: ATHLETE_DATA.profile().legacy_first_threshold(db),
+    clock=runtime_clock.utc_now,
+)
+
 CANONICAL_BACKFILL = build_canonical_backfill(
     database=database_manager,
     key_values=KEY_VALUE_REPOSITORY,
@@ -946,8 +954,8 @@ CANONICAL_BACKFILL = build_canonical_backfill(
     planned_units=lambda: PLANNING_DATA.planned_unit().list(500),
     # The heart-rate branch's TRIMP constants follow the profile sex (M6 v3).
     athlete_sex=lambda db: ATHLETE_DATA.profile().get_from_db(db).get("sex"),
-    # The stored first threshold moves the 3-zone band split (#3915).
-    first_threshold_bpm=lambda db: stored_bpm(ATHLETE_DATA.profile().get_from_db(db)),
+    # The LT1 of each session's day and sport moves its 3-zone band split (#4522).
+    first_thresholds=lambda db: ATHLETE_DATA.first_thresholds().dated(db),
     # The one-time focus backfill of future units (#1849) runs after all stages.
     extra_followups=(
         PROFILE_WEEKLY_PLAN_REMOVAL,
@@ -955,6 +963,7 @@ CANONICAL_BACKFILL = build_canonical_backfill(
         SESSION_REBUNDLE,
         SESSION_FOCUS_BACKFILL,
         GARMIN_THRESHOLD_STORE,
+        FIRST_THRESHOLD_SEED,
     ),
     # Weather during outdoor sessions (#1868); only 2-decimal coordinates leave.
     activity_weather_fetch=lambda *position: (

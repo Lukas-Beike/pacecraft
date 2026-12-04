@@ -324,6 +324,7 @@ class CanonicalWiringTests(unittest.TestCase):
             session_feedback=None,
             lt1_session_records=None,
             chest_strap_max_hr=None,
+            first_thresholds=None,
         )
         self.assertEqual(manager.events, ["enter", "exit"])
         self.assertEqual(reader.calls, [])
@@ -344,6 +345,7 @@ class CanonicalWiringTests(unittest.TestCase):
             session_feedback=None,
             lt1_session_records=None,
             chest_strap_max_hr=None,
+            first_thresholds=None,
         )
 
     def test_activity_performance_inputs_share_the_snapshot_unit(self) -> None:
@@ -483,6 +485,7 @@ class CanonicalWiringTests(unittest.TestCase):
             session_feedback=None,
             lt1_session_records=None,
             chest_strap_max_hr=None,
+            first_thresholds=None,
         )
 
 

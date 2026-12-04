@@ -244,7 +244,7 @@ The system SHALL show an estimated first threshold heart rate, derived from stor
 
 #### Scenario: Adopt the estimate
 - **WHEN** the athlete adopts the shown estimate
-- **THEN** the profile stores the percent with the origin `estimated` as one change with receipt and undo; an estimate that changed since it was shown, or a missing one, is refused, and a measured value is replaced only when the request says so.
+- **THEN** its bpm is stored with the origin `estimated` as the run LT1 valid from today in the dated LT1 store (#4522), as one change with receipt and undo, and the profile shows it; an estimate that changed since it was shown, or a missing one, is refused, and a measured value is replaced only when the request says so.
 
 #### Scenario: Quality and shown values
 - **WHEN** the estimate is served
@@ -254,7 +254,7 @@ The system SHALL show an estimated first threshold heart rate, derived from stor
 - **WHEN** the athlete adopts an estimate whose percent is already stored with the origin `estimated`
 - **THEN** nothing is written, no change is recorded and the answer is `{profile, first_threshold_estimate, adopted: false}`, while a stored adoption answers `adopted: true` (refusals and their texts in `docs/api-routes.md`).
 
-Evidence: `backend/performance/first_threshold_estimate.py:first_threshold_estimate`, `backend/performance/first_threshold_service.py:FirstThresholdService`; `tests/test_first_threshold_estimate.py`. Added evidence: `tests/first-threshold-estimate.test.cjs`, `tests/test_first_threshold_estimate.py:test_a_stale_or_missing_shown_value_is_refused`, `tests/test_first_threshold_estimate.py:test_adopting_the_value_already_stored_writes_nothing`.
+Evidence: `backend/performance/first_threshold_estimate.py:first_threshold_estimate`, `backend/performance/first_threshold_service.py:FirstThresholdService`; `tests/test_first_threshold_estimate.py`. Added evidence: `tests/first-threshold-estimate.test.cjs`, `tests/test_first_threshold_estimate.py:test_a_stale_or_missing_shown_value_is_refused`, `tests/test_first_threshold_estimate.py:test_adopting_the_value_already_stored_writes_nothing`, `backend/athlete/profile.py:ProfileService.set_first_threshold`, `tests/test_first_threshold_estimate.py:test_adopting_stores_bpm_and_origin_with_a_change_receipt`.
 
 ### Requirement: Recorded sensors
 The system SHALL list the distinct heart rate, power meter and trainer sensors named by recordings, each with its hashed short id, role, manufacturer, product, first and last day and session count; a sensor is not linked to equipment. A serial number SHALL never be stored or shown.
@@ -565,9 +565,13 @@ A profile save SHALL send only the fields whose text differs from the values the
 
 #### Scenario: First threshold
 - **WHEN** a measured value is saved, or an estimate is adopted with "Übernehmen"
-- **THEN** the entry fields are cleared and the stored percent is shown; adopting over a measured value asks "Gemessenen Wert ersetzen?"
+- **THEN** the entry fields are cleared and the stored percent is shown; adopting over a measured value asks "Gemessenen Wert ersetzen?"; the saved value is the run LT1 from today (#4522), its profile fields show the run LT1 in effect, and a save that sends them unchanged stores nothing
 
-Evidence: `public/settings.js::determineChangedProfileFields`; `public/settings.js::profileSaveConfirmed`; `public/settings.js::adoptFirstThreshold`; `public/index.html` (profile form). Tests: `tests/frontend-write-safety.test.cjs::profile save sends only the fields the athlete edited`; `tests/frontend-write-safety.test.cjs::a profile save sends no Garmin export and reports its own failure`; `e2e/body-analysis.spec.js::the profile holds no weight or body fat and Körper still enters both`; `tests/first-threshold-estimate.test.cjs::the form is clean again when the adopted value was its only edit`.
+#### Scenario: Whole-profile saves keep the LT1 (#4522)
+- **WHEN** a cached client, the Coach or an undo of an older profile change writes the whole profile
+- **THEN** the stored LT1 fields of the profile stay as they are, whatever the payload holds; only a changed `first_threshold_hr` or origin in a PATCH becomes a dated run LT1, and its response may add `first_threshold_hint`; the undo of an older profile change whose LT1 differs from the profile's own puts that LT1 back as the run LT1 from today, unchecked
+
+Evidence: `public/settings.js::determineChangedProfileFields`; `public/settings.js::profileSaveConfirmed`; `public/settings.js::adoptFirstThreshold`; `public/index.html` (profile form). Tests: `tests/frontend-write-safety.test.cjs::profile save sends only the fields the athlete edited`; `tests/frontend-write-safety.test.cjs::a profile save sends no Garmin export and reports its own failure`; `e2e/body-analysis.spec.js::the profile holds no weight or body fat and Körper still enters both`; `tests/first-threshold-estimate.test.cjs::the form is clean again when the adopted value was its only edit`; `backend/athlete/profile.py:ProfileService.patch`; `tests/test_first_threshold_estimate.py:test_no_profile_save_or_restore_rewrites_the_first_threshold`; `tests/test_first_threshold_estimate.py:test_the_profile_put_route_stores_the_run_lt1_from_today`.
 
 ### Requirement: Zone save and removal
 

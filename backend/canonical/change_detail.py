@@ -19,6 +19,7 @@ _ENTITY_NAMES = {
     "checkin": "Check-in",
     "equipment": "Ausrüstung",
     "body_entry": "Körperwert",
+    "first_threshold": "Erste Schwelle",
 }
 _SUBJECT_FIELDS = ("name", "description")
 _DATE_FIELDS = ("date", "event_date", "meal_date", "checkin_date", "start_date")
@@ -60,11 +61,14 @@ def weekday(value: Any) -> str:
 
 
 def day_label(value: Any) -> str:
-    """ "So 22.11." for an ISO day, or an empty text."""
+    """ "So 22.11." for an ISO day, or an empty text; the year 1 dates a value
+    valid from the beginning (#4522)."""
     try:
         day = date.fromisoformat(str(value)[:10])
     except ValueError:
         return ""
+    if day.year == 1:
+        return "von Beginn an"
     return f"{_WEEKDAYS[day.weekday()]} {day.day}.{day.month}."
 
 
