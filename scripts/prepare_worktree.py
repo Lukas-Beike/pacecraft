@@ -1,4 +1,4 @@
-"""Prepare Node, browser and Python tools, the app image and the shared Graphify environment."""
+"""Prepare Node, browser and Python tools and the shared Graphify environment; no image is built (CI builds it)."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ from pathlib import Path
 
 QUALITY_TOOLS = ("ruff", "mypy")
 QUALITY_TOOLS_DIR = ".quality-tools"  # tools/quality_baseline.py runs them from here
-# The app image installs it; the host interpreter stays without it, so the
-# SQLCipher tests keep running in the container suite and skip on the host.
+# Left out of the host install, whatever the platform: a Linux host installs the whole
+# lock itself for the native SQLCipher tests (docs/testing.md); CI's shards do.
 DOCKER_ONLY = ("sqlcipher3",)
 LOCK_BLOCK = re.compile(r"(?m)^(?=[A-Za-z0-9][\w.-]*==)")
 PIP_INPUTS = ("requirements.in", "requirements-dev.in", "requirements-graphify.in")
@@ -41,8 +41,8 @@ def quality_requirements(lock_text: str, tools: tuple[str, ...] = QUALITY_TOOLS)
 
 
 def runtime_requirements(lock_text: str) -> str:
-    """The runtime lock's hash-locked blocks without the Docker-only ones, so the
-    tests' interpreter has every runtime package the host has a wheel for (#4164)."""
+    """The runtime lock's hash-locked blocks without SQLCipher, so the tests'
+    interpreter has every other runtime package (#4164)."""
     blocks = LOCK_BLOCK.split(lock_text)[1:]
     return "".join(b for b in blocks if b.partition("==")[0] not in DOCKER_ONLY)
 
@@ -54,7 +54,7 @@ def install_quality_tools(root: Path) -> int:
     target = ["--target", str(root / QUALITY_TOOLS_DIR), "--upgrade"]
     dev = (root / "requirements-dev.txt").read_text(encoding="utf-8")
     runtime = (root / "requirements.txt").read_text(encoding="utf-8")
-    print(f"Skipping Docker-only {', '.join(DOCKER_ONLY)}", flush=True)
+    print(f"Skipping {', '.join(DOCKER_ONLY)} (see docs/testing.md)", flush=True)
     code = 0
     with tempfile.TemporaryDirectory(prefix="quality-tools-") as directory:
         for text, place in (
@@ -80,32 +80,6 @@ def install_quality_tools(root: Path) -> int:
             result = subprocess.run(command, cwd=root, check=False).returncode
             code = code or result
     return code
-
-
-def build_app_image(root: Path) -> int:
-    """Build this checkout's browser-test app image; skip without Docker."""
-    docker = shutil.which("docker")
-    if (
-        not docker
-        or subprocess.run(
-            [docker, "info"], cwd=root, capture_output=True, check=False
-        ).returncode
-    ):
-        print("App image skipped: Docker is not running")
-        return 0
-    tag = subprocess.run(
-        [sys.executable, str(root / "scripts/run_browser_tests.py"), "--print-image"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    if tag.returncode:
-        return tag.returncode
-    command = [docker, "build", "-q", "-t", tag.stdout.strip(), "."]
-    return subprocess.run(command, cwd=root, check=False).returncode
 
 
 def _release_key(version: str) -> tuple[int, ...] | None:
@@ -258,7 +232,6 @@ def main() -> int:
         ("Graphify setup", [sys.executable, worker, "setup"]),
         ("Graphify update", [sys.executable, worker, "update", "--preparation"]),
         ("Python tools", lambda: install_quality_tools(root)),
-        ("App image", lambda: build_app_image(root)),
     ]
     failed = False
     for label, command in steps:

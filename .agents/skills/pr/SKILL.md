@@ -45,8 +45,8 @@ Copy this checklist into your response and tick it as you go:
 - Run [run-tests-changed](../pacecraft-run-tests-changed/SKILL.md) and fix real
   failures. Never weaken tests, security, or required checks. Run the full local
   suite (17-21 min) only when the selector falls back to it, to reproduce a CI
-  failure, or when asked; browser checks use `--project changed`, CI's project
-  choice ([browser-tests](../pacecraft-browser-tests/SKILL.md), #2759).
+  failure, or when asked; browser checks run in CI
+  ([browser-tests](../pacecraft-browser-tests/SKILL.md), #4539).
   After changing routes, views or `backend/performance` or
   `backend/activities` constants, run
   `python scripts/regenerate_docs.py` and commit the rewritten documents; the

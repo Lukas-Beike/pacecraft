@@ -171,7 +171,7 @@ flow rather than demanding unrelated changes or a repository-wide redesign.
   Explicit integration failures must remain blocking. Do not confuse a neutral
   Claude check with an approval or permission to bypass existing gates.
 - Use the relevant repository validation skill and existing focused tests. For
-  browser/runtime evidence use the isolated Docker/SQLCipher fixture. Evaluate
+  browser/runtime evidence use CI's isolated Docker/SQLCipher fixture. Evaluate
   whether tests exercise the changed failure/authorization boundary, not merely
   mirror the implementation. Distinguish passed, failed, and unrun checks.
 - Flag changed user instructions that would cause a concrete operational error,

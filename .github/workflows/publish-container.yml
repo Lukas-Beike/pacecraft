@@ -319,6 +319,28 @@ jobs:
           --volume "${GITHUB_WORKSPACE}/scripts:/review/scripts:ro"
           --env PYTHONPATH=/app:/review/tests --workdir /app pacecraft:ci
           python /review/tests/run_tests.py --suite container --hang-timeout 600
+      # The image's own CMD and HEALTHCHECK run nowhere else: the browser fixtures start
+      # e2e/fixture_runtime.py with the health check off. Only the probe's timing is
+      # shortened, never its command. No agent starts the image locally (#4539).
+      - name: Start the image and wait for its health check
+        shell: bash
+        run: |
+          set -euo pipefail
+          cid="$(docker run --detach --read-only --security-opt no-new-privileges:true --cap-drop=ALL \
+            --pids-limit=256 --memory=512m --cpus=1 --tmpfs /data:uid=100,gid=101,mode=0700 --tmpfs /tmp \
+            --env APP_PASSWORD=ci-start-check-password \
+            --health-interval=2s --health-start-period=30s pacecraft:ci)"
+          trap 'docker rm --force "$cid" > /dev/null' EXIT
+          status=starting
+          for _ in $(seq 1 60); do
+            status="$(docker inspect --format '{{.State.Health.Status}}' "$cid")"
+            [[ "$status" == healthy ]] && exit 0
+            [[ "$(docker inspect --format '{{.State.Running}}' "$cid")" == true ]] || break
+            sleep 1
+          done
+          echo "The image did not become healthy (health: $status)."
+          docker logs --tail 50 "$cid"
+          exit 1
 
   test:
     if: always()
