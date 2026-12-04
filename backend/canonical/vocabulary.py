@@ -256,6 +256,9 @@ class MetricKind(StrEnum):
     SKINFOLD_THIGH = "skinfold_thigh"
     SKINFOLD_TRICEPS = "skinfold_triceps"
     SKINFOLD_SUPRAILIAC = "skinfold_suprailiac"
+    # The athlete's first threshold heart rate of one sport, valid from its day
+    # (#4522); a clear stores 0 with the details state "none".
+    FIRST_THRESHOLD_HR = "first_threshold_hr"
 
     @property
     def unit(self) -> str:
@@ -351,6 +354,7 @@ _METRIC_UNITS: Final[Mapping[MetricKind, str]] = {
     MetricKind.SKINFOLD_THIGH: "mm",
     MetricKind.SKINFOLD_TRICEPS: "mm",
     MetricKind.SKINFOLD_SUPRAILIAC: "mm",
+    MetricKind.FIRST_THRESHOLD_HR: "bpm",
 }
 
 
@@ -451,6 +455,10 @@ UNPRODUCED_METRIC_KINDS: Final[Mapping[MetricKind, str]] = {
             MetricKind.SKINFOLD_SUPRAILIAC,
         )
     },
+    MetricKind.FIRST_THRESHOLD_HR: (
+        "entered by the athlete or adopted through "
+        "backend.athlete.first_threshold_store (#4522), never by a provider mapper"
+    ),
 }
 # Kinds stored for export, backup and history that no reader uses yet. A kind
 # leaves this list when a consumer reads it; the vocabulary accountability test

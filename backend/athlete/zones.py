@@ -294,8 +294,11 @@ class ZoneConfigurationService:
         on_change: Callable[[], None] = lambda: None,
         threshold_warnings: Callable[[], dict[str, Any] | None] = lambda: None,
         default_limits: Mapping[str, tuple[float, ...]] | None = None,
+        first_threshold_check: Callable[[Any, Sport, float, date], None] | None = None,
     ) -> None:
         self._database_manager = database_manager
+        # Refuses a threshold HR at or below the sport's LT1 on that day (#4522).
+        self._first_threshold_check = first_threshold_check
         # The standard zones in effect when no configuration exists, in percent of
         # the threshold, per metric (named by the activities owner).
         self._default_limits = dict(default_limits or {})
@@ -371,6 +374,18 @@ class ZoneConfigurationService:
             raise AppError(400, "Das Datum „Gilt ab“ darf nicht in der Zukunft liegen.")
         key = canonical_domain_store.zone_configuration_key(configuration)
         with self._database_manager.unit_of_work() as db:
+            if (
+                self._first_threshold_check is not None
+                and configuration.metric is ZoneConfigurationMetric.HEART_RATE
+                and configuration.sport is not None
+                and configuration.threshold is not None
+            ):
+                self._first_threshold_check(
+                    db,
+                    configuration.sport,
+                    configuration.threshold,
+                    configuration.valid_from or self._today(),
+                )
             current, _ = self.current(db, key)
             canonical_domain_store.upsert_local_zone_configuration(
                 db, configuration, now=self._now()

@@ -75,6 +75,13 @@ class RunLthr:
         """The run threshold HR on ``day`` (today when None)."""
         return self.day_resolver()(day)
 
+    def zones_on(self, sport: Sport, day: date) -> ZoneSettings | None:
+        """The thresholds of ``sport`` on ``day`` (the LT1 check, #4522)."""
+        thresholds = self._thresholds()
+        if thresholds is None or thresholds.unavailable:
+            return None
+        return thresholds.for_sport(sport, day=day)
+
     def resync(self, db: Any, payloads: list[dict[str, Any]]) -> set[str]:
         """Run units linked at Garmin whose steps resolve differently than when pushed.
 

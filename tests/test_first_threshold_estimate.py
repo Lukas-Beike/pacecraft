@@ -25,14 +25,22 @@ from backend.activities.hr_cap import (
     hr_cap,
     normalize_hr_cap,
 )
-from backend.activities.zone_settings import own_lt1_share
+from backend.activities.zone_settings import (
+    ZoneSettings,
+    effective_zone_configuration,
+    own_lt1_share,
+)
+from backend.athlete.first_threshold_store import FirstThreshold, FirstThresholdStore
 from backend.athlete.profile import (
     COACH_READ_ONLY_FIELDS,
     DEFAULT_PROFILE,
+    FIRST_THRESHOLD_HINT_FIELD,
+    LT1_FIELDS,
     ProfileService,
     audit_view,
     normalize_profile,
 )
+from backend.athlete.zones import ZoneConfigurationService
 from backend.canonical.activity_detail import (
     ActivityDfaAlpha1,
     ActivityStreamSet,
@@ -74,7 +82,10 @@ from backend.db.activity_detail_store import (
 from backend.db.repositories import KeyValueRepository, ProfileRepository
 from backend.db.schema import initialize_schema
 from backend.errors import AppError
+from backend.history.service import ChangeHistoryService
+from backend.history.undo_service import HistoryUndoService
 from backend.http_api.athlete_get import AthleteGetRoutes
+from backend.http_api.athlete_put import AthletePutRoutes
 from backend.http_api.first_threshold_post import ADOPT_PATH, FirstThresholdPostRoutes
 from backend.performance.current_metrics import coach_thresholds
 from backend.performance.first_threshold_estimate import (
@@ -85,6 +96,8 @@ from backend.performance.first_threshold_estimate import (
 )
 from backend.performance.first_threshold_service import FirstThresholdService
 from backend.planning import run_hr_cap
+from backend.sync.canonical_table_reader import CanonicalTableReader
+from backend.sync.first_threshold_seed import FirstThresholdSeed
 from tests.test_dfa_alpha1 import ramp
 from tests.test_fit_rr_mapping import fit_with_rr, streams
 
@@ -679,18 +692,36 @@ class StoredEstimateTests(unittest.TestCase):
         )
 
 
-def open_service(case: Any) -> None:
-    """Give ``case`` a profile service and a first threshold service over its database."""
-    case.kv = KeyValueRepository(lambda: STAMP)
-    case.lthr = 170.0
-    case.profile = ProfileService(
+def profile_service(case: Any, run_lthr_on: Any = None) -> ProfileService:
+    """A profile service over ``case``'s database whose LT1 edits go to
+    ``case.lt1_store``, the dated LT1 store of today ``case.today`` (#4522); the
+    thresholds in effect are ``case.lthr`` and ``case.max_hr``."""
+    case.kv = getattr(case, "kv", None) or KeyValueRepository(lambda: STAMP)
+    case.lthr = getattr(case, "lthr", 170.0)
+    case.max_hr = getattr(case, "max_hr", 190.0)
+    case.today = getattr(case, "today", TODAY)
+    profile = ProfileService(
         case.manager,
         ProfileRepository(case.kv),
         case.kv,
         on_location_changed=lambda *args, **kwargs: None,
         mutation_coordinator=threading.RLock(),
-        run_lthr_on=lambda _day: case.lthr,
+        **({} if run_lthr_on is None else {"run_lthr_on": run_lthr_on}),
+        first_thresholds=lambda: case.lt1_store,
     )
+    case.lt1_store = FirstThresholdStore(
+        case.manager,
+        lambda: STAMP,
+        lambda: case.today,
+        legacy=profile.legacy_first_threshold,
+        zones_on=lambda _sport, _day: ZoneSettings(lthr=case.lthr, max_hr=case.max_hr),
+    )
+    return profile
+
+
+def open_service(case: Any) -> None:
+    """Give ``case`` a profile service and a first threshold service over its database."""
+    case.profile = profile_service(case, lambda _day: case.lthr)
     case.service = FirstThresholdService(
         case.manager, case.profile, lambda: lambda _day: case.lthr, lambda: TODAY
     )
@@ -701,13 +732,13 @@ def seed(case: Any, bpms=(150.0, 153.0, 156.0, 153.0)):
         add_run(case, 5 * (index + 1), result(bpm))
 
 
-def history(case: Any):
+def history(case: Any, entity: str = "first_threshold"):
     with case.manager.reader() as db:
         return [
             json.loads(row["diff"])
             for row in db.execute(
-                "SELECT diff FROM change_history WHERE entity_type = 'profile' "
-                "ORDER BY rowid"
+                "SELECT diff FROM change_history WHERE entity_type = ? ORDER BY rowid",
+                (entity,),
             )
         ]
 
@@ -717,8 +748,11 @@ class AdoptFlowTests(unittest.TestCase):
     counter: int
     kv: KeyValueRepository
     lthr: float
+    max_hr: float
+    today: date
     profile: ProfileService
     service: FirstThresholdService
+    lt1_store: FirstThresholdStore
 
     def setUp(self) -> None:
         open_database(self)
@@ -751,14 +785,21 @@ class AdoptFlowTests(unittest.TestCase):
         self.assertEqual(stored[FIRST_THRESHOLD_FIELD], "153")
         self.assertEqual(stored[FIRST_THRESHOLD_ORIGIN_FIELD], ORIGIN_ESTIMATED)
         self.assertEqual(outcome["profile"][FIRST_THRESHOLD_ORIGIN_FIELD], "estimated")
+        # #4522: the run LT1 valid from today in the dated store, not the profile.
         (entry,) = history(self)
         self.assertEqual(
-            set(entry["fields"]),
-            {FIRST_THRESHOLD_FIELD, FIRST_THRESHOLD_ORIGIN_FIELD},
+            {
+                "date": "2026-11-09",
+                "sport": "run",
+                "value": 153.0,
+                "origin": "estimated",
+            },
+            {field: change["after"] for field, change in entry["fields"].items()},
         )
+        self.assertEqual([], history(self, "profile"))
         self.assertEqual(
-            entry["fields"][FIRST_THRESHOLD_ORIGIN_FIELD],
-            {"before": "", "after": "estimated"},
+            {"bpm": 153, "origin": "estimated", "valid_from": "2026-11-09"},
+            self.lt1_store.in_effect()["run"],
         )
         self.assertTrue(first_threshold_estimated(stored))
 
@@ -879,18 +920,226 @@ class AdoptFlowTests(unittest.TestCase):
         self.assertEqual(stored[FIRST_THRESHOLD_ORIGIN_FIELD], ORIGIN_MEASURED)
         self.assertFalse(first_threshold_estimated(stored))
 
+    def test_the_lt1_of_a_day_is_the_latest_dated_value_up_to_it(self) -> None:
+        # #4522: the profile's 150 bpm holds every day until a dated value; an
+        # edit on 11-09 holds from that day, a clear on 11-12 ends it, and the
+        # ride has only the own value it was given on 11-12.
+        run, ride = Sport.RUN, Sport.RIDE
+        with self.manager.unit_of_work() as db:
+            self.kv.set(db, "profile", json.dumps({FIRST_THRESHOLD_FIELD: "150"}))
+        self.profile.patch({FIRST_THRESHOLD_FIELD: "145"})
+        self.today = date(2026, 11, 12)
+        self.lt1_store.save(ride, 140.0, ORIGIN_MEASURED)
+        self.lt1_store.save(run, None, "")
+        dated = self.lt1_store.dated()
+        self.assertEqual(
+            [
+                FirstThreshold(150.0, "measured", None),
+                FirstThreshold(145.0, "measured", date(2026, 11, 9)),
+                FirstThreshold(145.0, "measured", date(2026, 11, 9)),
+                FirstThreshold(None, "", date(2026, 11, 12)),
+            ],
+            [
+                dated.on(run, day)
+                for day in (
+                    date(2026, 11, 8),
+                    date(2026, 11, 9),
+                    date(2026, 11, 11),
+                    date(2026, 11, 13),
+                )
+            ],
+        )
+        self.assertEqual(
+            (None, 140.0),
+            (dated.bpm_on(ride, date(2026, 11, 11)), dated.bpm_on(ride, self.today)),
+        )
+        # The profile shows the latest run value; its own stored 150 stays.
+        self.assertEqual(("", ""), tuple(self.profile.get()[key] for key in LT1_FIELDS))
+        with self.manager.reader() as db:
+            raw = json.loads(self.kv.get(db, "profile") or "{}")
+        self.assertEqual("150", raw[FIRST_THRESHOLD_FIELD])
+        self.assertEqual(
+            {"run": {"bpm": None, "origin": "", "valid_from": "2026-11-12"},
+             "ride": {"bpm": 140, "origin": "measured", "valid_from": "2026-11-12"}},
+            self.lt1_store.in_effect(),
+        )  # fmt: skip
+
+    def test_an_lt1_write_is_checked_against_the_thresholds_in_effect(self) -> None:
+        # #4522, worked values with an LSHF of 170 and a maximum of 190 bpm.
+        for bpm, message in (
+            ("170", "Die erste Schwelle muss unter der LSHF (170 bpm) liegen."),
+            ("185", "Die erste Schwelle muss unter der LSHF (170 bpm) liegen."),
+        ):
+            with self.subTest(bpm=bpm), self.assertRaises(AppError) as raised:
+                self.profile.patch({FIRST_THRESHOLD_FIELD: bpm})
+            self.assertEqual(
+                (400, message), (raised.exception.status, str(raised.exception))
+            )
+        self.lthr, self.max_hr = 0.0, 150.0
+        with self.assertRaises(AppError) as raised:
+            self.profile.patch({FIRST_THRESHOLD_FIELD: "150"})
+        self.assertEqual(
+            "Die erste Schwelle muss unter der maximalen Herzfrequenz (150 bpm) liegen.",
+            str(raised.exception),
+        )
+        self.assertEqual([], history(self))
+        # 120 of 170 bpm is 71 %: stored, with a hint; 150 bpm (88 %) without.
+        self.lthr, self.max_hr = 170.0, 190.0
+        saved = self.profile.patch({FIRST_THRESHOLD_FIELD: "120"})
+        self.assertEqual(
+            "Die erste Schwelle liegt bei 71 % der LSHF; üblich sind 75 bis 95 %.",
+            saved[FIRST_THRESHOLD_HINT_FIELD],
+        )
+        self.assertTrue(all(isinstance(value, str) for value in saved.values()))
+        saved = self.profile.patch({FIRST_THRESHOLD_FIELD: "150"})
+        self.assertNotIn(FIRST_THRESHOLD_HINT_FIELD, saved)
+        self.assertEqual(("150", "measured"), tuple(saved[key] for key in LT1_FIELDS))
+        # A later threshold HR at or below the LT1 in effect is refused.
+        zones = ZoneConfigurationService(
+            self.manager,
+            CanonicalTableReader(),
+            lambda: STAMP,
+            today=lambda: TODAY,
+            effective_zone=effective_zone_configuration,
+            first_threshold_check=self.lt1_store.check_threshold,
+        )
+        payload = {"sport": "run", "metric": "heart_rate",
+                   "percent_limits": [80, 90, 100, 105], "maximum": 190}  # fmt: skip
+        with self.assertRaises(AppError) as raised:
+            zones.save({**payload, "threshold": 150})
+        self.assertEqual(
+            "Die LSHF muss über der ersten Schwelle (150 bpm) liegen.",
+            str(raised.exception),
+        )
+        self.assertEqual(
+            151, zones.save({**payload, "threshold": 151})["configuration"]["threshold"]
+        )
+        # A ride without its own LT1 has nothing to check against.
+        zones.save({**payload, "sport": "ride", "threshold": 140})
+
+    def test_the_profile_lt1_is_copied_once_as_valid_from_the_beginning(self) -> None:
+        # Athlete decision D-a (2026-12-04, #4522): stamped, recorded, once.
+        with self.manager.unit_of_work() as db:
+            self.kv.set(
+                db,
+                "profile",
+                json.dumps(
+                    {
+                        FIRST_THRESHOLD_FIELD: "150",
+                        FIRST_THRESHOLD_ORIGIN_FIELD: "estimated",
+                    }
+                ),
+            )
+        stage = FirstThresholdSeed(
+            key_values=self.kv,
+            store=lambda: self.lt1_store,
+            legacy=self.profile.legacy_first_threshold,
+            clock=lambda: STAMP,
+        )
+        with self.manager.unit_of_work() as db:
+            report = stage.run_batch(db)
+            rows = db.execute(
+                "SELECT entity_id, source, action FROM change_history "
+                "WHERE entity_type = 'first_threshold'"
+            ).fetchall()
+            state = stage.state(db)
+        self.assertEqual((1, True), (report.items, report.done))
+        self.assertEqual(
+            [("run:0001-01-01", "system:#4522", "create")],
+            [(row["entity_id"], row["source"], row["action"]) for row in rows],
+        )
+        self.assertEqual(("complete", True), (state["status"], state["stored"]))
+        self.assertEqual(
+            FirstThreshold(150.0, "estimated", date(1, 1, 1)),
+            self.lt1_store.dated().on(Sport.RUN, date(2000, 1, 1)),
+        )
+        # Never again, whatever the profile holds now.
+        with self.manager.unit_of_work() as db:
+            self.kv.set(db, "profile", json.dumps({FIRST_THRESHOLD_FIELD: "160"}))
+            again = stage.run_batch(db)
+        self.assertEqual(0, again.items)
+        self.assertEqual(150.0, self.lt1_store.dated().bpm_on(Sport.RUN, TODAY))
+        self.assertEqual(1, len(history(self)))
+
+    def test_without_a_profile_lt1_the_copy_stores_nothing(self) -> None:
+        stage = FirstThresholdSeed(
+            key_values=self.kv,
+            store=lambda: self.lt1_store,
+            legacy=self.profile.legacy_first_threshold,
+            clock=lambda: STAMP,
+        )
+        with self.manager.unit_of_work() as db:
+            self.assertEqual(0, stage.run_batch(db).items)
+            self.assertEqual(
+                ("complete", False),
+                tuple(stage.state(db)[key] for key in ("status", "stored")),
+            )
+        self.assertEqual([], history(self))
+
+    def test_the_profile_put_route_stores_the_run_lt1_from_today(self) -> None:
+        # The current UI field (PUT /api/profile with the changed fields) keeps
+        # working until the editor of P4: every returned field is a string.
+        routes = AthletePutRoutes(lambda: self.profile, lambda: self.manager)
+        handler = Mock()
+        handler.read_json.return_value = {FIRST_THRESHOLD_FIELD: "152", "name": "Ada"}
+        self.assertTrue(dispatch_route(routes, handler, "/api/profile", method="PUT"))
+        status, sent = handler.send_json.call_args.args
+        self.assertEqual(200, status)
+        self.assertTrue(all(isinstance(value, str) for value in sent.values()))
+        self.assertEqual(
+            ("152", "measured", "Ada"),
+            (
+                sent[FIRST_THRESHOLD_FIELD],
+                sent[FIRST_THRESHOLD_ORIGIN_FIELD],
+                sent["name"],
+            ),
+        )
+        self.assertEqual(
+            FirstThreshold(152.0, "measured", TODAY),
+            self.lt1_store.dated().on(Sport.RUN, TODAY),
+        )
+
+    def test_undoing_an_lt1_edit_puts_the_day_back(self) -> None:
+        with self.manager.unit_of_work() as db:
+            self.kv.set(db, "profile", json.dumps({FIRST_THRESHOLD_FIELD: "150"}))
+        self.profile.patch({FIRST_THRESHOLD_FIELD: "145"})
+        self.profile.patch({FIRST_THRESHOLD_FIELD: "140"})
+        with self.manager.reader() as db:
+            changes = [
+                {"id": row["id"], "after_hash": row["after_hash"]}
+                for row in db.execute(
+                    "SELECT id, after_hash FROM change_history "
+                    "WHERE entity_type = 'first_threshold' ORDER BY rowid"
+                )
+            ]
+        services = {"first_threshold": self.lt1_store}
+        unused: Any = None
+        undo = HistoryUndoService(
+            self.manager,
+            ChangeHistoryService(self.manager, unused, record_services=services),
+            *(unused,) * 6,
+            record_services=services,
+            profile_mutation_coordinator=threading.RLock(),
+        )
+        with self.manager.unit_of_work() as db:
+            undo.apply_many(db, changes[1:])
+        self.assertEqual("145", self.profile.get()[FIRST_THRESHOLD_FIELD])
+        with self.manager.unit_of_work() as db:
+            undo.apply_many(db, changes[:1])
+        # No dated value is left: the profile's own value holds again.
+        self.assertEqual("150", self.profile.get()[FIRST_THRESHOLD_FIELD])
+        self.assertEqual(
+            FirstThreshold(150.0, "measured", None),
+            self.lt1_store.dated().on(Sport.RUN, TODAY),
+        )
+
     def test_a_percent_stored_before_the_bpm_field_reads_in_bpm_until_a_save(
         self,
     ) -> None:
         # #3915: 90 % with the threshold HR of the day the percent was last
         # changed (160 bpm on 2026-10-01) is 144 bpm; the read writes nothing.
-        profile = ProfileService(
-            self.manager,
-            ProfileRepository(self.kv),
-            self.kv,
-            on_location_changed=lambda *args, **kwargs: None,
-            mutation_coordinator=threading.RLock(),
-            run_lthr_on=lambda day: 160.0 if day == date(2026, 10, 1) else 170.0,
+        profile = profile_service(
+            self, lambda day: 160.0 if day == date(2026, 10, 1) else 170.0
         )
         legacy = {
             "first_threshold_pct": "90",
@@ -924,28 +1173,24 @@ class AdoptFlowTests(unittest.TestCase):
         with self.manager.reader() as db:
             raw = json.loads(self.kv.get(db, "profile") or "{}")
         self.assertEqual(raw, legacy)
-        # The next save stores the bpm and drops the percent.
+        # Since #4522 a save keeps the stored LT1 fields as they are: legacy.
         profile.patch({"name": "Ada"})
         with self.manager.reader() as db:
             raw = json.loads(self.kv.get(db, "profile") or "{}")
-        self.assertEqual(raw[FIRST_THRESHOLD_FIELD], "144")
-        self.assertNotIn("first_threshold_pct", raw)
-        self.assertEqual(raw[FIRST_THRESHOLD_ORIGIN_FIELD], ORIGIN_ESTIMATED)
-        # Without any threshold HR the percent gives no value.
-        blind = ProfileService(
-            self.manager,
-            ProfileRepository(self.kv),
-            self.kv,
-            on_location_changed=lambda *args, **kwargs: None,
-            mutation_coordinator=threading.RLock(),
+        self.assertEqual(
+            {**legacy, "name": "Ada"}, {key: raw[key] for key in (*legacy, "name")}
         )
+        self.assertEqual("", raw[FIRST_THRESHOLD_FIELD])
+        self.assertEqual("144", profile.get()[FIRST_THRESHOLD_FIELD])
+        # Without any threshold HR the percent gives no value.
+        blind = profile_service(self)
         with self.manager.unit_of_work() as db:
             self.kv.set(db, "profile", json.dumps(legacy))
         self.assertEqual(blind.get()[FIRST_THRESHOLD_FIELD], "")
 
 
 class LegacyPercentTests(unittest.TestCase):
-    """A profile stored before #3915 keeps working until a bpm is written."""
+    """A profile stored before #3915 reads in bpm; since #4522 no save rewrites it."""
 
     manager: DatabaseManager
     counter: int
@@ -953,20 +1198,14 @@ class LegacyPercentTests(unittest.TestCase):
     lthr: float
     profile: ProfileService
     service: FirstThresholdService
+    lt1_store: FirstThresholdStore
 
     def setUp(self) -> None:
         open_database(self)
         open_service(self)
 
     def profile_service(self, run_lthr_on: Any) -> ProfileService:
-        return ProfileService(
-            self.manager,
-            ProfileRepository(self.kv),
-            self.kv,
-            on_location_changed=lambda *args, **kwargs: None,
-            mutation_coordinator=threading.RLock(),
-            run_lthr_on=run_lthr_on,
-        )
+        return profile_service(self, run_lthr_on)
 
     def store(self, profile: dict[str, Any]) -> None:
         with self.manager.unit_of_work() as db:
@@ -1010,13 +1249,16 @@ class LegacyPercentTests(unittest.TestCase):
                 raw[FIRST_THRESHOLD_ORIGIN_FIELD],
             ),
         )
-        # Once a threshold HR is known the read gives the bpm and a save stores it.
+        # Once a threshold HR is known the read gives the bpm; a save keeps the
+        # stored percent as it is (#4522).
         known = self.profile_service(lambda _day: 170.0)
         self.assertEqual("150", known.get()[FIRST_THRESHOLD_FIELD])
         known.patch({"name": "Ada B."})
         raw = self.raw()
-        self.assertEqual("150", raw[FIRST_THRESHOLD_FIELD])
-        self.assertNotIn("first_threshold_pct", raw)
+        self.assertEqual(
+            ("", "88"), (raw[FIRST_THRESHOLD_FIELD], raw["first_threshold_pct"])
+        )
+        self.assertEqual("150", known.get()[FIRST_THRESHOLD_FIELD])
 
     def test_a_save_that_keeps_the_percent_stays_undoable(self) -> None:
         service = self.profile_service(lambda _day: None)
@@ -1034,15 +1276,19 @@ class LegacyPercentTests(unittest.TestCase):
             row["after_hash"], change_history.accepted_audit_hashes("profile", current)
         )
 
-    def test_clearing_a_legacy_derived_bpm_drops_the_percent(self) -> None:
+    def test_clearing_a_legacy_derived_bpm_clears_it_from_today(self) -> None:
+        # #4522: the clear is a dated row; the stored percent stays for the days before.
         service = self.profile_service(lambda _day: 170.0)
         self.store(
             {"first_threshold_pct": "88", FIRST_THRESHOLD_ORIGIN_FIELD: "measured"}
         )
         self.assertEqual("150", service.get()[FIRST_THRESHOLD_FIELD])
         service.patch({FIRST_THRESHOLD_FIELD: ""})
-        self.assertNotIn("first_threshold_pct", self.raw())
+        self.assertEqual("88", self.raw()["first_threshold_pct"])
         self.assertEqual("", service.get()[FIRST_THRESHOLD_FIELD])
+        dated = self.lt1_store.dated()
+        self.assertIsNone(dated.bpm_on(Sport.RUN, TODAY))
+        self.assertEqual(150.0, dated.bpm_on(Sport.RUN, TODAY - timedelta(days=1)))
 
     def test_rows_recorded_before_the_bpm_field_still_match_for_undo(self) -> None:
         stored = {
@@ -1063,14 +1309,47 @@ class LegacyPercentTests(unittest.TestCase):
             recorded, change_history.accepted_audit_hashes("profile", current)
         )
 
-    def test_undoing_to_a_state_without_a_percent_clears_the_bpm(self) -> None:
+    def test_no_profile_save_or_restore_rewrites_the_first_threshold(self) -> None:
+        # #4522: a whole-profile save (a cached client, the Coach) and the undo
+        # of an old profile change carry the stored LT1 fields over unchanged.
         service = self.profile_service(lambda _day: 170.0)
-        service.patch({FIRST_THRESHOLD_FIELD: "150"})
+        self.store(
+            {
+                FIRST_THRESHOLD_FIELD: "150",
+                FIRST_THRESHOLD_ORIGIN_FIELD: "measured",
+                "name": "Ada",
+            }
+        )
+        service.save(
+            {
+                **service.get(),
+                FIRST_THRESHOLD_FIELD: "120",
+                FIRST_THRESHOLD_ORIGIN_FIELD: "estimated",
+                "first_threshold_pct": "70",
+                "name": "Bea",
+            }
+        )
         with self.manager.unit_of_work() as db:
             restored = service.restore_in_transaction(
-                db, service.get_from_db(db), {"first_threshold_pct": "", "name": "Ada"}
+                db,
+                service.get_from_db(db),
+                {"first_threshold_pct": "", FIRST_THRESHOLD_FIELD: "", "name": "Cleo"},
             )
-        self.assertEqual("", restored[FIRST_THRESHOLD_FIELD])
+        raw = self.raw()
+        self.assertEqual(
+            ("Cleo", "150", "measured"),
+            (
+                raw["name"],
+                raw[FIRST_THRESHOLD_FIELD],
+                raw[FIRST_THRESHOLD_ORIGIN_FIELD],
+            ),
+        )
+        self.assertNotIn("first_threshold_pct", raw)
+        self.assertEqual("150", restored[FIRST_THRESHOLD_FIELD])
+        # A PATCH that resends the shown value stores no dated LT1 either.
+        saved = service.patch({FIRST_THRESHOLD_FIELD: "150", "name": "Dana"})
+        self.assertEqual(("150", "Dana"), (saved[FIRST_THRESHOLD_FIELD], saved["name"]))
+        self.assertEqual([], history(self))
 
     def test_an_implausible_share_keeps_the_stand_in(self) -> None:
         self.assertEqual(0.9, own_lt1_share(153.0, 170.0))

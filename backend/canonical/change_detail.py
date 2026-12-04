@@ -19,6 +19,7 @@ _ENTITY_NAMES = {
     "checkin": "Check-in",
     "equipment": "Ausrüstung",
     "body_entry": "Körperwert",
+    "first_threshold": "Erste Schwelle",
 }
 _SUBJECT_FIELDS = ("name", "description")
 _DATE_FIELDS = ("date", "event_date", "meal_date", "checkin_date", "start_date")

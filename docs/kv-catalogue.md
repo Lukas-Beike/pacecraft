@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-117 keys and 26 key patterns; `<value>` stands for a value the code computes.
+118 keys and 26 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -55,6 +55,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `equipment_planned:<value>` | backend/athlete/equipment.py:EquipmentService._assign_planned<br>backend/athlete/equipment_history.py:_EquipmentRecordHistory._write | backend/athlete/equipment_history.py:_EquipmentRecordHistory._delete | yes | - | - |
 | `equipment_rule:<value>` | backend/athlete/equipment.py:EquipmentService.save_rule<br>backend/athlete/equipment_history.py:_EquipmentRecordHistory._write | backend/athlete/equipment_history.py:_EquipmentRecordHistory._delete | yes | - | - |
 | `equipment_rule_apply:<value>` | backend/athlete/equipment.py:EquipmentService._apply_rule<br>backend/athlete/equipment_history.py:_EquipmentRecordHistory._write | backend/athlete/equipment_history.py:_EquipmentRecordHistory._delete | yes | - | - |
+| `first_threshold_seed_state` | backend/sync/first_threshold_seed.py:FirstThresholdSeed._save | - | yes | - | - |
 | `fit_inventory` | backend/sync/stream_backfill.py:count_fit_file | - | yes | - | - |
 | `fit_value_probe` | - | backend/sync/rating_backfill_removal.py:RatingBackfillRemoval.run_batch | yes | - | - |
 | `garmin_activity_detail_backfill` | backend/sync/garmin_activity_details.py:GarminActivityDetailService._save_backfill_state<br>backend/sync/garmin_activity_details.py:GarminActivityDetailService._store_records | - | yes | - | - |

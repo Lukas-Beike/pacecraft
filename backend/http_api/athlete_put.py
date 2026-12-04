@@ -354,15 +354,19 @@ class AthletePutRoutes:
         day, 0 to 1500, required for `lose` and `build`, empty for `hold`),
         `learned_everyday_checked` (`YYYY-MM-DD` the athlete took the learned
         everyday term over, or empty; the Coach cannot set it, #3577),
-        `first_threshold_hr` (bpm, 60 to 220, stored as entered, #3915; a changed
-        value without an origin is `measured`), `first_threshold_origin`
-        (`measured`, `estimated` or empty) and `preferred_source_thresholds`,
+        `first_threshold_hr` (bpm, 60 to 220, #3915) with `first_threshold_origin`
+        (`measured`, `estimated` or empty): a change is the run LT1 valid from
+        today (#4522), earlier days keep theirs, a changed value without an origin
+        is `measured` and an empty one clears it from today; and
+        `preferred_source_thresholds`,
         `_body`, `_hrv`, `_resting_hr`, `_sleep` (`garmin` or empty). `weight_kg` and
         `body_fat_pct` are no profile fields (#3640): Körper enters them
         (`/api/body/weight`, `/api/body/body-fat`, skinfolds); a sent value is
         ignored and the stored one stays as data.
 
-        Response: 200 with the saved profile (every field as a string).
+        Response: 200 with the saved profile (every field as a string; the LT1
+        fields show today's run LT1), plus `first_threshold_hint` when a stored
+        LT1 lies outside 75 to 95 % of the threshold HR.
 
         Errors: 400 "Die Zeitzone muss eine gültige IANA-Zeitzone sein."; 400
         "Unbekanntes Trainingsmodell; erlaubt: pyramidal, polarized, threshold,
@@ -372,7 +376,9 @@ class AthletePutRoutes:
         zwischen 50 und 250 cm liegen.", "Das Schlafziel muss zwischen 4 und 12
         Stunden liegen."; 400
         "Die Herkunft der ersten Schwelle muss gemessen oder geschätzt sein."; 400
-        "Die gemessene erste Schwelle muss zwischen 60 und 220 bpm liegen.".
+        "Die gemessene erste Schwelle muss zwischen 60 und 220 bpm liegen."; 400
+        "Die erste Schwelle muss unter der LSHF ({bpm} bpm) liegen."; 400 "Die
+        erste Schwelle muss unter der maximalen Herzfrequenz ({bpm} bpm) liegen.".
         """
         payload = handler.read_json()
         profile = self._profile_service()
@@ -407,8 +413,10 @@ class AthletePutRoutes:
         Prozentgrenzen", "3 bis 7 {field} erforderlich", "Schwelle", "Maximum",
         "LSHF fehlt", "FTP fehlt", "Gültig ab"); 400 "Die maximale Herzfrequenz darf nicht unter der
         LSHF liegen."; 400 "Die Zonenobergrenzen dürfen nicht über der
-        maximalen Herzfrequenz liegen."; 400 "Das Datum „Gilt ab“ darf nicht in der
-        Zukunft liegen.".
+        maximalen Herzfrequenz liegen."; 400 "Die LSHF muss über der ersten
+        Schwelle ({bpm} bpm) liegen." for a run or ride threshold HR at or below
+        that sport's LT1 on its first day (#4522); 400 "Das Datum „Gilt ab“ darf
+        nicht in der Zukunft liegen.".
 
         The route exists only where zone editing is configured.
         """

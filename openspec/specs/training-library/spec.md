@@ -728,15 +728,15 @@ A run unit whose focus has a cap in `HR_CAP_PERCENT` (`backend/activities/hr_cap
 
 #### Scenario: Measured first threshold
 - **WHEN** the athlete enters a measured first-threshold heart rate in bpm (profile form or API, never by the Coach)
-- **THEN** it is stored in bpm (`first_threshold_hr`, #3915), so a later change of the threshold HR never moves it; the easy, endurance and long cap becomes its percent of today's run threshold HR itself, without a margin (#4254), and the recovery cap the lower of its default and the easy cap minus a fixed gap (constants in `backend/activities/hr_cap.py`), the cap source is `measured`, and a cap with another source than the current one is rejected like a wrong value.
+- **THEN** it is stored in bpm (#3915) as the run LT1 valid from today in the dated LT1 store (#4522), so a later change of the threshold HR never moves it; the easy, endurance and long cap becomes its percent of today's run threshold HR itself, without a margin (#4254), and the recovery cap the lower of its default and the easy cap minus a fixed gap (constants in `backend/activities/hr_cap.py`), the cap source is `measured`, and a cap with another source than the current one is rejected like a wrong value.
 
 #### Scenario: First threshold stored before the bpm field
 - **WHEN** a stored profile still holds only the percent of LTHR (`first_threshold_pct`, before #3915)
-- **THEN** the profile read gives it in bpm with the run threshold HR in effect on the day that percent was last changed (change history), else today, writes nothing, and the next profile save or adoption stores the bpm and drops the percent
+- **THEN** the profile read gives it in bpm with the run threshold HR in effect on the day that percent was last changed (change history), else today, and writes nothing; no profile save rewrites it (#4522), and the one-time copy into the dated LT1 store takes that bpm as the run LT1 from the beginning
 
 #### Scenario: Adopted first threshold estimate
 - **WHEN** the athlete adopts the first threshold estimate from chest-strap RR intervals (`POST /api/profile/first-threshold/adopt`, or the Coach's `save_zones` on the athlete's request)
-- **THEN** it is stored in bpm of today's run threshold HR as `first_threshold_hr` with the origin `estimated` (`first_threshold_origin`) through the profile save path with change receipt and undo, the caps follow it like a measured value, the cap source is `estimated` (label `geschätzt`), a stored measured value is replaced only when the request says so, and a later manual entry sets the origin back to `measured`.
+- **THEN** it is stored in bpm of today's run threshold HR with the origin `estimated` as the run LT1 valid from today in the dated LT1 store (#4522) with change receipt and undo, the profile shows it as `first_threshold_hr` and `first_threshold_origin`, the caps follow it like a measured value, the cap source is `estimated` (label `geschätzt`), a stored measured value is replaced only when the request says so, and a later manual entry sets the origin back to `measured`.
 
 #### Scenario: Units with a cap of an older rule
 - **WHEN** future planned run units store a default cap above today's default (planned before the default was lowered, #3915), or a measured or estimated cap below today's effective cap of the same source (planned before the margin was dropped, #4254)

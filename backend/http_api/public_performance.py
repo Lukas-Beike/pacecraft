@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from backend.athlete.body_records import NO_BODY
+from backend.athlete.first_threshold_store import DatedFirstThresholds
 from backend.canonical.activity_summary import summary_local_date
 from backend.canonical.vocabulary import ProviderId
 from backend.errors import AppError, DatabaseBusyError
@@ -64,8 +65,11 @@ class PublicPerformanceStateService:
         ]
         | None = None,
         chest_strap_max_hr: Callable[[date], tuple[float, str] | None] | None = None,
+        first_thresholds: Callable[[], DatedFirstThresholds] | None = None,
     ) -> None:
         self._garmin_payload_service = garmin_payload_service
+        # The dated LT1 per sport (#4522); without it the profile's run LT1.
+        self._first_thresholds = first_thresholds
         self._lt1_session_records = lt1_session_records
         self._chest_strap_max_hr = chest_strap_max_hr
         # The all-time session read built off the request path (#2694, #2693).
@@ -216,6 +220,7 @@ class PublicPerformanceStateService:
     ) -> dict[str, Any]:
         """Project canonical values into the public performance state."""
         profile = self._profile_service.get()
+        lt1 = None if self._first_thresholds is None else self._first_thresholds()
         inputs = canonical or EMPTY_PERFORMANCE_INPUTS
         if inputs.pending:
             # Nothing is served before the first completed backfill: no history,
@@ -230,6 +235,7 @@ class PublicPerformanceStateService:
             session_feedback=self._session_feedback,
             lt1_session_records=self._lt1_session_records,
             chest_strap_max_hr=self._chest_strap_max_hr,
+            first_thresholds=lt1,
         )
         timezone = str(profile.get("timezone") or "UTC")
         performance = {
@@ -241,7 +247,7 @@ class PublicPerformanceStateService:
                 **(
                     {
                         "first_thresholds": self._first_threshold_history(
-                            performance, profile, inputs, today
+                            performance, profile, inputs, today, lt1
                         )
                     }
                     if first_thresholds
@@ -286,6 +292,7 @@ class PublicPerformanceStateService:
         profile: Mapping[str, Any],
         inputs: CanonicalPerformanceInputs,
         today: date,
+        lt1: DatedFirstThresholds | None = None,
     ) -> dict[str, Any]:
         """LT1 of the threshold charts (#2693); pending until its sessions are read.
 
@@ -313,6 +320,7 @@ class PublicPerformanceStateService:
                     inputs.garmin or GarminCanonicalMetrics()
                 ).performance_history,
                 records=records,
+                first_thresholds=lt1,
             ),
         }
 

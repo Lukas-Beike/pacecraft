@@ -237,6 +237,7 @@ Each kind has exactly one canonical unit (`MetricKind.unit`) and a plausibility 
 | `skinfold_thigh` | `mm` | 2 to 80 | Thigh skinfold of a 3-site Jackson-Pollock measurement (men and women), entered by the athlete. | `skinfolds.py` | unproduced by providers |
 | `skinfold_triceps` | `mm` | 2 to 80 | Triceps skinfold of a 3-site Jackson-Pollock measurement (women), entered by the athlete. | `skinfolds.py` | unproduced by providers |
 | `skinfold_suprailiac` | `mm` | 2 to 80 | Suprailiac skinfold of a 3-site Jackson-Pollock measurement (women), entered by the athlete. | `skinfolds.py` | unproduced by providers |
+| `first_threshold_hr` | `bpm` | 0 to 250 | The athlete's first threshold heart rate (LT1) of one sport, valid from its day; 0 is a clear (#4522). | `first_threshold_store.py` | unproduced by providers |
 
 ## Canonical vocabulary
 
@@ -2689,6 +2690,22 @@ Inputs: the athlete's save request (API/UI); no provider payload.
 | `provenance` | `provider` none; `source_kind` = `athlete_entered`; `source_record_id` none; `recorded_by` = `manual`; `retrieved_at` none; `label` = "Lokal" (`local_provenance`) | Provider re-projection never retires these rows (it is scoped by provider). |
 
 Stored with `mapper_version` 1. `canonical_store.current_observation_rows` serves these rows for the metrics in `ENTERED_METRICS` (weight and body fat), so the canonical readers see them: the current weight and body fat take them under Körper's rules (`backend/athlete/body_records.py`, #3640), where an entry wins its day over a provider value, the body history puts them into the one series of their metric, where they win their day over Garmin's value (#3464), the energy weigh-ins and body fats take them over a provider value of the same day, and the formula rows take an entered body fat after the skinfolds and before a device or scale (#3402).
+
+### `first_threshold_store.py`
+
+Status: Live. `backend/athlete/first_threshold_store.py` is the only producer of the athlete's first threshold heart rate (LT1) per sport (#4522). `FirstThresholdStore.save_in_transaction` writes one observation valid from today through `canonical_store.upsert_observation` (a second edit of the same day replaces that day's row); the profile PATCH, the estimate adoption and the step test write through it. `seed_in_transaction` copies the profile's run LT1 once, valid from the beginning (`backend/sync/first_threshold_seed.py`). An undo retires the day's row or puts the recorded one back.
+Inputs: the athlete's save or adoption request (API/UI, Coach adoption); no provider payload.
+
+| `Observation` field | Local value | Notes |
+|---|---|---|
+| `kind` | `first_threshold_hr` | |
+| `value` | the LT1 in `bpm`, 60..220 | A clear stores 0 with `details.derivation.state` = `none`; `details.derivation.origin` is `measured` or `estimated`. |
+| `observed_on` | the athlete-local day of the save; `0001-01-01` (`BEGINNING`) for the copied profile value | Part of the natural key `|first_threshold_hr|<sport>||<day>`. |
+| `sport` | `run` or `ride` | |
+| `observed_at`, `method`, `aggregation`, `period` | none | |
+| `provenance` | `provider` none; `source_kind` = `athlete_entered`; `source_record_id` none; `recorded_by` = `manual`; `retrieved_at` none; `label` = "Lokal" (`local_provenance`) | Provider re-projection never retires these rows (it is scoped by provider). |
+
+Stored with `mapper_version` 1. The canonical readers skip these rows; `first_threshold_store.py` reads its own (`provider IS NULL`, `source_kind = 'athlete_entered'`, active).
 
 ### `zone_settings.py`
 

@@ -1,9 +1,9 @@
 """The athlete's first threshold estimate (DFA-a1) and its explicit adoption.
 
 The estimate is derived from the stored per-session results of chest-strap RR
-intervals; it is never written to the profile on its own. The athlete adopts it
-with an explicit action, which stores it in bpm (#3915) with
-the origin ``estimated`` through the profile save path (change history, undo).
+intervals; it is never stored on its own. The athlete adopts it with an
+explicit action, which stores it in bpm (#3915) with the origin ``estimated``
+as the run LT1 valid from today in the dated store (#4522; change history, undo).
 A measured value is replaced only when that request says so. The Coach adopts it
 on the athlete's own request through the same path (#3956).
 """

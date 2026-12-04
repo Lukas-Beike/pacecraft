@@ -10,6 +10,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend import change_history
+from backend.athlete.first_threshold_store import shown_run
 from backend.canonical.decimal_text import comma_decimal_float
 from backend.canonical.first_threshold import (
     FIRST_THRESHOLD_BOUNDS,
@@ -19,10 +20,12 @@ from backend.canonical.first_threshold import (
     LEGACY_PERCENT_FIELD,
     ORIGIN_MEASURED,
     first_threshold_bpm,
+    first_threshold_origin,
     first_threshold_percent,
     percent_of_lthr,
+    stored_bpm,
 )
-from backend.canonical.vocabulary import ProviderId
+from backend.canonical.vocabulary import ProviderId, Sport
 from backend.errors import AppError
 
 DEFAULT_TIMEZONE = "Europe/Berlin"
@@ -55,6 +58,33 @@ LEARNED_EVERYDAY_FIELD = "learned_everyday_checked"
 COACH_READ_ONLY_FIELDS = frozenset(
     {FIRST_THRESHOLD_FIELD, FIRST_THRESHOLD_ORIGIN_FIELD, LEARNED_EVERYDAY_FIELD}
 )
+# Since #4522 the LT1 is dated per sport (``first_threshold_store``): no profile
+# write changes these stored fields, the read shows the run LT1 in effect.
+LT1_FIELDS = (FIRST_THRESHOLD_FIELD, FIRST_THRESHOLD_ORIGIN_FIELD)
+# Added to a profile PATCH response that stored an unusual LT1.
+FIRST_THRESHOLD_HINT_FIELD = "first_threshold_hint"
+
+
+def _without_lt1(profile: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        key: value
+        for key, value in profile.items()
+        if key not in (*LT1_FIELDS, LEGACY_PERCENT_FIELD)
+    }
+
+
+def _with_stored_lt1(
+    stored: Mapping[str, Any], normalized: Mapping[str, str]
+) -> dict[str, Any]:
+    """``normalized`` as stored, with the stored LT1 fields as they are (#4522)."""
+    kept = _without_lt1(normalized)
+    for key in (*LT1_FIELDS, LEGACY_PERCENT_FIELD):
+        if key in stored:
+            kept[key] = stored[key]
+        elif key != LEGACY_PERCENT_FIELD:
+            kept[key] = ""
+    return kept
+
 
 # Weight and body fat are measurements Körper enters (athlete decision, #3640):
 # no profile save changes them, and no reader takes them as the current value.
@@ -428,8 +458,11 @@ class ProfileService:
         on_location_changed: Callable[..., Any],
         mutation_coordinator: Any,
         run_lthr_on: Callable[[date | None], float | None] = lambda _day: None,
+        first_thresholds: Callable[[], Any] | None = None,
     ):
         self.mutation_coordinator = mutation_coordinator
+        # The dated LT1 store a profile edit of the LT1 writes to (#4522).
+        self._first_thresholds = first_thresholds
         self._manager = manager
         self._profile_repository = profile_repository
         self._key_value_repository = key_value_repository
@@ -449,7 +482,17 @@ class ProfileService:
         return stored if isinstance(stored, dict) else {}
 
     def get_from_db(self, db: Any) -> dict[str, str]:
-        return normalize_profile(self._with_legacy_bpm(self._stored(db), db))
+        """The profile; its LT1 fields show the run LT1 of the dated store (#4522)."""
+        stored = self._stored(db)
+        shown = None if self._first_thresholds is None else shown_run(db)
+        if shown is not None:
+            return normalize_profile({**stored, **shown})
+        return normalize_profile(self._with_legacy_bpm(stored, db))
+
+    def legacy_first_threshold(self, db: Any) -> tuple[float | None, str]:
+        """The profile's own run LT1 (bpm, origin), read without the dated store."""
+        profile = normalize_profile(self._with_legacy_bpm(self._stored(db), db))
+        return stored_bpm(profile), first_threshold_origin(profile)
 
     def _with_legacy_bpm(self, stored: dict[str, Any], db: Any) -> dict[str, Any]:
         """A profile stored before #3915 read with its first threshold in bpm.
@@ -472,32 +515,6 @@ class ProfileService:
             self._converting.active = False
         bpm = None if not lthr else first_threshold_bpm(round(percent * lthr / 100))
         return {**stored, FIRST_THRESHOLD_FIELD: "" if bpm is None else f"{bpm:g}"}
-
-    def _kept_legacy(
-        self,
-        stored: Mapping[str, Any],
-        normalized: Mapping[str, str],
-        shown: str = "",
-    ) -> dict[str, Any]:
-        """``normalized`` as stored: a legacy percent no bpm replaced yet is kept.
-
-        Without a known run threshold HR the percent cannot become bpm; it stays
-        in the stored JSON (not in the profile) until a bpm is written (#3915).
-        A bpm the profile ``shown`` before that the save empties is a clear, so
-        the percent goes too.
-        """
-        if (
-            normalized[FIRST_THRESHOLD_FIELD]
-            or shown
-            or first_threshold_percent(stored.get(LEGACY_PERCENT_FIELD)) is None
-        ):
-            return dict(normalized)
-        return {
-            **normalized,
-            LEGACY_PERCENT_FIELD: stored[LEGACY_PERCENT_FIELD],
-            FIRST_THRESHOLD_ORIGIN_FIELD: stored.get(FIRST_THRESHOLD_ORIGIN_FIELD)
-            or ORIGIN_MEASURED,
-        }
 
     def get(self) -> dict[str, str]:
         with self._manager.reader() as db:
@@ -525,20 +542,19 @@ class ProfileService:
         *,
         already_normalized: bool = False,
     ) -> dict[str, str]:
+        """Store ``profile``; its LT1 fields are ignored and the stored ones kept."""
         previous = self.get_from_db(db)
         normalized = (
             dict(profile)
             if already_normalized
             else normalize_profile(
-                profile,
+                _without_lt1(profile),
                 validate_timezone=True,
                 previous=previous,
             )
         )
         stored = self._stored(db)
-        kept = self._kept_legacy(
-            stored, normalized, previous.get(FIRST_THRESHOLD_FIELD, "")
-        )
+        kept = _with_stored_lt1(stored, normalized)
         self._profile_repository.set(db, json.dumps(kept, ensure_ascii=False))
         self._on_location_changed(
             previous,
@@ -551,7 +567,7 @@ class ProfileService:
         change_history.record_change(
             db, "profile", "profile", "update", audit_view(stored), audit_view(kept)
         )
-        return normalized
+        return self.get_from_db(db)
 
     def restore_in_transaction(
         self,
@@ -559,17 +575,12 @@ class ProfileService:
         current: dict[str, Any] | None,
         target: dict[str, Any] | None,
     ) -> dict[str, str]:
+        """Put a recorded profile back; the stored LT1 fields stay (#4522)."""
         restored = dict(current or DEFAULT_PROFILE)
         restored.update(target or DEFAULT_PROFILE)
-        if LEGACY_PERCENT_FIELD in (target or {}):
-            # A state from before #3915: its percent (or none), not the current
-            # bpm, is restored.
-            restored[FIRST_THRESHOLD_FIELD] = (target or {}).get(
-                FIRST_THRESHOLD_FIELD, ""
-            )
-        normalized = normalize_profile(self._with_legacy_bpm(restored, db))
+        normalized = normalize_profile(_without_lt1(restored))
         previous = self.get_from_db(db)
-        kept = self._kept_legacy(restored, normalized)
+        kept = _with_stored_lt1(self._stored(db), normalized)
         self._profile_repository.set(db, json.dumps(kept, ensure_ascii=False))
         self._on_location_changed(
             previous,
@@ -577,49 +588,62 @@ class ProfileService:
             repository=self._key_value_repository,
             db=db,
         )
-        return normalized
+        return audit_view(kept)
 
     def save(self, profile: dict[str, Any]) -> dict[str, str]:
-        """Replace the whole profile; callers must send every field they keep."""
-        submitted = profile
+        """Replace the whole profile; callers must send every field they keep.
+
+        The LT1 fields of ``profile`` are ignored: the stored ones stay (#4522).
+        """
+        submitted = _without_lt1(profile)
         # Reject bad input before waiting for the coordinator; the check inside the
         # transaction below is the authoritative one.
         normalize_profile(submitted, validate_timezone=True, previous=self.get())
         with self.mutation_coordinator, self._manager.unit_of_work() as db:
-            previous = self.get_from_db(db)
-            if FIRST_THRESHOLD_ORIGIN_FIELD not in submitted:
-                # A replacement that does not mention the origin keeps the stored one.
-                submitted = {
-                    **submitted,
-                    FIRST_THRESHOLD_ORIGIN_FIELD: previous[
-                        FIRST_THRESHOLD_ORIGIN_FIELD
-                    ],
-                }
             normalized = normalize_profile(
-                _origin_after_edit(submitted, previous),
-                validate_timezone=True,
-                previous=previous,
+                submitted, validate_timezone=True, previous=self.get_from_db(db)
             )
             return self.save_in_transaction(normalized, db, already_normalized=True)
 
     def patch(self, changes: dict[str, Any]) -> dict[str, str]:
-        """Apply only the submitted fields onto the profile stored in this transaction."""
+        """Apply only the submitted fields onto the profile stored in this transaction.
+
+        A changed ``first_threshold_hr`` or origin is the run LT1 from today in the
+        dated store (#4522); the response adds ``first_threshold_hint`` when that
+        value is unusual.
+        """
         if not isinstance(changes, dict):
             raise AppError(400, "Die Profiländerung muss ein Objekt sein.")
         with self.mutation_coordinator, self._manager.unit_of_work() as db:
             current = self.get_from_db(db)
-            merged = _origin_after_edit({**current, **changes}, current)
-            return self.save_in_transaction(merged, db)
+            hint = self._save_first_threshold(db, changes, current)
+            saved = self.save_in_transaction({**current, **changes}, db)
+            return {**saved, FIRST_THRESHOLD_HINT_FIELD: hint} if hint else saved
 
     def set_first_threshold(self, bpm: str, origin: str) -> dict[str, str]:
-        """Store a first threshold (bpm) with its origin, as one profile change."""
+        """Store a run LT1 (bpm) with its origin from today in the dated store."""
         with self.mutation_coordinator, self._manager.unit_of_work() as db:
-            current = self.get_from_db(db)
-            return self.save_in_transaction(
-                {
-                    **current,
-                    FIRST_THRESHOLD_FIELD: bpm,
-                    FIRST_THRESHOLD_ORIGIN_FIELD: origin,
-                },
-                db,
-            )
+            changes = {FIRST_THRESHOLD_FIELD: bpm, FIRST_THRESHOLD_ORIGIN_FIELD: origin}
+            self._save_first_threshold(db, changes, self.get_from_db(db))
+            return self.get_from_db(db)
+
+    def _save_first_threshold(
+        self, db: Any, changes: Mapping[str, Any], current: Mapping[str, str]
+    ) -> str:
+        """Store a changed run LT1 of ``changes`` from today; returns its hint."""
+        if not {FIRST_THRESHOLD_FIELD, FIRST_THRESHOLD_ORIGIN_FIELD} & set(changes):
+            return ""
+        merged = _origin_after_edit({**current, **changes}, current)
+        value = {key: str(merged.get(key) or "").strip() for key in LT1_FIELDS}
+        _normalize_first_threshold(value, strict=True)
+        if all(value[key] == current.get(key, "") for key in LT1_FIELDS):
+            return ""
+        if self._first_thresholds is None:
+            raise AppError(503, "Die erste Schwelle ist nicht verfügbar.")
+        saved = self._first_thresholds().save_in_transaction(
+            db,
+            Sport.RUN,
+            first_threshold_bpm(value[FIRST_THRESHOLD_FIELD]),
+            value[FIRST_THRESHOLD_ORIGIN_FIELD],
+        )
+        return str(saved["hint"])

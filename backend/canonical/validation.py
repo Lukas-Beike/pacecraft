@@ -94,6 +94,8 @@ METRIC_BOUNDS: Final[Mapping[MetricKind, tuple[float, float]]] = {
             MetricKind.SKINFOLD_SUPRAILIAC,
         )
     },
+    # 0 is the stored clear of a first threshold (#4522).
+    MetricKind.FIRST_THRESHOLD_HR: (0.0, HEART_RATE_BOUNDS[1]),
     # Form (CTL minus ATL) is negative while fatigue outweighs fitness.
     MetricKind.FORM: (-10_000.0, 10_000.0),
     MetricKind.EFTP: (0.0, 2_500.0),

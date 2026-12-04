@@ -470,6 +470,17 @@ class FirstThresholdTests(unittest.TestCase):
                     expected,
                     first_thresholds(self.METRICS, pct, origin, at_heart_rate),
                 )
+        # #4522: the ride's own adopted 130 bpm wins its sport over the run's
+        # 148 / 172 share (138 bpm); the run keeps its measured 148 bpm.
+        self.assertEqual(
+            {
+                "run": {"hr_bpm": 148, "hr_origin": "measured",
+                        "pace_seconds_per_km": 307, "pace_origin": fixed},
+                "ride": {"hr_bpm": 130, "hr_origin": "estimated",
+                         "watts": 210, "power_origin": fixed},
+            },
+            first_thresholds(self.METRICS, 148.0, "measured", None, (130.0, "estimated")),
+        )  # fmt: skip
 
     def test_a_value_without_its_lt2_is_left_out(self) -> None:
         metrics = {"run_threshold_hr_bpm": {"value": 172}}

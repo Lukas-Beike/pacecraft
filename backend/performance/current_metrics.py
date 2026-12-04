@@ -148,11 +148,13 @@ def first_thresholds(
     first_threshold_bpm: float | None,
     origin: str,
     at_heart_rate: OutputAtHeartRate | None = None,
+    ride: tuple[float | None, str] = (None, ""),
 ) -> dict[str, dict[str, Any]]:
     """LT1 of running and cycling with the origin of each value.
 
-    Heart rate: the stored bpm (``origin``, measured or estimated) for runs and
-    its share of the run threshold HR applied to the ride threshold HR, else
+    Heart rate: the run LT1 (``origin``, measured or estimated) for runs; for
+    rides the ride's own LT1 (``ride``: bpm or None, and origin, #4522), else the run's
+    share of the run threshold HR applied to the ride threshold HR; else
     ``LT1_HR_SHARE``. Pace and power: ``at_heart_rate(sport,
     LT1 bpm)`` from the athlete's own steady sessions, else the fixed share of
     the threshold pace or the FTP. The top of a zone 2 is no LT1 (#3915). A
@@ -166,11 +168,12 @@ def first_thresholds(
         else None
     )
     result: dict[str, dict[str, Any]] = {}
-    for sport, lthr_key, lt2_key, (main_key, main_origin_key), share in (
+    # A sport's own LT1 (bpm, origin) wins its heart rate; only rides have one here.
+    for sport, lthr_key, lt2_key, (main_key, main_origin_key), share, (own_bpm, own_origin) in (
         ("run", "run_threshold_hr_bpm", "run_threshold_pace_seconds_per_km",
-         ("pace_seconds_per_km", "pace_origin"), 1 / LT1_RUN_SPEED_SHARE),
+         ("pace_seconds_per_km", "pace_origin"), 1 / LT1_RUN_SPEED_SHARE, (None, "")),
         ("ride", "bike_threshold_hr_bpm", "cycling_ftp_watts",
-         ("watts", "power_origin"), LT1_POWER_SHARE),
+         ("watts", "power_origin"), LT1_POWER_SHARE, ride),
     ):  # fmt: skip
         lthr = as_number(metrics.get(lthr_key, {}).get("value"))
         lt2 = as_number(metrics.get(lt2_key, {}).get("value"))
@@ -178,7 +181,8 @@ def first_thresholds(
             continue
         values: dict[str, Any] = {}
         heart_rate = _first_candidate(
-            ((lthr, hr_share, origin), (lthr, LT1_HR_SHARE, LT1_FIXED_SHARE))
+            ((own_bpm, 1.0, own_origin), (lthr, hr_share, origin),
+             (lthr, LT1_HR_SHARE, LT1_FIXED_SHARE))
         )  # fmt: skip
         if heart_rate:
             values["hr_bpm"], values["hr_origin"] = round(heart_rate[0]), heart_rate[1]

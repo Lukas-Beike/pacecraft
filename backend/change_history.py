@@ -45,6 +45,9 @@ ENTITY_TYPES = {
     # A weight or body fat entered in Körper or by the Coach; its entity id is
     # "<metric>:<ISO day>" (#3640).
     "body_entry",
+    # The LT1 of one sport valid from a day; its entity id is
+    # "<sport>:<ISO day>" (#4522).
+    "first_threshold",
 }
 # A metric export to a provider; its entity id is "<provider>:<remote record>".
 # The write is remote, so it is shown but never undone.
@@ -401,6 +404,7 @@ def audit_projection_fields(entity_type: str) -> set[str]:
         "equipment_maintenance": set(EQUIPMENT_MAINTENANCE_FIELDS),
         "nutrition_product_cleanup": {"operation_id", "days", "removed_at", "products"},
         "body_entry": {"date", "value"},
+        "first_threshold": {"date", "sport", "value", "origin"},
         METRIC_EXPORT_ENTITY: set(METRIC_EXPORT_FIELDS),
     }
     try:

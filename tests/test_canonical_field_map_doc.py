@@ -37,6 +37,7 @@ LOCAL_PRODUCERS: Final = (
     "backend/athlete/zones.py",
     "backend/athlete/skinfolds.py",
     "backend/athlete/body_entry.py",
+    "backend/athlete/first_threshold_store.py",
     "backend/activities/stream_zones.py",
 )
 # Other backend files that build canonical records without producing new data.

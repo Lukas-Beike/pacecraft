@@ -7,13 +7,18 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date, timedelta
 from typing import Any, Final
 
+from backend.athlete.first_threshold_store import (
+    DatedFirstThresholds,
+    legacy_value,
+    public_value,
+)
 from backend.canonical.activity_summary import summary_local_date
 from backend.canonical.first_threshold import (
-    first_threshold_estimated,
+    ORIGIN_ESTIMATED,
     first_threshold_origin,
     stored_bpm,
 )
-from backend.canonical.vocabulary import ProviderId
+from backend.canonical.vocabulary import ProviderId, Sport
 from backend.errors import DatabaseBusyError
 from backend.performance import (
     activity_validation,
@@ -243,13 +248,14 @@ def first_threshold_history(
     *,
     garmin_history: Mapping[str, Mapping[date, float]],
     records: Sequence[Mapping[str, Any]],
+    first_thresholds: DatedFirstThresholds | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """LT1 per sport at the end of each of the last twelve calendar weeks (#2693).
 
     The running week's point is today's LT1 (``current``, fallbacks and origins
     included). A past week uses the same rule with the thresholds and zones in
-    effect then (Garmin's dated values, the zones valid that day), the stored
-    LT1 share for every week, and the sessions up to that day; a week whose LT1
+    effect then (Garmin's dated values, the zones valid that day), the LT1 in
+    effect that day (#4522), and the sessions up to that day; a week whose LT1
     does not come from at least three own sessions is a gap (athlete decisions,
     2026-11-14). Each point keeps its heart rate and both origins.
     """
@@ -258,8 +264,7 @@ def first_threshold_history(
     records = [
         row for row in records if str(row.get("date") or "") >= first.isoformat()
     ]
-    bpm = stored_bpm(profile)
-    origin = first_threshold_origin(profile)
+    lt1 = first_thresholds or profile_first_thresholds(profile)
     monday = today - timedelta(days=today.weekday())
     ends = [
         monday + timedelta(days=6 - 7 * weeks)
@@ -268,11 +273,13 @@ def first_threshold_history(
     result: dict[str, list[dict[str, Any]]] = {"run": [], "ride": []}
     for day in ends:
         metrics = _dated_metrics(garmin_history, day)
+        bpm, origin, ride = _lt1_inputs(lt1, day)
         values = performance_current_metrics.first_thresholds(
             metrics,
             bpm,
             origin,
             functools.partial(output_at_heart_rate, records, today=day),
+            ride,
         )
         for sport, (key, origin_key) in _LT1_MAIN.items():
             own = values.get(sport, {})
@@ -285,6 +292,42 @@ def first_threshold_history(
     for sport, (key, origin_key) in _LT1_MAIN.items():
         result[sport].append(_lt1_point(today, current.get(sport, {}), key, origin_key))
     return result
+
+
+def profile_first_thresholds(profile: Mapping[str, Any]) -> DatedFirstThresholds:
+    """The profile's run LT1 for every day, when no dated store is passed."""
+    return DatedFirstThresholds(
+        legacy_run=legacy_value(stored_bpm(profile), first_threshold_origin(profile))
+    )
+
+
+def _lt1_inputs(
+    lt1: DatedFirstThresholds, day: date
+) -> tuple[float | None, str, tuple[float | None, str]]:
+    """The run LT1 (bpm, origin) of ``day`` and the ride's own (None bpm without one)."""
+    run, ride = lt1.on(Sport.RUN, day), lt1.on(Sport.RIDE, day)
+    bpm = None if run is None else run.bpm
+    own = (None, "") if ride is None or ride.bpm is None else (ride.bpm, ride.origin)
+    return bpm, run.origin if run is not None and bpm else "", own
+
+
+def _with_valid_from(
+    values: dict[str, dict[str, Any]], lt1: DatedFirstThresholds, day: date
+) -> dict[str, dict[str, Any]]:
+    """Each sport's own LT1 heart rate with the day it is valid from (#4522);
+    none from the beginning."""
+    for sport in (Sport.RUN, Sport.RIDE):
+        own = lt1.on(sport, day)
+        shown = values.get(sport.value) or {}
+        since = (public_value(own) or {}).get("valid_from")
+        if (
+            own is not None
+            and own.bpm
+            and since
+            and shown.get("hr_origin") == own.origin
+        ):
+            shown["hr_valid_from"] = since
+    return values
 
 
 def _lt1_point(
@@ -310,8 +353,12 @@ def current_performance_context(
     session_feedback: FeedbackLookup | None = None,
     lt1_session_records: Callable[[int], Sequence[Mapping[str, Any]]] | None = None,
     chest_strap_max_hr: Callable[[date], tuple[float, str] | None] | None = None,
+    first_thresholds: DatedFirstThresholds | None = None,
 ) -> dict[str, Any]:
     """Compose the current performance projection from canonical inputs only.
+
+    ``first_thresholds`` is the dated LT1 per sport (#4522); without it the
+    profile's run LT1 applies.
 
     ``lt1_session_records(days)`` reads the ride
     and run sessions of the last days with their heart-rate profiles, so LT1 pace and power come from the
@@ -404,6 +451,9 @@ def current_performance_context(
     activity_performance = activity_validation.activity_performance_validation(
         activities, metrics, comparisons
     )
+    # Today's run LT1 drives the caps; each sport shows its own LT1 (#4522).
+    lt1 = first_thresholds or profile_first_thresholds(profile)
+    lt1_bpm, lt1_origin, ride_lt1 = _lt1_inputs(lt1, today)
     return {
         "available": True,
         "personal_recovery": personal_recovery(
@@ -436,16 +486,19 @@ def current_performance_context(
         ],
         "thresholds": {
             **performance_current_metrics.coach_thresholds(
-                metrics,
-                stored_bpm(profile),
-                first_threshold_estimated(profile),
+                metrics, lt1_bpm, lt1_origin == ORIGIN_ESTIMATED
             ),
             "weight": metrics["weight_kg"]["value"],
-            "first_thresholds": performance_current_metrics.first_thresholds(
-                metrics,
-                stored_bpm(profile),
-                first_threshold_origin(profile),
-                _at_heart_rate(session_records, today),
+            "first_thresholds": _with_valid_from(
+                performance_current_metrics.first_thresholds(
+                    metrics,
+                    lt1_bpm,
+                    lt1_origin,
+                    _at_heart_rate(session_records, today),
+                    ride_lt1,
+                ),
+                lt1,
+                today,
             ),
             **_threshold_evidence(metrics, session_records, chest_strap_max_hr, today),
         },
