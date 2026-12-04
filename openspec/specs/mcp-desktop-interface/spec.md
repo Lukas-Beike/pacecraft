@@ -199,7 +199,7 @@ Evidence:
 - `tests/test_mcp.py:SurfaceTests.test_skills_are_built_from_the_coach_texts`
 
 ### Requirement: MD10 Planning, session analysis and nutrition over MCP
-The system SHALL let an MCP client analyse sessions, read nutrition and read planning through the Coach's own read tools and playbooks, and let a `full` credential log and edit meals, give session feedback and create or edit single future plan units through the Coach's write tools and gate; week plans, whole-plan changes and deletes SHALL wait for the in-app confirmation stage.
+The system SHALL let an MCP client analyse sessions, read nutrition and read planning through the Coach's own read tools and playbooks, and let a `full` credential log and edit meals, give session feedback and create or edit single future plan units through the Coach's write tools and gate; week plans, whole-plan changes and deletes SHALL run only as MD14, MD15 and MD19 bound them, and every other one SHALL stay in the app.
 
 #### Scenario: Session analysis
 - **WHEN** a `read` credential analyses a completed session
