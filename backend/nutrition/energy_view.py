@@ -591,6 +591,26 @@ def _flagged_view(
     }
 
 
+def _window_predictions(
+    inputs: EnergyInputs,
+    windows: Sequence[EnergyWindow],
+    health: Mapping[str, Mapping[str, Any]],
+) -> tuple[dict[date, float], list[dict[str, Any] | None], dict[str, list[Prediction]]]:
+    """The weight trend, each window's body and every source's prediction."""
+    trend = weight_trend(
+        {d: v.weight_kg for d, v in inputs.days.items() if v.weight_kg is not None}
+    )
+    bodies = [resolve_body(inputs, trend, w.end) for w in windows]
+    predictions: dict[str, list[Prediction]] = {
+        name: [
+            _formula_prediction(f, b, w) for b, w in zip(bodies, windows, strict=True)
+        ]
+        for name, f in FORMULAS.items()
+    }
+    predictions[DEVICE] = [_device_prediction(health, w) for w in windows]
+    return trend, bodies, predictions
+
+
 def energy_view(
     inputs: EnergyInputs,
     windows: Sequence[EnergyWindow],
@@ -620,18 +640,8 @@ def energy_view(
     reaching back ``fit_days`` (default the longest period); the daily view
     reads ``inputs`` only.
     """
-    trend = weight_trend(
-        {d: v.weight_kg for d, v in inputs.days.items() if v.weight_kg is not None}
-    )
+    trend, bodies, predictions = _window_predictions(inputs, windows, health)
     latest = windows[-1]
-    bodies = [resolve_body(inputs, trend, w.end) for w in windows]
-    predictions: dict[str, list[Prediction]] = {
-        name: [
-            _formula_prediction(f, b, w) for b, w in zip(bodies, windows, strict=True)
-        ]
-        for name, f in FORMULAS.items()
-    }
-    predictions[DEVICE] = [_device_prediction(health, w) for w in windows]
     errors = {
         name: [
             abs(total - w.adaptive_tdee.kcal)
@@ -1778,3 +1788,85 @@ def read_energy_view(
         if cost.day == day and cost.met is not None
     ]
     return view
+
+
+# The goal check's spans: the newest estimated windows a source's signed
+# error averages over (#4542).
+GOAL_CHECK_WINDOWS: Final = {"4w": 4, "6w": 6}
+
+
+def _fifty(value: float | None) -> int | None:
+    """kcal to the nearest 50, as the diagnostics' rounded means (#3658)."""
+    return None if value is None else int(round(value / 50) * 50)
+
+
+def _signed_error(
+    values: Sequence[Prediction], windows: Sequence[EnergyWindow], count: int
+) -> int | None:
+    """The mean of total − adaptive TDEE over the newest ``count`` windows
+    where both exist, None with fewer."""
+    gaps = [
+        total - tdee.kcal
+        for (_, _, total, _), w in zip(values, windows, strict=True)
+        if total is not None and (tdee := w.adaptive_tdee) is not None
+    ][-count:]
+    return _fifty(statistics.fmean(gaps)) if len(gaps) == count else None
+
+
+def energy_goal_check(
+    inputs: EnergyInputs,
+    windows: Sequence[EnergyWindow],
+    health: Mapping[str, Mapping[str, Any]],
+    goal: Mapping[str, str],
+) -> dict[str, Any]:
+    """Rounded values only (#4542): whether the source that prices the diary
+    goal sits above or below the weight-based TDEE.
+
+    ``outlined`` and ``best`` as the view names them; per source the signed
+    mean error (raw total − adaptive TDEE, the ranking's raw rows) over the
+    newest 4 and 6 estimated windows; the measured 28-day deficit (positive:
+    a deficit); the goal's kcal; the latest window's mean NEAT less the mean
+    NEAT of every day of the read with a known activity; each formula's raw
+    learned everyday term; and the activity factor k. kcal to 50."""
+    _, bodies, predictions = _window_predictions(inputs, windows, health)
+    view = energy_view(inputs, windows, health, goal=goal)
+    latest = windows[-1]
+    neat = [
+        d.neat_kcal
+        for d in inputs.days.values()
+        if d.activity_kcal is not None and d.neat_kcal is not None
+    ]
+    base = statistics.fmean(neat) if neat else None
+    shift = (
+        None
+        if base is None or latest.neat_kcal_raw is None
+        else latest.neat_kcal_raw - base
+    )
+    learned = learned_everyday(windows, bodies)
+    return {
+        "outlined": view["outlined"],
+        "best": view["best"],
+        "signed_error_by_source": {
+            span: {
+                name: _signed_error(values, windows, count)
+                for name, values in predictions.items()
+            }
+            for span, count in GOAL_CHECK_WINDOWS.items()
+        },
+        "measured_deficit_28d": _fifty((view["deficit"] or {}).get("deficit_kcal")),
+        "goal_kcal": _fifty((view["goal"] or {}).get("goal_kcal")),
+        "neat_latest_vs_base": _fifty(shift),
+        "learned_raw_by_formula": {
+            name: None if fit is None else _fifty(fit.raw_kcal)
+            for name, fit in learned.items()
+        },
+        "calibration_factor": round(latest.calibration_factor, 2),
+    }
+
+
+def read_energy_goal_check(
+    db: Any, sources: EnergySources, today: date
+) -> dict[str, Any]:
+    """The goal check over the 12 weeks ending yesterday, as the view's."""
+    inputs, windows, health = own_history(db, sources, today - timedelta(days=1))
+    return energy_goal_check(inputs, windows, health, sources.profile())

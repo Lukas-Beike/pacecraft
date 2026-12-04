@@ -33,9 +33,11 @@ from backend.nutrition.energy_inputs import (
 )
 from backend.nutrition.energy_view import (
     days_before,
+    energy_goal_check,
     energy_view,
     own_day_totals,
     own_history,
+    read_energy_goal_check,
     read_energy_view,
     read_own_day_totals,
     selected_day,
@@ -994,6 +996,50 @@ class EnergyGoalTests(unittest.TestCase):
             None, replace(sources(), profile=lambda: LOSE), DAY3, DAY1
         )["goal"]
         self.assertEqual(("lose", 500), (goal["goal"], goal["goal_kcal"]))
+
+    def test_the_goal_check_signs_each_sources_miss_of_the_weighed_tdee(
+        self,
+    ) -> None:
+        # #4542: four windows at TDEE 2,700. Katch-McArdle 1,838.8 + activity
+        # 600 + TEF 250 = 2,688.8 (-11 -> 0), Cunningham 1,996 + 850 = 2,846
+        # (+146 -> 150), Garmin 3,120 (+420 -> 400); six windows are not there.
+        # Errors 11/146/420 within band 120: Katch-McArdle leads by 135, best.
+        # The latest NEAT 250 equals the read's one day of 250; k is 1.05.
+        check = energy_goal_check(inputs(), windows(), garmin(), LOSE)
+        self.assertEqual(
+            {
+                "outlined": "katch_mcardle",
+                "best": "katch_mcardle",
+                "signed_error_by_source": {
+                    "4w": {"katch_mcardle": 0, "cunningham": 150, "device": 400},
+                    "6w": {"katch_mcardle": None, "cunningham": None, "device": None},
+                },
+                "measured_deficit_28d": None,
+                "goal_kcal": 500,
+                "neat_latest_vs_base": 0,
+                "learned_raw_by_formula": {"katch_mcardle": None, "cunningham": None},
+                "calibration_factor": 1.05,
+            },
+            check,
+        )
+        # One window with a residual resting rate learns Katch-McArdle +8 (0)
+        # and Cunningham -106 (-100), as the rows above; the store's 565 kcal
+        # a day out of the body is a deficit of 550.
+        one = replace(window(END, 2700.0, 1850.0), store=MEASURED)
+        check = energy_goal_check(inputs(), [one], garmin(), {})
+        self.assertEqual(
+            ({"katch_mcardle": 0, "cunningham": -100}, 550, None),
+            (
+                check["learned_raw_by_formula"],
+                check["measured_deficit_28d"],
+                check["goal_kcal"],
+            ),
+        )
+        # The reader reads the 12 weeks to yesterday and the profile's goal.
+        read = read_energy_goal_check(
+            None, replace(sources(), profile=lambda: LOSE), DAY3
+        )
+        self.assertEqual(500, read["goal_kcal"])
 
 
 # #3555: a share of 0.80, 28 % of it from the measurements.
