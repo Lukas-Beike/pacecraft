@@ -54,7 +54,7 @@ Direct Python requirements SHALL live in `requirements.in`, `requirements-dev.in
 
 #### Scenario: Runtime dependencies
 - **WHEN** the image is built
-- **THEN** it installs exactly the lock of the four direct runtime requirements (`garminconnect`, `curl_cffi`, `sqlcipher3-binary`, `tzdata`) and their hashed dependencies
+- **THEN** it installs exactly the lock of the four direct runtime requirements (`garminconnect`, `curl_cffi`, `sqlcipher3`, `tzdata`) and their hashed dependencies
 
 #### Scenario: Development and Graphify locks
 - **WHEN** CI installs development tools
