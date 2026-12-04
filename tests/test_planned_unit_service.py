@@ -16,8 +16,13 @@ from support import temp_database
 from backend import change_history
 from backend.activities.hr_cap import HR_CAP_PERCENT, hr_cap
 from backend.activities.zone_settings import ZoneSettings
-from backend.athlete.first_threshold_store import DatedFirstThresholds, FirstThreshold
+from backend.athlete.first_threshold_store import (
+    DatedFirstThresholds,
+    FirstThreshold,
+    FirstThresholdStore,
+)
 from backend.canonical.vocabulary import RemoteEntityKind, RemoteLinkState, Sport
+from backend.coach.mcp_packs import McpContextPacks
 from backend.db import row_factory
 from backend.db.remote_links import RemoteLink, RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository, PlanningStateRepository
@@ -39,7 +44,10 @@ from backend.planning.push_state import (
 from backend.planning.revision import PlanningRevisionService
 from backend.planning.run_lthr import RunLthr
 from backend.providers import garmin_strength_workout
-from backend.sync.cap_origin_backfill import CapOriginBackfill
+from backend.sync.cap_origin_backfill import (
+    CapOriginBackfill,
+    summarize_first_threshold,
+)
 
 NOW = "2026-09-20T08:00:00+00:00"
 TODAY = date(2026, 9, 20)
@@ -897,6 +905,51 @@ class PlannedUnitServiceTests(unittest.TestCase):
             ),
         )
 
+    def cap_service(self, run_lthr):
+        """The service with the run cap resolvers of ``run_lthr`` (#4523)."""
+        return PlannedUnitService(
+            self.manager,
+            PlanningRevisionService(PlanningStateRepository(), lambda: NOW),
+            lambda: NOW,
+            lambda: TODAY,
+            lambda: self.id,
+            str,
+            self.calendar_conflicts,
+            lambda: None,
+            cap_origin=run_lthr.origin_resolver,
+            cap_for=run_lthr.cap_resolver,
+        )
+
+    def test_the_coach_list_and_the_week_pack_show_the_effective_cap(self):
+        # #4523: LT1 144 bpm of 160 is 90 %; a cap stored at 84 % that follows
+        # LT1 reads as 90 % = 144 bpm, without the server-only origin.
+        self.service = self.cap_service(self.run_lthr([(TODAY, 144.0)]))
+        local_id = self.capped(
+            "00000000-0000-0000-0000-000000000001", "2026-09-21", 84.0
+        )
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "UPDATE planned_units SET payload=json_set(payload, "
+                "'$.hr_cap.origin', 'lt1') WHERE local_id=?",
+                (local_id,),
+            )
+        (unit,) = self.service.list_for_coach(10)["local"]
+        self.assertEqual(
+            (hr_cap(90.0, "measured"), 144),
+            (unit["hr_cap"], unit["hr_cap_resolved_bpm"]),
+        )
+
+        def execute(name, arguments):
+            if name != "list_planned_workouts":
+                return {"ok": True}
+            return {"ok": True, **self.service.list_for_coach(arguments["limit"])}
+
+        reads = SimpleNamespace(execute=execute)
+        week = McpContextPacks(lambda: reads, lambda: TODAY)._week(
+            reads, date(2026, 9, 21)
+        )
+        self.assertEqual([unit], week["planned_units"])
+
     def capped(self, local_id, day, percent, created_at=NOW):
         self.id = uuid.UUID(local_id)
         self.service.create(
@@ -926,18 +979,7 @@ class PlannedUnitServiceTests(unittest.TestCase):
 
     def test_a_written_cap_gets_its_origin_from_the_rule_of_its_day(self):
         # #4523: LT1 144 bpm of 160 is 90 %; the Coach never sends an origin.
-        run_lthr = self.run_lthr([(TODAY, 144.0)])
-        self.service = PlannedUnitService(
-            self.manager,
-            PlanningRevisionService(PlanningStateRepository(), lambda: NOW),
-            lambda: NOW,
-            lambda: TODAY,
-            lambda: self.id,
-            str,
-            self.calendar_conflicts,
-            lambda: None,
-            cap_origin=run_lthr.origin_resolver,
-        )
+        self.service = self.cap_service(self.run_lthr([(TODAY, 144.0)]))
         self.capped("00000000-0000-0000-0000-000000000001", "2026-09-21", 90.0)
         payload, _state = self.stored("00000000-0000-0000-0000-000000000001")
         self.assertEqual("lt1", payload["hr_cap"]["origin"])
@@ -981,7 +1023,11 @@ class PlannedUnitServiceTests(unittest.TestCase):
             cap_origins=run_lthr.cap_origins,
             update_unit=self.service.update,
             clock=lambda: NOW,
+            bump_planning_revision=PlanningRevisionService(
+                PlanningStateRepository(), lambda: NOW
+            ).bump,
         )
+        revision = self.state()[2]
         with self.manager.unit_of_work() as db:
             report = stage.run_batch(db)
         self.assertEqual(3, report.items)
@@ -1017,12 +1063,57 @@ class PlannedUnitServiceTests(unittest.TestCase):
             {(local_id, "system:#4523") for local_id in (follows, old_rule, earlier)},
             {(row["entity_id"], row["source"]) for row in sources},
         )
-        # Once complete it never runs again.
+        # Once complete it never runs again; the one pass bumped the revision once.
         with self.manager.unit_of_work() as db:
             self.assertEqual(0, stage.run_batch(db).items)
             self.assertEqual(
                 {"lt1": 2, "manual": 1, "skipped": 0}, stage.state(db)["counts"]
             )
+        self.assertEqual(revision + 1, self.state()[2])
+        # The diagnostics count it, with the copied run LT1, never a value.
+        with self.manager.unit_of_work() as db:
+            FirstThresholdStore(
+                self.manager, lambda: NOW, lambda: TODAY, legacy=lambda _db: (None, "")
+            ).seed_in_transaction(db, 144.0, "measured")
+            summary = summarize_first_threshold(
+                KeyValueRepository(lambda: NOW), db, TODAY
+            )
+        self.assertEqual(
+            {
+                "seed": {"status": "not_started", "stored": 0},
+                "rows": {
+                    "run": {"rows": 1, "clears": 0, "beginning": 1},
+                    "ride": {"rows": 0, "clears": 0, "beginning": 0},
+                },
+                "cap_origin_backfill": {
+                    "status": "complete",
+                    "lt1": 2,
+                    "manual": 1,
+                    "skipped": 0,
+                },
+                "future_capped_runs": {"lt1": 2, "manual": 1, "none": 0},
+            },
+            summary,
+        )
+        # Undoing a mark drops the origin and keeps the provider state.
+        with self.manager.reader() as db:
+            current = db.execute(
+                "SELECT * FROM planned_units WHERE local_id=?", (follows,)
+            ).fetchone()
+            row = db.execute(
+                "SELECT * FROM change_history WHERE entity_id=? "
+                "ORDER BY rowid DESC LIMIT 1",
+                (follows,),
+            ).fetchone()
+        target, _ = ChangeHistoryService.target(dict(row))
+        with self.manager.unit_of_work() as db:
+            self.service.restore_in_transaction(
+                db, follows, dict(current), target, "undo"
+            )
+        payload, state = self.stored(follows)
+        self.assertEqual(
+            (hr_cap(90.0, "measured"), ("synced", 0)), (payload["hr_cap"], state)
+        )
 
     def test_archive_and_restore_are_dirty_local_updates(self):
         self.service.create(self.workout())

@@ -949,6 +949,7 @@ CAP_ORIGIN_BACKFILL = CapOriginBackfill(
     update_unit=lambda *args, **kwargs: PLANNING_DATA.planned_unit().update(
         *args, **kwargs
     ),
+    bump_planning_revision=PLANNING_REVISION_SERVICE.bump,
     clock=runtime_clock.utc_now,
 )
 

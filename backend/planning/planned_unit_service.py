@@ -36,6 +36,7 @@ from backend.planning.garmin_orphans import find_orphans
 from backend.planning.intervals_orphans import find_intervals_orphans
 from backend.planning.push_state import attach_push_state, garmin_baselines
 from backend.planning.repository import parse_payload, planned_unit_payload
+from backend.planning.run_hr_cap import with_resolved_caps
 from backend.planning.wahoo_orphans import find_wahoo_orphans
 
 _REMOTE_LINKS = RemoteLinkRepository()
@@ -83,16 +84,11 @@ def _differs_only_in_focus(restored: dict[str, Any], current: dict[str, Any]) ->
     A focus that changes the effective heart-rate cap changes the exported text;
     the cap's origin alone does not (#4523).
     """
-    if without_origin(stored_cap(restored)) != without_origin(stored_cap(current)):
-        return False
-    ignored = {
-        *(key for key in FOCUS_KEYS if key != HR_CAP),
-        TEMPLATE_ID,
-        "sync_status",
-    }
+    ignored = {*FOCUS_KEYS, TEMPLATE_ID, "sync_status"}
 
     def comparable(payload: dict[str, Any]) -> dict[str, Any]:
         result = {key: value for key, value in payload.items() if key not in ignored}
+        result[HR_CAP] = without_origin(stored_cap(payload))
         # An unset start reads as local midnight of the date.
         if result.get("starts_at_local") in (None, f"{result.get('date')}T00:00:00"):
             result.pop("starts_at_local", None)
@@ -169,6 +165,7 @@ class PlannedUnitService:
         follow_plans: Callable[[Any, set[str]], None] = lambda _db, _ids: None,
         *,
         cap_origin: Callable[[], Callable[[dict[str, Any]], Any]] | None = None,
+        cap_for: Callable[[], Callable[[Any], tuple[Any, float | None]]] | None = None,
     ):
         self._database_manager = database_manager
         self._planning_revision_service = planning_revision_service
@@ -183,6 +180,8 @@ class PlannedUnitService:
         # A written cap without an origin gets one (``RunLthr.origin_resolver``,
         # #4523); without it the cap stays manual.
         self._cap_origin = cap_origin
+        # A unit's effective cap and LTHR on its date (``RunLthr.cap_resolver``).
+        self._cap_for = cap_for
 
     def _with_cap_origin(self, entry: dict[str, Any], values: Any = None) -> None:
         """Give the cap of a new unit, or the one ``values`` set, its origin."""
@@ -558,8 +557,11 @@ class PlannedUnitService:
         return payloads
 
     def list_for_coach(self, limit: int = 250) -> dict[str, Any]:
-        """Return the future local planned units in the Coach calendar shape."""
+        """Return the future local planned units in the Coach calendar shape,
+        each run cap as the effective cap of its date with its bpm (#4523)."""
         local = self.list(limit, future_only=True)
+        if self._cap_for is not None:
+            local = with_resolved_caps(local, self._cap_for())
         return {
             "local": local,
             ProviderId.INTERVALS.value: [],

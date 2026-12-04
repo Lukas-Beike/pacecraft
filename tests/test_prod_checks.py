@@ -580,6 +580,50 @@ class ProdChecksTests(unittest.TestCase):
             ],
         )
 
+    def test_the_first_threshold_section_prints_counts_and_state_words_only(self):
+        # #4523: the LT1 copy, the dated rows, the cap origins; never a value.
+        report = {
+            "first_threshold": {
+                "seed": {"status": "complete", "stored": 1, "bpm": 144},
+                "rows": {
+                    "run": {"rows": 2, "clears": 0, "beginning": 1},
+                    "ride": {"rows": 0, "clears": 1, "beginning": 0},
+                    "swim": {"rows": 9},
+                },
+                "cap_origin_backfill": {
+                    "status": "complete",
+                    "lt1": 3,
+                    "manual": 1,
+                    "skipped": 0,
+                    "at": "2026-12-05",
+                },
+                "future_capped_runs": {"lt1": 4, "manual": 1, "none": 0},
+            }
+        }
+        lines = [text for _, text in prod_diagnostics.section_lines(
+            report, "first_threshold"
+        )]  # fmt: skip
+        self.assertEqual(
+            lines,
+            [
+                "first_threshold.cap_origin_backfill.lt1 3",
+                "first_threshold.cap_origin_backfill.manual 1",
+                "first_threshold.cap_origin_backfill.skipped 0",
+                'first_threshold.cap_origin_backfill.status "complete"',
+                "first_threshold.future_capped_runs.lt1 4",
+                "first_threshold.future_capped_runs.manual 1",
+                "first_threshold.future_capped_runs.none 0",
+                "first_threshold.rows.ride.beginning 0",
+                "first_threshold.rows.ride.clears 1",
+                "first_threshold.rows.ride.rows 0",
+                "first_threshold.rows.run.beginning 1",
+                "first_threshold.rows.run.clears 0",
+                "first_threshold.rows.run.rows 2",
+                'first_threshold.seed.status "complete"',
+                "first_threshold.seed.stored 1",
+            ],
+        )
+
     def test_the_sleep_key_section_prints_its_paths_and_dates_only(self):
         # #4017: the key names are the point; an unknown field is never printed.
         report = {

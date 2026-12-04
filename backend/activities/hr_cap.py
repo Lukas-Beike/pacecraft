@@ -147,6 +147,21 @@ def without_origin(cap: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return {key: value for key, value in cap.items() if key != ORIGIN_KEY}
 
 
+def without_cap_origins(value: Any) -> Any:
+    """``value`` with the origin of every ``hr_cap`` in it dropped: a Coach or
+    MCP client never sets it, the server derives it (#4523)."""
+    if isinstance(value, list):
+        return [without_cap_origins(item) for item in value]
+    if not isinstance(value, Mapping):
+        return value
+    return {
+        key: without_origin(item)
+        if key == HR_CAP_KEY and isinstance(item, Mapping)
+        else without_cap_origins(item)
+        for key, item in value.items()
+    }
+
+
 def effective_cap(
     unit: Mapping[str, Any],
     lthr: float | None,

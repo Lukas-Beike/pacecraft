@@ -327,6 +327,12 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames] = {
     "garmin_threshold_store": re.compile(
         r"status|stored_count|stored_sports\.(run|ride)|history_rows"
     ),
+    # The dated LT1 and the planned run cap origins, counts only (#4522, #4523).
+    "first_threshold": re.compile(
+        r"seed\.(status|stored)|rows\.(run|ride)\.(rows|clears|beginning)"
+        r"|cap_origin_backfill\.(status|lt1|manual|skipped)"
+        r"|future_capped_runs\.(lt1|manual|none)"
+    ),
     # The Wahoo profile-weight write, counts only (#3559), and why the last push
     # ended as it did, an enum (#3677).
     "wahoo_weight_push": re.compile(r"status|sent|failed|retried|pending|last_outcome"),

@@ -32,6 +32,7 @@ from backend.activities.hr_cap import (
     percent_text,
     resolve_bpm,
     stored_cap,
+    without_origin,
 )
 from backend.canonical.first_threshold import (
     first_threshold_estimated,
@@ -45,6 +46,8 @@ MALFORMED: Final = "malformed"
 TOO_HIGH: Final = "too_high"
 SOURCE_MISMATCH: Final = "source_mismatch"
 LOW_MISMATCH: Final = "low_mismatch"
+# A Coach or MCP row's bpm of its effective cap on the unit's date (#4286).
+RESOLVED_BPM_KEY: Final = "hr_cap_resolved_bpm"
 
 
 OUTDATED_CAPS_NOTE: Final = (
@@ -109,6 +112,28 @@ def outdated_caps(
             }
         )
     return found
+
+
+def with_resolved_caps(
+    units: Iterable[Any],
+    cap_for: Callable[[Mapping[str, Any]], tuple[Any, float | None]],
+) -> list[Any]:
+    """Units whose run cap is the effective cap of their date (``cap_for``),
+    without the server-only origin, with the bpm it resolves to as
+    ``RESOLVED_BPM_KEY`` when a threshold HR is known (#4286, #4523)."""
+    resolved = []
+    for unit in units:
+        capped = isinstance(unit, Mapping) and capped_focus(unit) is not None
+        if not capped or stored_cap(unit) is None:
+            resolved.append(unit)
+            continue
+        cap, lthr = cap_for(unit)
+        bpm = None if cap is None else resolve_bpm(cap[PERCENT_KEY], lthr)
+        resolved.append(
+            {**unit, HR_CAP_KEY: without_origin(cap)}
+            | ({} if bpm is None else {RESOLVED_BPM_KEY: bpm})
+        )
+    return resolved
 
 
 def capped_focus(unit: Mapping[str, Any]) -> str | None:
