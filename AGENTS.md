@@ -112,17 +112,17 @@ Overview, setup and operations: `README.md`.
   writes need the athlete to name the sync (by Intervals.icu or a sync verb). A
   named Intervals.icu or Garmin sync runs without a card and covers the remote
   deletions it carries; an explicit Garmin removal keeps its card (#2342).
-  Named exception (athlete, 2026-11-30, #4389, #4402, #4432; two levels since
-  2026-12-04, #4519): MCP credentials replace the stored message. Schreibend
-  (`full`), capped from one client: budgeted local writes, the #3403/#3559 body
-  push, planning bulk, whole plans, a named preview approval, illness actions,
+  Named exception (athlete, 2026-11-30/12-04, #4389, #4402, #4432, #4519): MCP
+  credentials replace the stored message. Schreibend, capped from one client:
+  budgeted local writes, #3403/#3559 body push, planning bulk, whole plans,
+  named preview approval, illness actions,
   bounded Intervals.icu/Garmin and illness pause syncs, normal refresh
   (remote-write and replan bullets too), only the #4432 deletes/archives (meal
   (template), competition, plan unit; library/plan archive); no other
   delete/archive (hard plan/template delete, product, equipment, check-in,
   replace: true, body, skinfolds, feedback), conflict resolution, full resync,
-  other syncs. Lesend (`read`) never writes; a former `read_write` credential
-  reads only. No guard trusts the client. Phone: Remote Control into the
+  other syncs. Lesend and former `read_write` never write. No guard trusts the
+  client. Phone: Remote Control into the
   athlete's Claude Code.
 - Explicit current-data requests refresh through existing sync before coaching
   where supported; do not refresh every chat unconditionally.

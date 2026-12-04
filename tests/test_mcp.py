@@ -235,7 +235,9 @@ class CredentialStoreTests(unittest.TestCase):
         token = self.store.create("Desktop", "read")["token"]
         legacy = self.store.list()[1]["id"]
         with self.store._database_manager().unit_of_work() as db:
-            records = json.loads(self.store._key_values.get(db, MCP_CREDENTIALS_KEY))
+            records = json.loads(
+                self.store._key_values.get(db, MCP_CREDENTIALS_KEY) or "[]"
+            )
             records[1]["scope"] = "read_write"
             self.store._key_values.set(db, MCP_CREDENTIALS_KEY, json.dumps(records))
         self.assertIsNone(self.store.authority_of(reader, None))
