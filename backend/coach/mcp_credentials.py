@@ -9,10 +9,11 @@ A credential unused for 90 days is deleted the same way. Unknown ids, wrong
 secrets and malformed tokens take one comparison path and give one answer.
 
 Two levels exist (athlete, 2026-12-04, #4519): ``read`` ("Lesend") and
-``full`` ("Schreibend", the former "Vollzugriff" of #4402). A ``full``
-credential exists at most once, expires after 30 idle days and is bound to one
-client address: from any other socket peer its token authenticates nothing,
-before its last use is touched. A ``read_write`` credential of the former
+``full`` ("Schreibend", the former "Vollzugriff" of #4402). Several ``full``
+credentials may exist (athlete, 2026-12-04, #4533), each with its own label,
+expiring after 30 idle days and bound to one client address (two may share
+one): from any other socket peer its token authenticates nothing, before its
+last use is touched. Their budgets and caps are shared (``mcp_writes``). A ``read_write`` credential of the former
 middle level is never escalated: it stays stored as created but reads only,
 shown as ``read`` and marked ``narrowed``.
 """
@@ -205,13 +206,12 @@ class McpCredentialStore:
                 raise AppError(
                     409, "Es gibt schon 5 Zugänge. Widerrufe zuerst einen davon."
                 )
-            full = next((r for r in records if r["scope"] == "full"), None)
-            if scope == "full" and full is not None:
+            # Receipts name the credential by its label (#4533).
+            if any(r["label"].casefold() == text.casefold() for r in records):
                 raise AppError(
                     409,
-                    f"Es gibt schon einen schreibenden Zugang ({full['label']}). Widerrufe "
-                    "ihn zuerst.",
-                    reason="mcp_full_exists",
+                    f"Es gibt schon einen Zugang „{text}“. Wähle einen anderen Namen.",
+                    reason="mcp_label_taken",
                 )
             used = {record["id"] for record in records}
             credential_id = self._token_bytes(4).hex()

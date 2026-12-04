@@ -481,7 +481,7 @@ class McpWriteService:
         }
 
     def _caps(self, state: dict[str, Any]) -> dict[str, list[float]]:
-        """The full credential's reservations of the last 24 hours, per kind."""
+        """All full credentials' reservations of the last 24 hours, per kind."""
         stored = state.get("full_caps")
         stored = stored if isinstance(stored, dict) else {}
         since = self._now() - CAP_WINDOW_SECONDS
@@ -549,12 +549,14 @@ class McpWriteService:
         peer: str | None,
         name: str,
         arguments: dict[str, Any],
+        label: str = "",
     ) -> dict[str, Any]:
         """Run one offered non-read tool; denials return a not-performed result.
 
         The authority is decided under the write lock from the credential
         store alone: its current scope and, for a full credential, its bound
-        client against ``peer`` (#4402).
+        client against ``peer`` (#4402). ``label`` names the credential in the
+        turn's receipt (#4533).
         """
         with self._limits.lock:
             limited = self._rate_limited(name)
@@ -572,7 +574,9 @@ class McpWriteService:
             authority = self._limits.authority_of(credential_id, peer)
             if authority is None:
                 raise AppError(401, "Anmeldung erforderlich.", reason="mcp_credential")
-            result = self._call(credential_id, authority == _FULL, name, arguments)
+            result = self._call(
+                credential_id, authority == _FULL, name, arguments, label
+            )
         self._deliver()
         return result
 
@@ -621,7 +625,12 @@ class McpWriteService:
         }
 
     def _call(
-        self, credential_id: str, full: bool, name: str, arguments: dict[str, Any]
+        self,
+        credential_id: str,
+        full: bool,
+        name: str,
+        arguments: dict[str, Any],
+        label: str = "",
     ) -> dict[str, Any]:
         with self._database_manager().reader() as db:
             state = self._state(db)
@@ -654,10 +663,13 @@ class McpWriteService:
         }
         metadata = structured_tool_call_metadata(item, self._dialogue_tools(), receipts)
         now = self._now()
+        # Only this credential's own steps replay: another client's identical
+        # call runs as its own (#4533).
         recent = [
             step
             for step in [*closed, *receipts]
             if now - float(step.get("at") or 0) < REPLAY_SECONDS
+            and step.get("credential") == credential_id
         ]
         cached = self._replay.lookup(metadata, recent)
         if cached:
@@ -699,7 +711,12 @@ class McpWriteService:
             flags = _flags(full, kind, removing)
             turn_id, receipts = self._turn_for(kind, flags, (turn_id, receipts))
             result = self._execute(
-                credential_id, metadata, action, context, (turn_id, receipts), flags
+                (credential_id, label),
+                metadata,
+                action,
+                context,
+                (turn_id, receipts),
+                flags,
             )
             gate.settle(result)
         except (AppError, ValueError, TypeError, KeyError) as exc:
@@ -722,7 +739,13 @@ class McpWriteService:
             if gated:
                 with self._database_manager().unit_of_work() as db:
                     self._record(
-                        db, turn_id, steps, result, metadata, credential_id, flags=flags
+                        db,
+                        turn_id,
+                        steps,
+                        result,
+                        metadata,
+                        (credential_id, label),
+                        flags=flags,
                     )
             return result
         self._announce(kind, name, metadata["call_id"], result)
@@ -808,7 +831,7 @@ class McpWriteService:
 
     def _execute(
         self,
-        credential_id: str,
+        credential: tuple[str, str],
         metadata: dict[str, Any],
         action: dict[str, Any],
         context: dict[str, Any],
@@ -817,6 +840,7 @@ class McpWriteService:
     ) -> dict[str, Any]:
         name = metadata["name"]
         turn_id, receipts = turn
+        credential_id = credential[0]
         recorder: AbstractContextManager[list[dict[str, str]]] = (
             change_history.collect_changes(MCP_TURN_PREFIX + credential_id)
             if name in TOOL_DOMAIN
@@ -894,7 +918,7 @@ class McpWriteService:
                     steps,
                     result,
                     metadata,
-                    credential_id,
+                    credential,
                     rows,
                     flags,
                 )
@@ -953,11 +977,16 @@ class McpWriteService:
         steps: list[Any],
         result: dict[str, Any],
         metadata: dict[str, Any],
-        credential_id: str,
+        credential: tuple[str, str],
         snapshot: dict[str, Any] | None = None,
         flags: dict[str, bool] | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
-        """Keep the turn's receipt and spend the budgets, in the caller's transaction."""
+        """Keep the turn's receipt and spend the budgets, in the caller's transaction.
+
+        Each step names its credential, and the receipt keeps every writing
+        credential's label as it was, so a revoked one stays named (#4533).
+        """
+        credential_id, label = credential
         now = self._now()
         stamp = _iso(now)
         row = coach_store.command_row(db, turn_id, "receipt") if turn_id else None
@@ -968,7 +997,7 @@ class McpWriteService:
             turn_id = None
         turn_id = turn_id or MCP_TURN_PREFIX + self._new_id()
         # When the step ran, for the replay window; a full credential's mark.
-        step = {**steps[-1], **(flags or {}), "at": now}
+        step = {**steps[-1], **(flags or {}), "at": now, "credential": credential_id}
         if snapshot:
             # Only the reference: the rows stay under their own key (#4402).
             step["snapshot"] = self._snapshots.store(
@@ -980,6 +1009,10 @@ class McpWriteService:
             "command_receipts": steps,
             "change_summary": summary,
             "credentials": sorted({*(known.get("credentials") or []), credential_id}),
+            "credential_labels": {
+                **(known.get("credential_labels") or {}),
+                **({credential_id: label} if label else {}),
+            },
         }
         if row is None:
             coach_store.insert_command(
@@ -1111,6 +1144,7 @@ class McpWriteService:
                     "undoable": summary.get("undoable") is True,
                     "undone_at": summary.get("undone_at"),
                     "credentials": list(receipt.get("credentials") or []),
+                    "credential_labels": dict(receipt.get("credential_labels") or {}),
                     # A step of a full credential marks the turn (#4402).
                     "full_access": any(
                         isinstance(step, dict) and step.get("mcp_full") is True

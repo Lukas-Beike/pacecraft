@@ -2649,7 +2649,9 @@ Request: none.
 Response: 200 `{credentials: [{id, label, scope, created_at,
 last_used_at, narrowed?}], enabled, disabled_reason, push_subscribed, turns:
 [{client_turn_id, started_at, changed_at, labels, undoable, undone_at,
-credentials, full_access}], undoable_total, unlisted}`: the newest ten MCP
+credentials, credential_labels, full_access}], undoable_total, unlisted}`:
+`credential_labels` maps each writing credential to its label when it
+wrote (#4533); the newest ten MCP
 turns and the newest 50 older undoable ones, with the count of all
 undoable turns and of those not listed; never a token or digest.
 `push_subscribed` is whether any device receives Web Push. A credential
@@ -2673,7 +2675,8 @@ token is never shown again. A full credential names its
 
 Errors: 403 for a missing or wrong APP_PASSWORD; 400 for the label,
 scope, a missing confirmation or a refused client address; 409 when 5
-credentials or a full credential already exist; 429 when rate limited.
+credentials or one with the same label already exist (several full
+credentials may, #4533); 429 when rate limited.
 
 ### `POST /api/settings/mcp/{id}/revoke`
 
