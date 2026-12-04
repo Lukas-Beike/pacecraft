@@ -156,8 +156,10 @@ def effective_cap(
     """The cap every reader uses for ``unit`` with the LTHR and LT1 of its date.
 
     An ``lt1`` cap is the rule of that day (recovery follows the easy cap); a
-    manual one keeps its percent, clamped to the rule with its lower bound kept
-    below. Without a known threshold HR the stored cap stays as it is.
+    manual one keeps its percent, clamped to a real LT1's rule with its lower
+    bound kept below. Without a plausible LT1 a manual cap is not clamped: the
+    default table is no LT1, and an older rule's cap stays for the athlete to
+    update (outdated_caps). Without a known threshold HR the stored cap stays.
     """
     cap = stored_cap(unit)
     if cap is None or not lthr or lthr <= 0:
@@ -166,6 +168,8 @@ def effective_cap(
     rule = rule_cap(focus, lthr, lt1, estimated)
     if cap.get(ORIGIN_KEY) == ORIGIN_LT1:
         return {**rule, ORIGIN_KEY: ORIGIN_LT1}
+    if rule[SOURCE_KEY] == SOURCE_DEFAULT:
+        return cap
     limit = rule[PERCENT_KEY]
     if cap[PERCENT_KEY] <= limit:
         return cap

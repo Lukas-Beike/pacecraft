@@ -470,6 +470,11 @@ class EffectiveCapTests(unittest.TestCase):
         low = unit("easy", hr_cap=hr_cap(82.0, SOURCE_MEASURED))
         self.assertEqual(stored_cap(low), effective_cap(low, 160.0, 136.0))
         self.assertEqual((104, 131), self.bpm(effective_cap(low, 160.0, 136.0)))
+        # Without an LT1 (or an implausible one) nothing is clamped: an older
+        # default of 87 % stays 87 % = 139 bpm for the athlete to update.
+        old = unit("easy", hr_cap=hr_cap(87.0))
+        for lt1 in (None, 40.0):
+            self.assertEqual(stored_cap(old), effective_cap(old, 160.0, lt1))
 
     def test_a_cap_without_an_origin_is_manual(self) -> None:
         # The default 84 % below the 85 % rule stays 84 % = 134 bpm; as lt1 it
