@@ -55,7 +55,7 @@ Evidence:
 - `tests/test_mcp.py:EndpointTests.test_revision_2026_07_28_discover_and_header_rules`
 
 ### Requirement: MD2 Dedicated MCP credential
-The system SHALL authenticate `/mcp` only by a bearer credential created by a CSRF-checked session after APP_PASSWORD re-entry, shown once with `no-store`, stored only as an HMAC keyed by APP_PASSWORD, scoped `read` or `read_write`, limited to 5, expiring after 90 unused days and revocable; `/mcp` SHALL ignore session cookies and other routes SHALL reject the bearer.
+The system SHALL authenticate `/mcp` only by a bearer credential created by a CSRF-checked session after APP_PASSWORD re-entry, shown once with `no-store`, stored only as an HMAC keyed by APP_PASSWORD, scoped `read` or `full`, limited to 5, expiring after 90 unused days and revocable; `/mcp` SHALL ignore session cookies and other routes SHALL reject the bearer.
 
 #### Scenario: Creation and exposure
 - **WHEN** the athlete creates a credential with the correct APP_PASSWORD
@@ -232,7 +232,7 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests`
 
 ### Requirement: MD4 Guard tiers over MCP
-The system SHALL check every MCP write with the Coach write gate under an authority marked `mcp_origin` with `athlete_started` false, no remote request and no classifier, admitting only offered local writes without delete or bulk impact and the #3403/#3559 body push (athlete decision 2026-11-30); deletes, archives, whole-plan and bulk writes, other remote writes or syncs, approvals and illness overrides SHALL be denied.
+The system SHALL check every MCP write with the Coach write gate under an authority marked `mcp_origin` with `athlete_started` false, no remote request and no classifier, admitting offered local writes and the #3403/#3559 body push (athlete decision 2026-11-30); deletes, archives, whole-plan and bulk writes, remote writes or syncs, approvals and illness overrides beyond what `MCP_FULL_ALLOWED`, `MCP_FULL_DELETES` and `MCP_FULL_ILLNESS_ACTIONS` name (MD14, MD15, MD19) SHALL be denied.
 
 #### Scenario: Ordinary local write
 - **WHEN** a `full` credential calls an offered local write with valid scope, objects and period
@@ -248,7 +248,7 @@ The system SHALL check every MCP write with the Coach write gate under an author
 
 #### Scenario: Remote write and approvals
 - **WHEN** the MCP tool list is built for a `full` credential
-- **THEN** Intervals.icu sync, Garmin push, sync-conflict resolution, adaptive replan preview and apply, undo preview, clarification, cancellation, delete, whole-plan and web-search tools are absent, and no Coach proposal can be created, confirmed or consumed over MCP
+- **THEN** sync-conflict resolution, undo preview, clarification, cancellation, web-search and every tool without an MCP scope are absent, the syncs, replans, deletes and whole-plan tools are offered only as MD14, MD15 and MD19 bound them, and no Coach proposal can be created, confirmed or consumed over MCP
 
 #### Scenario: Body entry over MCP
 - **WHEN** an MCP call saves a new entered weight, body fat or skinfold value for a day within the last 30 days
@@ -310,7 +310,7 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_turn_closes_after_idle_time_and_after_its_undo`
 
 ### Requirement: MD12 MCP write surface and its limits
-The system SHALL offer to `full` credentials ("Schreibend", #4519) the local write tools whose spec names the `full` MCP scope, `lookup_food` and `calculate_food_nutrition` within 30 calls per hour across all credentials, and no provider refresh; `read` credentials SHALL keep the read surface only, and a write SHALL re-check its credential under the process-wide write lock.
+The system SHALL offer to `full` credentials ("Schreibend", #4519) the local write tools whose spec names the `full` MCP scope, `lookup_food` and `calculate_food_nutrition` within 30 calls per hour across all credentials, and a provider refresh only as MD15 caps it; `read` credentials SHALL keep the read surface only, and a write SHALL re-check its credential under the process-wide write lock.
 
 #### Scenario: Scope split
 - **WHEN** a `read` and a `full` credential list tools
@@ -489,7 +489,7 @@ Evidence:
 - `tests/test_sync_jobs.py:SyncJobStoreTests.test_cancel_fails_only_jobs_that_have_not_started`
 
 ### Requirement: MD15 Full-scope caps, snapshots and visibility
-The system SHALL cap a full credential's operations over a rolling 24 hours across credentials, reserved before the call runs or queues a job and never refunded: 3 bulk, 3 approvals, 4 syncs, 4 refreshes (#4402); SHALL bound its syncs before their cap is spent; SHALL snapshot the rows each bulk or named removing call changes; and SHALL mark its turns "Vollzugriff" and push bulk calls, approvals, syncs with their counts and cap hits as `mcp_action` without a switch.
+The system SHALL cap a full credential's operations over a rolling 24 hours across credentials, reserved before the call runs or queues a job and never refunded: 3 bulk, 3 approvals, 4 syncs, 4 refreshes (#4402); SHALL bound its syncs before their cap is spent; SHALL snapshot the rows each bulk or named removing call changes; and SHALL push bulk calls, approvals, syncs with their counts and cap hits as `mcp_action` without a switch.
 
 #### Scenario: Cap reached
 - **WHEN** a full credential's bulk call or approval would pass its rolling 24-hour cap
