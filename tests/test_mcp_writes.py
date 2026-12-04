@@ -297,6 +297,48 @@ class McpWriteTests(unittest.TestCase):
             ]
         self.assertEqual(count, 2)
 
+    def test_several_full_credentials_share_the_limits_and_are_named(self) -> None:
+        # Two Schreibend credentials (#4533): another client's identical call
+        # is its own, both are named by label, budgets and caps are joint.
+        other = "e5f6a7b8"
+        first = self.service.call(
+            CREDENTIAL, PEER, "save_nutrition_entry", _meal(), "Container"
+        )
+        second = self.service.call(
+            other, "192.168.1.31", "save_nutrition_entry", _meal(), "Desktop"
+        )
+        self.assertTrue(first["ok"], first)
+        self.assertNotIn("replayed", second)
+        self.assertEqual(
+            first["receipt"]["mcp_turn_id"], second["receipt"]["mcp_turn_id"]
+        )
+        turn = self.service.recent_turns()["turns"][0]
+        self.assertEqual(turn["credentials"], sorted([CREDENTIAL, other]))
+        self.assertEqual(
+            turn["credential_labels"], {CREDENTIAL: "Container", other: "Desktop"}
+        )
+        self.assertEqual(
+            [step["credential"] for step in _steps(second)], [CREDENTIAL, other]
+        )
+        self.assertEqual(_state()["daily"]["domains"]["nutrition"]["writes"], 2)
+        _set_state(
+            {"daily": {"day": "2026-09-07", "domains": {"nutrition": {"writes": 59}}}}
+        )
+        self.assertTrue(self.call("save_nutrition_entry", _meal("A"))["ok"])
+        denied = self.service.call(
+            other, "192.168.1.31", "save_nutrition_entry", _meal("B"), "Desktop"
+        )
+        self.assertEqual(denied["gate_reason"], "cap_exceeded")
+        now = self.clock.value
+        _set_state({"full_caps": {"refresh": [now - 30, now - 20, now - 10]}})
+        self.assertEqual(
+            self.call("start_provider_refresh", _refresh())["status"], "queued"
+        )
+        capped = self.service.call(
+            other, "192.168.1.31", "start_provider_refresh", _refresh(), "Desktop"
+        )
+        self.assertEqual(capped["gate_reason"], "cap_exceeded")
+
     def test_the_turn_closes_after_idle_time_and_after_its_undo(self) -> None:
         first = self.call("save_nutrition_entry", _meal("A"))["receipt"]["mcp_turn_id"]
         same = self.call("save_nutrition_entry", _meal("B"))["receipt"]["mcp_turn_id"]

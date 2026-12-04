@@ -560,6 +560,7 @@ class McpCoachSurface:
         arguments: Any,
         credential_id: str = "",
         peer: str | None = None,
+        label: str = "",
     ) -> dict[str, Any]:
         if not isinstance(arguments, dict):
             raise AppError(
@@ -600,7 +601,7 @@ class McpCoachSurface:
             if self._writes is None:
                 raise AppError(503, "MCP-Schreibzugriff ist nicht verfügbar.")
             # The socket peer, for the bound client's re-check (#4402).
-            return self._writes().call(credential_id, peer, name, arguments)
+            return self._writes().call(credential_id, peer, name, arguments, label)
         # Section and page are the MCP's own read paging (#4401).
         section, page = arguments.pop("section", None), arguments.pop("page", None)
         if name == "get_activity_details":

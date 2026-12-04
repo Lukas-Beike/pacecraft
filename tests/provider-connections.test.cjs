@@ -567,13 +567,13 @@ test("the MCP card lists recent operations with the Coach receipt line and names
     enabled: true,
     credentials: [{ id: "a1b2c3d4", label: "Handy", scope: "full", created_at: "2026-11-30T07:00:00+00:00" }],
     turns: [
-      { client_turn_id: "mcp:1", changed_at: "2026-11-30T07:42:00+00:00", labels: ["Ernährungseintrag gespeichert"], undoable: true, undone_at: null, credentials: ["a1b2c3d4", "00000000"] },
+      { client_turn_id: "mcp:1", changed_at: "2026-11-30T07:42:00+00:00", labels: ["Ernährungseintrag gespeichert"], undoable: true, undone_at: null, credentials: ["a1b2c3d4", "00000000", "11111111"], credential_labels: { "11111111": "Laptop" } },
       { client_turn_id: "mcp:2", changed_at: "2026-11-29T19:10:00+00:00", labels: ["Feedback gespeichert"], undoable: false, undone_at: "2026-11-29T20:00:00+00:00", credentials: [] },
     ],
   });
   assert.equal(element("mcpTurns").hidden, false);
   assert.equal(rows.length, 2);
-  assert.deepEqual(rows[0].children[0].children, ["T(2026-11-30T07:42:00+00:00) · Handy, widerrufener Zugang"]);
+  assert.deepEqual(rows[0].children[0].children, ["T(2026-11-30T07:42:00+00:00) · Handy, widerrufener Zugang, Laptop"]);
   assert.deepEqual(lines.map((line) => [line.id, line.changes.undoable, Boolean(line.changes.undone_at)]), [["mcp:1", true, false], ["mcp:2", false, true]]);
   assert.equal(typeof lines[0].onUndone, "function");
   // Older undoable turns beyond those listed are counted only (#4432).

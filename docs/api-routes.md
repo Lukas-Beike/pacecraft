@@ -2673,7 +2673,8 @@ token is never shown again. A full credential names its
 
 Errors: 403 for a missing or wrong APP_PASSWORD; 400 for the label,
 scope, a missing confirmation or a refused client address; 409 when 5
-credentials or a full credential already exist; 429 when rate limited.
+credentials or one with the same label already exist (several full
+credentials may, #4533); 429 when rate limited.
 
 ### `POST /api/settings/mcp/{id}/revoke`
 

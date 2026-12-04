@@ -686,7 +686,9 @@ function renderMcpCredentials(result) {
 // One MCP operation with the Coach's own receipt line and whole-turn undo (#4389).
 function mcpTurnRow(turn, names) {
   const labels = Array.isArray(turn.labels) ? turn.labels : [];
-  const who = (turn.credentials || []).map((id) => names[id] || "widerrufener Zugang").join(", ");
+  // The label kept with the change names a revoked access too (#4533).
+  const kept = turn.credential_labels || {};
+  const who = (turn.credentials || []).map((id) => kept[id] || names[id] || "widerrufener Zugang").join(", ");
   const changes = { labels, undoable: turn.undoable === true, undone_at: turn.undone_at || null };
   return h("li", "mcp-turn",
     h("small", "credential-current", [formatTime(turn.changed_at), who].filter(Boolean).join(" · ")),
@@ -739,7 +741,8 @@ async function createMcpCredential(event) {
   }
 }
 
-// Schreibend (#4402, #4519) names its one client and is confirmed when created.
+// Schreibend (#4402, #4519) names its client and is confirmed when created;
+// several may exist, each bound to its own client (#4533).
 function syncMcpScopeFields() {
   const full = $("#mcp-credential-form input[name=mcpScope]:checked")?.value === "full";
   $("#mcpFullFields").hidden = !full;
