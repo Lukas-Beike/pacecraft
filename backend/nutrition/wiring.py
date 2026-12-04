@@ -47,6 +47,7 @@ from backend.nutrition.energy_view import (
     OwnHistory,
     days_before,
     own_history,
+    read_energy_goal_check,
     read_energy_view,
     read_fit_inputs,
     selected_day,
@@ -333,8 +334,14 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
             ctx.database(), lambda: ctx.clock.now().date(), utc_now
         ),
         diary_service=diary_service,
-        energy_basis=lambda db: energy_basis(
-            db, energy_sources(), ctx.clock.now().date()
+        energy_basis=lambda db: (
+            energy_basis(db, energy_sources(), ctx.clock.now().date())
+            # Rounded values of the source that prices the diary goal (#4542).
+            | {
+                "energy_goal_check": read_energy_goal_check(
+                    db, energy_sources(), ctx.clock.now().date()
+                )
+            }
         ),
         garmin_day_steps=lambda db: garmin_day_steps(
             db, energy_sources(), ctx.clock.now().date()
