@@ -2501,10 +2501,12 @@ test with that session id (#3833) in bpm (#3915);
 `GET /api/activities/{id}`.
 
 Response: 200 `{"profile": object, "first_threshold_estimate": object,
-"adopted": boolean}`. The estimate is stored in bpm of today's run
-threshold HR with origin `estimated` as the run LT1 valid from today
-(#4522); `adopted` is `false` without a write when that value is already
-in effect.
+"adopted": boolean, "threshold_receipt": object}`. The estimate is stored
+in bpm of today's run threshold HR with origin `estimated`, its method
+and window as the run LT1 valid from today, through the threshold change
+of `PUT /api/profile` (#4518); `threshold_receipt` is its receipt (see
+there). `adopted` is `false` without a write and without a receipt when
+that value is already in effect.
 
 Errors: 409 "Es liegt keine Schätzung der ersten Schwelle vor."; 409 "Die
 Schätzung hat sich geändert. Bitte die Anzeige aktualisieren." when
@@ -3015,19 +3017,19 @@ Request: JSON body `{"sport": "run" | "ride", "source": "dfa_alpha1" |
 `threshold_offers` shows it (run `heart_rate` or `pace`, ride `power` or
 `heart_rate`), stored with the origin `garmin`.
 
-Response: 200 `{"configuration": object, "change": object | null}`, the
-receipt of the local zone configuration saved from today with the zone
-limits in effect and its `threshold_origin`; without zones of that kind
-the standard zones in effect (percent of the threshold) are kept;
-`change` is the undo reference.
+Response: 200 `{"threshold_receipt": object}`, the receipt of the
+threshold change of `PUT /api/profile` (#4518; see there): the value is
+the LT2 from today with its `threshold_origin`, method and window; the
+zones in effect follow as there; `changes` is the undo batch and is
+empty when the value was already in effect.
 
-Errors: 400 for an unknown sport, source or value; 409 with reason
+Errors: 400 for an unknown sport, source or value, or the threshold
+change's own message (for example the LT2 not above the LT1); 409 with reason
 `lt2_unknown` (no estimate), `lt2_changed` (`shown` differs from the
 current estimate), `lt2_replace_local`
 (a value the athlete entered is in effect; send `replace_local: true`),
 `lt2_deviation` (more than 5 % from the value in effect; send
-`confirm_deviation: true`) or `lt2_zone_limits` (the absolute zone limits
-do not fit the new threshold).
+`confirm_deviation: true`).
 
 ### `PUT /api/zones/remove`
 

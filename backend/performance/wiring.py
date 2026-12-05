@@ -346,6 +346,7 @@ def build_athlete_data(
             profile(),
             lambda: run_lthr().day_resolver(),
             local_date,
+            threshold_change,
         )
 
     def lt2_values() -> dict[str, Any]:
@@ -409,6 +410,7 @@ def build_athlete_data(
             key_values=key_values,
             lt1_estimate=lambda: first_threshold().estimate(),
             threshold_values=lt2_values,
+            threshold_change=threshold_change,
         ),
         profile=profile,
         profile_for=profile_for,

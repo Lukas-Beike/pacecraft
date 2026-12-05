@@ -248,7 +248,7 @@ The system SHALL show an estimated first threshold heart rate, derived from stor
 
 #### Scenario: Adopt the estimate
 - **WHEN** the athlete adopts the shown estimate
-- **THEN** its bpm is stored with the origin `estimated` as the run LT1 valid from today in the dated LT1 store (#4522), as one change with receipt and undo, and the profile shows it; an estimate that changed since it was shown, or a missing one, is refused, and a measured value is replaced only when the request says so.
+- **THEN** its bpm is stored with the origin `estimated`, its method and window, as the run LT1 valid from today in the dated LT1 store (#4522) through the threshold change use case (#4518), and the answer carries that change's `threshold_receipt` (one undo batch, the cap line and hints as the Schwellen editor's), and the profile shows it; an estimate that changed since it was shown, or a missing one, is refused, and a measured value is replaced only when the request says so.
 
 #### Scenario: Quality and shown values
 - **WHEN** the estimate is served
@@ -256,9 +256,9 @@ The system SHALL show an estimated first threshold heart rate, derived from stor
 
 #### Scenario: Estimate already adopted
 - **WHEN** the athlete adopts an estimate whose percent is already stored with the origin `estimated`
-- **THEN** nothing is written, no change is recorded and the answer is `{profile, first_threshold_estimate, adopted: false}`, while a stored adoption answers `adopted: true` (refusals and their texts in `docs/api-routes.md`).
+- **THEN** nothing is written, no change is recorded and the answer is `{profile, first_threshold_estimate, adopted: false}`, while a stored adoption answers `adopted: true` with its `threshold_receipt` (refusals and their texts in `docs/api-routes.md`).
 
-Evidence: `backend/performance/first_threshold_estimate.py:first_threshold_estimate`, `backend/performance/first_threshold_service.py:FirstThresholdService`; `tests/test_first_threshold_estimate.py`. Added evidence: `tests/first-threshold-estimate.test.cjs`, `tests/test_first_threshold_estimate.py:test_a_stale_or_missing_shown_value_is_refused`, `tests/test_first_threshold_estimate.py:test_adopting_the_value_already_stored_writes_nothing`, `backend/athlete/profile.py:ProfileService.set_first_threshold`, `tests/test_first_threshold_estimate.py:test_adopting_stores_bpm_and_origin_with_a_change_receipt`.
+Evidence: `backend/performance/first_threshold_estimate.py:first_threshold_estimate`, `backend/performance/first_threshold_service.py:FirstThresholdService`; `tests/test_first_threshold_estimate.py`. Added evidence: `tests/first-threshold-estimate.test.cjs`, `tests/test_first_threshold_estimate.py:test_a_stale_or_missing_shown_value_is_refused`, `tests/test_first_threshold_estimate.py:test_adopting_the_value_already_stored_writes_nothing`, `backend/athlete/threshold_change.py:ThresholdChange.change`, `tests/test_first_threshold_estimate.py:test_adopting_stores_bpm_and_origin_with_a_change_receipt`.
 
 ### Requirement: Recorded sensors
 The system SHALL list the distinct heart rate, power meter and trainer sensors named by recordings, each with its hashed short id, role, manufacturer, product, first and last day and session count; a sensor is not linked to equipment. A serial number SHALL never be stored or shown.
@@ -559,7 +559,7 @@ The Coach SHALL change Zonen & Schwellen through the same use cases as its route
 
 #### Scenario: Save or adopt
 - **WHEN** the athlete asks to save zones or to adopt a shown estimate
-- **THEN** the route's validation and refusals apply unchanged (an estimate changed since it was read, a deviation over 5 % without `confirm_deviation`), and the turn shows a receipt with whole-turn undo; an adoption already stored writes nothing and shows no receipt.
+- **THEN** the route's validation and refusals apply unchanged (an estimate changed since it was read, a deviation over 5 % without `confirm_deviation`), and the turn shows a receipt with whole-turn undo; an adoption of an LT1 or LT2 goes through the threshold change use case (#4518) and its result carries that change's `threshold_receipt` (cap, hints, previews, export); an adoption already stored writes nothing and shows no receipt (`status: unchanged`).
 
 #### Scenario: Replacing or removing
 - **WHEN** the call would remove a configuration or replace a measured or self-entered value (`replace: true`)

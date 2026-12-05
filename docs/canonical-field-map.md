@@ -2651,7 +2651,7 @@ Inputs: the athlete's save request (API/UI) or a restored change-history value; 
 | `percent_basis` | `ZonePercentBasis.THRESHOLD` (`threshold`) when `percent_limits` is given, else none | `maximum` and `reserve` are never set locally. |
 | `provenance` | `Provenance(provider=None, source_kind=SourceKind.ATHLETE_ENTERED, source_record_id=None, recorded_by=RecordingOrigin.MANUAL, retrieved_at=None, label="Lokal")` | `LOCAL_LABEL`. |
 | `model` | not set (none) | |
-| `threshold_origin` | `save_adopted` only: the adopted estimate (`dfa_alpha1`, `critical_speed`, `critical_power`); none for a save by hand, which clears it | In the zone history fields, so an undo restores it (#3273). |
+| `threshold_origin` | `save_adopted` (the one-time Garmin store) and the threshold change (an athlete's adoption, #4518) only: the adopted estimate (`dfa_alpha1`, `critical_speed`, `critical_power`); none for a save by hand, which clears it | In the zone history fields, so an undo restores it (#3273). |
 | `garmin_limits` | `save_adopted` only: true when the adoption copied absolute heart-rate limits from a Garmin set or a configuration carrying the mark; a save by hand clears it | In the zone history fields only when true, so an undo restores it and other rows keep their recorded hash (#4135). |
 | `threshold_estimate` | the threshold change (`backend/athlete/threshold_change.py`) only, for an adopted estimate: its method and session window as sorted (key, text) pairs; a save by hand clears it | In the zone history fields only when present, so other rows keep their recorded hash (#4524). |
 

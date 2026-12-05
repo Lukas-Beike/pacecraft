@@ -129,8 +129,12 @@ async function adoptFirstThresholdPercent(percent, button) {
     const result = await api("/api/profile/first-threshold/adopt", { method: "POST", body: JSON.stringify({ percent_lthr: percent, ...(replacesMeasured ? { replace_measured: true } : {}) }) });
     applyAdoptedFirstThreshold(result);
     invalidateContextPreview();
-    toast(result.adopted === false ? "Wert aus DFA-α1 ist bereits übernommen" : "Erste Schwelle übernommen");
+    const receipt = result.threshold_receipt;
+    if (receipt?.text) showZoneReceipt(`DFA-α1: ${receipt.text}`, receipt.changes, receipt);
+    // In Analyse the zone receipt is out of view; its undo stays in Zonen & Schwellen.
+    if (!receipt?.text || !button.closest("#zoneSettings")) toast(result.adopted === false ? "Wert aus DFA-α1 ist bereits übernommen" : "Erste Schwelle übernommen");
     await load();
+    if (receipt?.text) await loadZones();
   } catch (error) {
     toast(error.message, true);
     // A changed estimate answers 409: read it again so the block and the offer show the new value (#4135).
@@ -835,9 +839,10 @@ async function adoptLt2(sport, row, button) {
 async function adoptLt2Value(sport, row, item, flags) {
   try {
     const result = await api("/api/zones/lt2/adopt", { method: "POST", body: JSON.stringify({ sport, source: row.source, value: item.value, shown: item.shown, ...(row.activity_id ? { activity_id: row.activity_id } : {}), ...flags }) });
-    showZoneReceipt(`${row.name}: ${item.label} übernommen`, [result.change]);
+    const receipt = result.threshold_receipt;
+    if (receipt.text) showZoneReceipt(`${row.name}: ${receipt.text}`, receipt.changes, receipt);
     // From the calendar's step test (#3833) the zone receipt is out of view; undo stays in the zones.
-    if (row.activity_id) toast(`${row.name}: ${item.label} übernommen`);
+    if (row.activity_id || !receipt.text) toast(`${row.name}: ${item.label} ${receipt.text ? "übernommen" : "bereits übernommen"}`);
     await reloadZonesAndThresholds();
     return true;
   } catch (error) {

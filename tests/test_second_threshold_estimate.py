@@ -9,19 +9,31 @@ reference cases (CS 4 m/s, CP 250 W).
 import unittest
 from datetime import date, timedelta
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import ANY, MagicMock, Mock
 
 from canonical_domain_support import provenance, zone_configuration
 from performance_day_support import StubReader
 from support import dispatch_route
 
 from backend.activities.zone_settings import (
+    HR_ZONE_LIMITS,
+    PACE_ZONE_LIMITS,
+    POWER_ZONE_LIMITS,
     ZoneSettings,
     effective_zone_configuration,
 )
+from backend.athlete.first_threshold_store import FirstThresholdStore
+from backend.athlete.threshold_change import ThresholdChange
 from backend.athlete.zones import ZoneConfigurationService, local_configuration
 from backend.canonical.activity_detail import ActivityDfaAlpha1, DfaWindow
-from backend.canonical.vocabulary import DfaQuality, MetricKind, ProviderId, Sport
+from backend.canonical.first_threshold import ORIGIN_MEASURED
+from backend.canonical.vocabulary import (
+    DfaQuality,
+    MetricKind,
+    ProviderId,
+    Sport,
+    ZoneConfigurationMetric,
+)
 from backend.coach.context import CoachStructuredContextService
 from backend.db import canonical_domain_store
 from backend.db.repositories import KeyValueRepository
@@ -47,6 +59,17 @@ from backend.sync.garmin_threshold_store import (
 )
 from tests.test_current_thresholds import ZoneSource, _obs
 from tests.test_first_threshold_estimate import add_run, open_database
+from tests.test_threshold_change import (
+    GARMIN_LIMITS,
+    garmin_hr,
+    local,
+    local_hr,
+    open_change,
+    provider_zones,
+)
+from tests.test_threshold_change import (
+    TODAY as CHANGE_DAY,
+)
 
 TODAY = date(2026, 11, 16)
 
@@ -450,6 +473,8 @@ RUN_ESTIMATES = {
             "status": "ok",
             "heart_rate_bpm": 169,
             "pace_seconds_per_km": 256,
+            "sessions": 5,
+            "window_days": 60,
         },
         "critical_speed": {"status": "unknown", "reason": "x", "sessions": 0},
     },
@@ -457,6 +482,12 @@ RUN_ESTIMATES = {
         "dfa_alpha1": {"status": "unknown", "reason": "nur aus Läufen", "sessions": 0},
         "critical_power": {"status": "ok", "power_w": 271},
     },
+}
+RECEIPT = {
+    "changes": [{"id": "c1"}],
+    "text": "LT2 169 bpm",
+    "hints": [],
+    "previews": [],
 }
 
 
@@ -518,48 +549,53 @@ def zone(
 
 class AdoptTests(unittest.TestCase):
     def adopt(self, zones, **payload):
+        self.changer = Mock(**{"change.return_value": RECEIPT})
         service = SecondThresholdService(
-            Mock(), Mock(), Mock(), lambda _days: [], lambda: TODAY, zones=lambda: zones
+            MagicMock(),
+            MagicMock(),
+            Mock(),
+            lambda _days: [],
+            lambda: TODAY,
+            zones=lambda: zones,
+            threshold_change=lambda: self.changer,
         )
         service.estimates = lambda: RUN_ESTIMATES  # type: ignore[method-assign]
         return service.adopt(payload)
 
-    def test_one_value_is_adopted_with_its_origin_and_the_limits_in_effect(
+    def test_one_value_goes_through_the_threshold_change_with_origin_and_window(
         self,
     ) -> None:
         zones = FakeZones(
             zone("heart_rate", 165, percent=[80, 89, 94, 100, 103, 110], maximum=190)
         )
-        self.adopt(
+        result = self.adopt(
             zones, sport="run", source="dfa_alpha1", value="heart_rate", shown=169
         )
-        (saved,) = zones.saved
-        self.assertEqual(saved["threshold"], 169)
-        self.assertEqual(saved["threshold_origin"], "dfa_alpha1")
-        self.assertEqual(saved["percent_limits"], [80, 89, 94, 100, 103, 110])
-        # The provider's maximum stays with the source policy (#4161).
-        self.assertIsNone(saved["maximum"])
-
-    def test_an_adoption_over_local_zones_keeps_their_maximum(self) -> None:
-        local = zone(
-            "heart_rate",
-            165,
-            local=True,
-            origin="dfa_alpha1",
-            percent=[80, 89, 94, 100, 103, 110],
-            maximum=190,
+        self.assertEqual({"threshold_receipt": RECEIPT}, result)
+        self.changer.change.assert_called_once_with(
+            ANY,
+            {"run": {"lt2_hr": 169}},
+            threshold_origin="dfa_alpha1",
+            estimate={"method": "dfa_alpha1", "window_days": 60, "sessions": 5},
         )
-        zones = FakeZones(local)
-        self.adopt(
-            zones, sport="run", source="dfa_alpha1", value="heart_rate", shown=169
-        )
-        self.assertEqual(zones.saved[0]["maximum"], 190)
+        self.assertEqual([], zones.saved)
 
-    def test_pace_is_stored_as_the_threshold_speed(self) -> None:
+    def test_pace_goes_in_seconds_per_km_and_power_in_watts(self) -> None:
         zones = FakeZones(zone("pace", 3.8, percent=[78, 88, 94, 100, 106, 999]))
         self.adopt(zones, sport="run", source="dfa_alpha1", value="pace", shown=256)
-        # 256 s per km is 1000 / 256 = 3.906 m/s.
-        self.assertAlmostEqual(zones.saved[0]["threshold"], 3.906, places=3)
+        self.assertEqual(
+            {"run": {"lt2_pace": 256}}, self.changer.change.call_args.args[1]
+        )
+        self.adopt(
+            zones, sport="ride", source="critical_power", value="power", shown=271
+        )
+        self.assertEqual(
+            ({"ride": {"ftp": 271}}, "critical_power"),
+            (
+                self.changer.change.call_args.args[1],
+                self.changer.change.call_args.kwargs["threshold_origin"],
+            ),
+        )
 
     def test_refusals_name_their_reason(self) -> None:
         hr = zone("heart_rate", 165, percent=[80, 89, 94, 100, 103, 110])
@@ -597,6 +633,7 @@ class AdoptTests(unittest.TestCase):
                 self.assertEqual(
                     (raised.exception.status, raised.exception.reason), (409, reason)
                 )
+                self.changer.change.assert_not_called()
 
     def test_confirmations_let_the_same_requests_through(self) -> None:
         # 169 against 158 bpm is 7 % (F9); an entered value needs replace_local.
@@ -622,7 +659,7 @@ class AdoptTests(unittest.TestCase):
                     shown=169,
                     **{flag: True},
                 )
-                self.assertEqual(len(zones.saved), 1)
+                self.changer.change.assert_called_once()
 
     def test_an_adopted_estimate_is_replaced_without_asking(self) -> None:
         zones = FakeZones(
@@ -637,28 +674,7 @@ class AdoptTests(unittest.TestCase):
         self.adopt(
             zones, sport="run", source="dfa_alpha1", value="heart_rate", shown=169
         )
-        self.assertEqual(len(zones.saved), 1)
-
-    def test_absolute_limits_that_no_longer_fit_are_refused_with_the_reason(
-        self,
-    ) -> None:
-        # A local maximum of 168 bpm below the new 169 bpm threshold fails the HR
-        # rules (a provider's maximum is not copied, #4161).
-        zones = FakeZones(
-            zone(
-                "heart_rate",
-                165,
-                local=True,
-                origin="dfa_alpha1",
-                limits=[130, 145, 155, 165, 166, 168],
-                maximum=168,
-            )
-        )
-        with self.assertRaises(AppError) as raised:
-            self.adopt(
-                zones, sport="run", source="dfa_alpha1", value="heart_rate", shown=169
-            )
-        self.assertEqual(raised.exception.reason, "lt2_zone_limits")
+        self.changer.change.assert_called_once()
 
     def test_a_good_step_test_lt2_is_adopted_only_on_request_with_the_dfa_origin(
         self,
@@ -691,10 +707,17 @@ class AdoptTests(unittest.TestCase):
         zones = FakeZones(
             zone("heart_rate", 165, percent=[80, 89, 94, 100, 103, 110], maximum=190)
         )
+        changer = Mock(**{"change.return_value": RECEIPT})
         service = SecondThresholdService(
-            Mock(), Mock(), Mock(), lambda _days: [], lambda: TODAY, zones=lambda: zones
+            MagicMock(),
+            MagicMock(),
+            Mock(),
+            lambda _days: [],
+            lambda: TODAY,
+            zones=lambda: zones,
+            threshold_change=lambda: changer,
         )
-        self.assertEqual(zones.saved, [])
+        changer.change.assert_not_called()
         service.adopt(
             {
                 "sport": "run",
@@ -705,9 +728,12 @@ class AdoptTests(unittest.TestCase):
             },
             reader,
         )
-        (saved,) = zones.saved
-        self.assertEqual(saved["threshold"], 171)
-        self.assertEqual(saved["threshold_origin"], "dfa_alpha1")
+        changer.change.assert_called_once_with(
+            ANY,
+            {"run": {"lt2_hr": 171}},
+            threshold_origin="dfa_alpha1",
+            estimate={"method": "step_test", "activity_id": "good"},
+        )
         for payload, reason in (
             ({"activity_id": "low", "shown": 171}, "lt2_unknown"),
             ({"activity_id": "good", "shown": 170}, "lt2_changed"),
@@ -736,7 +762,7 @@ class AdoptTests(unittest.TestCase):
                 reader,
             )
         self.assertEqual(raised.exception.status, 400)
-        self.assertEqual(len(zones.saved), 1)
+        changer.change.assert_called_once()
 
     def test_unknown_sources_values_and_estimates_are_refused(self) -> None:
         zones = FakeZones(zone("power", 265, percent=[55, 75, 90, 105, 120, 150, 999]))
@@ -755,6 +781,120 @@ class AdoptTests(unittest.TestCase):
             with self.subTest(payload=payload), self.assertRaises(AppError) as raised:
                 self.adopt(zones, **payload)
             self.assertEqual(raised.exception.status, status)
+
+
+class AdoptThroughThresholdChangeTests(unittest.TestCase):
+    """#4518: an adopted LT2 is the Schwellen editor's change on the real use case."""
+
+    manager: Any
+    zones: ZoneConfigurationService
+    lt1_store: Any
+    change: Any
+
+    def setUp(self) -> None:
+        open_change(self)
+        self.service = SecondThresholdService(
+            self.manager,
+            MagicMock(**{"get.return_value": {}}),
+            Mock(),
+            lambda _days: [],
+            lambda: CHANGE_DAY,
+            zones=lambda: self.zones,
+            threshold_change=lambda: self.change,
+        )
+
+    def adopt(self, bpm=174, **payload):
+        dfa = {"status": "ok", "heart_rate_bpm": bpm, "sessions": 4, "window_days": 60}
+        pace = {"status": "ok", "pace_seconds_per_km": 256}
+        self.service.estimates = lambda: {  # type: ignore[method-assign]
+            "run": {"dfa_alpha1": {**dfa, **pace}},
+            "ride": {"critical_power": {"status": "ok", "power_w": 271}},
+        }
+        return self.service.adopt(
+            {
+                "sport": "run",
+                "source": "dfa_alpha1",
+                "value": "heart_rate",
+                "shown": bpm,
+                **payload,
+            }
+        )
+
+    def test_own_percent_zones_follow_and_the_estimate_is_recorded(self) -> None:
+        local_hr(self, maximum=190, percent_limits=[80, 90, 100, 105, 111.7])
+        result = self.adopt(replace_local=True)
+        self.assertEqual(["threshold_receipt"], list(result))
+        receipt = result["threshold_receipt"]
+        self.assertTrue(receipt["text"].startswith("LT2 174 bpm · HF-Zonen angepasst"))
+        found = local(self)
+        # The top percent follows the own 190 bpm maximum: 190 / 174 = 109.1 %.
+        self.assertEqual(
+            (174.0, 190.0, (80.0, 90.0, 100.0, 105.0, 109.1), "dfa_alpha1"),
+            (
+                found.threshold,
+                found.maximum,
+                found.percent_limits,
+                found.threshold_origin,
+            ),
+        )
+        self.assertEqual(
+            (("method", "dfa_alpha1"), ("sessions", "4"), ("window_days", "60")),
+            found.threshold_estimate,
+        )
+        self.assertEqual(
+            ["zone_configuration"], [c["entity_type"] for c in receipt["changes"]]
+        )
+        self.assertEqual([], receipt["previews"])
+
+    def test_garmin_bpm_zones_stay_and_the_receipt_previews_them(self) -> None:
+        provider_zones(self, garmin_hr())
+        receipt = self.adopt()["threshold_receipt"]
+        text = (
+            "HF-Zonen bleiben: Z1 ≤ 130 → 133, Z2 ≤ 145 → 148, "
+            "Z3 ≤ 155 → 159, Z4 ≤ 166 → 170"
+        )
+        self.assertEqual([text], [preview["text"] for preview in receipt["previews"]])
+        found = local(self)
+        self.assertEqual((174.0, GARMIN_LIMITS), (found.threshold, found.limits))
+
+    def test_pace_and_power_are_the_editors_values(self) -> None:
+        pace = self.adopt(value="pace", shown=256)["threshold_receipt"]
+        self.assertTrue(pace["text"].startswith("LT2 4:16 /km"))
+        with self.manager.reader() as db:
+            stored = self.zones.effective_on(
+                db, ZoneConfigurationMetric.PACE, Sport.RUN, indoor=False
+            )
+        # 256 s per km is 1000 / 256 = 3.906 m/s.
+        self.assertAlmostEqual(3.906, getattr(stored, "threshold", 0.0), places=3)
+        ride = self.adopt(
+            sport="ride",
+            source="critical_power",
+            value="power",
+            shown=271,
+            confirm_deviation=True,
+        )["threshold_receipt"]
+        self.assertTrue(ride["text"].startswith("FTP 271 W"))
+
+    def test_the_threshold_changes_own_refusals_are_not_zone_limit_errors(self) -> None:
+        self.lt1_store.save(Sport.RUN, 160.0, ORIGIN_MEASURED)
+        with self.assertRaises(AppError) as raised:
+            self.adopt(155, confirm_deviation=True)
+        self.assertEqual(
+            (400, "Die LSHF muss über der ersten Schwelle (160 bpm) liegen.", None),
+            (raised.exception.status, str(raised.exception), raised.exception.reason),
+        )
+        # A local maximum below the new LT2 is refused with its own message and
+        # nothing is stored; before #4518 this was the 409 lt2_zone_limits.
+        local_hr(
+            self, threshold=165, maximum=168, limits=[130, 145, 155, 165, 166, 168]
+        )
+        with self.assertRaises(AppError) as raised:
+            self.adopt(174, replace_local=True, confirm_deviation=True)
+        self.assertEqual(
+            (400, "Die maximale Herzfrequenz darf nicht unter der LSHF liegen."),
+            (raised.exception.status, str(raised.exception)),
+        )
+        self.assertEqual(165.0, local(self).threshold)
 
 
 GOOD_DFA = {
@@ -938,15 +1078,17 @@ class OfferServiceTests(unittest.TestCase):
                 percent=[80, 89, 94, 100, 110],
             )
         )
+        self.changer = Mock(**{"change.return_value": RECEIPT})
         self.service = SecondThresholdService(
             self.manager,
-            Mock(**{"get.return_value": {}}),
+            MagicMock(**{"get.return_value": {}}),
             Mock(),
             lambda _days: [],
             lambda: TODAY,
             zones=lambda: self.zones,
             key_values=KeyValueRepository(lambda: "2026-11-16T18:00:00+00:00"),
             threshold_values=lambda: self.values,
+            threshold_change=lambda: self.changer,
         )
         self.service.estimates = lambda: offer_estimates(dfa=GOOD_DFA)  # type: ignore[method-assign]
 
@@ -976,10 +1118,13 @@ class OfferServiceTests(unittest.TestCase):
         with self.assertRaises(AppError) as raised:
             self.service.adopt({**offer["adopt"], "shown": 171})
         self.assertEqual(raised.exception.reason, "lt2_changed")
+        self.changer.change.assert_not_called()
         self.service.adopt(offer["adopt"])
-        (saved,) = self.zones.saved
-        self.assertEqual(
-            (saved["threshold"], saved["threshold_origin"]), (168, "garmin")
+        self.changer.change.assert_called_once_with(
+            ANY,
+            {"run": {"lt2_hr": 168}},
+            threshold_origin="garmin",
+            estimate={"method": "garmin"},
         )
 
     def test_the_dismiss_route_needs_session_and_csrf_and_answers_the_offers(
@@ -1034,6 +1179,11 @@ class GarminThresholdStoreTests(unittest.TestCase):
             today=lambda: TODAY,
             effective_zone=effective_zone_configuration,
             on_change=lambda: None,
+            default_limits={
+                "power": POWER_ZONE_LIMITS,
+                "heart_rate": HR_ZONE_LIMITS,
+                "pace": PACE_ZONE_LIMITS,
+            },
         )
         day = TODAY - timedelta(days=3)
         self.observations = (
@@ -1152,15 +1302,43 @@ class GarminThresholdStoreTests(unittest.TestCase):
         settings = self.settings()
         return settings.pace_zone(speed / settings.threshold_pace * 100)
 
+    def threshold_change(self):
+        """The use case over the zones in effect, as the wiring builds it."""
+
+        def resolved(sport, day):
+            return ZoneSettings.from_configurations(
+                self.zones.configurations(), sport, day=day
+            )
+
+        return ThresholdChange(
+            self.manager,
+            KeyValueRepository(lambda: STORE_NOW),
+            zones=lambda: self.zones,
+            first_thresholds=lambda: FirstThresholdStore(
+                self.manager,
+                lambda: STORE_NOW,
+                lambda: TODAY,
+                legacy=lambda _db: (None, ""),
+                zones_on=resolved,
+            ),
+            thresholds_on=resolved,
+            today=lambda: TODAY,
+            easy_cap_bpm=lambda *_args: None,
+            stale_runs=lambda _db: set(),
+            export_fields=lambda _db: frozenset(),
+            on_change=lambda: None,
+        )
+
     def adopt(self, garmin=None, estimates=None, step_test=None, **payload):
         service = SecondThresholdService(
             self.manager,
-            Mock(**{"get.return_value": {}}),
+            MagicMock(**{"get.return_value": {}}),
             Mock(),
             lambda _days: [],
             lambda: TODAY,
             zones=lambda: self.zones,
             threshold_values=lambda: {"garmin": garmin or {}},
+            threshold_change=self.threshold_change,
         )
         service.estimates = lambda: estimates or offer_estimates()  # type: ignore[method-assign]
         handler = Mock()
@@ -1258,7 +1436,7 @@ class GarminThresholdStoreTests(unittest.TestCase):
             (pace.threshold, pace.percent_limits, pace.threshold_origin),
             (4.0, (77.5, 87.7, 94.3, 100, 103.4, 111.5, 999), "critical_speed"),
         )
-        self.assertEqual(body["configuration"]["threshold_origin"], "critical_speed")
+        self.assertTrue(body["threshold_receipt"]["text"].startswith("LT2 4:10 /km"))
 
     def max_hr_observations(self):
         # Garmin's max HR (195) differs from the watch set's maximum (192).

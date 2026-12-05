@@ -670,26 +670,11 @@ class ProfileService:
             raise AppError(503, "Die Schwellen sind nicht verfügbar.")
         return self._threshold_change()
 
-    def set_first_threshold(self, bpm: str, origin: str) -> dict[str, str]:
-        """Store a run LT1 (bpm) with its origin from today in the dated store."""
-        with self.mutation_coordinator, self._manager.unit_of_work() as db:
-            changes = {FIRST_THRESHOLD_FIELD: bpm, FIRST_THRESHOLD_ORIGIN_FIELD: origin}
-            self._save_first_threshold(db, changes, self.get_from_db(db), adopted=True)
-            return self.get_from_db(db)
-
     def _save_first_threshold(
-        self,
-        db: Any,
-        changes: Mapping[str, Any],
-        current: Mapping[str, str],
-        *,
-        adopted: bool = False,
+        self, db: Any, changes: Mapping[str, Any], current: Mapping[str, str]
     ) -> str:
-        """Store a changed run LT1 of ``changes`` from today; returns its hint.
-
-        An edit goes through the threshold change use case (#4524); an adopted
-        estimate still goes to the dated store until #4518 moves it there.
-        """
+        """Store a changed run LT1 of ``changes`` from today through the
+        threshold change use case (#4524); returns its hint."""
         if not {FIRST_THRESHOLD_FIELD, FIRST_THRESHOLD_ORIGIN_FIELD} & set(changes):
             return ""
         merged = _origin_after_edit({**current, **changes}, current)
@@ -699,13 +684,6 @@ class ProfileService:
             return ""
         bpm = first_threshold_bpm(value[FIRST_THRESHOLD_FIELD])
         origin = value[FIRST_THRESHOLD_ORIGIN_FIELD]
-        if adopted:
-            if self._first_thresholds is None:
-                raise AppError(503, "Die erste Schwelle ist nicht verfügbar.")
-            saved = self._first_thresholds().save_in_transaction(
-                db, Sport.RUN, bpm, origin
-            )
-            return str(saved["hint"])
         receipt = self._changer().change(
             db,
             {Sport.RUN.value: {"lt1_hr": bpm}},

@@ -1936,6 +1936,9 @@ async function adoptStepTestValue(activityId, row, button) {
     const result = await api("/api/profile/first-threshold/adopt", { method: "POST", body: JSON.stringify({ step_test: activityId, heart_rate_bpm: row.adopt.heart_rate_bpm, ...(replacesMeasured ? { replace_measured: true } : {}) }) });
     applyAdoptedFirstThreshold(result);
     invalidateContextPreview();
+    // The zone receipt is out of view here; its undo stays in Zonen & Schwellen.
+    const receipt = result.threshold_receipt;
+    if (receipt?.text) showZoneReceipt(`Stufentest: ${receipt.text}`, receipt.changes, receipt);
     toast(result.adopted === false ? "Wert aus dem Stufentest ist bereits übernommen" : "Erste Schwelle übernommen");
     await load();
   } catch (error) { toast(error.message, true); }

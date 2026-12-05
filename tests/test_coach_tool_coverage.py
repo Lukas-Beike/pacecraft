@@ -2896,13 +2896,18 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 ["local_zones"],
                 message="Ersetze meine Schwelle durch die DFA-Schätzung von 172.",
             )
-            self.assertEqual(
-                (172, "dfa_alpha1"),
-                (
-                    adopted["configuration"]["threshold"],
-                    adopted["configuration"]["threshold_origin"],
-                ),
-            )
+            # #4518: through the threshold change; its receipt names what moved
+            # and leaves the undo batch to the turn.
+            receipt = adopted["threshold_receipt"]
+            self.assertTrue(receipt["text"].startswith("LT2 172 bpm · HF-Zonen"))
+            self.assertNotIn("changes", receipt)
+            self.assertNotIn("status", adopted)
+            (own,) = [
+                entry
+                for entry in zones().read()["configurations"]
+                if entry["source"] == "local" and entry["threshold"] == 172
+            ]
+            self.assertEqual("dfa_alpha1", own["threshold_origin"])
             # The same adoption again records nothing and shows no receipt.
             repeated = self.run_tool(
                 "save_zones",
@@ -2916,9 +2921,8 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 ["local_zones"],
                 message="Übernimm die DFA-Schätzung von 172 noch einmal.",
             )
-            self.assertEqual(
-                ("unchanged", None), (repeated["status"], repeated["change"])
-            )
+            self.assertEqual("unchanged", repeated["status"])
+            self.assertNotIn("threshold_receipt", repeated)
             # Its first-threshold adoption saves the profile: the profile lock
             # is taken before the turn's writer lease.
             self.assertIn("save_zones", PROFILE_MUTATING_TOOLS)
@@ -2932,6 +2936,10 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             self.assertEqual(
                 ("150", None), (first["first_threshold_bpm"], first.get("status"))
             )
+            self.assertTrue(
+                first["threshold_receipt"]["text"].startswith("LT1 150 bpm")
+            )
+            self.assertNotIn("changes", first["threshold_receipt"])
             again = self.run_tool(
                 "save_zones",
                 {"action": "adopt_first_threshold", "shown": 88.0},
@@ -2941,7 +2949,7 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             self.assertEqual("unchanged", again["status"])
         removed = self.run_tool(
             "delete_zones",
-            {"key": adopted["configuration"]["key"]},
+            {"key": own["key"]},
             ["local_zones"],
             message="Entferne die übernommene Schwelle wieder.",
         )

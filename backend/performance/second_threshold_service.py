@@ -4,9 +4,10 @@ Garmin's LT2 stays where it is (the current metrics); this service adds the two
 local estimates beside it: DFA-a1 at 0.5 for runs (heart rate, and the pace at
 that heart rate from the athlete's own steady runs, card M9) and critical speed
 or power over 42 days (card M4). The profile and the Coach read them; only the
-athlete's explicit adoption (``adopt``) writes, one value at a time (F8), as a
-local zone configuration valid from today with its origin, through the zone
-save path with its receipt and undo. Nothing is adopted automatically. The
+athlete's explicit adoption (``adopt``) writes, one value at a time (F8), as the
+LT2 valid from today with its origin, method and window, through the threshold
+change use case (#4518) with its receipt and undo. Nothing is adopted
+automatically. The
 open offers of a new LT1 or LT2 (``offers``, #4135) and their dismissal live here
 too; Garmin's LT2 value is adopted the same way, as a local value.
 """
@@ -25,6 +26,7 @@ from backend.activities.zone_settings import (
     POWER_ZONE_LIMITS,
     effective_zone_configuration,
 )
+from backend.athlete.threshold_change import FTP, LT2_HR, LT2_PACE, ThresholdChange
 from backend.canonical.domain_records import ZoneConfiguration
 from backend.canonical.first_threshold import stored_bpm
 from backend.canonical.vocabulary import ProviderId, Sport, ZoneConfigurationMetric
@@ -62,6 +64,8 @@ _VALUES: dict[str, tuple[str, ZoneConfigurationMetric, str, str]] = {
     "pace": ("pace_seconds_per_km", ZoneConfigurationMetric.PACE, "Pace", "s/km"),
     "power": ("power_w", ZoneConfigurationMetric.POWER, "Leistung", "W"),
 }
+# The threshold change's field of each adoptable value: bpm, s/km and W.
+_THRESHOLD_FIELDS = {"heart_rate": LT2_HR, "pace": LT2_PACE, "power": FTP}
 # The run step test's LT2 (#3833), adopted with the DFA-a1 origin.
 STEP_TEST_SOURCE = "step_test"
 # The standard zones in effect without a configuration, in percent of the
@@ -95,7 +99,9 @@ class SecondThresholdService:
         key_values: Any = None,
         lt1_estimate: Callable[[], Mapping[str, Any] | None] | None = None,
         threshold_values: Callable[[], Mapping[str, Any]] | None = None,
+        threshold_change: Callable[[], ThresholdChange] | None = None,
     ) -> None:
+        self._threshold_change = threshold_change
         # The LT1 estimate as shown and ``threshold_offers.threshold_values`` (#4135).
         self._lt1_estimate = lt1_estimate
         self._threshold_values = threshold_values
@@ -216,9 +222,10 @@ class SecondThresholdService:
         ``step_test`` takes the good LT2 of the run step test ``activity_id``
         (#3833), read by ``step_test``; it is stored with the origin ``dfa_alpha1``.
         ``garmin`` takes Garmin's LT2 value as its offer shows it (#4135) and stores
-        it as a local value with the origin ``garmin``.
+        it as a local value with the origin ``garmin``. The result is
+        ``{"threshold_receipt": ...}``, the threshold change's receipt.
         """
-        if self._zones is None:
+        if self._zones is None or self._threshold_change is None:
             raise AppError(503, "Die Zonen sind nicht verfügbar.")
         sport, source, value = (
             str(payload.get(key) or "") for key in ("sport", "source", "value")
@@ -245,25 +252,22 @@ class SecondThresholdService:
             1000 / number if metric is ZoneConfigurationMetric.PACE else float(number)
         )
         _check_deviation(current, threshold, payload, label, number, unit)
-        try:
-            receipt: dict[str, Any] = zones.save_adopted(
-                _adopted(
-                    current,
-                    sport,
-                    metric,
-                    threshold,
-                    "dfa_alpha1" if tested else source,
-                )
+        basis = {
+            key: estimate[key] for key in ("window_days", "sessions") if key in estimate
+        }
+        if tested:
+            basis["activity_id"] = str(payload["activity_id"])
+        with (
+            self._profile_service.mutation_coordinator,
+            self._manager.unit_of_work() as db,
+        ):
+            receipt = self._threshold_change().change(
+                db,
+                {sport: {_THRESHOLD_FIELDS[value]: number}},
+                threshold_origin="dfa_alpha1" if tested else source,
+                estimate={"method": source, **basis},
             )
-        except AppError as exc:
-            if exc.status != 400:
-                raise
-            raise AppError(
-                409,
-                "Zonengrenzen passen nicht zur neuen Schwelle. Bitte die Zonen bearbeiten.",
-                reason="lt2_zone_limits",
-            ) from exc
-        return receipt
+        return {"threshold_receipt": receipt}
 
 
 def store_garmin_in_effect(db: Any, zones: Any, reader: Any, today: date) -> list[str]:
