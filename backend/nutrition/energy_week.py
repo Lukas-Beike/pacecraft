@@ -3,9 +3,10 @@
 Only the goal "lose" is spread. The day before a key session and the two days
 before a competition take no deficit; the week's deficit (seven times the set
 daily one) is shared evenly by the other days, each at most 1.5 times the set
-daily deficit and never deeper than the energy availability floor allows. A cap
-that binds shrinks the week's deficit; nothing is carried over. The schedule
-follows the plan, not the intake, and is recomputed with every read.
+daily deficit and never deeper than the energy availability floor (25 kcal per
+kg of fat-free mass) allows. A cap that binds shrinks the week's deficit;
+nothing is carried over. The schedule follows the plan, not the intake, and is
+recomputed with every read.
 """
 
 from __future__ import annotations
@@ -15,10 +16,12 @@ from datetime import date, timedelta
 from typing import Any, Final
 
 from backend.canonical.stored_sports import workout_sport_from_record
-from backend.nutrition.energy_guard import EA_FLOOR_KCAL_PER_KG_FFM
 from backend.nutrition.energy_inputs import EnergySources
 
 DAY_CAP_FACTOR: Final = 1.5
+# The schedule's floor (athlete decision, #4580): 25 kcal per kg fat-free mass,
+# below the energy notes' 30, so the set goal stays reachable.
+SCHEDULE_EA_FLOOR_KCAL_PER_KG_FFM: Final = 25
 # Days before a competition without a deficit (carbohydrate loading).
 COMPETITION_DAYS: Final = (1, 2)
 WEEK_DAYS: Final = 7
@@ -33,7 +36,7 @@ def availability_ceiling(
     the day's energy without sport counts."""
     if non_sport_kcal is None or not lean_mass_kg:
         return None
-    return non_sport_kcal - EA_FLOOR_KCAL_PER_KG_FFM * lean_mass_kg
+    return non_sport_kcal - SCHEDULE_EA_FLOOR_KCAL_PER_KG_FFM * lean_mass_kg
 
 
 def protected_days(

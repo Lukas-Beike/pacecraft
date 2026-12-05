@@ -1107,6 +1107,13 @@ def planned(day: str, name: str = "Lauf", **extra: Any) -> dict[str, Any]:
     }
 
 
+def thin(latest: EnergyWindow | None = None) -> list[EnergyWindow]:
+    """The windows with 100 kcal of steps and 100 of digestion, so that the
+    energy availability floor binds (the fixture's 250 + 250 does not)."""
+    found = [*windows()[:-1], latest] if latest else windows()
+    return [replace(w, neat_kcal_raw=100.0, tef_kcal=100.0) for w in found]
+
+
 def deficits(schedule: dict[str, Any]) -> list[int]:
     return [d["deficit_kcal"] for d in schedule["days"]]
 
@@ -1247,25 +1254,40 @@ class WeekScheduleTests(unittest.TestCase):
             self.assertEqual({}, protected_days(WEEK, key_units(units), set()), flag)
 
     def test_the_view_prices_the_shown_day_with_its_own_deficit(self) -> None:
-        # Monday is protected; the other six days carry 3,500 but the energy
-        # availability floor stops them: 1,838.8 resting rounded to 1,839 +
-        # 250 steps + 250 digestion - 30 x 68 kg lean mass = 299 kcal a day.
+        # Monday is protected; the other six days carry 3,500 (583 each). With
+        # little steps and digestion (100 + 100) the athlete's floor of 25 kcal
+        # per kg stops them: 1,838.8 resting + 100 + 100 - 25 x 68 kg lean mass
+        # = 339 kcal a day, 6 x 339 / 7 = 291 a day over the week. Garmin's
+        # 2,700 is the outlined source; the floor reads Katch-McArdle all the same.
         view = energy_view(
-            inputs(), windows(), garmin(), day=END, goal=LOSE, protected={WEEK[0]: KEY}
+            inputs(),
+            thin(),
+            garmin(total=2700.0),
+            day=END,
+            goal=LOSE,
+            protected={WEEK[0]: KEY},
         )
         goal = view["goal"]
-        total = row(view, "katch_mcardle")["total_kcal"]
-        self.assertEqual((500, 299), (goal["goal_kcal"], goal["effective_kcal"]))
+        total = row(view, "device")["total_kcal"]
+        self.assertEqual((500, 339), (goal["goal_kcal"], goal["effective_kcal"]))
         self.assertEqual({"kind": "availability"}, goal["reason"])
         self.assertEqual(
-            (total - 299, total - 299), (goal["target_kcal"], goal["remaining_kcal"])
+            (total - 339, total - 339), (goal["target_kcal"], goal["remaining_kcal"])
         )
-        self.assertEqual(([0, 299, 299, 299, 299, 299, 299], True, 256),
+        self.assertEqual(([0, 339, 339, 339, 339, 339, 339], True, 291),
             (deficits(goal["week"]), goal["week"]["capped"], goal["week"]["mean_kcal"]))  # fmt: skip
+        # Where the floor does not bind (250 + 250: 639 kcal) the six days share 583.
+        free = energy_view(
+            inputs(), windows(), garmin(), day=END, goal=LOSE, protected={WEEK[0]: KEY}
+        )["goal"]
+        self.assertEqual(
+            ([0, 583, 583, 583, 583, 583, 583], False, 500, {"kind": "balance"}),
+            (deficits(free["week"]), free["week"]["capped"], free["week"]["mean_kcal"], free["reason"]),
+        )  # fmt: skip
         # A protected shown day takes none; the reason names why.
         monday = energy_view(
             inputs(),
-            windows(),
+            thin(),
             garmin(),
             day=WEEK[0],
             goal=LOSE,
@@ -1321,10 +1343,12 @@ class WeekScheduleTests(unittest.TestCase):
 
     def test_the_deficit_card_compares_with_the_effective_mean(self) -> None:
         # The measured 565 kcal against the set 500 is within 150 (in); against
-        # the week's mean of 256 it is 309 above: over, mid.
-        latest = replace(window(END, 2700.0, 1850.0), store=MEASURED)
+        # the week's mean of 291 it is 274 above: over, mid. Garmin's 2,700 is
+        # the outlined source, so the floor reads Katch-McArdle's 1,838.8 + 100
+        # + 100 - 25 x 68 = 339 a day, 6 x 339 / 7 = 291.
+        latest = replace(window(END, 2700.0), store=MEASURED)
         view = energy_view(
-            inputs(), [*windows()[:-1], latest], garmin(), day=END, goal=LOSE,
+            inputs(), thin(latest), garmin(total=2700.0), day=END, goal=LOSE,
             protected={WEEK[0]: KEY},
         )  # fmt: skip
         status = view["deficit"]["goal"]
@@ -1338,60 +1362,64 @@ class WeekScheduleTests(unittest.TestCase):
             ),
         )
         flat = energy_view(
-            inputs(), [*windows()[:-1], latest], garmin(), day=END, goal=LOSE
+            inputs(), thin(latest), garmin(total=2700.0), day=END, goal=LOSE
         )
         self.assertEqual(("in", 500), (flat["deficit"]["goal"]["status"], flat["deficit"]["goal"]["effective_kcal"]))  # fmt: skip
         # Verlauf renders the period's own card: the 28 days compare with the
         # effective mean of today's week, the older diary day shown does not
         # change it, and the longer period keeps the set goal.
         older = energy_view(
-            inputs(), [*windows()[:-1], latest], garmin(), day=END - timedelta(days=14), goal=LOSE,
+            inputs(), thin(latest), garmin(total=2700.0), day=END - timedelta(days=14), goal=LOSE,
             protected={WEEK[0]: KEY},
         )  # fmt: skip
-        # The shown week is a flat one, held at the floor: 1,838.8 resting + 8
-        # learned + 250 + 250 - 2,040 = 307; today's week has Monday free of it,
-        # 6 x 307 / 7 = 263.
-        self.assertEqual(307, older["goal"]["effective_kcal"])
+        # The shown week is a flat one, held at the floor: 347 a day; today's
+        # week has Monday free of it, 6 x 339 / 7 = 291.
+        self.assertEqual(339, older["goal"]["effective_kcal"])
         for shown in (view, older):
             card = shown["fit_scale"]["28d"]["deficit"]["goal"]
             self.assertEqual(
-                (500, 263, "over"),
+                (500, 291, "over"),
                 (card["goal_kcal"], card["effective_kcal"], card["status"]),
             )
         longer = view["fit_scale"]["91d"]["deficit"]
         if longer is not None:
             self.assertEqual(500, longer["goal"]["effective_kcal"])
         # The balance of a period is compared with `goal_aim_kcal`, also without
-        # a deficit card: 263 for the 28 days, the set 500 for 91; the day
+        # a deficit card: 291 for the 28 days, the set 500 for 91; the day
         # rows of today's week with their own deficit.
         for shown in (view, older):
             fit = shown["fit_scale"]
-            self.assertEqual((263, 500), tuple(fit[k]["goal_aim_kcal"] for k in fit))
+            self.assertEqual((291, 500), tuple(fit[k]["goal_aim_kcal"] for k in fit))
             self.assertEqual(
                 {
                     day.isoformat(): kcal
-                    for day, kcal in zip(WEEK, [0, 307, 307, 307, 307, 307, 307])
+                    for day, kcal in zip(WEEK, [0, 339, 339, 339, 339, 339, 339])
                 },
                 fit["28d"]["goal_days"],
             )
             self.assertIsNone(fit["91d"]["goal_days"])
         bare = energy_view(
-            inputs(), windows(), garmin(), day=END, goal=LOSE, protected={WEEK[0]: KEY}
+            inputs(),
+            thin(),
+            garmin(total=2700.0),
+            day=END,
+            goal=LOSE,
+            protected={WEEK[0]: KEY},
         )
         self.assertIsNone(bare["fit_scale"]["28d"]["deficit"])
-        self.assertEqual(256, bare["fit_scale"]["28d"]["goal_aim_kcal"])
+        self.assertEqual(291, bare["fit_scale"]["28d"]["goal_aim_kcal"])
         none = energy_view(inputs(), windows(), garmin(), day=END)["fit_scale"]["28d"]
         self.assertEqual((None, None), (none["goal_aim_kcal"], none["goal_days"]))
 
     def test_the_floor_follows_the_latest_window_not_the_outlined_source(self) -> None:
         # Garmin's total is nearest here, so the diary outlines the device; its
         # everyday part holds the sessions of other days, so the floor reads the
-        # Katch-McArdle resting energy with the window's means as before: 299.
+        # Katch-McArdle resting energy with the window's means as before: 339.
         protected = {WEEK[0]: KEY}
         shown = [
             energy_view(
                 inputs(),
-                windows(),
+                thin(),
                 garmin(total=2700.0),
                 day=day,
                 goal=LOSE,
@@ -1402,7 +1430,7 @@ class WeekScheduleTests(unittest.TestCase):
         self.assertEqual(["device", "device"], [view["outlined"] for view in shown])
         for view in shown:
             self.assertEqual(
-                ([0, 299, 299, 299, 299, 299, 299], True),
+                ([0, 339, 339, 339, 339, 339, 339], True),
                 (deficits(view["goal"]["week"]), view["goal"]["week"]["capped"]),
             )
 
