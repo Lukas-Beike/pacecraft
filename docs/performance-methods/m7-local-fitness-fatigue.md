@@ -50,6 +50,18 @@ Athlete decisions (2026-11-06, #1726):
   `incomplete`) and `incomplete_share` (that count over all days of the
   window, 0 to 1, rounded to 3 decimals). The load-tab chart shows it as
   "N % der Tage unvollständig" only above 0.
+- The Coach load block (`current_load`, last 7 days) and the progress report
+  add `strength_load_coverage` (`sessions`, `with_load`, `reason_counts`;
+  reasons in card M6; present with a strength session in the window; the
+  progress report also lists `missing` with `session_id`, `date` and the
+  `reason` code, `current_load` keeps the counts only and carries both keys
+  only while the curve has values) and
+  `unloaded_duration_share` (present with duration without a load): the share
+  of the duration of sessions without a load (yoga and alpine ski excluded)
+  over the last 7 days (`last_7d`) and, for a longer window, over the window
+  (`window`), with `above_threshold` when either share exceeds
+  `UNLOADED_DURATION_SHARE_THRESHOLD` (0.2), so a note can say the curve
+  understates the load (#4588).
 - TrainingPeaks conventions differ: its gain is 1/τ, this app uses
   1 − e^(−1/τ), so the values differ slightly; form is computed here with
   the same day's fitness and fatigue.

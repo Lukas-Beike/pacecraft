@@ -53,6 +53,7 @@ from backend.performance.local_tss import (
     parse_normalized_graded_speed,
     rated_sessions,
     session_loads,
+    strength_gaps,
 )
 from backend.performance.session_rpe_load import FeedbackLookup, feedback_by_session
 from backend.sync.canonical_backfill import BatchReport
@@ -62,6 +63,7 @@ from backend.sync.canonical_table_reader import CanonicalTableReader
 _LOGGER = logging.getLogger("intervals_coach")
 STAGE: Final = "local_load"
 STATE_KEY: Final = "local_load_state"
+GAPS_KEY: Final = "local_load_strength_gaps"
 DERIVED_LABEL: Final = "derived"
 
 
@@ -152,7 +154,7 @@ def reconcile_local_loads(
             except TypeError, ValueError:
                 # Outside the canonical bounds (e.g. an unstopped recording):
                 # this session gets no value, the others still do.
-                load = "invalid_value"
+                load = loads[session_id] = "invalid_value"
         if not isinstance(load, LocalLoad):
             missing[load] += 1
             sport["missing"] += 1
@@ -188,6 +190,7 @@ def reconcile_local_loads(
         },
         "written": written,
         "retired": retired,
+        "strength_gaps": strength_gaps(summaries, loads, feedback or {}),
     }
 
 
@@ -243,6 +246,13 @@ class LocalLoadStage:
             ),
             speeds=lambda session_id: parse_normalized_graded_speed(
                 stored_normalized_graded_speed(db, ANALYSIS_VERSION, session_id)
+            ),
+        )
+        self._key_values.set(
+            db,
+            GAPS_KEY,
+            json.dumps(
+                counts.pop("strength_gaps"), sort_keys=True, separators=(",", ":")
             ),
         )
         self._save(
@@ -379,12 +389,27 @@ def _load_fields(load: Mapping[str, Any]) -> dict[str, Any]:
     return fields
 
 
+def stored_strength_gaps(key_values: KeyValueRepository, db: Any) -> dict[str, Any]:
+    """The last pass's reason (with calibration pairs) per strength session without a load."""
+    try:
+        gaps = json.loads(key_values.get(db, GAPS_KEY) or "{}")
+    except ValueError:
+        return {}
+    return gaps if isinstance(gaps, dict) else {}
+
+
 def with_local_loads(
     summaries: Iterable[Mapping[str, Any]],
     stored: Mapping[str, Mapping[str, Any]],
+    gaps: Callable[[], Mapping[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], ...]:
-    """Return the summaries with the stored local load in place of provider loads."""
+    """Return the summaries with the stored local load in place of provider loads.
+
+    A strength session without a stored load gets its ``load_gap`` (reason and
+    calibration pairs of the last pass) from ``gaps``, read once and only then.
+    """
     result = []
+    read: Mapping[str, Any] | None = None
     for summary in summaries:
         item = dict(summary)
         sources = dict(item.get("sources") or {})
@@ -397,6 +422,10 @@ def with_local_loads(
         if intensity is not None:
             item["intensity"] = intensity["value"]
             sources["intensity"] = DERIVED_LABEL
+        if load is None and gaps is not None and item.get("sport") == Sport.STRENGTH:
+            read = gaps() if read is None else read
+            if gap := read.get(str(item.get("id"))):
+                item["load_gap"] = gap
         item["sources"] = sources
         result.append(item)
     return tuple(result)

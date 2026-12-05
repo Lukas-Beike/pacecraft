@@ -81,7 +81,7 @@ STATES: Final = (
 )
 
 
-def _has_load(summary: Mapping[str, Any]) -> bool:
+def has_load(summary: Mapping[str, Any]) -> bool:
     try:
         return math.isfinite(float(summary.get("training_load")))  # type: ignore[arg-type]
     except TypeError, ValueError:
@@ -99,7 +99,7 @@ def _without_load(
     days: dict[str, tuple[int, list[float]]] = {}
     for summary in summaries:
         day = summary_local_date(summary, timezone)
-        if not start.isoformat() <= day <= end.isoformat() or _has_load(summary):
+        if not start.isoformat() <= day <= end.isoformat() or has_load(summary):
             continue
         _entry, au = session_load(
             summary, feedback.get(stored_activity_key(summary)), timezone

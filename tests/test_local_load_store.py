@@ -34,6 +34,7 @@ from backend.sync.local_load import (
     daily_local_loads,
     refresh_after_job,
     stored_local_loads,
+    stored_strength_gaps,
     with_local_loads,
 )
 from tests.canonical_detail_support import NOW, ZONE, add_session_record, open_manager
@@ -217,6 +218,35 @@ class LocalLoadStoreTests(unittest.TestCase):
                 {"rpe": 5, "tss_per_au": None, "pairs": 4},
             ],
         )
+
+    def test_unrated_strength_pass_stores_its_gap_and_serves_it(self) -> None:
+        add_session_record(
+            self.manager,
+            ProviderId.GARMIN,
+            "g2",
+            "act_gym",
+            sport="strength",
+            started_at="2026-09-10T17:00:00+00:00",
+            moving_duration_s=2700.0,
+        )
+        state = self._run()
+        # The count keeps its reasons only; the per-session gaps are stored apart.
+        self.assertNotIn("strength_gaps", state["counts"])
+        with self.manager.reader() as db:
+            self.assertEqual(
+                stored_strength_gaps(self.key_values, db),
+                {"act_gym": {"reason": "no_rating"}},
+            )
+            served = {
+                row["id"]: row
+                for row in with_local_loads(
+                    _Source().activity_summaries(db),
+                    stored_local_loads(db),
+                    lambda: stored_strength_gaps(self.key_values, db),
+                )
+            }
+        self.assertEqual(served["act_gym"]["load_gap"], {"reason": "no_rating"})
+        self.assertNotIn("load_gap", served["act_g1"])
 
     def test_served_heart_rate_load_marks_the_assumed_sex(self) -> None:
         def stored(inputs: dict[str, Any]) -> dict[str, Any]:

@@ -141,6 +141,9 @@ every named number the code fixes. A test fails when it is out of date.
 | `MIN_UNUSUAL` | `2` | `backend/performance/infection_hint.py` |  |
 | `LIMITS` | `'Abgeleiteter Hinweis, keine Diagnose. Hartes Training, Alkohol, Hitze, Höhe, Reisen und kurzer S... (sha256 7e8e7194)` | `backend/performance/infection_hint.py` |  |
 | `CURRENT_DAYS` | `7` | `backend/performance/load_context.py` | The days the current local values and their averages are read from. |
+| `UNLOADED_DURATION_SHARE_THRESHOLD` | `0.2` | `backend/performance/load_coverage.py` | A note is due when more than this share of the loadable duration has no load. |
+| `RECENT_DAYS` | `7` | `backend/performance/load_coverage.py` |  |
+| `REASON_NO_STORED_LOAD` | `'no_stored_load'` | `backend/performance/load_coverage.py` | A strength session without load and without a stored reason: the last pass has not covered it yet, or the store rejected its value. |
 | `METHOD_ID` | `'local-tss-load'` | `backend/performance/local_tss.py` |  |
 | `METHOD_VERSION` | `8` | `backend/performance/local_tss.py` |  |
 | `CARD` | `'M6'` | `backend/performance/local_tss.py` |  |

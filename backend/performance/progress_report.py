@@ -24,6 +24,7 @@ from backend.athlete.measurements import number
 from backend.canonical.activity_summary import summary_leading_duration_s
 from backend.performance.comparable_sessions import MIN_PEERS, equal_effort_trend
 from backend.performance.fitness_fatigue import SOURCE_LABEL, local_fitness_window
+from backend.performance.load_coverage import load_coverage
 from backend.performance.pace_at_hr import pace_at_heart_rate_trend
 from backend.performance.session_rpe_load import period_load, session_load
 from backend.performance.training_report import metric_sum, valid_zones
@@ -658,5 +659,6 @@ def weekly_progress(
             if sport in {"all", "ride", "run"}
             else {}
         ),
+        **load_coverage(in_window, start=start, end=effective_end, timezone=timezone),
         "coverage_note": "Aggregation of known local records. A week without records is unknown, not rest; the running week is incomplete. Missing loads, RPE and zone times stay unknown; AU, TSS-like load and zone seconds are never combined. No training model is applied.",
     }
