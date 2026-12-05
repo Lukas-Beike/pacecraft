@@ -46,9 +46,10 @@ os.environ.update(
         "GARMIN_FIXTURE_PATH": "",
         "CALENDAR_ICAL_URL": "",
         "COOKIE_SECURE": "false",
-        # The browser suite covers the in-app Coach; it is off by default (#4404),
-        # and the off state is shown by routing the bootstrap (navigation.spec.js).
-        "IN_APP_COACH": "on",
+        # Off as in production until 2.3.0 (#4404, #4598); a spec of the Coach
+        # itself opts in with its marker line, and run_browser_tests.py sets
+        # FIXTURE_COACH_ON=1 for its fixture.
+        "IN_APP_COACH": "on" if os.environ.get("FIXTURE_COACH_ON") == "1" else "off",
     }
 )
 sys.path.insert(0, "/app")

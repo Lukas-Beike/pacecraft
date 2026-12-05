@@ -49,6 +49,19 @@ MAX_JOBS = 2
 # hosts). A child whose every failing test names it hit the machine's limits, not a
 # test assertion; it is reported as an infrastructure error with a rerun hint.
 HOST_NETWORK_ERROR = "net::ERR_NO_BUFFER_SPACE"
+# The fixture runs with the in-app Coach off, as production does until 2.3.0; a
+# spec of the Coach itself carries this line and gets it on (#4598, #4404).
+COACH_ON_MARKER = re.compile(r"^// Fixture: in-app Coach on \(#4598\)\.$", re.MULTILINE)
+
+
+def needs_in_app_coach(path):
+    """Whether the spec at ``path`` opts its fixture into the in-app Coach."""
+    try:
+        return bool(COACH_ON_MARKER.search(path.read_text(encoding="utf-8")))
+    except OSError:
+        return False
+
+
 # A spec importing this helper pins its browser clock to --today (#3200).
 TODAY_IMPORT = re.compile(r"""require\(\s*["']\./helpers/today(?:\.js)?["']\s*\)""")
 # A spec computing a fixture-offset date reads the weekday too, against the fixture's
@@ -1159,6 +1172,11 @@ class Execution:
                 *(
                     ["--env", "FIXTURE_TODAY=" + self.args.today.isoformat()]
                     if self.args.today
+                    else []
+                ),
+                *(
+                    ["--env", "FIXTURE_COACH_ON=1"]
+                    if needs_in_app_coach(self.root / child["file"])
                     else []
                 ),
                 "--volume",

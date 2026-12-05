@@ -1,3 +1,4 @@
+// Fixture: in-app Coach on (#4598).
 const { test, expect } = require("./helpers/today");
 const { captureReadFixture, installReadFixture } = require("./read-fixture");
 const { contrastRatio, showCalendarDay } = require("./helpers/ui");

@@ -1,3 +1,4 @@
+// Fixture: in-app Coach on (#4598).
 const { test, expect } = require("@playwright/test");
 
 test("attachments can be removed, rejected and sent with an empty text draft", { tag: "@responsive" }, async ({ page }) => {
