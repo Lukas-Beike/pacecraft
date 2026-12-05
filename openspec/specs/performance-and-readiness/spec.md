@@ -1035,6 +1035,10 @@ The system SHALL compute M7 `local-fitness-fatigue` v1 on read as the exponentia
 - **WHEN** the load tab shows the curve
 - **THEN** it notes "N Einheiten ohne TSS" (or "1 Einheit ohne TSS") and, above 0, "N % der Tage unvollständig", computed over the visible days.
 
+#### Scenario: Strength load coverage under the curve
+- **WHEN** the load tab shows the curve and the period has strength sessions without a local load
+- **THEN** a collapsed line "n von m Krafteinheiten mit Belastung" lists each such session with its date and reason, and above `unloaded_duration_share.above_threshold` a warning gives the share of the week's duration without a load; the history serves `load_coverage` per window ("28d" and the served window), and a period without strength sessions shows no line.
+
 #### Scenario: Warm-up and open days
 - **WHEN** the first load day is less than 84 days old, or a day from the last sync on has no session
 - **THEN** fatigue has no value before day 14, fitness and form none before day 84, and the open day has no value while the state is held.

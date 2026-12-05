@@ -27,6 +27,7 @@ from backend.performance.current_metrics import current_weight_metric
 from backend.performance.fitness_fatigue import local_fitness_window
 from backend.performance.freshness import NO_GARMIN_SYNC_STATUS, GarminSyncStatus
 from backend.performance.garmin_canonical import GarminCanonicalMetrics
+from backend.performance.load_coverage import load_coverage
 from backend.performance.personal_recovery import personal_recovery
 from backend.performance.session_rpe_load import (
     FeedbackLookup,
@@ -345,7 +346,21 @@ class PublicPerformanceStateService:
             None if self._now is None else self._now().isoformat(timespec="seconds")
         )
         open_from = complete_before(today, inputs.activities_synced_at, timezone)
+        # The 4 Wochen view reads the base window, so both windows are served.
+        coverage = {
+            f"{period}d": served
+            for period in sorted({28, days})
+            if (
+                served := load_coverage(
+                    summaries,
+                    start=today - timedelta(days=period - 1),
+                    end=today,
+                    timezone=timezone,
+                )
+            )
+        }
         return {
+            **({"load_coverage": coverage} if coverage else {}),
             "session_rpe_load": session_rpe_load(
                 summaries,
                 feedback,
