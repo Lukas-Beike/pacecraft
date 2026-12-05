@@ -191,9 +191,9 @@ still hold work when:
 
 Restart a flagged lane with a message naming its next item (it starts a new
 run), or report it to the athlete when a restart fails. Report, never
-restart, a run the athlete stopped. On 2026-11-15 lane
-L20's run ended after 3 seconds and sat idle with open work for almost 3 hours,
-unseen by checks that read only its messages (#3352).
+restart, a run the athlete stopped. A Dependabot Python runtime PR closed
+unmerged needs a tracking issue (#4570).
+Lane L20's run ended after 3 s and sat idle 3 h, unseen (#3352).
 Nudge a lane that has stalled without a stated reason; answer questions or put
 them to the athlete as deliver-issue's "Working with the athlete" says (one
 decision per question), within [Athlete questions](#athlete-questions). A lane is settled when its queue is

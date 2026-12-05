@@ -51,3 +51,12 @@ every shard: supersede it with one PR that also sets `version` and the
 digest (`docker buildx imagetools inspect <image>`, the top-level `Digest`), then
 install the new Chromium locally (`node node_modules/@playwright/test/cli.js install
 chromium`) for a native run (#3332).
+
+A Dependabot PR for the Python base image (the `python:*-slim` tag of the
+Dockerfile) or for a CI `python-version` that is closed unmerged always leaves a
+tracking issue, filed before or when it is closed, naming the blocker and the
+next step. A closed bump without one left the runtime on Python 3.14 for about
+two months after 3.15.0 (#4570, #4561). Dependabot's pip updater picks its own
+Python (`pyenv local`); after a runtime move read one "Check for updates" log
+(`gh run view <id> --log`, the line "Dependabot is using Python version") to see
+that the lock headers it rewrites still say the runtime's version.
