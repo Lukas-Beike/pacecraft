@@ -386,7 +386,9 @@ def build_plan_guard(ctx: AppContext) -> PlanGuardServices:
             profile=lambda: ctx.athlete.profile().get(),
             today=local_date,
             thresholds=lambda: replace(
-                thresholds(), output_share=estimator.output_share
+                thresholds(),
+                output_share=estimator.output_share,
+                lt1_share=estimator.lt1_share,
             ),
             expects_strength=lambda: strength_expected(
                 str(

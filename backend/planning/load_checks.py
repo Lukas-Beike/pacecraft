@@ -80,6 +80,9 @@ class LoadThresholds:
     sex: str | None = None
     # The plan guard's own LT1 pace or power share of a sport on a day (#4526).
     output_share: Callable[[Sport, date | None], float | None] | None = None
+    # The athlete's own heart-rate LT1 share of a sport on a day, as the
+    # distribution reads it (#4578).
+    lt1_share: Callable[[Sport, Environment, date | None], float | None] | None = None
 
     def heart_rate_load(
         self, settings: ZoneSettings
@@ -104,13 +107,18 @@ class LoadThresholds:
         """Thresholds of a sport; indoor and virtual rides use the indoor FTP.
 
         With ``output_share`` the own LT1 pace or power of the day splits the
-        power and pace bands, as in the planned distribution (#4526).
+        power and pace bands, as in the planned distribution (#4526); with
+        ``lt1_share`` its own heart-rate LT1 splits the heart-rate bands (#4578).
+        Without them (adaptive replan, calendar checks) the fixed shares apply.
         """
         if self.resolver is None:
             return ZoneSettings()
         settings = self.resolver(sport, environment, day)
-        share = None if self.output_share is None else self.output_share(sport, day)
-        return settings if share is None else replace(settings, lt1_output_share=share)
+        output = None if self.output_share is None else self.output_share(sport, day)
+        if output is not None:
+            settings = replace(settings, lt1_output_share=output)
+        hr = None if self.lt1_share is None else self.lt1_share(sport, environment, day)
+        return settings if hr is None else replace(settings, lt1_share=hr)
 
 
 @dataclass(frozen=True)
