@@ -264,7 +264,7 @@ class SecondThresholdService:
                 day=self._today(),
             )
             if indoor is not None and indoor.environment is Environment.INDOOR:
-                _check_replace(indoor, payload, label)
+                _check_replace(indoor, payload, f"{label} Indoor")
         threshold = (
             1000 / number if metric is ZoneConfigurationMetric.PACE else float(number)
         )

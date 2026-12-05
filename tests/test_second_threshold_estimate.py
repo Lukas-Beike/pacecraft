@@ -848,32 +848,58 @@ class AdoptThroughThresholdChangeTests(unittest.TestCase):
         self.assertEqual([], receipt["previews"])
 
     def test_the_same_value_from_another_source_is_adopted_once(self) -> None:
-        # 174 bpm entered by hand, then the DFA-α1 row shows 174 bpm too: the
-        # adoption moves "gilt" to the estimate (#4518 review); again, nothing.
-        for origin in (None, "garmin"):
-            with self.subTest(origin=origin):
+        # 174 bpm in effect from another source, then the DFA-α1 row shows 174
+        # bpm too: the adoption moves "gilt" to the estimate (#4518 review);
+        # adopting it again changes nothing.
+        percents = [80, 90, 100, 105, 110, 999]
+        sources = {
+            "entered": lambda: local_hr(
+                self, threshold=174, percent_limits=percents[:-1]
+            ),
+            "local garmin": lambda: self.zones.save_adopted(
+                {
+                    "sport": "run",
+                    "metric": "heart_rate",
+                    "threshold": 174,
+                    "percent_limits": percents,
+                    "threshold_origin": "garmin",
+                }
+            ),
+            "provider": lambda: provider_zones(self, garmin_hr(threshold=174.0)),
+        }
+        for name, seed in sources.items():
+            with self.subTest(source=name):
                 self.setUp()
-                local_hr(
-                    self,
-                    threshold=174,
-                    percent_limits=[80, 90, 100, 105, 110],
-                    **({"threshold_origin": origin} if origin else {}),
+                seed()
+                first = self.adopt(replace_local=name == "entered")
+                self.assertEqual(1, len(first["threshold_receipt"]["changes"]))
+                found = local(self)
+                self.assertEqual(
+                    (None, "dfa_alpha1"),
+                    (found.provenance.provider, found.threshold_origin),
                 )
-                first = self.adopt(replace_local=True)["threshold_receipt"]
-                self.assertEqual(1, len(first["changes"]))
-                self.assertEqual("dfa_alpha1", local(self).threshold_origin)
                 again = self.adopt()["threshold_receipt"]
                 self.assertEqual([], again["changes"])
 
     def test_an_own_indoor_set_needs_the_confirmation_and_keeps_its_marks(
         self,
     ) -> None:
-        percents = {"percent_limits": [80, 90, 100, 105, 110]}
-        local_hr(self, threshold=170, threshold_origin="dfa_alpha1", **percents)
-        local_hr(self, threshold=165, environment="indoor", **percents)
+        percents = [80, 90, 100, 105, 110]
+        # The general set is an adopted estimate: only the indoor one is entered.
+        self.zones.save_adopted(
+            {
+                "sport": "run",
+                "metric": "heart_rate",
+                "threshold": 170,
+                "percent_limits": [*percents, 999],
+                "threshold_origin": "dfa_alpha1",
+            }
+        )
+        local_hr(self, threshold=165, environment="indoor", percent_limits=percents)
         with self.assertRaises(AppError) as raised:
             self.adopt()
         self.assertEqual("lt2_replace_local", raised.exception.reason)
+        self.assertIn("Indoor", raised.exception.message)
         self.assertEqual(170.0, local(self).threshold)
         self.adopt(replace_local=True)
         indoor = local(self, Environment.INDOOR)
