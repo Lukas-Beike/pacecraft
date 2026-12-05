@@ -174,8 +174,11 @@ test("the desktop week takes the full width until a unit is open and splits in h
   const week = page.locator(".planned-week");
   const card = page.locator(`.planned-day[data-date="${days.next}"] .planned-entry`).first();
   const box = async (locator) => locator.boundingBox();
-  // Nothing open: the agenda uses the whole calendar area.
-  await setEntryOpen(card, false);
+  // Nothing open: the agenda uses the whole calendar area. The wide week opens its first unit from today on by itself,
+  // not necessarily this one, so every open card is closed.
+  await waitForOlderSessions(page);
+  await page.evaluate(() => document.querySelectorAll(".planned-week .planned-entry[open]").forEach((element) => { element.open = false; }));
+  await expect(page.locator(".planned-week .planned-entry[open]")).toHaveCount(0);
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect.poll(async () => Math.round((await box(root)).width - (await box(week)).width)).toBe(0);
   // A unit open: the area splits in half, the pane top-aligned with the week card.
