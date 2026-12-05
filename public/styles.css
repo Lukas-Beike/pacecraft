@@ -1045,6 +1045,8 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 @container (max-width: 12rem) {
   .planned-session-header { grid-template-columns: calc(.9rem * 2.1) minmax(0, 1fr); }
   .planned-session-value { grid-column: 2; grid-row: auto; justify-items: start; }
+  /* Only a word that fits no line breaks here, not one that would fit the next line ("fue-ling"). */
+  .planned-session-title { hyphens: manual; }
 }
 .planned-session-value strong { color: var(--ink); font-size: .85rem; font-weight: 650; }
 .planned-session-metrics { color: var(--muted); font-size: .75rem; }
