@@ -292,6 +292,20 @@ class ThreadModelRuleHookTests(unittest.TestCase):
                 ),
                 2,
             ),
+            # A level given as a container is refused, whatever it holds.
+            (project("t3_project_update", {"effort": {"value": "low"}}), 2),
+            (project("t3_project_update", {"effort": ["low"]}), 2),
+            (project("t3_project_update", {"ultracode": {"on": False}}), 2),
+            # `ultracode` is on unless it is plainly false; other keys of an item count.
+            (project("t3_project_update", {"ultracode": "yes"}), 2),
+            (project("t3_project_update", {"ultracode": 1}), 2),
+            (project("t3_project_update", {"ultracode": "False"}), 0),
+            (
+                project(
+                    "t3_project_update", [{"id": "mode", "value": "x", "effort": "max"}]
+                ),
+                2,
+            ),
         ]
         for payload, code in cases:
             with self.subTest(payload=payload):
@@ -299,6 +313,11 @@ class ThreadModelRuleHookTests(unittest.TestCase):
         # A project call without a default selection passes: nothing to cap.
         plain = {"tool_name": "mcp__t3-code__t3_project_update", "tool_input": {}}
         self.assertEqual(run_hook(plain, rule).returncode, 0)
+        # The cap holds without the rule file; a launch still needs it.
+        for broken in ("{", "[]"):
+            self.assertEqual(run_hook(agent(effort="low"), broken).returncode, 0)
+            self.assertEqual(run_hook(agent(effort="max"), broken).returncode, 2)
+            self.assertEqual(run_hook(launch("opus"), broken).returncode, 2)
 
     def test_create_threads_checks_the_gemini_thought_level_of_every_target(self):
         def threads(*levels):

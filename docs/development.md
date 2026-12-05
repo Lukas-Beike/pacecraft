@@ -59,8 +59,10 @@ orchestrator arms its PRs). `delegate_task` and `t3_thread_configure` are held t
 the effort cap only, with no model list and no runtime mode (#4666); so are
 `t3_project_create` and `t3_project_update` (the default model selection every new
 thread of the project inherits) and the native `Agent` tool's `effort` (#4695).
-The `ultracode` option switched on, a level word above the cap under any option id
-and options nested too deeply to read are refused. After each `t3_thread_read`,
+The `ultracode` option unless it is false, a level word above the cap under any
+option id, a level given as a list or mapping and options nested too deeply to read
+are refused. Not covered: the `Workflow` tool's subagent effort inside its script
+and an agent definition's `effort:` frontmatter. After each `t3_thread_read`,
 `scripts/hooks/orchestrator_question_flag.py` notes a lane item that was cut
 off or an `ORCHESTRATOR:` question no later message answers.
 The hooks in `.claude/settings.json` run in exec form (`python` with
