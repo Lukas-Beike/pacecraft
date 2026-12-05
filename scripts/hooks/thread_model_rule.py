@@ -23,6 +23,7 @@ RULE_FILE = Path(__file__).with_name("thread-model-rule.json")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 EFFORT_OPTIONS = ("effort", "thought_level")
 CAP = "high"
+ABOVE_CAP = EFFORTS[EFFORTS.index(CAP) + 1 :]
 
 
 def load_rule(path=RULE_FILE):
@@ -42,20 +43,29 @@ def load_rule(path=RULE_FILE):
 def _effort(options):
     """The effort a launch asks for: the option named `effort` (Claude) or
     `thought_level` (Gemini). The highest level named counts; a word outside
-    the scale is returned as it stands and refused."""
+    the scale is returned as it stands and refused. A level above the cap in
+    any other option, whatever its id, counts too: the cap holds for every
+    model, so a spelling this hook does not know cannot get past it."""
     if isinstance(options, dict):
-        values = [options.get(name) for name in EFFORT_OPTIONS]
+        pairs = list(options.items())
     elif isinstance(options, list):
-        values = [
-            item.get("value")
+        pairs = [
+            (item.get("id"), item.get("value"))
             for item in options
-            if isinstance(item, dict) and item.get("id") in EFFORT_OPTIONS
+            if isinstance(item, dict)
         ]
     else:
-        values = []
-    levels = [str(value).lower() for value in values if value is not None]
+        pairs = [(None, options)]
+    levels = [
+        str(value).lower()
+        for name, value in pairs
+        if value is not None
+        and (name in EFFORT_OPTIONS or str(value).lower() in ABOVE_CAP)
+    ]
     unknown = next((level for level in levels if level not in EFFORTS), None)
-    return unknown or max(levels, key=EFFORTS.index, default=None)
+    return (
+        unknown if unknown is not None else max(levels, key=EFFORTS.index, default=None)
+    )
 
 
 def requested(tool_name, tool_input):

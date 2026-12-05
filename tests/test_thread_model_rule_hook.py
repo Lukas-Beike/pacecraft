@@ -101,6 +101,18 @@ class ThreadModelRuleHookTests(unittest.TestCase):
             (gemini("low", effort="high"), 0),
             (gemini("high", model="gemini-4-flash"), 2),
             (gemini("extreme"), 2),
+            # An empty level is refused, not a crash; the highest of several wins
+            # in either order; a level above the cap under an id the hook does not
+            # know is refused too, and an unrelated option value passes.
+            (gemini(""), 2),
+            (launch("claude-opus-5-5", ""), 2),
+            (gemini("xhigh", effort="low"), 2),
+            (gemini("high", thoughtLevel="xhigh"), 2),
+            (gemini("high", thinking_level="MAX", form="mapping"), 2),
+            (gemini("high", fastMode=False, thinking=True), 0),
+            # No model named: the strictest limit applies to the level.
+            (gemini("high", model=None), 0),
+            (gemini("xhigh", model=None), 2),
         ):
             with self.subTest(payload=payload):
                 self.assertEqual(run_hook(payload, rule).returncode, code)
@@ -138,6 +150,27 @@ class ThreadModelRuleHookTests(unittest.TestCase):
             },
         }
         self.assertEqual(run_hook(payload, OPUS_LOW).returncode, 2)
+
+    def test_create_threads_checks_the_gemini_thought_level_of_every_target(self):
+        def threads(*levels):
+            return {
+                "tool_name": "mcp__t3-code__create_threads",
+                "tool_input": {
+                    "threads": [
+                        {
+                            "target": {
+                                "model": "gemini-4-hydrogen",
+                                "options": [{"id": "thought_level", "value": level}],
+                            }
+                        }
+                        for level in levels
+                    ]
+                },
+            }
+
+        rule = RULE.read_text(encoding="utf-8")
+        self.assertEqual(run_hook(threads("high", "medium"), rule).returncode, 0)
+        self.assertEqual(run_hook(threads("high", "xhigh"), rule).returncode, 2)
 
     def test_malformed_launch_input_fails_closed(self):
         for tool_input in ({"threads": ["x"]}, {"threads": [{"target": "x"}]}):
