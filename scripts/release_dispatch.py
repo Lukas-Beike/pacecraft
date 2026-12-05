@@ -432,10 +432,32 @@ def publish_state(version: str) -> tuple[str, str]:
     return state, f"run {run['databaseId']} {run['conclusion']}"
 
 
+def next_step(version: str, links: list[tuple[str, str]]) -> str:
+    """What to do next, read from the links alone: after a restart of the host
+    that ran `follow`, rerunning `follow` is the whole recovery (#4572)."""
+    again = f"python scripts/release_dispatch.py follow --version {version}"
+    for state, text in links:
+        if state == "failed":
+            return f"next: fix {text}, then rerun `{again}`; never dispatch again"
+    for state, text in links:
+        if state == "pending":
+            return (
+                f"next: waiting for {text}; resume with `{again} --wait`, never "
+                "`dispatch` (a release in flight cannot be dispatched twice)"
+            )
+    return f"next: release {version} is published; follow has nothing more to do"
+
+
 def follow(version: str | None, since: str | None) -> int:
+    inferred = version is None
     version = version or newest_version(since)
     if not version:
         print("pending version PR: none found yet")
+        print(
+            "next: `gh run list --workflow daily-release.yml --limit 3` names an "
+            "active run to wait for with `follow --wait`; with none, no release was "
+            "dispatched yet and `dispatch` is safe (it refuses a taken version)"
+        )
         return 3
     links: list[tuple[str, str]] = []
     pr = None
@@ -458,6 +480,12 @@ def follow(version: str | None, since: str | None) -> int:
         print(f"{state} {text}")
     if links[0][0] == "ok":
         print(contains_line(version))
+    print(next_step(version, links))
+    if inferred:
+        print(
+            f"note: {version} is the newest version PR; a newer release whose version "
+            "PR does not exist yet is followed with --since <time printed by dispatch>"
+        )
     states = {state for state, _ in links}
     if "failed" in states:
         return 1
