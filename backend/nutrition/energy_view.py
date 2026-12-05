@@ -1121,15 +1121,15 @@ def _add_learned(
 ) -> None:
     """Each formula row with an estimate carries its learned everyday term
     (#3577, #3723): a split part of its own and in the day total. Once
-    ``checked`` and qualified (#3689) it counts with its sign, a negative one
-    as a reduction; until then the provisional point estimate floored at 0,
-    marked ``learned_provisional``."""
+    ``checked`` and qualified (#3689) it counts as taken over; until then as
+    the provisional point estimate, marked ``learned_provisional``. Either
+    counts with its sign, a negative one as a reduction (#4553)."""
     for row in rows:
         fit = learned.get(str(row["source"]))
         if fit is None or row["split"] is None:
             continue
         applied = bool(checked) and fit.qualified
-        kcal = _learned_kcal(fit, applied)
+        kcal = round(fit.kcal)
         row["split"] = {
             **row["split"],
             "learned_kcal": kcal,
@@ -1440,23 +1440,16 @@ def _fit_scale(
     }
 
 
-def _learned_kcal(fit: LearnedEveryday, applied: bool) -> int:
-    """The learned everyday a formula row counts (#3723): an applied term with
-    its sign, else the provisional point estimate floored at 0."""
-    kcal = round(fit.kcal)
-    return kcal if applied else max(0, kcal)
-
-
 def _with_learned(
     source: dict[str, Any], fit: LearnedEveryday | None
 ) -> dict[str, Any]:
-    """A source-card formula row with its 'mit Alltag' total (#3723): the
-    qualified term applies here before the athlete's check."""
+    """A source-card formula row with its 'mit Alltag' total (#3723): its
+    learned term with its sign, provisional or qualified (#4553)."""
     if fit is None or source["total_kcal"] is None:
         return source
     return {
         **source,
-        "learned_total_kcal": source["total_kcal"] + _learned_kcal(fit, fit.qualified),
+        "learned_total_kcal": source["total_kcal"] + round(fit.kcal),
         "learned_qualified": fit.qualified,
     }
 
