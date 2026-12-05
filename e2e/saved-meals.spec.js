@@ -81,6 +81,33 @@ test("@responsive a meal composed of a saved product is logged with the server's
   await expect(page.locator(".nutrition-card", { hasText: "Mein Müsli" })).toContainText("185 kcal");
 });
 
+// #4610: a meal of a food and an estimate without a product is logged with the estimate's values and its flag.
+test("@responsive an estimate is added to a composed meal and logged flagged as estimated", async ({ page }) => {
+  await page.goto("/#nutrition/products");
+  await expect(page.locator("#appShell")).toBeVisible();
+  await openTemplates(page);
+  await page.getByRole("button", { name: "Mahlzeit zusammenstellen" }).click();
+  const dialog = page.locator("#nutritionTemplateDialog");
+  await dialog.getByLabel("Name").fill("Pasta Schätzung");
+  await dialog.getByRole("button", { name: "Schätzung hinzufügen" }).click();
+  const estimate = dialog.locator("fieldset", { hasText: "Mengen nur geschätzt" });
+  await estimate.getByLabel("Name").fill("Tomatensoße (Restaurant)");
+  await estimate.getByLabel("kcal").fill("180");
+  await estimate.getByLabel("Kohlenhydrate (g)").fill("14");
+  await estimate.getByLabel("Fett (g)").fill("11");
+  await estimate.getByRole("button", { name: "Hinzufügen" }).click();
+  await expect(estimate).toHaveCount(0);
+  const row = dialog.locator(".edit-row", { hasText: "Tomatensoße (Restaurant)" });
+  await expect(row.locator(".estimate-chip")).toHaveText("Schätzung");
+  await dialog.getByRole("button", { name: "Eintragen" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#nutritionProductStatus")).toContainText("Mahlzeit eingetragen.");
+  await page.goto("/#nutrition/diary");
+  const card = page.locator(".nutrition-card", { hasText: "Pasta Schätzung" });
+  await expect(card).toContainText("180 kcal");
+  await expect(card).toContainText("Menge geschätzt");
+});
+
 // #4304: "+ Mahlzeit" sits under the diary day, empty or not. Its sheet logs a searched product or database
 // food with its amount, or a saved meal, as a new meal of the chosen type on the shown day.
 test("@responsive + Mahlzeit logs a searched food or a saved meal on the shown day", async ({ page }) => {

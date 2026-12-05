@@ -153,12 +153,29 @@ function openNutritionTemplateFromEntry(item) {
   showAccessibleDialog(ui.dialog);
 }
 
-// The components of a composed meal, as the server takes them; never a nutrient value.
+// An estimated component, as the server takes it (the MCP tool's "estimate" kind): the values are the
+// portion's own, an empty macro stays unknown.
+function nutritionEstimateComponent(name, kcal, carbs, protein, fat) {
+  const macro = (text) => (String(text).trim() === "" ? null : Number(text));
+  return { kind: "estimate", name: String(name).trim(), amount: 1, unit: "portion", kcal: Number(kcal), carbs_g: macro(carbs), protein_g: macro(protein), fat_g: macro(fat) };
+}
+
+// The components of a composed meal, as the server takes them; a food never carries a nutrient value.
 function nutritionComposeComponents(rows) {
-  return rows.map((row) => ({ kind: row.key === "food_id" ? "database" : "local_product", [row.key]: row.id, amount: Number(row.amount), unit: row.unit }));
+  return rows.map((row) => row.key === "estimate" ? row.component : { kind: row.key === "food_id" ? "database" : "local_product", [row.key]: row.id, amount: Number(row.amount), unit: row.unit });
+}
+
+function nutritionComposeEstimateRow(rows, row, redraw) {
+  const remove = messageActionButton("trash", `${row.name} entfernen`);
+  remove.addEventListener("click", () => { rows.splice(rows.indexOf(row), 1); redraw(); });
+  const chip = createStatusChip("Schätzung", "estimate");
+  chip.classList.add("estimate-chip");
+  const title = h("div", null, h("strong", null, row.name), " ", chip, h("br"), h("small", null, `Schätzung · ${nutritionNumber(row.component.kcal)} kcal`));
+  return h("li", "edit-row", title, h("div", "edit-controls", h("span", null, "1 Portion"), h("div", "push", remove)));
 }
 
 function nutritionComposeRow(rows, row, redraw) {
+  if (row.key === "estimate") return nutritionComposeEstimateRow(rows, row, redraw);
   const amount = h("input", { type: "number", value: row.amount, min: 0, max: 10000, step: "any", required: true, inputMode: "decimal", "aria-label": `Menge ${row.name}` });
   amount.addEventListener("input", () => { row.amount = amount.value; });
   const remove = messageActionButton("trash", `${row.name} entfernen`);
@@ -199,16 +216,48 @@ function openNutritionCompose() {
   const log = h("button", { type: "button" }, "Eintragen");
   const keep = h("button", { type: "button", className: "secondary-button" }, "Als Mahlzeit speichern");
   const search = h("button", { type: "button", className: "secondary-button" }, "Suchen");
+  const estimate = h("button", { type: "button", className: "secondary-button" }, "Schätzung hinzufügen");
   const fields = [
     h("label", null, "Name", h("input", { name: "name", maxLength: 120, required: true, autocomplete: "off" })),
     list,
     h("label", null, "Zutat suchen", h("input", { name: "query", type: "search", autocomplete: "off", placeholder: "Name, Marke oder EAN" })),
-    search, results,
+    search, estimate, results,
     ...nutritionTemplateDayFields(nutritionSelectedDay()),
   ];
   const ui = nutritionTemplateDialog("Mahlzeit zusammenstellen", fields, keep, log);
+  // "Mengen nur geschätzt" of an added estimate flags the logged meal.
+  let uncertain = false;
   const redraw = () => list.replaceChildren(...rows.map((row) => nutritionComposeRow(rows, row, redraw)));
-  const body = () => ({ name: ui.form.elements.name.value.trim(), components: nutritionComposeComponents(rows) });
+  estimate.addEventListener("click", () => {
+    const number = (name, label, extra) => h("label", null, label, h("input", { name, type: "number", min: 0, step: "any", inputMode: "decimal", ...extra }));
+    const add = h("button", { type: "button", className: "push-button" }, "Hinzufügen");
+    const cancel = h("button", { type: "button", className: "secondary-button" }, "Abbrechen");
+    const fieldset = h("fieldset", "chip-field", h("legend", null, "Schätzung hinzufügen"),
+      h("div", "form-grid",
+        h("label", null, "Name", h("input", { name: "estimate_name", maxLength: 120, required: true, autocomplete: "off" })),
+        number("estimate_kcal", "kcal", { required: true, max: 10000 }),
+        number("estimate_carbs_g", "Kohlenhydrate (g)", { max: 1000 }),
+        number("estimate_protein_g", "Eiweiß (g)", { max: 1000 }),
+        number("estimate_fat_g", "Fett (g)", { max: 1000 })),
+      h("label", "chip", h("input", { type: "checkbox", name: "estimate_uncertain", checked: true }), h("span", null, "Mengen nur geschätzt")),
+      h("div", "dialog-actions", cancel, add));
+    const close = () => { fieldset.remove(); estimate.hidden = false; };
+    cancel.addEventListener("click", close);
+    add.addEventListener("click", () => {
+      if (![...fieldset.elements].every((control) => control.reportValidity())) return;
+      const value = (name) => fieldset.elements[name].value;
+      const component = nutritionEstimateComponent(value("estimate_name"), value("estimate_kcal"), value("estimate_carbs_g"), value("estimate_protein_g"), value("estimate_fat_g"));
+      uncertain ||= fieldset.elements.estimate_uncertain.checked;
+      rows.push({ key: "estimate", component, name: component.name });
+      close();
+      redraw();
+    });
+    fieldset.addEventListener("keydown", (event) => { if (event.key === "Enter" && event.target.tagName === "INPUT") { event.preventDefault(); add.click(); } });
+    estimate.hidden = true;
+    estimate.after(fieldset);
+    fieldset.elements.estimate_name.focus();
+  });
+  const body = () => ({ name: ui.form.elements.name.value.trim(), components: nutritionComposeComponents(rows), estimate_uncertain: uncertain && rows.some((row) => row.key === "estimate") });
   const ready = () => {
     if (!rows.length) { ui.status.textContent = "Mindestens eine Zutat."; return false; }
     return ui.form.reportValidity();
@@ -219,8 +268,8 @@ function openNutritionCompose() {
   ui.form.addEventListener("submit", (event) => event.preventDefault());
   log.addEventListener("click", () => {
     if (!ready()) return;
-    const { name, components } = body();
-    void nutritionTemplateSend(ui, "/api/nutrition/entry", { description: name, components, ...nutritionTemplateMealFields(ui.form) }, "Mahlzeit eingetragen.", log);
+    const { name, components, estimate_uncertain } = body();
+    void nutritionTemplateSend(ui, "/api/nutrition/entry", { description: name, components, ...(estimate_uncertain ? { estimate_uncertain } : {}), ...nutritionTemplateMealFields(ui.form) }, "Mahlzeit eingetragen.", log);
   });
   keep.addEventListener("click", () => {
     if (!ready()) return;
