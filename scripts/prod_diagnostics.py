@@ -124,6 +124,9 @@ class Either(tuple[Any, ...]):
 
 # What `--section` prints of a section: dotted paths of numbers and flags, and
 # state words from STATES; nothing else of the section is printed (#2779, #2781).
+# The leaves that hold a dotted version number, printed only as one (#4571).
+VERSION_PATHS = FieldNames(("python", "libraries.sqlite", "libraries.sqlcipher"))
+
 SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     # Storage and runtime health for the post-release check (#2848).
     "database": re.compile(
@@ -132,17 +135,10 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     ),
     "runtime": Either(
         (
-            # Interpreter and library versions, dotted numbers only (#4571).
-            FieldNames(
-                (
-                    "uptime_s",
-                    "malloc_arena_max",
-                    "python",
-                    "libraries.sqlite",
-                    "libraries.sqlcipher",
-                )
-            ),
-            re.compile(r"(process_memory|reader_slots|heavy_read_gate)\.[a-z_0-9]+"),
+            FieldNames(("uptime_s", "malloc_arena_max")),
+            VERSION_PATHS,
+            re.compile(r"process_memory\.[a-z_]+"),
+            re.compile(r"(reader_slots|heavy_read_gate)\.[a-z_0-9]+"),
             # Session reports, checks by verdict and resolutions: counts only (#3084).
             re.compile(
                 r"session_reports\.(reports|(checks_by_verdict|resolutions)\.[a-z_]+)"
@@ -642,8 +638,17 @@ def leaves(value: Any, path: str = "") -> list[tuple[str, Any]]:
 
 def printable(value: Any) -> bool:
     if isinstance(value, str):
-        return value in STATES or VERSION.fullmatch(value) is not None
+        return value in STATES
     return value is None or isinstance(value, int | float)
+
+
+def version_text(path: str, value: Any) -> bool:
+    """A dotted version number on one of the VERSION_PATHS leaves."""
+    return (
+        VERSION_PATHS.fullmatch(path)
+        and isinstance(value, str)
+        and VERSION.fullmatch(value) is not None
+    )
 
 
 def aged(leaf: tuple[str, Any], now: datetime) -> tuple[str, Any]:
@@ -666,7 +671,7 @@ def section_lines(
     lines = []
     for leaf in leaves(section):
         path, value = aged(leaf, now or datetime.now(UTC))
-        if allowed.fullmatch(path) and printable(value):
+        if allowed.fullmatch(path) and (printable(value) or version_text(path, value)):
             state = "FAIL" if value in FAIL_STATES else "info"
             lines.append((state, f"{name}.{path} {json.dumps(value)}"))
     return lines or [("info", f"section {name} empty")]

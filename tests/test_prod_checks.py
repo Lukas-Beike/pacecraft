@@ -894,7 +894,8 @@ class ProdChecksTests(unittest.TestCase):
     def test_runtime_versions_print_as_dotted_numbers_only(self):
         # #4571: the interpreter and library versions print; a free-text value
         # in a version field, a planted field and the platform text never do.
-        runtime = {"python": "3.15.2", "platform": "Linux-text never printed",
+        # A version-shaped string prints only on the version leaves, not on a count.
+        runtime = {"python": "3.15.2", "platform": "Linux-text never printed", "uptime_s": "1.5",
                    "libraries": {"sqlite": "3.50.4", "sqlcipher": None, "planted": "1.2.3"}}  # fmt: skip
         self.assertEqual(
             prod_diagnostics.section_lines({"runtime": runtime}, "runtime"),
