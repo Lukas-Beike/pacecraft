@@ -393,10 +393,9 @@ function profilePreferencesLine(profile) {
 // One line per profile section: what the athlete finds inside before opening it.
 function profileSummaries(profile) {
   const lines = {
-    profileSummary: [profile.name, profileSportsLabel(profile.sports), profile.timezone, profile.weather_location],
+    profileSummary: [profile.name, profileSportsLabel(profile.sports), profile.timezone, profile.weather_location, profile.sleep_target_hours ? "Schlafziel " + String(profile.sleep_target_hours).replace(".", ",") + " h" : "", profileGoalsLine(profile.coaching_style)],
     profileGoalsSummary: [profile.typical_weekly_volume, profileGoalsLine(profile.goals)],
     profileTrainingSummary: [PROFILE_TRAINING_MODEL_LABELS[profile.training_model], profilePreferencesLine(profile)],
-    profileSourcesSummary: [profile.sleep_target_hours ? `Schlafziel ${String(profile.sleep_target_hours).replace(".", ",")} h` : "", profileGoalsLine(profile.coaching_style)],
   };
   return Object.fromEntries(Object.entries(lines).map(([id, parts]) => [id, parts.filter(Boolean).join(" · ") || PROFILE_SUMMARY_EMPTY]));
 }

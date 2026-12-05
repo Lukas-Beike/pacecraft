@@ -478,7 +478,7 @@ Evidence:
 Backup/restore of local zones has no dedicated test.
 
 ### Requirement: Zones and thresholds on one page per sport
-Profil SHALL order its closed sections Person, Ziele & Woche, Zonen & Schwellen, Training, Quellen & Coach. Zonen & Schwellen SHALL show one page per sport with LT1 and LT2 on top and every zone kind of the sport below, each with its source and a "Bearbeiten" that opens the editor prefilled with the values in effect today; saving stores local values only.
+Profil SHALL order its closed sections Person, Ziele & Woche, Zonen & Schwellen, Training; the former section Quellen & Coach is dissolved, so Person holds the Schlafziel and the Coaching-Stil (same fields, same save, #4649). Zonen & Schwellen SHALL show one page per sport with LT1 and LT2 on top and every zone kind of the sport below, each with its source and a "Bearbeiten" that opens the editor prefilled with the values in effect today; saving stores local values only.
 
 #### Scenario: Thresholds
 - **WHEN** the athlete opens a sport's page
@@ -505,7 +505,7 @@ Profil SHALL order its closed sections Person, Ziele & Woche, Zonen & Schwellen,
 
 #### Scenario: Schwellen editor (#4524)
 - **WHEN** the athlete taps "Bearbeiten" on the thresholds of a sport
-- **THEN** the Schwellen editor opens there, prefilled with the values in effect: run LT1 HR, LT2 HR and LT2 pace (min/km, with the run LT1's estimate to adopt), ride LT1 HR, LT2 HR and FTP; its edits mark the profile unsaved, the profile save sends the changed ones as `thresholds` and stores them from today in one transaction with the profile, and the editor closes; a refused value keeps it open with the error. Quellen & Coach no longer holds the LT1.
+- **THEN** the Schwellen editor opens there, prefilled with the values in effect: run LT1 HR, LT2 HR and LT2 pace (min/km, with the run LT1's estimate to adopt), ride LT1 HR, LT2 HR and FTP; its edits mark the profile unsaved, the profile save sends the changed ones as `thresholds` and stores them from today in one transaction with the profile, and the editor closes; a refused value keeps it open with the error. No profile section holds the first LT1 field any more.
 
 #### Scenario: Threshold receipt (#4524)
 - **WHEN** the save changed thresholds
@@ -519,7 +519,11 @@ Profil SHALL order its closed sections Person, Ziele & Woche, Zonen & Schwellen,
 - **WHEN** the athlete opens Profil, also with a stale-threshold warning
 - **THEN** every section starts closed.
 
-Evidence: `public/settings.js::renderZoneOverview`, `public/settings.js::openZoneEditor`, `public/settings.js::renderZoneWarnings`, `public/settings.js::thresholdRows`, `public/performance-view.js::withFirstThresholds`, `public/index.html`; `tests/zone-overview.test.cjs`, `tests/analysis-presentation.test.cjs`, `e2e/zones-thresholds.spec.js`. Added evidence (#4524): `backend/athlete/threshold_change.py:ThresholdChange`, `public/settings.js::openThresholdEditor`, `public/settings.js::thresholdChanges`, `public/settings.js::showZoneReceipt`; `tests/test_threshold_change.py:test_own_percent_zones_follow_and_the_receipt_reads_as_approved`, `tests/test_threshold_change.py:test_each_heart_rate_zone_kind_moves_or_stays_by_its_rule`, `tests/test_threshold_change.py:test_taking_the_preview_over_joins_one_undo_with_the_threshold`, `tests/test_threshold_change.py:test_an_own_indoor_bpm_set_gets_a_preview_and_one_undo`, `tests/zone-overview.test.cjs`, `e2e/first-threshold-gps.spec.js`. Added evidence (#4525): `backend/athlete/threshold_change.py:ThresholdChange.pending_previews`, `backend/http_api/athlete_get.py:AthleteGetRoutes._zones`, `public/settings.js::thresholdPreviewBox`, `public/settings.js::zonePreviewLine`; `tests/test_mcp_writes.py:McpWriteTests.test_a_kept_zone_preview_waits_in_zonen_und_schwellen_until_taken_over`.
+#### Scenario: Schlafziel and Coaching-Stil in Person (#4649)
+- **WHEN** the athlete opens Person
+- **THEN** it shows "Persönliches Schlafziel (Stunden)" (`sleep_target_hours`) and "Coaching-Stil" (`coaching_style`) beside the other personal fields, its one-line summary names a set Schlafziel and Coaching-Stil, and `PUT /api/profile` sends both exactly as before; no section "Quellen & Coach" exists.
+
+Evidence: `public/settings.js::renderZoneOverview`, `public/settings.js::openZoneEditor`, `public/settings.js::renderZoneWarnings`, `public/settings.js::thresholdRows`, `public/performance-view.js::withFirstThresholds`, `public/index.html`; `tests/zone-overview.test.cjs`, `tests/analysis-presentation.test.cjs`, `e2e/zones-thresholds.spec.js`. Added evidence (#4524): `backend/athlete/threshold_change.py:ThresholdChange`, `public/settings.js::openThresholdEditor`, `public/settings.js::thresholdChanges`, `public/settings.js::showZoneReceipt`; `tests/test_threshold_change.py:test_own_percent_zones_follow_and_the_receipt_reads_as_approved`, `tests/test_threshold_change.py:test_each_heart_rate_zone_kind_moves_or_stays_by_its_rule`, `tests/test_threshold_change.py:test_taking_the_preview_over_joins_one_undo_with_the_threshold`, `tests/test_threshold_change.py:test_an_own_indoor_bpm_set_gets_a_preview_and_one_undo`, `tests/zone-overview.test.cjs`, `e2e/first-threshold-gps.spec.js`. Added evidence (#4525): `backend/athlete/threshold_change.py:ThresholdChange.pending_previews`, `backend/http_api/athlete_get.py:AthleteGetRoutes._zones`, `public/settings.js::thresholdPreviewBox`, `public/settings.js::zonePreviewLine`; `tests/test_mcp_writes.py:McpWriteTests.test_a_kept_zone_preview_waits_in_zonen_und_schwellen_until_taken_over`. Added evidence (#4649): `public/views.js::profileSummaries`; `tests/settings-hub.test.cjs`, `e2e/settings-hub.spec.js`.
 
 ### Requirement: Coach body entries
 

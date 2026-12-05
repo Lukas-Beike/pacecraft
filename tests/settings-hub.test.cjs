@@ -76,16 +76,16 @@ test("each profile section summarises itself in one line", () => {
     coaching_style: "Direkt",
   });
   assert.deepEqual(summaries, {
-    profileSummary: "Ada · Radfahren, Laufen · Europe/Berlin · Münster",
+    profileSummary: "Ada · Radfahren, Laufen · Europe/Berlin · Münster · Schlafziel 8 h · Direkt",
     profileGoalsSummary: "8 h · Ironman 70.3 im September",
     profileTrainingSummary: "Polarisiert · 2 Präferenzen",
-    profileSourcesSummary: "Schlafziel 8 h · Direkt",
   });
+  assert.equal("profileSourcesSummary" in summaries, false);
 });
 
 test("an empty profile says so in every section", () => {
   const summaries = profileSummaries({});
-  assert.deepEqual(Object.values(summaries), ["Noch nicht ausgefüllt", "Noch nicht ausgefüllt", "Noch nicht ausgefüllt", "Noch nicht ausgefüllt"]);
+  assert.deepEqual(Object.values(summaries), ["Noch nicht ausgefüllt", "Noch nicht ausgefüllt", "Noch nicht ausgefüllt"]);
 });
 
 test("long goals are cut for the one-line summary", () => {
