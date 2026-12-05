@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
 from support import (
@@ -39,6 +39,7 @@ from backend.db import snapshot_rows
 from backend.db.remote_links import RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError, DatabaseBusyError
+from backend.http_api.route_table import RouteRequest
 from backend.nutrition.food_database import FoodDatabaseService
 from backend.planning import plan_guard_service
 from backend.planning.competitions import COMPETITION_EXTERNAL_PREFIX
@@ -516,6 +517,65 @@ class McpWriteTests(unittest.TestCase):
         # The restored LT2 is a consented field: Intervals.icu gets it too.
         self.assertIs(undone["remote_untouched"], False)
         self.assertEqual(before, _threshold_view())
+
+    def test_a_kept_zone_preview_waits_in_zonen_und_schwellen_until_taken_over(
+        self,
+    ) -> None:
+        # #4525 review: own bpm zones stay with LT2 174 and are previewed scaled
+        # by 174 / 170: 130 -> 133, 145 -> 148, 155 -> 159, 166 -> 170; the top
+        # bound stays at the own maximum of 186 bpm.
+        server.APP.athlete.zones().save(
+            {
+                "sport": "run",
+                "metric": "heart_rate",
+                "threshold": 170,
+                "maximum": 186,
+                "limits": [130, 145, 155, 166, 186],
+                "from_beginning": True,
+            }
+        )
+        result = self.call(
+            "update_profile",
+            {
+                "thresholds": {"run": {"lt2_hr": 174}},
+                "_request": _request(["local_profile"]),
+            },
+        )
+        (preview,) = result["threshold_receipt"]["previews"]
+        text = "HF-Zonen bleiben: Z1 ≤ 130 → 133, Z2 ≤ 145 → 148, Z3 ≤ 155 → 159, Z4 ≤ 166 → 170"
+        self.assertEqual(text, preview["text"])
+        (waiting,) = _route("GET", "/api/zones")["threshold_previews"]
+        self.assertEqual(preview, waiting)
+        taken = _route("POST", "/api/thresholds/zones", {**waiting, "changes": []})
+        self.assertEqual("HF-Zonen angepasst", taken["text"])
+        with server.database_manager().reader() as db:
+            kept = server.APP.athlete.zones().effective_on(
+                db, HEART_RATE, Sport.RUN, indoor=False
+            )
+        self.assertEqual((133.0, 148.0, 159.0, 170.0, 186.0), kept.limits)
+        self.assertEqual([], _route("GET", "/api/zones")["threshold_previews"])
+        # A preview whose kept zones changed since is not shown.
+        result = self.call(
+            "update_profile",
+            {
+                "thresholds": {"run": {"lt2_hr": 178}},
+                "_request": _request(["local_profile"]),
+            },
+        )
+        self.assertEqual(
+            result["threshold_receipt"]["previews"],
+            _route("GET", "/api/zones")["threshold_previews"],
+        )
+        server.APP.athlete.zones().save(
+            {
+                "sport": "run",
+                "metric": "heart_rate",
+                "threshold": 178,
+                "maximum": 186,
+                "limits": [135, 150, 160, 172, 186],
+            }
+        )
+        self.assertEqual([], _route("GET", "/api/zones")["threshold_previews"])
 
     def test_an_lt1_over_mcp_is_the_athletes_own_and_its_origin_stays_read_only(
         self,
@@ -2417,6 +2477,17 @@ def _illness_sync(case: McpWriteTests) -> dict[str, Any]:
             remote_write=True,
         ),
     }
+
+
+def _route(method: str, path: str, body: Any = None) -> Any:
+    """The app route's JSON answer, after its access check."""
+    found = server.HTTP_API.route_table.match(method, path)
+    assert found is not None, path
+    route, params = found
+    handler = Mock()
+    handler.read_json.return_value = body
+    route.handle(handler, RouteRequest(path, params, {}, {}))
+    return handler.send_json.call_args.args[1]
 
 
 def _threshold_view() -> dict[str, Any]:

@@ -317,7 +317,7 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_timezone_change_never_resets_the_daily_budgets`
 
 ### Requirement: MD21 Profile, thresholds and zones over MCP
-The system SHALL offer `update_profile` and `save_zones` (`save`, `adopt_first_threshold`, `adopt_lt2`) to `full` credentials only (#4525, athlete 2026-12-04): `update_profile` takes the optional `thresholds` of `PUT /api/profile` and runs them through the one threshold change use case; `delete_zones`, `replace: true` and applying a zone preview stay in the app.
+The system SHALL offer `update_profile` and `save_zones` (`save`, `adopt_first_threshold`, `adopt_lt2`) to `full` credentials only (#4525, athlete 2026-12-04): `update_profile` takes the optional `thresholds` of `PUT /api/profile` and runs them through the one threshold change use case, which the in-app Coach is refused (`thresholds_mcp_only`); `delete_zones` and `replace: true` stay in the app, and a zone preview waits in Zonen & Schwellen, where the athlete applies it.
 
 #### Scenario: Thresholds as one profile write
 - **WHEN** a `full` credential changes the profile and the run LT1 and LT2 in one `update_profile` call
@@ -329,7 +329,11 @@ The system SHALL offer `update_profile` and `save_zones` (`save`, `adopt_first_t
 
 #### Scenario: Zones over MCP
 - **WHEN** a `full` credential saves zones, or adopts with `replace: true`
-- **THEN** the save is a tracked profile write with whole-turn undo and names the consented export, and the replace is denied as an unconfirmed delete
+- **THEN** the save is a tracked profile write with whole-turn undo and names the export of a consented metric, and the replace is denied as an unconfirmed delete
+
+#### Scenario: Zone preview of an MCP change
+- **WHEN** an MCP threshold change keeps own bpm or provider zones with a preview
+- **THEN** `GET /api/zones` lists it in `threshold_previews` while the kept zones are unchanged, Zonen & Schwellen offers "Übernehmen" through `POST /api/thresholds/zones`, and a preview whose zones changed since is not listed
 
 Evidence:
 - `backend/coach/mcp_surface.py:MCP_NOTE`
@@ -340,6 +344,9 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_thresholds_are_one_profile_write_with_their_receipt_and_undo`
 - `tests/test_mcp_writes.py:McpWriteTests.test_an_lt1_over_mcp_is_the_athletes_own_and_its_origin_stays_read_only`
 - `tests/test_mcp_writes.py:McpWriteTests.test_zones_are_saved_and_tracked_and_a_replace_stays_in_the_app`
+- `backend/athlete/threshold_change.py:ThresholdChange.pending_previews`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_kept_zone_preview_waits_in_zonen_und_schwellen_until_taken_over`
+- `tests/test_coach_profile_update.py:CoachProfileUpdateTests.test_thresholds_come_only_from_a_schreibend_mcp_call`
 
 ### Requirement: MD12 MCP write surface and its limits
 The system SHALL offer to `full` credentials ("Schreibend", #4519) the local write tools whose spec names the `full` MCP scope, `lookup_food` and `calculate_food_nutrition` within 30 calls per hour across all credentials, and a provider refresh only as MD15 caps it; `read` credentials SHALL keep the read surface only, and a write SHALL re-check its credential under the process-wide write lock.

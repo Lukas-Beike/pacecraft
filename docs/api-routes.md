@@ -2961,8 +2961,13 @@ date), `configurations` (each with `key`, `source` `local` or the provider,
 `effective` (per sport, metric and environment the configuration in effect
 today: `sport`, `metric`, `environment`, `key`), `defaults` (the standard
 zones that apply where no configuration exists: per metric `power`,
-`heart_rate` and `pace` the upper limits in percent of the threshold) and,
-only when there is one, `threshold_warnings`.
+`heart_rate` and `pace` the upper limits in percent of the threshold),
+only when there is one, `threshold_warnings`, and `threshold_previews`:
+the heart-rate zones a threshold change kept that still wait for
+"Übernehmen" (each `sport`, `environment`, `expected_after_hash`,
+`text`, as a `threshold_receipt` preview of `PUT /api/profile`, for
+`POST /api/thresholds/zones`), recomputed while the kept zones are
+unchanged.
 
 Errors: none beyond the common ones.
 
@@ -2982,8 +2987,8 @@ instead.
 
 Response: 200 `{"configuration": object, "change": object | null}`;
 `change` is the undo reference (`id`, `entity_type`, `action`,
-`after_hash`); `export` "wird an Intervals.icu übertragen" when the
-change holds a field the metric export is consented for.
+`after_hash`); `export` "wird an Intervals.icu übertragen" when a
+configuration changed whose metric the metric export is consented for.
 
 Errors: 400 "Die Zonen sind ungültig: {reason}." with the invalid field
 named in German ("Sportart", "Messgröße", "Umgebung", "Obergrenzen oder

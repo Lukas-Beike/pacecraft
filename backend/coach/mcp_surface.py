@@ -66,8 +66,9 @@ and the status archived in update_training_plan; every other delete or archive
 stays in the app. update_profile changes the profile and, with thresholds,
 the run and ride LT1, LT2 and pace or FTP from today, as the app's Schwellen
 editor does; lt1_hr takes only a value the athlete states, an estimate is
-adopted with save_zones. Applying a zone preview of its threshold_receipt,
-deleting zones and replace stay in the app. A threshold or zone the athlete
+adopted with save_zones. A zone preview of its threshold_receipt waits in
+the app: the athlete applies it in Zonen & Schwellen. Deleting zones and
+replace stay in the app. A threshold or zone the athlete
 consented to export goes to Intervals.icu as in the app; the result says so.
 apply_adaptive_replan takes the latest preview's adjustment_id
 within 30 minutes and approved: true, only after the athlete approved that

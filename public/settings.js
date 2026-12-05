@@ -435,8 +435,13 @@ let zoneEffective = [];
 let zoneDefaults = {};
 let zoneToday = "";
 let zoneSport = "ride";
+// Kept heart-rate zones a threshold change left for "Übernehmen", also one made over MCP (#4525),
+// and those the receipt shown now already offers.
+let zoneThresholdPreviews = [];
+let receiptPreviewHashes = new Set();
 
 function applyZoneData(result) {
+  zoneThresholdPreviews = result.threshold_previews || [];
   zoneConfigurations = result.configurations || [];
   zoneEffective = result.effective || [];
   zoneDefaults = result.defaults || {};
@@ -1026,7 +1031,7 @@ function renderZoneOverview() {
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", String(active));
   });
-  const boxes = [thresholdOfferBox(zoneSport), thresholdBox(zoneSport)];
+  const boxes = [thresholdOfferBox(zoneSport), thresholdBox(zoneSport), thresholdPreviewBox(zoneSport)];
   for (const metric of ZONE_SPORTS[zoneSport].kinds) {
     boxes.push(zoneKindBox(zoneSport, metric));
     // Indoor zones of their own stay visible beside the general ones.
@@ -1191,23 +1196,40 @@ function showZoneReceipt(message, changes, { hints = [], previews = [] } = {}) {
     });
     main.append(undo);
   }
-  const previewLine = (preview) => {
-    const adopt = h("button", { type: "button", className: "push-button" }, "Übernehmen");
-    const line = h("p", { dataset: { zonePreview: preview.environment || "general" } }, h("span", null, `${preview.text} `), adopt);
-    adopt.addEventListener("click", async () => {
-      setSaving(adopt, true);
-      try {
-        const result = await api("/api/thresholds/zones", { method: "POST", body: JSON.stringify({ sport: preview.sport, environment: preview.environment, expected_after_hash: preview.expected_after_hash, changes: batch }) });
-        batch = result.changes;
-        line.replaceChildren(`${result.text}.`);
-        await reloadZonesAndThresholds();
-      } catch (error) {
-        setSaving(adopt, false);
-        toast(error.message, true);
-      }
-    });
-    return line;
-  };
+  receiptPreviewHashes = new Set(previews.map((preview) => preview.expected_after_hash));
+  const previewLine = (preview) => zonePreviewLine(preview, () => batch, (result, line) => {
+    batch = result.changes;
+    line.replaceChildren(`${result.text}.`);
+  });
   receipt.replaceChildren(main, ...hints.map((hint) => h("p", { dataset: { zoneHint: "lt1" } }, hint)), ...previews.map(previewLine));
   receipt.hidden = false;
+}
+
+// One preview with "Übernehmen" (`POST /api/thresholds/zones`); `batch` gives the undo batch it
+// joins, `adopted(result, line)` follows a taken-over preview.
+function zonePreviewLine(preview, batch, adopted) {
+  const adopt = h("button", { type: "button", className: "push-button" }, "Übernehmen");
+  const line = h("p", { dataset: { zonePreview: preview.environment || "general" } }, h("span", null, `${preview.text} `), adopt);
+  adopt.addEventListener("click", async () => {
+    setSaving(adopt, true);
+    try {
+      const result = await api("/api/thresholds/zones", { method: "POST", body: JSON.stringify({ sport: preview.sport, environment: preview.environment, expected_after_hash: preview.expected_after_hash, changes: batch() }) });
+      adopted(result, line);
+      await reloadZonesAndThresholds();
+    } catch (error) {
+      setSaving(adopt, false);
+      toast(error.message, true);
+    }
+  });
+  return line;
+}
+
+// The previews of `sport` still waiting in the zone data, a change over MCP's included (#4525);
+// those the receipt shown already offers stay there. Taken over, the receipt names it with its undo.
+function thresholdPreviewBox(sport, previews = zoneThresholdPreviews) {
+  const waiting = previews.filter((preview) => preview.sport === sport && !receiptPreviewHashes.has(preview.expected_after_hash));
+  const box = h("div", { className: "fine-print settings-message", dataset: { zoneBox: "previews" } },
+    ...waiting.map((preview) => zonePreviewLine(preview, () => [], (result) => showZoneReceipt(result.text, result.changes))));
+  box.hidden = !waiting.length;
+  return box;
 }

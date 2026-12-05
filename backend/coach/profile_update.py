@@ -57,9 +57,10 @@ def _changed_fields(changes: list[Any], current: Mapping[str, str]) -> dict[str,
 class CoachProfileUpdateService:
     """Own field validation and optimistic conflict checks before profile save.
 
-    ``thresholds`` go, in the same transaction, to the threshold change use
-    case as a profile save in the app sends them (#4525): an LT1 so written is
-    the athlete's own value (measured); an estimate comes only through adopt.
+    ``thresholds``, over a Schreibend MCP credential only, go in the same
+    transaction to the threshold change use case as a profile save in the app
+    sends them (#4525): an LT1 so written is the athlete's own value
+    (measured); an estimate comes only through adopt.
     """
 
     def __init__(
@@ -81,6 +82,15 @@ class CoachProfileUpdateService:
             )
         require_coach_scope(intent, "local_profile")
         thresholds = arguments.get(THRESHOLDS_FIELD)
+        if thresholds is not None and intent.get("mcp_full") is not True:
+            # The athlete's decision covers a Schreibend MCP credential only; the
+            # in-app Coach would replace a measured LT1 without the #3956
+            # confirmation (#4525 review).
+            raise AppError(
+                403,
+                "Schwellen ändert der Coach nur über MCP; in der App im Schwellen-Editor.",
+                reason="thresholds_mcp_only",
+            )
         changes = arguments.get("changes", [] if thresholds is not None else None)
         fewest = 1 if thresholds is None else 0
         if not isinstance(changes, list) or not (
@@ -112,7 +122,8 @@ class CoachProfileUpdateService:
         }
         if receipt is None:
             return result
-        # Its undo batch is the turn's; a preview's "Übernehmen" stays in the app.
+        # Its undo batch is the turn's; the athlete applies a zone preview in
+        # Zonen & Schwellen, which lists it from the stored state.
         result[THRESHOLD_RECEIPT_FIELD] = {
             key: value for key, value in receipt.items() if key != "changes"
         }

@@ -50,8 +50,9 @@ ENERGY_GOALS = ("", "lose", "hold", "build")
 ENERGY_GOAL_KCAL = (0, 1500)
 # The athlete's first threshold heart rate (entered in bpm, for example from a lab
 # test, or adopted from the estimate) and where it comes from; empty means not
-# set. Only the athlete sets them, through the profile form or the API: the Coach
-# can read them but never write them.
+# set. Only the athlete sets them, through the profile form or the API, and a
+# Schreibend MCP client through update_profile's ``thresholds`` (#4525): as
+# fields the Coach and MCP can read them but never write them.
 # The date the athlete took the learned everyday term of the energy table's
 # formula rows over (#3577); empty until checked. Only the athlete sets it.
 LEARNED_EVERYDAY_FIELD = "learned_everyday_checked"

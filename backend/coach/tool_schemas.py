@@ -443,7 +443,7 @@ def build_structured_tool_schemas(
         ),
         _canonical_coach_tool(
             "update_profile",
-            "Save explicitly requested permanent athlete facts or preferences, and thresholds the athlete states. Read the profile first; change only named fields, preserving existing text when adding facts. Temporary planning constraints belong to the plan or check-in. thresholds, valid from today as in the app's Schwellen editor: run lt1_hr, lt2_hr (bpm) and lt2_pace (s/km), ride lt1_hr, lt2_hr and ftp (W); only named values change, a null lt1_hr clears the LT1. lt1_hr is only a value the athlete states (a lab or own test); an estimate is adopted with save_zones. The result's threshold_receipt names what moved with it (zones, cap, stale units, an LT1 hint, the Intervals.icu export); a zone preview is applied by the athlete in the app.",
+            "Save explicitly requested permanent athlete facts or preferences, and thresholds the athlete states. Read the profile first; change only named fields, preserving existing text when adding facts. Temporary planning constraints belong to the plan or check-in. thresholds (over MCP only), valid from today as in the app's Schwellen editor: run lt1_hr, lt2_hr (bpm) and lt2_pace (s/km), ride lt1_hr, lt2_hr and ftp (W); only named values change, a null lt1_hr clears the LT1. lt1_hr is only a value the athlete states (a lab or own test); an estimate is adopted with save_zones. The result's threshold_receipt names what moved with it (zones, cap, stale units, an LT1 hint, the Intervals.icu export); the athlete applies a zone preview in the app's Zonen & Schwellen.",
             {
                 "changes": {
                     "type": "array",

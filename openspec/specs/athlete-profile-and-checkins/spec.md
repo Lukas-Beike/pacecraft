@@ -513,11 +513,15 @@ Profil SHALL order its closed sections Person, Ziele & Woche, Zonen & Schwellen,
 - **WHEN** the save changed thresholds
 - **THEN** one receipt in Zonen & Schwellen reads like "LT2 174 bpm · HF-Zonen angepasst · Deckel bleibt 151 bpm · 3 übertragene Einheiten veraltet · wird an Intervals.icu übertragen" with "Rückgängig", which undoes the thresholds as one batch; own percent heart-rate zones of the sport (or none, read as the standard zones) follow the new LT2 with their stored percentages, the top percent at an own maximum, and an own local indoor set moves along by the same rule ("HF-Zonen (auch Indoor) angepasst"); Garmin's, a provider's or own bpm zones stay and get a line "HF-Zonen bleiben: Z2 ≤ 145 → 148, …" (limits scaled by new over old LT2 to whole bpm, the top at the maximum HR) with "Übernehmen", which the server computes again and joins to the same undo; a line "LT1 bleibt 151 bpm, jetzt 96 % der LT2 – prüfen?" appears for a sport with an own LT1 when the share leaves 75 to 95 % or LT2 moved 3 bpm or more, and LT1 never moves by itself. The cap line names the run easy cap before and after, the stale count the pushed run units whose steps resolve differently now, and the export note appears only for a consented field of a configured export.
 
+#### Scenario: Waiting zone preview (#4525)
+- **WHEN** a threshold change, also one over MCP, kept zones with a preview and the athlete opens Zonen & Schwellen
+- **THEN** `GET /api/zones` names it in `threshold_previews`, recomputed from the stored state as "Übernehmen" computes it and only while the kept zones are unchanged, and the sport's page shows the same line with "Übernehmen", whose receipt has its own "Rückgängig"; a line the shown receipt already offers is not repeated
+
 #### Scenario: Closed sections
 - **WHEN** the athlete opens Profil, also with a stale-threshold warning
 - **THEN** every section starts closed.
 
-Evidence: `public/settings.js::renderZoneOverview`, `public/settings.js::openZoneEditor`, `public/settings.js::renderZoneWarnings`, `public/settings.js::thresholdRows`, `public/performance-view.js::withFirstThresholds`, `public/index.html`; `tests/zone-overview.test.cjs`, `tests/analysis-presentation.test.cjs`, `e2e/zones-thresholds.spec.js`. Added evidence (#4524): `backend/athlete/threshold_change.py:ThresholdChange`, `public/settings.js::openThresholdEditor`, `public/settings.js::thresholdChanges`, `public/settings.js::showZoneReceipt`; `tests/test_threshold_change.py:test_own_percent_zones_follow_and_the_receipt_reads_as_approved`, `tests/test_threshold_change.py:test_each_heart_rate_zone_kind_moves_or_stays_by_its_rule`, `tests/test_threshold_change.py:test_taking_the_preview_over_joins_one_undo_with_the_threshold`, `tests/test_threshold_change.py:test_an_own_indoor_bpm_set_gets_a_preview_and_one_undo`, `tests/zone-overview.test.cjs`, `e2e/first-threshold-gps.spec.js`.
+Evidence: `public/settings.js::renderZoneOverview`, `public/settings.js::openZoneEditor`, `public/settings.js::renderZoneWarnings`, `public/settings.js::thresholdRows`, `public/performance-view.js::withFirstThresholds`, `public/index.html`; `tests/zone-overview.test.cjs`, `tests/analysis-presentation.test.cjs`, `e2e/zones-thresholds.spec.js`. Added evidence (#4524): `backend/athlete/threshold_change.py:ThresholdChange`, `public/settings.js::openThresholdEditor`, `public/settings.js::thresholdChanges`, `public/settings.js::showZoneReceipt`; `tests/test_threshold_change.py:test_own_percent_zones_follow_and_the_receipt_reads_as_approved`, `tests/test_threshold_change.py:test_each_heart_rate_zone_kind_moves_or_stays_by_its_rule`, `tests/test_threshold_change.py:test_taking_the_preview_over_joins_one_undo_with_the_threshold`, `tests/test_threshold_change.py:test_an_own_indoor_bpm_set_gets_a_preview_and_one_undo`, `tests/zone-overview.test.cjs`, `e2e/first-threshold-gps.spec.js`. Added evidence (#4525): `backend/athlete/threshold_change.py:ThresholdChange.pending_previews`, `backend/http_api/athlete_get.py:AthleteGetRoutes._zones`, `public/settings.js::thresholdPreviewBox`, `public/settings.js::zonePreviewLine`; `tests/test_mcp_writes.py:McpWriteTests.test_a_kept_zone_preview_waits_in_zonen_und_schwellen_until_taken_over`.
 
 ### Requirement: Coach body entries
 
@@ -547,7 +551,7 @@ The Coach SHALL change Zonen & Schwellen through the same use cases as its route
 
 #### Scenario: Zones over MCP (#4525)
 - **WHEN** a `full` MCP credential saves zones or adopts an estimate
-- **THEN** `save_zones` runs as in the Coach, `delete_zones` is not offered, `replace: true` is denied, and a save of a consented export field says "wird an Intervals.icu übertragen" (`export`).
+- **THEN** `save_zones` runs as in the Coach, `delete_zones` is not offered, `replace: true` is denied, and a changed configuration whose metric is consented for export says "wird an Intervals.icu übertragen" (`export`).
 
 #### Scenario: Ask the Coach to change zones
 - **WHEN** the athlete asks the Coach to save zones, adopt a shown estimate or remove a local configuration

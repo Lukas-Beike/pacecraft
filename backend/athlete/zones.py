@@ -336,8 +336,12 @@ class ZoneConfigurationService:
         ]
         | None = None,
         export_fields: Callable[[Any], frozenset[str]] = lambda _db: frozenset(),
+        threshold_previews: Callable[[], list[dict[str, Any]]] = list,
     ) -> None:
         self._database_manager = database_manager
+        # The kept zones a threshold change previews, still waiting for
+        # "Übernehmen" (``ThresholdChange.pending_previews``, #4525).
+        self._threshold_previews = threshold_previews
         # The consented Intervals.icu export fields in a transaction; empty
         # when the export is not configured (#4524).
         self._export_fields = export_fields
@@ -387,6 +391,7 @@ class ZoneConfigurationService:
         warnings = self._threshold_warnings()
         if warnings:
             payload["threshold_warnings"] = warnings
+        payload["threshold_previews"] = self._threshold_previews()
         return payload
 
     def save(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -426,7 +431,8 @@ class ZoneConfigurationService:
             exported = change is not None and self.exported(db, key)
         self._on_change()
         receipt = self._receipt(public_configuration(configuration), change)
-        # The receipt says so, as the threshold change's does (#4525).
+        # A changed configuration of a consented metric: the receipt says so,
+        # as the threshold change's does (#4525).
         return {**receipt, "export": EXPORT_NOTE} if exported else receipt
 
     def save_in_transaction(

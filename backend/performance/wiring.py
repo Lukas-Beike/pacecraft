@@ -367,6 +367,7 @@ def build_athlete_data(
                 *args
             ),
             export_fields=consented,
+            threshold_previews=lambda: threshold_change().pending_previews(),
         )
 
     return AthleteDataServices(

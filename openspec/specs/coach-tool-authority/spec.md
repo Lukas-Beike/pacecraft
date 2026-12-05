@@ -800,13 +800,14 @@ The system SHALL treat a Coach tool call over MCP as its own origin (athlete dec
 
 #### Scenario: Profile, thresholds and zones over MCP
 - **WHEN** a `full` credential calls `update_profile`, with or without `thresholds`, or `save_zones` (`save`, `adopt_first_threshold`, `adopt_lt2`) (#4525)
-- **THEN** each is one ordinary profile write of one record, an LT1 clear included; `replace: true` stays a delete the MCP authority never confirms, `delete_zones` is not offered, and a `read` credential is denied both tools
+- **THEN** each is one ordinary profile write of one record, an LT1 clear included; `replace: true` stays a delete the MCP authority never confirms, `delete_zones` is not offered, a `read` credential is denied both tools, and an in-app Coach call with `thresholds` is refused (403 `thresholds_mcp_only`): the in-app Coach keeps the #3956 replace confirmation
 
 Evidence:
 - `backend/coach/profile_update.py:CoachProfileUpdateService.apply`
 - `backend/coach/tool_specs.py:MCP_SCOPES`
 - `backend/coach/write_gate.py:check_write`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_a_tool_without_the_scope_is_denied_inside_the_gate`
+- `tests/test_coach_profile_update.py:CoachProfileUpdateTests.test_thresholds_come_only_from_a_schreibend_mcp_call`
 - `tests/test_mcp.py:SurfaceTests.test_a_tool_without_an_mcp_scope_is_never_offered`
 - `tests/test_mcp.py:SurfaceTests.test_unoffered_tools_fail_without_effect`
 - `tests/test_mcp_writes.py:McpWriteTests.test_guards_keyed_on_the_athlete_stay_closed_for_mcp`
