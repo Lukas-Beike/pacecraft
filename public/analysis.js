@@ -1099,7 +1099,11 @@ async function renderBlockReview() {
   if (state.route !== "analysis/load" || !state.data) return;
   const root = document.getElementById("blockReview");
   const generation = ++blockReviewGeneration;
-  if (!root.childElementCount) root.replaceChildren(createLoadingState("Rückblick wird geladen…"));
+  if (!root.childElementCount) {
+    root.replaceChildren(createLoadingState("Rückblick wird geladen…"));
+    // The section shows once it has content, so the loading state is visible during the first read.
+    renderAnalysisSegmentsIfActive();
+  }
   try {
     const review = await requestAnalysisReport(`/api/analysis/block-review?window=${blockReviewWindow}`);
     if (generation !== blockReviewGeneration) return;
