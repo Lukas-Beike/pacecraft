@@ -2142,7 +2142,9 @@ function appendOpenedPlannedParts(details, head, entry, actual) {
   appendOpenedPlannedFrame(details, head, entry, actual);
   const upcoming = details.dataset.dateKey >= timezoneDateKey(state.data?.profile?.timezone, new Date());
   const performed = actual ? performedFuellingQueries(actual, details.dataset.dateKey) : null;
-  const fuellingQuery = actual ? performed?.query : upcoming ? plannedFuellingQuery(entry, details.dataset.dateKey) : null;
+  let fuellingQuery = null;
+  if (actual) fuellingQuery = performed?.query;
+  else if (upcoming) fuellingQuery = plannedFuellingQuery(entry, details.dataset.dateKey);
   if (fuellingQuery) {
     let section = details.querySelector(".planned-fuelling");
     if (!section) {
