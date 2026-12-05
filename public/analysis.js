@@ -101,7 +101,7 @@ function bindAnalysisPopover(button, info) {
 }
 
 function analysisChart(title, series, unit, start, end, note, {
-  sparse = false, zeroCentered = false, showLegend = true, calendarWeeks = false, caption = analysisAxisCaption(unit), domain = null,
+  sparse = false, zeroCentered = false, showLegend = true, calendarWeeks = false, caption = analysisAxisCaption(unit), domain = null, wide = false,
 } = {}) {
   if (!analysisHasData(series)) return null;
   const heading = h("h3", null, title);
@@ -112,16 +112,25 @@ function analysisChart(title, series, unit, start, end, note, {
   const shown = series.some(analysisPlottable) ? series.filter(analysisPlottable) : series;
   // One denominator for every series of a cadence: the days or the week starts of the chart's own period.
   const periodCount = { 1: analysisTickDates(start, end, false).length, 7: analysisTickDates(start, end, true).length };
-  const legend = h("ul", "analysis-chart-legend");
+  // A wide chart with several legend entries has one info icon at its heading instead of one per entry.
+  const merged = wide && showLegend && shown.length > 1;
+  const legend = h("ul", `analysis-chart-legend${merged ? " is-merged" : ""}`);
+  // The explanation parts of a merged legend by series index, for the notes added later.
+  if (merged) section.analysisInfoParts = {};
+  const combined = merged ? h("div", { className: "analysis-info-tooltip", id: `analysis-info-${++analysisInfoId}` }) : null;
   series.forEach((item, index) => {
     if (!shown.includes(item)) return;
     const latest = analysisLatestPoint(item);
     const label = item.legendLabel || item.label;
     const sourceInfo = item.source ? " · Quelle: " + item.source : "";
-    const info = h("div", { className: "analysis-info-tooltip", id: `analysis-info-${++analysisInfoId}`, dataset: { series: String(index) } }, `${analysisLegendText(item, latest, unit)}${sourceInfo}. ${item.explanation || note}`);
-    const button = h("button", { className: "analysis-legend-info", type: "button", "aria-label": `Erklärung zu ${label}`, "aria-describedby": info.id }, label);
-    bindAnalysisPopover(button, info);
-    const entry = h("li", { dataset: { color: String(item.color ?? index), line: analysisLineStyle(item, index) } }, button, info);
+    const info = h("div", { className: merged ? "analysis-info-part" : "analysis-info-tooltip", id: `analysis-info-${++analysisInfoId}`, dataset: { series: String(index) } }, `${analysisLegendText(item, latest, unit)}${sourceInfo}. ${item.explanation || note}`);
+    const button = merged ? h("span", "analysis-legend-label", label) : h("button", { className: "analysis-legend-info", type: "button", "aria-label": `Erklärung zu ${label}`, "aria-describedby": info.id }, label);
+    if (!merged) bindAnalysisPopover(button, info);
+    const entry = h("li", { dataset: { color: String(item.color ?? index), line: analysisLineStyle(item, index) } }, button, merged ? null : info);
+    if (merged) {
+      combined.append(info);
+      section.analysisInfoParts[index] = info;
+    }
     // Value, date and source stand once, in the first line of the explanation (#3929 A-08).
     if (item.referenceLabel) info.append(h("span", "analysis-metric-context", item.referenceLabel));
     const readings = item.points.filter(valid);
@@ -131,7 +140,14 @@ function analysisChart(title, series, unit, start, end, note, {
     legend.append(entry);
   });
   if (showLegend && analysisLegendRepeatsTitle(shown, title)) analysisLegendInfoToHeading(heading, legend, title);
-  else if (showLegend) section.append(legend);
+  else if (showLegend) {
+    section.append(legend);
+    if (merged) {
+      const help = h("button", { className: "analysis-legend-info analysis-info-icon", type: "button", "aria-label": `${title}: Informationen` }, "i");
+      bindAnalysisPopover(help, combined);
+      heading.append(help, combined);
+    }
+  }
 
   if (!series.some(analysisPlottable)) {
     section.append(h("p", "empty", "Ein einzelner Messwert zeigt noch keinen Verlauf; mindestens zwei datierte Werte sind erforderlich."));
@@ -142,8 +158,8 @@ function analysisChart(title, series, unit, start, end, note, {
   if (fewReadings) section.querySelectorAll(".analysis-info-tooltip").forEach((info) => info.append(h("p", "analysis-sparse-note", "Wenige Messungen · kein belastbarer Trend.")));
   const weekTicks = calendarWeeks && series.length > 0 && series.every((item) => item.cadenceDays === 7);
   // A week's mark sits on its week start; half a week of room keeps the first mark off the value axis.
-  const scales = analysisPlotScales(shown, weekTicks ? addDateKey(start, -3) : start, end, { unit, zeroCentered, domain });
-  const svg = svgNode("svg", { viewBox: `0 0 ${scales.chartWidth} 200`, role: "group", "aria-label": `${title}: datierter Verlauf. Tageswerte auswählen oder Werte ansehen öffnen.` });
+  const scales = analysisPlotScales(shown, weekTicks ? addDateKey(start, -3) : start, end, { unit, zeroCentered, domain, wide });
+  const svg = svgNode("svg", { viewBox: `0 0 ${scales.chartWidth} 200`, ...(wide ? { class: "analysis-wide-plot" } : {}), role: "group", "aria-label": `${title}: datierter Verlauf. Tageswerte auswählen oder Werte ansehen öffnen.` });
   svg.append(svgNode("title", {}, `${title} · ${dateLabel(start)} bis ${dateLabel(end)}`));
   svg.append(svgNode("desc", {}, `Eigene Skala: ${caption}. Fehlende Messungen bleiben unbekannt.`));
   appendAnalysisAxes(svg, unit, scales, caption);
@@ -211,7 +227,9 @@ function analysisChange(delta, unit) {
 
 function appendAnalysisReferenceNotes(section, series, unit) {
   series.forEach((item, index) => {
-    const info = section.querySelector(`.analysis-legend-info + .analysis-info-tooltip[data-series="${index}"]`);
+    const info = section.analysisInfoParts
+      ? section.analysisInfoParts[index]
+      : section.querySelector(`.analysis-legend-info + .analysis-info-tooltip[data-series="${index}"]`);
     if (item.points.some((point) => point.lower != null)) info?.append(h("p", "analysis-reference-note", "Wochenmedian mit Streuung (25.–75. Perzentil) · nur vorhandene Messungen"));
     if (item.range) info?.append(h("p", "analysis-reference-note", "Mittlere Hälfte deiner früheren Werte (Quartile) · 42 Tage vor der letzten Messung" + (item.range.status === "provisional" ? " · vorläufig" : "")));
     if (item.target != null) info?.append(h("p", "analysis-reference-note", `Ziellinie: ${analysisValue(item.target, item.unit || unit)} · persönliches Schlafziel`));
@@ -299,7 +317,7 @@ function appendAnalysisTable(section, title, series, unit, caption = analysisAxi
 }
 
 // `domain` is a scale with fixed ends, such as 0 to 100 points: { min, max, step }.
-function analysisPlotScales(series, start, end, { unit = "", zeroCentered = false, domain = null } = {}) {
+function analysisPlotScales(series, start, end, { unit = "", zeroCentered = false, domain = null, wide = false } = {}) {
   const values = series.flatMap((item) => [
     ...(analysisPlottable(item) ? item.points.filter(analysisValidPoint) : []).flatMap((point) => [Number(point.value), point.lower, point.upper].filter((v) => v != null && Number.isFinite(Number(v))).map(Number)),
     ...(item.range ? [item.range.lower, item.range.upper] : []),
@@ -323,7 +341,7 @@ function analysisPlotScales(series, start, end, { unit = "", zeroCentered = fals
   // Wide screens place two charts per row, so the plot is drawn at the column width and keeps its text size.
   let chartWidth = 680;
   if (globalThis.innerWidth < 600) chartWidth = Math.max(220, globalThis.innerWidth - 80);
-  else if (globalThis.innerWidth >= 1100) chartWidth = 460;
+  else if (globalThis.innerWidth >= 1100) chartWidth = wide ? Math.max(460, Math.min(800, globalThis.innerWidth - 480)) : 460;
   const chartRight = chartWidth - 24;
   const x = (date) => 60 + ((Date.parse(date) - Date.parse(start)) / Math.max(86400000, Date.parse(end) - Date.parse(start))) * (chartRight - 60);
   const y = unit === "s/km" ? (value) => 30 + (Number(value) - min) / (max - min) * 130 : (value) => 160 - (Number(value) - min) / (max - min) * 130;
@@ -1464,7 +1482,7 @@ function renderAnalysisHistory(history) { // NOSONAR
   for (const [sport, primaryUnit, analysisSport] of [["Lauf", "s/km", "run"], ["Rad", "W", "ride"]]) {
     const sportSeries = performanceSeries.filter((item) => item.label.startsWith(sport));
     const missing = [];
-    const charts = [[primaryUnit, primaryUnit === "W" ? "Leistungsschwelle · FTP" : "Schwellenpace"], ["ml/kg/min", "VO₂max"]].map(([unit, metric]) => collectAnalysisChart(missing, metric, sportSeries.filter((item) => item.unit === unit), unit, performanceStart, end, "", { compactInfo: true, sparse: true, includeCoverage: false, showLegend: unit === "W" || sportSeries.filter((item) => item.unit === unit).length > 1, calendarWeeks: true })).filter(Boolean);
+    const charts = [[primaryUnit, primaryUnit === "W" ? "Leistungsschwelle · FTP" : "Schwellenpace"], ["ml/kg/min", "VO₂max"]].map(([unit, metric]) => collectAnalysisChart(missing, metric, sportSeries.filter((item) => item.unit === unit), unit, performanceStart, end, "", { compactInfo: true, sparse: true, includeCoverage: false, wide: true, showLegend: unit === "W" || sportSeries.filter((item) => item.unit === unit).length > 1, calendarWeeks: true })).filter(Boolean);
     if (sport === "Lauf") {
       const extra = document.createDocumentFragment();
       renderProviderMetrics({ running_tolerance: development.provider_metrics?.running_tolerance }, extra, performanceStart, end, missing);
