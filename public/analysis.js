@@ -100,6 +100,56 @@ function bindAnalysisPopover(button, info) {
   button.addEventListener("keydown", (event) => { if (event.key === "Escape" && !info.hidden) set(false); });
 }
 
+// Value, date and source stand once, in the first line of the explanation (#3929 A-08); then its context, coverage and change.
+function appendAnalysisInfoMeta(info, item, latest, unit, periodCount) {
+  if (item.referenceLabel) info.append(h("span", "analysis-metric-context", item.referenceLabel));
+  const readings = item.points.filter(analysisValidPoint);
+  info.append(h("span", "analysis-metric-meta", item.coverageShort || analysisCoverageText(readings.length, item.cadenceDays === 7 ? periodCount[7] : item.points.length, item.cadenceDays === 7 ? "Wochen" : "Tagen")));
+  const changeText = analysisChangeText(item, latest, readings, item.unit || unit);
+  if (changeText) info.append(h("span", "analysis-metric-change", changeText));
+}
+
+// A legend entry: a button that opens its own explanation, or, in a merged legend, a plain label.
+function analysisLegendEntry(merged, item, index, label, info) {
+  const attributes = { dataset: { color: String(item.color ?? index), line: analysisLineStyle(item, index) } };
+  if (merged) return h("li", attributes, h("span", "analysis-legend-label", label));
+  const button = h("button", { className: "analysis-legend-info", type: "button", "aria-label": `Erklärung zu ${label}`, "aria-describedby": info.id }, label);
+  bindAnalysisPopover(button, info);
+  return h("li", attributes, button, info);
+}
+
+// The shared explanation of a merged legend; its parts by series index stay on the section for the notes added later.
+function analysisMergedParts(section) {
+  const element = h("div", { className: "analysis-info-tooltip", id: `analysis-info-${++analysisInfoId}` });
+  section.analysisInfoParts = {};
+  return { element, add(index, info) { element.append(info); section.analysisInfoParts[index] = info; } };
+}
+
+// The one info icon of a merged legend, at the chart heading.
+function analysisMergedInfo(heading, combined, title) {
+  const help = h("button", { className: "analysis-legend-info analysis-info-icon", type: "button", "aria-label": `${title}: Informationen` }, "i");
+  bindAnalysisPopover(help, combined);
+  heading.append(help, combined);
+}
+
+// The legend of a chart: one entry per drawn series, each with its explanation (shared by the entries of a merged legend).
+function analysisLegend(section, { series, shown, merged, unit, note, periodCount }) {
+  const legend = h("ul", `analysis-chart-legend${merged ? " is-merged" : ""}`);
+  const combined = merged ? analysisMergedParts(section) : null;
+  series.forEach((item, index) => {
+    if (!shown.includes(item)) return;
+    const latest = analysisLatestPoint(item);
+    const label = item.legendLabel || item.label;
+    const sourceInfo = item.source ? " · Quelle: " + item.source : "";
+    const info = h("div", { className: merged ? "analysis-info-part" : "analysis-info-tooltip", id: `analysis-info-${++analysisInfoId}`, dataset: { series: String(index) } }, `${analysisLegendText(item, latest, unit)}${sourceInfo}. ${item.explanation || note}`);
+    const entry = analysisLegendEntry(merged, item, index, label, info);
+    combined?.add(index, info);
+    appendAnalysisInfoMeta(info, item, latest, unit, periodCount);
+    legend.append(entry);
+  });
+  return { legend, combined };
+}
+
 function analysisChart(title, series, unit, start, end, note, {
   sparse = false, zeroCentered = false, showLegend = true, calendarWeeks = false, caption = analysisAxisCaption(unit), domain = null, wide = false,
 } = {}) {
@@ -114,39 +164,11 @@ function analysisChart(title, series, unit, start, end, note, {
   const periodCount = { 1: analysisTickDates(start, end, false).length, 7: analysisTickDates(start, end, true).length };
   // A wide chart with several legend entries has one info icon at its heading instead of one per entry.
   const merged = wide && showLegend && shown.length > 1;
-  const legend = h("ul", `analysis-chart-legend${merged ? " is-merged" : ""}`);
-  // The explanation parts of a merged legend by series index, for the notes added later.
-  if (merged) section.analysisInfoParts = {};
-  const combined = merged ? h("div", { className: "analysis-info-tooltip", id: `analysis-info-${++analysisInfoId}` }) : null;
-  series.forEach((item, index) => {
-    if (!shown.includes(item)) return;
-    const latest = analysisLatestPoint(item);
-    const label = item.legendLabel || item.label;
-    const sourceInfo = item.source ? " · Quelle: " + item.source : "";
-    const info = h("div", { className: merged ? "analysis-info-part" : "analysis-info-tooltip", id: `analysis-info-${++analysisInfoId}`, dataset: { series: String(index) } }, `${analysisLegendText(item, latest, unit)}${sourceInfo}. ${item.explanation || note}`);
-    const button = merged ? h("span", "analysis-legend-label", label) : h("button", { className: "analysis-legend-info", type: "button", "aria-label": `Erklärung zu ${label}`, "aria-describedby": info.id }, label);
-    if (!merged) bindAnalysisPopover(button, info);
-    const entry = h("li", { dataset: { color: String(item.color ?? index), line: analysisLineStyle(item, index) } }, button, merged ? null : info);
-    if (merged) {
-      combined.append(info);
-      section.analysisInfoParts[index] = info;
-    }
-    // Value, date and source stand once, in the first line of the explanation (#3929 A-08).
-    if (item.referenceLabel) info.append(h("span", "analysis-metric-context", item.referenceLabel));
-    const readings = item.points.filter(valid);
-    info.append(h("span", "analysis-metric-meta", item.coverageShort || analysisCoverageText(readings.length, item.cadenceDays === 7 ? periodCount[7] : item.points.length, item.cadenceDays === 7 ? "Wochen" : "Tagen")));
-    const changeText = analysisChangeText(item, latest, readings, item.unit || unit);
-    if (changeText) info.append(h("span", "analysis-metric-change", changeText));
-    legend.append(entry);
-  });
+  const { legend, combined } = analysisLegend(section, { series, shown, merged, unit, note, periodCount });
   if (showLegend && analysisLegendRepeatsTitle(shown, title)) analysisLegendInfoToHeading(heading, legend, title);
   else if (showLegend) {
     section.append(legend);
-    if (merged) {
-      const help = h("button", { className: "analysis-legend-info analysis-info-icon", type: "button", "aria-label": `${title}: Informationen` }, "i");
-      bindAnalysisPopover(help, combined);
-      heading.append(help, combined);
-    }
+    if (merged) analysisMergedInfo(heading, combined.element, title);
   }
 
   if (!series.some(analysisPlottable)) {
