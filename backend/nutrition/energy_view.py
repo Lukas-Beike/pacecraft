@@ -678,10 +678,9 @@ def energy_view(
     goal: Mapping[str, str] | None = None,
     fit_inputs: EnergyInputs | None = None,
     fit_days: int | None = None,
-    planned_kcal: float | None = None,
+    planned_kcal: tuple[float | None, float | None] = (None, None),
     protected: Mapping[date, Mapping[str, Any]] | None = None,
     race: tuple[date, str] | None = None,
-    planned_ahead_kcal: float | None = None,
 ) -> dict[str, Any]:
     """The source rows of ``day``, each source's fit over the windows, and the basis.
 
@@ -689,9 +688,9 @@ def energy_view(
     an energy goal set (``read_energy_view``); the 28-day deficit card projects
     the weight line to it.
 
-    ``planned_kcal`` is today's planned units' net kcal (#3917); with it, today's
-    read carries the expected day total, and with ``planned_ahead_kcal``, the
-    next day's, as ``tomorrow_expected_total_kcal`` (#4591). ``protected`` are the days that take
+    ``planned_kcal`` is today's and tomorrow's planned units' net kcal (#3917);
+    with today's, today's read carries the expected day total, and with
+    tomorrow's, the next day's, as ``tomorrow_expected_total_kcal`` (#4591). ``protected`` are the days that take
     no deficit in the shown week and in today's (``read_protected_days``,
     #4580); without it the goal's deficit is the same every day.
 
@@ -866,13 +865,13 @@ def energy_view(
         # Today's total with the usual steps and digestion and the planned
         # units; it informs, "Ziel heute" stays on the total so far (#3917).
         "expected_total_kcal": _expected_today(
-            rows, outlined, latest, planned_kcal, (health, sessions), day_window.end
+            rows, outlined, latest, planned_kcal[0], (health, sessions), day_window.end
         ),
         "tomorrow_expected_total_kcal": _expected_today(
             rows,
             outlined,
             latest,
-            planned_ahead_kcal,
+            planned_kcal[1],
             (health, sessions),
             day_window.end,
             True,
@@ -1938,8 +1937,7 @@ def read_energy_view(
         goal=goal,
         fit_inputs=periods,
         fit_days=fit_days,
-        planned_kcal=planned,
-        planned_ahead_kcal=planned_ahead,
+        planned_kcal=(planned, planned_ahead),
         protected=read_protected_days(db, sources, day, end + timedelta(days=1))
         if _set_goal(goal)[0] == "lose"
         else None,

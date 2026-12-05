@@ -2941,8 +2941,7 @@ class ExpectedTotalTests(unittest.TestCase):
             [window(END, 2700.0, 1850.0)],
             garmin(),
             day=day or self.TODAY,
-            planned_kcal=planned,
-            planned_ahead_kcal=ahead,
+            planned_kcal=(planned, ahead),
         )
 
     def test_it_adds_the_usual_steps_digestion_and_the_planned_units(self) -> None:
@@ -3001,7 +3000,7 @@ class ExpectedTotalTests(unittest.TestCase):
         self.assertIsNone(self.view(177.0, END)["expected_total_kcal"])
         no_means = replace(window(END, 2700.0, 1850.0), neat_kcal_raw=None)
         view = energy_view(
-            inputs(), [no_means], garmin(), day=self.TODAY, planned_kcal=177.0
+            inputs(), [no_means], garmin(), day=self.TODAY, planned_kcal=(177.0, None)
         )
         self.assertIsNone(view["expected_total_kcal"])
 
@@ -3053,7 +3052,7 @@ class ExpectedTotalTests(unittest.TestCase):
         before = self.view(None)
         after = energy_view(
             inputs(), [window(END, 2700.0, 1850.0)], garmin(), day=self.TODAY,
-            goal=goal, planned_kcal=177.0,
+            goal=goal, planned_kcal=(177.0, None),
         )  # fmt: skip
         target = after["goal"]["target_kcal"]
         self.assertEqual(row(before, "katch_mcardle")["total_kcal"] - 500, target)
