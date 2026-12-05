@@ -217,6 +217,10 @@ The system SHALL provide read-only tools for exact local records and determinist
 - **WHEN** the mean-max change of a progress window is built
 - **THEN** it compares the best value at 60, 300 and 1200 s of the earlier and the later half per environment, the halves splitting at the middle of the weeks that have started; with fewer than two started weeks the window metrics are `insufficient_data` and outside the curve window `outside_curve_window`.
 
+#### Scenario: A comparison block without a value names why
+- **WHEN** a window metric of the progress report (`mean_max_power`, `pace_at_heart_rate`, `equal_effort`) or one of its sport and environment blocks has no value (#4592)
+- **THEN** it carries `not_covered: {code, label}` with a short German label, as the first key after `unit` or `status` so that a bounded read keeps it: `fewer_than_two_started_weeks` and `outside_curve_window` for the window, else `no_<outdoor|indoor>_<ride|run>` for a period and `no_<outdoor|indoor>_<ride|run>_<earlier|later>_half` for one half without such a session (for example "Keine Outdoor-Fahrt in der zweiten Hälfte"); for the mean-max change then `no_power_curve` or `no_speed_curve` (no stored curve: "Keine Geschwindigkeitskurve gespeichert"), `no_power_value` or `no_speed_value` (curves without a best value), `no_flat_speed_window` (an outdoor run has no window of at most 1 % net grade with an altitude stream), `no_best_value_<earlier|later>_half` and `no_common_duration`; for pace at heart rate `no_pace_curve` and `no_pace_in_band_<earlier|later>_half`; for equal effort `too_few_steady_sessions`. A block with a value carries none.
+
 #### Scenario: Invalid report or missing owner
 - **WHEN** unsupported sections (including the retired section name `sleep_regularity`), invalid list parameters or unavailable report services are requested
 - **THEN** the system returns a validation/unavailable error rather than a misleading empty successful report.
