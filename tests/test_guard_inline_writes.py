@@ -50,6 +50,53 @@ BLOCKED = (
     "python - <<'EOF'\nimport os\nx = 1\nopen(os.path.join(a, 'b'), 'w').close()\nEOF",
     # Accepted: message text with these words goes in -F or --body-file.
     "git commit -m \"docs: python -c with open(p, 'w') is blocked\"",
+    # In-place edits (#4699), in every spelling of the flag.
+    "sed -i 's/a/b/' scripts/x.py",
+    "sed -i.bak -e 's/a/b/' x.py",
+    "sed -i'' 's/a/b/' x.py",
+    "sed -Ei 's/a+/b/' x.py",
+    "sed -ni '1d' x.py",
+    "sed --in-place 's/a/b/' x.py",
+    "sed --in-place=.bak 's/a/b/' x.py",
+    "perl -pi -e 's/a/b/' x.py",
+    "perl -i.orig -pe 's/a/b/' x.py",
+    "perl -0777pi -e 's/a/b/g' x.py",
+    "perl -pie 's/a/b/' x.py",
+    "gsed -i 's/a/b/' x.py",
+    "/usr/bin/sed -i 's/a/b/' x.py",
+    # Behind another command, on a later line or in an interpreter heredoc.
+    "grep -l a *.py | xargs sed -i 's/a/b/'",
+    "find . -name '*.py' -exec sed -i 's/a/b/' {} +",
+    "sudo sed -i 's/a/b/' x.py",
+    "git status\ncd repo && sed -i 's/a/b/' x.py",
+    "bash - <<'EOF'\nsed -i 's/a/b/' x.py\nEOF",
+    # Abbreviated long option, switches around the flag, other spellings of the name.
+    "sed --i s/a/b/ x.py",
+    "sed --in-pl=.bak s/a/b/ x.py",
+    "sed -e s/a/b/ -i x.py",
+    "sed s/a/b/ x.py -i",
+    "sed -s -i s/a/b/ x.py",
+    "env sed -i s/a/b/ x.py",
+    "perl -p -i -e s/a/b/ x.py",
+    "perl -pe s/a/b/ -i x.py",
+    "perl -gpi -e s/a/b/ x.py",
+    "perl -Spi -e s/a/b/ x.py",
+    "sed.exe -i s/a/b/ x.py",
+    "C:/Git/usr/bin/sed.exe -i s/a/b/ x.py",
+    "perl.exe -pi -e s/a/b/ x.py",
+    "perl5.36 -pi -e s/a/b/ x.py",
+    "SED -i s/a/b/ x.py",
+    # Glued to a bracket or substitution, behind a read-only command's substitution.
+    "(sed -i s/a/b/ x.py)",
+    "echo $(sed -i s/a/b/ x.py)",
+    "grep a x.py `sed -i s/a/b/ y.py`",
+    # In the quoted script of a shell, or across a line continuation.
+    "bash -c \"sed -i 's/a/b/' x.py\"",
+    "sh -c 'sed -i s/a/b/ x.py'",
+    'eval "sed -i s/a/b/ x.py"',
+    "find . -name '*.py' -exec sh -c 'sed -i s/a/b/ \"$1\"' _ {} \\;",
+    "sed \\\n  -i 's/a/b/' x.py",
+    "git grep -l a | xargs sed \\\n -i s/a/b/",
 )
 PASSING = (
     # The case of the issue: a read-only -c print.
@@ -80,6 +127,32 @@ PASSING = (
     "python -c \"import io; io.StringIO().write('x')\"",
     "python -c \"print(open('a', 'r', encoding='ascii').read())\"",
     "python -c \"import tarfile; tarfile.open(p, 'r:gz')\"",
+    # Reading with sed or perl, and the flag as text, is not an in-place edit.
+    "sed -n '1,5p' x.py",
+    "sed -e 's/a/b/' x.py > y.py",
+    "sed -E 's/a+/b/' x.py | head",
+    "sed -n '/ -i /p' x.py",
+    "perl -ne 'print if /a/' x.py",
+    "perl -Mwarnings -e 'print 1'",
+    "perl -I lib -e 'print 1'",
+    "perl -pe 's/a/b/' x.py",
+    "grep -n 'sed -i' docs/development.md",
+    "git commit -m 'docs: sed -i is blocked'",
+    "gh pr comment 1 --body-file - <<'EOF'\nsed -i is blocked\nEOF",
+    # The words as search terms, or the flags of another command on the line.
+    "grep sed -i docs/development.md",
+    "rg sed -i",
+    "git log --grep sed -i",
+    "sed -n 1p $(grep -il foo docs/*.md)",
+    "sed -n 1p $(find . -iname '*.md')",
+    "sed s/a/b/ <(grep -i x file)",
+    "perl scripts/x.pl -input foo",
+    "sed -n '1,5p' x.py | grep -i foo",
+    "sed -n 1p x && grep -i foo y",
+    "ssh -i key host sed -n 1p x",
+    "docker exec -i c sed -n 1p x",
+    "git commit -m \"$(cat <<'EOF'\nfix: sed -i is blocked\nEOF\n)\"",
+    "sh -c 'sed -n 1p x'",
 )
 
 
@@ -119,6 +192,10 @@ class GuardInlineWritesTests(unittest.TestCase):
             (f'python -c "{opens}"', 0),
             (f"python -c \"{opens}'a', 'w')\"", 2),
             ("echo" + ";" * 100_000, 0),
+            ("sed -n 1p x;" * 20_000, 0),
+            ("sed -n 1p x " * 20_000, 0),  # one segment of many words
+            ("sed " + "a" * 500_000, 0),  # one very long word
+            ("sed -n 1p x;" * 20_000 + "sed -i s/a/b/ x", 2),
         ):
             started = time.monotonic()
             self.assertEqual(exit_code(command)[0], code)
