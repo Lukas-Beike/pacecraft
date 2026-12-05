@@ -7,11 +7,13 @@ from typing import Any
 
 from backend.coach.adaptive_apply import CoachAdaptiveApplyService
 from backend.coach.authorization import (
+    MCP_TURN_PREFIX,
     TRAINING_PLAN_SCOPE_PREFIX,
     authorized_operations,
     require_coach_scope,
     structured_action_payload,
 )
+from backend.coach.mcp_undo import McpUndoService
 from backend.coach.proposal_creation import CoachProposalCreationService
 from backend.errors import STRUCTURED_AUTHORIZATION_ERROR, AppError
 from backend.history.undo_service import HistoryUndoService
@@ -30,7 +32,9 @@ class CoachPlanningActionToolService:
         history_undo_service: Callable[[], HistoryUndoService],
         proposal_creation_service: Callable[[], CoachProposalCreationService],
         calendar_decisions: Callable[[], Any] | None = None,
+        mcp_undo: Callable[[], McpUndoService] | None = None,
     ) -> None:
+        self._mcp_undo = mcp_undo
         # How an external calendar event affects training, as "Einordnen" (#3959).
         self._calendar_decisions = calendar_decisions
         self._adaptive_preview_service = adaptive_preview_service
@@ -114,6 +118,11 @@ class CoachPlanningActionToolService:
         session_csrf_hash: str,
     ) -> dict[str, Any]:
         change_id = str(arguments.get("change_id") or "").strip()
+        if session_csrf_hash.startswith(MCP_TURN_PREFIX) and self._mcp_undo:
+            # A Schreibend MCP credential undoes its own changes (#4597).
+            if not arguments.get("turn_id"):
+                require_coach_scope(intent, f"change:{change_id}")
+            return self._mcp_undo().undo(arguments, session_csrf_hash)
         require_coach_scope(intent, f"change:{change_id}")
         preview = self._history_undo_service().preview(change_id)
         # Undoing a creation deletes the record for good (an undo cannot be

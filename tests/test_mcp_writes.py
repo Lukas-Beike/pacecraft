@@ -1145,6 +1145,148 @@ class McpWriteTests(unittest.TestCase):
         )
         self.assertEqual(2, len(members()))
 
+    def test_a_credential_undoes_its_own_change_with_a_bound_preview(self) -> None:
+        # #4597: preview, then apply with the preview's hash; only an own,
+        # non-creation change of its record's latest state.
+        saved = self.call("save_nutrition_entry", _meal("Synthetic pasta"))
+        meal = saved["entry"]["id"]
+        edited = self.call(
+            "update_nutrition_entry",
+            {
+                "id": meal,
+                "changes": {"description": "Synthetic risotto"},
+                "_request": _request(["local_nutrition"]),
+            },
+        )
+        self.assertTrue(edited["ok"], edited)
+        history = {
+            row["id"]: row for row in server.APP.history.change_history_service().list()
+        }
+        # Every entry reads as a line for the client.
+        self.assertTrue(all(row["line"] for row in history.values()))
+        (update,) = [row for row in history.values() if row["action"] == "update"]
+        (creation,) = [row for row in history.values() if row["action"] == "create"]
+
+        def undo(change: dict[str, Any], **extra: Any) -> dict[str, Any]:
+            return self.call(
+                "undo_training_change",
+                {
+                    "change_id": change["id"],
+                    "_request": _request([f"change:{change['id']}"]),
+                    **extra,
+                },
+            )
+
+        preview = undo(update)
+        self.assertEqual("preview", preview["status"], preview)
+        self.assertNotIn("proposed_action", preview)
+        # A blind apply, a wrong hash and a creation are refused, nothing changes.
+        for arguments in (
+            {"apply": True},
+            {"apply": True, "expected_current_hash": "x"},
+        ):
+            refused = undo(update, **arguments)
+            self.assertFalse(refused["ok"], refused)
+        self.assertFalse(undo(creation, apply=True)["ok"])
+        applied = undo(
+            update, apply=True, expected_current_hash=preview["expected_current_hash"]
+        )
+        self.assertEqual("undone", applied["status"], applied)
+        with server.database_manager().reader() as db:
+            description = db.execute(
+                "SELECT description FROM nutrition_logs WHERE id=?", (meal,)
+            ).fetchone()["description"]
+        self.assertEqual("Synthetic pasta", description)
+        # An undone change cannot be undone again (after the replay window of
+        # a client retry), and another credential's change is foreign.
+        self.clock.value += 300
+        self.assertFalse(
+            undo(
+                update,
+                apply=True,
+                expected_current_hash=preview["expected_current_hash"],
+            )["ok"]
+        )
+        other = self.service.call(
+            "e5f6a7b8",
+            "192.168.1.31",
+            "save_nutrition_entry",
+            _meal("Other"),
+            "Desktop",
+        )
+        self.assertTrue(other["ok"], other)
+        foreign = self.service.call(
+            CREDENTIAL,
+            PEER,
+            "undo_training_change",
+            {
+                "change_id": _steps(other)[-1]["changes"][0]["id"],
+                "_request": _request(
+                    [f"change:{_steps(other)[-1]['changes'][0]['id']}"]
+                ),
+            },
+        )
+        self.assertFalse(foreign["ok"], foreign)
+
+    def test_a_credential_undoes_its_own_tracked_turn_with_a_bound_preview(
+        self,
+    ) -> None:
+        # #4597: the turn needs every write tracked and only its own steps.
+        first = self.call("save_nutrition_entry", _meal("Synthetic pasta"))
+        turn = first["receipt"]["mcp_turn_id"]
+
+        def undo(**extra: Any) -> dict[str, Any]:
+            return self.call(
+                "undo_training_change",
+                {"turn_id": turn, "_request": _request([]), **extra},
+            )
+
+        preview = undo()
+        self.assertEqual("preview", preview["status"], preview)
+        self.assertTrue(preview["labels"])
+        self.assertFalse(undo(apply=True)["ok"])
+        self.assertFalse(undo(apply=True, confirm="x")["ok"])
+        with server.database_manager().reader() as db:
+            self.assertEqual(
+                1,
+                db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()["n"],
+            )
+        undone = undo(apply=True, confirm=preview["confirm"])
+        self.assertEqual("undone", undone["status"], undone)
+        with server.database_manager().reader() as db:
+            self.assertEqual(
+                0,
+                db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()["n"],
+            )
+        # Once undone it stays so, and the undo has a receipt of its own turn.
+        self.clock.value += 300
+        self.assertFalse(undo(apply=True, confirm=preview["confirm"])["ok"])
+        self.assertNotEqual(turn, undone["receipt"]["mcp_turn_id"])
+        # A turn another credential wrote in, and one with an untracked write,
+        # stay in the app.
+        mixed = self.call("save_nutrition_entry", _meal("Shared"))
+        self.service.call(
+            "e5f6a7b8",
+            "192.168.1.31",
+            "save_nutrition_entry",
+            _meal("Other"),
+            "Desktop",
+        )
+        turn = mixed["receipt"]["mcp_turn_id"]
+        self.assertEqual("mcp_undo_foreign", undo()["reason"])
+        # A turn with an untracked write (skinfolds reach Garmin) has no undo.
+        self.clock.value += 4000
+        skinfolds = self.call(
+            "save_skinfolds",
+            {
+                "date": "2026-09-06",
+                "folds_mm": {"chest": 8, "abdomen": 14, "thigh": 11},
+                "_request": _request(["local_body"]),
+            },
+        )
+        turn = skinfolds["receipt"]["mcp_turn_id"]
+        self.assertEqual("mcp_undo_untracked", undo()["reason"])
+
     def test_an_illness_finding_is_never_overridden_over_mcp(self) -> None:
         seen = []
         execution = self.service._execution

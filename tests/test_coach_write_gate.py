@@ -1196,6 +1196,8 @@ class McpFullTierTests(unittest.TestCase):
             # Product upkeep is Schreibend's too (#4595).
             ("fill_nutrition_product_gaps", gate.MCP_AUTHORITY),
             ("manage_nutrition_products", gate.MCP_AUTHORITY),
+            # An own undo is Schreibend's too (#4597).
+            ("undo_training_change", gate.MCP_AUTHORITY),
         ):
             with self.subTest(tool=tool):
                 decision = gate.check_write(tool, authority, state=state)
