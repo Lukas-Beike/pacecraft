@@ -4104,21 +4104,104 @@ function racePlanCaffeine(caffeine, competition, reload) {
   return [heading, rows, ...(over ? [over] : []), actions, status];
 }
 
-// Read on every opening, so the plan follows weight and competition changes; nothing is kept in memory.
+
+const RACE_READINESS_PHASES = { base: "Grundlage", build: "Aufbau", peak: "Spitze", taper: "Tapering" };
+// Garmin's run predictions by race distance in meters; a race within 5 % of one counts as that distance.
+const RACE_READINESS_GARMIN = [["run_5k_seconds", 5000], ["run_10k_seconds", 10000], ["run_half_marathon_seconds", 21097.5], ["run_marathon_seconds", 42195]];
+
+// The readiness rows as [label, value, note, warn]; a part without data (unavailable, not for the sport) has no row.
+// Garmin's prediction and the critical power or speed fit are separate rows, never one number.
+function raceReadinessRows(readiness) {
+  const { season = {}, longest_session: longest = {}, taper = {}, predictions = {} } = readiness;
+  return [
+    raceReadinessPhase(season),
+    raceReadinessLongest(longest),
+    raceReadinessTaper(taper, season.phase),
+    raceReadinessLast(readiness.last_comparable_result),
+    raceReadinessGarmin(predictions.garmin, longest.race_distance_m ?? (readiness.race_plan?.pacing?.sections?.at(-1)?.to_km ?? 0) * 1000),
+    raceReadinessModel(predictions.critical_power_model),
+  ].filter(Boolean);
+}
+
+function raceReadinessPhase(season) {
+  const days = season.days_to_race;
+  if (!RACE_READINESS_PHASES[season.phase] || days == null) return null;
+  let togo = "heute";
+  if (season.weeks_to_go >= 1) togo = `noch ${AppFormat.plural(season.weeks_to_go, "Woche", "Wochen")}`;
+  else if (days >= 1) togo = `noch ${AppFormat.plural(days, "Tag", "Tage")}`;
+  return ["Phase", `${RACE_READINESS_PHASES[season.phase]} · ${togo}`];
+}
+
+function raceReadinessLongest(longest) {
+  const byDistance = longest.distance_share != null;
+  const share = byDistance ? longest.distance_share : longest.duration_share;
+  const amount = byDistance ? AppFormat.distance(longest.longest_distance_m) : AppFormat.duration(longest.longest_duration_s);
+  if (!amount || share == null) return null;
+  const session = (longest.sessions || []).find((row) => (byDistance ? row.distance_meters === longest.longest_distance_m : row.duration_seconds === longest.longest_duration_s));
+  return ["Längste Einheit", `${amount} · ${AppFormat.percent(share * 100, { digits: 0 })} der ${byDistance ? "Distanz" : "Dauer"}`, session?.date ? dateLabel(session.date) : null];
+}
+
+// The taper rule is for an A race and is judged from the peak phase on.
+function raceReadinessTaper(taper, phase) {
+  if (taper.status !== "ok" || !taper.rule_applies || !["peak", "taper"].includes(phase)) return null;
+  const [low, high] = taper.target_reduction_pct;
+  return ["Taper-Umfang", `${AppFormat.duration(taper.final_minutes * 60)} · ${AppFormat.signed(-taper.reduction_pct)} %`, `Regel ${low}–${high} %`, taper.position !== "within"];
+}
+
+function raceReadinessLast(last) {
+  const result = last?.status === "ok" ? competitionResult(last.result) : null;
+  return result ? ["Letztes ähnliches Rennen", result, dateLabel(last.competition?.event_date)] : null;
+}
+
+function raceReadinessGarmin(garmin, meters) {
+  const predicted = RACE_READINESS_GARMIN.find(([, distance]) => Math.abs(distance - meters) <= distance * 0.05);
+  const seconds = predicted && garmin?.metrics?.[predicted[0]]?.value;
+  return seconds > 0 ? ["Prognose Garmin", AppFormat.clock(seconds), garmin.source] : null;
+}
+
+// Critical speed (run) or power (ride) of the first fit that holds; a model estimate, not a race time.
+function raceReadinessModel(model) {
+  const fit = (model?.fits || []).find((row) => row.status === "ok");
+  if (fit?.cs_mps > 0) return ["CP/CS", AppFormat.pace(1000 / fit.cs_mps), "experimentell", true];
+  return fit?.cp_watts > 0 ? ["CP/CS", `${Math.round(fit.cp_watts)} W`, "experimentell", true] : null;
+}
+
+function raceReadinessRow([label, value, note, warn]) {
+  return h("div", null, h("span", "race-plan-label", h("span", { className: warn ? "race-plan-dot warn" : "race-plan-dot", "aria-hidden": "true" }), label), h("strong", null, value, note ? h("small", null, note) : null));
+}
+
+// Pacing, fuelling, caffeine and weather of the race plan, behind "Details"; `open` keeps it open across a reload.
+function raceReadinessDetails(readiness, competition, reload, open) {
+  const plan = readiness.race_plan || {};
+  const parts = [
+    ...(plan.pacing ? racePlanPacing(plan.pacing) : []),
+    ...(plan.carbohydrates ? racePlanCarbohydrates(plan.carbohydrates, competition) : []),
+    ...racePlanCaffeine(plan.caffeine, competition, reload),
+    ...(plan.pacing ? racePlanWeather(readiness.race_weather) : []),
+  ];
+  return parts.length ? [h("details", { className: "race-plan-more", open }, h("summary", null, "Details"), ...parts)] : [];
+}
+
+// Read when the card opens, not polled; on every opening, so the card follows weight and competition changes. Nothing
+// is kept in memory, and a card without data stays hidden.
 function loadRacePlan(section, competition) {
   if (section.dataset.state === "loading") return;
   section.dataset.state = "loading";
-  const status = h("output", null, "Rennplan wird berechnet …");
-  section.replaceChildren(h("h4", null, "Rennplan"), status);
-  api(`/api/competitions/${encodeURIComponent(competition.id)}/race-plan`, { timeoutMs: DATA_LOAD_TIMEOUT_MS }).then((payload) => {
-    const plan = payload.race_plan;
+  const status = h("output", null, "Bereitschaft wird geladen …");
+  const open = Boolean(section.querySelector(".race-plan-more[open]"));
+  section.hidden = false;
+  section.replaceChildren(h("h4", null, "Bereitschaft"), status);
+  api(`/api/competitions/${encodeURIComponent(competition.id)}/readiness`, { timeoutMs: DATA_LOAD_TIMEOUT_MS }).then((payload) => {
+    const rows = raceReadinessRows(payload.readiness);
+    const details = raceReadinessDetails(payload.readiness, competition, () => loadRacePlan(section, competition), open);
     section.dataset.state = "ready";
-    section.replaceChildren(h("h4", null, "Rennplan"), ...racePlanPacing(plan.pacing), ...racePlanCarbohydrates(plan.carbohydrates, competition), ...racePlanCaffeine(plan.caffeine, competition, () => loadRacePlan(section, competition)), ...racePlanWeather(plan.weather));
+    section.hidden = !rows.length && !details.length;
+    section.replaceChildren(h("h4", null, "Bereitschaft"), rows.length ? h("div", "race-plan-rows", rows.map(raceReadinessRow)) : null, ...details);
   }).catch(() => {
     section.dataset.state = "failed";
     const retry = h("button", { type: "button", className: "secondary-button" }, "Erneut laden");
     retry.addEventListener("click", () => loadRacePlan(section, competition));
-    status.textContent = "Rennplan konnte nicht geladen werden.";
+    status.textContent = "Bereitschaft konnte nicht geladen werden.";
     section.append(retry);
   });
 }

@@ -369,3 +369,36 @@ test("race plan weather shows the race-day forecast or names what is missing", (
   assert.equal(rendered.racePlanWeather({ status: "not_in_horizon" }).length, 0);
   assert.equal(rendered.racePlanWeather(undefined).length, 0);
 });
+
+test("race readiness shows one row per available part, never a blended prediction", () => {
+  rendered.dateLabel = (value) => `am ${value}`;
+  const readiness = {
+    season: { phase: "taper", days_to_race: 9, weeks_to_go: 1 },
+    longest_session: { status: "observations", longest_distance_m: 17000, distance_share: 0.81, race_distance_m: 21097, sessions: [{ date: "2026-11-26", distance_meters: 17000 }] },
+    taper: { status: "ok", rule_applies: true, final_minutes: 195, reduction_pct: 50, target_reduction_pct: [40, 60], position: "within" },
+    last_comparable_result: { status: "ok", competition: { event_date: "2026-05-10" }, result: { sport: "run", duration_s: 6600, distance_m: 21100, avg_speed_mps: 21100 / 6600 } },
+    predictions: {
+      garmin: { source: "Garmin Connect", metrics: { run_5k_seconds: { value: 1200 }, run_half_marathon_seconds: { value: 6250 } } },
+      critical_power_model: { fits: [{ sport: "run", status: "insufficient_data" }, { sport: "run", status: "ok", cs_mps: 3.9 }] },
+    },
+  };
+  assert.deepEqual(Array.from(rendered.raceReadinessRows(readiness), (row) => row.join(" | ")), [
+    "Phase | Tapering · noch 1 Woche",
+    "Längste Einheit | 17,0 km · 81 % der Distanz | am 2026-11-26",
+    "Taper-Umfang | 3 h 15 min · −50 % | Regel 40–60 % | false",
+    "Letztes ähnliches Rennen | 1:50:00 · 21,1 km · 5:13 /km | am 2026-05-10",
+    "Prognose Garmin | 1:44:10 | Garmin Connect",
+    "CP/CS | 4:16 /km | experimentell | true",
+  ]);
+  const early = rendered.raceReadinessRows({ ...readiness, season: { phase: "build", days_to_race: 60, weeks_to_go: 8 } });
+  assert.equal(early.some((row) => row[0] === "Taper-Umfang"), false);
+  const outside = rendered.raceReadinessRows({ ...readiness, taper: { ...readiness.taper, position: "below", reduction_pct: 20 } }).find((row) => row[0] === "Taper-Umfang");
+  assert.deepEqual([outside[1], outside[3]], ["3 h 15 min · −20 %", true]);
+  assert.equal(rendered.raceReadinessRows({
+    season: { phase: "completed", days_to_race: -3 },
+    longest_session: { status: "unavailable" },
+    taper: { status: "race_passed" },
+    last_comparable_result: { status: "none" },
+    predictions: { garmin: { status: "not_for_sport" }, critical_power_model: { status: "unavailable" } },
+  }).length, 0);
+});

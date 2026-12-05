@@ -449,3 +449,42 @@ class AthleteGetRoutes:
                 reason="competition_not_found",
             )
         handler.send_json(200, {"ok": True, "race_plan": plan})
+
+
+class RaceReadinessGetRoutes:
+    """The readiness of one competition (#4587), over the local read tools."""
+
+    def __init__(self, race_readiness: Callable[[str], dict[str, Any]]) -> None:
+        self._race_readiness = race_readiness
+
+    def routes(self) -> list[Route]:
+        return [
+            Route(
+                "GET",
+                "/api/competitions/{id}/readiness",
+                Access.SESSION,
+                self._read,
+                heavy=True,
+            )
+        ]
+
+    def _read(self, handler: Any, request: RouteRequest) -> None:
+        """Readiness of one stored competition, read from local data.
+
+        Request: path `id`, the competition id; no body.
+
+        Response: 200 with `ok` and `readiness`, the facts of
+        `race_readiness`: `competition`, `season` (`phase`, `weeks_to_go`),
+        `race_plan` and `race_weather` (as in `GET
+        /api/competitions/{id}/race-plan`), `longest_session`, `taper`,
+        `last_comparable_result` and `predictions` (`garmin` and
+        `critical_power_model`, never combined). A part that cannot be read
+        carries `status` `unavailable`. It changes no state and calls no
+        provider.
+
+        Errors: 404 `unknown_competition` "Der Wettkampf ist nicht bekannt."
+        when the id is unknown; 503 `pack_unavailable` when a local read
+        is not available.
+        """
+        readiness = self._race_readiness(unquote(request.params["id"]))
+        handler.send_json(200, {"ok": True, "readiness": readiness})

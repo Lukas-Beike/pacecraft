@@ -68,6 +68,7 @@ handler's docstring. Regenerate it with
 | PUT | `/api/competitions/caffeine/remove` | Session + CSRF | before access | Remove the confirmed caffeine line of one race plan. |
 | PUT | `/api/competitions/remove` | Session + CSRF | before access | Delete one local competition. |
 | GET | `/api/competitions/{id}/race-plan` | Session | no | Race plan of one stored competition, computed from local data. |
+| GET | `/api/competitions/{id}/readiness` | Session | no | Readiness of one stored competition, read from local data. |
 | POST | `/api/competitions/{id}/resolve` | Session + CSRF | after access | Keep the local competition or take the Intervals.icu one; nothing is sent. |
 | GET | `/api/diagnostics` | Session | no | Diagnostic report. |
 | POST | `/api/diagnostics/delete` | Session + CSRF | after access | Clear the stored diagnostics. |
@@ -918,6 +919,23 @@ fetches race-day forecasts.
 
 Errors: 404 `competition_not_found` "Dieser Wettkampf ist lokal nicht
 vorhanden." when the id is unknown.
+
+### `GET /api/competitions/{id}/readiness`
+
+Request: path `id`, the competition id; no body.
+
+Response: 200 with `ok` and `readiness`, the facts of
+`race_readiness`: `competition`, `season` (`phase`, `weeks_to_go`),
+`race_plan` and `race_weather` (as in `GET
+/api/competitions/{id}/race-plan`), `longest_session`, `taper`,
+`last_comparable_result` and `predictions` (`garmin` and
+`critical_power_model`, never combined). A part that cannot be read
+carries `status` `unavailable`. It changes no state and calls no
+provider.
+
+Errors: 404 `unknown_competition` "Der Wettkampf ist nicht bekannt."
+when the id is unknown; 503 `pack_unavailable` when a local read
+is not available.
 
 ### `POST /api/competitions/{id}/resolve`
 
