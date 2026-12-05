@@ -921,6 +921,41 @@ class McpWriteTests(unittest.TestCase):
             )["gate_reason"],
         )
 
+    def test_a_second_product_within_the_open_turn_is_a_bulk_too(self) -> None:
+        # The tool's threshold counts per turn: the first single fill is an
+        # ordinary write, the next one for another product a bulk (#4595).
+        ids = []
+        for name in ("Synthetic skyr", "Synthetic oats"):
+            saved = self.call(
+                "save_nutrition_product",
+                {
+                    "payload": {
+                        "name": name,
+                        "basis_amount": 100,
+                        "basis_unit": "g",
+                        "kcal": 60,
+                    },
+                    "_request": _request(["local_nutrition_product"]),
+                },
+            )
+            ids.append(saved["product"]["id"])
+        turns = []
+        for product in ids:
+            result = self.call(
+                "fill_nutrition_product_gaps",
+                {
+                    "products": [
+                        {"id": product, "values": {"fat_g": 1}, "origin": "manual"}
+                    ],
+                    "_request": _request(["local_nutrition_gaps"]),
+                },
+            )
+            self.assertTrue(result["ok"], result)
+            turns.append(result["receipt"]["mcp_turn_id"])
+        # The bulk runs in a turn of its own, with its undo snapshot.
+        self.assertNotEqual(turns[0], turns[1])
+        self.assertEqual("undone", _undo(turns[1])["status"])
+
     def test_only_the_favorite_action_of_the_product_tool_is_offered(self) -> None:
         saved = self.call(
             "save_nutrition_product",

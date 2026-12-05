@@ -71,8 +71,9 @@ the app: the athlete applies it in Zonen & Schwellen. Deleting zones and
 replace stay in the app. A threshold or zone the athlete
 consented to export goes to Intervals.icu as in the app; the result says so.
 fill_nutrition_product_gaps fills empty fields only, never a known value; two
-or more products in one call are one bulk of the shared 3 a day, and only
-after the athlete said yes in this chat. manage_nutrition_products takes only
+or more products in one call, or a second one within the open MCP turn, are
+one bulk of the shared 3 per 24 hours, so collect the gaps and fill them in
+one call, only after the athlete said yes in this chat. manage_nutrition_products takes only
 the favorite action; archive, forget and clean-up stay in the app.
 apply_adaptive_replan takes the latest preview's adjustment_id
 within 30 minutes and approved: true, only after the athlete approved that
