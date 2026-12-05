@@ -10,7 +10,7 @@ Documents checked-in delivery behavior and operational boundaries, not the curre
 
 ### Requirement: Reproducible encrypted standalone runtime image
 
-The Docker build SHALL use the pinned Python 3.14 base, hash-locked binary Python dependencies and explicit application inputs, run as the non-root app user, and use writable persistent /data outside read-only application code.
+The Docker build SHALL use the pinned Python 3.15 base, hash-locked binary Python dependencies and explicit application inputs, run as the non-root app user, and use writable persistent /data outside read-only application code.
 
 #### Scenario: Container build
 - **WHEN** the maintained Dockerfile builds the application
@@ -108,7 +108,7 @@ The test workflow SHALL run on pushes and pull requests to `develop` and `main`,
 
 #### Scenario: Native shards
 - **WHEN** the workflow runs
-- **THEN** shards 1 to 4 run `coverage run tests/run_tests.py --shard N --total 4` on Python 3.14 with hash-locked dependencies, each uploads exactly one coverage file, and the job names are `Test shard N/4`
+- **THEN** shards 1 to 4 run `coverage run tests/run_tests.py --shard N --total 4` on Python 3.15 with hash-locked dependencies, each uploads exactly one coverage file, and the job names are `Test shard N/4`
 
 #### Scenario: Hung shard
 - **WHEN** a native shard or the container suite still runs after 10 minutes (`--hang-timeout 600`; 1800 for the docs-only step)

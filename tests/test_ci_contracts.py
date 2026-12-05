@@ -128,9 +128,9 @@ class WorkflowSourceTests(unittest.TestCase):
             encoding="utf-8"
         )
 
-        self.assertEqual(config["tool"]["ruff"]["target-version"], "py314")
+        self.assertEqual(config["tool"]["ruff"]["target-version"], "py315")
         self.assertIn("DTZ", config["tool"]["ruff"]["lint"]["extend-select"])
-        self.assertEqual(config["tool"]["mypy"]["python_version"], "3.14")
+        self.assertEqual(config["tool"]["mypy"]["python_version"], "3.15")
         self.assertEqual(config["tool"]["mypy"]["files"], ["."])
         self.assertNotIn("exclude", config["tool"]["mypy"])
         self.assertEqual(config["tool"]["mypy"]["platform"], "linux")
@@ -305,7 +305,7 @@ class WorkflowSourceTests(unittest.TestCase):
         self.assertIn("fetch-tags: true\n", image)
         self.assertIn("filter: blob:none\n", image)  # metadata only
         self.assertLess(
-            image.index("python-version: '3.14'"), image.index("release_changelog")
+            image.index("python-version: '3.15'"), image.index("release_changelog")
         )
         self.assertLess(
             image.index("run: python3 scripts/release_changelog.py\n"),
@@ -584,12 +584,12 @@ class WorkflowSourceTests(unittest.TestCase):
         self.assertIn("cosign attest --type spdxjson", publish)
         self.assertIn("org.opencontainers.image.source=", workflow)
 
-    def test_jobs_set_up_python_314_before_running_repository_python(self):
-        # #2796: ruff targets py314 syntax; the runner's system Python is older.
-        # Repository code in the CI image runs from /review or /app on 3.14.
+    def test_jobs_set_up_python_315_before_running_repository_python(self):
+        # #2796: ruff targets py315 syntax; the runner's system Python is older.
+        # Repository code in the CI image runs from /review or /app on 3.15.
         root = Path(__file__).resolve().parents[1]
         script = re.compile(r"\bpython3? (?:\.github/scripts|scripts|tools|tests)/")
-        setup = re.compile(r"\n +python-version: (['\"]?)3\.14\1\n")
+        setup = re.compile(r"\n +python-version: (['\"]?)3\.15\1\n")
         for path in sorted((root / ".github/workflows").glob("*.yml")):
             jobs = path.read_text(encoding="utf-8").split("\njobs:\n", 1)[-1]
             for job in re.split(r"\n(?=  [\w-]+:[ \t]*(?:#.*)?\n)", jobs):

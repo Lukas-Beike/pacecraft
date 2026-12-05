@@ -138,7 +138,7 @@ Use this as a coverage map, not as a request to manufacture one finding per sect
 
 ## 16. Dependencies, container, and runtime hardening
 
-- Review pinned Python/npm dependencies and lock consistency, necessity, supported Python 3.13/3.14 behavior, vulnerability exposure, license compatibility, and update automation.
+- Review pinned Python/npm dependencies and lock consistency, necessity, supported Python 3.15 behavior, vulnerability exposure, license compatibility, and update automation.
 - Inspect Docker build context, `.dockerignore`, base-image digest, non-root user, writable paths, read-only compatibility, capabilities, resource bounds, healthcheck, `/data` ownership, and absence of runtime data/secrets in layers.
 - Confirm Garmin login uses the persistent token mount safely and documentation never encourages embedding credentials or tokens in images/commands that leak them.
 - Review local/Unraid examples for persistent bind mounts, safe container recreation, trusted network exposure, and reverse-proxy HTTPS.
