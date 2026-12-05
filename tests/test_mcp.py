@@ -80,6 +80,9 @@ _FULL = {
     "preview_adaptive_replan",
     "push_strength_to_garmin",
     "replace_training_plan",
+    # Profile, thresholds and zones; delete_zones stays off (#4525).
+    "save_zones",
+    "update_profile",
     "stage_training_plan",
     "start_intervals_plan_sync",
     "start_provider_refresh",
@@ -459,6 +462,9 @@ class SurfaceTests(unittest.TestCase):
             ("read", "lookup_food"),
             ("read", "delete_competition"),
             ("read", "sync_competitions"),
+            ("read", "update_profile"),
+            ("read", "save_zones"),
+            ("read", "delete_zones"),
             # A former middle-level credential is listed as read (#4519); its
             # raw scope offers nothing either.
             ("read_write", "save_nutrition_entry"),
@@ -610,7 +616,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "7"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "8"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
@@ -628,7 +634,7 @@ class SurfaceTests(unittest.TestCase):
             with self.subTest(skill=name):
                 text = mcp_surface.read_skill_file(f"skill://{name}/SKILL.md")["text"]
                 self.assertTrue(text.startswith(f"---\nname: {name}\ndescription: "))
-                self.assertIn('metadata:\n  version: "7"\n---', text)
+                self.assertIn('metadata:\n  version: "8"\n---', text)
                 self.assertIn("Start with read_context_pack and task ", text)
                 self.assertIn(source, text)
                 rules = mcp_surface.read_skill_file(f"skill://{name}/coach-rules.md")[

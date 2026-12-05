@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { extractFunctions } = require("./frontend-harness.cjs");
+const { extractFunctions, fakeDocument } = require("./frontend-harness.cjs");
 
 const NAMES = ["zoneMetricValue", "ZONE_METRIC_LABELS", "ZONE_SPORTS", "POWER_ZONE_NAMES", "zoneConfigurationFor", "zoneLimitsOf", "zoneLimitsText", "zoneLimitValue", "zoneValueText", "zoneRows", "zoneRange", "zoneSourceText", "zoneEditorValues", "defaultZoneItem", "OPEN_ZONE_LIMIT", "THRESHOLD_ORIGINS", "lt2Origin", "thresholdRows", "thresholdMainText", "thresholdEffortNote", "recordedMaxHrNote"];
 
@@ -134,6 +134,30 @@ test("the Schwellen editor shows the values in effect and sends only changed one
   const edits = { run: { lt1_hr: "", lt2_hr: "174", lt2_pace: "4:20" }, ride: { lt2_hr: "160", ftp: "" } };
   assert.deepEqual(plain(editor.thresholdChanges(edits, shown)), { run: { lt1_hr: null, lt2_hr: 174, lt2_pace: 260 } });
   assert.equal(editor.thresholdChanges({ run: { lt2_hr: "170" }, ride: {} }, shown), null);
+});
+
+test("a kept zone preview waiting in the zone data is offered with Übernehmen (#4525)", async () => {
+  const calls = [];
+  const preview = (sport, environment, hash) => ({ sport, environment, expected_after_hash: hash, text: `HF-Zonen bleiben: Z1 ≤ 130 → 133 (${hash})` });
+  const context = extractFunctions("settings.js", ["thresholdPreviewBox", "zonePreviewLine", "receiptPreviewHashes"], {
+    document: fakeDocument(),
+    api: async (path, options) => { calls.push({ path, body: JSON.parse(options.body) }); return { changes: [{ id: "z1" }], text: "HF-Zonen angepasst" }; },
+    reloadZonesAndThresholds: async () => calls.push({ path: "reload" }),
+    showZoneReceipt: (...args) => calls.push({ path: "receipt", args }),
+    toast: () => {},
+  });
+  const waiting = [preview("run", null, "h1"), preview("run", "indoor", "h2"), preview("ride", null, "h3")];
+  const box = context.thresholdPreviewBox("run", waiting);
+  assert.equal(box.hidden, false);
+  assert.deepEqual(box.children.map((line) => line.dataset.zonePreview), ["general", "indoor"]);
+  assert.equal(box.children[0].textContent, "HF-Zonen bleiben: Z1 ≤ 130 → 133 (h1) Übernehmen");
+  await box.children[0].children[1].listeners.click();
+  assert.deepEqual(plain(calls[0]), { path: "/api/thresholds/zones", body: { sport: "run", environment: null, expected_after_hash: "h1", changes: [] } });
+  assert.deepEqual(plain(calls.slice(1)), [{ path: "receipt", args: ["HF-Zonen angepasst", [{ id: "z1" }]] }, { path: "reload" }]);
+  // Nothing waits for swim; a preview the receipt shown already offers stays there.
+  assert.equal(context.thresholdPreviewBox("swim", waiting).hidden, true);
+  context.receiptPreviewHashes.add("h2");
+  assert.equal(context.thresholdPreviewBox("run", waiting).children.length, 1);
 });
 
 test("the LT2 pace takes m:ss and the digits a phone's number pad types (#4524)", () => {

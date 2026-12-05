@@ -274,7 +274,7 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_server_sets_provenance_and_never_a_remote_write`
 
 ### Requirement: MD5 One MCP turn, budgets, receipts and undo
-The system SHALL group all MCP writes into one server-owned turn that opens with a write and closes after 30 minutes without one or when its whole-turn undo runs, stored as a `coach_commands` row with the Coach's 25 writes, 7 counted records, effect-key replay and change summary, plus daily budgets per domain (writes/records: nutrition 60/40, checkin 20/20, planning 20/15, body 10/10, competition 5/5, other 10/10).
+The system SHALL group all MCP writes into one server-owned turn that opens with a write and closes after 30 minutes without one or when its whole-turn undo runs, stored as a `coach_commands` row with the Coach's 25 writes, 7 counted records, effect-key replay and change summary, plus daily budgets per domain (writes/records: nutrition 60/40, checkin 20/20, planning 20/15, body 10/10, profile 10/10, competition 5/5, other 10/10), counted per UTC day.
 
 #### Scenario: Receipt per write
 - **WHEN** an MCP write commits
@@ -283,6 +283,10 @@ The system SHALL group all MCP writes into one server-owned turn that opens with
 #### Scenario: Budgets across credentials
 - **WHEN** several credentials write, or writes continue after a turn closed
 - **THEN** they share the one open turn and each domain's daily budget, a call over its domain's budget is denied without effect while other domains stay open, and the state of an older release starts the day at zero
+
+#### Scenario: Timezone change (#4525)
+- **WHEN** a budget is spent and an MCP call moves the profile timezone across a date line
+- **THEN** the budget day stays the UTC day and the next write over that budget is still `cap_exceeded`
 
 #### Scenario: Replay
 - **WHEN** a call repeats an earlier successful effect of the turn within 120 seconds (a client retry); a later identical call is a new entry
@@ -308,6 +312,41 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_records_written_via_mcp_are_named_in_the_coach_context`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_daily_budget_holds_across_turns`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_turn_closes_after_idle_time_and_after_its_undo`
+- `backend/coach/mcp_writes.py:DOMAIN_BUDGETS`
+- `backend/coach/mcp_writes.py:McpWriteService._budget_day`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_timezone_change_never_resets_the_daily_budgets`
+
+### Requirement: MD21 Profile, thresholds and zones over MCP
+The system SHALL offer `update_profile` and `save_zones` (`save`, `adopt_first_threshold`, `adopt_lt2`) to `full` credentials only (#4525, athlete 2026-12-04): `update_profile` takes the optional `thresholds` of `PUT /api/profile` and runs them through the one threshold change use case, which the in-app Coach is refused (`thresholds_mcp_only`); `delete_zones` and `replace: true` stay in the app, and a zone preview waits in Zonen & Schwellen, where the athlete applies it.
+
+#### Scenario: Thresholds as one profile write
+- **WHEN** a `full` credential changes the profile and the run LT1 and LT2 in one `update_profile` call
+- **THEN** zones, an own indoor set and the run cap move as in the app, the call is one turn step counted once in the `profile` budget, its result carries `threshold_receipt` (text with the cap line and "wird an Intervals.icu übertragen" for a consented field, hints, previews, no undo batch), and the whole-turn undo restores profile, LT1, zones and indoor set and reports `remote_untouched: false` when a consented field was restored
+
+#### Scenario: LT1 over MCP
+- **WHEN** a `full` credential sets, replaces or clears `thresholds.run.lt1_hr`, or names `first_threshold_hr` or `first_threshold_origin` as a field
+- **THEN** the value is the athlete's own (`measured`), a clear removes it, the fields are refused as read-only, and an estimate is adopted only through `save_zones`
+
+#### Scenario: Zones over MCP
+- **WHEN** a `full` credential saves zones, or adopts with `replace: true`
+- **THEN** the save is a tracked profile write with whole-turn undo and names the export of a consented metric, and the replace is denied as an unconfirmed delete
+
+#### Scenario: Zone preview of an MCP change
+- **WHEN** an MCP threshold change keeps own bpm or provider zones with a preview
+- **THEN** `GET /api/zones` lists it in `threshold_previews` while the kept zones are unchanged, Zonen & Schwellen offers "Übernehmen" through `POST /api/thresholds/zones`, and a preview whose zones changed since is not listed
+
+Evidence:
+- `backend/coach/mcp_surface.py:MCP_NOTE`
+- `backend/coach/profile_update.py:CoachProfileUpdateService.apply`
+- `backend/athlete/zones.py:ZoneConfigurationService.save`
+- `backend/coach/tool_specs.py:MCP_SCOPES`
+- `tests/test_mcp.py:SurfaceTests.test_unoffered_tools_fail_without_effect`
+- `tests/test_mcp_writes.py:McpWriteTests.test_thresholds_are_one_profile_write_with_their_receipt_and_undo`
+- `tests/test_mcp_writes.py:McpWriteTests.test_an_lt1_over_mcp_is_the_athletes_own_and_its_origin_stays_read_only`
+- `tests/test_mcp_writes.py:McpWriteTests.test_zones_are_saved_and_tracked_and_a_replace_stays_in_the_app`
+- `backend/athlete/threshold_change.py:ThresholdChange.pending_previews`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_kept_zone_preview_waits_in_zonen_und_schwellen_until_taken_over`
+- `tests/test_coach_profile_update.py:CoachProfileUpdateTests.test_thresholds_come_only_from_a_schreibend_mcp_call`
 
 ### Requirement: MD12 MCP write surface and its limits
 The system SHALL offer to `full` credentials ("Schreibend", #4519) the local write tools whose spec names the `full` MCP scope, `lookup_food` and `calculate_food_nutrition` within 30 calls per hour across all credentials, and a provider refresh only as MD15 caps it; `read` credentials SHALL keep the read surface only, and a write SHALL re-check its credential under the process-wide write lock.

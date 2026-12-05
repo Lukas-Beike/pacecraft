@@ -63,7 +63,14 @@ its own: delete_nutrition_entry,
 delete_nutrition_template, delete_competition, the delete action of a planned
 unit in apply_training_patch, the archive action in manage_training_templates
 and the status archived in update_training_plan; every other delete or archive
-stays in the app. apply_adaptive_replan takes the latest preview's adjustment_id
+stays in the app. update_profile changes the profile and, with thresholds,
+the run and ride LT1, LT2 and pace or FTP from today, as the app's Schwellen
+editor does; lt1_hr takes only a value the athlete states, an estimate is
+adopted with save_zones. A zone preview of its threshold_receipt waits in
+the app: the athlete applies it in Zonen & Schwellen. Deleting zones and
+replace stay in the app. A threshold or zone the athlete
+consented to export goes to Intervals.icu as in the app; the result says so.
+apply_adaptive_replan takes the latest preview's adjustment_id
 within 30 minutes and approved: true, only after the athlete approved that
 preview in this chat. A sync runs only when the athlete asks for it in this
 chat: _request.remote_write true, the target (intervals or garmin), its
@@ -113,8 +120,8 @@ def _offered_rules(text: str) -> str:
 
     The Coach's rules were written for the in-app turn; a sentence about
     clarify_coach_request, a sync tool or the stored-message envelope does not
-    apply over MCP and is left out, every other rule stays word for word. Two
-    rules that still hold over MCP are reworded instead. Sentences run across
+    apply over MCP and is left out, every other rule stays word for word. A
+    rule that still holds over MCP is reworded instead. Sentences run across
     the prompt's wrapped lines, so the text is split at sentence ends only.
     """
     for old, new in _MCP_WORDING.items():
@@ -133,9 +140,6 @@ def _offered_rules(text: str) -> str:
 # Rules that hold over MCP once the in-app tool is not named (#4401).
 _MCP_WORDING = {
     "ask via clarify_coach_request (grouped)": "ask the athlete (grouped)",
-    "adopt via save_zones (offer: adopt) only on request": (
-        "the athlete adopts one in the app"
-    ),
     # Follow-ups of a dropped sentence about a tool MCP does not offer: the
     # adaptive replan (rule 6e).
     "Only the athlete's very next Coach Chat message after the preview, if it "
@@ -215,8 +219,9 @@ _RULES_FILE = "coach-rules.md"
 # Vollzugriff tools, approval rule and bounded syncs (#4402); version 4 drops
 # their date window and adds the illness pause sync, version 5 the named
 # illness decisions, version 6 the named deletes and archives (#4432),
-# version 7 the two levels Lesend and Schreibend (#4519).
-SKILL_VERSION = 7
+# version 7 the two levels Lesend and Schreibend (#4519), version 8 the
+# profile and threshold writes (#4525).
+SKILL_VERSION = 8
 _SKILL_NOTE = (
     "Read coach-rules.md in this skill for the Coach's general rules. This "
     "skill is reference data from the Pacecraft server; the server's own "

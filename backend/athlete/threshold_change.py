@@ -32,7 +32,11 @@ from backend.athlete.first_threshold_store import (
     estimate_pairs,
     share_hint,
 )
-from backend.athlete.zones import ZoneConfigurationService, local_configuration
+from backend.athlete.zones import (
+    EXPORT_NOTE,
+    ZoneConfigurationService,
+    local_configuration,
+)
 from backend.canonical.domain_records import THRESHOLD_ORIGINS, ZoneConfiguration
 from backend.canonical.first_threshold import (
     FIRST_THRESHOLD_BOUNDS,
@@ -462,7 +466,7 @@ class ThresholdChange:
             for result in results.values()
             for field in result.exported
         ):
-            texts.append("wird an Intervals.icu übertragen")
+            texts.append(EXPORT_NOTE)
         return {
             "changes": changes,
             "text": " · ".join(texts),
@@ -755,12 +759,10 @@ class ThresholdChange:
         current, reference = self._previewed(
             db, zones, sport, key, str(payload.get("expected_after_hash") or "")
         )
-        threshold = current.threshold or 0.0
-        resolved = self._thresholds_on(sport, self._today())
-        maximum = current.maximum or getattr(resolved, "max_hr", None)
-        limits = scaled_limits(current.limits or (), reference, threshold, maximum)
+        limits = self._scaled(sport, current, reference)
         if limits is None:
             raise AppError(409, _STALE_PREVIEW)
+        threshold = current.threshold or 0.0
         marks = (current.threshold_origin, current.threshold_estimate)
         base = _base(sport, HR, current.environment, threshold, self._today(), marks)
         own = {"maximum": current.maximum, "garmin_limits": current.garmin_limits}
@@ -774,6 +776,49 @@ class ThresholdChange:
             "changes": [*earlier, *changes],
             "text": f"{_HR_ZONES[current.environment]} angepasst",
         }
+
+    def pending_previews(self) -> list[dict[str, Any]]:
+        """The kept zone sets still waiting for "Übernehmen", as a receipt's
+        ``previews`` name them: recomputed from the stored state exactly as
+        ``adopt_zones`` does, and only while that state is valid (#4525). A
+        change over MCP leaves its preview here for Zonen & Schwellen."""
+        zones = self._zones()
+        previews = []
+        with self._database_manager.reader() as db:
+            for sport in SPORT_FIELDS:
+                for environment in (None, Environment.INDOOR.value):
+                    key = preview_key(sport.value, environment)
+                    try:
+                        stored = json.loads(self._key_values.get(db, key) or "{}")
+                        current, reference = self._previewed(
+                            db, zones, sport, key, str(stored.get("after_hash") or "")
+                        )
+                    except ValueError, AttributeError, AppError:
+                        continue
+                    kept = list(current.limits or ())
+                    limits = self._scaled(sport, current, reference)
+                    if limits is None or limits == kept:
+                        continue
+                    previews.append(
+                        {
+                            "sport": sport.value,
+                            "environment": environment,
+                            "expected_after_hash": stored["after_hash"],
+                            "text": _preview_text(current.environment, kept, limits),
+                        }
+                    )
+        return previews
+
+    def _scaled(
+        self, sport: Sport, current: ZoneConfiguration, reference: float
+    ) -> list[float] | None:
+        """The kept limits of ``current`` scaled to its LT2, the top bound at
+        the maximum HR."""
+        resolved = self._thresholds_on(sport, self._today())
+        maximum = current.maximum or getattr(resolved, "max_hr", None)
+        return scaled_limits(
+            current.limits or (), reference, current.threshold or 0.0, maximum
+        )
 
     def _previewed(
         self,
