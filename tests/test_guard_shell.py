@@ -64,6 +64,7 @@ class GuardShellTests(unittest.TestCase):
             ("cat ~/.t3/userdata/secrets/files/x", "guard_private_paths"),
             ("git reset --hard", "guard_destructive_git"),
             ("python - <<'EOF'\nprint('a\\\\b')\nEOF", "guard_shell_backslashes"),
+            ("python -c \"open('a', 'w').write('x')\"", "guard_inline_writes"),
             (
                 "gh api graphql -f query='mutation{resolveReviewThread(input:{})}'",
                 "guard_resolve_thread",
@@ -160,6 +161,7 @@ class GuardShellTests(unittest.TestCase):
                 "guard_private_paths",
                 "guard_destructive_git",
                 "guard_shell_backslashes",
+                "guard_inline_writes",
                 "guard_resolve_thread",
                 "guard_empty_body",
             },
