@@ -2,7 +2,7 @@ const { test, expect } = require("@playwright/test");
 const { captureReadFixture, installReadFixture, openReadyApp: ready } = require("./read-fixture");
 
 const TECHNICAL_TEXT = /TypeError|Failed to fetch|network_error|NetworkError/;
-const NETWORK_MESSAGE = "Keine Verbindung zum Coach-Server. Prüfe dein Netzwerk und versuche es erneut.";
+const NETWORK_MESSAGE = "Keine Verbindung zum Server. Prüfe dein Netzwerk und versuche es erneut.";
 
 let fixture;
 test.beforeAll(async ({ request }) => { fixture = await captureReadFixture(request); });
