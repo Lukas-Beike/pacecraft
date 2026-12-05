@@ -54,6 +54,24 @@ class PlannedUnitFocusPostRoutesTests(unittest.TestCase):
             LOCAL_ID, {"session_focus": "", "strength_intensity": None}
         )
 
+    def test_a_present_key_session_is_applied_even_as_null(self) -> None:
+        for value in (True, False, None):
+            self.service.update.reset_mock()
+            dispatch_route(
+                self.routes,
+                self.handler({"key_session": value}),
+                f"/api/planned-units/{LOCAL_ID}/focus",
+                method="POST",
+            )
+            self.service.update.assert_called_once_with(
+                LOCAL_ID,
+                {
+                    "session_focus": None,
+                    "strength_intensity": None,
+                    "key_session": value,
+                },
+            )
+
     def test_other_paths_and_bad_bodies(self) -> None:
         other = self.handler({})
         self.assertFalse(

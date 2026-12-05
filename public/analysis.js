@@ -2157,7 +2157,9 @@ const PRIOR_KCAL_PER_KG = 7154;
 function energyGoalText(profile) {
   const name = ENERGY_GOAL_NAMES[profile?.energy_goal];
   if (!name) return "nicht gesetzt";
-  return profile.energy_goal === "hold" ? name : `${name}, ${profile.energy_goal_kcal} kcal/Tag`;
+  if (profile.energy_goal === "hold") return name;
+  // A lose goal is balanced over the week around key sessions and competitions (#4580).
+  return `${name}, ${profile.energy_goal_kcal} kcal/Tag${profile.energy_goal === "lose" ? ", Wochenausgleich" : ""}`;
 }
 
 function energyGoalRow() {
@@ -2241,10 +2243,66 @@ function energyGoalStrip(read) {
   const target = Math.max(goal.target_kcal, 1);
   const wording = { lose: "Defizit", build: "Überschuss" }[goal.goal];
   const aim = ["Ziel heute", formatWhole(goal.target_kcal), wording && `(${formatWhole(goal.effective_kcal ?? goal.goal_kcal)} ${wording})`].filter(Boolean).join(" ");
+  const reason = energyReasonText(goal);
+  const label = reason ? h("span", "energy-goal-label", h("span", null, "Offene Kalorien"), h("small", null, reason)) : h("span", null, "Offene Kalorien");
+  // The day's deficit puts its energy availability under 30 kcal/kg FFM (#4580); it only informs.
+  const below = goal.week?.days?.find((day) => day.date === read.day)?.below_30;
   return h("div", { className: "energy-goal", dataset: { energyGoal: goal.goal } },
-    h("p", null, h("span", null, "Offene Kalorien"), h("strong", null, left)),
+    h("p", null, label, h("strong", null, left)),
     h("progress", { max: String(target), value: String(Math.min(goal.eaten_kcal, target)), "aria-label": "Gegessen von deinem Ziel" }),
-    h("ul", "energy-goal-items", h("li", null, `gegessen ${formatWhole(goal.eaten_kcal)}`), h("li", null, aim)));
+    h("ul", "energy-goal-items", h("li", null, `gegessen ${formatWhole(goal.eaten_kcal)}`), h("li", null, aim)),
+    below ? h("small", { className: "energy-note", dataset: { energyNote: "below30" } }, "Energieverfügbarkeit unter 30") : null);
+}
+
+// Why a day of a lose goal takes no deficit: the day before a key session or before a competition (#4580).
+function energyProtectionText(reason) {
+  if (reason?.kind === "key_session_tomorrow") return `morgen ${reason.unit?.name || "Schlüsseleinheit"}`;
+  if (reason?.kind !== "competition") return null;
+  return reason.in_days === 1 ? "Wettkampf morgen" : `Wettkampf in ${reason.in_days} Tagen`;
+}
+
+// The line under "Offene Kalorien" (#4580): why today's deficit differs from the set one; lose goal only.
+function energyReasonText(goal) {
+  if (goal.goal !== "lose") return null;
+  const protectedText = energyProtectionText(goal.reason);
+  if (protectedText) return `kein Defizit · ${protectedText}`;
+  const aim = `${formatWhole(goal.effective_kcal ?? goal.goal_kcal)} Defizit`;
+  return { availability: `${aim} · gekappt`, balance: `${aim} · Ausgleich` }[goal.reason?.kind] || null;
+}
+
+// "2.770 statt 3.500 · Ø 396 pro Tag" when a cap held the week's deficit down, else "3.500 · Ø 500 pro Tag".
+function energyWeekSummary(week, goalKcal) {
+  const sum = week.days.reduce((total, day) => total + day.deficit_kcal, 0);
+  const total = week.capped ? `${formatWhole(sum)} statt ${formatWhole(goalKcal * week.days.length)}` : formatWhole(sum);
+  return `${total} · Ø ${formatWhole(week.mean_kcal)} pro Tag`;
+}
+
+const ENERGY_WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+
+// One day of the week strip: a bar for its deficit up to the cap mark at 1.5 times the set one; a protected
+// day is hatched and names its reason, a day held down by the energy availability floor is orange (#4580).
+function energyWeekRow(day, index, goalKcal) {
+  const cap = goalKcal * 1.5;
+  const held = !day.protected && (day.reason?.kind === "availability" || day.deficit_kcal >= cap);
+  const fill = day.deficit_kcal > 0 ? h("span", { className: `energy-week-fill${held ? " is-cap" : ""}`, style: { width: `${Math.min(100, (day.deficit_kcal / cap) * 100)}%` } }) : null;
+  const inside = day.protected ? h("span", "energy-week-in", energyProtectionText(day.reason)) : null;
+  return h("li", { className: day.protected ? "is-protected" : "", dataset: { date: day.date } },
+    h("span", "energy-week-day", `${ENERGY_WEEKDAYS[index]} `, h("small", null, deficitDay(day.date))),
+    h("span", "energy-week-track", fill, inside),
+    h("strong", null, formatWhole(day.deficit_kcal)),
+    day.below_30 && !day.protected ? h("small", "energy-week-sub", "Energieverfügbarkeit unter 30") : null);
+}
+
+// "Defizit der Woche" (#4580): the seven days of the shown day's week with their own deficit.
+function energyWeekCard(read) {
+  const week = read.goal?.week;
+  if (read.goal?.goal !== "lose" || !week?.days?.length) return null;
+  const goalKcal = read.goal.goal_kcal;
+  const range = `${deficitDay(week.days[0].date)}–${deficitDay(week.days[week.days.length - 1].date)}`;
+  return h("section", { className: "analysis-chart-card", dataset: { energyWeek: "" } },
+    verlaufHead("Defizit der Woche", range),
+    h("p", { className: `energy-week-sum${week.capped ? " is-capped" : ""}` }, energyWeekSummary(week, goalKcal)),
+    h("ul", "energy-week", week.days.map((day, index) => energyWeekRow(day, index, goalKcal))));
 }
 
 const ENERGY_INSUFFICIENT = { intake_days: "unter 14 vollständige Ernährungstage", weighins: "unter 8 Wiegungen", weight_span: "Wiegungen über weniger als 21 Tage", logged_span: "erfasste Tage über weniger als 21 Tage" };
@@ -2740,7 +2798,10 @@ function energyPending(day = null, period = null) {
 function energyDiaryCards() {
   const pending = energyPending(energyDay());
   if (pending) return [pending];
-  return [h("section", { className: "analysis-chart-card", dataset: { energy: "" } }, energyGoalStrip(energyRead), energyUsage(energyRead), energyLearnedLine(energyRead))];
+  return [
+    h("section", { className: "analysis-chart-card", dataset: { energy: "" } }, energyGoalStrip(energyRead), energyUsage(energyRead), energyLearnedLine(energyRead)),
+    energyWeekCard(energyRead),
+  ].filter(Boolean);
 }
 
 // "Welche Quelle trifft dein Gewicht?" (A2, athlete decision on #3397): one kcal/day scale for

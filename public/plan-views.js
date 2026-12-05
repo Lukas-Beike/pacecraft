@@ -904,6 +904,26 @@ function focusSelect(label, name, options, selected) {
   return { field: h("label", "planned-focus-field", label, select), select };
 }
 
+// The key session override of a run or ride (#4580): `null` leaves it to the app's rule.
+const KEY_SESSION_CHOICES = [["auto", "Automatisch", null], ["yes", "Ja", true], ["no", "Nein", false]];
+
+function keySessionChoice(entry) {
+  return (KEY_SESSION_CHOICES.find(([, , value]) => value === (entry?.key_session ?? null)) || KEY_SESSION_CHOICES[0])[0];
+}
+
+function keySessionControl(entry) {
+  const name = `key_session_${entry.local_id}`;
+  const current = keySessionChoice(entry);
+  const radios = KEY_SESSION_CHOICES.map(([key]) => h("input", { type: "radio", name, value: key, checked: key === current }));
+  const field = h("fieldset", "appearance-control", h("legend", null, "Schlüsseleinheit"), h("div", "segmented-control", KEY_SESSION_CHOICES.map(([, label], index) =>
+    h("label", null, radios[index], label))));
+  return {
+    field,
+    choice: () => radios.find((radio) => radio.checked)?.value || "auto",
+    set: (key) => radios.forEach((radio) => { radio.checked = radio.value === key; }),
+  };
+}
+
 // A planned unit's load; a completed one shows its values in the facts.
 function plannedSessionMetrics(entry) {
   const load = calendarMetricNumber(entry.training_load);
@@ -1424,11 +1444,12 @@ function plannedFocusForm(entry, dateKey) {
   const status = h("span", { className: "planned-focus-status", textContent: plannedFocusStatuses.get(statusKey) || "" });
   status.setAttribute("role", "status");
   const previous = parts.map((part) => part.select.value);
-  const save = async () => {
+  const key = sport === "strength" ? null : keySessionControl(entry);
+  const save = async (extra = {}) => {
     status.textContent = "";
     plannedFocusStatuses.delete(statusKey);
     try {
-      const body = { session_focus: focus.select.value || null, strength_intensity: parts[1]?.select.value || null };
+      const body = { session_focus: focus.select.value || null, strength_intensity: parts[1]?.select.value || null, ...extra };
       await api(`/api/planned-units/${encodeURIComponent(entry.local_id)}/focus`, { method: "POST", body: JSON.stringify(body) });
       previous.splice(0, previous.length, ...parts.map((part) => part.select.value));
       status.textContent = "Gespeichert";
@@ -1446,8 +1467,19 @@ function plannedFocusForm(entry, dateKey) {
       return false;
     }
   };
-  for (const part of parts) part.select.addEventListener("change", save);
-  form.append(...parts.map((part) => part.field), status);
+  for (const part of parts) part.select.addEventListener("change", () => save());
+  if (key) {
+    let saved = key.choice();
+    key.field.addEventListener("change", async () => {
+      const next = key.choice();
+      const value = KEY_SESSION_CHOICES.find(([choice]) => choice === next)[2];
+      if (await save({ key_session: value })) {
+        saved = next;
+        entry.key_session = value;
+      } else key.set(saved);
+    });
+  }
+  form.append(...parts.map((part) => part.field), ...(key ? [key.field] : []), status);
   // A derived value is offered next to its empty field; one tap sets it.
   const derived = [
     [focus, entry.focus_origin === "derived" ? entry.session_focus : "", FOCUS_LABELS],

@@ -368,6 +368,9 @@ bias that is the same on every day is not visible in the band.
 | Estimated intake limits | calibration ≤ 63 days old, weight ± 4 %, activity ± 30 % | product assumption | the resting rate adapts over a lasting deficit; the 12-week view reaches 77 days (#3604) |
 | Loss-rate note | the window's weight line falls faster than 1 % of body mass per week (shown rounded to 0.1), with the minimum basis above | product assumption | athlete decision, #3917; R80 compares about 0.7 and 1.4 % a week; non-blocking |
 | Expected day total (today) | resting and everyday term as shown + the window's 28-day mean steps and digestion + planned units (M11) | product assumption | #3917; the total so far, "Ziel heute" and "Offene Kalorien" are unchanged |
+| Goal "lose": week schedule | no deficit the day before a key session and the two days before a competition; the week's deficit (7 × the set one) spread evenly over the other days of the Monday-based week | product assumption | athlete decision, #4580; follows the plan, not the intake, and is recomputed with every read |
+| Day cap / floor of the schedule | 1.5 × the set deficit per day; never deeper than 25 kcal per kg fat-free mass of energy availability (day total without sport less 25 × FFM) | product assumption | athlete decision, #4580; a cap that binds shrinks the week's deficit, nothing carries over; the floor needs a fat-free mass |
+| Day below 30 | a day whose deficit puts its energy availability under 30 kcal per kg fat-free mass (`below_30`; unknown without a fat-free mass) | product assumption | athlete decision, #4580; shown as a hint, blocks nothing; 30 is the note's line above, 25 the schedule's floor |
 
 ## Allowed statements
 
