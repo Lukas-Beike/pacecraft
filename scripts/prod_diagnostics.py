@@ -158,6 +158,12 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
         r"status|available|builds|failures|last_build_s|building_s|failed_age_s"
         r"|curves_(computed|loaded|stored)|curve_store_failures"
     ),
+    # The one-time stages of the canonical backfill: state words, versions and
+    # counts only (#4639).
+    "session_focus_backfill": re.compile(
+        r"status|version|truncated|undone|counts\.(focus|intensity|undecided|skipped)"
+    ),
+    "profile_weekly_plan_removal": re.compile(r"status|version|removed"),
     # Strength units sent to Garmin by shape, and Intervals.icu-only ones (#2850).
     "garmin_strength_push": re.compile(
         r"status|garmin\.(units|changed_since_push|without_structure|one_exercise"
@@ -407,6 +413,8 @@ STATES = {
     # The canonical backfill's pass (#3595); pending and failed are above.
     "running",
     "complete",
+    # A one-time stage that a refused unit left for the next pass (#4639).
+    "incomplete",
 }
 # The energy table's codes (#3100, #3336, #3362): its basis gap, the resting
 # reference, why the formula rows lack a body and where their body fat came from.
