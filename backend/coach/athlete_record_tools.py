@@ -628,19 +628,14 @@ class CoachAthleteRecordToolService:
         tested = (
             self._step_test(activity_id) if activity_id and self._step_test else None
         )
-        shown = (
+        shown: dict[str, Any] = (
             {"step_test": activity_id, "heart_rate_bpm": arguments.get("shown")}
             if activity_id
-            else {
-                "percent_lthr": arguments.get("shown"),
-                # The window of the estimates row it was read from (#4518).
-                **(
-                    {"window_weeks": arguments["window_weeks"]}
-                    if arguments.get("window_weeks") is not None
-                    else {}
-                ),
-            }
+            else {"percent_lthr": arguments.get("shown")}
         )
+        if not activity_id and arguments.get("window_weeks") is not None:
+            # The window of the estimates row it was read from (#4518).
+            shown["window_weeks"] = arguments["window_weeks"]
         result = service.adopt({**shown, "replace_measured": replace}, tested)
         return {
             # An adoption already stored writes nothing: no receipt (#3956).

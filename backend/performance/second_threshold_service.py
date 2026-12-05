@@ -196,23 +196,11 @@ class SecondThresholdService:
             current = effective_zone_configuration(
                 configurations, metric, Sport(sport), day=self._today()
             )
-            if current is None:
-                garmin = known.get(value)
-                if garmin and applied.get(value) == garmin["value"]:
-                    result[value] = (GARMIN_SOURCE, None, garmin["value"])
-                continue
-            threshold = current.threshold
-            number = (
-                None
-                if not threshold
-                else round(1000 / threshold if value == "pace" else threshold)
-            )
-            if current.provenance.provider is ProviderId.GARMIN:
-                result[value] = (GARMIN_SOURCE, None, number)
-                continue
-            marks = dict(current.threshold_estimate or ())
-            source = marks.get("method") or current.threshold_origin
-            result[value] = (source, marks.get("activity_id"), number)
+            garmin = known.get(value)
+            if current is not None:
+                result[value] = _applied(current, value)
+            elif garmin and applied.get(value) == garmin["value"]:
+                result[value] = (GARMIN_SOURCE, None, garmin["value"])
         return result
 
     def _values(self) -> Mapping[str, Any]:
@@ -308,24 +296,12 @@ class SecondThresholdService:
             else self._shown_value(sport, source, value, field, days)
         )
         number = _shown_number(payload, estimate, field)
-        zones = self._zones()
-        current = effective_zone_configuration(
-            zones.configurations(), metric, Sport(sport), day=self._today()
+        current = _checked_current(
+            self._zones().configurations(),
+            (metric, Sport(sport), self._today()),
+            payload,
+            label,
         )
-        # Without zones of that kind the standard zones in effect are kept (#4135).
-        _check_replace(current, payload, label)
-        if metric is ZoneConfigurationMetric.HEART_RATE:
-            # An own indoor set moves along with the LT2 HR (#4524): the same
-            # confirmation guards a value entered there.
-            indoor = effective_zone_configuration(
-                zones.configurations(),
-                metric,
-                Sport(sport),
-                indoor=True,
-                day=self._today(),
-            )
-            if indoor is not None and indoor.environment is Environment.INDOOR:
-                _check_replace(indoor, payload, f"{label} Indoor")
         threshold = (
             1000 / number if metric is ZoneConfigurationMetric.PACE else float(number)
         )
@@ -423,6 +399,48 @@ def _step_test_value(
     tested = None if step_test is None or not activity_id else step_test(activity_id)
     value = (tested or {}).get("lt2") or {}
     return value if value.get("quality") == "good" else {"status": "unknown"}
+
+
+def _checked_current(
+    configurations: Sequence[ZoneConfiguration],
+    target: tuple[ZoneConfigurationMetric, Sport, date],
+    payload: Mapping[str, Any],
+    label: str,
+) -> ZoneConfiguration | None:
+    """The configuration in effect, once a value entered there may be replaced.
+
+    Without zones of that kind the standard zones in effect are kept (#4135).
+    An own indoor HR set moves along with the LT2 HR (#4524): the same
+    confirmation guards a value entered there.
+    """
+    metric, sport, today = target
+    current = effective_zone_configuration(configurations, metric, sport, day=today)
+    _check_replace(current, payload, label)
+    if metric is ZoneConfigurationMetric.HEART_RATE:
+        indoor = effective_zone_configuration(
+            configurations, metric, sport, indoor=True, day=today
+        )
+        if indoor is not None and indoor.environment is Environment.INDOOR:
+            _check_replace(indoor, payload, f"{label} Indoor")
+    return current
+
+
+def _applied(
+    current: ZoneConfiguration, value: str
+) -> tuple[str | None, str | None, int | None]:
+    """A configuration's source, step-test session and shown number (#4518)."""
+    number = None
+    if current.threshold:
+        shown = 1000 / current.threshold if value == "pace" else current.threshold
+        number = round(shown)
+    if current.provenance.provider is ProviderId.GARMIN:
+        return GARMIN_SOURCE, None, number
+    marks = dict(current.threshold_estimate or ())
+    return (
+        marks.get("method") or current.threshold_origin,
+        marks.get("activity_id"),
+        number,
+    )
 
 
 def _check_replace(

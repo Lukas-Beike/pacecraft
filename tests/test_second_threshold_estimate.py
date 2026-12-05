@@ -1219,7 +1219,7 @@ class OfferServiceTests(unittest.TestCase):
             threshold_values=lambda: self.values,
             threshold_change=lambda: self.changer,
         )
-        self.service.estimates = lambda: offer_estimates(dfa=GOOD_DFA)  # type: ignore[method-assign]
+        self.service.estimates = lambda days=None: offer_estimates(dfa=GOOD_DFA)  # type: ignore[method-assign]
 
     def test_a_dismissed_offer_is_gone_until_its_value_changes(self) -> None:
         key = "lt2:run:heart_rate:dfa_alpha1:170"
@@ -1230,7 +1230,7 @@ class OfferServiceTests(unittest.TestCase):
         with self.assertRaises(AppError) as raised:
             self.service.dismiss_offer({"key": key})
         self.assertEqual(raised.exception.reason, "offer_unknown")
-        self.service.estimates = lambda: offer_estimates(  # type: ignore[method-assign]
+        self.service.estimates = lambda days=None: offer_estimates(  # type: ignore[method-assign]
             dfa={**GOOD_DFA, "heart_rate_bpm": 174}
         )
         self.assertIn(
