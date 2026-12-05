@@ -228,7 +228,7 @@ function openNutritionCompose() {
   const redraw = () => list.replaceChildren(...rows.map((row) => nutritionComposeRow(rows, row, redraw)));
   estimate.addEventListener("click", () => {
     const number = (name, label, extra) => h("label", null, label, h("input", { name, type: "number", min: 0, step: "any", inputMode: "decimal", ...extra }));
-    const add = h("button", { type: "button", className: "push-button" }, "Hinzufügen");
+    const add = h("button", { type: "button", className: "push-button" }, "Übernehmen");
     const cancel = h("button", { type: "button", className: "secondary-button" }, "Abbrechen");
     const fieldset = h("fieldset", "chip-field", h("legend", null, "Schätzung hinzufügen"),
       h("div", "form-grid",

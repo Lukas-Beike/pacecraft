@@ -95,7 +95,7 @@ test("@responsive an estimate is added to a composed meal and logged flagged as 
   await estimate.getByLabel("kcal").fill("180");
   await estimate.getByLabel("Kohlenhydrate (g)").fill("14");
   await estimate.getByLabel("Fett (g)").fill("11");
-  await estimate.getByRole("button", { name: "Hinzufügen" }).click();
+  await estimate.getByRole("button", { name: "Übernehmen" }).click();
   await expect(estimate).toHaveCount(0);
   const row = dialog.locator(".edit-row", { hasText: "Tomatensoße (Restaurant)" });
   await expect(row.locator(".estimate-chip")).toHaveText("Schätzung");
