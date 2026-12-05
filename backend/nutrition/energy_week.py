@@ -142,7 +142,8 @@ def week_schedule(
     capped = False
     for day in days:
         if day in protected:
-            rows.append((day, 0, True, dict(protected[day]), False))
+            known = gap is not None and ceilings.get(day) is not None
+            rows.append((day, 0, True, dict(protected[day]), False if known else None))
             continue
         ceiling = ceilings.get(day)
         notes = None if ceiling is None or gap is None else ceiling - gap

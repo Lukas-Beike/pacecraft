@@ -1173,6 +1173,9 @@ class WeekScheduleTests(unittest.TestCase):
             [notes["days"][n]["below_30"] for n in (0, 1, 2, 3, 4)],
         )
         self.assertIsNone(week["days"][0]["below_30"])
+        # A protected day without a fat-free mass is unknown, not "not below".
+        unknown = week_schedule(WEEK, 500, {WEEK[1]: KEY}, ceilings, 100.0)
+        self.assertIsNone(unknown["days"][1]["below_30"])
         # 5 kcal per kg fat-free mass between 25 and 30: 60 kg make 300 kcal.
         self.assertEqual(
             (300, None, None), (notes_gap(60), notes_gap(None), notes_gap(0))

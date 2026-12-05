@@ -1476,6 +1476,8 @@ function plannedFocusForm(entry, dateKey) {
       if (await save({ key_session: value })) {
         saved = next;
         entry.key_session = value;
+        // The diary's energy read holds the week's protected days (#4580).
+        if (typeof resetEnergy === "function") resetEnergy();
       } else key.set(saved);
     });
   }
