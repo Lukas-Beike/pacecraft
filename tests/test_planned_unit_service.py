@@ -950,6 +950,15 @@ class PlannedUnitServiceTests(unittest.TestCase):
         )
         self.assertEqual([unit], week["planned_units"])
 
+        # A failed threshold read keeps the stored caps, as the context rows do.
+        def failing():
+            raise RuntimeError("threshold read failed")
+
+        self.service._cap_for = failing
+        with self.assertLogs("intervals_coach", "WARNING"):
+            (kept,) = self.service.list_for_coach(10)["local"]
+        self.assertEqual(84.0, kept["hr_cap"]["percent_lthr"])
+
     def capped(self, local_id, day, percent, created_at=NOW):
         self.id = uuid.UUID(local_id)
         self.service.create(

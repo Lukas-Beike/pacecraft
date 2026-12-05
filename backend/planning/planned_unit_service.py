@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 import json
+import logging
 from collections.abc import Callable
 from datetime import date
 from typing import Any
@@ -40,6 +41,7 @@ from backend.planning.run_hr_cap import with_resolved_caps
 from backend.planning.wahoo_orphans import find_wahoo_orphans
 
 _REMOTE_LINKS = RemoteLinkRepository()
+_LOGGER = logging.getLogger("intervals_coach")
 
 
 # Local keys no provider receives: the classification and the template link.
@@ -561,7 +563,15 @@ class PlannedUnitService:
         each run cap as the effective cap of its date with its bpm (#4523)."""
         local = self.list(limit, future_only=True)
         if self._cap_for is not None:
-            local = with_resolved_caps(local, self._cap_for())
+            try:
+                cap_for = self._cap_for()
+            except Exception:  # noqa: BLE001 - the list keeps the stored caps, as the context rows do
+                _LOGGER.warning(
+                    "Coach cap threshold lookup failed",
+                    extra={"event": "coach_cap_threshold_failed"},
+                )
+            else:
+                local = with_resolved_caps(local, cap_for)
         return {
             "local": local,
             ProviderId.INTERVALS.value: [],
