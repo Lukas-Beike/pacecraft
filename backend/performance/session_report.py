@@ -212,6 +212,21 @@ _WEIGHT: Final = {
     # Strength plan against sets (athlete, #3084 3c B): a plan check.
     "strength_sets": 3,
 }
+# The facts the report lists beside its checks (``_WEIGHT`` names the checks);
+# the session details label every id of both (#4606).
+FACT_IDS: Final = frozenset(
+    {
+        "plan_segments",
+        "type_progress",
+        "energy_before",
+        "work_laps_of_critical_speed",
+        "running_dynamics_bands",
+        "run_steadiness",
+        "reps_of_ftp",
+        "elevation",
+        "stops",
+    }
+)
 
 
 def session_report(
@@ -2048,6 +2063,8 @@ def _judged(
         "unit": unit,
         "rule": rule,
         "threshold": threshold,
+        # The number the threshold judges, in the threshold's unit (#4606).
+        "measure": measure,
         "basis": basis,
         "verdict": "notable" if notable else "ok",
         "severity": severity if notable else 0,

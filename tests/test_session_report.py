@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import unittest
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 from session_stream_support import erg_ride
@@ -1768,6 +1770,34 @@ class CheckGateTests(unittest.TestCase):
         gated = {check for check, gates in session_report_module.GATES.items() if gates}
         # Every gated check is notable in some base, so its gates are exercised.
         self.assertEqual(set(), gated - covered)
+
+
+class FindingLabelTests(unittest.TestCase):
+    """#4606 (design D3): the session details label every id the report can emit."""
+
+    def test_every_check_and_fact_id_has_a_german_label_in_the_session_details(
+        self,
+    ) -> None:
+        source = Path(__file__).resolve().parents[1] / "public" / "activity-analysis.js"
+        text = source.read_text(encoding="utf-8")
+        labels = text.split("const REPORT_LABELS = {")[1].split("\n  };")[0]
+        labelled = set(re.findall(r"(\w+): \"", labels))
+        ids = set(session_report_module._WEIGHT) | session_report_module.FACT_IDS
+        self.assertEqual(sorted(ids - labelled), [])
+        self.assertEqual(sorted(labelled - ids), [])
+
+    def test_the_reports_of_every_base_session_emit_only_registered_ids(self) -> None:
+        for name, (build, arguments) in BASES.items():
+            with self.subTest(base=name):
+                report = session_report(build(), **arguments)
+                self.assertLessEqual(
+                    {check["id"] for check in report["checks"]},
+                    set(session_report_module._WEIGHT),
+                )
+                self.assertLessEqual(
+                    {fact["id"] for fact in report["facts"]},
+                    session_report_module.FACT_IDS,
+                )
 
 
 class RaceAndRankingTests(unittest.TestCase):

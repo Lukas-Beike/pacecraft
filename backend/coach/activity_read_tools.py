@@ -474,14 +474,7 @@ class CoachActivityReadToolService:
                 return read
             detail, outcome = read["detail"], read["outcome"]
             self._count_resolution(outcome)
-            # Per-second running dynamics are for the calendar's charts; the Coach
-            # reads their averages from the metrics.
-            detail.pop("running_dynamics_streams", None)
-            _route_history(detail)
-            # The provider-values section repeats the effect metrics (#2831).
-            effect = detail.pop("training_effect", None)
-            _without_virtual_speed(detail)
-            result = self._with_session_context(detail)
+            result, effect = self._tool_context(detail)
             result.update(_analysis_additions(detail, effect))
             if outcome == "by_id_not_named":
                 result["notice"] = _not_named_notice(arguments[NAMED_ACTIVITY_ID])
@@ -493,6 +486,29 @@ class CoachActivityReadToolService:
                 )
             return result
         return None
+
+    def session_report(self, activity_id: Any) -> dict[str, Any] | None:
+        """The report the tool returns for one session, for the session details.
+
+        Reads the session again and runs the tool's own path, so the HTTP
+        document and the tool share one computation (#4606); None for a session
+        the report does not cover.
+        """
+        result, _ = self._tool_context(self._read_detail(activity_id))
+        report = result.get("session_report")
+        return report if isinstance(report, dict) else None
+
+    def _tool_context(self, detail: dict[str, Any]) -> tuple[dict[str, Any], Any]:
+        """The detail as the tool returns it: its planned units, checks and
+        report, and the provider's training effect the result leaves out."""
+        # Per-second running dynamics are for the calendar's charts; the Coach
+        # reads their averages from the metrics.
+        detail.pop("running_dynamics_streams", None)
+        _route_history(detail)
+        # The provider-values section repeats the effect metrics (#2831).
+        effect = detail.pop("training_effect", None)
+        _without_virtual_speed(detail)
+        return self._with_session_context(detail), effect
 
     def _referenced_detail(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """The referenced session's detail and how it resolved, or the

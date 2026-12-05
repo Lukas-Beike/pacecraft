@@ -388,6 +388,7 @@ every named number the code fixes. A test fails when it is out of date.
 | `LEAD_COUNT` | `4` | `backend/performance/session_report.py` | The notable checks the answer leads with. |
 | `EASY_FOCUS` | `frozenset({'recovery', 'easy', 'endurance', 'long'})` | `backend/performance/session_report.py` |  |
 | `INTERVAL_FOCUS` | `frozenset({'tempo', 'threshold', 'vo2max', 'anaerobic', 'sweet_spot', 'test'})` | `backend/performance/session_report.py` |  |
+| `FACT_IDS` | `frozenset({'plan_segments', 'type_progress', 'energy_before', 'work_laps_of_critical_speed', 'run... (sha256 e8bf9ced)` | `backend/performance/session_report.py` | The facts the report lists beside its checks (_WEIGHT names the checks); the session details label every id of both (#4606). |
 | `FASTER_SEGMENT_PCT` | `1.0` | `backend/performance/session_report.py` | A work segment this much faster than the one before is named (#4136). |
 | `METRIC_ID` | `'session_rpe_load'` | `backend/performance/session_rpe_load.py` |  |
 | `METHOD_ID` | `'session-rpe-load'` | `backend/performance/session_rpe_load.py` |  |

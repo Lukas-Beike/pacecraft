@@ -81,6 +81,21 @@ class WindPrivacyTests(unittest.TestCase):
         self.assertEqual(("ok", 1.45), (wind["verdict"], wind["value"]["headwind_mps"]))
 
 
+class SessionReportParityTests(unittest.TestCase):
+    def test_the_session_details_get_the_report_the_tool_returns(self):
+        # #4606: one computation serves the tool and GET /api/activities/{id}.
+        for sport in ("run", "ride"):
+            with self.subTest(sport=sport):
+                service = _service(sport, [_unit("2026-11-03", sport)])
+                report = service.session_report("act_1")
+                self.assertEqual(_result(service)["session_report"], report)
+                self.assertEqual("session-report-v1", report["method"])
+
+    def test_a_session_without_a_day_has_no_report(self):
+        service = _service("run", started=None)
+        self.assertIsNone(service.session_report("act_1"))
+
+
 class FocusTests(unittest.TestCase):
     def test_focus_comes_from_the_matched_planned_unit(self):
         units = [

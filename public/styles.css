@@ -2326,11 +2326,11 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .activity-analysis-panel { display: grid; gap: 16px; padding: 0 14px 14px; }
 .activity-analysis-panel > p { margin: 0; font-size: .72rem; }
 .activity-analysis-panel h4 { margin: 0; color: var(--ink); font-size: .85rem; }
-.activity-analysis-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.5rem), 1fr)); gap: 1px; margin: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
-.activity-analysis-stats > div { display: grid; gap: 2px; padding: 10px; outline: 1px solid var(--line); }
+.activity-analysis-stats, .activity-report-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.5rem), 1fr)); gap: 1px; margin: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
+.activity-analysis-stats > div, .activity-report-facts > div { display: grid; gap: 2px; padding: 10px; outline: 1px solid var(--line); }
 .activity-analysis-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px; }
-.activity-analysis-stats dt { color: var(--muted); font-size: .72rem; }
-.activity-analysis-stats dd { margin: 0; color: var(--ink); font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.activity-analysis-stats dt, .activity-report-facts dt { color: var(--muted); font-size: .72rem; }
+.activity-analysis-stats dd, .activity-report-facts dd { margin: 0; color: var(--ink); font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .activity-analysis-chart { --series: var(--accent-bright); display: grid; gap: 6px; min-width: 0; }
 .activity-analysis-chart.is-heart { --series: var(--danger); }
 .activity-analysis-chart.is-speed { --series: var(--blue); }
