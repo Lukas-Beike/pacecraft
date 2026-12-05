@@ -135,6 +135,16 @@ def read_session_fuelling(
     return session_fuelling(indoor, duration_s, samples, forecast_c, body_weight())
 
 
+def _known_start(value: Any) -> datetime | None:
+    """The local start, None when missing or a synthetic midnight (planning's
+    known_start rule; nutrition may not import planning)."""
+    try:
+        start = datetime.fromisoformat(str(value or "")).replace(tzinfo=None)
+    except ValueError:
+        return None
+    return None if start.time() == datetime.min.time() else start
+
+
 def first_long_query(
     units: Iterable[Mapping[str, Any]], day: str
 ) -> dict[str, list[str]] | None:
@@ -154,10 +164,8 @@ def first_long_query(
             and isinstance(seconds, (int, float))
             and seconds >= LONG_SESSION_S
         ):
-            # A missing start or a synthetic midnight is no start: last
-            # (planning's known_start rule; nutrition may not import planning).
-            start = str(unit.get("starts_at_local") or "")[:19]
-            order = (len(start) < 19 or start.endswith("T00:00:00"), start)
+            start = _known_start(unit.get("starts_at_local"))
+            order = (start is None, start.isoformat() if start else "")
             found.append((order, sport, str(unit.get("environment") or ""), seconds))
     if not found:
         return None

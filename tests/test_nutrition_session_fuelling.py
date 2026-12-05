@@ -203,6 +203,11 @@ class SessionFuellingTests(unittest.TestCase):
             ["ride"],
             first_long_query([placeholder, late], "2026-11-20")["sport"],
         )
+        # A start without seconds is a real start and sorts by its time.
+        early = unit("Run", "2026-11-20T07:30", planned_duration_s=7200)
+        self.assertEqual(
+            ["run"], first_long_query([late, early], "2026-11-20")["sport"]
+        )
 
     def test_invalid_queries_are_rejected(self):
         for bad in (
