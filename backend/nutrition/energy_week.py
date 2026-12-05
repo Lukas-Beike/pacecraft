@@ -96,6 +96,21 @@ def competition_days(
     return days
 
 
+def next_a_competition(
+    competitions: Sequence[Mapping[str, Any]], today: date
+) -> tuple[date, str] | None:
+    """The day and name of the next A-priority competition from ``today`` on."""
+    races = []
+    for competition in competitions:
+        try:
+            day = date.fromisoformat(str(competition.get("event_date") or ""))
+        except ValueError:
+            continue
+        if day >= today and competition.get("priority") == "A":
+            races.append((day, str(competition.get("name") or "")))
+    return min(races, default=None)
+
+
 def week_days(day: date) -> list[date]:
     first = day - timedelta(days=day.weekday())
     return [first + timedelta(days=n) for n in range(WEEK_DAYS)]

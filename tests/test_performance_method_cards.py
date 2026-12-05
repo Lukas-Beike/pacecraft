@@ -343,7 +343,7 @@ METHOD_NUMBER_PINS = {
     "backend/activities/strength_progress.py": (1, "2583027a69f2dd8b"),
     "backend/athlete/body_composition.py": (5, "8d13a81b8c901c9c"),
     "backend/canonical/dfa_alpha1.py": (4, "ffe4db3d7b4374d8"),
-    "backend/nutrition/energy_balance.py": (26, "632233b3baab197b"),
+    "backend/nutrition/energy_balance.py": (26, "c00e8b950cd58567"),
     "backend/performance/activity_energy.py": (8, "29737ead83232fbf"),
     "backend/performance/canonical_session_analysis.py": (9, "bc0a8ff2471f7144"),
     "backend/performance/critical_power.py": (3, "7ddfaff976ff585a"),

@@ -367,6 +367,7 @@ bias that is the same on every day is not visible in the band.
 | Fat share SD for the density | 0.144 | product assumption | share 0.5-1.0 uniform; the density's uncertainty in the band |
 | Estimated intake limits | calibration ≤ 63 days old, weight ± 4 %, activity ± 30 % | product assumption | the resting rate adapts over a lasting deficit; the 12-week view reaches 77 days (#3604) |
 | Loss-rate note | the window's weight line falls faster than 1 % of body mass per week (shown rounded to 0.1), with the minimum basis above | product assumption | athlete decision, #3917; R80 compares about 0.7 and 1.4 % a week; non-blocking |
+| Goal projection | the 28-day line's end plus its slope over the days to the next A competition, at most 84 days (three times the line's span), with the loss-rate note's minimum basis and a stable window; band = t × the weight slope's own error (weigh-in scatter and the water term, without the fat share's density term) × (days to the race + half the span) | product assumption | #4593; the line pivots about its centre, so its end is as uncertain as the slope over half the span; the lever is the horizon; shown only with an energy goal, informs, no target |
 | Expected day total (today) | resting and everyday term as shown + the window's 28-day mean steps and digestion + planned units (M11) | product assumption | #3917; the total so far, "Ziel heute" and "Offene Kalorien" are unchanged |
 | Goal "lose": week schedule | no deficit the day before a key session and the two days before a competition; the week's deficit (7 × the set one) spread evenly over the other days of the Monday-based week | product assumption | athlete decision, #4580; follows the plan, not the intake, and is recomputed with every read |
 | Day cap / floor of the schedule | 1.5 × the set deficit per day; never deeper than 25 kcal per kg fat-free mass of energy availability (day total without sport less 25 × FFM) | product assumption | athlete decision, #4580; a cap that binds shrinks the week's deficit, nothing carries over; the floor needs a fat-free mass |
@@ -384,9 +385,11 @@ bias that is the same on every day is not visible in the band.
 - "Geschätzter Verbrauch" instead of "Echter Verbrauch" for an unstable window, with "Unsicher vor allem: Wasser im Gewicht, die Wochen widersprechen sich" (#3614).
 - "Geschätzte Aufnahme aus Gewicht und Aktivität: ≈ X kcal am Tag (L–H) (erfasst bis D)", only without enough logged days; never as logged or eaten intake (#3604).
 - "Gewicht fällt X %/Woche · schneller als 1 %" and "Tag inkl. Plan ≈ N" (#3917), as notes; neither blocks or changes a goal.
+- "bei diesem Tempo ≈ X kg (± Y) am D · Wettkampf" (#4593), the 28-day line run to the next A competition, only with an energy goal and beside the energy availability and loss-rate notes where they apply.
 
 ## Forbidden statements
 
+- The projection as a target, a race weight or a recommendation.
 - A value without its band and its basis.
 - A formula value in place of a missing estimate.
 - Rewritten intake.

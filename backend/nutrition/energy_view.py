@@ -64,7 +64,7 @@ from backend.nutrition.energy_expected import (
     planned_net_kcal,
     usual_kcal_per_hour,
 )
-from backend.nutrition.energy_guard import energy_notes
+from backend.nutrition.energy_guard import energy_notes, goal_projection
 from backend.nutrition.energy_inputs import (
     EnergySources,
     learned_everyday,
@@ -670,8 +670,13 @@ def energy_view(
     fit_days: int | None = None,
     planned_kcal: float | None = None,
     protected: Mapping[date, Mapping[str, Any]] | None = None,
+    race: tuple[date, str] | None = None,
 ) -> dict[str, Any]:
     """The source rows of ``day``, each source's fit over the windows, and the basis.
+
+    ``race`` is the next A competition's day and name (#4593), given only with
+    an energy goal set (``read_energy_view``); the 28-day deficit card projects
+    the weight line to it.
 
     ``planned_kcal`` is today's planned units' net kcal (#3917); with it, today's
     read carries the expected day total. ``protected`` are the days that take
@@ -831,7 +836,7 @@ def energy_view(
         # given only when Verlauf asks for it (#3711).
         "fit_scale": {
             key: _fit_scale(
-                given, trend, health, latest, days, goal, learned, today_week
+                given, trend, health, latest, days, goal, learned, today_week, race
             )
             for key, (given, days) in _period_inputs(
                 inputs, fit_inputs, latest.end, fit_days
@@ -870,6 +875,7 @@ def energy_view(
             _short_edges(inputs, latest),
             inputs,
             today_week,
+            race,
         ),
         # Without enough logged days, the intake from weight and activity (#3604).
         "estimated_intake": _estimated_intake(
@@ -1013,17 +1019,21 @@ def _deficit(
     shown: WeightChange | None,
     inputs: EnergyInputs,
     week: Mapping[str, Any] | None = None,
+    race: tuple[date, str] | None = None,
 ) -> dict[str, Any] | None:
     """'Dein Defizit, letzte 28 Tage' (#3548): the energy per day from (deficit)
     or into (surplus) the body stores, with the terms of its boxes. The weigh-ins
     alone carry it; without enough logged meals the expenditure is null and
     ``expenditure_missing`` names why ("Nur Waage", #3603). ``shown`` replaces
     the store's start, end and change on the card (the 4 weeks' edge means,
-    #3739); the deficit and its band stay the store's."""
+    #3739); the deficit and its band stay the store's. ``race`` (the next A
+    competition) adds ``projection`` of the 28-day line to its day (#4593)."""
     store, tdee = latest.store, latest.adaptive_tdee
     if store is None:
         return None
-    deficit, band = -store.kcal_per_day, _deficit_t(latest, store) * store.sd
+    t = _deficit_t(latest, store)
+    deficit, band = -store.kcal_per_day, t * store.sd
+    projection = goal_projection(latest, t, race)
     if shown:
         store = store._replace(
             weight_start_kg=shown.first_kg,
@@ -1069,6 +1079,8 @@ def _deficit(
         "expenditure_missing": None if tdee else latest.insufficient,
         "device_total_kcal": _round(device_total),
         "goal": _goal_status(deficit, goal, week),
+        # At this pace, by the next A competition; null without a goal, race or data.
+        "projection": projection,
     }
 
 
@@ -1482,6 +1494,7 @@ def _fit_scale(
     goal: Mapping[str, str] | None = None,
     learned: Mapping[str, LearnedEveryday | None] | None = None,
     week: Mapping[str, Any] | None = None,
+    race: tuple[date, str] | None = None,
 ) -> dict[str, Any]:
     """Each source's mean daily total over ``days`` against the own estimate,
     and the period's deficit card (#3704). A formula row with a learned
@@ -1571,6 +1584,7 @@ def _fit_scale(
             _short_edges(inputs, deficit_window),
             inputs,
             scheduled,
+            race if days == latest.days else None,
         ),
         # What the period's balance is compared with, whether or not the card
         # exists, and the 28 days' day rows' own deficits (#4580).
@@ -1904,6 +1918,9 @@ def read_energy_view(
         planned_kcal=planned,
         protected=read_protected_days(db, sources, day, end + timedelta(days=1))
         if _set_goal(goal)[0] == "lose"
+        else None,
+        race=sources.next_race(db, end + timedelta(days=1))
+        if _set_goal(goal)[0]
         else None,
     )
     # Digestion counts kcal without macros at 10 %, so it is estimated (#3617).
