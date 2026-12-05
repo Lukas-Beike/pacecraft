@@ -89,6 +89,16 @@ class PlanningRevisionServiceTests(unittest.TestCase):
             service.bump(self.db)
         self.assertEqual(error.exception.reason, "database_corrupt")
 
+        # Outside a unit of work the hook runs at once, inside bump, without hanging.
+        immediate = PlanningRevisionService(
+            PlanningStateRepository(), lambda: self.now, lambda callback: callback()
+        )
+        immediate.mark_reset_pending()
+        immediate.bump(self.db)
+        self.db.execute("DELETE FROM planning_state")
+        with self.assertRaises(AppError):
+            immediate.bump(self.db)
+
 
 class PlanningRevisionResetCommitTests(unittest.TestCase):
     def test_a_refused_first_write_after_a_purge_leaves_the_next_write_working(self):

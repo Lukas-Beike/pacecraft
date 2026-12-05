@@ -22,7 +22,8 @@ class PlanningRevisionService:
         self._now = now
         # Runs a callback once the writing unit of work commits; a rollback drops it.
         self._after_commit = after_commit
-        self._reset_lock = threading.Lock()
+        # Re-entrant: outside a unit of work the commit hook disarms at once, inside bump.
+        self._reset_lock = threading.RLock()
         self._reset_pending = False
 
     def _disarm_reset(self) -> None:
