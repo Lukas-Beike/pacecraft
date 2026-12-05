@@ -14,7 +14,7 @@ class DiagnosticsBuilderTests(unittest.TestCase):
     def setUp(self) -> None:
         self.ctx = Mock(name="context")
         self.ctx.log_path = Mock(return_value=Path("temporary-test.log"))
-        self.ctx.app_name = "Pacecraft · AI Coach"
+        self.ctx.app_name = "Pacecraft"
         self.ctx.app_version = "test"
         self.ctx.coach_dialogue_tools = ({"name": "read_profile"},)
         self.services = diagnostics_wiring.build_diagnostics(self.ctx)

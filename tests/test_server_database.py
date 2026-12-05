@@ -496,7 +496,7 @@ class ServerDatabaseTests(ServerTestCase):
                     wahoo_configured=False,
                     in_app_coach=True,
                 ),
-                app_name="Pacecraft · AI Coach",
+                app_name="Pacecraft",
                 app_version="test",
                 key_values=key_values,
                 diagnostic_capture=Mock(),
