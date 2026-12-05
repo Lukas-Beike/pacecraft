@@ -1929,6 +1929,34 @@ class ResultSizeTests(unittest.TestCase):
         self.assertEqual(300, len(facts["diary"]["products"][0]["notes"]))
         self.assertNotIn("z" * 300, json.dumps(facts["last_7_days"]))
 
+    def test_the_meals_pack_of_tomorrow_carries_its_expected_energy(self) -> None:
+        # #4591: tomorrow asks the energy read for tomorrow (its expected part);
+        # a later day still takes today's, a past day its own.
+        energy_days = []
+
+        def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+            if arguments.get("energy"):
+                energy_days.append(arguments["date"])
+                return {"ok": True, "energy": {"expected_total_kcal": 3120}}
+            return {"ok": True, "entries": [], "summaries": []}
+
+        reads: Any = SimpleNamespace(
+            execute=execute,
+            context_sections=lambda sections: (sections, {k: {} for k in sections}),
+        )
+        packs = McpContextPacks(lambda: reads, lambda: _PACK_TODAY)
+        for offset in (1, 2, -3):
+            pack = packs.build(
+                {
+                    "task": "meals",
+                    "date": (_PACK_TODAY + timedelta(days=offset)).isoformat(),
+                }
+            )
+            self.assertEqual(
+                {"expected_total_kcal": 3120}, pack["facts"]["energy"]["energy"]
+            )
+        self.assertEqual(["2026-09-08", "2026-09-07", "2026-09-04"], energy_days)
+
     def test_the_review_and_week_packs_have_every_fact_and_name_a_cut(self) -> None:
         # #4586: a client that composed these reads missed a threshold change in
         # the middle of a block; one pack holds them all, in the budget.
