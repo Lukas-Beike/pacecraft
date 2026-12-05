@@ -13,6 +13,7 @@ from backend.performance import load as performance_load
 from backend.performance.canonical_inputs import CanonicalPerformanceInputs
 from backend.performance.fitness_fatigue import SOURCE_LABEL, local_fitness_window
 from backend.performance.load import SessionFeedback
+from backend.performance.load_coverage import RECENT_DAYS, load_coverage
 from backend.runtime.ports import LocalLoadDayReader
 
 LOCAL_LOAD_SOURCE: Final = SOURCE_LABEL
@@ -110,6 +111,9 @@ def performance_load_context(
 ) -> dict[str, Any]:
     """Load rollups and the local fitness (M7).
 
+    The ``load`` block also counts the strength sessions of the last
+    ``RECENT_DAYS`` days without a load by reason and gives the share of
+    duration without one (the sessions are listed by the progress report).
     ``session_feedback`` as ``activity_rollup``.
     """
     feedback = session_feedback or {}
@@ -137,7 +141,21 @@ def performance_load_context(
         session_feedback=feedback,
     )
     return {
-        "load": _current_load(curve),
+        "load": {
+            **_current_load(curve),
+            # Only beside a curve that has values to understate.
+            **(
+                load_coverage(
+                    activities,
+                    start=today - timedelta(days=RECENT_DAYS - 1),
+                    end=today,
+                    timezone=timezone,
+                    list_missing=False,
+                )
+                if curve.get("status") == "estimate"
+                else {}
+            ),
+        },
         "last_7": last_7,
         "previous_7": previous_7,
         "last_30": last_30,

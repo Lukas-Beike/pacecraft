@@ -351,6 +351,71 @@ class PublicPerformanceStateTests(unittest.TestCase):
             "ok", history(lambda: ((), True))["first_thresholds"]["status"]
         )
 
+    def test_the_history_serves_the_strength_load_coverage_of_both_windows(self):
+        today = date(2026, 11, 20)
+        service, _source = self.trend_service(today)
+
+        def session(name, days_ago, **values):
+            day = (today - timedelta(days=days_ago)).isoformat()
+            return {
+                "id": name,
+                "sport": "strength",
+                "started_at_local": f"{day}T18:00:00",
+                "elapsed_duration_s": 2700,
+                "moving_duration_s": 2700,
+                **values,
+            }
+
+        activities = (
+            session("loaded", 1, training_load=40.0),
+            session("unrated", 3, load_gap={"reason": "no_rating"}),
+            session("old", 40, load_gap={"reason": "no_rating"}),
+        )
+
+        def history(days, inputs):
+            with (
+                patch(
+                    "backend.http_api.public_performance.read_performance_inputs",
+                    return_value=inputs,
+                ),
+                patch(
+                    "backend.http_api.public_performance.with_read_status",
+                    side_effect=lambda _source, _db, read: read,
+                ),
+            ):
+                return service.trend_history(days)["history"]
+
+        served = history(91, CanonicalPerformanceInputs(activities=activities))[
+            "load_coverage"
+        ]
+        counts = {
+            window: (
+                coverage["strength_load_coverage"]["sessions"],
+                [
+                    item["date"]
+                    for item in coverage["strength_load_coverage"]["missing"]
+                ],
+            )
+            for window, coverage in served.items()
+        }
+        self.assertEqual(
+            {
+                "28d": (2, ["2026-11-17"]),
+                "91d": (3, ["2026-11-17", "2026-10-11"]),
+            },
+            counts,
+        )
+        self.assertEqual(
+            ["28d", "365d"],
+            list(
+                history(365, CanonicalPerformanceInputs(activities=activities))[
+                    "load_coverage"
+                ]
+            ),
+        )
+        # No strength session or duration, no coverage entry.
+        self.assertNotIn("load_coverage", history(91, CanonicalPerformanceInputs()))
+
     def test_golden_history_of_the_performance_endpoint(self):
         sessions, feedback, loads = golden_history()
         today = GOLDEN_FIRST + timedelta(days=129)

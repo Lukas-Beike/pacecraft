@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-119 keys and 27 key patterns; `<value>` stands for a value the code computes.
+120 keys and 27 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -109,6 +109,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `last_wahoo_sync_at` | backend/sync/wahoo_sync.py:WahooSyncService._sync_locked | - | yes | - | - |
 | `last_wahoo_sync_error` | backend/sync/wahoo_sync.py:WahooSyncService._record_error<br>backend/sync/wahoo_sync.py:WahooSyncService._sync_locked | - | yes | - | - |
 | `local_load_state` | backend/sync/local_load.py:LocalLoadStage._save | - | yes | - | - |
+| `local_load_strength_gaps` | backend/sync/local_load.py:LocalLoadStage.run_batch | - | yes | - | - |
 | `mcp_credentials` | backend/coach/mcp_credentials.py:McpCredentialStore._save | backend/backup/restore_validation.py:DatabaseRestoreValidationService.validate<br>backend/coach/mcp_credentials.py:McpCredentialStore._save | no | - | - |
 | `mcp_snapshot:<value>` | backend/coach/mcp_snapshots.py:McpSnapshotStore.store | backend/coach/mcp_snapshots.py:McpSnapshotStore.store | yes | - | - |
 | `mcp_write_state` | backend/coach/mcp_snapshots.py:McpSnapshotStore.forget_removed<br>backend/coach/mcp_writes.py:McpWriteService._record<br>backend/coach/mcp_writes.py:McpWriteService._reserve<br>backend/coach/mcp_writes.py:McpWriteService.cancel_jobs | - | yes | - | - |

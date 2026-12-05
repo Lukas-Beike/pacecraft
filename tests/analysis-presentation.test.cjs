@@ -1333,3 +1333,37 @@ test("the Analyse refresh sends only a window the server accepts, at every perio
     assert.deepEqual(sent.filter(([area]) => area === "load" || area === "recovery"), [["load", expected], ["recovery", expected]], key);
   }
 });
+
+// #4588: under the fitness curve, the strength sessions without a load with their reason, and the warning only above the threshold.
+test("the fitness curve names the strength sessions without a load and warns above the threshold (#4588)", () => {
+  const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
+  const { loadCoverageNodes } = extractFunctions("analysis.js", ["LOAD_GAP_REASONS", "LOAD_GAP_DAY", "loadGapReason", "loadCoverageNodes"], { h, AppFormat: require("../public/format.js"), analysisSectionState: new Map() });
+  const missing = [
+    { date: "2026-12-03", reason: "no_rating" },
+    { date: "2026-11-29", reason: "not_calibrated", pairs: 12, required_pairs: 20 },
+    { date: "2026-11-26", reason: "no_comparable_rpe_band", pairs: 25, required_pairs: 20 },
+    { date: "2026-11-24", reason: "no_stored_load" },
+    { date: "2026-11-22", reason: "invalid_value" },
+  ];
+  const coverage = { strength_load_coverage: { sessions: 7, with_load: 2, missing }, unloaded_duration_share: { last_7d: 0.314, window: 0.1, above_threshold: true } };
+  const [warning, details] = loadCoverageNodes(coverage);
+  assert.equal(textOf(warning), "31 % der Wochendauer ohne Belastung – Kurve unterschätzt die Woche");
+  assert.equal(warning.role, "status");
+  assert.equal(details.open, false, "the list starts closed");
+  assert.equal(textOf(details.children[0]), "2 von 7 Krafteinheiten mit Belastung");
+  const rows = details.children[1].children.map((row) => row.children.map(textOf));
+  assert.deepEqual(rows, [
+    ["Do 03.12.", "keine RPE"],
+    ["So 29.11.", "Kalibrierung fehlt (12 von 20 Vergleichseinheiten)"],
+    ["Do 26.11.", "kein vergleichbarer RPE-Bereich"],
+    ["Di 24.11.", "noch nicht berechnet"],
+    ["So 22.11.", "ungültiger Wert"],
+  ]);
+  // Over the whole window only the period is named; below the threshold there is no warning.
+  const longer = loadCoverageNodes({ unloaded_duration_share: { last_7d: 0.05, window: 0.25, above_threshold: true } });
+  assert.equal(JSON.stringify(longer.map(textOf)), JSON.stringify(["25 % der Dauer im Zeitraum ohne Belastung – Kurve unterschätzt den Zeitraum"]));
+  assert.equal(loadCoverageNodes({ ...coverage, unloaded_duration_share: { last_7d: 0.1, window: 0.1, above_threshold: false } }).length, 1);
+  // No strength session, none without a load, or no data: no line.
+  assert.equal(loadCoverageNodes(undefined).length, 0);
+  assert.equal(loadCoverageNodes({ strength_load_coverage: { sessions: 3, with_load: 3, missing: [] } }).length, 0);
+});

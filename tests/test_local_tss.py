@@ -47,6 +47,7 @@ from backend.performance.local_tss import (
     rated_sessions,
     session_loads,
     session_local_load,
+    strength_gaps,
 )
 
 DAY = date(2026, 6, 1)
@@ -903,6 +904,58 @@ class SessionRpeCalibrationTests(unittest.TestCase):
         load = self._loads(rides, _strength(DAY, rpe=5.0))["act_gym"]
         assert isinstance(load, LocalLoad), load
         self.assertAlmostEqual(load.details["calibration"]["tss_per_au"], 1 / 3)
+
+    def _gaps(self, rides: list[dict[str, Any]], gym: dict[str, Any]) -> Any:
+        summaries = [*rides, gym]
+        loads = session_loads(summaries, self.thresholds)
+        return strength_gaps(summaries, loads, {})
+
+    def test_a_calibrated_strength_session_has_no_gap(self) -> None:
+        rides = [_ride(i, DAY - timedelta(days=i)) for i in range(20)]
+        self.assertEqual(self._gaps(rides, _strength(DAY)), {})
+
+    def test_gap_without_rating_or_with_conflicting_ratings(self) -> None:
+        self.assertEqual(
+            self._gaps([], _strength(DAY, rpe=None)),
+            {"act_gym": {"reason": "no_rating"}},
+        )
+        conflict = {**_strength(DAY, rpe=None), "rpe_conflict": True}
+        self.assertEqual(
+            self._gaps([], conflict),
+            {"act_gym": {"reason": "conflicting_provider_ratings"}},
+        )
+
+    def test_gap_not_calibrated_counts_the_pairs_against_the_minimum(self) -> None:
+        # 19 rated rides of any RPE in the window; 20 are required.
+        rides = [
+            _ride(i, DAY - timedelta(days=i), rpe=float(1 + i % 9)) for i in range(19)
+        ]
+        self.assertEqual(
+            self._gaps(rides, _strength(DAY, rpe=6.0)),
+            {
+                "act_gym": {
+                    "reason": "not_calibrated",
+                    "pairs": 19,
+                    "required_pairs": 20,
+                    "rpe": 6.0,
+                }
+            },
+        )
+
+    def test_gap_without_a_comparable_rpe_band(self) -> None:
+        # 20 pairs at RPE 3, but RPE 6 needs a band within 2 (4 to 8).
+        rides = [_ride(i, DAY - timedelta(days=i), rpe=3.0) for i in range(20)]
+        self.assertEqual(
+            self._gaps(rides, _strength(DAY, rpe=6.0)),
+            {
+                "act_gym": {
+                    "reason": "no_comparable_rpe_band",
+                    "pairs": 0,
+                    "required_pairs": 20,
+                    "rpe": 6.0,
+                }
+            },
+        )
 
     def test_rated_sessions_only_with_strength(self) -> None:
         rides = [_ride(i, DAY) for i in range(3)]

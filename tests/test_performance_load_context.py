@@ -105,6 +105,28 @@ class PerformanceLoadContextTests(unittest.TestCase):
         load = _context([strength], canonical=canonical)["load"]
         self.assertEqual(load["incomplete_days_7d"], 1)
 
+    def test_the_load_block_names_strength_sessions_without_load(self):
+        canonical = CanonicalPerformanceInputs(local_load_days=_loads(150))
+        strength = {
+            "id": "gym",
+            "sport": "strength",
+            "started_at_local": f"{(TODAY - timedelta(days=2)).isoformat()}T18:00:00",
+            "elapsed_duration_s": 2700,
+            "load_gap": {"reason": "no_rating"},
+        }
+        load = _context([strength], canonical=canonical)["load"]
+        # Counts only: the sessions are listed by the progress report.
+        self.assertEqual(
+            load["strength_load_coverage"],
+            {"sessions": 1, "with_load": 0, "reason_counts": {"no_rating": 1}},
+        )
+        self.assertEqual(load["unloaded_duration_share"]["last_7d"], 1.0)
+        self.assertTrue(load["unloaded_duration_share"]["above_threshold"])
+        # Without any stored load the curve has no values for the note to qualify.
+        bare = _context([strength])["load"]
+        self.assertNotIn("strength_load_coverage", bare)
+        self.assertNotIn("unloaded_duration_share", bare)
+
     def test_input_data_is_not_mutated(self):
         activities = [{"started_at_local": TODAY.isoformat(), "training_load": 20}]
         loads = _loads(10)
@@ -128,6 +150,7 @@ class PerformanceLoadContextTests(unittest.TestCase):
             timezone="UTC",
             session_feedback=feedback,
         )
+        # Every golden session has a load: no coverage key, the digest unchanged.
         self.assertEqual(
             payload_digest(context),
             "6bfc71aaf720bb4f1a4ceeeed2ac6e0e77a366314dbbd0b475126d553aa71b21",

@@ -1294,7 +1294,7 @@ function renderAnalysisHistory(history) { // NOSONAR
   }
   appendSessionRpeLoadChart(loadHistory.session_rpe_load, loadRoot, loadMissing, start, end);
   appendSmoothedLoadChart(loadHistory.smoothed_session_load, loadHistory.session_rpe_load, loadRoot, loadMissing, start, end);
-  appendLocalFitnessChart(loadHistory.local_fitness_fatigue, loadRoot, loadMissing, start, end);
+  appendLocalFitnessChart(loadHistory.local_fitness_fatigue, loadRoot, loadMissing, start, end, loadHistory.load_coverage?.[analysisHistoryPeriod]);
   appendDailyActivityGroup(loadHistory.daily_activity, loadRoot, loadMissing, start, end);
   const performanceSeries = [
     ["cycling_ftp_watts", "Rad · FTP", "W", 0],
@@ -1391,7 +1391,7 @@ function appendSmoothedLoadChart(report, rpeReport, loadRoot, loadMissing, start
 }
 
 // Local fitness, fatigue and form (card M7): TSS-scale, never mixed with Intervals.icu CTL/ATL.
-function appendLocalFitnessChart(report, loadRoot, loadMissing, start, end) {
+function appendLocalFitnessChart(report, loadRoot, loadMissing, start, end, coverage) {
   const title = "Fitness, Ermüdung, Form";
   const days = (report?.days || []).filter((day) => day.date >= start && day.date <= end);
   if (!days.some((day) => day.fitness != null || day.fatigue != null)) { loadMissing.push(title); return; }
@@ -1409,7 +1409,49 @@ function appendLocalFitnessChart(report, loadRoot, loadMissing, start, end) {
   if (unloaded) notes.push(unloadedNote);
   if (incompletePercent > 0) notes.push(`${incompletePercent} % der Tage unvollständig`);
   const chart = collectAnalysisChart(loadMissing, title, series, "TSS/Tag", start, end, notes.join(" · "), { calendarWeeks: weekly, caption: analysisBasisCaption("TSS/Tag", weekly, "state") });
-  if (chart) loadRoot.append(chart);
+  if (!chart) return;
+  chart.append(...loadCoverageNodes(coverage));
+  loadRoot.append(chart);
+}
+
+// Why a strength session has no local load; the codes are those of backend/performance/load_coverage.py (#4588).
+const LOAD_GAP_REASONS = {
+  no_rating: "keine RPE",
+  no_comparable_rpe_band: "kein vergleichbarer RPE-Bereich",
+  no_stored_load: "noch nicht berechnet",
+  conflicting_provider_ratings: "widersprüchliche RPE",
+  no_elapsed_duration: "keine Dauer",
+  invalid_duration: "keine Dauer",
+  no_duration: "keine Dauer",
+  no_inputs: "keine Daten",
+  invalid_value: "ungültiger Wert",
+};
+const LOAD_GAP_DAY = new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "UTC" });
+
+function loadGapReason(item) {
+  if (item.reason !== "not_calibrated") return LOAD_GAP_REASONS[item.reason] || "ohne Belastung";
+  return item.pairs == null ? "Kalibrierung fehlt" : `Kalibrierung fehlt (${item.pairs} von ${item.required_pairs} Vergleichseinheiten)`;
+}
+
+// Under the curve: the warning when sessions without a load understate the period, and the strength
+// sessions without a load with their reason; nothing without data (#4588).
+function loadCoverageNodes(coverage) {
+  const nodes = [];
+  const share = coverage?.unloaded_duration_share;
+  if (share?.above_threshold) {
+    const week = (share.last_7d ?? 0) >= (share.window ?? 0);
+    const text = `${AppFormat.percent(100 * (week ? share.last_7d : share.window), { digits: 0 })} der ${week ? "Wochendauer" : "Dauer im Zeitraum"} ohne Belastung – Kurve unterschätzt ${week ? "die Woche" : "den Zeitraum"}`;
+    nodes.push(h("p", { className: "status-chip warning load-coverage-warning", role: "status" }, text));
+  }
+  const strength = coverage?.strength_load_coverage;
+  if (strength?.missing?.length) {
+    const details = h("details", { className: "analysis-section-toggle load-coverage", dataset: { analysisSection: "load-coverage" }, open: analysisSectionState.get("load-coverage") ?? false });
+    details.addEventListener("toggle", () => analysisSectionState.set("load-coverage", details.open));
+    const rows = strength.missing.map((item) => h("li", null, h("span", null, LOAD_GAP_DAY.format(new Date(`${item.date}T00:00:00Z`)).replace(".,", "")), h("span", null, loadGapReason(item))));
+    details.append(h("summary", null, `${strength.with_load} von ${strength.sessions} Krafteinheiten mit Belastung`), h("ul", "load-coverage-list", ...rows));
+    nodes.push(details);
+  }
+  return nodes;
 }
 
 // Steps and floors are whole counts per day; the weekly view plots the daily mean of each week (#1782).

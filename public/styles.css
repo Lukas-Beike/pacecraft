@@ -2227,6 +2227,12 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .analysis-section-toggle:not([open]) > summary::after { transform: rotate(0deg); }
 .analysis-section-toggle > summary h3 { flex: 1; }
 .analysis-section-content { display: grid; gap: 12px; margin-top: 12px; }
+.load-coverage-warning { display: flex; margin: 8px 0 0; white-space: normal; line-height: 1.4; }
+.load-coverage { margin-top: 4px; }
+.load-coverage > summary { align-items: center; min-height: 44px; cursor: pointer; font-size: .8rem; font-weight: 650; }
+.load-coverage-list { margin: 0 0 4px; padding: 0; list-style: none; font-size: .8rem; }
+.load-coverage-list li { display: grid; grid-template-columns: 5.2rem minmax(0, 1fr); gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.load-coverage-list li span:first-child { color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .analysis-group-heading { display: flex; align-items: center; gap: 12px; }
 .analysis-group-heading > .analysis-group-title { min-width: 0; }

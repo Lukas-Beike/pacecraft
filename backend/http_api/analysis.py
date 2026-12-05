@@ -152,7 +152,8 @@ class AnalysisRoutes:
 
         Response: 200 with `start`, `end`, `days`, `history` (shaped like
         `performance.history` over the span, with one body window named after it,
-        for example `182d`), `training_focus` (that many days) and
+        for example `182d`; its `load_coverage` names the strength sessions without
+        a load per window, `28d` and this span), `training_focus` (that many days) and
         `personal_recovery` (its baselines' `history` over the same span).
         Stored values only; no provider request.
 

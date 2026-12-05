@@ -80,6 +80,7 @@ from backend.sync.canonical_coverage_store import (
 from backend.sync.local_load import (
     daily_local_loads,
     stored_local_loads,
+    stored_strength_gaps,
     with_local_loads,
 )
 
@@ -221,7 +222,11 @@ class CanonicalReadSelector(
         loaded = with_strength_summaries(
             with_zone_times(
                 with_session_metrics(
-                    with_local_loads(summaries, stored_local_loads(db, ids)),
+                    with_local_loads(
+                        summaries,
+                        stored_local_loads(db, ids),
+                        lambda: stored_strength_gaps(self._key_values, db),
+                    ),
                     stored_session_metrics(db, ids),
                 ),
                 read_zone_times(db, ids),
