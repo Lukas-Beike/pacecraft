@@ -158,6 +158,7 @@ from backend.sync.canonical_wiring import (
     build_canonical_backfill,
     build_canonical_read,
 )
+from backend.sync.cap_origin_backfill import CapOriginBackfill
 from backend.sync.daily import DailySyncMarkerService
 from backend.sync.execution_wiring import (
     build_sync_job_execution,
@@ -242,7 +243,7 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DB_PATH = DATA_DIR / "intervals-coach.db"
 LOG_PATH = DATA_DIR / "intervals-coach.log"
 APP_NAME = "Pacecraft · AI Coach"
-APP_VERSION = "2.2.60"
+APP_VERSION = "2.2.61"
 MAX_BODY_BYTES = 1_000_000
 COACH_CONVERSATION_GATE = CoachConversationGate()
 
@@ -608,7 +609,7 @@ GARMIN_ASSEMBLY: GarminServices = build_garmin(
         else None
     ),
     tokens=GARMIN_TOKENS,
-    run_zones=lambda: RUN_LTHR.zones_resolver(),
+    run_zones=lambda: RUN_LTHR.run_resolver(),
     illness_unit_ids=lambda: illness_waiting_units(
         PLAN_GUARD.plan_guard_service(),
         lambda first, last: APP.planning.planned_unit().list_between(first, last),
@@ -813,6 +814,7 @@ RUN_LTHR = RunLthr(
     ),
     today=lambda: ATHLETE_CLOCK.now().date(),
     key_values=KEY_VALUE_REPOSITORY,
+    first_thresholds=lambda: ATHLETE_DATA.first_thresholds().dated(),
 )
 APP.run_lthr = RUN_LTHR
 
@@ -940,6 +942,17 @@ FIRST_THRESHOLD_SEED = FirstThresholdSeed(
     clock=runtime_clock.utc_now,
 )
 
+# The planned run caps from today get their origin, LT1 rule or manual, once (#4523).
+CAP_ORIGIN_BACKFILL = CapOriginBackfill(
+    key_values=KEY_VALUE_REPOSITORY,
+    cap_origins=lambda db: APP.run_lthr.cap_origins(db),
+    update_unit=lambda *args, **kwargs: PLANNING_DATA.planned_unit().update(
+        *args, **kwargs
+    ),
+    bump_planning_revision=PLANNING_REVISION_SERVICE.bump,
+    clock=runtime_clock.utc_now,
+)
+
 CANONICAL_BACKFILL = build_canonical_backfill(
     database=database_manager,
     key_values=KEY_VALUE_REPOSITORY,
@@ -964,6 +977,7 @@ CANONICAL_BACKFILL = build_canonical_backfill(
         SESSION_FOCUS_BACKFILL,
         GARMIN_THRESHOLD_STORE,
         FIRST_THRESHOLD_SEED,
+        CAP_ORIGIN_BACKFILL,
     ),
     # Weather during outdoor sessions (#1868); only 2-decimal coordinates leave.
     activity_weather_fetch=lambda *position: (
@@ -1041,7 +1055,7 @@ APP.push_checks = PushChecks(
     unrated_sessions=lambda day: APP.activity_reads.activity_read().unrated_sessions(
         day
     ),
-    lthr_for=lambda: APP.run_lthr.resolver(),
+    cap_for=lambda: APP.run_lthr.cap_resolver(),
     operation=lambda: APP.maintenance.operation(),
 )
 HTTP_API = build_http_api(

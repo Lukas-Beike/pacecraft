@@ -712,7 +712,23 @@ Planned units and library templates SHALL carry an optional local session focus,
 Evidence: `backend/planning/session_focus.py`, `backend/sync/session_focus_backfill.py`, `public/plan-views.js:plannedFocusForm`, `public/plan-views.js:focusChipSpec`; `tests/test_session_focus.py`, `tests/test_session_focus_backfill.py`, `tests/test_session_focus_backfill.py:test_a_refused_unit_is_skipped_and_retried_on_the_next_pass`, `e2e/session-focus.spec.js:@responsive session focus chip and select on a planned unit`.
 
 ### Requirement: Heart-rate caps of easy run units
-A run unit whose focus has a cap in `HR_CAP_PERCENT` (`backend/activities/hr_cap.py`) SHALL carry a local `hr_cap` of percentages only (cap, exported lower bound, source). Bpm SHALL be resolved from the threshold HR on the unit's date wherever it is read, checked or exported, and never stored. A Coach write with a wrong cap SHALL be blocked by the plan check `hr_cap_invalid`; planned units are never rewritten.
+A run unit whose focus has a cap in `HR_CAP_PERCENT` (`backend/activities/hr_cap.py`) SHALL carry a local `hr_cap` of percentages only (cap, exported lower bound, source) and an optional `origin` (#4523), read through `effective_cap`. Bpm SHALL be resolved from the threshold HR on the unit's date wherever it is read, checked or exported, and never stored. A Coach write with a wrong cap SHALL be blocked by the plan check `hr_cap_invalid`; only the origin backfill rewrites units.
+
+#### Scenario: Effective cap
+- **WHEN** a stored cap is read, checked or exported
+- **THEN** an `lt1` cap is the LT1 rule for the run LT1 and threshold HR on the unit's date, and a `manual` one (also when the origin is missing) its stored percent clamped to that rule.
+
+#### Scenario: Cap origin (#4523)
+- **WHEN** a capped run unit is created, or written with a cap without an origin (an origin a Coach or MCP call sends is dropped before any check)
+- **THEN** the server stores `origin: lt1` when the cap equals exactly the LT1 rule of its focus on its date, else `manual`; a stored origin is kept; `effective_caps` (adaptive replanning) writes `lt1`; the Garmin fingerprint and the focus-only check compare the cap without its origin.
+
+#### Scenario: An LT1 or threshold change moves an lt1 cap
+- **WHEN** the run LT1 or threshold HR of a unit's date changes
+- **THEN** an `lt1` cap resolves to the new rule (easy, endurance, long = LT1; recovery = min(80, easy - 7)) on the card, in the Coach context, the analysis, the morning push and the Intervals.icu and Garmin exports without a unit write; without an LT1 or with an implausible one it is the default table; the plan check passes it and `outdated_hr_caps` never lists it; a manual cap above the rule is exported at the rule, its lower bound kept below the cap, and the Garmin run digest then marks a pushed unit for the existing 14-day push.
+
+#### Scenario: One-time origin backfill (athlete, 2026-12-04)
+- **WHEN** the canonical backfill worker runs the stage `cap_origin_backfill` once, after the #4522 LT1 copy
+- **THEN** each active capped run unit dated today or later gets `lt1` when its stored cap equals exactly the rule for the run LT1 and threshold HR of any day from its creation to today, else `manual` (an old LT1 - 3 cap stays manual and outdated); each mark is a remote-neutral edit through `PlannedUnitService` stamped `system:#4523` in the change history; past units, the sync state, the Garmin fingerprint and the run digest of an unchanged cap stay as they were; nothing is sent.
 
 #### Scenario: Threshold source
 - **WHEN** a bpm is needed
@@ -744,7 +760,7 @@ A run unit whose focus has a cap in `HR_CAP_PERCENT` (`backend/activities/hr_cap
 
 #### Scenario: Planned rows carry their cap (#4286)
 - **WHEN** the Coach context lists a planned unit
-- **THEN** its compact row carries `session_focus` and, for a stored cap, `hr_cap` with the stored `percent_lthr` and the `bpm` resolved with the run threshold HR on the unit's date, as the calendar card shows it
+- **THEN** its compact row carries `session_focus` and, for a stored cap, `hr_cap` with the effective `percent_lthr` and the `bpm` resolved with the run threshold HR on the unit's date, as the calendar card shows it; `list_planned_workouts` and the MCP `week_planning` pack give each unit its effective `hr_cap` without origin and `hr_cap_resolved_bpm`
 
 #### Scenario: The Coach explains a cap from its rule (#4255)
 - **WHEN** the Coach context is built with a run threshold HR
@@ -756,7 +772,7 @@ A run unit whose focus has a cap in `HR_CAP_PERCENT` (`backend/activities/hr_cap
 
 #### Scenario: Stored cap
 - **WHEN** a cap is validated or resolved
-- **THEN** it holds exactly `percent_lthr`, `low_percent_lthr` and `source` (`default`, `measured` or `estimated`, labelled "Standard", "gemessen" and "geschätzt" in the payload, the plan card shows "DFA-α1" for `estimated`), both percentages within 20 to 120 and the lower one below the cap; the bpm is the percent of the threshold HR rounded half up; a cap stored for another focus does not apply.
+- **THEN** it holds exactly `percent_lthr`, `low_percent_lthr` and `source`, optionally `origin` (`default`, `measured` or `estimated`, labelled "Standard", "gemessen" and "geschätzt" in the payload, the plan card shows "DFA-α1" for `estimated`), both percentages within 20 to 120 and the lower one below the cap; the bpm is the percent of the threshold HR rounded half up; a cap stored for another focus does not apply.
 
 #### Scenario: Cap verdict
 - **WHEN** a run's heart rate is judged against its unit's cap (method `heart-rate-cap-execution-v1`)
@@ -778,7 +794,7 @@ A run unit whose focus has a cap in `HR_CAP_PERCENT` (`backend/activities/hr_cap
 - **WHEN** a unit has a cap
 - **THEN** its card shows the percent first, then the currently resolved bpm and the source (the form "≤ <percent> % LSHF · <bpm> bpm · <source>"), and the post-session analysis judges the run's heart rate against the stored cap resolved for the unit's date (`planned_targets.heart_rate_cap`: mean, time above the cap, verdict within_target, upper_edge or above_cap), not against the zones.
 
-Evidence: `backend/activities/hr_cap.py`, `backend/activities/hr_cap_export.py:capped_description`, `backend/planning/run_hr_cap.py`, `backend/planning/plan_checks.py:hr_cap_invalid`, `backend/planning/run_lthr.py:RunLthr.resync`, `backend/planning/push_state.py:run_document_digest`, `backend/planning/push_state.py:attach_push_state`, `backend/athlete/profile.py:ProfileService`, `backend/performance/planned_targets.py:heart_rate_cap_execution`, `backend/performance/planned_targets.py:planned_heart_rate_floor`, `public/plan-views.js:hrCapChipSpec`; `tests/test_run_hr_cap.py`, `tests/test_hr_cap_export.py`, `tests/plan-views-hr-cap.test.cjs`. Added evidence: `backend/activities/hr_cap.py:cap_percents`, `tests/test_run_hr_cap.py:test_a_measured_threshold_that_no_cap_can_satisfy_falls_back_to_the_defaults`, `tests/test_run_hr_cap.py:test_time_above_the_cap_counts_even_with_a_low_mean`.
+Evidence: `backend/activities/hr_cap.py`, `backend/activities/hr_cap_export.py:capped_description`, `backend/planning/run_hr_cap.py`, `backend/planning/plan_checks.py:hr_cap_invalid`, `backend/planning/run_lthr.py:RunLthr.resync`, `backend/planning/push_state.py:run_document_digest`, `backend/planning/push_state.py:attach_push_state`, `backend/athlete/profile.py:ProfileService`, `backend/performance/planned_targets.py:heart_rate_cap_execution`, `backend/performance/planned_targets.py:planned_heart_rate_floor`, `public/plan-views.js:hrCapChipSpec`; `tests/test_run_hr_cap.py`, `tests/test_hr_cap_export.py`, `tests/plan-views-hr-cap.test.cjs`. Added evidence: `backend/activities/hr_cap.py:cap_percents`, `tests/test_run_hr_cap.py:test_a_measured_threshold_that_no_cap_can_satisfy_falls_back_to_the_defaults`, `tests/test_run_hr_cap.py:test_time_above_the_cap_counts_even_with_a_low_mean`. Cap origin (#4523): `backend/activities/hr_cap.py:effective_cap`, `backend/activities/hr_cap.py:with_origin`, `backend/planning/run_lthr.py:RunLthr.cap_origins`, `backend/planning/planned_unit_service.py:PlannedUnitService`, `backend/planning/push_state.py:garmin_fingerprint`, `backend/sync/cap_origin_backfill.py:CapOriginBackfill`; `tests/test_run_hr_cap.py:EffectiveCapTests`, `tests/test_run_hr_cap.py:test_the_cap_resolver_follows_the_dated_lt1_and_lthr`, `tests/test_hr_cap_export.py:test_the_clamp_lowers_only_a_manual_cap_above_the_lt1`, `tests/test_planned_unit_service.py:test_the_backfill_marks_caps_from_today_once_without_a_provider_change`, `tests/test_planned_unit_service.py:test_a_written_cap_gets_its_origin_from_the_rule_of_its_day`, `backend/planning/run_hr_cap.py:with_resolved_caps`, `backend/activities/hr_cap.py:without_cap_origins`, `tests/test_planned_unit_service.py:test_the_coach_list_and_the_week_pack_show_the_effective_cap`, `tests/test_coach_tool_execution_service.py:test_a_client_sent_cap_origin_never_reaches_the_owner`.
 
 ### Requirement: Structured strength units
 Strength units and templates SHALL carry an optional local `strength_structure` (at most 12 exercises with name, sets, either reps or seconds for a hold, an optional per-side flag (#4453), optional kg, %1RM, RPE or RIR (one relative load), rest, up to 5 warm-up sets with reps and optional kg, a short note and an optional Garmin catalogue exercise) in the payload, validated server-side with `invalid_strength_structure`; free text stays the fallback for units that have none.
@@ -1055,7 +1071,7 @@ Each planned unit of the calendar read SHALL carry its effective focus with orig
 
 #### Scenario: Fields
 - **WHEN** a unit is projected
-- **THEN** it carries `session_focus`, `strength_intensity`, `focus_origin`, `intensity_origin`, `hr_cap_bpm {low, high}` (only with a known run threshold HR on the unit's date) and `workout_profile` (where its steps parse).
+- **THEN** it carries `session_focus`, `strength_intensity`, `focus_origin`, `intensity_origin`, its `hr_cap` as the effective cap of the unit's date (#4523), `hr_cap_bpm {low, high}` (only with a known run threshold HR on the unit's date) and `workout_profile` (where its steps parse).
 
 #### Scenario: Conflicts
 - **WHEN** a unit is active

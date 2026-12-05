@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 
+from backend.athlete.first_threshold_store import DatedFirstThresholds
 from backend.calendar import canonical as calendar_canonical
 from backend.canonical.domain_records import ZoneConfiguration
 from backend.canonical.public_metrics import (
@@ -50,6 +51,8 @@ class PublicPlanDependencies:
     zone_configurations: Callable[[], Sequence[ZoneConfiguration]] = tuple
     # (db) -> the plan-zone thresholds, read inside the plan's read snapshot.
     sport_thresholds: Callable[[Any], Sequence[Observation]] = lambda _db: ()
+    # (db) -> the dated LT1 that sets the run caps (#4523).
+    first_thresholds: Callable[[Any], DatedFirstThresholds | None] = lambda _db: None
     # Library template names by id, for the planned units' "Vorlage" (#2379).
     template_names: Callable[[], Mapping[str, str]] = dict
     # Ids of the library templates that hold the running step test (#3833).
@@ -83,6 +86,7 @@ class PublicPlanStateService:
         self._activity_rows = dependencies.activity_rows
         self._zone_configurations = dependencies.zone_configurations
         self._sport_thresholds = dependencies.sport_thresholds
+        self._first_thresholds = dependencies.first_thresholds
 
     def read_public(self, local_only: bool = False) -> dict[str, Any]:
         """Return the plan state with neutral metric names for the browser.
@@ -195,6 +199,7 @@ class PublicPlanStateService:
             default_name=self._default_workout_name,
             sport_thresholds=self._sport_thresholds(db),
             zone_configurations=self._zone_configurations(),
+            first_thresholds=self._first_thresholds(db),
         )
         return projection, canonical_planned, weather, competitions
 

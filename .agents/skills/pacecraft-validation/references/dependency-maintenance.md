@@ -13,8 +13,8 @@ recipe in [docs/dependencies.md](../../../../docs/dependencies.md).
    the corresponding hash-locked outputs with the recipe there. Inspect the
    complete lock diff; do not manually substitute hashes or broaden unrelated pins.
    JavaScript dependencies use the existing package manifest and lock workflow.
-4. Run affected contract tests and the required Docker build for dependency
-   changes. Check application call sites affected by an upstream behavior change,
+4. Run affected contract tests; the PR's CI builds the image for dependency
+   changes (#4539), never a local build. Check application call sites affected by an upstream behavior change,
    not only import success. Report unavailable platform/integration checks.
 5. Summarize behavior changes, compatibility evidence, required adaptations, and
    optional opportunities. Follow the existing PR workflow only when authorized;

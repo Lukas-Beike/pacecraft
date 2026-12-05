@@ -101,17 +101,18 @@ Overview, setup and operations: `README.md`.
   Preserve source labels for Garmin, Wahoo, derived values, and AI estimates.
 - Confirmed local profile/competition records are authoritative; OpenAI Conversation
   state is dialogue continuity only. Durable profile, competition, check-in and
-  planning mutations come from an explicit API/UI action or a Coach turn of the
-  athlete's stored message, never an unattended turn. Named
-  exceptions: archived never-synced library templates are deleted 30 days after
-  archiving (athlete, 2026-11-15, #3141); an upgrade stores Garmin's LT2 in effect
-  (athlete, 2026-11-24, #4135) and the profile's run LT1 dated (athlete,
-  2026-12-04, #4522) once as local. Coach writes need no UI
-  confirmation; guard them server-side by impact: each change shows a receipt,
-  whole-turn undo only if every write is fully tracked; deletes/archives
+  planning mutations come only from an explicit API/UI action or a Coach turn of
+  the athlete's stored message. Named exceptions (athlete,
+  2026-11-15/24/12-04, #3141, #4135, #4522, #4523): archived never-synced
+  library templates are deleted after 30 days; upgrades once store
+  Garmin LT2 in effect and the profile run LT1 dated as local, and mark future
+  planned run caps as LT1 (exact rule match) or manual; manual caps read clamped
+  to LT1 (the 14-day push may resend, no new path). Coach writes need no UI
+  confirmation; the server guards by impact: each change gets a receipt;
+  whole-turn undo needs every write tracked; deletes/archives
   and bulk changes need a confirmed request in their domain, and Intervals.icu
   writes need the athlete's named sync (Intervals.icu or a sync verb). A
-  named Intervals.icu or Garmin sync runs without a card and covers its remote
+  named Intervals.icu or Garmin sync needs no card and covers its remote
   deletions; an explicit Garmin removal keeps its card (#2342).
   Named exception (athlete, 2026-11-30/12-04, #4389, #4402, #4432, #4519, #4533): MCP
   credentials replace the stored message. Schreibend, capped across clients:
@@ -120,11 +121,9 @@ Overview, setup and operations: `README.md`.
   bounded Intervals.icu/Garmin and illness pause syncs, normal refresh
   (remote-write and replan bullets too), only the #4432 deletes/archives (meal
   (template), competition, plan unit; library/plan archive); no other
-  delete/archive (hard plan/template delete, product, equipment, check-in,
-  replace: true, body, skinfolds, feedback), conflict resolution, full resync,
+  delete/archive (incl. `replace: true`), conflict resolution, full resync,
   other syncs. Lesend and former `read_write` never write. No guard trusts the
-  client. Phone: Remote Control into the
-  athlete's Claude Code.
+  client. Phone: Remote Control into their Claude Code.
 - Explicit current-data requests refresh through existing sync before coaching
   where supported; do not refresh every chat unconditionally.
 - Preserve explicit model selection; verify options/defaults against provider code
@@ -185,11 +184,12 @@ Run from the repository root the tests the change affects (commands and the one
 live model run are in [tests](tests/AGENTS.md)); CI runs the full suite on every
 PR; run it locally only on a selector fallback, to reproduce a CI
 failure, or when asked. Tests use temporary data and mocked services, never real
-`.env`, `/data`, or OpenAI/Anthropic/Intervals.icu/Garmin/Wahoo accounts. For
-Dockerfile, dependency, startup, or deployment changes also run
-`docker build -t pacecraft:local .`. Browser changes run their browser
-selection through `scripts/run_browser_tests.py` (selection
-per [browser-tests](.agents/skills/pacecraft-browser-tests/SKILL.md)) and, when a
+`.env`, `/data`, or OpenAI/Anthropic/Intervals.icu/Garmin/Wahoo accounts.
+Image builds and container runs happen only in the PR's CI (athlete, 2026-12-04,
+#4539): agents build no image and run no container; `test`, `Container unit
+tests` and `Browser checks` are the Docker validation.
+Browser changes list their selection with `scripts/run_browser_tests.py --list` (per
+[browser-tests](.agents/skills/pacecraft-browser-tests/SKILL.md)) and, when a
 browser is available, check login, fresh PWA install/offline assets, safe
 Markdown, Enter versus Shift+Enter, notifications, and the changed flow.
 
@@ -199,11 +199,9 @@ files with the [dependency recipe](docs/dependencies.md).
 
 ### Local runtime (Windows)
 
-Use Docker for application and UI integration and never bypass encrypted startup. Rebuild the image after
-application, dependency, or startup changes; keep the data mount, token store,
-and recovery backups when recreating the container, and never use
-`docker rm -v`. `docs/setup.md` is the single runbook for setup and
-Garmin login.
+The runtime uses Docker: never bypass encrypted startup or use
+`docker rm -v`; keep the data mount, token store, and recovery backups when
+recreating the container. Runbook: `docs/setup.md`.
 
 ## Git conventions
 

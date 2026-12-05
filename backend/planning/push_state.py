@@ -18,7 +18,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import date
 from typing import TYPE_CHECKING, Any, Final
 
-from backend.activities.hr_cap import stored_cap
+from backend.activities.hr_cap import stored_cap, without_origin
 from backend.activities.hr_cap_export import capped_description
 from backend.activities.workout_text import structured_blocks
 from backend.activities.zone_settings import ZoneSettings
@@ -130,8 +130,13 @@ def intervals_event_outdated(payload: Mapping[str, Any]) -> bool:
     return sent != intervals_event_category(sport)
 
 
-def run_document(unit: Mapping[str, Any], zones: ZoneSettings | None) -> dict[str, Any]:
-    """The Garmin running workout of a run unit; relative targets need ``zones``."""
+def run_document(
+    unit: Mapping[str, Any],
+    zones: ZoneSettings | None,
+    cap: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """The Garmin running workout of a run unit; relative targets need ``zones``,
+    ``cap`` is its effective cap (``RunLthr.run_resolver``)."""
     description = str(unit.get("description") or "")
     lthr = zones.lthr if zones else None
     if stored_cap(unit) is not None and not lthr:
@@ -139,7 +144,7 @@ def run_document(unit: Mapping[str, Any], zones: ZoneSettings | None) -> dict[st
         raise garmin_run_workout.GarminRunMappingError(
             "Die Pulsobergrenze braucht die LSHF, die nicht vorliegt."
         )
-    capped = capped_description(description, unit, lthr=lthr)
+    capped = capped_description(description, cap, lthr=lthr)
     return garmin_run_workout.run_workout(
         name=str(unit.get("name") or ""),
         description=f"{WORKOUT_MARKER}\n{description}",
@@ -205,8 +210,10 @@ def garmin_fingerprint(
                 "date": str(payload.get("date") or "")[:10],
                 "description": str(payload.get("description") or ""),
                 "target": str(payload.get("target") or ""),
-                # The cap the push applies: one left over from another focus does not.
-                HR_CAP: stored_cap(payload),
+                # The cap the push applies: one left over from another focus does
+                # not; its origin is no content (#4523), the run digest covers
+                # the bpm it resolves to.
+                HR_CAP: without_origin(stored_cap(payload)),
                 "payload_version": garmin_run_workout.PAYLOAD_VERSION,
             }
         )

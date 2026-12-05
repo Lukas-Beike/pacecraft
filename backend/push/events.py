@@ -108,18 +108,22 @@ def planned_units(db: Any, start: date, end: date) -> list[tuple[str, dict[str, 
 def morning_plan_event(
     units: list[tuple[str, dict[str, Any]]],
     today: date,
-    lthr_for: Callable[[dict[str, Any]], float | None] = lambda unit: None,
+    cap_for: Callable[[dict[str, Any]], tuple[Any, float | None] | None] = (
+        lambda unit: None
+    ),
 ) -> Notification | None:
     """Today's planned units that are no rest day, one line each, once a day (#4273).
 
-    ``lthr_for`` gives the run threshold HR on a unit's date for its stored cap.
+    ``cap_for`` gives a unit's effective cap and the run threshold HR on its
+    date (``RunLthr.cap_resolver``), None when it cannot.
     """
-    lines = [
-        unit_line(unit, lthr_for(unit))
-        for _, unit in units
-        if str(unit.get("date")).startswith(today.isoformat())
-        and not workout_is_rest(unit)
-    ]
+    lines = []
+    for _, unit in units:
+        if str(unit.get("date")).startswith(today.isoformat()) and not (
+            workout_is_rest(unit)
+        ):
+            cap, lthr = cap_for(unit) or (None, None)
+            lines.append(unit_line(unit, lthr, cap))
     if not lines:
         return None
     return Notification(
@@ -131,23 +135,25 @@ def morning_plan_event(
     )
 
 
-def unit_line(unit: dict[str, Any], lthr: float | None) -> str:
-    """``{title} · {duration} · {key target}``; a part the unit lacks is left out."""
+def unit_line(unit: dict[str, Any], lthr: float | None, cap: Any = None) -> str:
+    """``{title} · {duration} · {key target}``; a part the unit lacks is left out.
+
+    ``cap`` is the unit's effective cap on its date.
+    """
     minutes = round(library_workout_duration_minutes(unit) or 0)
     parts = (
         str(unit.get("name") or "").strip() or "Einheit",
         f"{minutes} min" if minutes > 0 else "",
-        _key_target(unit, lthr),
+        _key_target(unit, lthr, cap),
     )
     return " · ".join(part for part in parts if part)
 
 
-def _key_target(unit: dict[str, Any], lthr: float | None) -> str:
-    """The stored cap of a recovery, easy, endurance or long unit, else the first repeat block of the
+def _key_target(unit: dict[str, Any], lthr: float | None, cap: Any) -> str:
+    """The cap of a recovery, easy, endurance or long unit, else the first repeat block of the
     stored steps unless the title names it already; nothing for strength."""
-    cap = stored_cap(unit)
-    if cap is not None:
-        bpm = resolve_bpm(cap[PERCENT_KEY], lthr)
+    if stored_cap(unit) is not None:
+        bpm = None if cap is None else resolve_bpm(cap[PERCENT_KEY], lthr)
         return "" if bpm is None else f"Puls bis {bpm}"
     if planned_sport_environment(unit)[0] is Sport.STRENGTH:
         return ""

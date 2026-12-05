@@ -67,6 +67,7 @@ from backend.runtime.ports import ProviderCoverageReader
 from backend.settings import SettingsService
 from backend.sync.activity_routes import summarize_activity_routes
 from backend.sync.activity_weather import summarize_activity_weather
+from backend.sync.cap_origin_backfill import summarize_first_threshold
 from backend.sync.competitions import summarize_competition_sync
 from backend.sync.external_calendar import ExternalCalendarSyncService
 from backend.sync.freshness import ProviderFreshnessService
@@ -645,6 +646,16 @@ class DiagnosticReportService:
                 "garmin_threshold_store": section(
                     "garmin_threshold_store",
                     lambda: summarize_garmin_threshold_store(key_values, db),
+                ),
+                # The dated LT1 and the planned run cap origins, counts only
+                # (#4522, #4523).
+                "first_threshold": section(
+                    "first_threshold",
+                    lambda: summarize_first_threshold(
+                        key_values,
+                        db,
+                        date.fromisoformat(self._local_today(athlete_profile())),
+                    ),
                 ),
                 "profile_weekly_plan_removal": section(
                     "profile_weekly_plan_removal",

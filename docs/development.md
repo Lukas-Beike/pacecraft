@@ -93,9 +93,11 @@ precedence over remembered paths or stale operating assumptions.
 
 ## Local runtime on Windows
 
-Application and UI integration run in Docker ([setup](setup.md)); runtime data
-never enters the image. Browser checks prefer the disposable fixture in
-`.agents/skills/pacecraft-pwa-e2e/references/browser-validation.md`.
+The athlete's own runtime runs in Docker ([setup](setup.md)); runtime data never
+enters the image. Image builds and container validation of a change run only in
+the PR's CI (#4539); agents build no image and start no container, and read a CI
+failure from the run's logs and artifacts. Browser checks prefer the disposable
+fixture in `.agents/skills/pacecraft-pwa-e2e/references/browser-validation.md`.
 
 ## Secret checks before Git pushes
 

@@ -147,6 +147,17 @@ def planned_unit_rows(
     return [*reversed(past[:past_count]), *upcoming[:upcoming_count]]
 
 
+def active_units_from(db: Any, day: date) -> list[Any]:
+    """Rows neither archived nor deleted planned on ``day`` or later, with ``created_at``."""
+    return db.execute(
+        "SELECT local_id, payload, created_at FROM planned_units WHERE tombstone = 0 "
+        "AND COALESCE(json_extract(payload, '$.archived'), 0) = 0 "
+        "AND COALESCE(json_extract(payload, '$.local_deleted'), 0) = 0 "
+        f"AND {_DAY} >= ? ORDER BY {_DAY_ORDER}",
+        (day.isoformat(),),
+    ).fetchall()
+
+
 def planned_unit_rows_between(db: Any, start: date, end: date) -> list[Any]:
     """Unarchived rows planned from ``start`` to ``end`` inclusive, in day order."""
     return db.execute(

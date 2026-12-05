@@ -2130,14 +2130,14 @@
     "percent_covered": 93.54855670645145
   },
   "instruction_words": {
-    "AGENTS.md": 2043,
+    "AGENTS.md": 2042,
     ".github/AGENTS.md": 286,
     "backend/AGENTS.md": 230,
     "e2e/AGENTS.md": 183,
     "public/AGENTS.md": 466,
-    "tests/AGENTS.md": 542,
+    "tests/AGENTS.md": 540,
     ".agents/skills/code-review/SKILL.md": 893,
-    ".agents/skills/deliver-issue/SKILL.md": 1549,
+    ".agents/skills/deliver-issue/SKILL.md": 1547,
     ".agents/skills/next-issue/SKILL.md": 486,
     ".agents/skills/openspec-apply-change/SKILL.md": 1638,
     ".agents/skills/openspec-archive-change/SKILL.md": 2715,
@@ -2147,7 +2147,7 @@
     ".agents/skills/openspec-update-change/SKILL.md": 1731,
     ".agents/skills/orchestrated-plan-implementation/SKILL.md": 532,
     ".agents/skills/pacecraft-branch-sync/SKILL.md": 686,
-    ".agents/skills/pacecraft-browser-tests/SKILL.md": 1090,
+    ".agents/skills/pacecraft-browser-tests/SKILL.md": 1087,
     ".agents/skills/pacecraft-ci-run-stats/SKILL.md": 185,
     ".agents/skills/pacecraft-coach-contracts/SKILL.md": 179,
     ".agents/skills/pacecraft-codebase-review/SKILL.md": 1427,
@@ -2175,7 +2175,7 @@
     ".agents/skills/pacecraft-prod-guards/SKILL.md": 202,
     ".agents/skills/pacecraft-prod-logs/SKILL.md": 279,
     ".agents/skills/pacecraft-provider-sync/SKILL.md": 310,
-    ".agents/skills/pacecraft-pwa-e2e/SKILL.md": 403,
+    ".agents/skills/pacecraft-pwa-e2e/SKILL.md": 394,
     ".agents/skills/pacecraft-release-contains/SKILL.md": 158,
     ".agents/skills/pacecraft-release-dispatch/SKILL.md": 508,
     ".agents/skills/pacecraft-release-unraid/SKILL.md": 1032,
@@ -2188,8 +2188,8 @@
     ".agents/skills/pacecraft-status-snapshot/SKILL.md": 162,
     ".agents/skills/pacecraft-ui-design/SKILL.md": 744,
     ".agents/skills/pacecraft-ui-walk/SKILL.md": 1153,
-    ".agents/skills/pacecraft-validation/SKILL.md": 1119,
+    ".agents/skills/pacecraft-validation/SKILL.md": 1109,
     ".agents/skills/pacecraft-worktree-prune/SKILL.md": 256,
-    ".agents/skills/pr/SKILL.md": 2016
+    ".agents/skills/pr/SKILL.md": 2012
   }
 }

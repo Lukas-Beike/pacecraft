@@ -142,6 +142,8 @@ def build_planning_data(ctx: AppContext) -> PlanningDataServices:
             partial(_publish_changed, "coach"),
             lambda db, payloads: ctx.run_lthr.resync(db, payloads),
             lambda db, plan_ids: training_plan().update_bounds(db, plan_ids),
+            cap_origin=lambda: ctx.run_lthr.origin_resolver(),
+            cap_for=lambda: ctx.run_lthr.cap_resolver(),
         )
 
     def workout_library() -> WorkoutLibraryService:

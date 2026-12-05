@@ -189,7 +189,7 @@ class CoachTrainingContextServiceTests(unittest.TestCase):
             Mock(),
             Mock(),
             Mock(),
-            lthr_for=lambda: lambda unit: 163.0,
+            cap_for=lambda: lambda unit: (unit["hr_cap"], 163.0),
         )
         first, second = reader.planned()
         self.assertEqual(first[PLANNED_CAP_BPM], 124)  # 76.1 % of 163
@@ -207,8 +207,29 @@ class CoachTrainingContextServiceTests(unittest.TestCase):
         def broken():
             raise RuntimeError("thresholds down")
 
+        # The Coach sees the effective cap of the unit's date (#4523): one that
+        # follows LT1 129 bpm of 163 shows 79.1 % = 128.93 bpm, not its stored 76.1 %.
+        followed = CoachPlanningContextReader(
+            planned,
+            *(Mock() for _ in range(6)),
+            cap_for=lambda: (
+                lambda unit: (
+                    {**unit["hr_cap"], "percent_lthr": 79.1, "origin": "lt1"},
+                    163.0,
+                )
+            ),
+        )
+        planned.list.return_value = [capped]
+        (unit,) = followed.planned()
+        self.assertEqual(
+            {"percent_lthr": 79.1, "bpm": 129},
+            compact_coach_local_planned_workout(unit, select=planning_context.selected)[
+                "hr_cap"
+            ],
+        )
+
         failing = CoachPlanningContextReader(
-            planned, Mock(), Mock(), Mock(), Mock(), Mock(), Mock(), lthr_for=broken
+            planned, Mock(), Mock(), Mock(), Mock(), Mock(), Mock(), cap_for=broken
         )
         planned.list.return_value = [capped]
         with self.assertLogs("intervals_coach", "WARNING") as logs:

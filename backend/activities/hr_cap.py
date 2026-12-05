@@ -11,6 +11,11 @@ of today's threshold HR) or an estimated one the athlete adopted (same value,
 profile origin ``estimated``). This module
 is the only place that holds the cap values and the rules that derive the
 measured and the exported ones; prompts, labels, checks and tests read it. Pure.
+
+The optional ``origin`` says whether the cap follows the LT1 rule (``lt1``) or
+was set by hand (``manual``, also when missing). ``effective_cap`` is the one
+reader: an ``lt1`` cap is the rule of the unit's date, a manual one is clamped
+to it (#4523).
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ import math
 from collections.abc import Mapping
 from typing import Any, Final
 
+from backend.canonical.first_threshold import percent_of_lthr
 from backend.canonical.planning_fields import HR_CAP
 
 # Default upper limit in percent of the threshold HR by the unit's ``session_focus``.
@@ -55,6 +61,9 @@ HR_CAP_KEY: Final = HR_CAP
 PERCENT_KEY: Final = "percent_lthr"
 LOW_PERCENT_KEY: Final = "low_percent_lthr"
 SOURCE_KEY: Final = "source"
+ORIGIN_KEY: Final = "origin"
+ORIGIN_LT1: Final = "lt1"
+ORIGIN_MANUAL: Final = "manual"
 LTHR_LABEL: Final = "LSHF"
 # Bounds that keep a stored percent plausible.
 _PERCENT_BOUNDS: Final = (20.0, 120.0)
@@ -110,9 +119,93 @@ def hr_cap(percent: float, source: str = SOURCE_DEFAULT) -> dict[str, Any]:
 def effective_caps(
     first_threshold_pct: float | None, estimated: bool = False
 ) -> dict[str, dict[str, Any]]:
-    """The cap value to store for each capped type."""
+    """The cap value to store for each capped type; it follows the LT1 rule."""
     percents, source = cap_percents(first_threshold_pct, estimated)
-    return {focus: hr_cap(percent, source) for focus, percent in percents.items()}
+    return {
+        focus: {**hr_cap(percent, source), ORIGIN_KEY: ORIGIN_LT1}
+        for focus, percent in percents.items()
+    }
+
+
+def rule_cap(
+    focus: str, lthr: float | None, lt1: float | None, estimated: bool = False
+) -> dict[str, Any]:
+    """The cap the LT1 rule gives ``focus`` for the LT1 and threshold HR of one day.
+
+    The same arithmetic as ``cap_percents``: the LT1 as percent of ``lthr``;
+    without both, or with an implausible share, the default table.
+    """
+    share = percent_of_lthr(lt1, lthr) if lt1 and lthr else None
+    percents, source = cap_percents(share, estimated)
+    return hr_cap(percents[focus], source)
+
+
+def without_origin(cap: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The cap's values without its origin: what a provider receives."""
+    if cap is None:
+        return None
+    return {key: value for key, value in cap.items() if key != ORIGIN_KEY}
+
+
+def without_cap_origins(value: Any) -> Any:
+    """``value`` with the origin of every ``hr_cap`` in it dropped: a Coach or
+    MCP client never sets it, the server derives it (#4523)."""
+    if isinstance(value, list):
+        return [without_cap_origins(item) for item in value]
+    if not isinstance(value, Mapping):
+        return value
+    return {
+        key: without_origin(item)
+        if key == HR_CAP_KEY and isinstance(item, Mapping)
+        else without_cap_origins(item)
+        for key, item in value.items()
+    }
+
+
+def effective_cap(
+    unit: Mapping[str, Any],
+    lthr: float | None,
+    lt1: float | None = None,
+    estimated: bool = False,
+) -> dict[str, Any] | None:
+    """The cap every reader uses for ``unit`` with the LTHR and LT1 of its date.
+
+    An ``lt1`` cap is the rule of that day (recovery follows the easy cap); a
+    manual one keeps its percent, clamped to a real LT1's rule with its lower
+    bound kept below. Without a plausible LT1 a manual cap is not clamped: the
+    default table is no LT1, and an older rule's cap stays for the athlete to
+    update (outdated_caps). Without a known threshold HR the stored cap stays.
+    """
+    cap = stored_cap(unit)
+    if cap is None or not lthr or lthr <= 0:
+        return cap
+    focus = str(unit.get("session_focus") or "").strip().casefold()
+    rule = rule_cap(focus, lthr, lt1, estimated)
+    if cap.get(ORIGIN_KEY) == ORIGIN_LT1:
+        return {**rule, ORIGIN_KEY: ORIGIN_LT1}
+    if rule[SOURCE_KEY] == SOURCE_DEFAULT:
+        return cap
+    limit = rule[PERCENT_KEY]
+    if cap[PERCENT_KEY] <= limit:
+        return cap
+    low = min(cap[LOW_PERCENT_KEY], export_floor_percent(limit))
+    return {**cap, PERCENT_KEY: limit, LOW_PERCENT_KEY: low}
+
+
+def with_origin(
+    unit: Mapping[str, Any],
+    lthr: float | None,
+    lt1: float | None = None,
+    estimated: bool = False,
+) -> dict[str, Any] | None:
+    """The unit's stored cap with an origin: a stored one is kept, else ``lt1``
+    when it equals the rule of its date exactly, else ``manual``."""
+    cap = stored_cap(unit)
+    if cap is None or ORIGIN_KEY in cap:
+        return cap
+    focus = str(unit.get("session_focus") or "").strip().casefold()
+    follows = cap == rule_cap(focus, lthr, lt1, estimated)
+    return {**cap, ORIGIN_KEY: ORIGIN_LT1 if follows else ORIGIN_MANUAL}
 
 
 def resolve_bpm(percent: float, lthr: float | None) -> int | None:
@@ -138,8 +231,11 @@ def percent_text(percent: float) -> str:
 def normalize_hr_cap(value: object) -> dict[str, Any]:
     """The stored cap of a request value; ``ValueError`` when it is malformed."""
     keys = {PERCENT_KEY, LOW_PERCENT_KEY, SOURCE_KEY}
-    if not isinstance(value, Mapping) or set(value) != keys:
+    if not isinstance(value, Mapping) or set(value) - {ORIGIN_KEY} != keys:
         raise ValueError("hr_cap needs percent_lthr, low_percent_lthr and source")
+    origin = value.get(ORIGIN_KEY)
+    if origin not in (None, ORIGIN_LT1, ORIGIN_MANUAL):
+        raise ValueError("hr_cap origin is lt1 or manual")
     percent, low, source = (
         value[PERCENT_KEY],
         value[LOW_PERCENT_KEY],
@@ -159,6 +255,7 @@ def normalize_hr_cap(value: object) -> dict[str, Any]:
         PERCENT_KEY: float(percent),
         LOW_PERCENT_KEY: float(low),
         SOURCE_KEY: source,
+        **({} if origin is None else {ORIGIN_KEY: origin}),
     }
 
 

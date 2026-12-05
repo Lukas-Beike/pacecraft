@@ -9,15 +9,20 @@ from typing import Any
 from backend.activities import calendar_projection, grouping
 from backend.activities.hr_cap import resolved_range, stored_cap
 from backend.activities.workout_profile import planned_profile
+from backend.athlete.first_threshold_store import DatedFirstThresholds
 from backend.athlete.local_date import iso_date_prefix
 from backend.calendar import canonical, local
 from backend.canonical.domain_records import ZoneConfiguration
-from backend.canonical.planning_fields import SESSION_FOCUS
+from backend.canonical.planning_fields import HR_CAP, SESSION_FOCUS
 from backend.canonical.records import Observation
 from backend.canonical.vocabulary import Sport
 from backend.planning import calendar as planning_calendar
 from backend.planning.conflicts import calendar_items_share_local_day
-from backend.planning.planned_unit_load import estimate_planned_unit, unit_thresholds
+from backend.planning.planned_unit_load import (
+    estimate_planned_unit,
+    unit_cap,
+    unit_thresholds,
+)
 from backend.planning.session_focus import is_hard, session_focus
 from backend.planning.sport import planned_sport_environment
 from backend.weather import history
@@ -96,6 +101,8 @@ def _with_session_focus(
     row: dict[str, Any],
     sport_thresholds: Sequence[Observation],
     zone_configurations: Sequence[ZoneConfiguration],
+    first_thresholds: DatedFirstThresholds | None,
+    today: date,
 ) -> dict[str, Any]:
     """Row with its effective focus; ``focus_origin`` tells set from derived."""
     estimate = None
@@ -110,7 +117,9 @@ def _with_session_focus(
     return {
         **row,
         **session_focus(row, estimate).as_dict(),
-        **_resolved_hr_cap(row, sport_thresholds, zone_configurations),
+        **_resolved_hr_cap(
+            row, sport_thresholds, zone_configurations, first_thresholds, today
+        ),
     }
 
 
@@ -118,20 +127,23 @@ def _resolved_hr_cap(
     row: dict[str, Any],
     sport_thresholds: Sequence[Observation],
     zone_configurations: Sequence[ZoneConfiguration],
+    first_thresholds: DatedFirstThresholds | None,
+    today: date,
 ) -> dict[str, Any]:
-    """The stored cap's current bpm, from the threshold HR in effect on the unit's date.
+    """The effective cap and its bpm, from the threshold HR and LT1 in effect on
+    the unit's date (#4523).
 
     The unit stores percentages only; its bpm follows the threshold HR whenever
     the card is read. Without a known threshold HR only the percent is shown.
     """
-    cap = stored_cap(row)
-    if cap is None:
+    if stored_cap(row) is None:
         return {}
     lthr = unit_thresholds(row, sport_thresholds, zone_configurations).lthr
-    resolved = resolved_range(cap, lthr)
+    cap = unit_cap(row, lthr, first_thresholds, today)
+    resolved = None if cap is None else resolved_range(cap, lthr)
     if resolved is None:
-        return {}
-    return {"hr_cap_bpm": {"low": resolved[0], "high": resolved[1]}}
+        return {HR_CAP: cap}
+    return {HR_CAP: cap, "hr_cap_bpm": {"low": resolved[0], "high": resolved[1]}}
 
 
 def _with_planned_profiles(
@@ -188,13 +200,14 @@ def project_planning_calendar(
     default_name: str,
     sport_thresholds: Sequence[Observation] = (),
     zone_configurations: Sequence[ZoneConfiguration] = (),
+    first_thresholds: DatedFirstThresholds | None = None,
 ) -> dict[str, Any]:
     """Project supplied planning data into the six calendar read models.
 
     The canonical ``zone_configurations`` set the zone limits and thresholds of
     the planned workout profiles; a metric without one keeps the sport's canonical
     ``sport_thresholds`` (``CanonicalCurrentInputs.zone_thresholds``) and the default
-    limits.
+    limits. The dated LT1 (``first_thresholds``) sets the run caps (#4523).
     """
     canonical_planned = canonical.canonical_planned_workouts(local_planned)
     compliance_planned, planning_compliance = (
@@ -209,7 +222,9 @@ def project_planning_calendar(
         weather_planned, sport_thresholds, zone_configurations
     )
     weather_planned = [
-        _with_session_focus(row, sport_thresholds, zone_configurations)
+        _with_session_focus(
+            row, sport_thresholds, zone_configurations, first_thresholds, today
+        )
         for row in weather_planned
     ]
     weather_planned = [

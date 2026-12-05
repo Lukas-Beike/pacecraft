@@ -8,6 +8,9 @@
   node --test tests/*.cjs
   ```
 
+- Docker runs only in CI (#4539). SQLCipher tests run natively on Linux:
+  [testing](../docs/testing.md#native-linux-host).
+
 - The one tracked live model run is `tests/coach_live_eval.py` (#2221): started
   by hand with a dedicated evaluation key, the dialogue catalogue once per run,
   at most 300 model calls and 5 USD, tool calls only on temporary storage with
@@ -15,16 +18,13 @@
   stay mocked.
 
 - Format only the files you changed: `python scripts/check_changed.py
-  --fix-format` formats the changed Python files and no other file, then runs
-  the change's checks (affected tests, compile, quality), which can take
-  minutes; stderr names each step as it starts (#3865). Never run
-  `ruff format tests` (or any whole folder); it rewrites unchanged, baselined
-  files (#3382).
+  --fix-format` formats the changed Python files, then runs the change's checks
+  (affected tests, compile, quality); stderr names each step (#3865). Never run `ruff format tests` or any whole folder (#3382).
 - A test file named after a guarded script (such as the review-thread resolver's
-  test module) is blocked in any shell command that names it, by design (#3103,
-  #3347). Read and search it with the Read and Grep tools, run it through
-  `python tests/run_tests.py --changed`, and format it through
-  `--fix-format`; never disguise its name.
+  test module) is blocked in any shell command that names it (#3103, #3347).
+  Read and search it with Read and Grep, run it through
+  `python tests/run_tests.py --changed`, format it through `--fix-format`; never
+  disguise its name.
 
 - `tests/changed_tests.py` selects modules by imports and by string literals
   naming changed paths or modules. A test that depends on a file another way

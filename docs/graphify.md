@@ -3,10 +3,9 @@
 Worktree preparation uses `python scripts/prepare_worktree.py` to install Node
 development dependencies and the locked Playwright Chromium, the hash-locked
 `ruff` and `mypy` pins from `requirements-dev.txt` into the worktree's
-`.quality-tools`, the runtime lock `requirements.txt` without the Docker-only
-`sqlcipher3` into that interpreter for the tests (#4164), set up Graphify, generate the first graph,
-and build this checkout's browser-test app image (skipped when Docker is not
-running). Agent worktrees run it too, so each gets its own `node_modules`. When
+`.quality-tools`, the runtime lock `requirements.txt` without `sqlcipher3`
+into that interpreter for the tests (#4164), set up Graphify, and generate the
+first graph; it builds no image (CI does, #4539). Agent worktrees run it too, so each gets its own `node_modules`. When
 the GitHub CLI token lacks the `workflow` scope, it says that pushes touching
 `.github/workflows/` fail until `gh auth refresh -s workflow` (#3350). It then
 prints an advisory list of pinned Python (queried at pypi.org) and npm

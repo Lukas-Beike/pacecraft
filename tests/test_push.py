@@ -10,6 +10,7 @@ from typing import Any
 
 from support import FakeManager, dispatch_route
 
+from backend.activities.hr_cap import stored_cap
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
 from backend.http_api.push import PushRoutes
@@ -469,7 +470,7 @@ class PushChecksTests(unittest.TestCase):
             weather_days=lambda: self.state["days"],
             server_state=lambda: self.state["server"],
             unrated_sessions=lambda day: self.state["unrated"],
-            lthr_for=lambda: lambda unit: 160.0,
+            cap_for=lambda: lambda unit: (stored_cap(unit), 160.0),
         )
 
     def _refresh(
@@ -744,14 +745,14 @@ class PushChecksTests(unittest.TestCase):
         }
         for label, (unit, lthr, line) in cases.items():
             with self.subTest(label):
-                self.assertEqual(unit_line(unit, lthr), line)
+                self.assertEqual(unit_line(unit, lthr, stored_cap(unit)), line)
         event = morning_plan_event(
             [
                 ("a", {**EASY_RUN, "date": "2026-11-22"}),
                 ("b", {**INTERVALS, "date": "2026-11-22"}),
             ],
             NOW.date(),
-            lambda unit: 160.0,
+            lambda unit: (stored_cap(unit), 160.0),
         )
         self.assertEqual(
             event.body,
@@ -1265,7 +1266,7 @@ class PushChecksTests(unittest.TestCase):
             lambda: self.local["now"],
             equipment=broken,
             server_state=lambda: {"free_bytes": 1},
-            lthr_for=lambda: lambda unit: broken(),
+            cap_for=lambda: lambda unit: broken(),
         )
         self._unit("u1", **EASY_RUN)
         with self.assertLogs("intervals_coach", "WARNING") as logs:
