@@ -891,6 +891,28 @@ class ProdChecksTests(unittest.TestCase):
                     [("FAIL", "section coach_commands missing")],
                 )
 
+    def test_runtime_versions_print_as_dotted_numbers_only(self):
+        # #4571: the interpreter and library versions print; a free-text value
+        # in a version field, a planted field and the platform text never do.
+        runtime = {"python": "3.15.2", "platform": "Linux-text never printed",
+                   "libraries": {"sqlite": "3.50.4", "sqlcipher": None, "planted": "1.2.3"}}  # fmt: skip
+        self.assertEqual(
+            prod_diagnostics.section_lines({"runtime": runtime}, "runtime"),
+            [
+                ("info", "runtime.libraries.sqlcipher null"),
+                ("info", 'runtime.libraries.sqlite "3.50.4"'),
+                ("info", 'runtime.python "3.15.2"'),
+            ],
+        )
+        for text in ("3.15.2; secret", "v3.15", "token abc", "3"):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    prod_diagnostics.section_lines(
+                        {"runtime": {"python": text}}, "runtime"
+                    ),
+                    [("info", "section runtime empty")],
+                )
+
     def test_route_timings_print_each_route_s_counts_and_milliseconds(self):
         # #3630: the slowest routes by pattern, counts and ms only; a planted
         # field or a non-numeric value never prints, and a malformed row is skipped.
@@ -944,6 +966,7 @@ class ProdChecksTests(unittest.TestCase):
             },
             "runtime": {
                 "python": "3.14.0",
+                "libraries": {"sqlite": "3.50.4", "sqlcipher": "4.9.0"},
                 "platform": "Linux-text never printed",
                 "process_memory": {"rss_bytes": 1000},
                 "uptime_s": 3600,
@@ -1074,8 +1097,9 @@ class ProdChecksTests(unittest.TestCase):
             ],
             "runtime": [
                 "heavy_read_gate.timeouts 1", "heavy_read_gate.waits_over_1s 4",
+                'libraries.sqlcipher "4.9.0"', 'libraries.sqlite "3.50.4"',
                 "malloc_arena_max 2", "process_memory.rss_bytes 1000",
-                "reader_slots.longest_wait_s 1.25", "reader_slots.slots 2",
+                'python "3.14.0"', "reader_slots.longest_wait_s 1.25", "reader_slots.slots 2",
                 "reader_slots.timeouts 0", "reader_slots.waits_over_1s 3",
                 "uptime_s 3600",
             ],
@@ -1567,7 +1591,6 @@ class ProdChecksTests(unittest.TestCase):
 # Leaves of an allow-listed section that `--section` never prints, each with its reason (#3131).
 NOT_PRINTED = {
     "runtime": {
-        "python": "free text: the interpreter version",
         "platform": "free text: the host platform",
         "slowest_routes": "a list of route patterns, printed by --section route_timings (#3630)",
     },

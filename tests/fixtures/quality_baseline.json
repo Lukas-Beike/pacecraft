@@ -1598,12 +1598,6 @@
     },
     {
       "tool": "eslint",
-      "path": "scripts/prod_diagnostics.py",
-      "code": "sonarjs/regex-complexity",
-      "message_sha256": "6b0a99e5566f1cd2c37a43df02710a4b76efdade403951a85ccc4c00f8bc517a"
-    },
-    {
-      "tool": "eslint",
       "path": "scripts/hooks/guard_shell_backslashes.py",
       "code": "sonarjs/regex-complexity",
       "message_sha256": "6c703abf818ebca77d6ae6a82b56096e11042f163edb08aa8d1207ddd5e8a748"
