@@ -1129,10 +1129,19 @@ effect `local_write`; gate domain `nutrition`; receipt „Ernährungseintrag kor
 
 effect `local_write`; gate domain `profile`; receipt „Profil aktualisiert“; proposal card „Profil aktualisieren“; fully tracked by change history.
 
-- `changes`* (array; ≥1 items; ≤31 items)
+- `changes` (array; ≥0 items; ≤31 items)
 - `changes[].field`* (string; one of `"name"`, `"goals"`, `"sports"`, `"training_background"`, `"typical_weekly_volume"`, `"availability"`, `"constraints"`, `"equipment"`, `"training_preferences"`, `"training_preferences_running"`, `"training_preferences_cycling"`, `"training_preferences_swimming"`, `"training_preferences_strength"`, `"training_preferences_mobility"`, `"training_model"`, `"performance_notes"`, `"height_cm"`, `"sex"`, `"birth_year"`, `"coaching_style"`, `"timezone"`, `"weather_location"`, `"sleep_target_hours"`, `"fueling_tolerance"`, `"energy_goal"`, `"energy_goal_kcal"`, `"preferred_source_thresholds"`, `"preferred_source_body"`, `"preferred_source_hrv"`, `"preferred_source_resting_hr"`, `"preferred_source_sleep"`)
 - `changes[].expected_value`* (string; ≤4000 chars)
 - `changes[].value`* (string; ≤4000 chars)
+- `thresholds` (object)
+- `thresholds.run` (object)
+- `thresholds.run.lt1_hr` (number/null; >0)
+- `thresholds.run.lt2_hr` (number; >0)
+- `thresholds.run.lt2_pace` (number; >0)
+- `thresholds.ride` (object)
+- `thresholds.ride.lt1_hr` (number/null; >0)
+- `thresholds.ride.lt2_hr` (number; >0)
+- `thresholds.ride.ftp` (number; >0)
 - `_request`* (the envelope above)
 
 ### `update_training_plan`

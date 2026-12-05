@@ -97,7 +97,11 @@ The system SHALL preserve unsubmitted profile fields on the profile patch API an
 - **WHEN** any expected value differs, a field is unknown/duplicated, or operation/scope authorization is missing
 - **THEN** the whole Coach batch is rejected without applying earlier fields.
 
-Evidence: `backend/athlete/profile.py:ProfileService.patch`; `backend/http_api/athlete_put.py:AthletePutRoutes.routes`; `backend/coach/profile_update.py:CoachProfileUpdateService.apply`; `tests/test_athlete_profile_service.py:test_patch_with_only_height_keeps_name_and_normalizes_changed_field`, `tests/test_athlete_profile_service.py:test_patch_keeps_the_stored_weight_and_body_fat_as_data`; `tests/test_coach_profile_update.py:test_weight_and_body_fat_are_not_profile_fields_for_the_coach`, `tests/test_coach_profile_update.py:test_valid_batch_saves_only_selected_fields`, `tests/test_coach_profile_update.py:test_later_field_conflict_aborts_entire_batch`, `tests/test_coach_profile_update.py:test_authorization_precedes_profile_read_and_write`.
+#### Scenario: Coach thresholds (#4525)
+- **WHEN** `update_profile` carries `thresholds` (the shape of `PUT /api/profile`), with or without `changes`
+- **THEN** they go through the threshold change use case in the same transaction as the fields: a `lt1_hr` is the athlete's own value (`measured`), a null one clears the LT1, `first_threshold_hr` and `first_threshold_origin` stay read-only as fields, and the result adds `threshold_receipt` (`text`, `hints`, `previews`) without its undo batch, which is the turn's; a call that changes nothing is `unchanged`.
+
+Evidence: `backend/athlete/profile.py:ProfileService.patch`; `backend/http_api/athlete_put.py:AthletePutRoutes.routes`; `backend/coach/profile_update.py:CoachProfileUpdateService.apply`; `tests/test_mcp_writes.py:McpWriteTests.test_thresholds_are_one_profile_write_with_their_receipt_and_undo`, `tests/test_mcp_writes.py:McpWriteTests.test_an_lt1_over_mcp_is_the_athletes_own_and_its_origin_stays_read_only`; `tests/test_athlete_profile_service.py:test_patch_with_only_height_keeps_name_and_normalizes_changed_field`, `tests/test_athlete_profile_service.py:test_patch_keeps_the_stored_weight_and_body_fat_as_data`; `tests/test_coach_profile_update.py:test_weight_and_body_fat_are_not_profile_fields_for_the_coach`, `tests/test_coach_profile_update.py:test_valid_batch_saves_only_selected_fields`, `tests/test_coach_profile_update.py:test_later_field_conflict_aborts_entire_batch`, `tests/test_coach_profile_update.py:test_authorization_precedes_profile_read_and_write`.
 
 ### Requirement: AP3 Location invalidation on profile save and undo
 The system SHALL invalidate location-derived weather state only when the saved weather location changes, within the transaction of the profile save or of the undo that restores a profile. A profile save never writes competitions; they change only through the competition service.
@@ -541,6 +545,10 @@ Evidence: `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService._
 
 The Coach SHALL change Zonen & Schwellen through the same use cases as its routes (#3949): `save_zones` saves zones (`save`) or adopts the LT1 estimate or a step test's LT1 (`adopt_first_threshold`) or an LT2 estimate (`adopt_lt2`); `delete_zones` removes a local configuration by its `training_zones` `key`. Both run only in a turn started by the athlete's own message, under scope `local_zones` and write-gate domain `profile`.
 
+#### Scenario: Zones over MCP (#4525)
+- **WHEN** a `full` MCP credential saves zones or adopts an estimate
+- **THEN** `save_zones` runs as in the Coach, `delete_zones` is not offered, `replace: true` is denied, and a save of a consented export field says "wird an Intervals.icu übertragen" (`export`).
+
 #### Scenario: Ask the Coach to change zones
 - **WHEN** the athlete asks the Coach to save zones, adopt a shown estimate or remove a local configuration
 - **THEN** the Coach calls `save_zones` or `delete_zones` with the values it read, and the change appears in Zonen & Schwellen as a save there would.
@@ -553,7 +561,7 @@ The Coach SHALL change Zonen & Schwellen through the same use cases as its route
 - **WHEN** the call would remove a configuration or replace a measured or self-entered value (`replace: true`)
 - **THEN** the write gate needs the athlete's confirmed request to delete in `profile`; without `replace` such a value is refused as in the UI.
 
-Evidence: `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService._execute_zones`, `backend/coach/write_gate.py:_removes_records`; `tests/test_coach_tool_coverage.py:test_the_coach_saves_and_adopts_zones_like_the_zone_editor`, `tests/test_coach_athlete_record_tools.py:test_the_zone_tools_refuse_without_scope_or_action`.
+Evidence: `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService._execute_zones`, `backend/coach/write_gate.py:_removes_records`, `backend/athlete/zones.py:EXPORT_NOTE`; `tests/test_coach_tool_coverage.py:test_the_coach_saves_and_adopts_zones_like_the_zone_editor`, `tests/test_coach_athlete_record_tools.py:test_the_zone_tools_refuse_without_scope_or_action`, `tests/test_mcp_writes.py:McpWriteTests.test_zones_are_saved_and_tracked_and_a_replace_stays_in_the_app`.
 
 ### Requirement: Profile form save contract
 

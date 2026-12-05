@@ -2982,7 +2982,8 @@ instead.
 
 Response: 200 `{"configuration": object, "change": object | null}`;
 `change` is the undo reference (`id`, `entity_type`, `action`,
-`after_hash`).
+`after_hash`); `export` "wird an Intervals.icu übertragen" when the
+change holds a field the metric export is consented for.
 
 Errors: 400 "Die Zonen sind ungültig: {reason}." with the invalid field
 named in German ("Sportart", "Messgröße", "Umgebung", "Obergrenzen oder

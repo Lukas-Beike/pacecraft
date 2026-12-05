@@ -443,11 +443,11 @@ def build_structured_tool_schemas(
         ),
         _canonical_coach_tool(
             "update_profile",
-            "Save explicitly requested permanent athlete facts or preferences. Read the profile first; change only named fields, preserving existing text when adding facts. Temporary planning constraints belong to the plan or check-in.",
+            "Save explicitly requested permanent athlete facts or preferences, and thresholds the athlete states. Read the profile first; change only named fields, preserving existing text when adding facts. Temporary planning constraints belong to the plan or check-in. thresholds, valid from today as in the app's Schwellen editor: run lt1_hr, lt2_hr (bpm) and lt2_pace (s/km), ride lt1_hr, lt2_hr and ftp (W); only named values change, a null lt1_hr clears the LT1. lt1_hr is only a value the athlete states (a lab or own test); an estimate is adopted with save_zones. The result's threshold_receipt names what moved with it (zones, cap, stale units, an LT1 hint, the Intervals.icu export); a zone preview is applied by the athlete in the app.",
             {
                 "changes": {
                     "type": "array",
-                    "minItems": 1,
+                    "minItems": 0,
                     "maxItems": len(writable_profile),
                     "items": {
                         "type": "object",
@@ -463,8 +463,28 @@ def build_structured_tool_schemas(
                         },
                     },
                 },
+                # Optional: a strict schema could not tell a kept value from a
+                # cleared LT1 (#4525).
+                "thresholds": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        sport: {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "properties": {
+                                "lt1_hr": {
+                                    "type": ["number", "null"],
+                                    "exclusiveMinimum": 0,
+                                },
+                                "lt2_hr": {"type": "number", "exclusiveMinimum": 0},
+                                main: {"type": "number", "exclusiveMinimum": 0},
+                            },
+                        }
+                        for sport, main in (("run", "lt2_pace"), ("ride", "ftp"))
+                    },
+                },
             },
-            strict=True,
         ),
         _canonical_coach_tool(
             "read_training_state",

@@ -798,11 +798,19 @@ The system SHALL treat a Coach tool call over MCP as its own origin (athlete dec
 - **WHEN** a tool spec names no MCP scope
 - **THEN** the tool is not offered over MCP
 
+#### Scenario: Profile, thresholds and zones over MCP
+- **WHEN** a `full` credential calls `update_profile`, with or without `thresholds`, or `save_zones` (`save`, `adopt_first_threshold`, `adopt_lt2`) (#4525)
+- **THEN** each is one ordinary profile write of one record, an LT1 clear included; `replace: true` stays a delete the MCP authority never confirms, `delete_zones` is not offered, and a `read` credential is denied both tools
+
 Evidence:
+- `backend/coach/profile_update.py:CoachProfileUpdateService.apply`
 - `backend/coach/tool_specs.py:MCP_SCOPES`
 - `backend/coach/write_gate.py:check_write`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_a_tool_without_the_scope_is_denied_inside_the_gate`
 - `tests/test_mcp.py:SurfaceTests.test_a_tool_without_an_mcp_scope_is_never_offered`
+- `tests/test_mcp.py:SurfaceTests.test_unoffered_tools_fail_without_effect`
 - `tests/test_mcp_writes.py:McpWriteTests.test_guards_keyed_on_the_athlete_stay_closed_for_mcp`
+- `tests/test_mcp_writes.py:McpWriteTests.test_zones_are_saved_and_tracked_and_a_replace_stays_in_the_app`
 
 ### Requirement: CA21 MCP full authority
 The system SHALL decide a `full` MCP credential's calls as `mcp_origin` and `mcp_full`, never `athlete_started`, without classifier (#4402), against `MCP_FULL_ALLOWED` inside `check_write`: bulk only for planning tools, approval only for `apply_adaptive_replan`, remote only for the 3 sync tools and the illness sync, refresh only for a normal refresh; an unoffered tool is denied, `remote_write` is off elsewhere, a delete, archive or illness decision passes only as named (#4432).

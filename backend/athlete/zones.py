@@ -36,6 +36,8 @@ MAX_ZONES: Final = 7
 # Sports whose planned workouts carry zone targets.
 EDITABLE_SPORTS: Final = (Sport.RIDE, Sport.RUN, Sport.SWIM)
 _INVALID = "Die Zonen sind ungültig: {}."
+# A save of a consented export field: the zone owner's export sends it (#4524).
+EXPORT_NOTE: Final = "wird an Intervals.icu übertragen"
 # The athlete reads the field, never its key (#3933).
 _FIELD_LABELS: Final = {
     "limits": "Obergrenzen",
@@ -418,10 +420,14 @@ class ZoneConfigurationService:
         )
 
     def _save(self, configuration: ZoneConfiguration) -> dict[str, Any]:
+        key = canonical_domain_store.zone_configuration_key(configuration)
         with self._database_manager.unit_of_work() as db:
             change = self.save_in_transaction(db, configuration)
+            exported = change is not None and self.exported(db, key)
         self._on_change()
-        return self._receipt(public_configuration(configuration), change)
+        receipt = self._receipt(public_configuration(configuration), change)
+        # The receipt says so, as the threshold change's does (#4525).
+        return {**receipt, "export": EXPORT_NOTE} if exported else receipt
 
     def save_in_transaction(
         self, db: Any, configuration: ZoneConfiguration

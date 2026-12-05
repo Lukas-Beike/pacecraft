@@ -32,7 +32,11 @@ from backend.athlete.first_threshold_store import (
     estimate_pairs,
     share_hint,
 )
-from backend.athlete.zones import ZoneConfigurationService, local_configuration
+from backend.athlete.zones import (
+    EXPORT_NOTE,
+    ZoneConfigurationService,
+    local_configuration,
+)
 from backend.canonical.domain_records import THRESHOLD_ORIGINS, ZoneConfiguration
 from backend.canonical.first_threshold import (
     FIRST_THRESHOLD_BOUNDS,
@@ -462,7 +466,7 @@ class ThresholdChange:
             for result in results.values()
             for field in result.exported
         ):
-            texts.append("wird an Intervals.icu übertragen")
+            texts.append(EXPORT_NOTE)
         return {
             "changes": changes,
             "text": " · ".join(texts),
