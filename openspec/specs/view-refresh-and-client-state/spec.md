@@ -202,7 +202,7 @@ The client SHALL abort a request after 25 seconds unless its call sets another d
 
 #### Scenario: No response
 - **WHEN** the request fails without a response
-- **THEN** the error has status 0, reason `network_error` and the text "Keine Verbindung zum Coach-Server. Prüfe dein Netzwerk und versuche es erneut."
+- **THEN** the error has status 0, reason `network_error` and the text "Keine Verbindung zum Server. Prüfe dein Netzwerk und versuche es erneut."
 
 #### Scenario: Malformed success
 - **WHEN** a success is not JSON, not an object, or an empty object for a mutation

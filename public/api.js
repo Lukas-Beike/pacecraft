@@ -1,6 +1,6 @@
 (() => {
   const REQUEST_TIMEOUT_MS = 25_000;
-  const NETWORK_ERROR_MESSAGE = "Keine Verbindung zum Coach-Server. Prüfe dein Netzwerk und versuche es erneut.";
+  const NETWORK_ERROR_MESSAGE = "Keine Verbindung zum Server. Prüfe dein Netzwerk und versuche es erneut.";
   const UPSTREAM_MESSAGES = Object.freeze({
     upstream_auth: "Die Anmeldung beim externen Dienst ist fehlgeschlagen. Bitte die Verbindungseinstellungen prüfen.",
     upstream_rate_limited: "Der externe Dienst ist gerade ausgelastet. Bitte später erneut versuchen.",
