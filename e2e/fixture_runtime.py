@@ -34,15 +34,24 @@ def require_disposable_fixture_marker() -> None:
 
 if __name__ == "__main__":
     require_disposable_fixture_marker()
+# The container paths are the defaults; a host without Docker names its own (docs/testing.md).
+FIXTURE_DATA_DIR = os.environ.get("FIXTURE_DATA_DIR") or "/data/coach-fixture-data"
+FIXTURE_APP_DIR = os.environ.get("FIXTURE_APP_DIR") or "/app"
+if os.path.basename(os.path.normpath(FIXTURE_DATA_DIR)) != "coach-fixture-data":
+    raise SystemExit(
+        "FIXTURE_DATA_DIR must name a directory called coach-fixture-data: the fixture never uses another data directory."
+    )
 os.environ.update(
     {
-        "DATA_DIR": "/data/coach-fixture-data",
+        "DATA_DIR": FIXTURE_DATA_DIR,
         "APP_PASSWORD": "e2e-fixture-password-1234",
         "OPENAI_API_KEY": "e2e-fixture-openai-key",
         "INTERVALS_API_KEY": "",
         "GARMIN_EMAIL": "",
         "GARMIN_PASSWORD": "",
-        "GARMINTOKENS": "/data/fixture-no-tokens",
+        "GARMINTOKENS": os.path.join(
+            os.path.dirname(FIXTURE_DATA_DIR), "fixture-no-tokens"
+        ),
         "GARMIN_FIXTURE_PATH": "",
         "CALENDAR_ICAL_URL": "",
         "COOKIE_SECURE": "false",
@@ -52,7 +61,7 @@ os.environ.update(
         "IN_APP_COACH": "on" if os.environ.get("FIXTURE_COACH_ON") == "1" else "off",
     }
 )
-sys.path.insert(0, "/app")
+sys.path.insert(0, FIXTURE_APP_DIR)
 import server
 from backend.canonical.records import Provenance
 from backend.canonical.vocabulary import (

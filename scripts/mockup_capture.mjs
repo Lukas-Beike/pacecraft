@@ -2,7 +2,7 @@
 //
 //   node scripts/mockup_capture.mjs --url http://127.0.0.1:<port> --route analysis/running
 //     --out <png in the temp directory> [--inject - < script.js]
-//     [--width 412] [--theme light|dark] [--selector <css>] [--wait-for <css>]
+//     [--width 412] [--height <one viewport instead of the full page>] [--scale 1|2|3] [--theme light|dark] [--selector <css>] [--wait-for <css>]
 //
 // Starts from `scripts/demo-container.ps1`: logs in with the demo's published fake
 // password, opens the route, runs the optional inject script in the page (the app's
@@ -27,7 +27,7 @@ export function options(argv) {
     args: argv,
     options: {
       url: { type: "string" }, route: { type: "string" }, out: { type: "string" }, inject: { type: "string" },
-      width: { type: "string", default: "412" }, theme: { type: "string", default: "light" }, selector: { type: "string" },
+      width: { type: "string", default: "412" }, height: { type: "string" }, scale: { type: "string", default: "1" }, theme: { type: "string", default: "light" }, selector: { type: "string" },
       "wait-for": { type: "string" },
     },
   });
@@ -36,10 +36,14 @@ export function options(argv) {
   if (!LOOPBACK.has(new URL(url).hostname)) throw new Error("only the local demo fixture (a loopback address) is captured");
   const width = Number(values.width);
   if (!Number.isInteger(width) || width < 280 || width > 1920) throw new Error("--width is a whole number of pixels from 280 to 1920");
+  const height = values.height === undefined ? null : Number(values.height);
+  if (height !== null && (!Number.isInteger(height) || height < 280 || height > 4000)) throw new Error("--height is a whole number of pixels from 280 to 4000");
+  const scale = Number(values.scale);
+  if (!Number.isInteger(scale) || scale < 1 || scale > 3) throw new Error("--scale is 1, 2 or 3");
   if (!["light", "dark"].includes(values.theme)) throw new Error("--theme is light or dark");
   if (path.extname(values.out).toLowerCase() !== ".png") throw new Error("--out names a .png file");
   return {
-    url, width, theme: values.theme, selector: values.selector, waitFor: values["wait-for"],
+    url, width, height, scale, theme: values.theme, selector: values.selector, waitFor: values["wait-for"],
     route: String(values.route).replace(/^#?\/?/, ""),
     out: scratchPath(values.out),
     inject: values.inject === undefined ? null : injectScript(values.inject, readStdin),
@@ -56,11 +60,11 @@ export function injectScript(flag, read) {
 
 const readStdin = () => fs.readFileSync(0, "utf8");
 
-async function capture({ url, route, out, inject, width, theme, selector, waitFor }) {
+async function capture({ url, route, out, inject, width, height, scale, theme, selector, waitFor }) {
   const { chromium } = await import("@playwright/test");
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({ baseURL: url, viewport: { width, height: 915 }, colorScheme: theme, serviceWorkers: "block" });
+    const page = await browser.newPage({ baseURL: url, viewport: { width, height: height ?? 915 }, deviceScaleFactor: scale, colorScheme: theme, serviceWorkers: "block" });
     await page.goto("/");
     await page.getByLabel("Passwort", { exact: true }).fill(DEMO_PASSWORD);
     await page.getByRole("button", { name: "Anmelden" }).click();
@@ -74,7 +78,7 @@ async function capture({ url, route, out, inject, width, theme, selector, waitFo
     await page.evaluate((hidden) => hidden.forEach((css) => document.querySelectorAll(css).forEach((node) => { node.style.display = "none"; })), HIDDEN);
     await page.waitForTimeout(300);
     const target = selector ? page.locator(selector).first() : page;
-    await target.screenshot({ path: out, ...(selector ? {} : { fullPage: true }) });
+    await target.screenshot({ path: out, ...(selector || height ? {} : { fullPage: true }) });
   } finally {
     await browser.close();
   }
