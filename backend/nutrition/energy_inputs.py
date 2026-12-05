@@ -122,9 +122,10 @@ class EnergySources:
     planned: Callable[[Any, date], Sequence[Mapping[str, Any]]] = field(
         default=lambda _db, _day: ()
     )
-    # The planned units of the days from start to end as stored, and the days of
-    # the competitions among them, for the week's key sessions (#4580).
-    planned_week: Callable[[Any, date, date], Sequence[Mapping[str, Any]]] = field(
+    # The key sessions among the planned units of the days from start to end,
+    # the longest first, and the days of the competitions in that span, for the
+    # week's deficit (#4580).
+    key_units: Callable[[Any, date, date], Sequence[Mapping[str, Any]]] = field(
         default=lambda _db, _start, _end: ()
     )
     competition_days: Callable[[Any, date, date], Collection[date]] = field(

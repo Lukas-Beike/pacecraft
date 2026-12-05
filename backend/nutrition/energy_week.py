@@ -14,12 +14,9 @@ from collections.abc import Collection, Mapping, Sequence
 from datetime import date, timedelta
 from typing import Any, Final
 
-from backend.canonical.planning_fields import KEY_SESSION
 from backend.canonical.stored_sports import workout_sport_from_record
+from backend.nutrition.energy_guard import EA_FLOOR_KCAL_PER_KG_FFM
 from backend.nutrition.energy_inputs import EnergySources
-from backend.planning.leg_strength import key_sessions
-from backend.planning.plan_checks import is_hard
-from backend.planning.running_week import planned_seconds, unit_date, week_start
 
 DAY_CAP_FACTOR: Final = 1.5
 # Days before a competition without a deficit (carbohydrate loading).
@@ -27,31 +24,34 @@ COMPETITION_DAYS: Final = (1, 2)
 WEEK_DAYS: Final = 7
 
 
-def key_units(units: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    """The planned units that are key sessions: the app's rule, unless the
-    athlete's ``key_session`` says yes or no."""
-    live = [u for u in units if not u.get("local_deleted") and not u.get("archived")]
-    automatic = {id(u) for u in key_sessions(live, is_hard)}
-    return [
-        unit
-        for unit in live
-        if unit.get(KEY_SESSION) is True
-        or (unit.get(KEY_SESSION) is None and id(unit) in automatic)
-    ]
+def availability_ceiling(
+    non_sport_kcal: float | None, lean_mass_kg: float | None
+) -> float | None:
+    """The deepest deficit a day allows by the energy availability floor, or
+    None where the energy or the fat-free mass is unknown. The planned sessions'
+    energy is part of the day's total and of the exercise energy alike, so only
+    the day's energy without sport counts."""
+    if non_sport_kcal is None or not lean_mass_kg:
+        return None
+    return non_sport_kcal - EA_FLOOR_KCAL_PER_KG_FFM * lean_mass_kg
 
 
 def protected_days(
     week: Sequence[date],
-    units: Sequence[Mapping[str, Any]],
+    key_units: Sequence[Mapping[str, Any]],
     competitions: Collection[date],
 ) -> dict[date, dict[str, Any]]:
     """Each day of ``week`` that takes no deficit, with why: the day before a
-    key session (its longest one, named) or one or two days before a competition.
-    ``units`` reach into the following week for the Sunday."""
+    key session (``key_units``, the longest first, which names the day) or one or
+    two days before a competition. The units reach into the following week for
+    the Sunday."""
     keys: dict[date, Mapping[str, Any]] = {}
-    for unit in sorted(key_units(units), key=planned_seconds, reverse=True):
-        if (day := unit_date(unit)) is not None:
-            keys.setdefault(day, unit)
+    for unit in key_units:
+        try:
+            day = date.fromisoformat(str(unit.get("date") or "")[:10])
+        except ValueError:
+            continue
+        keys.setdefault(day, unit)
     protected: dict[date, dict[str, Any]] = {}
     for day in week:
         if key := keys.get(day + timedelta(days=1)):
@@ -84,7 +84,7 @@ def competition_days(
 
 
 def week_days(day: date) -> list[date]:
-    first = week_start(day)
+    first = day - timedelta(days=day.weekday())
     return [first + timedelta(days=n) for n in range(WEEK_DAYS)]
 
 
@@ -95,7 +95,7 @@ def read_protected_days(
     week = week_days(day)
     # The next week too: its Monday decides the Sunday, and the week's longest
     # session decides which units are key.
-    units = sources.planned_week(db, week[0], week[-1] + timedelta(days=WEEK_DAYS))
+    units = sources.key_units(db, week[0], week[-1] + timedelta(days=WEEK_DAYS))
     competitions = sources.competition_days(
         db, week[0], week[-1] + timedelta(days=max(COMPETITION_DAYS))
     )

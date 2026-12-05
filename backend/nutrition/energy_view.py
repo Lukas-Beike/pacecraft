@@ -65,7 +65,7 @@ from backend.nutrition.energy_expected import (
     usual_kcal_per_hour,
     usual_non_sport_kcal,
 )
-from backend.nutrition.energy_guard import EA_FLOOR_KCAL_PER_KG_FFM, energy_notes
+from backend.nutrition.energy_guard import energy_notes
 from backend.nutrition.energy_inputs import (
     EnergySources,
     learned_everyday,
@@ -77,6 +77,7 @@ from backend.nutrition.energy_inputs import (
     summary_holds,
 )
 from backend.nutrition.energy_week import (
+    availability_ceiling,
     read_protected_days,
     week_days,
     week_schedule,
@@ -1251,10 +1252,7 @@ def _week_schedule(
     """The shown week's deficit per day (#4580), for the goal "lose" only.
 
     A day's deficit is held where the intake would fall below the energy
-    availability floor. The planned sessions' energy is part of the day's total
-    and of the exercise energy alike, so the deepest deficit is the day's
-    energy without sport less the floor of the fat-free mass; unknown without
-    either."""
+    availability floor (``availability_ceiling``)."""
     kind, kcal = _set_goal(profile)
     if kind != "lose" or not kcal or protected is None:
         return None
@@ -1265,10 +1263,7 @@ def _week_schedule(
         device,
         _device_split(*device_inputs, latest)[0] if device else None,
     )
-    lean = None if body is None else body["lean_mass_kg"]
-    ceiling = (
-        None if base is None or not lean else base - EA_FLOOR_KCAL_PER_KG_FFM * lean
-    )
+    ceiling = availability_ceiling(base, None if body is None else body["lean_mass_kg"])
     days = week_days(day)
     return week_schedule(days, kcal, protected, dict.fromkeys(days, ceiling))
 

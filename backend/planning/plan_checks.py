@@ -64,7 +64,12 @@ from backend.activities.workout_text import WorkoutTextError, structured_steps
 from backend.athlete.checkins import reports_complaint
 from backend.athlete.local_date import iso_date_prefix
 from backend.athlete.measurements import number
-from backend.canonical.planning_fields import HR_CAP, STRENGTH_STRUCTURE, TEMPLATE_ID
+from backend.canonical.planning_fields import (
+    HR_CAP,
+    KEY_SESSION,
+    STRENGTH_STRUCTURE,
+    TEMPLATE_ID,
+)
 from backend.canonical.vocabulary import Sport
 from backend.errors import AppError
 from backend.planning import (
@@ -227,6 +232,20 @@ def is_hard(unit: Mapping[str, Any]) -> bool:
         computed if isinstance(computed, bool) else None,
         tempo if isinstance(tempo, bool) else None,
     )
+
+
+def key_units(units: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The planned units that are key sessions, the longest first: the app's
+    rule, unless the athlete's ``key_session`` says yes or no (#4580)."""
+    live = [u for u in units if not u.get("local_deleted") and not u.get("archived")]
+    automatic = {id(u) for u in leg_strength.key_sessions(live, is_hard)}
+    keys = [
+        unit
+        for unit in live
+        if unit.get(KEY_SESSION) is True
+        or (unit.get(KEY_SESSION) is None and id(unit) in automatic)
+    ]
+    return sorted(keys, key=_duration_s, reverse=True)
 
 
 def is_heavy_strength(unit: Mapping[str, Any]) -> bool:

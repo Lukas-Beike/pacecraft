@@ -5,7 +5,7 @@ from __future__ import annotations
 import builtins
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date
 from typing import Any
 
@@ -28,7 +28,7 @@ from backend.db.remote_links import RemoteLinkRepository
 from backend.db.repositories import TrainingPlanRepository
 from backend.errors import CORRUPT_PLANNING_ERROR, INVALID_PLANNING_DATE_ERROR, AppError
 from backend.planning import calendar as planning_calendar
-from backend.planning import planned_units, workouts
+from backend.planning import plan_checks, planned_units, workouts
 from backend.planning.conflicts import (
     calendar_item_window,
     conflict_names,
@@ -575,6 +575,13 @@ class PlannedUnitService:
             if trained_versions:
                 with_structure_versions(db, payloads)
         return payloads
+
+    def key_units_between(
+        self, start: date, end: date
+    ) -> builtins.list[Mapping[str, Any]]:
+        """The key sessions among the units from ``start`` to ``end``, longest
+        first; each week's longest session is judged among those read."""
+        return plan_checks.key_units(self.list_between(start, end))
 
     def list_for_coach(self, limit: int = 250) -> dict[str, Any]:
         """Return the future local planned units in the Coach calendar shape,

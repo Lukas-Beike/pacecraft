@@ -44,6 +44,7 @@ from backend.nutrition.energy_view import (
 )
 from backend.nutrition.energy_week import protected_days, week_days, week_schedule
 from backend.performance.activity_energy import TEF_ERROR_KCAL
+from backend.planning.plan_checks import key_units
 from backend.providers.source_labels import SourceView, provider_label
 from tests.test_energy_inputs import DAY1, DAY3, sources
 
@@ -1158,7 +1159,7 @@ class WeekScheduleTests(unittest.TestCase):
             planned("2026-11-13", "Locker", session_focus="easy"),
             {**planned("2026-11-12", "Beine"), "sport": "strength"},
         ]
-        found = protected_days(WEEK, units, set())
+        found = protected_days(WEEK, key_units(units), set())
         self.assertEqual(
             {
                 WEEK[1]: {
@@ -1181,7 +1182,7 @@ class WeekScheduleTests(unittest.TestCase):
                 "planned_duration_s": 5400,
             },
         ]
-        found = protected_days(WEEK, units, set())
+        found = protected_days(WEEK, key_units(units), set())
         self.assertEqual([WEEK[1], WEEK[2], WEEK[3]], sorted(found))
         self.assertEqual({"name": "Rad", "sport": "ride"}, found[WEEK[3]]["unit"])
         # Three protected days leave four: 3,500 / 4 = 875 stops at 750 a day.
@@ -1192,7 +1193,7 @@ class WeekScheduleTests(unittest.TestCase):
 
     def test_the_sunday_follows_the_next_mondays_key_session(self) -> None:
         units = [planned("2026-11-16", "Intervalle", session_focus="vo2max")]
-        found = protected_days(WEEK, units, set())
+        found = protected_days(WEEK, key_units(units), set())
         self.assertEqual([WEEK[6]], list(found))
         self.assertEqual("Intervalle", found[WEEK[6]]["unit"]["name"])
 
@@ -1208,7 +1209,7 @@ class WeekScheduleTests(unittest.TestCase):
         )
         # A key session the next day names the day first.
         units = [planned("2026-11-13", "Intervalle", session_focus="vo2max")]
-        both = protected_days(WEEK, units, {date(2026, 11, 14)})
+        both = protected_days(WEEK, key_units(units), {date(2026, 11, 14)})
         self.assertEqual(
             ["key_session_tomorrow", "competition"],
             [both[WEEK[3]]["kind"], both[WEEK[4]]["kind"]][:2],
@@ -1227,17 +1228,23 @@ class WeekScheduleTests(unittest.TestCase):
                 "2026-11-15", "Lang", session_focus="easy", planned_duration_s=6000
             ),
         ]
-        self.assertEqual([WEEK[1], WEEK[5]], sorted(protected_days(WEEK, units, set())))
+        self.assertEqual(
+            [WEEK[1], WEEK[5]], sorted(protected_days(WEEK, key_units(units), set()))
+        )
         # ... until the athlete says no; automatic (absent) leaves it to the rule.
         units[2] = {**units[2], "key_session": False}
-        self.assertEqual([WEEK[1]], sorted(protected_days(WEEK, units, set())))
+        self.assertEqual(
+            [WEEK[1]], sorted(protected_days(WEEK, key_units(units), set()))
+        )
         units[2] = {**units[2], "key_session": None}
-        self.assertEqual([WEEK[1], WEEK[5]], sorted(protected_days(WEEK, units, set())))
+        self.assertEqual(
+            [WEEK[1], WEEK[5]], sorted(protected_days(WEEK, key_units(units), set()))
+        )
 
     def test_a_deleted_or_archived_unit_protects_nothing(self) -> None:
         for flag in ("local_deleted", "archived"):
             units = [{**planned("2026-11-11", session_focus="vo2max"), flag: True}]
-            self.assertEqual({}, protected_days(WEEK, units, set()), flag)
+            self.assertEqual({}, protected_days(WEEK, key_units(units), set()), flag)
 
     def test_the_view_prices_the_shown_day_with_its_own_deficit(self) -> None:
         # Monday is protected; the other six days carry 3,500 but the energy
@@ -1340,7 +1347,7 @@ class WeekScheduleTests(unittest.TestCase):
         asked: list[tuple[date, date]] = []
         races: list[tuple[date, date]] = []
 
-        def planned_week(_db: Any, start: date, end: date) -> list[dict[str, Any]]:
+        def key_units_of(_db: Any, start: date, end: date) -> list[dict[str, Any]]:
             asked.append((start, end))
             return [planned("2026-10-04", "Intervalle", session_focus="vo2max")]
 
@@ -1351,7 +1358,7 @@ class WeekScheduleTests(unittest.TestCase):
         source = replace(
             sources(),
             profile=lambda: LOSE,
-            planned_week=planned_week,
+            key_units=key_units_of,
             competition_days=competition_days,
         )
         goal = read_energy_view(None, source, DAY3)["goal"]

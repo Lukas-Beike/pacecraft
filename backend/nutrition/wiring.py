@@ -267,7 +267,7 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
             planned=lambda _db, day: planned_inputs(
                 ctx.planning.planned_unit().list_between(day, day)
             ),
-            planned_week=lambda _db, s, e: ctx.planning.planned_unit().list_between(
+            key_units=lambda _db, s, e: ctx.planning.planned_unit().key_units_between(
                 s, e
             ),
             competition_days=lambda db, s, e: competition_days(

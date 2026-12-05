@@ -820,6 +820,16 @@ class PlannedUnitServiceTests(unittest.TestCase):
                 str(self.id), {"sport": "strength", "key_session": True}
             )
 
+    def test_key_units_follow_the_rule_and_the_override(self):
+        self.service.create(self.workout(session_focus="vo2max"))
+        week = (date(2026, 9, 21), date(2026, 9, 27))
+        self.assertEqual(
+            ["Äußerst lockerer Lauf"],
+            [unit["name"] for unit in self.service.key_units_between(*week)],
+        )
+        self.service.update(str(self.id), {"key_session": False})
+        self.assertEqual([], self.service.key_units_between(*week))
+
     def test_undoing_a_focus_edit_keeps_the_sync_state(self):
         self.service.create(self.workout())
         with self.manager.unit_of_work() as db:
