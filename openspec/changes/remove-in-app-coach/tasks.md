@@ -20,13 +20,13 @@
 - [ ] 3.0a Each PR writes the deltas of the capabilities it changes (proposal, phase 6 list, including the CC16 and MU18 removals) in its own change and archives them with it; it moves the matching deltas out of this change (coach-conversation, model-selection-and-usage, notifications, MD22), so this change keeps only BR-R1 for phase 7
 
 - [ ] 3.1 Chat UI, automations and Coach push removed; the switch-off's `IN_APP_COACH`, CC16 and MU18 removed with them
-- [ ] 3.2 The moves of D1 except move 5 first, each with its test; then providers, settings, conversation, jobs, streams, attachments, the model loop and the live eval removed; the import-graph allowlist is empty
-- [ ] 3.3 Move 5 (classifier) and the write gate with one authority model (D2), wording guards MCP reaches kept as denials, and its Fable security review; context tests moved to `read_coach_context`
+- [ ] 3.2 The moves of D1 first (move 5 only its wiring and import, fail-closed, D2), each with its test; then providers, settings, conversation, jobs, streams, attachments, the model loop and the live eval removed; the import-graph allowlist is empty
+- [ ] 3.3 The classifier pieces of `write_gate.py` and the write gate with one authority model (D2), wording guards MCP reaches kept as denials, and its Fable security review; context tests moved to `read_coach_context`
 - [ ] 3.4 AGENTS.md, README and docs per D5 with word counts not grown (`instruction_words` baseline lowered, never raised)
 
 ## 4. Phase 7 – data deletion migration
 
 - [ ] 4.1 Migration step per D4 with the current DDL without `messages`
-- [ ] 4.2 Evidence: populated upgrade from the v26 baseline, rollback on failure, same-build restart, restore of an older backup, undo of a pre-migration turn
+- [ ] 4.2 Evidence: populated upgrade from the v26 baseline, rollback on failure, same-build restart, restore of an older backup, undo of a pre-migration turn, an MCP-staged draft committed after the migration, no statement naming `messages`
 - [ ] 4.3 `docs/schema-history.md`, regenerated schema reference and kv catalogue, `docs/operations.md`
 - [ ] 4.4 `npm run openspec -- validate --all --strict --no-interactive`; archive this change and delete the archived folder
