@@ -12,8 +12,10 @@ when that script text writes a file: `write_text(`, `open(..., 'w')`, `.write(`,
 `writeFile(`, `Set-Content`, `Out-File` and the like. Read-only scripts such as
 `python -c "print(...)"`, a script run by path and a commit-message heredoc
 pass; so do `cat > file <<EOF` and `tee`, which the issue leaves out (the
-interpreter scripts are what it names). It also blocks an in-place edit,
-`sed -i` or `perl -i` in any form (#4699). Commit and PR text mentioning these
+interpreter scripts are what it names). It also blocks an in-place edit by
+`sed -i` or `perl -i` wherever the command is, repository or not (#4699); a
+deliberately disguised name, `$S -i` or `subprocess.run(['sed', '-i', ...])`
+passes. Commit and PR text mentioning these
 words belongs in `-F` or `--body-file`. Like the other guards it is a text
 safety net, not a parser. Exit 2 blocks.
 """
@@ -22,6 +24,7 @@ import json
 import re
 import shlex
 import sys
+from itertools import dropwhile
 from pathlib import Path
 
 from guard_shell_backslashes import (
@@ -55,14 +58,28 @@ WRITES = tuple(
     )
 )
 INLINE_FLAGS = INLINE | {"-p", "-pe", "-ne", "--print"}
-# In-place edits (#4699): `sed -i`, `sed -Ei`, `sed --in-place`, `perl -pi -e`,
+# In-place edits (#4699): `sed -i`, `sed -Ei`, `sed --in-place` (and its
+# abbreviations, `--i` being the only long option starting with i), `perl -pi -e`,
 # `perl -0777pi`. The cluster before the `i` holds only switches without an
 # argument, so `perl -Mwarnings` and `sed -n` are not read as in-place flags.
-IN_PLACE = {
-    "sed": re.compile(r"-[nEersuzb]*i|--in-place(?:=|$)"),
-    "gsed": re.compile(r"-[nEersuzb]*i|--in-place(?:=|$)"),
-    "perl": re.compile(r"-[0-9lnpaswWtTuUc]*i"),
-}
+# Each entry: the command name, its in-place flags, whether it is perl.
+TOOLS = (
+    (re.compile(r"g?sed(?:\.exe)?"), re.compile(r"-[nErsuzb]*i|--i"), False),
+    (
+        re.compile(r"perl[\d.]*(?:\.exe)?"),
+        re.compile(r"-[0-9acfglnpsStTuUwWX]*i"),
+        True,
+    ),
+)
+# A command that only names or searches for these words does not run them.
+READ_ONLY = frozenset(
+    {"grep", "egrep", "fgrep", "rg", "ag", "ack", "echo", "printf", "man"}
+    | {"which", "type", "whereis", "git", "gh", "ssh", "docker"}
+)
+SHELLS = frozenset({"bash", "sh", "zsh", "dash", "eval"})
+SUBSTITUTIONS = ("$(", "<(", "`")
+ASSIGNMENT = re.compile(r"\w{1,64}=")
+MAX_SHLEX = 100_000  # shlex is quadratic in one long word
 
 
 def _writes(text: str) -> bool:
@@ -82,21 +99,62 @@ def _inline_write(segment: str) -> bool:
     )
 
 
-def _in_place(segment: str) -> bool:
-    """`sed -i` or `perl -i` in a shell segment, also behind `xargs`, `find -exec`
-    or `sudo`; a quoted script that holds ` -i ` stays one word and passes."""
-    if "sed" not in segment and "perl" not in segment:
-        return False
-    try:
-        words = shlex.split(segment)
-    except ValueError:
-        words = segment.split()
-    pattern = None  # the flags of the last sed or perl word, one pass
+def _words(segment: str) -> list[str]:
+    if len(segment) <= MAX_SHLEX:
+        try:
+            return shlex.split(segment)
+        except ValueError:
+            pass
+    return segment.split()
+
+
+def _tool(word: str):
+    name = Path(word.lstrip("($`{'\"")).name.lower()
+    return next((tool for tool in TOOLS if tool[0].fullmatch(name)), None)
+
+
+def _has_in_place_flag(words: list[str]) -> bool:
+    """One pass: the flags of the last sed or perl word apply until a command
+    substitution starts, and for perl until its script or file argument."""
+    flags, perl, takes_argument = None, False, False
     for word in words:
-        if (tool := IN_PLACE.get(Path(word).name)) is not None:
-            pattern = tool
-        elif pattern is not None and pattern.match(word):
+        if (tool := _tool(word)) is not None:
+            _, flags, perl = tool
+        elif word.startswith(SUBSTITUTIONS):
+            flags = None
+        elif flags is not None:
+            if flags.match(word):
+                return True
+            if perl and not word.startswith("-") and not takes_argument:
+                flags = None  # the rest belongs to the script
+        takes_argument = word.startswith("-") and word.endswith(tuple("eEIMm"))
+    return False
+
+
+def _in_place(segment: str, nested: bool = False) -> bool:
+    """`sed -i` or `perl -i` in a shell segment, also behind `xargs`, `find -exec`
+    or `sudo`, and in the quoted script of a shell (`sh -c '...'`, `eval`), one
+    level deep; a quoted script that holds ` -i ` as text stays one word and passes."""
+    lowered = segment.lower()
+    if "sed" not in lowered and "perl" not in lowered:
+        return False
+    words = _words(segment)
+    command = next((word for word in words if not ASSIGNMENT.match(word)), "")
+    if Path(command).name.lower() in READ_ONLY:
+        # Only a command substitution can still run sed or perl.
+        words = list(dropwhile(lambda word: not word.startswith(SUBSTITUTIONS), words))
+    if _has_in_place_flag(words):
+        return True
+    shell = False
+    for word in words:
+        if (
+            shell
+            and not nested
+            and " " in word
+            and any(_in_place(part, True) for part in _segments(word))
+        ):
             return True
+        shell = shell or Path(word).name in SHELLS
     return False
 
 
@@ -122,8 +180,10 @@ def blocked(command: str) -> bool:
         for line, body in heredocs
     ):
         return True
+    # A backslash before a newline continues the command line.
     return any(
-        _inline_write(segment) or _in_place(segment) for segment in _segments(shell)
+        _inline_write(segment) or _in_place(segment)
+        for segment in _segments(shell.replace("\\\n", " "))
     )
 
 

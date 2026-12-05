@@ -70,6 +70,33 @@ BLOCKED = (
     "sudo sed -i 's/a/b/' x.py",
     "git status\ncd repo && sed -i 's/a/b/' x.py",
     "bash - <<'EOF'\nsed -i 's/a/b/' x.py\nEOF",
+    # Abbreviated long option, switches around the flag, other spellings of the name.
+    "sed --i s/a/b/ x.py",
+    "sed --in-pl=.bak s/a/b/ x.py",
+    "sed -e s/a/b/ -i x.py",
+    "sed s/a/b/ x.py -i",
+    "sed -s -i s/a/b/ x.py",
+    "env sed -i s/a/b/ x.py",
+    "perl -p -i -e s/a/b/ x.py",
+    "perl -pe s/a/b/ -i x.py",
+    "perl -gpi -e s/a/b/ x.py",
+    "perl -Spi -e s/a/b/ x.py",
+    "sed.exe -i s/a/b/ x.py",
+    "C:/Git/usr/bin/sed.exe -i s/a/b/ x.py",
+    "perl.exe -pi -e s/a/b/ x.py",
+    "perl5.36 -pi -e s/a/b/ x.py",
+    "SED -i s/a/b/ x.py",
+    # Glued to a bracket or substitution, behind a read-only command's substitution.
+    "(sed -i s/a/b/ x.py)",
+    "echo $(sed -i s/a/b/ x.py)",
+    "grep a x.py `sed -i s/a/b/ y.py`",
+    # In the quoted script of a shell, or across a line continuation.
+    "bash -c \"sed -i 's/a/b/' x.py\"",
+    "sh -c 'sed -i s/a/b/ x.py'",
+    'eval "sed -i s/a/b/ x.py"',
+    "find . -name '*.py' -exec sh -c 'sed -i s/a/b/ \"$1\"' _ {} \\;",
+    "sed \\\n  -i 's/a/b/' x.py",
+    "git grep -l a | xargs sed \\\n -i s/a/b/",
 )
 PASSING = (
     # The case of the issue: a read-only -c print.
@@ -112,6 +139,20 @@ PASSING = (
     "grep -n 'sed -i' docs/development.md",
     "git commit -m 'docs: sed -i is blocked'",
     "gh pr comment 1 --body-file - <<'EOF'\nsed -i is blocked\nEOF",
+    # The words as search terms, or the flags of another command on the line.
+    "grep sed -i docs/development.md",
+    "rg sed -i",
+    "git log --grep sed -i",
+    "sed -n 1p $(grep -il foo docs/*.md)",
+    "sed -n 1p $(find . -iname '*.md')",
+    "sed s/a/b/ <(grep -i x file)",
+    "perl scripts/x.pl -input foo",
+    "sed -n '1,5p' x.py | grep -i foo",
+    "sed -n 1p x && grep -i foo y",
+    "ssh -i key host sed -n 1p x",
+    "docker exec -i c sed -n 1p x",
+    "git commit -m \"$(cat <<'EOF'\nfix: sed -i is blocked\nEOF\n)\"",
+    "sh -c 'sed -n 1p x'",
 )
 
 
@@ -153,6 +194,7 @@ class GuardInlineWritesTests(unittest.TestCase):
             ("echo" + ";" * 100_000, 0),
             ("sed -n 1p x;" * 20_000, 0),
             ("sed -n 1p x " * 20_000, 0),  # one segment of many words
+            ("sed " + "a" * 500_000, 0),  # one very long word
             ("sed -n 1p x;" * 20_000 + "sed -i s/a/b/ x", 2),
         ):
             started = time.monotonic()
