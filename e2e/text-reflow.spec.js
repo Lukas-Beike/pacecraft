@@ -70,7 +70,7 @@ test("@responsive pages do not scroll horizontally at 200 % text size", async ({
 // that would fit on its own line. The check reads boxes, not pixels, so a hidden clip is found too.
 const WHOLE_SCREENS = [
   "more/app", "more/profile", "more/equipment", "more/connections", "more/coach", "more/operations",
-  "plan/overview", "plan/season", "nutrition/products", "nutrition/diary",
+  "plan/overview", "analysis/running", "plan/season", "nutrition/products", "nutrition/diary",
 ];
 
 // Small helpers, installed once in the page so each check below stays short.
@@ -96,10 +96,12 @@ function boxProblems() {
   // Inside a scroll box the table may be wider than the box, but no cell or button may cut its own text.
   const cutInScroll = (element) => inScroll(element) && !hidden(element) && getComputedStyle(element).overflowX !== "visible" && element.scrollWidth > element.clientWidth + 1 && !element.matches(".sr-only, pre");
   // A box clipped to nothing on purpose (the visually hidden heading and the card's spoken summary) shows no text to cut.
-  const hiddenOnPurpose = (element) => {
+  const clippedToNothing = (element) => {
     const style = getComputedStyle(element);
     return style.clipPath === "inset(50%)" || /^rect\(0(px)?, ?0(px)?, ?0(px)?, ?0(px)?\)$/.test(style.clip);
   };
+  // What sits inside such a box is hidden with it.
+  const hiddenOnPurpose = (element) => clippedToNothing(element) || (element.parentElement ? hiddenOnPurpose(element.parentElement) : false);
   const exempt = (element) => hidden(element) || inScroll(element) || hiddenOnPurpose(element) || element.matches(".sr-only, pre, input, textarea, select, .threshold-info");
   const clipped = (element, style) => element.scrollWidth > element.clientWidth + 1 && !scrolls(element) && style.textOverflow !== "ellipsis" && style.display !== "inline";
   const clipDetail = (element, box) => {
