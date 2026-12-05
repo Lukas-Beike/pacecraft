@@ -437,6 +437,13 @@ def next_step(version: str, links: list[tuple[str, str]], inferred: bool) -> str
     that ran `follow`, rerunning `follow` is the whole recovery (#4572)."""
     again = f"python scripts/release_dispatch.py follow --version {version}"
     for state, text in links:
+        if state == "failed" and text.startswith("version PR"):
+            # A closed version PR leaves the version free: dispatch refuses it
+            # itself once a release or tag exists.
+            return (
+                f"next: {text} leaves {version} free; `dispatch --version {version}` "
+                "is safe once the run list shows no active Daily release run"
+            )
         if state == "failed":
             return (
                 f"next: fix {text}, then rerun `{again}`; do not dispatch "

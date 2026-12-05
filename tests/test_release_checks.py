@@ -161,6 +161,11 @@ class ReleaseDispatchTests(unittest.TestCase):
         self.assertIn("failed promotion PR #2 CLOSED", out)
         self.assertIn("next: fix promotion PR #2 CLOSED, then rerun", out)
         self.assertIn(f"do not dispatch {V} again", out)
+        # A version PR closed unmerged leaves the version free: dispatch is the way on.
+        code, out, _ = follow("--version", V, prs=[dict(VERSION_PR, state="CLOSED")])
+        self.assertEqual(code, 1)
+        self.assertIn(f"leaves {V} free; `dispatch --version {V}` is safe", out)
+        self.assertNotIn("do not dispatch", out)
         failed_run = {"databaseId": 9, "status": "completed", "conclusion": "failure", "headBranch": V, "url": "u"}  # fmt: skip
         code, out, _ = follow("--version", V, prs=[VERSION_PR], publish=[failed_run])
         self.assertEqual(code, 1)
