@@ -453,6 +453,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=PLANNING,
         done="Termin eingeordnet",
         action="Termin einordnen",
+        mcp=MCP_FULL,
         requirements=("external-calendars/Athlete decision per event", CA2),
     ),
     ToolSpec(
@@ -491,6 +492,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=PROFILE,
         done="Aufzeichnung getrennt",
         action="Aufzeichnung trennen",
+        mcp=MCP_FULL,
         requirements=(
             ATHLETE_SESSION_CORRECTIONS,
             CA2,
@@ -502,6 +504,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=PROFILE,
         done="Aktivitäten zusammengeführt",
         action="Aktivitäten zusammenführen",
+        mcp=MCP_FULL,
         requirements=(
             ATHLETE_SESSION_CORRECTIONS,
             CA2,
@@ -522,6 +525,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=PROFILE,
         done="Strecke umbenannt",
         action="Strecke umbenennen",
+        mcp=MCP_FULL,
         requirements=(
             "activity-analysis-and-feedback/Recognised routes of outdoor sessions",
             CA2,

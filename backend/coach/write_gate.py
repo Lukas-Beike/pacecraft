@@ -135,6 +135,9 @@ MCP_FULL_ILLNESS_ACTIONS: dict[str, frozenset[str]] = {
 # A full credential's plan sync names the units it sends: no all_pending sweep
 # and no calendar repair (#4402).
 MCP_SYNC_SCOPES = frozenset({"created", "selected"})
+# A field a full credential may not leave null (#4596): null removes the stored
+# calendar decision, a removal only the app does.
+MCP_FULL_NO_CLEAR: dict[str, str] = {"classify_calendar_event": "impact"}
 _PLAN_SCOPE = "training_plan:"
 # The removing spellings a full credential may use, by tool (#4432): a delete
 # change of a planned unit in a training patch, a library archive, a plan
@@ -969,6 +972,9 @@ def _mcp_full_denial(
         return "impact_not_confirmed"
     if tool_name == "start_intervals_plan_sync" and not _names_its_units(arguments):
         return "mcp_sync_scope"
+    field = MCP_FULL_NO_CLEAR.get(tool_name)
+    if field and (arguments or {}).get(field) is None:
+        return "impact_not_confirmed"
     return None
 
 

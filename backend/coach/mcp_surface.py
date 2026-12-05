@@ -75,6 +75,7 @@ or more products in one call, or a second one within the open MCP turn, are
 one bulk of the shared 3 per 24 hours, so collect the gaps and fill them in
 one call, only after the athlete said yes in this chat. manage_nutrition_products takes only
 the favorite action; archive, forget and clean-up stay in the app.
+classify_calendar_event sets a decision, never removes one (impact null).
 apply_adaptive_replan takes the latest preview's adjustment_id
 within 30 minutes and approved: true, only after the athlete approved that
 preview in this chat. A sync runs only when the athlete asks for it in this
