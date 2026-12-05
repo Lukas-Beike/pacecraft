@@ -66,13 +66,14 @@ def _inline_write(segment: str) -> bool:
 
 
 def _feeds_interpreter(line: str) -> bool:
-    """The segment that opens the heredoc, or the next one (`cat <<EOF | python -`),
-    runs an interpreter; other commands on the same line do not count."""
-    segments = _segments(line)
-    owner = next((i for i, text in enumerate(segments) if "<<" in text), None)
-    return owner is not None and any(
-        INTERPRETER.search(text) for text in segments[owner : owner + 2]
-    )
+    """The command that opens the heredoc, or the one it is piped into
+    (`cat <<EOF | python -`), runs an interpreter; other commands on the same
+    line, before it or after `&&` or `;`, do not count."""
+    before, _, after = line.partition("<<")
+    head, *rest = _segments(after)
+    # What follows the opening command is its pipe target only after a `|`.
+    piped = rest[0] if rest and after[len(head) : len(head) + 1] == "|" else ""
+    return any(INTERPRETER.search(text) for text in (_segments(before)[-1], piped))
 
 
 def blocked(command: str) -> bool:
