@@ -134,8 +134,8 @@ jobs:
       # arms squash auto-merge (it is exempt from the Gitar ruleset, as it was);
       # the Default ruleset's checks, up-to-date rule and thread resolution still
       # gate it, and `--auto` merges at once only when GitHub already calls the
-      # head mergeable. A draft PR or one labelled `hold` is left alone, which
-      # is how a Dependabot PR is kept back (turning auto-merge off is not).
+      # head mergeable. A draft PR or one labelled `hold` is not armed, and its
+      # auto-merge is turned off: that is how a Dependabot PR is kept back.
       - name: Arm squash auto-merge for Dependabot pull requests
         if: ${{ !cancelled() && steps.branch-app-token.outcome == 'success' }}
         env:
@@ -158,28 +158,35 @@ jobs:
                 .[]
                 | select(.isCrossRepository == false)
                 | select(.headRefName | startswith("dependabot/"))
-                | select(.autoMergeRequest == null)
-                | select(.isDraft == false)
-                | select(([.labels[].name] | index("hold")) == null)
-                | [.number, .headRefOid]
+                | (.isDraft or (([.labels[].name] | index("hold")) != null)) as $held
+                | if .autoMergeRequest == null and ($held | not) then
+                    [.number, .headRefOid, "arm"]
+                  elif .autoMergeRequest != null and $held then
+                    [.number, .headRefOid, "disarm"]
+                  else empty end
                 | @tsv
               '
           )"
           if [[ -z "$pull_request_rows" ]]; then
-            echo "No open Dependabot PR without auto-merge found."
+            echo "No Dependabot PR to arm or disarm found."
             exit 0
           fi
           mapfile -t pull_requests <<< "$pull_request_rows"
 
           failed=0
           for pull_request in "${pull_requests[@]}"; do
-            IFS=$'\t' read -r pull_request_number head_sha <<< "$pull_request"
-            echo "Arming squash auto-merge for PR #$pull_request_number."
-            if ! gh pr merge "$pull_request_number" \
-              --repo "$REPOSITORY" \
-              --auto --squash \
-              --match-head-commit "$head_sha"; then
-              echo "::warning::Could not arm auto-merge for PR #$pull_request_number."
+            IFS=$'\t' read -r pull_request_number head_sha action <<< "$pull_request"
+            # A draft or `hold` PR that is already armed is disarmed, so the
+            # hold holds; arming is guarded by the head read here.
+            if [[ "$action" == "disarm" ]]; then
+              echo "Disabling auto-merge of held PR #$pull_request_number."
+              command=(--disable-auto)
+            else
+              echo "Arming squash auto-merge for PR #$pull_request_number."
+              command=(--auto --squash --match-head-commit "$head_sha")
+            fi
+            if ! gh pr merge "$pull_request_number" --repo "$REPOSITORY" "${command[@]}"; then
+              echo "::warning::Could not $action PR #$pull_request_number."
               failed=$((failed + 1))
             fi
           done

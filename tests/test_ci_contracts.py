@@ -905,18 +905,22 @@ class CodexReviewWorkflowTests(unittest.TestCase):
             "                .[]\n"
             "                | select(.isCrossRepository == false)\n"
             '                | select(.headRefName | startswith("dependabot/"))\n'
-            "                | select(.autoMergeRequest == null)\n"
-            "                | select(.isDraft == false)\n"
-            '                | select(([.labels[].name] | index("hold")) == null)\n'
-            "                | [.number, .headRefOid]\n"
+            '                | (.isDraft or (([.labels[].name] | index("hold")) != null)) as $held\n'
+            "                | if .autoMergeRequest == null and ($held | not) then\n"
+            '                    [.number, .headRefOid, "arm"]\n'
+            "                  elif .autoMergeRequest != null and $held then\n"
+            '                    [.number, .headRefOid, "disarm"]\n'
+            "                  else empty end\n"
             "                | @tsv\n",
             arm,
         )
         # `--auto --squash` guarded by the head that was read; the release app
         # is exempt from the Gitar ruleset, as it was; no admin merge, no PR code.
-        self.assertIn("--auto --squash", arm)
-        self.assertIn('--match-head-commit "$head_sha"', arm)
+        self.assertIn('command=(--auto --squash --match-head-commit "$head_sha")', arm)
+        # The one other merge command only turns auto-merge off for a held PR.
+        self.assertIn("command=(--disable-auto)", arm)
         self.assertEqual(1, workflow.count("gh pr merge"))
+        self.assertEqual(1, workflow.count("--auto --squash"))
         self.assertNotIn("--admin", workflow)
         for fetch in ("actions/checkout@", "gh pr checkout", "git fetch"):
             self.assertNotIn(fetch, arm)
