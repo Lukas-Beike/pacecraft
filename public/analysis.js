@@ -1108,12 +1108,8 @@ async function renderBlockReview() {
     const review = await requestAnalysisReport(`/api/analysis/block-review?window=${blockReviewWindow}`);
     if (generation !== blockReviewGeneration) return;
     root.replaceChildren(...blockReviewCard(review));
-    // A block with sessions is Belastung content of its own; a failed read keeps its retry in view.
-    const sessions = Object.values(review?.volume || {}).reduce((sum, sport) => sum + (Number(sport?.completed_sessions) || 0), 0);
-    root.dataset.analysisEmpty = String(sessions === 0);
   } catch (error) {
     if (generation !== blockReviewGeneration) return;
-    root.dataset.analysisEmpty = "failed";
     root.replaceChildren(createErrorState(error.message, () => void renderBlockReview()));
   }
   renderAnalysisSegmentsIfActive();
@@ -3372,7 +3368,7 @@ async function renderTrainingRecords({ background = false } = {}) { // NOSONAR
 const ANALYSIS_SEGMENT_CONTENT = {
   running: [["currentPerformance", "analysisEmptyRunning"], ["analysisHistoryCharts", "analysisEmptyRunning"], ["performancePredictions"], ["runningCriticalSpeed"], ["runningRecurringSessions"], ["runningControlRuns"], ["runActivityRecords"], ["runningBestEfforts"]],
   cycling: [["currentPerformance", "analysisEmptyCycling"], ["analysisHistoryCharts", "analysisEmptyCycling"], ["cyclingCriticalPower"], ["cyclingRecurringSessions"], ["rideActivityRecords"], ["cyclingPowerProfile"]],
-  load: [["sessionPerformance"], ["analysisLoadCharts"], ["trainingZoneCharts"], ["performanceEnduranceCharts"], ["blockReview"]],
+  load: [["sessionPerformance"], ["analysisLoadCharts"], ["trainingZoneCharts"], ["performanceEnduranceCharts"]],
   recovery: [["personalRecovery"]],
   strength: [["strengthAnalysis"]],
 };
@@ -3456,7 +3452,9 @@ function renderAnalysisSegments(route = state.route) {
   document.getElementById("sessionPerformance").hidden = !load;
   document.getElementById("trainingZoneCharts").hidden = !load;
   document.getElementById("analysisLoadCharts").hidden = !load;
-  document.getElementById("blockReview").hidden = !load || !document.getElementById("blockReview").childElementCount;
+  // The Rückblick stays on Belastung even when the segment is empty: its window buttons may find sessions,
+  // and a failed read keeps its retry in view.
+  document.getElementById("blockReview").hidden = segment !== "load" || !document.getElementById("blockReview").childElementCount;
   document.getElementById("personalRecovery").hidden = segment !== "recovery";
   document.getElementById("strengthPeriod").hidden = segment !== "strength" || analysisPeriodIdle(empty);
   document.getElementById("strengthAnalysis").hidden = segment !== "strength" || empty;
