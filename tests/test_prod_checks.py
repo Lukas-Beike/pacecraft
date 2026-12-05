@@ -1041,6 +1041,28 @@ class ProdChecksTests(unittest.TestCase):
                 "verified": True,
                 "name": "text never printed",
             },
+            # #4639: state words, versions and counts; a planted count or text never prints.
+            "session_focus_backfill": {
+                "status": "incomplete",
+                "version": 1,
+                "truncated": False,
+                "undone": False,
+                "note": "text never printed",
+                "counts": {
+                    "focus": 4,
+                    "intensity": 1,
+                    "undecided": 2,
+                    "skipped": 3,
+                    "planted": 9,
+                },
+            },
+            "profile_weekly_plan_removal": {
+                "status": "complete",
+                "version": 1,
+                "removed": True,
+                "planted": "text never printed",
+                "planted_count": 7,
+            },
             "curve_build": {
                 "status": "building",
                 "builds": 3,
@@ -1133,6 +1155,14 @@ class ProdChecksTests(unittest.TestCase):
             ],
             "backup": [
                 "age_hours 3.5", "bytes 4096", "known true", "verified true",
+            ],
+            "session_focus_backfill": [
+                "counts.focus 4", "counts.intensity 1", "counts.skipped 3",
+                "counts.undecided 2", 'status "incomplete"', "truncated false",
+                "undone false", "version 1",
+            ],
+            "profile_weekly_plan_removal": [
+                "removed true", 'status "complete"', "version 1",
             ],
             "curve_build": [
                 "building_s 12.0", "builds 3", "curve_store_failures 0",
@@ -1631,10 +1661,8 @@ NOT_SECTIONED: dict[str, str] = {
             "lt1_ride_coverage",
             "morning_checkin",
             "openai",
-            "profile_weekly_plan_removal",
             "provider_freshness",
             "session_analysis",
-            "session_focus_backfill",
             "session_metrics",
             "session_rebundle",
             "wahoo",
