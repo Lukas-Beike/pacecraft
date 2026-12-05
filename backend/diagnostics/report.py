@@ -5,7 +5,9 @@ from __future__ import annotations
 import functools
 import logging
 import platform
+import re
 import shutil
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -171,6 +173,7 @@ class DiagnosticReportDependencies:
 # Large kv values whose stored size the report shows: the Garmin state, the
 # retired Garmin snapshot a migrated database keeps, and the diagnostic capture.
 _PAYLOAD_KEYS = (STATE_KEY, RETIRED_SNAPSHOT_KEY, DIAGNOSTIC_CAPTURE_ENTRIES_KEY)
+_VERSION = re.compile(r"\d{1,5}(?:\.\d{1,5}){1,3}")
 
 
 def _mcp_summary(deps: DiagnosticReportDependencies, db: Any) -> dict[str, Any]:
@@ -323,6 +326,13 @@ class DiagnosticReportService:
             return {"status": "unavailable"}
 
     @staticmethod
+    def _library_version(db: Any, query: str, column: str) -> str | None:
+        """The leading dotted number of what the connection reports, else None."""
+        row = db.execute(query).fetchone()
+        number = str((row or {}).get(column) or "").split(" ")[0]
+        return number if _VERSION.fullmatch(number) else None
+
+    @staticmethod
     def _schema_version(db: Any) -> int:
         return int(db.execute("PRAGMA user_version").fetchone()["user_version"])
 
@@ -422,7 +432,16 @@ class DiagnosticReportService:
                 "generated_at": deps.utc_now(),
                 "app": {"name": deps.app_name, "version": deps.app_version},
                 "runtime": {
-                    "python": platform.python_version(),
+                    "python": ".".join(map(str, sys.version_info[:3])),
+                    # The libraries the open connection runs on, versions only (#4571).
+                    "libraries": {
+                        "sqlite": self._library_version(
+                            db, "SELECT sqlite_version() AS version", "version"
+                        ),
+                        "sqlcipher": self._library_version(
+                            db, "PRAGMA cipher_version", "cipher_version"
+                        ),
+                    },
                     "platform": platform.platform(),
                     "process_memory": process_memory(),
                     **process_settings(),
