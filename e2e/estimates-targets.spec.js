@@ -171,7 +171,9 @@ test("@responsive nutrition history collapses days without data and products kee
   await expect(actions.locator(".push-button")).toHaveCount(1);
   // With the in-app Coach off (the fixture's default) the label photo button is hidden: the primary action
   // spans the row above the manual entry. The three-button row is checked in coach-label.spec.js.
-  const widths = (await actions.locator("button").evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().width)))).filter(Boolean);
+  // The capture row only: the product list's own actions row (Alle aktualisieren, Aufräumen) follows it.
+  const capture = page.locator("#nutritionBarcodeButton").locator("..");
+  const widths = (await capture.locator("button").evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().width)))).filter(Boolean);
   expect(widths).toHaveLength(2);
   expect(widths[0]).toBeGreaterThan(widths[1]);
   await expect(page.getByText("Nährwerttabelle auswählen", { exact: true })).toHaveCount(0);
