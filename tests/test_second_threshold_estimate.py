@@ -29,6 +29,7 @@ from backend.canonical.activity_detail import ActivityDfaAlpha1, DfaWindow
 from backend.canonical.first_threshold import ORIGIN_MEASURED
 from backend.canonical.vocabulary import (
     DfaQuality,
+    Environment,
     MetricKind,
     ProviderId,
     Sport,
@@ -845,6 +846,41 @@ class AdoptThroughThresholdChangeTests(unittest.TestCase):
             ["zone_configuration"], [c["entity_type"] for c in receipt["changes"]]
         )
         self.assertEqual([], receipt["previews"])
+
+    def test_the_same_value_from_another_source_is_adopted_once(self) -> None:
+        # 174 bpm entered by hand, then the DFA-α1 row shows 174 bpm too: the
+        # adoption moves "gilt" to the estimate (#4518 review); again, nothing.
+        for origin in (None, "garmin"):
+            with self.subTest(origin=origin):
+                self.setUp()
+                local_hr(
+                    self,
+                    threshold=174,
+                    percent_limits=[80, 90, 100, 105, 110],
+                    **({"threshold_origin": origin} if origin else {}),
+                )
+                first = self.adopt(replace_local=True)["threshold_receipt"]
+                self.assertEqual(1, len(first["changes"]))
+                self.assertEqual("dfa_alpha1", local(self).threshold_origin)
+                again = self.adopt()["threshold_receipt"]
+                self.assertEqual([], again["changes"])
+
+    def test_an_own_indoor_set_needs_the_confirmation_and_keeps_its_marks(
+        self,
+    ) -> None:
+        percents = {"percent_limits": [80, 90, 100, 105, 110]}
+        local_hr(self, threshold=170, threshold_origin="dfa_alpha1", **percents)
+        local_hr(self, threshold=165, environment="indoor", **percents)
+        with self.assertRaises(AppError) as raised:
+            self.adopt()
+        self.assertEqual("lt2_replace_local", raised.exception.reason)
+        self.assertEqual(170.0, local(self).threshold)
+        self.adopt(replace_local=True)
+        indoor = local(self, Environment.INDOOR)
+        # Moved along (165 / 170 of 174), but not the estimate itself.
+        self.assertEqual(
+            (169.0, None), (round(indoor.threshold), indoor.threshold_origin)
+        )
 
     def test_garmin_bpm_zones_stay_and_the_receipt_previews_them(self) -> None:
         provider_zones(self, garmin_hr())

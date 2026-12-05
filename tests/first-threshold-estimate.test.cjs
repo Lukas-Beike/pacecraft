@@ -125,7 +125,7 @@ test("a step test's LT1 is adopted with the same refresh as the profile's estima
 
 function adoptSettingsContext(result, { inZoneSettings }) {
   const calls = [];
-  const context = extractFunctions("settings.js", ["adoptFirstThresholdPercent", "adoptLt2Value"], {
+  const context = extractFunctions("settings.js", ["adoptFirstThresholdPercent", "adoptLt2Value", "mergedLt2Receipt"], {
     state: { data: { profile: {} } },
     api: async (url) => { calls.push(["api", url]); return result; },
     applyAdoptedFirstThreshold: () => {},
@@ -164,10 +164,19 @@ test("an adopted LT2 shows the threshold receipt named by its source (#4518)", a
   const adopted = adoptSettingsContext({ threshold_receipt: receipt }, { inZoneSettings: true });
   assert.equal(await adopted.context.adoptLt2Value("run", row, item, {}), true);
   assert.deepEqual(adopted.calls.map(([name]) => name), ["api", "receipt", "reload"]);
-  assert.deepEqual(adopted.calls[1].slice(1), ["DFA-α1: LT2 172 bpm · HF-Zonen angepasst · Deckel 151 → 153 bpm", receipt.changes, receipt]);
+  // The receipt is built in the page's realm: compare it as data.
+  assert.deepEqual(JSON.parse(JSON.stringify(adopted.calls[1].slice(1))), ["DFA-α1: LT2 172 bpm · HF-Zonen angepasst · Deckel 151 → 153 bpm", receipt.changes, receipt]);
   // The value already in effect changes nothing: no receipt, a toast.
   const same = adoptSettingsContext({ threshold_receipt: { changes: [], text: "", hints: [], previews: [] } }, { inZoneSettings: true });
   await same.context.adoptLt2Value("run", row, item, {});
   assert.deepEqual(same.calls.map(([name]) => name), ["api", "toast", "reload"]);
   assert.equal(same.calls[1][1], "DFA-α1: Herzfrequenz bereits übernommen");
+  // Pulse, then pace of the same row: one receipt keeps both, with one undo.
+  const both = adoptSettingsContext({ threshold_receipt: receipt }, { inZoneSettings: true });
+  const shown = { texts: [], changes: [], hints: [], previews: [] };
+  await both.context.adoptLt2Value("run", row, item, {}, shown);
+  await both.context.adoptLt2Value("run", row, { value: "pace", shown: 256, label: "Pace" }, {}, shown);
+  const last = both.calls.filter(([name]) => name === "receipt").at(-1);
+  assert.equal(last[1], `DFA-α1: ${receipt.text} · ${receipt.text}`);
+  assert.deepEqual(last[2], [{ id: "c1" }, { id: "c1" }]);
 });

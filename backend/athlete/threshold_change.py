@@ -298,16 +298,18 @@ def _changed(
     current: Mapping[str, float | None],
     lt1: FirstThreshold | None,
     lt1_origin: str,
+    other_source: Callable[[str], bool] = lambda _field: False,
 ) -> dict[str, float | None]:
     """The values that differ from those in effect. An LT1 of the same bpm with
-    another origin is a change too: an adopted estimate confirmed by hand."""
+    another origin is a change too: an adopted estimate confirmed by hand; so
+    is an adopted LT2 value that ``other_source`` holds from another source."""
 
     def differs(field: str, value: float | None) -> bool:
         known = current[field]
         if value is None or known is None:
             return (value is None) != (known is None)
         other_origin = field == LT1 and lt1 is not None and lt1.origin != lt1_origin
-        return round(value) != round(known) or other_origin
+        return round(value) != round(known) or other_origin or other_source(field)
 
     return {field: value for field, value in values.items() if differs(field, value)}
 
@@ -495,7 +497,21 @@ class ThresholdChange:
             LT2_PACE: 1000 / pace if pace else None,
             FTP: getattr(resolved, "ftp", None),
         }
-        changed = _changed(values, current, lt1, lt1_origin)
+        origin = marks[0]
+
+        def other_source(field: str) -> bool:
+            """An adopted LT2 value held in effect but not as that local estimate."""
+            if origin is None or field == LT1:
+                return False
+            metric = HR if field == LT2_HR else _MAIN_METRIC[field]
+            held = zones.effective_on(db, metric, sport, indoor=False)
+            return (
+                held is None
+                or held.provenance.provider is not None
+                or held.threshold_origin != origin
+            )
+
+        changed = _changed(values, current, lt1, lt1_origin, other_source)
         if not changed:
             return None
         maximum = getattr(resolved, "max_hr", None)
@@ -714,6 +730,10 @@ class ThresholdChange:
             reference = current.threshold
             threshold = _scaled_threshold(current.threshold, old, new)
             top = current.maximum or maximum
+            if marks[0] is not None:
+                # Moved along with an adopted estimate, its value is not that
+                # estimate: it keeps its own origin marks (#4518).
+                marks = (current.threshold_origin, current.threshold_estimate)
         base = _base(sport, HR, environment, threshold, self._today(), marks)
         standard = zones.default_limits(HR)
         payload, kept = _heart_rate_payload(standard, current, base, maximum)

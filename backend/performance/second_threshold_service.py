@@ -29,7 +29,12 @@ from backend.activities.zone_settings import (
 from backend.athlete.threshold_change import FTP, LT2_HR, LT2_PACE, ThresholdChange
 from backend.canonical.domain_records import ZoneConfiguration
 from backend.canonical.first_threshold import stored_bpm
-from backend.canonical.vocabulary import ProviderId, Sport, ZoneConfigurationMetric
+from backend.canonical.vocabulary import (
+    Environment,
+    ProviderId,
+    Sport,
+    ZoneConfigurationMetric,
+)
 from backend.db import activity_detail_store
 from backend.errors import AppError
 from backend.performance.canonical_current import read_export_thresholds
@@ -248,6 +253,18 @@ class SecondThresholdService:
         )
         # Without zones of that kind the standard zones in effect are kept (#4135).
         _check_replace(current, payload, label)
+        if metric is ZoneConfigurationMetric.HEART_RATE:
+            # An own indoor set moves along with the LT2 HR (#4524): the same
+            # confirmation guards a value entered there.
+            indoor = effective_zone_configuration(
+                zones.configurations(),
+                metric,
+                Sport(sport),
+                indoor=True,
+                day=self._today(),
+            )
+            if indoor is not None and indoor.environment is Environment.INDOOR:
+                _check_replace(indoor, payload, label)
         threshold = (
             1000 / number if metric is ZoneConfigurationMetric.PACE else float(number)
         )
