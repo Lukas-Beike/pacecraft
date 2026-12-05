@@ -208,6 +208,8 @@ test("@responsive Analyse shows the pace at heart rate and recurring sessions af
   await expect(pace.getByRole("heading", { name: "Pace bei Puls" })).toBeVisible();
   await expect(pace.getByRole("button", { name: "Erklärung zu Pace bei 145 bpm" })).toBeVisible();
   await expect(pace.locator("svg circle[data-series='0']")).toHaveCount(RUN_DAYS.length);
+  // One line joins the runs, however many days lie between them.
+  await expect(pace.locator("svg path[data-series='0']")).toHaveCount(1);
   await expect(pace.locator("svg .analysis-axis-unit")).toHaveText("min/km · schneller oben");
   await pace.getByRole("button", { name: "Erklärung zu Pace bei 145 bpm" }).click();
   // The card's own info note; each point has its own tooltip beside it.
