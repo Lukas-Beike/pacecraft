@@ -169,6 +169,10 @@ class TrainingPlanArtifactService:
                 "SELECT revision FROM planning_state WHERE id=1"
             ).fetchone()
         current = int((revision_row or {}).get("revision") or 0)
+        # Without the revision row (after a confirmed local purge, before the first
+        # write) a trial would take the one-time revision reset with it and roll it
+        # back; such drafts are listed unchecked (#4645).
+        trial = revision_row is not None
         drafts = []
         for row in rows:
             try:
@@ -190,14 +194,21 @@ class TrainingPlanArtifactService:
                     "unit_count": len(workouts),
                     "stale": stale,
                     "created_at": row["created_at"],
-                    **(
-                        {"plan_check_notes": []}
-                        if stale
-                        else self._trial(row["id"], str(row["conversation_id"] or ""))
-                    ),
+                    **self._checks(row, stale, trial),
                 }
             )
         return drafts
+
+    def _checks(self, row: Any, stale: bool, trial: bool) -> dict[str, Any]:
+        """A stale draft says why it cannot be approved; a fresh one gets its trial."""
+        if stale:
+            return {
+                "plan_check_notes": [],
+                "check_error": "Der lokale Plan wurde inzwischen geändert.",
+            }
+        if not trial:
+            return {"plan_check_notes": []}
+        return self._trial(row["id"], str(row["conversation_id"] or ""))
 
     def _trial(self, artifact_id: str, conversation_id: str) -> dict[str, Any]:
         """The plan checks of a commit, run in a transaction that always rolls back.

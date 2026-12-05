@@ -420,8 +420,25 @@ class TrainingPlanArtifactServiceTests(unittest.TestCase):
         [draft] = self.service.drafts()
 
         self.assertEqual((draft["stale"], draft["plan_check_notes"]), (True, []))
+        # The card says why it cannot be approved instead of looking checked.
+        self.assertEqual(
+            draft["check_error"], "Der lokale Plan wurde inzwischen geändert."
+        )
         self.service.discard(ARTIFACT_ID)
         self.assertEqual(self.service.drafts(), [])
+
+    def test_list_runs_no_trial_while_the_revision_row_is_missing(self) -> None:
+        # After a confirmed purge the first write recreates the revision row once;
+        # a rolled-back trial would take that reset with it (Fable on #4645).
+        with self.database_manager.unit_of_work() as db:
+            db.execute("DELETE FROM planning_state")
+        self.stage()
+        self.local_plan.save = lambda *_a, **_k: self.fail("no trial commit")
+
+        [draft] = self.service.drafts()
+
+        self.assertEqual((draft["stale"], draft["plan_check_notes"]), (False, []))
+        self.assertNotIn("check_error", draft)
 
     def test_list_reports_a_refusal_the_approval_would_give(self) -> None:
         self.stage()
