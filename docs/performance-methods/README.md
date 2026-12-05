@@ -25,6 +25,7 @@ of its own modules.
 | [M12](m12-adaptive-expenditure.md) | Adaptive daily expenditure from intake and the weight trend | model estimate |
 | [M13](m13-body-composition-resting.md) | Body fat from 3-site skinfolds and resting energy from lean mass | model estimate |
 | [M14](m14-infection-hint.md) | Early infection hint from night breathing rate, resting HR and HRV | descriptive statistic |
+| [M15](m15-strength-hard-sets.md) | Weekly hard sets per body region, done against planned | descriptive statistic |
 
 M5 covers the smoothed load curves (#1432). M6 (#1725) replaces provider TSS
 with a local load; Banister TRIMP appears only as its heart-rate branch. M7
@@ -262,6 +263,8 @@ accessible text, not a declared absence.
 | R87 | Weidner, Cranston, Schurr & Kaminsky 1998, "The effect of exercise training on the severity and duration of a viral upper respiratory illness", Med Sci Sports Exerc 30(11):1578-1583, PMID 9813869, DOI `10.1097/00005768-199811000-00004` | abstract (Europe PMC record) | 34 moderately fit adults aged 18-29 trained 40 min every other day for 10 days at 70 % of heart-rate reserve after rhinovirus 16 inoculation, 16 controls did not; no difference in symptom scores or tissue weights. Small, young, healthy, one virus; says nothing about fever or systemic illness. |
 | R88 | Schwellnus, Soligard, Alonso et al. 2016, "How much is too much? (Part 2) International Olympic Committee consensus statement on load in sport and risk of illness", Br J Sports Med 50(17):1043-1052, PMID 27535991, DOI `10.1136/bjsports-2016-096572` | full text (PMC open access; the abstract itself names neither fever nor return to training) | Consensus statement. Fever lowers heat regulation and fluid balance and so maximal oxygen uptake; performance can stay reduced 2-4 days after clinical recovery from an upper-respiratory illness; runners starting a race with systemic symptoms were 2-3 times less likely to finish. No number of symptom-free days found in the text read. |
 | R89 | Ruuskanen, Luoto, Valtonen, Heinonen & Waris 2022, "Respiratory Viral Infections in Athletes: Many Unanswered Questions", Sports Med 52(9):2013-2021, PMID 35353361, DOI `10.1007/s40279-022-01660-9` | full text (Europe PMC XML) | Review. Fever is uncommon in athletes' respiratory infections; expert opinion advises rest from 1 day to 1 week after a febrile illness; the "neck-check rule" (exercise if symptoms are above the neck) lacks supporting evidence, may be hazardous and should be abandoned. No study of training or competing while ill; myocarditis risk exists. Supports rest with any symptom; the two-check-in count is a product rule. |
+| R90 | Schoenfeld, Ogborn & Krieger 2017 (online 2016-07-19), "Dose-response relationship between weekly resistance training volume and increases in muscle mass: A systematic review and meta-analysis", J Sports Sci 35(11):1073-1082, PMID 27433992, DOI `10.1080/02640414.2016.1210197` | abstract | 15 studies (34 treatment groups); each additional weekly set per muscle group went with an effect-size increase of 0.023 (about 0.37 % more gain), and higher against lower weekly volume within studies differed by an effect size of 0.241 (about 3.9 %). The three-band comparison (under 5, 5-9, 10+ sets) only trended. Muscle-mass outcomes, not strength, sets counted per muscle group. Supports weekly sets as a dose measure (M15), not a target. |
+| R91 | Baz-Valle, Balsalobre-Fernández, Alix-Fages & Santos-Concejero 2022, "A Systematic Review of The Effects of Different Resistance Training Volumes on Muscle Hypertrophy", J Hum Kinet 81:199-210, PMID 35291645, DOI `10.2478/hukin-2022-0017` | abstract | No difference between moderate and high volume for the quadriceps (p = 0.19) or biceps brachii (p = 0.59); high volume better for the triceps brachii (p = 0.01). Concludes 12-20 weekly sets per muscle group may be an optimum standard recommendation. Review of training studies; nothing about region groupings, Garmin categories or sets without a measured effort. Background for M15; no range is applied. |
 | L1 | Phillips & Steven 2026, "Perspective: sleep regularity—where do we go from here?", Sleep 49(8), PMID 42023690, DOI `10.1093/sleep/zsag114` | full text | Perspective without new data, formula, threshold or wearable/athlete content. Background only; not decision evidence. |
 
 ### Vendor documentation (not peer-reviewed)
@@ -323,6 +326,8 @@ R87 to R89 were added on 2026-11-22 (#3919) for the M14 symptom rule from
 Europe PMC records and PMC full text; their correction status was not checked.
 Myocarditis animal studies and post-Covid return-to-play guidance were not
 verified and are not registered.
+R90 and R91 were added on 2026-12-05 (#4589) for M15 from PubMed records
+(E-utilities, abstracts only); their correction status was not checked.
 R52 was added on 2026-11-08 (#1773) from a PubMed search
 (`Manzi individualized training impulse`); its correction status was not
 checked.

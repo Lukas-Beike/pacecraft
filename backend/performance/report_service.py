@@ -18,6 +18,7 @@ from backend.activities.activity_summary import (
     summary_local_date,
 )
 from backend.activities.session_purpose import summary_is_not_training, summary_is_race
+from backend.activities.strength_progress import hard_sets
 from backend.athlete.local_date import iso_date_prefix
 from backend.canonical import sensor_registry
 from backend.canonical.stored_sports import resolve_workout_sport
@@ -832,7 +833,9 @@ class TrainingReportReadService:
         one, from completed strength sessions. A session counts for the upper body
         and for the legs by its executed sets, else its focus (a full body session
         for both); one that decides neither is counted as unknown, not guessed. No
-        strength load; a week without a session counts 0.
+        strength load; a week without a session counts 0. ``hard_sets`` adds the
+        weekly working sets per region done against planned, with the category
+        table (card M15).
         """
         if weeks not in STRENGTH_WEEKS:
             raise AppError(400, "Ungültiger Analysezeitraum.")
@@ -872,6 +875,13 @@ class TrainingReportReadService:
                 {"week_start": week.isoformat(), **count}
                 for week, count in counts.items()
             ],
+            # Hard sets per region against the plan (M15, #4589), same weeks.
+            "hard_sets": hard_sets(
+                rows,
+                ((self._read_calendar() or {}).get("training_calendar") or []),
+                list(counts),
+                mapping=True,
+            ),
         }
 
     def read(self, values: dict[str, Any], timezone: str = "UTC") -> dict[str, Any]:

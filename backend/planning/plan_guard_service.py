@@ -28,6 +28,7 @@ from backend.planning import (
     leg_strength,
     plan_checks,
     run_hr_cap,
+    running_week,
     season,
 )
 from backend.planning.load_checks import (
@@ -45,6 +46,8 @@ PLAN_FINDINGS_ARGUMENT = "accept_plan_findings"
 # What a plan-check note shows the athlete: on a write's receipt and in the week's plan check.
 NOTE_KEYS = ("code", "blocking", "dates", "message", "evidence_strength", "evidence")
 BRIEF_WEEKS = 6
+# Weekly hard sets (M15): the last 3 weeks, this one and the next.
+BRIEF_HARD_SET_WEEKS = 5
 BRIEF_SPORTS = ("run", "ride", "strength")
 BRIEF_COMPETITIONS = 3
 BRIEF_FOCUS_DAYS = 14
@@ -376,7 +379,7 @@ def build_planning_brief(
     today: date,
     planned_weeks: Sequence[Mapping[str, Any]] = (),
     planned_sessions: Sequence[Mapping[str, Any]] = (),
-    planned_strength: Sequence[Mapping[str, Any]] = (),
+    planned_units: Sequence[Mapping[str, Any]] = (),
     calendar_busy: Mapping[str, int] | None = None,
     all_day_events: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
     lessons: Sequence[Mapping[str, Any]] = (),
@@ -412,8 +415,18 @@ def build_planning_brief(
             "planned_distribution": intensity_distribution.brief_distribution(
                 training_model, planned_weeks, BRIEF_WEEKS
             ),
-            "strength": leg_strength.brief_strength(planned_strength, BRIEF_WEEKS),
-            "strength_progress": strength_progress(completed),
+            "strength": leg_strength.brief_strength(
+                leg_strength.planned_weeks(planned_units, today, completed),
+                BRIEF_WEEKS,
+            ),
+            "strength_progress": strength_progress(
+                completed,
+                planned_units=planned_units,
+                weeks=[
+                    running_week.week_start(today) + timedelta(weeks=offset)
+                    for offset in range(-BRIEF_HARD_SET_WEEKS + 2, 2)
+                ],
+            ),
             "planned_sessions": list(planned_sessions),
             "calendar_busy_minutes": dict(calendar_busy or {}),
             "all_day_events": {
@@ -773,7 +786,7 @@ class PlanGuardService:
             today=today,
             planned_weeks=self._planned_weeks(units, today, completed),
             planned_sessions=planned_focus(units, self._estimate_unit, today),
-            planned_strength=leg_strength.planned_weeks(units, today, completed),
+            planned_units=units,
             calendar_busy=calendar_load.busy_minutes(self._events(), today, 35),
             all_day_events=calendar_load.all_day_brief(self._events(), today, 35),
             lessons=self._history.lessons(),

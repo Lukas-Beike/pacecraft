@@ -33,6 +33,7 @@ CARD_NAMES = (
     "m12-adaptive-expenditure.md",
     "m13-body-composition-resting.md",
     "m14-infection-hint.md",
+    "m15-strength-hard-sets.md",
 )
 FRONT_FIELDS = (
     "Card",
@@ -339,6 +340,7 @@ def version_problems(card: str) -> list[str]:
 # is renewed with the same version and a reason in the PR (a refactor).
 METHOD_NUMBER_PINS = {
     "backend/activities/stream_zones.py": (2, "aa1d0759b6b339be"),
+    "backend/activities/strength_progress.py": (1, "032a940f3faf225a"),
     "backend/athlete/body_composition.py": (5, "8d13a81b8c901c9c"),
     "backend/canonical/dfa_alpha1.py": (4, "ffe4db3d7b4374d8"),
     "backend/nutrition/energy_balance.py": (26, "632233b3baab197b"),
@@ -442,7 +444,7 @@ class PerformanceMethodCardTests(unittest.TestCase):
     def test_register_lists_sources_and_lead(self) -> None:
         self.assertEqual(register_problems(self.register), [])
         self.assertEqual(
-            self.known_ids, {f"R{number}" for number in range(1, 90)} | {"L1"}
+            self.known_ids, {f"R{number}" for number in range(1, 92)} | {"L1"}
         )
 
     def test_register_check_rejects_a_repeated_id(self) -> None:
