@@ -193,7 +193,7 @@ Browser changes list their selection with `scripts/run_browser_tests.py --list` 
 browser is available, check login, fresh PWA install/offline assets, safe
 Markdown, Enter versus Shift+Enter, notifications, and the changed flow.
 
-CI and Docker use Python 3.14; change toolchain and CI together. Direct pins live
+CI and Docker use Python 3.15; change toolchain and CI together. Direct pins live
 in `requirements.in`/`requirements-dev.in`; regenerate the hash-locked `.txt`
 files with the [dependency recipe](docs/dependencies.md).
 

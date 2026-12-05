@@ -1,6 +1,6 @@
 [tool.ruff]
 line-length = 88
-target-version = "py314"
+target-version = "py315"
 
 [tool.ruff.lint]
 # ARG001-ARG004 match SonarCloud's unused-parameter rule (python:S1172), which
@@ -19,7 +19,7 @@ max-args = 13
 "e2e/**" = ["ARG001", "ARG002", "ARG003", "ARG004"]
 
 [tool.mypy]
-python_version = "3.14"
+python_version = "3.15"
 files = ["."]
 ignore_missing_imports = true
 follow_imports = "skip"

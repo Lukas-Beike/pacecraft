@@ -194,7 +194,7 @@ the image's Python/Linux architecture separately; for the default amd64 image:
 
 ```powershell
 $coverageVersion = (Select-String -Path requirements-dev.txt -Pattern '^coverage==([^ \\]+)').Matches.Groups[1].Value
-python -m pip download --only-binary=:all: --no-deps --platform manylinux_2_17_x86_64 --python-version 314 --implementation cp --abi cp314 --dest $env:TEMP\coverage-wheels "coverage==$coverageVersion"
+python -m pip download --only-binary=:all: --no-deps --platform manylinux_2_17_x86_64 --python-version 315 --implementation cp --abi cp315 --dest $env:TEMP\coverage-wheels "coverage==$coverageVersion"
 # Pass the downloaded .whl path explicitly:
 ./tests/run_sqlcipher_tests.ps1 -Suite all -Workers 2 -CoverageWheel $env:TEMP\coverage-wheels\coverage-<version>-<wheel-tags>.whl
 ```
