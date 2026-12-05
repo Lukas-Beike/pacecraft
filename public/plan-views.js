@@ -1747,6 +1747,8 @@ function plannedUnitActions(entry, dateKey, todayKey) {
   const menu = h("div", { className: "quick-action-menu unit-action-menu", id: menuId, popover: "auto", role: "menu", "aria-label": `Weitere Aktionen: ${name}` }, garminOpen, remove);
   // The menu closes before the chosen action runs, so a focus it sets is not taken back to "…".
   menu.addEventListener("click", (event) => { if (event.target.closest("button")) menu.hidePopover(); }, true);
+  // Tab leaves the menu: it closes, so focus never moves on beside an open menu with "…" still expanded.
+  menu.addEventListener("keydown", (event) => { if (event.key === "Tab" && menu.matches(":popover-open")) menu.hidePopover(); });
   setupQuickActionMenu(more, menu);
   // Without a Garmin copy the removal parts are null, and `append(null)` would write the text "null" (#4285).
   return [h("div", "planned-activity-actions", coach, edit, toggle, more, menu), days, confirm, garminAsk, garminStatus, status].filter(Boolean);

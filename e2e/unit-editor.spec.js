@@ -157,6 +157,11 @@ test("@responsive the calendar edits and deletes a unit", async ({ page, request
   await page.keyboard.press("Escape");
   await expect(more).toHaveAttribute("aria-expanded", "false");
   await expect(more).toBeFocused();
+  // Tab out of the menu closes it, so focus never moves on beside an open menu.
+  await page.keyboard.press("Enter");
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Tab");
+  await expect(more).toHaveAttribute("aria-expanded", "false");
   await more.click();
   await edited.getByRole("menuitem", { name: "Löschen" }).click();
   // The unit sits on the first free day of next week; the receipt shows on its day.
