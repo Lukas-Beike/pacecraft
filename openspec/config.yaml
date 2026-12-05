@@ -5,7 +5,9 @@ context: |
   Keep OpenSpec structural headings and SHALL/MUST keywords in English.
   Pacecraft is an existing single-athlete, private-LAN/VPN PWA:
   Python http.server, SQLCipher, plain JavaScript, Garmin and Wahoo as sources,
-  Intervals.icu as output-only target, and OpenAI Responses. server.py is the composition root; backend/
+  Intervals.icu as output-only target. Coaching runs in the athlete's MCP client
+  (Lesend and Schreibend accesses); the in-app Coach (OpenAI Responses or the
+  Claude API) runs only with IN_APP_COACH=on. server.py is the composition root; backend/
   owns business logic. Read AGENTS.md, applicable scoped instructions, and
   .agents/skills/README.md; scan files before reading them.
   Use npm run openspec -- <arguments> for the pinned local CLI with telemetry off.

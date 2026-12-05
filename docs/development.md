@@ -12,7 +12,7 @@ root without duplicate copies. No duplicate `CLAUDE.md` is needed.
 Rules without exceptions are enforced, not just written down:
 [`.claude/settings.json`](../.claude/settings.json) denies agent file access to any
 `.env`/`.env.local` and to the `data/` directory of this checkout and the
-primary `ai-coach` checkout. Before every shell command it runs
+primary checkout (its deny patterns still use the former repository name `ai-coach`). Before every shell command it runs
 `scripts/hooks/guard_private_paths.py`, a tested text-matching safety net (not
 a sandbox) that blocks clear `.env`, `data`, and Garmin token path forms with no
 exceptions, so you run the Docker runbook commands that pass `.env` or mount

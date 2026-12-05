@@ -44,8 +44,8 @@ Shared modules: `backend.canonical`, `backend.change_history`, `backend.config`,
 |  +-------------------------------------------------------------------------------------+  |
 |  | backend/ Domain Layer                                                               |  |
 |  |   - backend.app       : Shared application context (domain builders read it)        |  |
-|  |   - backend.http_api  : HTTP server, routing and request/response transport         |  |
-|  |   - backend.coach     : Coach conversations, context, tools, jobs and SSE           |  |
+|  |   - backend.http_api  : HTTP server, routing, transport and the /mcp endpoint       |  |
+|  |   - backend.coach     : Coach context, tools, MCP surface and packs; in-app chat    |  |
 |  |   - backend.sync      : Provider synchronization, scheduling and durable jobs       |  |
 |  |   - backend.providers : External provider adapters and response handling            |  |
 |  |   - backend.athlete   : Profile, check-ins and athlete-local time                  |  |
@@ -79,9 +79,11 @@ Shared modules: `backend.canonical`, `backend.change_history`, `backend.config`,
 |  (output only)   |      |  - Activities, FIT    |      |  - 14-Day Forecast |
 |  - Workouts      |      |  - Sleep, HRV, Health |      |  - Air & Pollen    |
 |  - Competitions  |      |  - Thresholds         |      |  - Life Calendars  |
-|  - Nutrition     |      |  - Strength workouts  |      |                    |
+|  - Thresholds    |      |  - Strength workouts  |      |                    |
 +------------------+      +-----------------------+      +--------------------+
 ```
+
+An MCP client (the athlete's coaching path) reaches `/mcp` (`backend/http_api/mcp.py`) directly from an allowed LAN address, never through the reverse proxy. The MCP surface, context packs, writes, credentials and snapshots live in `backend/coach/mcp_*.py` and run through the Coach's own tools and write gate ([MCP clients](setup.md#mcp-clients), [Coach](coach.md)).
 
 The browser client is a plain JavaScript PWA. `app.js` bootstraps the client;
 `auth.js` owns login, session, confirmation, and app-shell loading; `shared.js`

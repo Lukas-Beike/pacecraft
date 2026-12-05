@@ -30,7 +30,6 @@ are in the docs.
 | [sync-jobs-and-scheduling](specs/sync-jobs-and-scheduling/spec.md) | Queue, provider cadence/windows, retries and historical work |
 | [provider-connections](specs/provider-connections/spec.md) | Intervals, Garmin, Wahoo, credential lifecycle and explicit metric/library export |
 | [garmin-strength-workout-push](specs/garmin-strength-workout-push/spec.md) | Strength units sent to the Garmin watch as structured workouts on explicit action |
-| [garmin-profile-body-export](specs/garmin-profile-body-export/spec.md) | Profile weight/body-fat changes sent to Garmin as dated body-composition entries |
 | [provider-normalization-and-provenance](specs/provider-normalization-and-provenance/spec.md) | Canonical fields/units/dates, per-metric source rules and reprojection |
 | [activity-ingestion-and-storage](specs/activity-ingestion-and-storage/spec.md) | Provider identity, session copies, detail acquisition and deletion |
 | [activity-analysis-and-feedback](specs/activity-analysis-and-feedback/spec.md) | Measured streams/laps/zones, conservative analysis and local feedback |
@@ -42,6 +41,11 @@ are in the docs.
 | [nutrition-provider-sync](specs/nutrition-provider-sync/spec.md) | Explicit dated export, local revision safety and scoped read refresh |
 | [nutrition-photo-analysis](specs/nutrition-photo-analysis/spec.md) | Transient label candidates, bounded images and barcode capture |
 | [web-pwa-and-accessibility](specs/web-pwa-and-accessibility/spec.md) | Mobile shell, safe content, offline assets and accessible interactions |
+| [mcp-desktop-interface](specs/mcp-desktop-interface/spec.md) | Private-network MCP endpoint, Lesend and Schreibend credentials, context packs, skills and guarded writes |
+| [race-plan](specs/race-plan/spec.md) | Read-only race-day plan: pacing per section and carbohydrates, each value with its source |
+| [session-fuelling](specs/session-fuelling/spec.md) | Drinking and carbohydrates for long planned units from own sweat losses and the forecast |
+| [session-report](specs/session-report/spec.md) | Deterministic checks of one completed session with value, rule, threshold, basis and verdict |
+| [weekly-review](specs/weekly-review/spec.md) | One ISO week against the week before: plan, load, recovery, notable sessions, check-ins |
 | [view-refresh-and-client-state](specs/view-refresh-and-client-state/spec.md) | Device reads, session epochs, scoped refresh and background updates |
 | [notifications](specs/notifications/spec.md) | Privacy-conscious client notifications |
 | [authentication-and-http](specs/authentication-and-http/spec.md) | Sessions, CSRF, rate/body limits and safe HTTP contracts |
@@ -58,7 +62,7 @@ are in the docs.
 - [Coverage, executed checks and explicit gaps](COVERAGE.md)
 - [Complete Coach tool-to-requirement map](COACH_TOOLS.md)
 - The coverage ledger is a snapshot of the baseline revision.
-  Capabilities added later, such as `garmin-profile-body-export`, appear in the
+  Capabilities added later, such as `mcp-desktop-interface`, appear in the
   index above and cite their own evidence, not in this snapshot.
 - Change artifacts live under `changes/`; after `archive` synchronizes the
   reviewed specs, the archived folder is deleted and git history keeps it.
