@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { extractFunctions } = require("./frontend-harness.cjs");
 
-const NAMES = ["zoneValueText", "thresholdMainText", "LT2_VALUE_LABELS", "lt2Duration", "lt2AdoptValues", "lt2RangeText", "THRESHOLD_ROW_NAMES", "THRESHOLD_STEADY_NAMES", "THRESHOLD_SESSION_NOUNS", "thresholdSpan", "thresholdRowBasis", "thresholdRowValues", "thresholdEstimateRow"];
+const NAMES = ["zoneValueText", "thresholdMainText", "LT2_VALUE_LABELS", "lt2Duration", "lt2AdoptValues", "lt2RangeText", "THRESHOLD_ROW_NAMES", "THRESHOLD_STEADY_NAMES", "THRESHOLD_SESSION_NOUNS", "THRESHOLD_LOCAL_METHODS", "thresholdProviderName","thresholdSpan", "thresholdRowBasis", "thresholdRowValues", "thresholdEstimateRow"];
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 const ESTIMATES = {

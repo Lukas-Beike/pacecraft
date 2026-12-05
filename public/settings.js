@@ -732,8 +732,11 @@ function setThresholdWindow(weeks) {
 
 const THRESHOLD_ROW_NAMES = {
   lt1: { dfa_alpha1: "DFA-α1 0,75", step_test: "Stufentest" },
-  lt2: { dfa_alpha1: "DFA-α1 0,5", step_test: "Stufentest", garmin: "Garmin", critical_speed: "Kritische Geschwindigkeit (CS)", critical_power: "Kritische Leistung (CP)" },
+  lt2: { dfa_alpha1: "DFA-α1 0,5", step_test: "Stufentest", critical_speed: "Kritische Geschwindigkeit (CS)", critical_power: "Kritische Leistung (CP)" },
 };
+// Any other method is a provider's own value, named after it (as the offers do).
+const THRESHOLD_LOCAL_METHODS = new Set(["dfa_alpha1", "step_test", "steady_sessions", "critical_speed", "critical_power"]);
+const thresholdProviderName = (method) => String(method).charAt(0).toUpperCase() + String(method).slice(1);
 const THRESHOLD_STEADY_NAMES = { run: "Lockere Läufe am LT1-Puls", ride: "Lockere Fahrten am LT1-Puls" };
 // What a row's sessions are called: [one, many].
 const THRESHOLD_SESSION_NOUNS = { dfa_alpha1: { lt1: ["Lauf", "Läufe"], lt2: ["harter Lauf", "harte Läufe"] }, step_test: ["Test", "Tests"], steady_sessions: { run: ["Lauf", "Läufe"], ride: ["Fahrt", "Fahrten"] } };
@@ -752,8 +755,8 @@ function thresholdSpan(from, to) {
 function thresholdRowBasis(sport, threshold, row) {
   if (row.status !== "ok") return String(row.reason || "");
   const span = thresholdSpan(row.from, row.to);
-  // Garmin's day is not bound to the window: it keeps its year.
-  if (row.method === "garmin") return row.to ? `vom ${dateLabel(String(row.to).slice(0, 10))}` : "";
+  // A provider's day is not bound to the window: it keeps its year.
+  if (!THRESHOLD_LOCAL_METHODS.has(row.method)) return row.to ? `vom ${dateLabel(String(row.to).slice(0, 10))}` : "";
   // CS/CP usually lie a few percent above the sustainable threshold (athlete decision B2, #3919).
   if (row.durations_s) return [`Bestwerte ${lt2Duration(row.durations_s)}`, span, "meist einige Prozent über der Dauerschwelle"].filter(Boolean).join(" · ");
   const nouns = THRESHOLD_SESSION_NOUNS[row.method];
@@ -776,7 +779,7 @@ function thresholdEstimateRow(sport, threshold, row) {
     sport,
     threshold,
     source: row.method,
-    name: row.method === "steady_sessions" ? THRESHOLD_STEADY_NAMES[sport] : THRESHOLD_ROW_NAMES[threshold][row.method] || row.method,
+    name: row.method === "steady_sessions" ? THRESHOLD_STEADY_NAMES[sport] : THRESHOLD_ROW_NAMES[threshold][row.method] || thresholdProviderName(row.method),
     quality: row.quality,
     inEffect: row.in_effect === true,
     unknown: row.status !== "ok",
