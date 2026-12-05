@@ -37,10 +37,9 @@ from backend.athlete.skinfolds import (
     measurement_sd_pct,
     repeatability,
 )
-from backend.canonical.activity_detail import ActivityStreamSet
 from backend.canonical.activity_summary import stored_activity_key
 from backend.canonical.vocabulary import ProviderId, StreamChannel
-from backend.db.activity_detail_store import detail_sets_for_session
+from backend.db.activity_detail_store import stream_channels_for_session
 from backend.nutrition.energy_balance import (
     BAND_Z,
     BASE_DAYS,
@@ -239,14 +238,16 @@ def recent_fat_pct(
     return folds[newest] if newest is not None and newest >= since else None
 
 
+# What the grade of a session needs of its stream set; the other channels (heart
+# rate, power, cadence, position, ...) are never decoded for the energy reads (#4623).
+GRADE_CHANNELS = (StreamChannel.DISTANCE_M, StreamChannel.ALTITUDE_M)
+
+
 def session_streams(
     db: Any, activity_id: str
 ) -> Mapping[StreamChannel, Sequence[float | None]]:
-    """The channels of the session's first stored stream set, else none."""
-    for stored in detail_sets_for_session(db, activity_id):
-        if isinstance(stored.detail, ActivityStreamSet):
-            return stored.detail.channels
-    return {}
+    """The distance and altitude of the session's first stored stream set, else none."""
+    return stream_channels_for_session(db, activity_id, GRADE_CHANNELS)
 
 
 def source_offset(
