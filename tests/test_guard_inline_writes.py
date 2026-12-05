@@ -47,6 +47,21 @@ class GuardInlineWritesTests(unittest.TestCase):
             'ruby -e \'File.write("a", "b")\'',
             # Separators in the quoted program do not hide it.
             "python -c \"import re; x = 1; open('a', 'w').write('y')\" | tail -1",
+            # One pattern each, so a pattern cannot hide behind another one.
+            "python -c \"open(p, mode='wb')\"",
+            "python -c \"open(p, 'rb+')\"",
+            "python -c \"open(mode='w', file=f)\"",
+            "python -c \"json.dump(d, open(os.path.join(a, 'a-longer-name.json'), 'w'))\"",
+            "python -c \"with p.open('w') as f: json.dump(d, f)\"",
+            "python -c \"Path(a).open(mode='x')\"",
+            'python -c "f.writelines(rows)"',
+            "node -p \"require('fs').writeFileSync('a', 'b')\"",
+            "pwsh -Command \"[IO.File]::AppendAllText('a', 'b')\"",
+            'pwsh -Command "set-content a.txt x"',
+            # The write is on a later line of the body.
+            "python - <<'EOF'\nimport os\nx = 1\nopen(os.path.join(a, 'b'), 'w').close()\nEOF",
+            # Accepted: message text with these words goes in -F or --body-file.
+            "git commit -m \"docs: python -c with open(p, 'w') is blocked\"",
         ):
             for tool in ("Bash", "PowerShell"):
                 with self.subTest(command=command, tool=tool):
@@ -70,6 +85,18 @@ class GuardInlineWritesTests(unittest.TestCase):
             "cat <<'EOF'\nSet-Content is only shown here\nEOF",
             "echo 'python -c' && printf x > notes.md",
             "git status",
+            # A write pattern next to a script run by path, a grep or a later echo.
+            'python scripts/x.py "p.write_text(x)"',
+            'grep -c "write_text(" scripts/x.py',
+            "rg -e 'Set-Content|Out-File' -t py scripts",
+            'python -c "print(1)" && echo "p.write_text(x)"',
+            # Another command on the line of a heredoc is not the interpreter's.
+            "python scripts/x.py && gh pr comment 1 --body-file - <<'EOF'\nuses p.write_text( in a note\nEOF",
+            # Streams of the process and of a buffer in memory are not files.
+            "python -c \"import sys; sys.stdout.buffer.write(b'x')\"",
+            "python -c \"import io; io.StringIO().write('x')\"",
+            "python -c \"print(open('a', 'r', encoding='ascii').read())\"",
+            "python -c \"import tarfile; tarfile.open(p, 'r:gz')\"",
         ):
             for tool in ("Bash", "PowerShell"):
                 with self.subTest(command=command, tool=tool):

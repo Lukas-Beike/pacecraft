@@ -11,7 +11,10 @@ and PowerShell tools this hook blocks
 when that script text writes a file: `write_text(`, `open(..., 'w')`, `.write(`,
 `writeFile(`, `Set-Content`, `Out-File` and the like. Read-only scripts such as
 `python -c "print(...)"`, a script run by path and a commit-message heredoc
-pass. Like the other guards it is a text safety net, not a parser. Exit 2 blocks.
+pass; so do `cat > file <<EOF` and `tee`, which the issue leaves out (the
+interpreter scripts are what it names). Commit and PR text mentioning these
+words belongs in `-F` or `--body-file`. Like the other guards it is a text
+safety net, not a parser. Exit 2 blocks.
 """
 
 import json
@@ -20,18 +23,29 @@ import sys
 
 from guard_shell_backslashes import INLINE, INTERPRETER, _segments, split_heredocs
 
-# Each repeat is bounded so a long command line cannot make the scan quadratic.
+# Every repeat is bounded so a long command line cannot make the scan slow.
+MODE = r"""['"][rbt]*[wax+][rwabxt+]*['"]"""
+# A path argument may hold one level of brackets: open(os.path.join(a, 'b'), 'w').
+ARGUMENT = r"(?:[^()]|\([^()]{0,80}\)){0,200}?"
+# Not the streams of the process or of a buffer in memory.
+STREAM_WRITE = (
+    r"(?<!stdout)(?<!stderr)(?<!stdin)(?<!\.buffer)(?<!StringIO\(\))"
+    r"\.write(?:lines)?\s*\("
+)
 WRITES = tuple(
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
         r"\b(?:write_text|write_bytes|createWriteStream)\s*\(",
         r"\b(?:write|append)File(?:Sync)?\s*\(",
-        r"(?<!stdout)(?<!stderr)\.write\s*\(",
-        r"""\bopen\s*\([^)]{0,300}?,\s*(?:mode\s*=\s*)?[rbu]*['"][rbt]*[wax+][rwabxt+]*['"]""",
+        STREAM_WRITE,
+        rf"\bopen\s*\({ARGUMENT},\s{{0,20}}(?:mode\s*=\s*)?[rbu]*{MODE}",
+        rf"\bopen\s*\(\s{{0,20}}mode\s*=\s*{MODE}",
+        rf"\.open\s*\(\s{{0,20}}(?:mode\s*=\s*)?{MODE}",
         r"\b(?:Set|Add)-Content\b|\bOut-File\b",
         r"\[(?:System\.)?IO\.File\]::(?:Write|Append)",
     )
 )
+INLINE_FLAGS = INLINE | {"-p", "-pe", "-ne", "--print"}
 
 
 def _writes(text: str) -> bool:
@@ -39,17 +53,31 @@ def _writes(text: str) -> bool:
 
 
 def _inline_write(segment: str) -> bool:
+    """An interpreter followed by an inline-program flag, with a write in the text."""
     words = segment.split()
+    start = next(
+        (i for i, word in enumerate(words) if INTERPRETER.search(f" {word}")), None
+    )
     return (
-        any(word in INLINE for word in words)
-        and any(INTERPRETER.search(f" {word}") for word in words)
+        start is not None
+        and any(word in INLINE_FLAGS for word in words[start + 1 :])
         and _writes(segment)
+    )
+
+
+def _feeds_interpreter(line: str) -> bool:
+    """The segment that opens the heredoc, or the next one (`cat <<EOF | python -`),
+    runs an interpreter; other commands on the same line do not count."""
+    segments = _segments(line)
+    owner = next((i for i, text in enumerate(segments) if "<<" in text), None)
+    return owner is not None and any(
+        INTERPRETER.search(text) for text in segments[owner : owner + 2]
     )
 
 
 def blocked(command: str) -> bool:
     heredocs, shell = split_heredocs(command)
-    if any(INTERPRETER.search(line) and _writes(body) for line, body in heredocs):
+    if any(_feeds_interpreter(line) and _writes(body) for line, body in heredocs):
         return True
     return any(_inline_write(segment) for segment in _segments(shell))
 
@@ -71,7 +99,8 @@ def main() -> int:
             "Blocked: this heredoc or inline script writes a file (#2723, #4568): "
             "the shell tool can change its encoding, line endings and backslashes. "
             "Write the file with the Write or Edit tool, or put the logic in a "
-            "script written with Write and run it by path.",
+            "script written with Write and run it by path; commit and PR text "
+            "goes in a file for -F or --body-file.",
             file=sys.stderr,
         )
         return 2
