@@ -54,7 +54,7 @@ test("@responsive compact calendar week shows one week, groups repeats and keeps
   await expect(moved.locator(".planned-conflict").getByRole("button")).toHaveText("Verschieben");
   await moved.locator(".planned-conflict").getByRole("button").click();
   // The opened unit's day strip may show in the detail pane on a wide screen (#2985).
-  const strip = page.locator('.planned-move-group > button[aria-expanded="true"]').filter({ visible: true });
+  const strip = page.locator('.planned-move-toggle[aria-expanded="true"]').filter({ visible: true });
   await expect(strip).toHaveCount(1);
   await expect(strip).toBeFocused();
   const note = page.locator(`.planned-day[data-date="${days.next}"] .planned-day-calendar`);

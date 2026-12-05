@@ -1086,11 +1086,18 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 .planned-badges { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .planned-badge { display: inline-flex; max-width: 100%; min-height: 24px; align-items: center; gap: 4px; padding: 3px 9px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--ink); background: var(--surface-input); font-size: .72rem; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; text-align: left; }
 .planned-entry-details { display: grid; gap: 10px; padding: 12px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-.planned-activity-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.planned-activity-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .planned-activity-actions > button { flex: 1 1 auto; }
 .planned-activity-actions > .message-action { flex: 0 0 44px; }
 .nutrition-actions > .message-action, .connection-actions > .message-action { justify-self: center; }
-.planned-move-group { display: grid; flex: 1 1 auto; gap: 8px; }
+.planned-activity-actions > .message-action[aria-expanded="true"] { color: var(--ink); background-color: var(--surface-raised); }
+/* The "…" menu of a unit: the Garmin removal and "Löschen" (#4605). */
+.unit-action-menu { width: auto; min-width: 230px; padding: 6px; }
+.unit-action-menu button { min-height: 44px; padding: 8px 12px; border: 0; border-radius: 8px; color: var(--ink); background: none; font-size: .88rem; font-weight: 650; text-align: left; }
+.unit-action-menu button:hover { background: var(--surface-raised); }
+.unit-action-menu button.danger-button { color: var(--danger-ink); }
+/* An empty status line is out of the card's rows, so a quiet card leaves no gap; it stays in the page for announcements. */
+.planned-move-status:empty, .planned-delete-note:empty { position: absolute; }
 .planned-actual-facts { display: flex; flex-wrap: wrap; gap: 7px 13px; color: var(--muted); font-size: .75rem; }
 .planned-actual-facts strong { color: var(--subtle); font-size: inherit; font-weight: 500; }
 .planned-comparison { display: grid; gap: 4px; padding: 10px; border-radius: 10px; color: var(--muted); background: var(--translucent-surface); font-size: .75rem; line-height: 1.5; }

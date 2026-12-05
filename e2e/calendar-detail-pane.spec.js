@@ -366,12 +366,15 @@ test("@responsive Löschen acts at once, deletes a planned unit and Rückgängig
   const card = page.locator('.planned-entry[data-entry-key="local:11111111-1111-4111-8111-111111111111"]');
   if (!await card.evaluate((element) => element.open)) await card.locator(":scope > summary").click();
   const pane = card.locator(":scope > .planned-entry-details");
-  const remove = pane.locator(".planned-activity-actions").first().getByRole("button", { name: "Löschen" });
-  // Löschen acts at once (G-03): no question in the card, the request goes out with the unit's hash.
+  const more = pane.locator(".planned-activity-actions").first().getByRole("button", { name: /^Weitere Aktionen/ });
+  const remove = pane.locator(".planned-activity-actions").first().getByRole("menuitem", { name: "Löschen" });
+  // Löschen sits in the "…" menu and acts at once (G-03, #4605): no question in the card, the request goes out with the unit's hash.
+  await more.click();
   await remove.click();
   await expect.poll(() => posts.length).toBe(1);
   expect(posts[0]).toEqual({ confirmed: true, expected_payload_hash: "hash-1" });
   await expect(pane.locator(".planned-move-status").last()).toContainText("Eine Planänderung ist inzwischen veraltet.");
+  await more.click();
   await remove.click();
   await expect.poll(() => posts.length).toBe(2);
   expect(posts[1]).toEqual({ confirmed: true, expected_payload_hash: "hash-2" });
@@ -390,7 +393,8 @@ test("@responsive Löschen acts at once, deletes a planned unit and Rückgängig
   await page.locator('.planned-view-switch button[data-view="month"]').click();
   await page.locator(`.planned-month-day[data-date="${days.next}"]`).click();
   if (!await card.evaluate((element) => element.open)) await card.locator(":scope > summary").click();
-  await expect(card.locator(":scope > .planned-entry-details .planned-activity-actions").first().getByRole("button", { name: "Löschen" })).toBeVisible();
+  await card.locator(":scope > .planned-entry-details .planned-activity-actions").first().getByRole("button", { name: /^Weitere Aktionen/ }).click();
+  await expect(card.locator(":scope > .planned-entry-details .planned-activity-actions").first().getByRole("menuitem", { name: "Löschen" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
 });
 
