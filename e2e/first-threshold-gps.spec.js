@@ -20,36 +20,76 @@ test("saving a measured first threshold stores the bpm, shows its percent and le
   const form = page.locator("#profileForm");
   // #2262: the entry sits behind "Bearbeiten" on LT1 in Zonen & Schwellen.
   await page.locator("#zoneSettings > summary").click();
+  await page.locator('#zoneSportTabs [data-zone-sport="run"]').click();
   await page.locator('#zoneOverview [data-zone-box="thresholds"]').getByRole("button", { name: "Bearbeiten" }).click();
   // #3915: one bpm field, stored as entered; no date and no percent input.
   await expect(form.locator('[name="first_threshold_on"]')).toHaveCount(0);
   await expect(form.locator('[name="first_threshold_pct"]')).toHaveCount(0);
 
-  const original = await page.evaluate(() => state.profileBaseline.first_threshold_hr ?? "");
+  const editor = page.locator("#firstThresholdEditor");
+  const receipt = page.locator("#zoneReceipt");
+  await expect(editor.locator("legend")).toHaveText("Schwellen Laufen");
+  // #4524: LT1 is no profile field; the save sends it as the run threshold change from today.
+  await expect(form.locator('[name="first_threshold_hr"]')).toHaveCount(0);
+  await editor.getByLabel(/^LT1 Herzfrequenz/).fill("150");
+  await form.getByRole("button", { name: "Profil speichern" }).click();
+
+  await expect(page.locator("#toast")).toContainText("Profil gespeichert");
+  await expect(page.locator("#toast")).not.toContainText("unvollständig");
+  expect(puts[0]).toMatchObject({ thresholds: { run: { lt1_hr: 150 } } });
+  expect(puts[0]).not.toHaveProperty("first_threshold_hr");
+  // The editor closes and one receipt names the change with its undo.
+  await expect(editor).toBeHidden();
+  await expect(receipt).toContainText("LT1 150 bpm");
+  // A reload started before the save may still land; the one after it reads the stored value.
+  await page.waitForFunction(() => !state.loadPromise && !state.pendingLoads.size && !state.deferredLoad);
+  const stored = await (await page.request.get("/api/profile")).json();
+  expect(stored.profile).toMatchObject({ first_threshold_hr: "150", first_threshold_origin: "measured" });
+
+  // Nothing left to save: the bar is gone.
+  await expect(form.locator(".save-bar")).toBeHidden();
+  await expect(page.locator("#profileDirtyIndicator")).toBeHidden();
+  await page.waitForTimeout(500);
+  expect(puts.filter((body) => "thresholds" in body)).toHaveLength(1);
+
+  // Rückgängig undoes the whole threshold change, which restores the fixture for the later tests.
+  await receipt.getByRole("button", { name: "Rückgängig" }).click();
+  await expect(receipt).toHaveText("Zurückgenommen.");
+  const undone = await (await page.request.get("/api/profile")).json();
+  expect(undone.profile.first_threshold_hr).not.toBe("150");
+});
+
+test("an LT2 change takes kept zones over on request and one undo takes all back", async ({ page }) => {
+  await openMore(page, "profile");
+  const runHeartRate = (zones) => zones.configurations.filter((item) => item.source === "local" && item.sport === "run" && item.metric === "heart_rate");
+  // #4524: own bpm zones of the run, LT2 168 bpm and a 190 bpm maximum, stay with a preview.
+  await page.evaluate(() => api("/api/zones", { method: "PUT", body: JSON.stringify({ sport: "run", metric: "heart_rate", environment: null, threshold: 168, maximum: 190, limits: [130, 145, 155, 165, 185], from_beginning: true }) }));
+  const seeded = runHeartRate(await (await page.request.get("/api/zones")).json());
+  expect(seeded).toHaveLength(1);
   try {
-    await form.locator('[name="first_threshold_hr"]').fill("150");
-    await form.getByRole("button", { name: "Profil speichern" }).click();
-
-    await expect(page.locator("#toast")).toContainText("Profil gespeichert");
-    await expect(page.locator("#toast")).not.toContainText("unvollständig");
-    expect(puts[0]).toMatchObject({ first_threshold_hr: "150" });
-    // A reload started before the save may still land; the one after it reads the stored value.
-    await page.waitForFunction(() => !state.loadPromise && !state.pendingLoads.size && !state.deferredLoad);
-    const baseline = await page.evaluate(() => state.profileBaseline);
-    expect(baseline.first_threshold_hr).toBe("150");
-    // Stored on the server as entered, with a measured origin.
-    const stored = await (await page.request.get("/api/profile")).json();
-    expect(stored.profile).toMatchObject({ first_threshold_hr: "150", first_threshold_origin: "measured" });
-
-    // Nothing left to save: the bar is gone.
-    await expect(form.locator(".save-bar")).toBeHidden();
-    await expect(page.locator("#profileDirtyIndicator")).toBeHidden();
-    await page.waitForTimeout(500);
-    expect(puts.filter((body) => "first_threshold_hr" in body)).toHaveLength(1);
-    await expect(page.locator("#toast")).not.toContainText("unvollständig");
+    await page.evaluate(() => reloadZonesAndThresholds());
+    await page.locator("#zoneSettings > summary").click();
+    await page.locator('#zoneSportTabs [data-zone-sport="run"]').click();
+    await page.locator('#zoneOverview [data-zone-box="thresholds"]').getByRole("button", { name: "Bearbeiten" }).click();
+    const lt2 = page.locator("#firstThresholdEditor").getByLabel("LT2 Herzfrequenz (bpm)");
+    await expect(lt2).toHaveValue("168");
+    await lt2.fill("172");
+    await page.locator("#profileForm").getByRole("button", { name: "Profil speichern" }).click();
+    const receipt = page.locator("#zoneReceipt");
+    await expect(receipt).toContainText("LT2 172 bpm");
+    // 172 / 168 scales 130 to 133.1, so 133; the top bound becomes the 190 bpm maximum.
+    const preview = receipt.locator('[data-zone-preview="general"]');
+    await expect(preview).toContainText("HF-Zonen bleiben: Z1 ≤ 130 → 133, Z2 ≤ 145 → 148, Z3 ≤ 155 → 159, Z4 ≤ 165 → 169, Z5 ≤ 185 → 190");
+    await preview.getByRole("button", { name: "Übernehmen" }).click();
+    await expect(preview).toHaveText("HF-Zonen angepasst.");
+    const taken = runHeartRate(await (await page.request.get("/api/zones")).json()).find((item) => item.valid_from);
+    expect([taken.threshold, taken.limits]).toEqual([172, [133, 148, 159, 169, 190]]);
+    // One Rückgängig takes the LT2 and the taken-over zones back.
+    await receipt.getByRole("button", { name: "Rückgängig" }).click();
+    await expect(receipt).toHaveText("Zurückgenommen.");
+    expect(runHeartRate(await (await page.request.get("/api/zones")).json())).toEqual(seeded);
   } finally {
-    // Restore the fixture's threshold for the later tests, also after a failure.
-    if (puts[0]) await page.evaluate((body) => api("/api/profile", { method: "PUT", body: JSON.stringify(body) }), { ...puts[0], first_threshold_hr: original });
+    await page.evaluate((key) => api("/api/zones/remove", { method: "PUT", body: JSON.stringify({ key, confirmed: true }) }), seeded[0].key);
   }
 });
 

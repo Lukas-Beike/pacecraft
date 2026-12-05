@@ -501,15 +501,19 @@ Profil SHALL order its closed sections Person, Ziele & Woche, Zonen & Schwellen,
 - **WHEN** the athlete taps "Bearbeiten" or "Anlegen" on a zone kind
 - **THEN** the existing editor opens under it with the threshold, maximum and limits in effect today (Garmin's zones for all sports included), or with the current FTP or threshold pace from the performance values and the standard limits when the kind has no zones; environment, valid-from date, "Gilt von Anfang an" and the removal of local zones stay available.
 
-#### Scenario: First threshold entry
-- **WHEN** the athlete taps "Bearbeiten" on LT1
-- **THEN** the first-threshold entry (measured bpm, measurement date, stored share and the estimate to adopt) opens there, prefilled with the value in effect, and is saved with the profile as before; Quellen & Coach no longer holds it.
+#### Scenario: Schwellen editor (#4524)
+- **WHEN** the athlete taps "Bearbeiten" on the thresholds of a sport
+- **THEN** the Schwellen editor opens there, prefilled with the values in effect: run LT1 HR, LT2 HR and LT2 pace (min/km, with the run LT1's estimate to adopt), ride LT1 HR, LT2 HR and FTP; its edits mark the profile unsaved, the profile save sends the changed ones as `thresholds` and stores them from today in one transaction with the profile, and the editor closes; a refused value keeps it open with the error. Quellen & Coach no longer holds the LT1.
+
+#### Scenario: Threshold receipt (#4524)
+- **WHEN** the save changed thresholds
+- **THEN** one receipt in Zonen & Schwellen reads like "LT2 174 bpm · HF-Zonen angepasst · Deckel bleibt 151 bpm · 3 übertragene Einheiten veraltet · wird an Intervals.icu übertragen" with "Rückgängig", which undoes the thresholds as one batch; own percent heart-rate zones of the sport (or none, read as the standard zones) follow the new LT2 with their stored percentages, the top percent at an own maximum, and an own local indoor set moves along by the same rule ("HF-Zonen (auch Indoor) angepasst"); Garmin's, a provider's or own bpm zones stay and get a line "HF-Zonen bleiben: Z2 ≤ 145 → 148, …" (limits scaled by new over old LT2 to whole bpm, the top at the maximum HR) with "Übernehmen", which the server computes again and joins to the same undo; a line "LT1 bleibt 151 bpm, jetzt 96 % der LT2 – prüfen?" appears for a sport with an own LT1 when the share leaves 75 to 95 % or LT2 moved 3 bpm or more, and LT1 never moves by itself. The cap line names the run easy cap before and after, the stale count the pushed run units whose steps resolve differently now, and the export note appears only for a consented field of a configured export.
 
 #### Scenario: Closed sections
 - **WHEN** the athlete opens Profil, also with a stale-threshold warning
 - **THEN** every section starts closed.
 
-Evidence: `public/settings.js::renderZoneOverview`, `public/settings.js::openZoneEditor`, `public/settings.js::renderZoneWarnings`, `public/settings.js::thresholdRows`, `public/performance-view.js::withFirstThresholds`, `public/index.html`; `tests/zone-overview.test.cjs`, `tests/analysis-presentation.test.cjs`, `e2e/zones-thresholds.spec.js`.
+Evidence: `public/settings.js::renderZoneOverview`, `public/settings.js::openZoneEditor`, `public/settings.js::renderZoneWarnings`, `public/settings.js::thresholdRows`, `public/performance-view.js::withFirstThresholds`, `public/index.html`; `tests/zone-overview.test.cjs`, `tests/analysis-presentation.test.cjs`, `e2e/zones-thresholds.spec.js`. Added evidence (#4524): `backend/athlete/threshold_change.py:ThresholdChange`, `public/settings.js::openThresholdEditor`, `public/settings.js::thresholdChanges`, `public/settings.js::showZoneReceipt`; `tests/test_threshold_change.py:test_own_percent_zones_follow_and_the_receipt_reads_as_approved`, `tests/test_threshold_change.py:test_each_heart_rate_zone_kind_moves_or_stays_by_its_rule`, `tests/test_threshold_change.py:test_taking_the_preview_over_joins_one_undo_with_the_threshold`, `tests/test_threshold_change.py:test_an_own_indoor_bpm_set_gets_a_preview_and_one_undo`, `tests/zone-overview.test.cjs`, `e2e/first-threshold-gps.spec.js`.
 
 ### Requirement: Coach body entries
 
@@ -569,7 +573,7 @@ A profile save SHALL send only the fields whose text differs from the values the
 
 #### Scenario: Whole-profile saves keep the LT1 (#4522)
 - **WHEN** a cached client, the Coach or an undo of an older profile change writes the whole profile
-- **THEN** the stored LT1 fields of the profile stay as they are, whatever the payload holds; only a changed `first_threshold_hr` or origin in a PATCH becomes a dated run LT1, and its response may add `first_threshold_hint`; the undo of an older profile change whose LT1 differs from the profile's own puts that LT1 back as the run LT1 from today, unchecked
+- **THEN** the stored LT1 fields of the profile stay as they are, whatever the payload holds; only a changed `first_threshold_hr` or origin in a PATCH becomes a dated run LT1 (through the threshold change use case, #4524), and its response may add `first_threshold_hint`; the form sends `thresholds` instead and its response adds `threshold_receipt`; the undo of an older profile change whose LT1 differs from the profile's own puts that LT1 back as the run LT1 from today, unchecked
 
 Evidence: `public/settings.js::determineChangedProfileFields`; `public/settings.js::profileSaveConfirmed`; `public/settings.js::adoptFirstThreshold`; `public/index.html` (profile form). Tests: `tests/frontend-write-safety.test.cjs::profile save sends only the fields the athlete edited`; `tests/frontend-write-safety.test.cjs::a profile save sends no Garmin export and reports its own failure`; `e2e/body-analysis.spec.js::the profile holds no weight or body fat and Körper still enters both`; `tests/first-threshold-estimate.test.cjs::the form is clean again when the adopted value was its only edit`; `backend/athlete/profile.py:ProfileService.patch`; `tests/test_first_threshold_estimate.py:test_no_profile_save_or_restore_rewrites_the_first_threshold`; `tests/test_first_threshold_estimate.py:test_the_profile_put_route_stores_the_run_lt1_from_today`.
 

@@ -414,6 +414,8 @@ function renderProfile(profile) {
   refreshThresholdOffers();
   setDirtyIndicator("profileDirtyIndicator", state.profileDirty);
   if (state.profileDirty) return;
+  // Nothing unsaved: the Schwellen editor shows the values in effect again (#4524).
+  globalThis.resetThresholdEdits?.();
   const form = $("#profileForm");
   for (const [key, value] of Object.entries(profile)) populateProfileField(form, key, value);
   if (form.elements.coaching_style?.value === "Supportive, direct, and evidence-aware") form.elements.coaching_style.value = "Unterstützend, direkt und evidenzbasiert";
@@ -450,7 +452,7 @@ function renderFirstThresholdEstimate(estimate, profile = {}) {
     box.dataset.percent = String(estimate.percent_lthr);
   }
   const stored = document.getElementById("firstThresholdStoredLabel");
-  if (stored) stored.textContent = profile?.first_threshold_hr && profile.first_threshold_origin === "estimated" ? "Herzfrequenz (bpm, DFA-α1)" : "Herzfrequenz (bpm)";
+  if (stored) stored.textContent = profile?.first_threshold_hr && profile.first_threshold_origin === "estimated" ? "LT1 Herzfrequenz (bpm, DFA-α1)" : "LT1 Herzfrequenz (bpm)";
   const percent = document.getElementById("firstThresholdPercent");
   if (percent) percent.textContent = firstThresholdPercentText(profile?.first_threshold_hr, state.data?.performance?.metrics?.run_threshold_hr_bpm?.value);
 }

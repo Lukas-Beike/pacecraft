@@ -45,6 +45,7 @@ from backend.athlete.profile import (
     audit_view,
     normalize_profile,
 )
+from backend.athlete.threshold_change import ThresholdChange
 from backend.athlete.zones import ZoneConfigurationService
 from backend.canonical.activity_detail import (
     ActivityDfaAlpha1,
@@ -715,6 +716,27 @@ def profile_service(case: Any, run_lthr_on: Any = None) -> ProfileService:
         mutation_coordinator=threading.RLock(),
         **({} if run_lthr_on is None else {"run_lthr_on": run_lthr_on}),
         first_thresholds=lambda: case.lt1_store,
+        # An LT1 edit goes through the threshold change use case (#4524).
+        threshold_change=lambda: ThresholdChange(
+            case.manager,
+            case.kv,
+            zones=lambda: ZoneConfigurationService(
+                case.manager,
+                CanonicalTableReader(),
+                lambda: STAMP,
+                today=lambda: case.today,
+                effective_zone=effective_zone_configuration,
+            ),
+            first_thresholds=lambda: case.lt1_store,
+            thresholds_on=lambda _sport, _day: ZoneSettings(
+                lthr=case.lthr, max_hr=case.max_hr
+            ),
+            today=lambda: case.today,
+            easy_cap_bpm=lambda *_args: None,
+            stale_runs=lambda _db: set(),
+            export_fields=lambda _db: frozenset(),
+            on_change=lambda: None,
+        ),
     )
     case.lt1_store = FirstThresholdStore(
         case.manager,

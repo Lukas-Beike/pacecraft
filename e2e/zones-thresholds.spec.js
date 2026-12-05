@@ -61,7 +61,7 @@ test("@responsive each sport shows LT1 and LT2 and its zone kinds, and Bearbeite
   await expect(thresholds.locator('[data-threshold="lt1-main"]')).toHaveText("214 W");
   // The box names the thresholds; a yellow "i" per row opens its origin (#2427).
   await expect(thresholds.locator(".zone-thresholds > .zone-muted")).toHaveText(["Leistung", "Herzfrequenz", /^Aerob \(LT1\)/, /^Anaerob \(LT2\) \/ FTP/]);
-  await expect(thresholds.locator(".zone-source").getByRole("button", { name: "Schwelle (LT1) bearbeiten" })).toHaveCount(1);
+  await expect(thresholds.locator(".zone-source").getByRole("button", { name: "Schwellen bearbeiten" })).toHaveCount(1);
   await thresholds.getByRole("button", { name: "Herkunft Aerob (LT1)" }).click();
   await expect(page.locator(".analysis-info-tooltip:not([popover]):not([hidden])")).toHaveText("Herzfrequenz aus der Herzfrequenzvariabilität · Leistung Standardwert");
   await page.keyboard.press("Escape");
@@ -88,11 +88,20 @@ test("@responsive each sport shows LT1 and LT2 and its zone kinds, and Bearbeite
   // Editing the zone form does not mark the profile unsaved.
   await page.locator("#zoneLimits").fill("130, 145, 155, 167, 186");
   await expect(page.locator("#profileDirtyIndicator")).toBeHidden();
-  // LT1 opens the first-threshold entry under the thresholds.
+  // #4524: the Schwellen editor of the ride, prefilled with LT1 HR, LT2 HR and FTP in effect.
   await thresholds.getByRole("button", { name: "Bearbeiten" }).click();
-  await expect(page.locator("#firstThresholdEditor")).toBeVisible();
+  const thresholdEditor = page.locator("#firstThresholdEditor");
+  await expect(thresholdEditor).toBeVisible();
   await expect(editor).toBeHidden();
-  await expect(page.locator('#firstThresholdEditor [name="first_threshold_hr"]')).toBeVisible();
+  await expect(thresholdEditor.locator("legend")).toHaveText("Schwellen Radfahren");
+  await expect(thresholdEditor.getByLabel("LT1 Herzfrequenz (bpm)")).toHaveValue("142");
+  await expect(thresholdEditor.getByLabel("LT2 Herzfrequenz (bpm)")).toHaveValue("163");
+  await expect(thresholdEditor.getByLabel("FTP (W)")).toHaveValue("285");
+  await expect(thresholdEditor.getByLabel("LT2 Pace (min/km)")).toBeHidden();
+  // A threshold edit is a profile edit: the save bar shows it.
+  await thresholdEditor.getByLabel("FTP (W)").fill("290");
+  await expect(page.locator("#profileDirtyIndicator")).toBeVisible();
+  await page.evaluate(() => discardUnsavedChanges());
   // Laufen shows pace and its own LT1.
   await page.locator('#zoneSportTabs [data-zone-sport="run"]').click();
   await expect(page.locator('#zoneSportTabs [data-zone-sport="run"]')).toHaveAttribute("aria-pressed", "true");

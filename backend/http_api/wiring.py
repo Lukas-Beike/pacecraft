@@ -609,6 +609,7 @@ def _athlete_write_routes(
             weight_service=lambda: athlete.weight_entries(weight_changed),
             body_fat_service=lambda: athlete.body_fat_entries(body_changed),
             competition_service=ctx.planning.competition,
+            threshold_change=athlete.threshold_change,
         ),
         AuthPostRoutes(session_auth_service, ctx.maintenance),
         FeedbackPostRoutes(

@@ -40,7 +40,7 @@ test("@responsive local zones save with provider alternatives and undo", async (
   // #2262: each zone kind of the sport page opens the editor under it.
   const power = page.locator('#zoneOverview [data-zone-box="power"]');
   await power.locator("[data-zone-edit]").click();
-  await page.getByLabel("FTP (W)").fill("280");
+  await page.locator("#zoneEditor").getByLabel("FTP (W)").fill("280");
   await page.getByLabel("Zonenobergrenzen (% der FTP)").fill("50, 70, 85, 100, 115, 140, 999");
   await section.getByRole("button", { name: "Lokal speichern" }).click();
   const receipt = page.locator("#zoneReceipt");

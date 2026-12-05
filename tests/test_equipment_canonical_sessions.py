@@ -178,7 +178,7 @@ class EquipmentSessionTests(unittest.TestCase):
             table_reader=CanonicalTableReader,
             run_lthr=Mock(),
             load_inputs_changed=Mock(),
-            thresholds_changed=Mock(),
+            metric_export=Mock(),
             threshold_warnings=Mock(),
         )
         with patch.object(

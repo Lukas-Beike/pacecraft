@@ -196,7 +196,8 @@ class ZoneConfiguration:
     names the local estimate the athlete adopted its threshold from (#3273).
     ``garmin_limits`` marks a local configuration whose absolute limits an
     adoption copied from Garmin's whole-bpm floors, so the zone lookup rounds
-    them as Garmin's own (#4135).
+    them as Garmin's own (#4135). ``threshold_estimate`` holds the method and
+    session window of an adopted estimate as sorted (key, text) pairs (#4524).
     """
 
     metric: ZoneConfigurationMetric
@@ -214,6 +215,7 @@ class ZoneConfiguration:
     model: str | None = None
     threshold_origin: str | None = None
     garmin_limits: bool = False
+    threshold_estimate: tuple[tuple[str, str], ...] | None = None
 
     def __post_init__(self) -> None:
         require_instance(self.metric, ZoneConfigurationMetric, "metric")
@@ -268,6 +270,8 @@ def _require_local_marks(configuration: ZoneConfiguration, local: bool) -> None:
         or configuration.metric is not ZoneConfigurationMetric.HEART_RATE
     ):
         raise ValueError("garmin_limits marks local absolute heart-rate limits")
+    if configuration.threshold_estimate is not None and not local:
+        raise ValueError("threshold_estimate belongs to a local configuration")
 
 
 def _require_validity(valid_from: date | None, valid_until: date | None) -> None:

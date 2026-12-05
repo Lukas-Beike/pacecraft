@@ -189,6 +189,15 @@ class RunLthr:
             marked.append((str(row["local_id"]), {**cap, ORIGIN_KEY: origin}))
         return marked
 
+    def stale_runs(self, db: Any) -> set[str]:
+        """``resync`` of the active units from today (the receipt of a threshold
+        change counts the ones it makes stale, #4524)."""
+        payloads = [
+            {**(parse_payload(row["payload"]) or {}), "local_id": str(row["local_id"])}
+            for row in planning_store.active_units_from(db, self._today())
+        ]
+        return self.resync(db, payloads)
+
     def resync(self, db: Any, payloads: list[dict[str, Any]]) -> set[str]:
         """Run units linked at Garmin whose steps resolve differently than when pushed.
 
