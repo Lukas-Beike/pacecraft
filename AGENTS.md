@@ -123,7 +123,7 @@ Overview, setup and operations: `README.md`.
   (template), competition, plan unit; library/plan archive); no other
   delete/archive (incl. `replace: true`), conflict resolution, full resync,
   other syncs. Lesend and former `read_write` never write. No guard trusts the
-  client. Phone: Remote Control into his Claude Code.
+  client. Phone: Remote Control into their Claude Code.
 - Explicit current-data requests refresh through existing sync before coaching
   where supported; do not refresh every chat unconditionally.
 - Preserve explicit model selection; verify options/defaults against provider code
