@@ -34,6 +34,8 @@ EA_MIN_DAYS: Final = 5
 # Percent of body mass per week the 28-day weight line may fall before the note shows.
 LOSS_LIMIT_PCT_PER_WEEK: Final = 1.0
 DAYS_PER_WEEK: Final = 7
+# The 28-day line is not extended past three times its span (#4593).
+PROJECTION_MAX_DAYS: Final = 84
 
 
 def energy_availability(
@@ -89,6 +91,39 @@ def loss_rate(window: EnergyWindow) -> dict[str, Any] | None:
         "pct_per_week": pct,
         "limit_pct_per_week": LOSS_LIMIT_PCT_PER_WEEK,
         "fast": pct > LOSS_LIMIT_PCT_PER_WEEK,
+    }
+
+
+def goal_projection(
+    window: EnergyWindow, band_kcal: float, race: tuple[date, str] | None
+) -> dict[str, Any] | None:
+    """Where the 28-day weight line ends on the next A competition's day if it
+    keeps its pace, with its 95 % band (#4593); None without a race, with too
+    few weigh-ins, an unstable window or a race beyond ``PROJECTION_MAX_DAYS``.
+
+    The line's slope is the stored energy over the energy density. The band is
+    the deficit's band (the slope's, #3739) over the days from the line's centre
+    to the race: the line pivots about its centre, so the end's level is as
+    uncertain as the slope over half the span."""
+    store = window.store
+    if (
+        race is None
+        or store is None
+        or store.weight_date_end is None
+        or window.weighins < MIN_WEIGHINS
+        or store.days < MIN_WEIGHT_SPAN_DAYS
+        or not window.stable
+    ):
+        return None
+    ahead = (race[0] - store.weight_date_end).days
+    if not 0 < ahead <= PROJECTION_MAX_DAYS:
+        return None
+    density = energy_density(store.fat_share)
+    return {
+        "kg": round(store.weight_end_kg + store.kcal_per_day / density * ahead, 1),
+        "band_kg": round(band_kcal / density * (ahead + store.days / 2), 1),
+        "date": race[0].isoformat(),
+        "competition": race[1],
     }
 
 

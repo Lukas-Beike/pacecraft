@@ -130,6 +130,10 @@ class EnergySources:
     competition_days: Callable[[Any, date, date], Collection[date]] = field(
         default=lambda _db, _start, _end: ()
     )
+    # The next A competition's day and name from a day on (#4593).
+    next_race: Callable[[Any, date], tuple[date, str] | None] = field(
+        default=lambda _db, _day: None
+    )
 
 
 # A session this long makes a low carbohydrate day show on the scale (#4047).

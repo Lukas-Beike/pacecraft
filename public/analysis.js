@@ -2806,7 +2806,14 @@ function energyDeficitCard(read, key) {
     ...deficitGoalBar(card), deficitBoxes(card),
     h("p", { className: "energy-deficit-text" }, spent),
     intake ? h("p", { className: "energy-deficit-text", dataset: { estimatedIntake: read.estimated_intake.missing || "" } }, intake) : null,
+    ...(card.projection ? [h("p", { className: "energy-deficit-text", dataset: { goalProjection: "" } }, deficitProjection(card.projection)), ...energyGuardNotes(read)] : []),
     h("small", "energy-deficit-uncertainty", unsure));
+}
+
+// "bei diesem Tempo ≈ 71,8 kg (± 0,9) am 12.04. · Stadtlauf": the 4 weeks' line run to the next A competition
+// (#4593); it informs, it is no target, and the energy availability and loss rate notes stand beside it.
+function deficitProjection({ kg, band_kg: band, date, competition }) {
+  return `bei diesem Tempo ≈ ${deficitDecimal(kg)} kg (± ${deficitDecimal(band)}) am ${deficitDay(date)} · ${competition}`;
 }
 
 // "2.700 (2.500–2.900) kcal" for the text of an "i".

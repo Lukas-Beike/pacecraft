@@ -471,7 +471,7 @@ test("the week strip shows a bar per day with the cap mark, protected days in wo
   assert.equal(energyWeekCard({ goal: { goal: "lose", week: null } }), null);
 });
 
-const DEFICIT_CARD_FUNCTIONS = ["energyFatSharePrior", "energyFatShareRule", "DEFICIT_UNCERTAINTY", "DEFICIT_GOAL_STATUS", "deficitDecimal", "deficitSigned", "deficitDay", "deficitSpan", "deficitGoalBar", "deficitBoxes", "deficitText", "ESTIMATE_MISSING", "deficitIntake", "deficitSpanDays", "deficitFatBox", "ANALYSIS_PERIODS", "analysisPeriod", "verlaufPeriod", "verlaufHead", "energyKcalText", "energyFlaggedText", "energyDeficitCard"];
+const DEFICIT_CARD_FUNCTIONS = ["energyFatSharePrior", "energyFatShareRule", "DEFICIT_UNCERTAINTY", "DEFICIT_GOAL_STATUS", "deficitDecimal", "deficitSigned", "deficitDay", "deficitSpan", "deficitGoalBar", "deficitBoxes", "deficitText", "ESTIMATE_MISSING", "deficitIntake", "deficitSpanDays", "deficitFatBox", "ANALYSIS_PERIODS", "analysisPeriod", "verlaufPeriod", "verlaufHead", "energyKcalText", "energyFlaggedText", "deficitProjection", "energyGuardNotes", "energyDeficitCard"];
 
 test("Verlauf's deficit card: hero, goal marker, boxes and text agree, measured and the prior alone (#3548, #3555)", () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
@@ -520,6 +520,15 @@ test("Verlauf's deficit card: hero, goal marker, boxes and text agree, measured 
   // #3606: two lines, the facts the boxes lack.
   assert.equal(textOf(card.children[5]), "Echter Verbrauch: ≈ 3.800 kcal am Tag (Garmin: 3.100).");
   assert.equal(textOf(card.children[6]), "Unsicher vor allem: Fettanteil (Faustregel und Messungen).");
+  // #4593: the 4 weeks' line run to the next A competition, plain, before the uncertainty line, with the
+  // availability and loss rate notes beside it; the card has none of it without a projection.
+  const projection = { kg: 71.8, band_kg: 0.9, date: "2026-04-12", competition: "Stadtlauf" };
+  const projected = energyDeficitCard({ rows, deficit: { ...measured, projection }, loss_rate: { pct_per_week: 1.3, limit_pct_per_week: 1, fast: true } });
+  assert.equal(textOf(projected.children[6]), "bei diesem Tempo ≈ 71,8 kg (± 0,9) am 12.04. · Stadtlauf");
+  assert.equal(projected.children[6].dataset.goalProjection, "");
+  assert.match(textOf(projected.children[7]), /^Gewicht fällt 1,3 %\/Woche · schneller als 1 %$/);
+  assert.equal(textOf(projected.children[8]), "Unsicher vor allem: Fettanteil (Faustregel und Messungen).");
+  assert.equal(card.children.length, 7, "no projection, no line and no notes");
   // #3684: the prior follows Forbes at the current fat mass; the box and the sentence name it.
   const forbes = energyDeficitCard({ rows, deficit: { ...measured, fat_share: { share_pct: 63, prior_pct: 57, prior_source: "forbes", measured_pct: 28 } } });
   assert.match(textOf(forbes.children[4].children[2]), /Forbes 57 %, zu 28 % gemessen$/);

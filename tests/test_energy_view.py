@@ -43,6 +43,7 @@ from backend.nutrition.energy_view import (
     selected_day,
 )
 from backend.nutrition.energy_week import (
+    next_a_competition,
     notes_gap,
     protected_days,
     week_days,
@@ -1038,6 +1039,22 @@ class EnergyGoalTests(unittest.TestCase):
         )["goal"]
         self.assertEqual(("lose", 500), (goal["goal"], goal["goal_kcal"]))
 
+    def test_the_reader_asks_for_the_next_race_only_with_a_goal(self) -> None:
+        asked: list[date] = []
+
+        def next_race(_db: Any, day: date) -> None:
+            asked.append(day)
+
+        for profile, days in ((LOSE, [DAY3 + timedelta(days=1)]), ({}, [])):
+            asked.clear()
+            read_energy_view(
+                None,
+                replace(sources(), profile=lambda p=profile: p, next_race=next_race),
+                DAY3,
+                DAY1,
+            )
+            self.assertEqual(days, asked)
+
     def test_the_goal_check_signs_each_sources_miss_of_the_weighed_tdee(
         self,
     ) -> None:
@@ -1224,6 +1241,28 @@ class WeekScheduleTests(unittest.TestCase):
         found = protected_days(WEEK, key_units(units), set())
         self.assertEqual([WEEK[6]], list(found))
         self.assertEqual("Intervalle", found[WEEK[6]]["unit"]["name"])
+
+    def test_the_next_race_is_the_nearest_a_competition_from_the_day_on(self) -> None:
+        races = [
+            {"event_date": "2026-12-20", "priority": "A", "name": "Marathon"},
+            {"event_date": "2026-12-14", "priority": "A", "name": "Stadtlauf"},
+            {"event_date": "2026-12-01", "priority": "B", "name": "Cross"},
+            {"event_date": "2026-11-01", "priority": "A", "name": "Vorbei"},
+            {"event_date": "kaputt", "priority": "A", "name": "Ohne Datum"},
+        ]
+        today = date(2026, 12, 2)
+        self.assertEqual(
+            (date(2026, 12, 14), "Stadtlauf"), next_a_competition(races, today)
+        )
+        self.assertEqual(
+            (date(2026, 12, 14), "Stadtlauf"),
+            next_a_competition(races, date(2026, 12, 14)),
+        )
+        self.assertEqual(
+            (date(2026, 12, 20), "Marathon"),
+            next_a_competition(races, date(2026, 12, 15)),
+        )
+        self.assertIsNone(next_a_competition(races, date(2026, 12, 21)))
 
     def test_two_days_before_a_competition_take_no_deficit(self) -> None:
         # The race is on Saturday the 14th: Thursday (2 days) and Friday (1).
@@ -1546,6 +1585,53 @@ class DeficitCardTests(unittest.TestCase):
         )["deficit"]
         self.assertEqual((40, "in"), (hold["deficit_kcal"], hold["goal"]["status"]))
 
+    def test_the_goal_projection_runs_the_line_to_the_next_a_competition(self) -> None:
+        # #4593: 89.2 kg at the line's end less 565 kcal/day at 7,916 kcal/kg
+        # (share 0.80) over 30 days is 87.06; the deficit's band (t 2.101 x 120
+        # = 252 kcal/day, 0.0318 kg/day) over 30 days plus half the 28-day span.
+        store = MEASURED._replace(weight_date_end=END)
+        race = (END + timedelta(days=30), "Stadtlauf")
+
+        def card(
+            race: tuple[date, str] | None = race,
+            goal: dict[str, str] | None = LOSE,
+            **changes: Any,
+        ) -> Any:
+            latest = replace(window(END, 3800.0), **{"store": store, **changes})
+            view = energy_view(
+                inputs(), [*windows()[:-1], latest], garmin(), goal=goal, race=race
+            )
+            self.assertEqual(
+                view["deficit"]["projection"],
+                view["fit_scale"]["28d"]["deficit"]["projection"],
+            )
+            return view["deficit"]["projection"]
+
+        self.assertEqual(
+            {
+                "kg": 87.1,
+                "band_kg": 1.4,
+                "date": "2026-12-14",
+                "competition": "Stadtlauf",
+            },
+            card(),
+        )
+        # A rising line (400 kcal/day into the stores) adds 1.5 kg over 30 days.
+        rising = {"energy_goal": "build", "energy_goal_kcal": "300"}
+        self.assertEqual(
+            90.7,
+            card(goal=rising, store=store._replace(kcal_per_day=400.0))["kg"],
+        )
+        for name, hidden in {
+            "no A competition": card(race=None),
+            "race beyond 12 weeks": card(race=(END + timedelta(days=85), "Ferne")),
+            "race passed": card(race=(END, "Heute")),
+            "too few weigh-ins": card(weighins=7),
+            "unstable window": card(stable=False),
+        }.items():
+            with self.subTest(name):
+                self.assertIsNone(hidden)
+
     def test_the_deficit_follows_the_selected_period(self) -> None:
         # #3704: a steady loss of 0.1 kg a day prices at 0.1 x 7,154 kcal/kg (the
         # 70 % rule of thumb) = 715 kcal a day over every period. 4 weeks price
@@ -1682,6 +1768,7 @@ class DeficitCardTests(unittest.TestCase):
                 "expenditure_missing": None,
                 "device_total_kcal": 3120,
                 "goal": None,
+                "projection": None,
             },
             card,
         )

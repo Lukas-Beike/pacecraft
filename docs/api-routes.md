@@ -587,7 +587,11 @@ null), `device_total_kcal` and `goal` (`goal`, `goal_kcal`, `effective_kcal`
 and for other goals; #4580) and
 `status` `in` within 150 kcal per day of the aim either way, else
 `under` or `over`, and `distance` `near` (within 150), `mid` (within
-350) or `far` (#3606); null without a goal), `estimated_intake` (#3604;
+350) or `far` (#3606); null without a goal), `projection` (#4593; the
+28-day weight line run to the next A competition: `kg` with `band_kg`,
+its 95 % band, `date` and `competition`; only for 4 weeks with an energy
+goal, null without an A competition within 84 days or enough data),
+`estimated_intake` (#3604;
 null with enough logged days or without a store): `kcal` with its 95 %
 `band_kcal` (the calibrated Katch-McArdle expenditure less the stored
 energy, both null when `missing` names why: `calibration`,
