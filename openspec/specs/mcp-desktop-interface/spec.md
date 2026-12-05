@@ -409,6 +409,26 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_product_gaps_fill_as_one_capped_bulk_that_undoes_from_its_snapshot`
 - `tests/test_mcp_writes.py:McpWriteTests.test_only_the_favorite_action_of_the_product_tool_is_offered`
 
+### Requirement: MD24 Unit refinement over MCP
+The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4596) `classify_calendar_event`, `split_activity_session`, `merge_activity_sessions` and `rename_activity_route`, each as one budgeted write of its tool's domain with a receipt and never a delete: `delete_activity_session` stays in the app, and a classification that removes decisions is denied (`MCP_FULL_NO_CLEAR`).
+
+#### Scenario: Classification
+- **WHEN** a `full` credential classifies one occurrence of an event with `impact` block, short, easy or none
+- **THEN** the decision is stored with a receipt and one planning write, while `impact` null and `series` true are denied with `impact_not_confirmed` and the stored decisions stay
+
+#### Scenario: Undo of a decision and a route name
+- **WHEN** a turn holds a calendar decision or a route rename, which are no change-history records
+- **THEN** the turn is listed without whole-turn undo, while split and merge are history records with undo
+
+#### Scenario: Sessions and route
+- **WHEN** a `full` credential splits a recording off a session, merges two sessions or renames a route
+- **THEN** each is one profile write with a receipt (split and merge undoable), and deleting a session is denied and writes nothing
+
+Evidence:
+- `backend/coach/write_gate.py:MCP_FULL_NO_CLEAR`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_calendar_event_is_classified_but_its_decision_is_never_cleared`
+- `tests/test_mcp_writes.py:McpWriteTests.test_sessions_are_split_merged_and_a_route_renamed_without_a_delete`
+
 ### Requirement: MD13 MCP results under the client's output cap
 The system SHALL keep every MCP read result under 60,000 characters (about 20,000 tokens at 3 characters each, below Claude Code's default `MAX_MCP_OUTPUT_TOKENS` of 25,000), so a locked-down client that may not read spill files gets the whole answer; per-sample streams SHALL be omitted by default, every omitted part SHALL name the section and page that read it, and the in-app Coach's results SHALL stay unchanged (#4401).
 

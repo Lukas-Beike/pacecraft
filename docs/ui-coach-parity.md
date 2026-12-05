@@ -73,9 +73,9 @@ that added a row conflicted on it (#4092).
 | Activities | Save or edit activity feedback and purpose | Session details `POST /api/activities/{id}/feedback` | `save_activity_feedback` | receipt, undo | both | |
 | Activities | Clear activity feedback | Session details `POST /api/activities/{id}/feedback` | `delete_activity_feedback` | receipt, undo | UI only | |
 | Activities | Confirm a session bundle | Session details `POST /api/activities/{id}/session` | `confirm_activity_session` | receipt, undo | both | |
-| Activities | Split or merge a session bundle | Session details `POST /api/activities/{id}/session` | `split_activity_session`, `merge_activity_sessions` | receipt, undo | UI only | |
+| Activities | Split or merge a session bundle | Session details `POST /api/activities/{id}/session` | `split_activity_session`, `merge_activity_sessions` | receipt, undo | both | |
 | Activities | Delete a session bundle | Session details `POST /api/activities/{id}/session` (`delete`) | `delete_activity_session` | delete confirmation, undo | UI only | |
-| Activities | Rename a recognised route | Session details `POST /api/routes/rename` | `rename_activity_route` | receipt | UI only | |
+| Activities | Rename a recognised route | Session details `POST /api/routes/rename` | `rename_activity_route` | receipt (no undo: the route index is no history record) | both | |
 | Equipment | Read equipment, usage, rules and sensors | Mehr › Ausrüstung `GET /api/analysis/training-records` | `read_training_records` | — | both | |
 | Equipment | Create, edit or retire equipment | Mehr › Ausrüstung `POST /api/equipment` | `save_equipment` | receipt, undo; retiring needs a confirmed request (over MCP it stays in the UI) | both | |
 | Equipment | Record maintenance | Mehr › Ausrüstung `POST /api/equipment/maintenance` | `log_equipment_maintenance` | receipt, undo | both | |
@@ -112,7 +112,7 @@ that added a row conflicted on it (#4092).
 | Body | Remove a skinfold measurement | Körper `PUT /api/body/skinfolds/remove` | `delete_skinfolds` | delete confirmation | UI only | |
 | Check-ins | Enter or correct the daily check-in | Kalender today "Check-in" `GET /api/checkins`, `POST /api/checkins` | `save_checkin` | receipt, undo | both | |
 | Check-ins | Report illness or wellness from the infection hint | Kalender day `POST /api/infection-hint/ill`, `POST /api/infection-hint/well` | `save_checkin` | receipt, undo | both | |
-| Calendar | Classify an external calendar event | Kalender "Einordnen" `POST /api/external-calendar/decisions` | `classify_calendar_event` | receipt | UI only | |
+| Calendar | Classify an external calendar event | Kalender "Einordnen" `POST /api/external-calendar/decisions` | `classify_calendar_event` | receipt (no undo: a decision is no history record); removing a decision (`impact` null) and a series decision stay in the UI | both | |
 | Syncs | Refresh calendars, Garmin, Wahoo and weather | Sync buttons `POST /api/external-calendar/sync`, `POST /api/garmin/sync`, `POST /api/wahoo/sync`, `POST /api/weather/sync`, `POST /api/analysis/refresh`, `POST /api/nutrition/refresh` | `start_provider_refresh` | — | both | |
 | Syncs | Read sync state and job results | Status strip `GET /api/sync/status`, `GET /api/sync/jobs/{id}` | `get_sync_job` | over MCP only at "Schreibend" and only the jobs an MCP call queued | both | |
 | Syncs | Send planned units to Intervals.icu or Garmin | Kalender week sync `POST /api/sync/jobs` (`plan_push`) | `start_intervals_plan_sync`, `push_strength_to_garmin` (`push`) | named sync | both | |

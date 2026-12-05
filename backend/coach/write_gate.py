@@ -135,6 +135,10 @@ MCP_FULL_ILLNESS_ACTIONS: dict[str, frozenset[str]] = {
 # A full credential's plan sync names the units it sends: no all_pending sweep
 # and no calendar repair (#4402).
 MCP_SYNC_SCOPES = frozenset({"created", "selected"})
+# A field a full credential may not leave null (#4596): null removes the stored
+# calendar decision, and a series decision (series true) the occurrence
+# decisions of its event; both stay in the app.
+MCP_FULL_NO_CLEAR: dict[str, str] = {"classify_calendar_event": "impact"}
 _PLAN_SCOPE = "training_plan:"
 # The removing spellings a full credential may use, by tool (#4432): a delete
 # change of a planned unit in a training patch, a library archive, a plan
@@ -969,7 +973,17 @@ def _mcp_full_denial(
         return "impact_not_confirmed"
     if tool_name == "start_intervals_plan_sync" and not _names_its_units(arguments):
         return "mcp_sync_scope"
-    return None
+    return "impact_not_confirmed" if _clears_decisions(tool_name, arguments) else None
+
+
+def _clears_decisions(tool_name: str, arguments: Mapping[str, Any] | None) -> bool:
+    """Whether a full call would remove stored decisions (#4596): its field is
+    null, or a series decision deletes the occurrence decisions of its event."""
+    field = MCP_FULL_NO_CLEAR.get(tool_name)
+    if field is None:
+        return False
+    values = arguments or {}
+    return values.get(field) is None or values.get("series") is True
 
 
 def _named_removal(tool_name: str, arguments: Mapping[str, Any] | None) -> bool:

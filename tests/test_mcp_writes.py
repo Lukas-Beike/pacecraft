@@ -16,13 +16,16 @@ from zoneinfo import ZoneInfo
 from support import (
     canonical_backfill_stopped,
     isolated_server,
+    mark_tables_serving,
     metric_export_stopped,
     reset_application_state,
     store_garmin_activities,
 )
+from test_feedback_session_identity import ZONE, ingest_wahoo, wahoo_row
 
 import server
 from backend import change_history
+from backend.activities.route_store import save_index
 from backend.canonical.first_threshold import ORIGIN_ESTIMATED, ORIGIN_MEASURED
 from backend.canonical.vocabulary import (
     RemoteEntityKind,
@@ -44,6 +47,7 @@ from backend.http_api.route_table import RouteRequest
 from backend.nutrition.food_database import FoodDatabaseService
 from backend.planning import plan_guard_service
 from backend.planning.competitions import COMPETITION_EXTERNAL_PREFIX
+from backend.sync import canonical_ingest
 from backend.sync.competitions import CompetitionSyncReconciler
 from backend.sync.reconcile import PlannedUnitSyncStateWriter
 
@@ -995,6 +999,151 @@ class McpWriteTests(unittest.TestCase):
                 (product,),
             ).fetchone()
         self.assertEqual(("active", 1), (row["status"], row["favorite"]))
+
+    def test_a_calendar_event_is_classified_but_its_decision_is_never_cleared(
+        self,
+    ) -> None:
+        # #4596: Einordnen is a planning write with a receipt; null and a
+        # series remove decisions, which stays in the app.
+        start = "2026-09-10T18:00:00"
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "INSERT INTO external_calendar_events VALUES "
+                "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("e1", "uid-team", "Synthetic team evening", start[:10], start,
+                 "2026-09-10T20:00:00", 120, 0, 1, 0, 0, 0, "updated"),
+            )  # fmt: skip
+
+        def classify(impact: str | None) -> dict[str, Any]:
+            return self.call(
+                "classify_calendar_event",
+                {
+                    "name": "Synthetic team evening",
+                    "start_local": start,
+                    "impact": impact,
+                    "_request": _request(["local_calendar"]),
+                },
+            )
+
+        def stored() -> list[Any]:
+            with server.database_manager().reader() as db:
+                return [
+                    (row["uid"], row["impact"])
+                    for row in db.execute(
+                        "SELECT uid, impact FROM external_calendar_decisions"
+                    )
+                ]
+
+        decided = classify("short")
+        self.assertTrue(decided["ok"], decided)
+        self.assertTrue(decided["receipt"]["labels"])
+        self.assertEqual([("uid-team", "short")], stored())
+        self.assertEqual(
+            {"writes": 1, "records": 1}, _state()["daily"]["domains"]["planning"]
+        )
+        cleared = classify(None)
+        self.assertEqual("impact_not_confirmed", cleared["gate_reason"])
+        # A series decision would delete the event's occurrence decisions.
+        series = self.call(
+            "classify_calendar_event",
+            {
+                "name": "Synthetic team evening",
+                "start_local": start,
+                "impact": "none",
+                "series": True,
+                "_request": _request(["local_calendar"]),
+            },
+        )
+        self.assertEqual("impact_not_confirmed", series["gate_reason"])
+        self.assertEqual([("uid-team", "short")], stored())
+
+    def test_sessions_are_split_merged_and_a_route_renamed_without_a_delete(
+        self,
+    ) -> None:
+        # #4596: the bundle of a double-recorded ride is split and merged back,
+        # a recognised route is renamed; deleting a session stays in the app.
+        mark_tables_serving(server)
+        garmin = {
+            "synced_at": "2026-09-06T12:00:00+00:00",
+            "activities": [
+                {
+                    "activityId": 7101,
+                    "activityType": {"typeKey": "cycling"},
+                    "startTimeLocal": "2026-09-06 10:00:00",
+                    "duration": 3600.0,
+                    "distance": 30000.0,
+                }
+            ],
+        }
+        with server.database_manager().unit_of_work() as db:
+            ingest_wahoo(
+                db,
+                [
+                    wahoo_row(
+                        "7001", starts="2026-09-06T08:00:00.000Z", distance="30000"
+                    )
+                ],
+            )
+            canonical_ingest.ingest_garmin_payload(db, garmin, zone=ZONE)
+        sessions = server.ATHLETE_DATA.session_corrections()
+        with server.database_manager().read_snapshot() as db:
+            first = db.execute(
+                "SELECT activity_id FROM activity_sessions WHERE state='active'"
+            ).fetchone()["activity_id"]
+
+        def members() -> list[dict[str, Any]]:
+            return (sessions.bundle(first) or {})["members"]
+
+        member = next(m["session_id"] for m in members() if m["session_id"] != first)
+        request = _request(["local_activity_session"])
+        split = self.call(
+            "split_activity_session",
+            {
+                "payload": {"activity_id": first, "member_id": member},
+                "_request": request,
+            },
+        )
+        self.assertEqual("split", split["status"], split)
+        self.assertTrue(split["receipt"]["undoable"])
+        merged = self.call(
+            "merge_activity_sessions",
+            {
+                "payload": {"activity_id": first, "other_id": member},
+                "_request": request,
+            },
+        )
+        self.assertEqual("merged", merged["status"], merged)
+        self.assertTrue(merged["receipt"]["undoable"])
+        self.assertEqual(2, len(members()))
+        with server.database_manager().unit_of_work() as db:
+            save_index(
+                server.KEY_VALUE_REPOSITORY,
+                db,
+                {
+                    "next": 2,
+                    "routes": {"r1": {"name": None, "ref": ""}},
+                    "sessions": {},
+                },
+            )
+        renamed = self.call(
+            "rename_activity_route",
+            {
+                "payload": {"route_id": "r1", "name": " Deichrunde "},
+                "_request": request,
+            },
+        )
+        self.assertEqual(("r1", "Deichrunde"), (renamed["route_id"], renamed["label"]))
+        self.assertTrue(renamed["receipt"]["labels"])
+        # Deleting a session stays in the app and writes nothing.
+        deleted = self.call(
+            "delete_activity_session",
+            {"payload": {"activity_id": first}, "_request": request},
+        )
+        self.assertFalse(deleted["ok"])
+        self.assertEqual(
+            {"writes": 3, "records": 3}, _state()["daily"]["domains"]["profile"]
+        )
+        self.assertEqual(2, len(members()))
 
     def test_an_illness_finding_is_never_overridden_over_mcp(self) -> None:
         seen = []
