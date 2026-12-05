@@ -2,6 +2,7 @@
 
 import io
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -205,7 +206,15 @@ class GuardShellTests(unittest.TestCase):
                     self.assertEqual(hook["timeout"], 10)
         scripts = {Path(h["args"][0]).name for h in hooks} - {"graphify_local.py"}
         self.assertEqual(scripts, set(smoke))
+        # The prerequisite the hooks start from; the argv above runs this interpreter.
+        self.assertIsNotNone(shutil.which("python"), "python must be on PATH")
         with tempfile.TemporaryDirectory() as elsewhere:
+            # The Graphify SessionStart worker starts from a foreign directory too.
+            worker = hook_argv("graphify_local.py") + ["update", "--help"]
+            result = subprocess.run(
+                worker, capture_output=True, check=False, cwd=elsewhere
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
             for script, (payload, code) in smoke.items():
                 with self.subTest(script=script):
                     result = subprocess.run(
