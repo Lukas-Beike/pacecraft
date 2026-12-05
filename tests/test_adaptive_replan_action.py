@@ -19,11 +19,16 @@ ID = "12345678-1234-5678-1234-567812345678"
 class _Manager:
     def __init__(self) -> None:
         self.entered = 0
+        self.open = False
 
     @contextmanager
     def unit_of_work(self):
         self.entered += 1
-        yield
+        self.open = True
+        try:
+            yield
+        finally:
+            self.open = False
 
 
 class AdaptiveReplanActionTests(unittest.TestCase):
@@ -98,8 +103,10 @@ class AdaptiveReplanActionTests(unittest.TestCase):
             order.append(f"local:{self.manager.entered}")
             or {"status": "applied", "id": ID}
         )
+        # The remote write runs only once the local unit of work has closed.
         self.sync.complete.side_effect = lambda *_a, **_k: (
-            order.append("complete") or {"status": "ok", "id": ID}
+            order.append(f"complete:{'open' if self.manager.open else 'closed'}")
+            or {"status": "ok", "id": ID}
         )
 
         self.service.apply(ID, sync_illness_to_intervals=True)
@@ -107,7 +114,7 @@ class AdaptiveReplanActionTests(unittest.TestCase):
         self.sync.complete.assert_called_once_with(
             {"status": "applied", "id": ID}, sync_illness_to_intervals=True
         )
-        self.assertEqual(["local:1", "complete"], order)
+        self.assertEqual(["local:1", "complete:closed"], order)
 
     def test_the_real_sync_writes_the_pause_days_once_and_off_never_calls_the_writer(
         self,

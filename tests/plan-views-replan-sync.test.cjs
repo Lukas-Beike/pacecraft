@@ -5,23 +5,25 @@ const { extractFunctions, fakeDocument, textOf } = require("./frontend-harness.c
 // #4646: the "Plananpassung" card of an illness pause sends it to Intervals.icu only with the athlete's switch.
 const NAMES = ["replanApplyBody", "replanSyncNote", "applyReplan", "plannedReplanCard", "replanReceiptLine", "replanRow", "replanMinutes", "REPLAN_TRIGGER_LABELS", "MOVE_DAY_FORMAT", "replanCheckButton", "replanDismissed", "dismissedReplanId", "replanReceipt", "replanChecked", "REPLAN_UNDO_KEY"];
 
-function loadCard(latestReplan, answer) {
+function loadCard(latestReplan, answer, { intervals = true } = {}) {
   const requests = [];
-  const state = { data: { planning: { latest_replan: latestReplan } } };
+  const undos = [];
+  const state = { data: { planning: { latest_replan: latestReplan }, configured: { intervals } } };
   const context = extractFunctions("plan-views.js", NAMES, {
     document: fakeDocument(),
     state,
     $: () => ({}),
-    api: async (path, options) => { requests.push({ path, body: JSON.parse(options.body) }); return answer; },
+    providerIds: () => ({ intervals: "intervals" }),
+    api: async (path, options) => { requests.push({ path, body: JSON.parse(options.body), timeoutMs: options.timeoutMs }); return answer; },
     dateLabel: (value) => `d:${value}`,
     dateFromKey: (value) => new Date(`${value}T12:00:00Z`),
     announcePlanChange() {},
     appendPlanNotes() {},
-    batchUndoButton: () => "",
+    batchUndoButton: (_changes, _status, undone) => { undos.push(undone); return ""; },
     renderPlanned() {},
     localStorage: { getItem: () => "", setItem() {} },
   });
-  return { context, requests };
+  return { context, requests, undos };
 }
 
 const changes = [{ date: "2026-12-07", name: "Lauf", blocking_triggers: ["illness"], before: { duration_minutes: 55 }, after: { duration_minutes: 0 } }];
@@ -41,6 +43,22 @@ test("the switch is part of an illness pause card only, off by default", () => {
   // An already approved pause needs no sync of its own.
   const approved = loadCard({ ...illness, illness_pause: { ...illness.illness_pause, approved: true } }, {}).context.plannedReplanCard();
   assert.equal(switchOf(approved), undefined);
+  // Without an Intervals.icu key the send could only fail: no switch.
+  assert.equal(switchOf(loadCard(illness, {}, { intervals: false }).context.plannedReplanCard()), undefined);
+});
+
+test("undoing a sent pause says the pause stays at Intervals.icu", async () => {
+  const sent = { status: "ok", updated: 1, changes: [{ id: "c1" }], illness_pause: illness.illness_pause, intervals_sync: { status: "ok", synced: 3 } };
+  for (const [sync, expected] of [[sent.intervals_sync, "Zurückgenommen. Die Krankheitspause bleibt in Intervals.icu."], [undefined, "Zurückgenommen."]]) {
+    const { context, undos } = loadCard(illness, { ...sent, intervals_sync: sync });
+    const card = context.plannedReplanCard();
+    if (sync) switchOf(card).checked = true;
+    buttonOf(card, "Übernehmen").fire("click");
+    await new Promise((resolve) => setImmediate(resolve));
+    context.plannedReplanCard();
+    undos.at(-1)();
+    assert.equal(textOf(context.plannedReplanCard()), expected);
+  }
 });
 
 test("Übernehmen sends the Intervals.icu field only with the switch on", () => {
@@ -49,7 +67,8 @@ test("Übernehmen sends the Intervals.icu field only with the switch on", () => 
     const card = context.plannedReplanCard();
     switchOf(card).checked = on;
     buttonOf(card, "Übernehmen").fire("click");
-    assert.deepEqual(requests, [{ path: "/api/planning/replan/apply", body: expected }]);
+    // The send runs inside the request, so it gets the server's provider time.
+    assert.deepEqual(requests, [{ path: "/api/planning/replan/apply", body: expected, timeoutMs: on ? 55_000 : undefined }]);
   }
 });
 

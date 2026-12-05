@@ -306,6 +306,8 @@ test("@responsive the replan card of an illness pause sends it to Intervals.icu 
   await openApp(page, request, "/#plan/overview");
   const day = new Date(Date.parse(`${todayIn("UTC")}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
   await page.evaluate((date) => {
+    // The switch is offered only with an Intervals.icu key; the fixture has none, so the state says one is set.
+    state.data.configured = { ...state.data.configured, [providerIds().intervals]: true };
     state.data.planning = { ...state.data.planning, latest_replan: {
       id: "p1", status: "preview",
       illness_pause: { approved: false, start_date: date, end_date: date },
