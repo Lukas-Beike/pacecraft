@@ -208,6 +208,8 @@ test("@responsive Analyse shows recurring sessions after the profile cards and n
   await expect(running.getByRole("heading", { name: /5 × 1000 m @ 4:10 \/km/ })).toContainText("Garmin");
   await expect(running.locator("tbody tr").first()).toHaveText(/14\.11\.2026\s*4:06 \/km · Abfall 1,1 %/);
   await expect(page.locator("#cyclingRecurringSessions")).toBeHidden();
+  // Without marked runs the control-run card stays out (#4590).
+  await expect(page.locator("#runningControlRuns")).toBeHidden();
   // The trends read waits for the profile cards' answer, so it never holds them up.
   expect(order.indexOf(`request ${TRENDS}`)).toBeGreaterThan(order.indexOf("response power"));
 
@@ -217,6 +219,36 @@ test("@responsive Analyse shows recurring sessions after the profile cards and n
   await expect(cycling.locator("tbody tr").first()).toHaveText(/12\.11\.2026\s*252 W · Abfall 0,9 %/);
   await expect(page.locator("#runningRecurringSessions")).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+});
+
+// The runs of units marked Kontrolllauf (#4590): points per route and a list, only on Laufen; fixed dates.
+const CONTROL_RUNS = { method: "control-run-series-v1", routes: [
+  { route_id: "r1", label: "Mainufer-Runde", heart_rate_band_bpm: [140, 149], points: [["2026-10-12", 331, 14], ["2026-10-26", 326, 11], ["2026-12-03", 312, 1]].map(([date, pace, temp]) => (
+    { date, activity_id: `act_c${date}`, band_pace_s_per_km: pace, avg_pace_s_per_km: pace + 4, avg_hr_bpm: 146, temperature_c: temp })) },
+  { route_id: null, label: null, heart_rate_band_bpm: null, points: [{ date: "2026-11-29", activity_id: "act_c9", band_pace_s_per_km: null, avg_pace_s_per_km: 340, avg_hr_bpm: 147, temperature_c: 3 }] },
+] };
+
+test("@responsive Analyse › Laufen shows the control runs as points per route and a list, and no other tab does", async ({ page }) => {
+  await mockReports(page);
+  await page.route(`**${TRENDS}`, (route) => route.fulfill({ json: { ...TRENDS_PAYLOAD, control_runs: CONTROL_RUNS } }));
+  await waitForInitialState(page);
+  await routeTo(page, "#analysis/running");
+  const card = page.locator("#runningControlRuns");
+  await expect(card.getByRole("heading", { name: "Kontrollläufe" })).toBeVisible();
+  const route = card.locator("[data-control-run-route='r1']");
+  await expect(route.getByRole("heading", { name: /Mainufer-Runde/ })).toContainText("3 Läufe");
+  await expect(route.getByRole("img", { name: /Pace der Kontrollläufe Mainufer-Runde bei 140 bis 149 Schlägen pro Minute, von 5:31 auf 5:12/ })).toBeVisible();
+  await expect(route.locator("circle")).toHaveCount(3);
+  await expect(route.locator("path, polyline")).toHaveCount(0);
+  await expect(route.locator("li").first()).toHaveText(/03\.12\.\s*5:12 \/km\s*bei 140–149 bpm\s*1 °C/);
+  const unrouted = card.locator("[data-control-run-route='']");
+  await expect(unrouted.getByRole("heading", { name: /Ohne Strecke/ })).toContainText("1 Lauf");
+  await expect(unrouted.locator("svg")).toHaveCount(0);
+  await expect(unrouted.locator("li")).toHaveText(/29\.11\.\s*5:40 \/km\s*Ø 147 bpm\s*3 °C/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+
+  await routeTo(page, "#analysis/cycling");
+  await expect(card).toBeHidden();
 });
 
 test("@responsive a failed trends read shows a retry on Laufen and on Radfahren", async ({ page }) => {

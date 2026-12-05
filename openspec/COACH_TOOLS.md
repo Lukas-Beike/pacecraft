@@ -179,6 +179,7 @@ effect `local_write`; gate domain `planning`; plan checked; records counted from
 - `changes[].hr_cap.source`* (string; one of `"default"`, `"measured"`, `"estimated"`)
 - `changes[].key_session` (boolean/null)
 - `changes[].template_id` (string/null)
+- `changes[].tags` (array of string; ≤10 items; each ≥1 chars; each ≤40 chars)
 - `expected_revision` (integer)
 
 ### `apply_training_patch`
@@ -226,6 +227,7 @@ effect `local_write`; gate domain `planning`; plan checked; records counted from
 - `changes[].hr_cap.source`* (string; one of `"default"`, `"measured"`, `"estimated"`)
 - `changes[].key_session` (boolean/null)
 - `changes[].template_id` (string/null)
+- `changes[].tags` (array of string; ≤10 items; each ≥1 chars; each ≤40 chars)
 - `workouts` (array; ≥0 items; ≤366 items)
 - `workouts[].date`* (string)
 - `workouts[].starts_at_local`* (string/null)
@@ -469,7 +471,7 @@ effect `read`.
 - `days` (integer; one of `7`, `28`, `42`, `56`, `84`)
 - `since_last_test` (boolean)
 - `sport` (string; ≤40 chars)
-- `sections` (array of string; ≥1 items; ≤10 items; unique items; each one of `"report"`, `"progress"`, `"block_review"`, `"endurance"`, `"power_profiles"`, `"records"`, `"tag_impact"`, `"season"`, `"comparisons"`, `"body_history"`, `"sleep_timing_variability"`)
+- `sections` (array of string; ≥1 items; ≤10 items; unique items; each one of `"report"`, `"progress"`, `"block_review"`, `"endurance"`, `"power_profiles"`, `"records"`, `"tag_impact"`, `"season"`, `"comparisons"`, `"body_history"`, `"sleep_timing_variability"`, `"control_runs"`)
 
 ### `list_change_history`
 

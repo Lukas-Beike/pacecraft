@@ -422,6 +422,7 @@ class CoachActivityReadToolService:
                 ),
                 "comparisons": self._report_services.records.comparisons,
                 "body_history": self._report_services.derived.body_history,
+                "control_runs": lambda: self._report_services.profiles.control_runs(),
                 # The Coach context's summary plus each series' last 14 nights.
                 "sleep_timing_variability": lambda: coach_sleep_timing_projection(
                     self._report_services.derived.sleep_timing_variability(),
@@ -1193,6 +1194,7 @@ def _report_sections(arguments: dict[str, Any]) -> list[str]:
         "comparisons",
         "body_history",
         "sleep_timing_variability",
+        "control_runs",
     }
     if (
         not isinstance(sections, list)

@@ -27,7 +27,7 @@ from backend.canonical.activity_summary import (
 from backend.canonical.change_detail import weekday
 from backend.canonical.domain_records import ZoneConfiguration
 from backend.canonical.labels import PURPOSE_LABELS_DE
-from backend.canonical.planning_fields import HR_CAP, SESSION_FOCUS
+from backend.canonical.planning_fields import HR_CAP, SESSION_FOCUS, TAGS
 from backend.canonical.planning_fields import PLANNED_INTENSITY as INTENSITY
 from backend.canonical.planning_fields import PLANNED_LOAD as TRAINING_LOAD
 from backend.canonical.vocabulary import (
@@ -1394,6 +1394,7 @@ def compact_coach_local_planned_workout(
             SESSION_FOCUS,
             "status",
             "sync_status",
+            TAGS,
         ),
     )
     # The defaults are named once in the source policy (#4286).

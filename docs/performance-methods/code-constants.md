@@ -78,6 +78,9 @@ every named number the code fixes. A test fails when it is out of date.
 | `PENDING_STATUS` | `'Daten werden vorbereitet'` | `backend/performance/context.py` |  |
 | `STORED_PROVIDERS_SOURCE` | `'Gespeicherte Provider-Daten'` | `backend/performance/context.py` | The source of a context built from the stored provider values. |
 | `LT1_HISTORY_WEEKS` | `12` | `backend/performance/context.py` | The threshold charts' twelve calendar weeks (#2693). |
+| `METHOD` | `'control-run-series-v1'` | `backend/performance/control_runs.py` |  |
+| `SERIES_DAYS` | `365` | `backend/performance/control_runs.py` |  |
+| `SCOPE` | `'Runs done for a planned unit marked control_run, as single points per route; an unplanned run ca... (sha256 75747578)` | `backend/performance/control_runs.py` |  |
 | `METHOD_ID` | `'critical-power-speed'` | `backend/performance/critical_power.py` |  |
 | `METHOD_VERSION` | `3` | `backend/performance/critical_power.py` |  |
 | `WINDOW_DAYS` | `28` | `backend/performance/critical_power.py` |  |

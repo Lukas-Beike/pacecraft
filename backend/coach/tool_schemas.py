@@ -19,7 +19,7 @@ from backend.athlete.checkins import (
 )
 from backend.athlete.equipment import RULE_KINDS
 from backend.athlete.profile import BODY_FIELDS, COACH_READ_ONLY_FIELDS
-from backend.canonical.planning_fields import FOCUS_LABELS_DE
+from backend.canonical.planning_fields import CONTROL_RUN_TAG, FOCUS_LABELS_DE
 from backend.canonical.vocabulary import ProviderId, Sport
 from backend.db.repositories import NUTRIENT_COLUMNS
 from backend.nutrition.catalog import (
@@ -124,6 +124,16 @@ SESSION_FOCUS_SCHEMA: dict[str, Any] = {
     "type": ["string", "null"],
     "enum": [*ALL_FOCI, None],
     "description": _FOCUS_DESCRIPTION,
+}
+TAGS_SCHEMA: dict[str, Any] = {
+    "type": "array",
+    "maxItems": 10,
+    "items": {"type": "string", "minLength": 1, "maxLength": 40},
+    "description": (
+        "Update only: local labels of the unit, replacing the list; [] clears. "
+        f"The tag {CONTROL_RUN_TAG} marks a control run (an easy run at a fixed "
+        "heart rate on one route)."
+    ),
 }
 _EXERCISE_PROPERTIES: dict[str, Any] = {
     "name": {"type": "string", "minLength": 1, "maxLength": 80},
@@ -555,7 +565,7 @@ def build_structured_tool_schemas(
         ),
         _canonical_coach_tool(
             "get_training_report",
-            "Read selected deterministic local analyses shown in the Analysis UI. Default section report includes coverage, previous period, recorded sensor zones, local plan execution and the session-RPE load (AU) per session, day, week and sport with its rated-session coverage and RPE sources. Select progress alone for per-ISO-week trends of run, ride and strength (sessions, duration, training load, commute_sessions and commute_duration_s already counted in sessions and duration, session-RPE AU, 3-zone low/moderate/high time approximated from recorded power or HR zones, local plan compliance, coverage) plus equal_effort (output per heart beat of steady runs and rides, earlier versus later half), run pace at heart rate, CTL and ride power and run speed mean-max change over the window; it uses whole Monday-based weeks, days 7, 28, 42, 56 or 84 (default 42); 42, 56 and 84 are only valid for progress or block_review. Select block_review alone for the progress review of a period with its plan (default: the last 4 whole weeks; start and days 28, 42, 56 or 84 choose another period): planned versus completed volume, compliance, intensity distribution against training_model and key sessions per sport, the performance trend, session-RPE and check-in signals, athlete feedback notes and short lessons for the next plan; descriptive only. Select endurance, power_profiles, records (all-time records as in Analyse › Rekorde: best power per duration, best running times per distance and the farthest, longest and highest single ride and run, each with date and activity_id; power_profiles keeps 90 days), tag_impact, season, comparisons, body_history (weight, body fat, W/kg history) or sleep_timing_variability only when relevant. sleep_timing_variability reports per source the median sleep onset and wake clock-time deviations from the athlete's own earlier nights and each of the last 14 nights (points_14); it is not the Sleep Regularity Index. power_profiles includes critical_power, an experimental Critical Power/Speed model estimate with its efforts and sensitivity; effort_context race marks a race effort, and commutes, warm-ups and cool-downs are not in the bests, curves, fits or the equal-effort and pace-at-heart-rate trends; never present CP or CS as FTP, threshold or zone boundary, nor W′ or D′ as measured capacity. power_profiles also lists power_meter_changes, the days a sport's power meter changed; do not compare CP, FTP or bests across such a day without saying so. Describe observed values; make no diagnosis and derive no training clearance or change from an isolated deviation. Does not refresh providers, archive reports or change planning. Treat incomplete periods and missing loads as unknown; do not infer rest from absent records.",
+            "Read selected deterministic local analyses shown in the Analysis UI. Default section report includes coverage, previous period, recorded sensor zones, local plan execution and the session-RPE load (AU) per session, day, week and sport with its rated-session coverage and RPE sources. Select progress alone for per-ISO-week trends of run, ride and strength (sessions, duration, training load, commute_sessions and commute_duration_s already counted in sessions and duration, session-RPE AU, 3-zone low/moderate/high time approximated from recorded power or HR zones, local plan compliance, coverage) plus equal_effort (output per heart beat of steady runs and rides, earlier versus later half), run pace at heart rate, CTL and ride power and run speed mean-max change over the window; it uses whole Monday-based weeks, days 7, 28, 42, 56 or 84 (default 42); 42, 56 and 84 are only valid for progress or block_review. Select block_review alone for the progress review of a period with its plan (default: the last 4 whole weeks; start and days 28, 42, 56 or 84 choose another period): planned versus completed volume, compliance, intensity distribution against training_model and key sessions per sport, the performance trend, session-RPE and check-in signals, athlete feedback notes and short lessons for the next plan; descriptive only. Select endurance, power_profiles, records (all-time records as in Analyse › Rekorde: best power per duration, best running times per distance and the farthest, longest and highest single ride and run, each with date and activity_id; power_profiles keeps 90 days), tag_impact, season, comparisons, body_history (weight, body fat, W/kg history), control_runs (the runs of units tagged control_run, points per route with pace, heart rate and temperature, no trend) or sleep_timing_variability only when relevant. sleep_timing_variability reports per source the median sleep onset and wake clock-time deviations from the athlete's own earlier nights and each of the last 14 nights (points_14); it is not the Sleep Regularity Index. power_profiles includes critical_power, an experimental Critical Power/Speed model estimate with its efforts and sensitivity; effort_context race marks a race effort, and commutes, warm-ups and cool-downs are not in the bests, curves, fits or the equal-effort and pace-at-heart-rate trends; never present CP or CS as FTP, threshold or zone boundary, nor W′ or D′ as measured capacity. power_profiles also lists power_meter_changes, the days a sport's power meter changed; do not compare CP, FTP or bests across such a day without saying so. Describe observed values; make no diagnosis and derive no training clearance or change from an isolated deviation. Does not refresh providers, archive reports or change planning. Treat incomplete periods and missing loads as unknown; do not infer rest from absent records.",
             {
                 "start": {"type": "string", "format": "date"},
                 "days": {"type": "integer", "enum": [7, 28, 42, 56, 84]},
@@ -587,6 +597,7 @@ def build_structured_tool_schemas(
                             "comparisons",
                             "body_history",
                             "sleep_timing_variability",
+                            "control_runs",
                         ],
                     },
                 },
@@ -812,6 +823,7 @@ def build_structured_tool_schemas(
                             "hr_cap": HR_CAP_SCHEMA,
                             "key_session": KEY_SESSION_SCHEMA,
                             "template_id": TEMPLATE_ID_SCHEMA,
+                            "tags": TAGS_SCHEMA,
                         },
                         "additionalProperties": False,
                     },

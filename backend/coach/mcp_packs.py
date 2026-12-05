@@ -344,7 +344,7 @@ PACK_DESCRIPTION = (
     "competitions, load and form, recovery, availability), meals (the day's "
     "diary, totals, energy and saved products), checkin (recovery, sleep, "
     "today's plan, recent feedback), progress_review (block review, records, "
-    "threshold and power meter changes, body trend, energy, tests) or "
+    "threshold and power meter changes, body trend, control runs, energy, tests) or "
     "adjust_week (this week planned and done per day, recovery, check-ins, "
     "illness, free days, leg strength). Read-only; start every task with it."
 )
@@ -661,6 +661,7 @@ class McpContextPacks:
             if isinstance(meters, list)
             else None,
             "body": _report(reads, "body_history"),
+            "control_runs": _report(reads, "control_runs"),
             # The latest 28-day window: its deficit, availability and loss rate.
             "energy": self._energy(reads, today - timedelta(days=1)),
             "tests": _lifted(context, "last_tests"),

@@ -260,6 +260,92 @@ class PlannedUnitEditServiceTests(unittest.TestCase):
         )
         self.assertEqual(1, stored()["sync_dirty"])
 
+    def sync_state(self, local_id):
+        with self.manager.reader() as db:
+            row = db.execute(
+                "SELECT sync_state, sync_dirty FROM planned_units WHERE local_id=?",
+                (local_id,),
+            ).fetchone()
+        return row["sync_state"], row["sync_dirty"]
+
+    def test_a_coach_tags_only_change_keeps_the_sync_state_a_form_save_does_not(
+        self,
+    ) -> None:
+        self.unit({**STEADY, "sport": "Run"})
+        local_id, _, raw = self.rows("planned_units")[0]
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "UPDATE planned_units SET sync_state='synced', sync_dirty=0 "
+                "WHERE local_id=?",
+                (local_id,),
+            )
+
+        # The Coach's change carries its envelope: action, id, hash and rationale.
+        self.change_service.apply(
+            {
+                "changes": [
+                    {
+                        "action": "update",
+                        "local_id": local_id,
+                        "expected_payload_hash": library_payload_hash(raw),
+                        "rationale": "Kontrolllauf markiert",
+                        "tags": ["control_run"],
+                    }
+                ]
+            }
+        )
+        _, unit, raw = self.rows("planned_units")[0]
+        self.assertEqual(["control_run"], unit["tags"])
+        self.assertEqual(("synced", 0), self.sync_state(local_id))
+
+        # The athlete's form saves the content with it, which the provider must be offered.
+        self.service.update(
+            local_id,
+            {"name": "Neu", "tags": []},
+            library_payload_hash(raw),
+        )
+        self.assertNotEqual(("synced", 0), self.sync_state(local_id))
+
+    def test_the_athlete_marks_and_unmarks_a_control_run(self) -> None:
+        self.unit({**STEADY, "sport": "Run"})
+        local_id, _, raw = self.rows("planned_units")[0]
+
+        self.service.update(
+            local_id, {"tags": ["control_run"]}, library_payload_hash(raw)
+        )
+        _, unit, raw = self.rows("planned_units")[0]
+        self.assertEqual(["control_run"], unit["tags"])
+
+        # The tag is local, so the hash of the read the form came from still holds.
+        self.service.update(local_id, {"tags": []}, library_payload_hash(raw))
+        self.assertNotIn("tags", self.rows("planned_units")[0][1])
+
+    def test_only_a_run_takes_the_control_run_tag_and_a_sport_change_drops_it(
+        self,
+    ) -> None:
+        self.unit(dict(STEADY))
+        local_id, _, raw = self.rows("planned_units")[0]
+        with self.assertRaises(AppError) as raised:
+            self.service.update(
+                local_id, {"tags": ["control_run"]}, library_payload_hash(raw)
+            )
+        self.assertEqual("invalid_change", raised.exception.reason)
+        self.assertNotIn("tags", self.rows("planned_units")[0][1])
+
+        self.service.update(
+            local_id,
+            {"sport": "Run", "tags": ["control_run"]},
+            library_payload_hash(raw),
+        )
+        _, unit, raw = self.rows("planned_units")[0]
+        self.assertEqual(["control_run"], unit["tags"])
+        with self.assertRaises(AppError):
+            self.service.update(local_id, {"sport": "Ride"}, library_payload_hash(raw))
+        self.service.update(
+            local_id, {"sport": "Ride", "tags": []}, library_payload_hash(raw)
+        )
+        self.assertNotIn("tags", self.rows("planned_units")[0][1])
+
     def test_update_under_a_blocking_check_needs_the_second_tap(self) -> None:
         self.unit(dict(STEADY))
         local_id, _, raw = self.rows("planned_units")[0]

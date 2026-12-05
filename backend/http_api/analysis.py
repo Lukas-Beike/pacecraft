@@ -205,7 +205,9 @@ class AnalysisRoutes:
         carries `not_covered` with a `code` and a short `label`), and `recurring`, the
         Coach's comparisons section with each observation cut to `date`,
         `activity_id`, `name`, `source`, `steps` (`target`, `unit`, `mean`,
-        `status`) and `repeat_groups`. It changes no state and calls no provider.
+        `status`) and `repeat_groups`, and `control_runs`, the Coach report section
+        of that name (#4590: `routes` with the marked runs as `points`, no trend).
+        It changes no state and calls no provider.
 
         Errors: none beyond the common ones.
         """
@@ -215,6 +217,7 @@ class AnalysisRoutes:
             {
                 "pace_at_heart_rate": reports.report.run_pace_trend(),
                 "recurring": recurring_view(reports.records.comparisons()),
+                "control_runs": reports.profiles.control_runs(),
             },
         )
 

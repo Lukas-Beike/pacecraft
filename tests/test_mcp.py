@@ -1446,6 +1446,7 @@ _REVIEW_FACTS = {
         "threshold_changes",
         "power_meter_changes",
         "body",
+        "control_runs",
         "energy",
         "tests",
     ),
@@ -1506,6 +1507,7 @@ def _review_reads(bulk: int) -> Any:
             }
         },
         "body_history": {"weight": {"latest_kg": 81.2}, **pad},
+        "control_runs": {"routes": [{"route_id": "r1", "points": []}], **pad},
         "power_profiles": {
             "power_meter_changes": [
                 {"sport": "ride", "date": "2026-08-30"},
@@ -1984,6 +1986,8 @@ class ResultSizeTests(unittest.TestCase):
             [{"sport": "ride", "date": "2026-08-30"}], facts["power_meter_changes"]
         )
         self.assertEqual(81.2, facts["body"]["weight"]["latest_kg"])
+        self.assertIn({"sections": ["control_runs"]}, reads.calls)
+        self.assertEqual("r1", facts["control_runs"]["routes"][0]["route_id"])
         energy = facts["energy"]["energy"]
         self.assertEqual(
             {"deficit_kcal": 310, "availability_kcal_per_kg_ffm": 38}, energy

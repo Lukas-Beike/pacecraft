@@ -7,8 +7,10 @@ from datetime import date
 from typing import Any
 
 from backend.athlete.local_date import LocalDate, iso_date_prefix
-from backend.canonical.planning_fields import HR_CAP, TEMPLATE_ID
+from backend.canonical.planning_fields import CONTROL_RUN_TAG, HR_CAP, TAGS, TEMPLATE_ID
 from backend.canonical.planning_fields import SESSION_FOCUS_KEYS as FOCUS_KEYS
+from backend.canonical.stored_sports import workout_sport_from_record
+from backend.canonical.vocabulary import Sport
 from backend.errors import (
     INVALID_PLANNING_DATE_ERROR,
     INVALID_PLANNING_ID_ERROR,
@@ -32,12 +34,15 @@ from backend.providers.intervals_workouts import (
 _ISO_MIDNIGHT_SUFFIX = "T00:00:00"
 
 
-# The focus keys, the template reference and the test protocol (#3833) no provider
-# receives; the heart-rate cap reaches the watch, so a change of it is a change of
-# the exported unit.
+# The focus keys, the template reference, the tags and the test protocol (#3833) no
+# provider receives; the heart-rate cap reaches the watch, so a change of it is a
+# change of the exported unit.
+MAX_TAGS = 10
+MAX_TAG_LENGTH = 40
 LOCAL_ONLY_KEYS = (
     *(key for key in FOCUS_KEYS if key != HR_CAP),
     TEMPLATE_ID,
+    TAGS,
     "test_protocol",
 )
 
@@ -211,6 +216,25 @@ def planned_workout_update_candidate(
     return candidate
 
 
+def _clean_tags(value: Any) -> list[str]:
+    """The athlete's tags of a unit, trimmed and without repeats; null or empty clears."""
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_TAGS:
+        raise AppError(
+            400, f"Die Tags müssen eine Liste von höchstens {MAX_TAGS} Texten sein."
+        )
+    tags: list[str] = []
+    for tag in value:
+        if not isinstance(tag, str) or not 0 < len(tag.strip()) <= MAX_TAG_LENGTH:
+            raise AppError(
+                400, f"Ein Tag muss aus 1 bis {MAX_TAG_LENGTH} Zeichen bestehen."
+            )
+        if tag.strip() not in tags:
+            tags.append(tag.strip())
+    return tags
+
+
 def _apply_planned_workout_update(
     candidate: dict[str, Any], values: dict[str, Any]
 ) -> None:
@@ -228,6 +252,12 @@ def _apply_planned_workout_update(
     # Only a template id replaces the link; a null one (a move) keeps it.
     if values.get(TEMPLATE_ID):
         candidate[TEMPLATE_ID] = values[TEMPLATE_ID]
+    if TAGS in values:
+        tags = _clean_tags(values[TAGS])
+        if tags:
+            candidate[TAGS] = tags
+        else:
+            candidate.pop(TAGS, None)
     # An adaptive replacement edited again is the Coach's content, which the
     # template rule checks (#2379).
     if (
@@ -254,6 +284,25 @@ def _apply_planned_workout_update(
         )
     if {"type", "sport", "environment"} & values.keys():
         apply_sport_update(candidate, values)
+    _refuse_control_run_off_run(candidate, values)
+
+
+def _refuse_control_run_off_run(
+    candidate: dict[str, Any], values: dict[str, Any]
+) -> None:
+    """A control run is a run: the tag is refused on another sport, and a change of
+    sport must take it off."""
+    if (
+        {TAGS, "type", "sport"} & values.keys()
+        and CONTROL_RUN_TAG in (candidate.get(TAGS) or [])
+        and workout_sport_from_record(candidate).sport is not Sport.RUN
+    ):
+        raise AppError(
+            400,
+            "Nur eine Laufeinheit kann ein Kontrolllauf sein; "
+            "der Tag control_run gehört nicht auf eine andere Sportart.",
+            reason="invalid_change",
+        )
 
 
 def prepare_planned_workout_date(

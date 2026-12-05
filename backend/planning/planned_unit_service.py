@@ -19,6 +19,7 @@ from backend.canonical.planning_fields import (
     KEY_SESSION,
     STRENGTH_STRUCTURE,
     STRENGTH_STRUCTURE_VERSIONS,
+    TAGS,
     TEMPLATE_ID,
 )
 from backend.canonical.planning_fields import SESSION_FOCUS_KEYS as FOCUS_KEYS
@@ -48,8 +49,8 @@ _LOGGER = logging.getLogger("intervals_coach")
 
 
 # Local keys no provider receives: the classification, the key session override
-# and the template link.
-_LOCAL_LINK_KEYS = {*FOCUS_ONLY_KEYS, KEY_SESSION, TEMPLATE_ID}
+# (#4580), the template link and the tags (#4590).
+_LOCAL_LINK_KEYS = {*FOCUS_ONLY_KEYS, KEY_SESSION, TEMPLATE_ID, TAGS}
 
 
 def _move_refusal(conflicts: list[dict[str, Any]]) -> AppError:
@@ -90,7 +91,8 @@ def _without_unset_focus(
     return {
         key: value
         for key, value in current.items()
-        if key not in {*FOCUS_KEYS, TEMPLATE_ID} or target.get(key, value) is not None
+        if key not in {*FOCUS_KEYS, TEMPLATE_ID, TAGS}
+        or target.get(key, value) is not None
     }
 
 
@@ -101,7 +103,7 @@ def _differs_only_in_focus(restored: dict[str, Any], current: dict[str, Any]) ->
     effective heart-rate cap changes the exported text; the cap's origin alone
     does not (#4523).
     """
-    ignored = {*FOCUS_KEYS, TEMPLATE_ID, "sync_status", "plan_id", "plan_name"}
+    ignored = {*FOCUS_KEYS, TEMPLATE_ID, TAGS, "sync_status", "plan_id", "plan_name"}
 
     def comparable(payload: dict[str, Any]) -> dict[str, Any]:
         result = {key: value for key, value in payload.items() if key not in ignored}
@@ -366,7 +368,7 @@ class PlannedUnitService:
         restored_target = {
             key: value
             for key, value in target.items()
-            if value is not None or key not in {*FOCUS_KEYS, TEMPLATE_ID}
+            if value is not None or key not in {*FOCUS_KEYS, TEMPLATE_ID, TAGS}
         }
         if restore_date:
             suffix = (
