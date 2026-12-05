@@ -9,7 +9,7 @@ The app SHALL contain no model provider client, model selection or chat. Coachin
 
 #### Scenario: Parity is checked
 - **WHEN** a tool spec with an MCP scope is added or changed
-- **THEN** the parity test fails unless `docs/ui-coach-parity.md` names its UI place and an existing route; the values `MCP only` and `neither` are rejected, and a function the athlete dropped has neither a row nor a tool
+- **THEN** the parity test fails unless `docs/ui-coach-parity.md` names its UI place and an existing route; the values `MCP only` and `neither` are allowed only for the gaps `OPEN_GAPS` names (each with its issue, and `OPEN_GAPS` is empty before phase 6), and a function the athlete dropped has neither a row nor a tool
 
 #### Scenario: Analysis facts are visible
 - **WHEN** `session_report` gains a check or the plan guard gains a finding code
