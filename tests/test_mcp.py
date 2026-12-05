@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import inspect
 import ipaddress
@@ -11,7 +12,7 @@ import re
 import tempfile
 import unittest
 from contextlib import nullcontext
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -23,12 +24,13 @@ from backend.backup import restore_validation
 from backend.backup.export import application_state
 from backend.coach import mcp_surface
 from backend.coach.auto_turns import MORNING_MESSAGE
+from backend.coach.context import bounded_coach_context_sections_by_priority
 from backend.coach.mcp_credentials import (
     McpCredentialStore,
     McpWrongPeer,
     stored_scope_counts,
 )
-from backend.coach.mcp_packs import McpContextPacks
+from backend.coach.mcp_packs import _CONTEXT, McpContextPacks
 from backend.coach.playbooks import nutrition_playbook, playbook_for
 from backend.coach.tool_specs import (
     MCP_SCOPES,
@@ -1341,6 +1343,85 @@ class RestoreTests(unittest.TestCase):
         self.assertLess(credentials, commit)
 
 
+_PACK_TODAY = date(2026, 9, 7)
+_DAY_METRICS = ("sleep_hours", "sleep_score", "hrv", "readiness", "resting_hr")
+
+
+def _filler(count: int) -> dict[str, Any]:
+    return {"notes": [f"note {n} " + "y" * 190 for n in range(count)]}
+
+
+def _day_row(day: date) -> dict[str, Any]:
+    return {
+        "date": day.isoformat(),
+        "weekday": "Mo",
+        "planned": [
+            {"id": f"u-{day}", "name": "Lauf", "starts_at_local": f"{day}T07:00"}
+        ],
+        "recovery": {
+            **dict.fromkeys(_DAY_METRICS, 60),
+            "ctl": 41.2,
+            "sources": {
+                **dict.fromkeys(_DAY_METRICS, "Garmin Connect"),
+                "ctl": "Lokal",
+            },
+        },
+        "health": {"steps": 9000, "floors": 12, "source": "Garmin Connect"},
+        "weather": {"date": day.isoformat(), "condition": "Regen " + "w" * 400},
+        "checkin": {"notes": "n" * 200},
+    }
+
+
+def _pack_reads(task: str) -> Any:
+    """Services of a long-trained athlete: 60 units of 4 templates with a long
+    description and strength structure, 70 day rows, much other context."""
+    units = [
+        {
+            "id": f"unit-{n}",
+            "date": (_PACK_TODAY + timedelta(days=n)).isoformat(),
+            "name": f"Einheit {n}",
+            "template_id": f"tpl-{n % 4}",
+            "description": f"MARK-DESC-{n % 4} " + "- 10m Z2 HR; " * 30,
+            "strength_structure": {
+                "exercises": [
+                    {"name": f"MARK-STRUCT-{n % 4}-{k}", "sets": 3, "reps": 8}
+                    for k in range(8)
+                ]
+            },
+        }
+        for n in range(60)
+    ]
+    context = {
+        **{name: _filler(60) for name in _CONTEXT[task]},
+        "local_planned_workouts": units,
+        "daily_planning_context": [
+            _day_row(_PACK_TODAY + timedelta(days=n)) for n in range(-42, 28)
+        ],
+        "recovery": {"sleep_hours": 7.4},
+        "current_performance": _filler(100),
+    }
+
+    def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if name == "read_coach_context":  # the direct tool: one 40,000 budget
+            sections = {key: context[key] for key in arguments["sections"]}
+            return {
+                "ok": True,
+                "context": bounded_coach_context_sections_by_priority(sections, 40_000),
+            }
+        if name == "list_planned_workouts":
+            return {"ok": True, "local": copy.deepcopy(units)}
+        return {"ok": True, "block_review": {"compliance": {"planned": 4}}}
+
+    def context_sections(sections: list[str]) -> tuple[list[str], dict[str, Any]]:
+        return sections, {key: copy.deepcopy(context[key]) for key in sections}
+
+    return SimpleNamespace(execute=execute, context_sections=context_sections)
+
+
+def _built_pack(reads: Any, task: str) -> dict[str, Any]:
+    return McpContextPacks(lambda: reads, lambda: _PACK_TODAY).build({"task": task})
+
+
 class ResultSizeTests(unittest.TestCase):
     """Every MCP read result stays under the client's output cap (#4401)."""
 
@@ -1580,6 +1661,113 @@ class ResultSizeTests(unittest.TestCase):
         self.assertNotIn(
             "read_context_pack", {tool["name"] for tool in surface.tools("admin")}
         )
+
+    def test_a_pack_has_every_section_or_names_what_it_left_out(self) -> None:
+        # #4583: one 40,000-character read kept 4 of 11 sections unannounced.
+        windows = {
+            "checkin": (_PACK_TODAY - timedelta(days=7), _PACK_TODAY),
+            "week_planning": (
+                _PACK_TODAY - timedelta(days=14),
+                _PACK_TODAY + timedelta(days=28),
+            ),
+        }
+        for task, (first, last) in windows.items():
+            with self.subTest(task=task):
+                pack = _built_pack(_pack_reads(task), task)
+                self.assertLessEqual(_chars(pack), mcp_surface.RESULT_CHARS - 1_000)
+                context = pack["facts"]["context"]
+                projection = pack["projection"]
+                for section in _CONTEXT[task]:
+                    self.assertTrue(
+                        section in context or section in projection["omitted_sections"],
+                        section,
+                    )
+                # Far more than the budget: cut, and said so.
+                self.assertIs(projection["complete"], False)
+                self.assertTrue(projection["truncated_sections"])
+                self.assertNotIn("templates", projection["truncated_sections"])
+                text = json.dumps(pack)
+                for template in range(4):
+                    self.assertEqual(1, text.count(f"MARK-DESC-{template} "))
+                    self.assertEqual(1, text.count(f"MARK-STRUCT-{template}-0"))
+                self.assertEqual(
+                    {"description", "strength_structure"},
+                    set(pack["facts"]["templates"]["tpl-0"]),
+                )
+                days = context["daily_planning_context"]
+                self.assertTrue(days)
+                self.assertTrue(
+                    all(
+                        first.isoformat() <= d["date"] <= last.isoformat() for d in days
+                    )
+                )
+                self.assertNotIn("sources", days[0]["recovery"])
+                self.assertNotIn("source", days[0]["health"])
+                shared = pack["facts"]["daily_planning_sources"]
+                self.assertEqual("Garmin Connect", shared["recovery"]["hrv"])
+                self.assertEqual("Garmin Connect", shared["health"])
+        # Context that fits comes complete, nothing named.
+        reads = _pack_reads("checkin")
+        small: dict[str, Any] = {
+            key: {"ok": True}
+            for key in _CONTEXT["checkin"]
+            if key not in {"daily_planning_context", "local_planned_workouts"}
+        }
+        small["daily_planning_context"] = [_day_row(_PACK_TODAY)]
+        small["local_planned_workouts"] = []
+        reads.context_sections = lambda sections: (sections, copy.deepcopy(small))
+        pack = _built_pack(reads, "checkin")
+        self.assertEqual(
+            {"complete": True, "omitted_sections": [], "truncated_sections": []},
+            pack["projection"],
+        )
+
+    def test_the_meals_pack_leaves_out_what_the_diary_repeats(self) -> None:
+        product = {"id": "p1", "name": "Haferflocken", "kcal": 372, "notes": "z" * 300}
+        component = {
+            "kind": "local_product",
+            "name": "Haferflocken",
+            "nutrition_basis": {"kind": "local_product", "product": product},
+        }
+        entry = {
+            "id": "e1",
+            "kcal": 400,
+            "nutrition_basis": {"kind": "composite", "components": [component] * 4},
+        }
+        diary = {
+            "ok": True,
+            "entries": [entry] * 6,
+            "products": [{**product, "id": f"p{n}"} for n in range(40)],
+        }
+        energy = {
+            "own": {"total_kcal": 2600},
+            "window_basis": [{"end": "2026-09-06", "pad": "w" * 500}] * 12,
+        }
+
+        def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+            if arguments.get("energy"):
+                return {"ok": True, "energy": copy.deepcopy(energy)}
+            if "start" in arguments:
+                day = {"entries": diary["entries"]}
+                return {"ok": True, "summaries": [copy.deepcopy(day)] * 7}
+            return copy.deepcopy(diary)
+
+        reads: Any = SimpleNamespace(
+            execute=execute,
+            context_sections=lambda sections: (sections, {k: {} for k in sections}),
+        )
+        pack = _built_pack(reads, "meals")
+        facts = pack["facts"]
+        self.assertLessEqual(_chars(pack), mcp_surface.RESULT_CHARS - 1_000)
+        kept = facts["diary"]["entries"][0]["nutrition_basis"]["components"][0]
+        self.assertEqual(
+            {"id": "p1", "name": "Haferflocken"}, kept["nutrition_basis"]["product"]
+        )
+        self.assertEqual({"own": {"total_kcal": 2600}}, facts["energy"]["energy"])
+        self.assertIn("window_basis", pack["more"])
+        # The product list itself keeps its records.
+        self.assertEqual(300, len(facts["diary"]["products"][0]["notes"]))
+        self.assertNotIn("z" * 300, json.dumps(facts["last_7_days"]))
 
 
 if __name__ == "__main__":
