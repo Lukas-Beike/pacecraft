@@ -419,6 +419,10 @@ jobs:
           done
           coverage combine "${combine_paths[@]}"
           coverage report
+          # The totals the recorded coverage_evidence is made of, so a refresh on
+          # a new runtime needs no extra run (#4603).
+          coverage json --quiet -o coverage.json
+          python -c "import json; print('coverage totals', json.load(open('coverage.json'))['totals'])"
       - name: Enforce repository quality ratchet
         run: python tools/quality_baseline.py
 
