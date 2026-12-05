@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
@@ -28,6 +29,7 @@ from backend.db.repositories import (
     NutritionRepository,
     NutritionTemplateRepository,
 )
+from backend.errors import AppError
 from backend.nutrition.catalog import ProductCatalogService
 from backend.nutrition.diary import NutritionDiaryService
 from backend.nutrition.energy_balance import EnergyInputs, history_start
@@ -137,15 +139,23 @@ def _read_energy_day(
     with ctx.database().reader() as db:
         shown = None if day is None else min(day, today)
         view = read_energy_view(db, sources, end, shown, periods, fit_days, today)
+    expected = view.pop("tomorrow_expected_total_kcal", None)
     if not view.get("day_partial"):
         return view
     ahead = today + timedelta(days=1)
     iso = ahead.isoformat()
-    weight, calendar = macro_context(
-        ctx.public_state.performance_state_service,
-        ctx.public_state.plan_state_service,
-        iso,
-    )
+    try:
+        weight, calendar = macro_context(
+            ctx.public_state.performance_state_service,
+            ctx.public_state.plan_state_service,
+            iso,
+        )
+    except AppError, OSError, RuntimeError, ValueError:
+        # As the day summary's ranges: no reference, no range.
+        logging.getLogger("intervals_coach").warning(
+            "Nutrition reference data unavailable"
+        )
+        weight, calendar = None, None
     carbs = macro_ranges(weight, calendar, iso, None).get("carbs_g")
     fuelling = None
     query = first_long_query(
@@ -157,7 +167,7 @@ def _read_energy_day(
             fuelling = {**advice, "sport": query["sport"][0]}
     tomorrow = {
         "day": iso,
-        "expected_total_kcal": view.pop("tomorrow_expected_total_kcal"),
+        "expected_total_kcal": expected,
         "carbs_g": None if carbs is None else [round(grams) for grams in carbs],
         "fuelling": fuelling,
     }

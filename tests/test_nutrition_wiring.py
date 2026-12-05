@@ -182,9 +182,19 @@ class NutritionBuilderTests(unittest.TestCase):
             listing.return_value = [{**ride, "planned_duration_s": 1800}]
             self.assertIsNone(services.energy_view("2026-11-20")["fuelling"])
             fuelling.assert_not_called()
-            # A day that is over has no tomorrow.
-            read.side_effect = lambda *args: {"day_partial": False}
-            self.assertNotIn("tomorrow", services.energy_view("2026-11-18"))
+            # No reference data: no range, the rest still answers.
+            with patch.object(
+                nutrition_wiring, "macro_context", side_effect=RuntimeError("down")
+            ):
+                self.assertIsNone(services.energy_view("2026-11-20")["carbs_g"])
+            # A day that is over has no tomorrow, nor its internal key.
+            read.side_effect = lambda *args: {
+                "day_partial": False,
+                "tomorrow_expected_total_kcal": None,
+            }
+            past = services.energy_view("2026-11-18")
+            self.assertNotIn("tomorrow", past)
+            self.assertNotIn("tomorrow_expected_total_kcal", past)
             with self.assertRaises(AppError) as refused:
                 services.energy_view("2026-11-21")
             self.assertEqual(400, refused.exception.status)
