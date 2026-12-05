@@ -44,6 +44,8 @@ BLOCKED = (
     "node -p \"require('fs').writeFileSync('a', 'b')\"",
     "pwsh -Command \"[IO.File]::AppendAllText('a', 'b')\"",
     'pwsh -Command "set-content a.txt x"',
+    # A quoted `<<` before the real heredoc does not hide its interpreter.
+    "echo \"<<\" && python - <<'EOF'\np.write_text(x)\nEOF",
     # The write is on a later line of the body.
     "python - <<'EOF'\nimport os\nx = 1\nopen(os.path.join(a, 'b'), 'w').close()\nEOF",
     # Accepted: message text with these words goes in -F or --body-file.

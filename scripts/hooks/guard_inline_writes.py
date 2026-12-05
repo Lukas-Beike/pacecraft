@@ -21,7 +21,13 @@ import json
 import re
 import sys
 
-from guard_shell_backslashes import INLINE, INTERPRETER, _segments, split_heredocs
+from guard_shell_backslashes import (
+    INLINE,
+    INTERPRETER,
+    _segments,
+    _unquoted_heredocs,
+    split_heredocs,
+)
 
 # Every repeat is bounded so a long command line cannot make the scan slow.
 MODE = r"""['"][rbt]*[wax+][rwabxt+]*['"]"""
@@ -69,7 +75,10 @@ def _feeds_interpreter(line: str) -> bool:
     """The command that opens the heredoc, or the one it is piped into
     (`cat <<EOF | python -`), runs an interpreter; other commands on the same
     line, before it or after `&&` or `;`, do not count."""
-    before, _, after = line.partition("<<")
+    opener = next(_unquoted_heredocs(line), None)  # a quoted `<<` is no heredoc
+    if opener is None:
+        return False
+    before, after = line[: opener.start()], line[opener.start() :]
     head, *rest = _segments(after)
     # What follows the opening command is its pipe target only after a `|`.
     piped = rest[0] if rest and after[len(head) : len(head) + 1] == "|" else ""
