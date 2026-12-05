@@ -10,7 +10,8 @@ decision of 2026-12-05 (#4655); they run without this and the other Claude Code
 hooks, so only bounded tasks and PRs the orchestrator arms after reading the
 diff belong there. `delegate_task` and `t3_thread_configure` are checked against
 the effort cap only (#4666): no model list, no runtime mode, so the helper models
-of the orchestration skill keep working. A launch that inherits the model or effort is checked
+of the orchestration skill keep working. Residual: a thread launched with an
+allowed model can be reconfigured to another model up to the cap. A launch that inherits the model or effort is checked
 only on the parts it sets. "runtimeMode" names the only mode a launch may set
 explicitly, so a lane can message the full-access orchestrator (#3753); an
 omitted or "inherit" mode passes. Exit code 2 blocks the call and returns the
@@ -25,7 +26,8 @@ RULE_FILE = Path(__file__).with_name("thread-model-rule.json")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 EFFORT_OPTIONS = ("effort", "thought_level")
 CAP = "high"
-ABOVE_CAP = EFFORTS[EFFORTS.index(CAP) + 1 :]
+# Level words refused under any option id: above the cap, or Claude's `ultrathink`.
+ABOVE_CAP = (*EFFORTS[EFFORTS.index(CAP) + 1 :], "ultrathink")
 
 
 def load_rule(path=RULE_FILE):
@@ -155,7 +157,7 @@ def main(rule_file=RULE_FILE):
             )
         )
     except AttributeError, TypeError:
-        print("Blocked: unreadable thread launch input.", file=sys.stderr)
+        print("Blocked: unreadable thread input.", file=sys.stderr)
         return 2
     for model, effort, mode, cap_only in threads:
         problem = (
@@ -164,8 +166,14 @@ def main(rule_file=RULE_FILE):
             else violation(model, effort, rule, mode, allowed_mode)
         )
         if problem:
+            rule_text = (
+                "A delegated or reconfigured thread may use any model, effort at most "
+                f"{CAP}"
+                if cap_only
+                else f"New threads must use: {text}"
+            )
             print(
-                f"Blocked: {problem}. New threads must use: {text} (scripts/hooks/{rule_file.name}).",
+                f"Blocked: {problem}. {rule_text} (scripts/hooks/{rule_file.name}).",
                 file=sys.stderr,
             )
             return 2

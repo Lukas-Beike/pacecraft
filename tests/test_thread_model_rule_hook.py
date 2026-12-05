@@ -197,10 +197,31 @@ class ThreadModelRuleHookTests(unittest.TestCase):
                 ("claude-haiku-5-5", [{"id": "Reasoning", "value": "MAX"}], 2),
                 ("claude-haiku-5-5", effort(""), 2),
                 (None, thought("max"), 2),
+                ("claude-haiku-5-5", [{"id": "mode", "value": "ultrathink"}], 2),
             ):
                 with self.subTest(tool=build.__name__, model=model, options=options):
                     result = run_hook(build(model, options), rule)
                     self.assertEqual(result.returncode, code, result.stderr)
+                    if code:
+                        # The cap-only text, not the lane models of a launch.
+                        self.assertIn("may use any model", result.stderr)
+                        self.assertNotIn("New threads must use", result.stderr)
+        # The plain calls carry no selection: a delegation without a target and a
+        # read of a thread's configuration pass; a malformed selection is refused.
+        for tool, tool_input, code in (
+            ("delegate_task", {"task": "t"}, 0),
+            ("t3_thread_configure", {}, 0),
+            ("t3_thread_configure", {"threadId": "x"}, 0),
+            ("delegate_task", {"task": "t", "target": "x"}, 2),
+            ("t3_thread_configure", {"modelSelection": "x"}, 2),
+        ):
+            with self.subTest(tool=tool, tool_input=tool_input):
+                payload = {
+                    "tool_name": f"mcp__t3-code__{tool}",
+                    "tool_input": tool_input,
+                }
+                result = run_hook(payload, rule)
+                self.assertEqual(result.returncode, code, result.stderr)
         # A narrower runtime mode is the caller's own choice for a delegated child.
         self.assertEqual(
             run_hook(delegate("claude-haiku-5-5", None, mode="auto"), rule).returncode,
@@ -237,7 +258,7 @@ class ThreadModelRuleHookTests(unittest.TestCase):
                 }
                 result = run_hook(payload, OPUS_LOW)
                 self.assertEqual(result.returncode, 2)
-                self.assertIn("unreadable thread launch input", result.stderr)
+                self.assertIn("unreadable thread input", result.stderr)
 
     def test_missing_or_invalid_rule_fails_closed(self):
         for rule in (
