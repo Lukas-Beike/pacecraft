@@ -1188,6 +1188,9 @@ class McpFullTierTests(unittest.TestCase):
             ("save_equipment", gate.MCP_AUTHORITY),
             ("assign_activity_equipment", gate.MCP_AUTHORITY),
             ("log_equipment_maintenance", gate.MCP_AUTHORITY),
+            # Product upkeep is Schreibend's too (#4595).
+            ("fill_nutrition_product_gaps", gate.MCP_AUTHORITY),
+            ("manage_nutrition_products", gate.MCP_AUTHORITY),
         ):
             with self.subTest(tool=tool):
                 decision = gate.check_write(tool, authority, state=state)

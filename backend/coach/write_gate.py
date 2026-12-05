@@ -114,6 +114,13 @@ MCP_FULL_ALLOWED: dict[str, frozenset[str]] = {
     ),
     # Its illness pause sync to Intervals.icu is a remote sync (#4432).
     "apply_adaptive_replan": frozenset({APPROVAL, REMOTE}),
+    # Two or more products at once: one capped bulk with an undo snapshot (#4595).
+    "fill_nutrition_product_gaps": frozenset({BULK}),
+}
+# The actions of a multi-action tool a full credential may name (#4595): any
+# other action, a new one included, is denied.
+MCP_FULL_ACTIONS: dict[str, frozenset[str]] = {
+    "manage_nutrition_products": frozenset({"favorite"}),
 }
 # The illness decisions a full credential may name with illness_action, per
 # tool (#4432); the MCP write path derives each from the stored state.
@@ -949,6 +956,9 @@ def _mcp_full_denial(
     a plan sync names its units.
     """
     allowed = MCP_FULL_ALLOWED.get(tool_name, frozenset())
+    actions = MCP_FULL_ACTIONS.get(tool_name)
+    if actions is not None and _payload_action(arguments) not in actions:
+        return "impact_not_confirmed"
     if DELETE in impact and not _named_removal(tool_name, arguments):
         return "impact_not_confirmed"
     if BULK in impact and BULK not in allowed:

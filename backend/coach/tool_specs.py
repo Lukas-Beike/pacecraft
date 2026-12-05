@@ -309,6 +309,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=NUTRITION,
         done="Produkte geändert",
         action="Produkte ändern",
+        # Over MCP only the favourite (write_gate.MCP_FULL_ACTIONS, #4595).
+        mcp=MCP_FULL,
         requirements=("food-catalog-and-meal-library/Coach product management", CA4),
     ),
     ToolSpec(
@@ -330,6 +332,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         record_lists=("products",),
         bulk_from=2,
         distinct_records=True,
+        mcp=MCP_FULL,
         requirements=(
             "food-catalog-and-meal-library/Coach fills empty product fields",
             "coach-tool-authority/Tool-specific bulk threshold",

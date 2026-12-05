@@ -388,6 +388,27 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_external_food_calls_are_limited_per_hour`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_revoked_credential_writes_nothing`
 
+### Requirement: MD23 Product upkeep over MCP
+The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4595) `fill_nutrition_product_gaps` and the `favorite` action of `manage_nutrition_products`: a gap fill writes only empty fields and never replaces a known value, a bulk gap fill is capped and snapshotted (`MCP_FULL_ALLOWED`), and every other action of the product tool is denied (`MCP_FULL_ACTIONS`).
+
+#### Scenario: Bulk gap fill
+- **WHEN** a `full` credential fills gaps of two products in one call, or of a second product within the open MCP turn (the tool's per-turn threshold)
+- **THEN** only empty fields change, the call spends one bulk of the shared rolling cap and one nutrition write, runs in a turn of its own with an undo snapshot of the touched `nutrition_products` rows, its receipt is undoable, the whole-turn undo restores the rows as they were, and the fourth call within 24 hours is denied with `cap_exceeded`
+
+#### Scenario: Single product
+- **WHEN** the first product of an open MCP turn is filled
+- **THEN** it is an ordinary nutrition write with receipt and undo
+
+#### Scenario: Favourite and other actions
+- **WHEN** a `full` credential marks a product as favourite
+- **THEN** it is saved with a receipt (no undo: the flag is no history record), while archive, forget, clean-up, any new action, `refresh_nutrition_products` and the web search stay without effect or MCP scope and nothing is written
+
+Evidence:
+- `backend/coach/write_gate.py:MCP_FULL_ACTIONS`
+- `backend/coach/mcp_snapshots.py:capture`
+- `tests/test_mcp_writes.py:McpWriteTests.test_product_gaps_fill_as_one_capped_bulk_that_undoes_from_its_snapshot`
+- `tests/test_mcp_writes.py:McpWriteTests.test_only_the_favorite_action_of_the_product_tool_is_offered`
+
 ### Requirement: MD13 MCP results under the client's output cap
 The system SHALL keep every MCP read result under 60,000 characters (about 20,000 tokens at 3 characters each, below Claude Code's default `MAX_MCP_OUTPUT_TOKENS` of 25,000), so a locked-down client that may not read spill files gets the whole answer; per-sample streams SHALL be omitted by default, every omitted part SHALL name the section and page that read it, and the in-app Coach's results SHALL stay unchanged (#4401).
 
