@@ -1072,8 +1072,7 @@ async function renderCyclingPowerProfile() {
   if (generation === cyclingPowerProfileGeneration && session === state.sessionGeneration) void renderAnalysisTrends();
 }
 
-// Recurring sessions, the values the Coach reads (#2802); the pace at equal heart rate is
-// the Coach's only and shows as the LT1 line in "Entwicklung" (#3153).
+// Recurring sessions and the pace at equal heart rate, the values the Coach reads (#2802, #4609).
 const ANALYSIS_TRENDS_PATH = "/api/analysis/trends";
 const RECURRING_CARDS = [["runningRecurringSessions", "run"], ["cyclingRecurringSessions", "ride"]];
 let analysisTrendsGeneration = 0;
@@ -1095,6 +1094,10 @@ async function renderAnalysisTrends() {
       root.dataset.analysisEmpty = "failed";
     }
     renderControlRuns(document.getElementById("runningControlRuns"), null);
+    // The retry of the recurring card reads the same answer again.
+    const paceRoot = document.getElementById("runningPaceAtHeartRate");
+    paceRoot.replaceChildren();
+    paceRoot.dataset.analysisEmpty = "failed";
     renderAnalysisSegmentsIfActive();
     return;
   }
@@ -1103,7 +1106,44 @@ async function renderAnalysisTrends() {
   renderedAnalysisTrends = result;
   for (const [id, sport] of RECURRING_CARDS) renderRecurringSessions(document.getElementById(id), result?.recurring, sport);
   renderControlRuns(document.getElementById("runningControlRuns"), result?.control_runs);
+  renderPaceAtHeartRate(document.getElementById("runningPaceAtHeartRate"), result?.pace_at_heart_rate);
   renderAnalysisSegmentsIfActive();
+}
+
+// The run trend of the Coach's progress review: per environment the pace of each session in the one
+// shared heart-rate band, newest last. An environment without a value (`status` not ok) is left out.
+const PACE_AT_HEART_RATE_ENVIRONMENTS = [["outdoor", "Outdoor", 0], ["indoor", "Indoor", 1]];
+
+function paceAtHeartRateView(trend) {
+  const blocks = PACE_AT_HEART_RATE_ENVIRONMENTS.map(([key, name, color]) => ({ name, color, block: trend?.run?.[key] }));
+  const ready = blocks.filter(({ block }) => block?.status === "ok" && block.heart_rate_band_bpm && block.sessions?.length);
+  const series = ready.map(({ name, color, block }) => {
+    const [low, high] = block.heart_rate_band_bpm;
+    const pace = `Pace bei ${Math.round((low + high) / 2)} bpm`;
+    const points = block.sessions.map((session) => ({ date: session.date, value: session.pace_s_per_km }))
+      .filter(analysisValidPoint).sort((a, b) => a.date.localeCompare(b.date));
+    const label = ready.length > 1 ? `${name} · ${pace}` : pace;
+    return { label, legendLabel: label, unit: "s/km", color, line: "solid", cadenceDays: 1, source: analysisSourceLabels(block.sources || []).join(" / "),
+      coverageShort: `${points.length} ${points.length === 1 ? "Lauf" : "Läufe"} im Pulsbereich ${low}–${high} bpm.`,
+      explanation: "Je Lauf die Pace im gemeinsamen Pulsbereich; kleiner ist schneller.", points };
+  });
+  const dates = series.flatMap((item) => item.points.map((point) => point.date)).sort();
+  const reasons = [trend?.not_covered, ...blocks.map(({ block }) => block?.not_covered)].map((gap) => gap?.label).filter(Boolean);
+  return { series, start: dates[0], end: dates.at(-1), reasons };
+}
+
+function renderPaceAtHeartRate(root, trend) {
+  const view = paceAtHeartRateView(trend);
+  const chart = view.series.length && analysisChart("Pace bei Puls", view.series, "s/km", view.start, view.end, "");
+  // A single reading draws no line: that is the chart's own empty note, so the segment still counts as empty.
+  const drawn = Boolean(chart) && view.series.some(analysisPlottable);
+  let card = chart;
+  if (!card) {
+    card = h("section", "analysis-chart-card", h("h3", null, "Pace bei Puls"), h("p", "empty", "Noch zu wenige Läufe mit Pulsdaten."),
+      ...view.reasons.map((reason) => h("p", "muted", reason)));
+  }
+  root.replaceChildren(card);
+  root.dataset.analysisEmpty = String(!drawn);
 }
 
 // "Garmin original speed/heart-rate streams" names its providers before "original".
@@ -3292,7 +3332,7 @@ async function renderTrainingRecords({ background = false } = {}) { // NOSONAR
 // without a marker, still loading or failed counts as not empty; period controls stay visible.
 // A container shared by both sports names the marker of the sport's part (#2265).
 const ANALYSIS_SEGMENT_CONTENT = {
-  running: [["currentPerformance", "analysisEmptyRunning"], ["analysisHistoryCharts", "analysisEmptyRunning"], ["performancePredictions"], ["runningCriticalSpeed"], ["runningRecurringSessions"], ["runningControlRuns"], ["runActivityRecords"], ["runningBestEfforts"]],
+  running: [["currentPerformance", "analysisEmptyRunning"], ["analysisHistoryCharts", "analysisEmptyRunning"], ["performancePredictions"], ["runningCriticalSpeed"], ["runningPaceAtHeartRate"], ["runningRecurringSessions"], ["runningControlRuns"], ["runActivityRecords"], ["runningBestEfforts"]],
   cycling: [["currentPerformance", "analysisEmptyCycling"], ["analysisHistoryCharts", "analysisEmptyCycling"], ["cyclingCriticalPower"], ["cyclingRecurringSessions"], ["rideActivityRecords"], ["cyclingPowerProfile"]],
   load: [["sessionPerformance"], ["analysisLoadCharts"], ["trainingZoneCharts"], ["performanceEnduranceCharts"]],
   recovery: [["personalRecovery"]],

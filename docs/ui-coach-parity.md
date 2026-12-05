@@ -71,7 +71,7 @@ that added a row conflicted on it (#4092).
 | Library | Delete a library workout | Bibliothek › Archiviert "Löschen" (red, final) `POST /api/library/{id}/delete` | `manage_training_templates` (`delete`) | confirmed request, undo | both | |
 | Activities | Read sessions and session details | Kalender `GET /api/activities`, `GET /api/activities/{id}` | `list_recent_activities`, `get_activity_details` | — | both | |
 | Activities | Read the session report (Befunde) | Kalender › Session details "Befunde" `GET /api/activities/{id}` (`session_report`, #4606) | `get_activity_details` | same computation as the tool | both | |
-| Activities | Read analyses, trends and records | Analyse `GET /api/analysis/trends`, `GET /api/analysis/power-profiles` | `get_training_report` | — | both | |
+| Activities | Read analyses, trends and records | Analyse › Laufen "Pace bei Puls" and recurring sessions `GET /api/analysis/trends`, Analyse `GET /api/analysis/power-profiles` | `get_training_report` | — | both | |
 | Activities | Save or edit activity feedback and purpose | Session details `POST /api/activities/{id}/feedback` | `save_activity_feedback` | receipt, undo | both | |
 | Activities | Clear activity feedback | Session details `POST /api/activities/{id}/feedback` | `delete_activity_feedback` | receipt, undo | UI only | |
 | Activities | Confirm a session bundle | Session details `POST /api/activities/{id}/session` | `confirm_activity_session` | receipt, undo | both | |

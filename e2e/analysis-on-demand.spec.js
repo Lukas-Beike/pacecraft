@@ -169,7 +169,7 @@ test("@responsive running analysis shows no running technique card", async ({ pa
 });
 
 // Recurring sessions, as the Coach reads them, follow the profile cards (#2802); the pace at
-// equal heart rate in the same answer is the Coach's only (#3153).
+// equal heart rate in the same answer is charted above them in Laufen (#4609).
 const TRENDS = "/api/analysis/trends";
 const RUN_DAYS = ["2026-08-24", "2026-09-07", "2026-09-21", "2026-10-12", "2026-10-26", "2026-11-09"];
 const TRENDS_PAYLOAD = {
@@ -193,7 +193,7 @@ const TRENDS_PAYLOAD = {
   ] },
 };
 
-test("@responsive Analyse shows recurring sessions after the profile cards and no pace-at-heart-rate card", async ({ page }) => {
+test("@responsive Analyse shows the pace at heart rate and recurring sessions after the profile cards", async ({ page }) => {
   await mockReports(page);
   const order = [];
   page.on("request", (request) => { const path = new URL(request.url()).pathname; if (path === POWER_PROFILES || path === TRENDS) order.push(`request ${path}`); });
@@ -203,8 +203,14 @@ test("@responsive Analyse shows recurring sessions after the profile cards and n
   await routeTo(page, "#analysis/running");
   const running = page.locator("#runningRecurringSessions");
   await expect(running.getByRole("heading", { name: "Wiederkehrende Einheiten" })).toBeVisible();
-  // The answer still carries the run trend, but no card draws it (#3153).
-  await expect(page.getByText(/Pace bei \d/)).toHaveCount(0);
+  // The run trend of the same answer is drawn as one dated line in the band's heart rate (#4609).
+  const pace = page.locator("#runningPaceAtHeartRate");
+  await expect(pace.getByRole("heading", { name: "Pace bei Puls" })).toBeVisible();
+  await expect(pace.getByRole("button", { name: "Erklärung zu Pace bei 145 bpm" })).toBeVisible();
+  await expect(pace.locator("svg circle[data-series='0']")).toHaveCount(RUN_DAYS.length);
+  await expect(pace.locator("svg .analysis-axis-unit")).toHaveText("min/km · schneller oben");
+  await pace.getByRole("button", { name: "Erklärung zu Pace bei 145 bpm" }).click();
+  await expect(pace.locator(".analysis-info-tooltip")).toContainText("Quelle: Garmin");
   await expect(running.getByRole("heading", { name: /5 × 1000 m @ 4:10 \/km/ })).toContainText("Garmin");
   await expect(running.locator("tbody tr").first()).toHaveText(/14\.11\.2026\s*4:06 \/km · Abfall 1,1 %/);
   await expect(page.locator("#cyclingRecurringSessions")).toBeHidden();
@@ -249,6 +255,21 @@ test("@responsive Analyse › Laufen shows the control runs as points per route 
 
   await routeTo(page, "#analysis/cycling");
   await expect(card).toBeHidden();
+});
+
+test("@responsive the pace at heart rate names why it has no chart and stays on Laufen", async ({ page }) => {
+  await mockReports(page);
+  const empty = { status: "insufficient_data", not_covered: { code: "no_outdoor_run", label: "Kein Outdoor-Lauf im Zeitraum" } };
+  await page.route(`**${TRENDS}`, (route) => route.fulfill({ json: { ...TRENDS_PAYLOAD, pace_at_heart_rate: { run: { outdoor: empty, indoor: { status: "insufficient_data" } } } } }));
+  await waitForInitialState(page);
+  await routeTo(page, "#analysis/running");
+  const pace = page.locator("#runningPaceAtHeartRate");
+  await expect(pace.getByRole("heading", { name: "Pace bei Puls" })).toBeVisible();
+  await expect(pace.getByText("Noch zu wenige Läufe mit Pulsdaten.")).toBeVisible();
+  await expect(pace.getByText("Kein Outdoor-Lauf im Zeitraum")).toBeVisible();
+  await expect(pace.locator("svg")).toHaveCount(0);
+  await routeTo(page, "#analysis/cycling");
+  await expect(pace).toBeHidden();
 });
 
 test("@responsive a failed trends read shows a retry on Laufen and on Radfahren", async ({ page }) => {
