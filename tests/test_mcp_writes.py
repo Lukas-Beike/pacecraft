@@ -1271,9 +1271,17 @@ class McpWriteTests(unittest.TestCase):
         for arguments in ({"apply": True}, {"apply": True, "confirm": "x"}):
             self.assertEqual("mcp_undo_not_previewed", undo(**arguments)["reason"])
         self.assertEqual("Synthetic risotto", description())
-        # A repeated preview follows the turn: another write changes its digest.
-        again = undo()
-        self.assertEqual(preview["confirm"], again["confirm"])
+        # An unchanged turn keeps its digest; an own write in it changes the
+        # digest, so the earlier one no longer applies.
+        self.assertEqual(preview["confirm"], undo()["confirm"])
+        self.assertTrue(edit("Synthetic later")["ok"])
+        later = undo()
+        self.assertNotEqual(preview["confirm"], later["confirm"])
+        self.assertEqual(
+            "mcp_undo_not_previewed",
+            undo(apply=True, confirm=preview["confirm"])["reason"],
+        )
+        preview = later
         undone = undo(apply=True, confirm=preview["confirm"])
         self.assertEqual("undone", undone["status"], undone)
         self.assertEqual("Synthetic pasta", description())
