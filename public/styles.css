@@ -991,7 +991,7 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
    panel's heading for assistive technology. The status line there stays a live region, out of sight
    so it never covers the chips. */
 #workoutsPanel > .section-heading:not(:has(.view-refresh)), .planned-refresh-slot #planRefreshStatus { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-.planned-week-figures { display: grid; gap: 6px; flex-basis: 100%; }
+.planned-week-figures { display: grid; gap: 6px; flex-basis: 100%; container-type: inline-size; }
 .planned-week-end { display: grid; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
 .planned-week-end > .planned-week-totals { padding: 0; border-top: 0; }
 .planned-week-end:empty { display: none; }
@@ -1095,6 +1095,12 @@ output.planned-move-status { display: block; }
 .planned-week-metrics[data-columns="1"] { grid-template-columns: auto minmax(0, 1fr); }
 .planned-week-metrics small { display: block; color: var(--subtle); font-size: .72rem; font-weight: 400; }
 .planned-week-column { color: var(--subtle); font-size: .72rem; }
+/* Too narrow for a label column and two value columns (large text): each label stands over its two values. */
+@container (max-width: 12rem) {
+  .planned-week-metrics[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .planned-week-metrics[data-columns="2"] > span:not(.planned-week-column) { grid-column: 1 / -1; }
+  .planned-week-metrics[data-columns="2"] > span:empty { display: none; }
+}
 .planned-card:is(.is-planned, .is-today, .is-skipped) { border: 1.5px dashed var(--accent-bright); background: var(--transparent); }
 .planned-card.is-missed { border: 1.5px solid var(--danger); background: var(--transparent); }
 .planned-card.is-completed { border-color: var(--line); border-left: 4px solid var(--session-color); }
@@ -2340,7 +2346,9 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .week-review-head h5 { margin: 0; font-size: .85rem; font-weight: 750; }
 .week-review-head span { margin-left: auto; color: var(--muted); font-size: .76rem; font-variant-numeric: tabular-nums; }
 .week-review > .loading-state, .week-review > .error-state { margin: 0 12px 12px; }
-.week-review-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 12px 12px; }
+.week-review-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 12px 12px; container-type: inline-size; }
+/* Large text: a label wider than its half-width tile ("Ruheherzfrequenz") breaks instead of running out of the tile. */
+@container (max-width: 12rem) { .week-review-tile { overflow-wrap: break-word; } }
 .week-review-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .week-review-tile { min-width: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface); }
 .week-review-tile small { display: block; color: var(--muted); font-size: .72rem; }
