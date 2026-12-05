@@ -98,6 +98,7 @@ expression. Other inline status lines are not listed.
 | `renderStrengthAnalysis` | `createLoadingState` | Kraftdaten werden geladen… |  |
 | `renderStrengthAnalysis` | `createErrorState` | (computed) ` error.message ` |  |
 | `renderAnalysisTrends` | `createErrorState` | (computed) ` error.message ` |  |
+| `renderPaceAtHeartRate` | `h(.empty)` | Noch zu wenige Läufe mit Pulsdaten. |  |
 | `renderActivityRecords` | `markValueMissing` | – |  |
 | `renderRunningBestEfforts` | `markValueMissing` | – |  |
 | `energyPending` | `h(.empty)` | Tag liegt in der Zukunft |  |

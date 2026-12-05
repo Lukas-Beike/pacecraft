@@ -490,9 +490,9 @@ The system SHALL derive per run with full-resolution streams the time and distan
 - **WHEN** a block trend or a session comparison is built
 - **THEN** a band needs at least 600 s at a speed variation of at most 15 %; the block trend chooses per environment the 10 bpm band with the most qualifying sessions in the weaker half, then the most sessions, then the most time, then the lower heart rate, and is `ok` only when the earlier and the later half each hold a session and at least 2 sessions have a value; a session comparison uses the runs of the 42 days before it with the same environment and grade handling and the band that qualifies the most of them and holds this run, needs at least 3 and is otherwise `not_covered` ("Nur n vergleichbare Läufe, mindestens 3 nötig.").
 
-#### Scenario: The Coach's read only
+#### Scenario: Pace at heart rate in Analyse › Laufen
 - **WHEN** Analyse › Laufen has loaded its profile cards
-- **THEN** `GET /api/analysis/trends` serves the run trend of the Coach's 12-week progress review unchanged, and Analyse › Laufen draws no card for it: its history is the LT1 line of "Entwicklung", computed from the same bins (#3153).
+- **THEN** `GET /api/analysis/trends` serves the run trend of the Coach's 12-week progress review unchanged, and the card "Pace bei Puls" draws it from that answer: per environment with a value (Outdoor, Indoor) one line of the pace of each session in the shared band, legend "Pace bei <middle of the band> bpm" with source, band and session count in its info button; an environment without a value is left out, and when none has one the card says "Noch zu wenige Läufe mit Pulsdaten." with the reasons of the answer. The LT1 line of "Entwicklung" stays, computed from the same bins (#4609).
 
 Evidence:
 - `backend/performance/pace_at_hr.py:_best_band`
@@ -503,7 +503,8 @@ Evidence:
 - `tests/test_pace_at_hr.py:test_compares_with_the_median_of_comparable_runs`
 - `tests/test_pace_at_hr.py:test_runs_older_than_42_days_and_other_environments_do_not_count`
 - `tests/test_performance_coach_ui_parity.py:test_pace_at_heart_rate_and_recurring_sessions_are_the_coach_sections`
-- `e2e/analysis-on-demand.spec.js` "Analyse shows recurring sessions after the profile cards and no pace-at-heart-rate card"
+- `tests/analysis-pace-at-heart-rate.test.cjs`
+- `e2e/analysis-on-demand.spec.js` "Analyse shows the pace at heart rate and recurring sessions after the profile cards", "the pace at heart rate names why it has no chart and stays on Laufen"
 
 ### Requirement: Original-stream best efforts and validation evidence
 The system SHALL compute observed power-duration and running speed/distance efforts from original time-weighted streams, preserve unknown windows across gaps, keep measured zeros, and keep display downsampling separate from calculations. Latest-activity validation SHALL expose bounded sport-specific direct evidence alongside provider references without claiming a laboratory threshold, VO2max, Zone-2, or race-prediction validation from one activity.
