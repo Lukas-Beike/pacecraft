@@ -158,7 +158,7 @@ test("a wide development chart uses up to 800 px and its entries share one info 
   };
   const wide = read(1440, { wide: true });
   assert.match(wide, /viewBox="0 0 800 200"/);
-  assert.match(wide, /class="analysis-wide-plot"/);
+  assert.match(wide, /data-wide-plot="true"/);
   assert.match(wide, /class="analysis-chart-legend is-merged"/);
   assert.equal([...wide.matchAll(/aria-label="Leistungsschwelle: Informationen"/g)].length, 1);
   assert.doesNotMatch(wide, /Erklärung zu /, "the entries are plain labels");

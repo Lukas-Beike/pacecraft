@@ -402,7 +402,7 @@ test("sparse FTP draws one connected series with its legend and no eFTP", async 
   const root = page.locator("#analysisHistoryCharts");
   const chart = root.locator("svg");
   await expect(chart).toHaveCount(1);
-  await expect(root.getByRole("heading", { name: "Leistungsschwelle · FTP", exact: true })).toHaveCount(1);
+  await expect(root.getByRole("heading", { name: /^Leistungsschwelle · FTP/ })).toHaveCount(1);
   await expect(chart.locator('circle[data-series="0"]')).toHaveCount(2);
   await expect(chart.locator('path[data-series="0"]')).toHaveCount(1);
   await expect(chart.locator('.analysis-current-line[data-series="0"]')).toHaveCount(0);
@@ -484,20 +484,20 @@ test("@responsive performance keeps dated FTP values and weekly medians independ
   // One period selector (#3839), no load period.
   await expect(root.locator(".analysis-trend-controls")).toHaveCount(1);
   await expect(root.locator(".analysis-period-controls")).toHaveCount(1);
-  const ftp = root.locator(".analysis-subchart").filter({ has: page.getByRole("heading", { name: "Leistungsschwelle · FTP", exact: true }) });
+  const ftp = root.locator(".analysis-subchart").filter({ has: page.getByRole("heading", { name: /^Leistungsschwelle · FTP/ }) });
   await ftp.getByText("Werte ansehen", { exact: true }).click();
   await expect(ftp.locator("tbody tr")).toHaveCount(5);
   await expect(ftp.locator("tbody")).toContainText("03.09.2026");
   await expect(ftp.locator("tbody")).toContainText("09.09.2026");
   // Newest first (#3928).
   await expect(ftp.locator("tbody td:nth-child(2)")).toHaveText([/210 W/, /220 W/, /210 W/, /220 W/, /200 W/]);
-  const vo2max = root.locator("[data-analysis-section='development-Rad'] .analysis-subchart").filter({ has: page.getByRole("heading", { name: "VO₂max", exact: true }) });
+  const vo2max = root.locator("[data-analysis-section='development-Rad'] .analysis-subchart").filter({ has: page.getByRole("heading", { name: /^VO₂max/ }) });
   await vo2max.getByText("Werte ansehen", { exact: true }).click();
   await expect(vo2max.locator("tbody td:nth-child(2)")).toHaveText([/55 ml\/kg\/min/, /50 ml\/kg\/min/]);
   await expect(vo2max.locator("tbody td:nth-child(3)")).toHaveText(["2", "3"]);
   await expect(vo2max.getByRole("columnheader")).toHaveText(["Woche ab", "Wert", "Messungen", "Quelle"]);
   await page.evaluate(async () => { await AppRouter.navigate("analysis/running", { historyMode: "replace" }); });
-  const pace = root.locator(".analysis-subchart").filter({ has: page.getByRole("heading", { name: "Schwellenpace", exact: true }) });
+  const pace = root.locator(".analysis-subchart").filter({ has: page.getByRole("heading", { name: /^Schwellenpace/ }) });
   await pace.getByText("Werte ansehen", { exact: true }).click();
   await expect(pace.locator("tbody td:nth-child(2)")).toHaveText([/4:50 \/km/, /4:50 \/km/]);
   await page.evaluate(async () => { await AppRouter.navigate("analysis/load", { historyMode: "replace" }); });
@@ -562,7 +562,7 @@ test("@responsive dense performance retains every measured week without overlapp
   }));
   expect(geometry.map((chart) => chart.count)).toEqual([12, 12]);
   for (const chart of geometry) expect(chart.overlap).toBe(false);
-  const vo2max = page.locator("#analysisHistoryCharts .analysis-subchart").filter({ has: page.getByRole("heading", { name: "VO₂max", exact: true }) }).filter({ has: page.locator("circle[data-series='0']") }).first();
+  const vo2max = page.locator("#analysisHistoryCharts .analysis-subchart").filter({ has: page.getByRole("heading", { name: /^VO₂max/ }) }).filter({ has: page.locator("circle[data-series='0']") }).first();
   await vo2max.locator("details summary").click();
   await expect(vo2max.locator("tbody tr")).toHaveCount(12);
 });
@@ -726,7 +726,7 @@ test("@responsive empty performance charts are omitted without a missing-data li
   } } }, "cycling");
   const root = page.locator("#analysisHistoryCharts");
   await expect(root.locator("svg")).toHaveCount(1);
-  await expect(root.getByRole("heading", { name: "Schwellenpace", exact: true })).toHaveCount(0);
+  await expect(root.getByRole("heading", { name: /^Schwellenpace/ })).toHaveCount(0);
   await expect(root).not.toContainText("Keine Daten");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
