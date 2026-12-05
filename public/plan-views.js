@@ -887,6 +887,7 @@ const plannedFocusStatuses = new Map();
 const plannedMoveReceipts = new Map();
 // The receipt of a deleted unit by its day (#3027): the day shows it once the card is gone.
 const plannedDeleteReceipts = new Map();
+let plannedUnitMenuCount = 0;
 const MOVE_DAY_FORMAT = new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" });
 const MOVE_WEEKDAY_FORMAT = new Intl.DateTimeFormat("de-DE", { weekday: "short" });
 
@@ -1559,7 +1560,7 @@ function plannedConflictMove(button) {
   const card = button.closest(".planned-card")?.querySelector("details");
   if (!card) return;
   const openStrip = () => requestAnimationFrame(() => {
-    const toggle = [...card.querySelectorAll(".planned-move-group > button")].find((item) => item.getAttribute("aria-expanded") === "false");
+    const toggle = [...card.querySelectorAll(".planned-move-toggle")].find((item) => item.getAttribute("aria-expanded") === "false");
     toggle?.click();
     toggle?.focus();
   });
@@ -1654,10 +1655,10 @@ function plannedActivityActions(actual, dateKey, title) {
 // "Aus Garmin entfernen" (#4022): the Garmin workouts the app made for this unit go after a confirmation card; the unit
 // stays. It is the athlete's own Garmin sync job, the one the week sync runs for a leftover, so it asks first and
 // writes nothing else. Null: the unit has no copy there or Garmin cannot write.
-function plannedGarminRemoval(entry) {
+function plannedGarminRemoval(entry, back) {
   const garmin = providerIds().garmin;
   if (!entry.remote_copies?.includes(garmin) || !plannedProviderConfiguration()[garmin]) return null;
-  const open = h("button", { type: "button", className: "secondary-button planned-garmin-remove" }, "Aus Garmin entfernen");
+  const open = h("button", { type: "button", role: "menuitem", className: "planned-garmin-remove" }, "Aus Garmin entfernen");
   const confirm = h("button", { type: "button", className: "secondary-button danger-button" }, "Entfernen");
   const cancel = h("button", { type: "button", className: "secondary-button" }, "Abbrechen");
   const status = h("p", { className: "planned-delete-note", role: "status" });
@@ -1665,7 +1666,7 @@ function plannedGarminRemoval(entry) {
     h("h4", null, "Aus Garmin entfernen"), h("p", null, `Die Garmin-Trainings von „${entry.name || "Einheit"}“ werden entfernt.\nDie Einheit bleibt in Pacecraft.`),
     h("div", "planned-activity-actions", confirm, cancel));
   open.addEventListener("click", () => { ask.hidden = false; confirm.focus(); });
-  cancel.addEventListener("click", () => { ask.hidden = true; open.focus(); });
+  cancel.addEventListener("click", () => { ask.hidden = true; back.focus(); });
   confirm.addEventListener("click", async () => {
     cancel.disabled = true;
     setSaving(confirm, true);
@@ -1696,7 +1697,10 @@ function plannedUnitActions(entry, dateKey, todayKey) {
   const coach = plannedDiscussButton(entry, dateKey);
   if (!entry.payload_hash) return [h("div", "planned-activity-actions", coach)];
   const key = plannedEntryKey(entry, dateKey);
-  const toggle = h("button", { type: "button", className: "secondary-button", "aria-expanded": "false" }, "Verschieben");
+  const name = entry.name || "Trainingseinheit";
+  const toggle = messageActionButton("move", `Einheit verschieben: ${name}`);
+  toggle.classList.add("planned-move-toggle");
+  toggle.setAttribute("aria-expanded", "false");
   const days = plannedDayStrip(todayKey, dateKey, "Neuer Tag", (day) => void move(day));
   const status = h("p", { className: "planned-move-status", role: "status" });
   toggle.addEventListener("click", () => {
@@ -1727,13 +1731,25 @@ function plannedUnitActions(entry, dateKey, todayKey) {
   const receipt = plannedMoveReceipts.get(key);
   if (receipt) status.append(receipt.text, ...(receipt.change?.id ? plannedMoveUndo(key, receipt, status) : []));
   if (receipt) appendPlanNotes(status, receipt.notes);
-  const [remove, confirm] = plannedDeleteControls(entry, dateKey, key);
-  const edit = messageActionButton("edit", `Einheit bearbeiten: ${entry.name || "Trainingseinheit"}`);
+  const edit = messageActionButton("edit", `Einheit bearbeiten: ${name}`);
   edit.addEventListener("click", () => openUnitEditor({ kind: "unit", entry, onSaved: plannedUnitSaved }));
-  // The day strip opens right under "Verschieben", not below "Löschen" (#3932 K-11).
-  const [garminOpen, garminAsk, garminStatus] = plannedGarminRemoval(entry) || [null, null, null];
+  // "Aus Garmin entfernen" and "Löschen" sit in the "…" menu, a native popover; the Garmin question and the
+  // delete failure stay in the card, so a closed menu leaves the focus on "…".
+  const menuId = `planned-unit-menu-${++plannedUnitMenuCount}`;
+  const more = messageActionButton("more", `Weitere Aktionen: ${name}`);
+  more.classList.add("planned-unit-more");
+  more.setAttribute("aria-haspopup", "menu");
+  more.setAttribute("aria-expanded", "false");
+  more.setAttribute("aria-controls", menuId);
+  more.setAttribute("popovertarget", menuId);
+  const [garminOpen, garminAsk, garminStatus] = plannedGarminRemoval(entry, more) || [null, null, null];
+  const [remove, confirm] = plannedDeleteControls(entry, dateKey, key, more);
+  const menu = h("div", { className: "quick-action-menu unit-action-menu", id: menuId, popover: "auto", role: "menu", "aria-label": `Weitere Aktionen: ${name}` }, garminOpen, remove);
+  // The menu closes before the chosen action runs, so a focus it sets is not taken back to "…".
+  menu.addEventListener("click", (event) => { if (event.target.closest("button")) menu.hidePopover(); }, true);
+  setupQuickActionMenu(more, menu);
   // Without a Garmin copy the removal parts are null, and `append(null)` would write the text "null" (#4285).
-  return [h("div", "planned-activity-actions", edit, h("div", "planned-move-group", toggle, days), coach, garminOpen, remove), confirm, garminAsk, garminStatus, status].filter(Boolean);
+  return [h("div", "planned-activity-actions", coach, edit, toggle, more, menu), days, confirm, garminAsk, garminStatus, status].filter(Boolean);
 }
 
 // The pencil (#3950): the unit editor over the Coach's change batch; the card shows the receipt
@@ -1802,20 +1818,20 @@ function plannedDayStrip(todayKey, skip, label, pick) {
 // "Löschen" acts at once (athlete decision, #3934 G-03): the card's undo line at its place takes the
 // question's place. `remove` runs on the tap and its error shows beside the button.
 function inCardDelete(remove, label) {
-  return inCardAction(messageActionButton("trash", label), remove, true);
+  return inCardAction(messageActionButton("trash", label), remove);
 }
 
 // The button of an in-card action that waits for its request and names a failure under it; an icon button
-// shows the spinner alone.
-function inCardAction(button, remove, icon = false) {
+// shows the spinner alone. `busy` is the button that shows the wait when the action sits in a menu.
+function inCardAction(button, remove, busy = button) {
   const failure = h("p", { className: "planned-delete-note", role: "status" });
   button.addEventListener("click", async () => {
-    setSaving(button, true, icon ? "" : undefined);
+    setSaving(busy, true);
     failure.textContent = "";
     try {
       await remove();
     } catch (error) {
-      setSaving(button, false);
+      setSaving(busy, false);
       failure.textContent = error.message;
     }
   });
@@ -1823,11 +1839,11 @@ function inCardAction(button, remove, icon = false) {
 }
 
 // A planned unit goes through the Coach's delete path; a copy at a provider goes with the next explicit sync.
-function plannedDeleteControls(entry, dateKey, key) {
+function plannedDeleteControls(entry, dateKey, key, more) {
   const copies = (Array.isArray(entry.remote_copies) ? entry.remote_copies : []).map((provider) => state.data?.provider_labels?.[provider]).filter(Boolean);
   const name = entry.name || "Trainingseinheit";
   const copyNote = copies.length ? ` · ${copies.join(", ")}: weg beim nächsten Sync` : "";
-  return inCardDelete(async () => {
+  return inCardAction(h("button", { type: "button", role: "menuitem", className: "danger-button" }, "Löschen"), async () => {
     try {
       const result = await api(`/api/planned-units/${encodeURIComponent(entry.local_id)}/delete`, { method: "POST", body: JSON.stringify({ confirmed: true, expected_payload_hash: entry.payload_hash }) });
       plannedDeleteReceipts.set(String(entry.local_id), { day: dateKey, text: `Gelöscht: ${name}${copyNote}`, change: result.change, from: dateKey });
@@ -1841,7 +1857,7 @@ function plannedDeleteControls(entry, dateKey, key) {
     }
     await globalThis.load?.();
     announcePlanChange(`Gelöscht: ${name}`);
-  }, `Einheit löschen: ${name}`);
+  }, more);
 }
 
 // "Mit Coach besprechen" (#2193) opens the Coach with the unit named by date, sport, start, duration and

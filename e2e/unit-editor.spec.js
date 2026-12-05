@@ -144,9 +144,21 @@ test("@responsive the calendar edits and deletes a unit", async ({ page, request
   const edited = page.locator(".planned-entry", { hasText: "E2E Ausdauer neu" });
   await expect(edited.locator(".planned-move-status")).toContainText("Gespeichert: E2E Ausdauer neu");
 
-  // A dated unit has only the trash icon, no "Archivieren" (#4307); it acts at once and the day's receipt takes it back.
+  // A dated unit has "Löschen" in the "…" menu, no "Archivieren" (#4307); it acts at once and the day's receipt takes it back.
   await expect(edited.getByRole("button", { name: "Archivieren" })).toHaveCount(0);
-  await edited.getByRole("button", { name: "Einheit löschen: E2E Ausdauer neu" }).click();
+  const more = edited.getByRole("button", { name: "Weitere Aktionen: E2E Ausdauer neu" });
+  await expect(more).toHaveAttribute("aria-haspopup", "menu");
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  // Enter opens the menu with the focus on its first entry; Escape closes it and gives the focus back to "…" (#4605).
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await expect(edited.getByRole("menuitem", { name: "Löschen" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await expect(more).toBeFocused();
+  await more.click();
+  await edited.getByRole("menuitem", { name: "Löschen" }).click();
   // The unit sits on the first free day of next week; the receipt shows on its day.
   const day = page.locator(".planned-day", { has: page.locator(".planned-day-content > .planned-move-status") });
   await expect(day.locator(".planned-day-content > .planned-move-status")).toContainText("Gelöscht: E2E Ausdauer neu");
@@ -441,7 +453,7 @@ test("@responsive Aus Garmin entfernen asks first and removes only the Garmin co
   const entry = page.locator(".planned-entry", { hasText: "E2E Garmin" });
   if (!(await entry.first().evaluate((node) => node.open))) await entry.locator("summary").first().click();
   await expect(entry.getByRole("button", { name: "Bearbeiten" })).toBeVisible();
-  await expect(entry.getByRole("button", { name: "Aus Garmin entfernen" })).toHaveCount(0);
+  await expect(entry.locator(".planned-garmin-remove")).toHaveCount(0);
 
   // The fixture has no Garmin copy; the control is built for a unit the read says has one, outside the calendar's redraws.
   await page.route("**/api/sync/jobs", async (route) => {
@@ -454,17 +466,22 @@ test("@responsive Aus Garmin entfernen asks first and removes only the Garmin co
     globalThis.load = async () => {};
     const box = document.createElement("div");
     box.id = "garminBox";
-    box.append(...plannedGarminRemoval({ local_id: "12345678-1234-5678-1234-567812345678", name: "E2E Garmin", remote_copies: [providerIds().garmin] }));
+    // The menu item stands in the box without its menu; `back` is the "…" the focus returns to.
+    const back = document.createElement("button");
+    back.id = "garminBack";
+    back.textContent = "…";
+    box.append(back, ...plannedGarminRemoval({ local_id: "12345678-1234-5678-1234-567812345678", name: "E2E Garmin", remote_copies: [providerIds().garmin] }, back));
     document.body.prepend(box);
     window.scrollTo(0, 0);
   });
   const box = page.locator("#garminBox");
-  await box.getByRole("button", { name: "Aus Garmin entfernen" }).click();
+  await box.getByRole("menuitem", { name: "Aus Garmin entfernen" }).click();
   await expect(box.getByText("Die Einheit bleibt in Pacecraft.")).toBeVisible();
   expect(posts).toEqual([]);
   await box.getByRole("button", { name: "Abbrechen" }).click();
   await expect(box.getByText("Die Einheit bleibt in Pacecraft.")).toBeHidden();
-  await box.getByRole("button", { name: "Aus Garmin entfernen" }).click();
+  await expect(page.locator("#garminBack")).toBeFocused();
+  await box.getByRole("menuitem", { name: "Aus Garmin entfernen" }).click();
   await box.getByRole("button", { name: "Entfernen", exact: true }).click();
   await expect.poll(() => posts.length).toBe(1);
   expect(posts[0]).toEqual({ provider: "garmin", type: "plan_push", payload: { entries: [{ library_workout_id: "12345678-1234-5678-1234-567812345678", remove: true }] } });
