@@ -438,9 +438,7 @@ class TrainingPlanArtifactServiceTests(unittest.TestCase):
             raise RuntimeError("late failure")
 
         self.local_plan.save = broken
-        with self.assertLogs(
-            "backend.planning.training_plan_artifact_service", "WARNING"
-        ):
+        with self.assertLogs("intervals_coach", "WARNING"):
             [draft] = self.service.drafts()
 
         # One broken draft shows its own message instead of failing the list.

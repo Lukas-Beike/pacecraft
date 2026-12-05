@@ -19,7 +19,7 @@ from backend.planning.plan_guard_service import (
 )
 from backend.planning.planned_unit_edit_service import illness_block
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = logging.getLogger("intervals_coach")
 _REVISION_SQL = "SELECT revision FROM planning_state WHERE id=1"
 
 
