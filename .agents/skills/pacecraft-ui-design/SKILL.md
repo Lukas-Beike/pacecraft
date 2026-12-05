@@ -25,13 +25,12 @@ plain JavaScript, athlete data, and local-action contracts; see
 ## Make the state and actions legible
 
 - Put a design or UI question to the athlete only with rendered mockups of the
-  options (an HTML page rendered in the session), never as a text description;
+  options, never as a text description;
   ask through AskUserQuestion with the recommendation first. Each question asks
   one decision with its own mockup set, and every option answers only that
   decision (layout and density are separate questions, at most four per call).
   For an app-style mockup, start the demo fixture (`scripts/demo-container.ps1`,
-  only on the athlete's own host with a Docker engine: agents run no container, #4539)
-  and run `node scripts/mockup_capture.mjs --url <demo> --route <view> --out
+  the athlete's Docker host only, #4539) and run `node scripts/mockup_capture.mjs --url <demo> --route <view> --out
   <png in the scratchpad>`. A script piped in with `--inject - < part.js` draws the new part with the
   app's own helpers (`h`, `analysisChart`, `analysisChartGroup`) into a holder prepended to
   `document.body`, outside the view the router re-renders; `--selector` captures that holder,
