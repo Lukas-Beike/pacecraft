@@ -89,6 +89,17 @@ def collect_changes(source: str | None = None) -> Iterator[list[dict[str, Any]]]
         _collected_changes.reset(token)
 
 
+@contextmanager
+def collect_own_changes() -> Iterator[list[dict[str, Any]]]:
+    """Collect the block's undo references apart, and hand them on to an outer
+    collection (a Coach or MCP turn) too, so its receipt and undo keep them."""
+    outer = _collected_changes.get()
+    with collect_changes() as collected:
+        yield collected
+    if outer is not None:
+        outer.extend(collected)
+
+
 PROFILE_FIELDS = {
     "name",
     "goals",
@@ -366,6 +377,8 @@ ZONE_CONFIGURATION_FIELDS = (
     "threshold_origin",
     # Limits an adoption copied from Garmin's floors, only when true (#4135).
     "garmin_limits",
+    # The adopted estimate's method and window, only when present (#4524).
+    "threshold_estimate",
 )
 
 # The exported fields, keyed like the export consent (metric_export_consent).
@@ -404,7 +417,7 @@ def audit_projection_fields(entity_type: str) -> set[str]:
         "equipment_maintenance": set(EQUIPMENT_MAINTENANCE_FIELDS),
         "nutrition_product_cleanup": {"operation_id", "days", "removed_at", "products"},
         "body_entry": {"date", "value"},
-        "first_threshold": {"date", "sport", "value", "origin"},
+        "first_threshold": {"date", "sport", "value", "origin", "estimate"},
         METRIC_EXPORT_ENTITY: set(METRIC_EXPORT_FIELDS),
     }
     try:
@@ -519,7 +532,13 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
     ),
     # #3273: the adopted LT2 origin of a local zone threshold.
     # #4135: the Garmin limits mark of an adopted configuration.
-    "zone_configuration": (("threshold_origin",), ("garmin_limits",)),
+    # #4524: the adopted estimate's method and window.
+    "zone_configuration": (
+        ("threshold_origin",),
+        ("garmin_limits",),
+        ("threshold_estimate",),
+    ),
+    "first_threshold": (("estimate",),),
 }
 
 

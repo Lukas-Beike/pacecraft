@@ -9,7 +9,7 @@ function nodes() {
   return {
     firstThresholdEstimate: make(),
     firstThresholdEstimateText: make(),
-    firstThresholdStoredLabel: { textContent: "Herzfrequenz (bpm)" },
+    firstThresholdStoredLabel: { textContent: "LT1 Herzfrequenz (bpm)" },
     firstThresholdPercent: { textContent: "" },
   };
 }
@@ -42,11 +42,11 @@ test("no estimate hides the block", () => {
 
 test("a stored adopted estimate is marked on the stored bpm, the percent is display only (#3915)", () => {
   const adopted = render(null, { first_threshold_hr: "153", first_threshold_origin: "estimated" });
-  assert.equal(adopted.firstThresholdStoredLabel.textContent, "Herzfrequenz (bpm, DFA-α1)");
+  assert.equal(adopted.firstThresholdStoredLabel.textContent, "LT1 Herzfrequenz (bpm, DFA-α1)");
   // 153 of today's 170 bpm threshold HR.
   assert.equal(adopted.firstThresholdPercent.textContent, "90 % LSHF");
   const measured = render(null, { first_threshold_hr: "144", first_threshold_origin: "measured" });
-  assert.equal(measured.firstThresholdStoredLabel.textContent, "Herzfrequenz (bpm)");
+  assert.equal(measured.firstThresholdStoredLabel.textContent, "LT1 Herzfrequenz (bpm)");
   assert.equal(measured.firstThresholdPercent.textContent, "84,7 % LSHF");
   assert.equal(render(null, {}).firstThresholdPercent.textContent, "");
 });
@@ -57,31 +57,36 @@ test("the plan card names the method of an estimated cap source", () => {
 });
 
 function adoptContext({ dirty, other = "Ada" }) {
-  const elements = { ...nodes(), profileForm: { elements: { first_threshold_hr: { value: "145" } } } };
+  // #4524: the run LT1 sits in the Schwellen editor; an unsaved LT1 edit gives way to the adopted value.
+  const lt1Input = { value: "148" };
+  const elements = { ...nodes(), profileForm: { elements: {} }, '#firstThresholdEditor [data-threshold-field="lt1_hr"]': lt1Input };
   const rendered = [];
   const dirtyFlags = [];
   const context = extractFunctions("settings.js", ["applyAdoptedFirstThreshold"], {
-    $: (selector) => elements[selector.slice(1)],
+    $: (selector) => elements[selector.startsWith("#firstThresholdEditor") ? selector : selector.slice(1)],
     state: {
       profileDirty: dirty,
-      profileBaseline: { first_threshold_hr: "145", name: "" },
+      profileBaseline: { name: "" },
       data: { profile: { first_threshold_hr: "145", name: "" }, first_threshold_estimate: null },
     },
+    thresholdEdits: { run: { lt1_hr: "148" }, ride: {} },
+    zoneSport: "run",
+    thresholdChanges: () => null,
     profileFieldText: (value) => (typeof value === "string" ? value : ""),
-    profileFormValues: (form) => ({ first_threshold_hr: form.elements.first_threshold_hr.value, name: other }),
+    profileFormValues: () => ({ name: other }),
     determineChangedProfileFields: (values, baseline) => Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== baseline[key])),
     renderFirstThresholdEstimate: (estimate, profile) => rendered.push([estimate, profile.first_threshold_hr]),
     setDirtyIndicator: (id, flag) => dirtyFlags.push([id, flag]),
   });
-  return { context, elements, rendered, dirtyFlags };
+  return { context, lt1Input, rendered, dirtyFlags };
 }
 
 test("an adopted estimate reaches the input and the estimate block while the form holds other edits", () => {
-  const { context, elements, rendered, dirtyFlags } = adoptContext({ dirty: true });
+  const { context, lt1Input, rendered, dirtyFlags } = adoptContext({ dirty: true });
   const estimate = { percent_lthr: 90, sessions: 4, quality: "low" };
   context.applyAdoptedFirstThreshold({ profile: { first_threshold_hr: "153", first_threshold_origin: "estimated", name: "" }, first_threshold_estimate: estimate });
-  assert.equal(elements.profileForm.elements.first_threshold_hr.value, "153");
-  assert.equal(context.state.profileBaseline.first_threshold_hr, "153");
+  assert.equal(lt1Input.value, "153");
+  assert.deepEqual(context.thresholdEdits.run, {});
   assert.equal(context.state.data.profile.first_threshold_origin, "estimated");
   assert.deepEqual(rendered, [[estimate, "153"]]);
   // The unsaved name edit stays, so the form is still dirty.

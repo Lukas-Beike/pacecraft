@@ -209,6 +209,11 @@ class MetricExportService:
             ],
         }
 
+    def consented_in(self, db: Any) -> frozenset[str]:
+        """The consented fields read in the caller's ``db``, without the export
+        lock: a caller holding the writer never waits for a running export."""
+        return enabled_fields(lambda key: self._key_values.get(db, key))
+
     @staticmethod
     def _field_change(payload: Mapping[str, Any]) -> tuple[str, bool] | None:
         key = payload.get("field")

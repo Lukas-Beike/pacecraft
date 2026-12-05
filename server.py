@@ -399,7 +399,7 @@ ATHLETE_DATA = build_athlete_data(
     table_reader=CanonicalTableReader,
     run_lthr=lambda: RUN_LTHR,
     load_inputs_changed=lambda: CANONICAL_BACKFILL.worker.start(),
-    thresholds_changed=lambda: METRIC_EXPORT_RUNNER.request(),
+    metric_export=lambda: METRIC_EXPORT_RUNNER,
     threshold_warnings=lambda: THRESHOLD_WARNINGS.read(),
 )
 ATHLETE_PROFILE_SERVICE = ATHLETE_DATA.profile_for(database_manager)

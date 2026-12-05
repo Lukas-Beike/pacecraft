@@ -191,6 +191,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/sync/jobs` | Session + CSRF | after access | Queue a sync job. |
 | GET | `/api/sync/jobs/{id}` | Session | no | Result of one sync job. |
 | GET | `/api/sync/status` | Session | no | Synchronization status. |
+| POST | `/api/thresholds/zones` | Session + CSRF | after access | Take the previewed heart-rate zones of a threshold change over (#4524). |
 | POST | `/api/training-plans` | Session + CSRF | after access | Save a new local plan without units. |
 | POST | `/api/training-plans/{id}/delete` | Session + CSRF | after access | Delete a plan's metadata after the athlete confirmed it; its units stay. |
 | POST | `/api/training-plans/{id}/replace` | Session + CSRF | after access | Swap the plan's units of a period for new ones, as the Coach's plan replacement (#4024). |
@@ -2446,11 +2447,23 @@ is `measured` and an empty one clears it from today; and
 `_body`, `_hrv`, `_resting_hr`, `_sleep` (`garmin` or empty). `weight_kg` and
 `body_fat_pct` are no profile fields (#3640): Körper enters them
 (`/api/body/weight`, `/api/body/body-fat`, skinfolds); a sent value is
-ignored and the stored one stays as data.
+ignored and the stored one stays as data. `thresholds` (#4524), beside
+the fields: `{"run": {"lt1_hr", "lt2_hr", "lt2_pace"}, "ride":
+{"lt1_hr", "lt2_hr", "ftp"}}`, each optional (bpm, s/km, W; a null
+`lt1_hr` clears the LT1), saved in the same transaction as valid from
+today: LT1 in the dated store, LT2 values as local zone configurations.
+A new LT2 HR rescales the heart-rate zones (and an own indoor set) only
+where they are the athlete's own percent of the threshold or none;
+Garmin's or bpm zones stay with a preview.
 
 Response: 200 with the saved profile (every field as a string; the LT1
 fields show today's run LT1), plus `first_threshold_hint` when a stored
-LT1 lies outside 75 to 95 % of the threshold HR.
+LT1 lies outside 75 to 95 % of the threshold HR, and with `thresholds`
+a `threshold_receipt` object: `changes` (the thresholds' undo batch for
+`POST /api/change-history/undo-batch`, apart from the profile's own
+change), `text`, `hints` (strings) and `previews` (each `sport`,
+`environment`, `expected_after_hash`, `text`) for
+`POST /api/thresholds/zones`.
 
 Errors: 400 "Die Zeitzone muss eine gültige IANA-Zeitzone sein."; 400
 "Unbekanntes Trainingsmodell; erlaubt: pyramidal, polarized, threshold,
@@ -2462,7 +2475,15 @@ Stunden liegen."; 400
 "Die Herkunft der ersten Schwelle muss gemessen oder geschätzt sein."; 400
 "Die gemessene erste Schwelle muss zwischen 60 und 220 bpm liegen."; 400
 "Die erste Schwelle muss unter der LSHF ({bpm} bpm) liegen."; 400 "Die
-erste Schwelle muss unter der maximalen Herzfrequenz ({bpm} bpm) liegen.".
+erste Schwelle muss unter der maximalen Herzfrequenz ({bpm} bpm) liegen.";
+for `thresholds` also 400 "Schwellen gibt es nur für Laufen und Rad.",
+"Unbekannter Schwellenwert: {field}.", "Ungültiger Schwellenwert:
+{field}.", "Die LT2-Herzfrequenz muss zwischen 80 und 230 bpm
+liegen.", "Die LT2-Pace muss zwischen 2:30 und 15:00 min/km liegen.",
+"Die FTP muss zwischen 50 und 1000 W liegen.", "Die LSHF muss unter der
+maximalen Herzfrequenz ({bpm} bpm) liegen.", "Die LSHF muss über der
+ersten Schwelle ({bpm} bpm) liegen." and the zone errors of `PUT
+/api/zones`. A refused threshold leaves the profile unchanged too.
 
 ### `POST /api/profile/first-threshold/adopt`
 
@@ -2801,6 +2822,26 @@ day) and `wahoo` (`running`, `pending`, last `outcome`) of the body
 value pushes.
 
 Errors: none beyond the common ones.
+
+### `POST /api/thresholds/zones`
+
+Request: JSON body `{"sport": "run" | "ride", "environment": null |
+"indoor", "expected_after_hash": string, "changes": object[]}` from one
+entry of `threshold_receipt.previews` of `PUT /api/profile`; `changes`
+is the receipt's undo batch so far. The limits are computed again on the
+server: the kept ones scaled by new over old LT2 to whole bpm, the top
+bound at the maximum HR; they are saved as the local configuration from
+today.
+
+Response: 200 `{"changes": object[], "text": string}`; `changes` is the
+sent batch with this change, so one `POST
+/api/change-history/undo-batch` undoes the thresholds and the zones.
+
+Errors: 400 "Unbekannte Sportart oder Umgebung."; 400 "Ungültige
+Änderungsliste."; 409 "Die Herzfrequenzzonen wurden inzwischen
+geändert." when the zones changed since the preview.
+
+The route exists only where the threshold change is configured.
 
 ### `POST /api/training-plans`
 

@@ -14,19 +14,94 @@ function profileFieldText(value) {
   return typeof value === "string" ? value : "";
 }
 
-// The adopted value reaches the open form even while it holds unsaved edits: only the
-// stored bpm input and the estimate block change, every other edit stays.
+// The adopted value reaches the open form even while it holds unsaved edits: only the run LT1
+// input and the estimate block change, every other edit stays.
 function applyAdoptedFirstThreshold(result) {
   const form = $("#profileForm");
-  const stored = profileFieldText(result.profile?.first_threshold_hr);
-  if (form?.elements.first_threshold_hr) form.elements.first_threshold_hr.value = stored;
-  if (state.profileBaseline) state.profileBaseline = { ...state.profileBaseline, first_threshold_hr: stored };
+  delete thresholdEdits.run.lt1_hr;
+  const input = $('#firstThresholdEditor [data-threshold-field="lt1_hr"]');
+  if (input && zoneSport === "run") input.value = profileFieldText(result.profile?.first_threshold_hr);
   if (state.data) state.data = { ...state.data, profile: { ...state.data.profile, ...result.profile }, first_threshold_estimate: result.first_threshold_estimate };
   renderFirstThresholdEstimate(result.first_threshold_estimate, result.profile);
   if (state.profileDirty && form && state.profileBaseline) {
-    state.profileDirty = Object.keys(determineChangedProfileFields(profileFormValues(form), state.profileBaseline)).length > 0;
+    state.profileDirty = Object.keys(determineChangedProfileFields(profileFormValues(form), state.profileBaseline)).length > 0 || Boolean(thresholdChanges());
     setDirtyIndicator("profileDirtyIndicator", state.profileDirty);
   }
+}
+
+// The Schwellen editor (#4524): LT1 and LT2 of each sport, saved with the profile from today. Edits
+// wait per sport until the save, also while the other sport's page is shown.
+let thresholdEdits = { run: {}, ride: {} };
+
+function resetThresholdEdits() {
+  thresholdEdits = { run: {}, ride: {} };
+}
+
+function paceInputText(seconds) {
+  const whole = Math.round(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+function paceInputSeconds(text) {
+  const match = /^(\d{1,2}):([0-5]\d)$/.exec(String(text).trim());
+  return match ? Number(match[1]) * 60 + Number(match[2]) : Number.NaN;
+}
+
+// Pure: the values in effect as the editor shows them, by field.
+function thresholdEditorValues(sport, rows = thresholdRows(sport)) {
+  const whole = (value) => (value == null ? "" : String(Math.round(value)));
+  return {
+    lt1_hr: whole(rows.lt1.hr),
+    lt2_hr: whole(rows.lt2.hr),
+    lt2_pace: sport === "run" && rows.lt2.main != null ? paceInputText(rows.lt2.main) : "",
+    ftp: sport === "ride" ? whole(rows.lt2.main) : "",
+  };
+}
+
+function thresholdValue(field, text) {
+  if (!text) return null;
+  return field === "lt2_pace" ? paceInputSeconds(text) : Number(text);
+}
+
+// Pure: the changed values per sport as the profile save sends them (bpm, s/km, W), or null; an
+// emptied LT1 clears it, another emptied value is no change.
+function thresholdChanges(edits = thresholdEdits, shown = thresholdEditorValues) {
+  const result = {};
+  for (const [sport, fields] of Object.entries(edits)) {
+    const before = shown(sport);
+    const changed = {};
+    for (const [field, raw] of Object.entries(fields)) {
+      const text = String(raw).trim();
+      if (text !== before[field] && (text || field === "lt1_hr")) changed[field] = thresholdValue(field, text);
+    }
+    if (Object.keys(changed).length) result[sport] = changed;
+  }
+  return Object.keys(result).length ? result : null;
+}
+
+function recordThresholdEdit(event) {
+  const field = event.target.dataset?.thresholdField;
+  if (field && thresholdEdits[zoneSport]) thresholdEdits[zoneSport][field] = event.target.value;
+}
+
+// Opens the editor under the thresholds with the sport's fields, prefilled with its edits or the values in effect.
+function openThresholdEditor(box) {
+  const editor = $("#firstThresholdEditor");
+  const shown = thresholdEditorValues(zoneSport);
+  $("#thresholdEditorLegend").textContent = `Schwellen ${zoneSport === "ride" ? "Radfahren" : "Laufen"}`;
+  for (const label of editor.querySelectorAll("[data-threshold-sport]")) label.hidden = label.dataset.thresholdSport !== zoneSport;
+  for (const input of editor.querySelectorAll("[data-threshold-field]")) {
+    input.disabled = Boolean(input.closest("[hidden]"));
+    input.value = thresholdEdits[zoneSport][input.dataset.thresholdField] ?? shown[input.dataset.thresholdField];
+  }
+  // The DFA-α1 estimate and the share of LSHF belong to the run LT1.
+  if (zoneSport === "run") renderFirstThresholdEstimate(state.data?.first_threshold_estimate, state.data?.profile);
+  else $("#firstThresholdEstimate").hidden = true;
+  $("#firstThresholdPercent").hidden = zoneSport !== "run";
+  $("#zoneEditor").hidden = true;
+  editor.hidden = false;
+  box.after(editor);
+  editor.querySelector("input")?.focus();
 }
 
 async function adoptFirstThreshold(event) {
@@ -75,12 +150,20 @@ async function saveProfile(event) {
   const submittedForm = JSON.stringify([...new FormData(form)]);
   try {
     const changed = determineChangedProfileFields(profileFormValues(form), state.profileBaseline);
-    const saved = await api("/api/profile", { method: "PUT", body: JSON.stringify(changed) });
+    // The thresholds go with the profile in one save (#4524).
+    const thresholds = thresholdChanges();
+    const saved = await api("/api/profile", { method: "PUT", body: JSON.stringify(thresholds ? { ...changed, thresholds } : changed) });
     if (!profileSaveConfirmed(changed, saved)) {
       throw new Error("Die Profilbestätigung ist unvollständig. Der Entwurf bleibt erhalten.");
     }
     state.profileBaseline = { ...state.profileBaseline, ...changed };
     if (generation !== state.sessionGeneration) return;
+    if (thresholds) {
+      resetThresholdEdits();
+      $("#firstThresholdEditor").hidden = true;
+      const receipt = saved.threshold_receipt;
+      if (receipt?.text) showZoneReceipt(receipt.text, receipt.changes, receipt);
+    }
     state.profileDirty = JSON.stringify([...new FormData(form)]) !== submittedForm;
     setDirtyIndicator("profileDirtyIndicator", state.profileDirty);
     invalidateContextPreview();
@@ -89,6 +172,7 @@ async function saveProfile(event) {
     toast("Profil gespeichert");
     setSaving(button, false);
     await load();
+    if (thresholds) await loadZones();
   } catch (error) {
     toast(error.message, true);
   } finally {
@@ -560,7 +644,7 @@ function recordedMaxHrNote(thresholds = state.data?.performance?.thresholds) {
 }
 
 function zoneEditName(label, attributes) {
-  if (attributes.zoneEdit === "lt1") return "Schwelle (LT1) bearbeiten";
+  if (attributes.zoneEdit === "lt1") return "Schwellen bearbeiten";
   const kind = attributes.zoneEnvironment ? `${ZONE_KIND_TITLES[attributes.zoneEdit]} · Indoor` : ZONE_KIND_TITLES[attributes.zoneEdit];
   return `Zonen ${label.toLowerCase()}: ${kind}`;
 }
@@ -736,7 +820,7 @@ async function adoptLt2(sport, row, button) {
 async function adoptLt2Value(sport, row, item, flags) {
   try {
     const result = await api("/api/zones/lt2/adopt", { method: "POST", body: JSON.stringify({ sport, source: row.source, value: item.value, shown: item.shown, ...(row.activity_id ? { activity_id: row.activity_id } : {}), ...flags }) });
-    showZoneReceipt(`${row.name}: ${item.label} übernommen`, result.change);
+    showZoneReceipt(`${row.name}: ${item.label} übernommen`, [result.change]);
     // From the calendar's step test (#3833) the zone receipt is out of view; undo stays in the zones.
     if (row.activity_id) toast(`${row.name}: ${item.label} übernommen`);
     await reloadZonesAndThresholds();
@@ -960,11 +1044,7 @@ function showZoneSport(sport) {
 function openZoneEditor(button) {
   const box = button.closest("[data-zone-box]");
   if (button.dataset.zoneEdit === "lt1") {
-    const editor = $("#firstThresholdEditor");
-    $("#zoneEditor").hidden = true;
-    editor.hidden = false;
-    box.after(editor);
-    editor.querySelector("input")?.focus();
+    openThresholdEditor(box);
     return;
   }
   $("#zoneSport").value = zoneSport;
@@ -1055,7 +1135,7 @@ async function saveZones(event) {
         [ZONE_METRIC_LABELS[metric].key]: limits,
       }),
     });
-    showZoneReceipt("Lokale Zonen gespeichert", result.change);
+    showZoneReceipt("Lokale Zonen gespeichert", [result.change]);
     await reloadZonesAndThresholds();
   } catch (error) { toast(error.message, true); }
   finally { setSaving(button, false); }
@@ -1068,7 +1148,7 @@ async function removeZones() {
   setSaving(button, true);
   try {
     const result = await api("/api/zones/remove", { method: "PUT", body: JSON.stringify({ key: button.dataset.key, confirmed: true }) });
-    showZoneReceipt("Lokale Zonen entfernt", result.change);
+    showZoneReceipt("Lokale Zonen entfernt", [result.change]);
     await reloadZonesAndThresholds();
   } catch (error) { toast(error.message, true); }
   finally { setSaving(button, false); }
@@ -1080,23 +1160,44 @@ async function reloadZonesAndThresholds() {
   await loadZones();
 }
 
-function showZoneReceipt(message, change) {
+// One receipt with one undo of its whole batch: a threshold change's zones taken over later join it,
+// so Rückgängig undoes them all (#4524). `hints` and `previews` are a threshold receipt's.
+function showZoneReceipt(message, changes, { hints = [], previews = [] } = {}) {
   const receipt = $("#zoneReceipt");
-  receipt.replaceChildren(h("span", null, `${message}. `));
-  if (change?.id) {
+  let batch = (changes || []).filter((change) => change?.id);
+  const main = h("p", null, h("span", null, `${message}. `));
+  if (batch.length) {
     const undo = h("button", { type: "button", className: "message-undo" }, "Rückgängig");
     undo.addEventListener("click", async () => {
       setSaving(undo, true);
       try {
-        await api("/api/change-history/undo", { method: "POST", body: JSON.stringify({ change_id: change.id, expected_current_hash: change.after_hash }) });
-        receipt.replaceChildren("Zurückgenommen.");
+        await api("/api/change-history/undo-batch", { method: "POST", body: JSON.stringify({ changes: batch }) });
+        receipt.replaceChildren(h("p", null, "Zurückgenommen."));
         await reloadZonesAndThresholds();
       } catch (error) {
         setSaving(undo, false);
         toast(error.message, true);
       }
     });
-    receipt.append(undo);
+    main.append(undo);
   }
+  const previewLine = (preview) => {
+    const adopt = h("button", { type: "button", className: "push-button" }, "Übernehmen");
+    const line = h("p", { dataset: { zonePreview: preview.environment || "general" } }, h("span", null, `${preview.text} `), adopt);
+    adopt.addEventListener("click", async () => {
+      setSaving(adopt, true);
+      try {
+        const result = await api("/api/thresholds/zones", { method: "POST", body: JSON.stringify({ sport: preview.sport, environment: preview.environment, expected_after_hash: preview.expected_after_hash, changes: batch }) });
+        batch = result.changes;
+        line.replaceChildren(`${result.text}.`);
+        await reloadZonesAndThresholds();
+      } catch (error) {
+        setSaving(adopt, false);
+        toast(error.message, true);
+      }
+    });
+    return line;
+  };
+  receipt.replaceChildren(main, ...hints.map((hint) => h("p", { dataset: { zoneHint: "lt1" } }, hint)), ...previews.map(previewLine));
   receipt.hidden = false;
 }

@@ -13,6 +13,7 @@ SKINFOLDS_PATH = "/api/body/skinfolds"
 WEIGHT_PATH = "/api/body/weight"
 BODY_FAT_PATH = "/api/body/body-fat"
 COMPETITIONS_PATH = "/api/competitions"
+THRESHOLD_ZONES_PATH = "/api/thresholds/zones"
 COMPETITION_FIELDS = (
     "name",
     "event_date",
@@ -44,7 +45,9 @@ class AthletePutRoutes:
         weight_service: Callable[[], Any] | None = None,
         body_fat_service: Callable[[], Any] | None = None,
         competition_service: Callable[[], Any] | None = None,
+        threshold_change: Callable[[], Any] | None = None,
     ) -> None:
+        self._threshold_change = threshold_change
         self._competition_service = competition_service
         self._weight_service = weight_service
         self._body_fat_service = body_fat_service
@@ -64,6 +67,15 @@ class AthletePutRoutes:
                     "PUT", "/api/zones/remove", Access.SESSION_CSRF, self._remove_zones
                 ),
             ]
+        if self._threshold_change is not None:
+            routes.append(
+                Route(
+                    "POST",
+                    THRESHOLD_ZONES_PATH,
+                    Access.SESSION_CSRF,
+                    self._adopt_threshold_zones,
+                )
+            )
         if self._skinfold_service is not None:
             routes += [
                 Route("PUT", SKINFOLDS_PATH, Access.SESSION_CSRF, self._save_skinfolds),
@@ -362,11 +374,23 @@ class AthletePutRoutes:
         `_body`, `_hrv`, `_resting_hr`, `_sleep` (`garmin` or empty). `weight_kg` and
         `body_fat_pct` are no profile fields (#3640): Körper enters them
         (`/api/body/weight`, `/api/body/body-fat`, skinfolds); a sent value is
-        ignored and the stored one stays as data.
+        ignored and the stored one stays as data. `thresholds` (#4524), beside
+        the fields: `{"run": {"lt1_hr", "lt2_hr", "lt2_pace"}, "ride":
+        {"lt1_hr", "lt2_hr", "ftp"}}`, each optional (bpm, s/km, W; a null
+        `lt1_hr` clears the LT1), saved in the same transaction as valid from
+        today: LT1 in the dated store, LT2 values as local zone configurations.
+        A new LT2 HR rescales the heart-rate zones (and an own indoor set) only
+        where they are the athlete's own percent of the threshold or none;
+        Garmin's or bpm zones stay with a preview.
 
         Response: 200 with the saved profile (every field as a string; the LT1
         fields show today's run LT1), plus `first_threshold_hint` when a stored
-        LT1 lies outside 75 to 95 % of the threshold HR.
+        LT1 lies outside 75 to 95 % of the threshold HR, and with `thresholds`
+        a `threshold_receipt` object: `changes` (the thresholds' undo batch for
+        `POST /api/change-history/undo-batch`, apart from the profile's own
+        change), `text`, `hints` (strings) and `previews` (each `sport`,
+        `environment`, `expected_after_hash`, `text`) for
+        `POST /api/thresholds/zones`.
 
         Errors: 400 "Die Zeitzone muss eine gültige IANA-Zeitzone sein."; 400
         "Unbekanntes Trainingsmodell; erlaubt: pyramidal, polarized, threshold,
@@ -378,7 +402,15 @@ class AthletePutRoutes:
         "Die Herkunft der ersten Schwelle muss gemessen oder geschätzt sein."; 400
         "Die gemessene erste Schwelle muss zwischen 60 und 220 bpm liegen."; 400
         "Die erste Schwelle muss unter der LSHF ({bpm} bpm) liegen."; 400 "Die
-        erste Schwelle muss unter der maximalen Herzfrequenz ({bpm} bpm) liegen.".
+        erste Schwelle muss unter der maximalen Herzfrequenz ({bpm} bpm) liegen.";
+        for `thresholds` also 400 "Schwellen gibt es nur für Laufen und Rad.",
+        "Unbekannter Schwellenwert: {field}.", "Ungültiger Schwellenwert:
+        {field}.", "Die LT2-Herzfrequenz muss zwischen 80 und 230 bpm
+        liegen.", "Die LT2-Pace muss zwischen 2:30 und 15:00 min/km liegen.",
+        "Die FTP muss zwischen 50 und 1000 W liegen.", "Die LSHF muss unter der
+        maximalen Herzfrequenz ({bpm} bpm) liegen.", "Die LSHF muss über der
+        ersten Schwelle ({bpm} bpm) liegen." and the zone errors of `PUT
+        /api/zones`. A refused threshold leaves the profile unchanged too.
         """
         payload = handler.read_json()
         profile = self._profile_service()
@@ -387,6 +419,38 @@ class AthletePutRoutes:
             self._database_manager().unit_of_work(),
         ):
             result = profile.patch(payload)
+        handler.send_json(200, result)
+
+    def _adopt_threshold_zones(self, handler: Any, _request: RouteRequest) -> None:
+        """Take the previewed heart-rate zones of a threshold change over (#4524).
+
+        Request: JSON body `{"sport": "run" | "ride", "environment": null |
+        "indoor", "expected_after_hash": string, "changes": object[]}` from one
+        entry of `threshold_receipt.previews` of `PUT /api/profile`; `changes`
+        is the receipt's undo batch so far. The limits are computed again on the
+        server: the kept ones scaled by new over old LT2 to whole bpm, the top
+        bound at the maximum HR; they are saved as the local configuration from
+        today.
+
+        Response: 200 `{"changes": object[], "text": string}`; `changes` is the
+        sent batch with this change, so one `POST
+        /api/change-history/undo-batch` undoes the thresholds and the zones.
+
+        Errors: 400 "Unbekannte Sportart oder Umgebung."; 400 "Ungültige
+        Änderungsliste."; 409 "Die Herzfrequenzzonen wurden inzwischen
+        geändert." when the zones changed since the preview.
+
+        The route exists only where the threshold change is configured.
+        """
+        if self._threshold_change is None:
+            raise AppError(404, NOT_FOUND_ERROR)
+        payload = handler.read_json()
+        profile = self._profile_service()
+        with (
+            profile.mutation_coordinator,
+            self._database_manager().unit_of_work() as db,
+        ):
+            result = self._threshold_change().adopt_zones(db, payload)
         handler.send_json(200, result)
 
     def _save_zones(self, handler: Any, request: RouteRequest) -> None:

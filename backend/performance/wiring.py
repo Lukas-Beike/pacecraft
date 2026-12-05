@@ -9,6 +9,7 @@ from typing import Any
 
 from backend.activities.activity_reference import ActivityReferences
 from backend.activities.feedback import ActivityFeedbackService
+from backend.activities.hr_cap import rule_cap_bpm
 from backend.activities.session_corrections import SessionCorrectionService
 from backend.activities.zone_settings import (
     HR_ZONE_LIMITS,
@@ -28,6 +29,7 @@ from backend.athlete.equipment_history import equipment_history_records
 from backend.athlete.first_threshold_store import FirstThresholdStore
 from backend.athlete.profile import ProfileService
 from backend.athlete.skinfolds import SkinfoldService
+from backend.athlete.threshold_change import ThresholdChange
 from backend.athlete.zones import ZoneConfigurationService
 from backend.canonical.activity_summary import ActivitySummary
 from backend.canonical.validation import HEART_RATE_BOUNDS
@@ -218,6 +220,8 @@ class AthleteDataServices:
     profile: Callable[[], ProfileService]
     # The LT1 per sport, dated (#4522).
     first_thresholds: Callable[[], FirstThresholdStore]
+    # One change of LT1 and LT2 values per sport (#4524).
+    threshold_change: Callable[[], ThresholdChange]
     # The athlete's 3-site skinfolds and the body fat they give (#3099).
     # The body services take an optional ``on_change(day)`` that mirrors a
     # changed day to Garmin Connect (#3403); the HTTP routes pass it.
@@ -246,8 +250,10 @@ def build_athlete_data(
     # Called when an input of the local session load (card M6) changes: a local
     # zone configuration, a session correction or a preferred threshold source.
     load_inputs_changed: Callable[[], None],
-    # A local zone change can change the thresholds exported to Intervals.icu.
-    thresholds_changed: Callable[[], None],
+    # The Intervals.icu metric export: a local zone change can change the
+    # exported thresholds (``request()``); ``consented(db)`` names the consented
+    # fields, empty while the export is not configured (#4524).
+    metric_export: Callable[[], Any],
     # The stale-threshold and Garmin SDK warning shown with the zones (#1768).
     threshold_warnings: Callable[[], dict[str, Any] | None],
 ) -> AthleteDataServices:
@@ -269,7 +275,7 @@ def build_athlete_data(
 
     def zones_changed() -> None:
         load_inputs_changed()
-        thresholds_changed()
+        metric_export().request()
 
     def profile_changed(
         previous: dict[str, Any], current: dict[str, Any], **kwargs: Any
@@ -294,6 +300,21 @@ def build_athlete_data(
             mutation_coordinator=profile_mutation_coordinator,
             run_lthr_on=lambda day: run_lthr().on(day),
             first_thresholds=first_thresholds,
+            threshold_change=threshold_change,
+        )
+
+    def threshold_change() -> ThresholdChange:
+        return ThresholdChange(
+            database_manager(),
+            key_values,
+            zones=zones,
+            first_thresholds=first_thresholds,
+            thresholds_on=lambda sport, day: run_lthr().zones_on(sport, day),
+            today=local_date,
+            easy_cap_bpm=lambda lthr, lt1, estimated: rule_cap_bpm(
+                "easy", lthr, lt1, estimated
+            ),
+            stale_runs=lambda db: run_lthr().stale_runs(db),
         )
 
     def profile() -> ProfileService:
@@ -340,6 +361,7 @@ def build_athlete_data(
             first_threshold_check=lambda *args: first_thresholds().check_threshold(
                 *args
             ),
+            export_fields=lambda db: metric_export().consented(db),
         )
 
     return AthleteDataServices(
@@ -381,6 +403,7 @@ def build_athlete_data(
         profile=profile,
         profile_for=profile_for,
         first_thresholds=first_thresholds,
+        threshold_change=threshold_change,
         skinfolds=lambda on_change=None: SkinfoldService(
             database_manager(), profiles.get, utc_now, local_date, on_change
         ),

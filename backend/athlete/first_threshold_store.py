@@ -64,6 +64,8 @@ class FirstThreshold:
     bpm: float | None
     origin: str
     valid_from: date | None
+    # An adopted estimate's method and window as sorted pairs (#4524), else None.
+    estimate: tuple[tuple[str, str], ...] | None = None
 
 
 class DatedFirstThresholds:
@@ -157,8 +159,26 @@ def read_rows(db: Any) -> list[tuple[Sport, FirstThreshold]]:
         if details.get("state") == STATE_NONE:
             found.append((sport, FirstThreshold(None, "", day)))
         else:
-            found.append((sport, FirstThreshold(float(row["value"]), origin, day)))
+            estimate = details.get("estimate")
+            found.append(
+                (
+                    sport,
+                    FirstThreshold(
+                        float(row["value"]),
+                        origin,
+                        day,
+                        estimate_pairs(estimate),
+                    ),
+                )
+            )
     return found
+
+
+def estimate_pairs(value: object) -> tuple[tuple[str, str], ...] | None:
+    """An estimate's method and window as stored pairs; None without one."""
+    if not isinstance(value, Mapping) or not value:
+        return None
+    return tuple(sorted((str(key), str(item)) for key, item in value.items()))
 
 
 def shown_run(db: Any, today: date) -> dict[str, str] | None:
@@ -178,11 +198,15 @@ def shown_run(db: Any, today: date) -> dict[str, str] | None:
 
 def _audit(sport: Sport, value: FirstThreshold) -> dict[str, Any]:
     day = value.valid_from or BEGINNING
+    # Only an adopted estimate carries its method and window, so every other
+    # value keeps its recorded hash (#4524).
+    estimate = {} if value.estimate is None else {"estimate": dict(value.estimate)}
     return {
         "date": day.isoformat(),
         "sport": sport.value,
         "value": value.bpm,
         "origin": value.origin,
+        **estimate,
     }
 
 
@@ -200,9 +224,11 @@ def _stored_on(db: Any, sport: Sport, day: date) -> dict[str, Any] | None:
 
 def _store(db: Any, sport: Sport, value: FirstThreshold, now: str) -> None:
     day = value.valid_from or BEGINNING
-    derivation = (
+    derivation: dict[str, Any] = (
         {"state": STATE_NONE} if value.bpm is None else {"origin": value.origin}
     )
+    if value.bpm is not None and value.estimate is not None:
+        derivation["estimate"] = dict(value.estimate)
     canonical_store.upsert_observation(
         db,
         Observation(
@@ -303,6 +329,8 @@ class FirstThresholdStore:
         origin: str,
         *,
         checked: bool = True,
+        estimate: tuple[tuple[str, str], ...] | None = None,
+        notify: bool = True,
     ) -> dict[str, Any]:
         """Store ``bpm`` (None clears) with ``origin`` from today; returns the
         ``hint`` (empty, or why the value is unusual) and the ``change``.
@@ -310,6 +338,8 @@ class FirstThresholdStore:
         ``checked`` False skips the threshold check: an undo puts back a value
         that was valid once. Rows dated after today (only after a move west)
         are retired in the same change, so they never override this one.
+        ``estimate`` names an adopted estimate's method and window; ``notify``
+        False leaves ``on_change`` to a caller that runs it after its commit.
         """
         chosen = sport_of(sport)
         today = self._today()
@@ -337,7 +367,12 @@ class FirstThresholdStore:
                     _audit(chosen, later),
                     None,
                 )
-        value = FirstThreshold(bpm, origin if bpm is not None else "", today)
+        value = FirstThreshold(
+            bpm,
+            origin if bpm is not None else "",
+            today,
+            None if bpm is None else estimate,
+        )
         before = _stored_on(db, chosen, today)
         _store(db, chosen, value, self._now())
         change = change_history.record_change(
@@ -348,7 +383,8 @@ class FirstThresholdStore:
             before,
             _audit(chosen, value),
         )
-        self._on_change()
+        if notify:
+            self._on_change()
         return {"hint": hint, "change": change}
 
     def seed_in_transaction(self, db: Any, bpm: float, origin: str) -> None:
@@ -431,17 +467,22 @@ class FirstThresholdStore:
         current: dict[str, Any] | None,
         target: dict[str, Any] | None,
     ) -> dict[str, Any] | None:
-        """Put the day back: the recorded LT1 or clear, or no row."""
-        del current  # the day's row is read again inside the transaction
+        """Put the day back: the recorded LT1 or clear, or no row.
+
+        ``target`` holds the changed fields only; the others keep their
+        ``current`` value.
+        """
         sport, day = _parse(record)
         _retire(db, sport, day, self._now())
         restored = None
         if target is not None:
+            target = {**(current or {}), **target}
             bpm = target.get("value")
             value = FirstThreshold(
                 None if bpm is None else float(bpm),
                 str(target.get("origin") or ""),
                 day,
+                None if bpm is None else estimate_pairs(target.get("estimate")),
             )
             _store(db, sport, value, self._now())
             restored = _audit(sport, value)

@@ -121,8 +121,12 @@ class HistoryUndoService:
             self._profile_mutation_coordinator,
             self._database_manager.unit_of_work() as db,
         ):
-            self.apply_many(db, changes)
-        return {"status": "undone", "count": len(changes), "remote_untouched": True}
+            undone = self.apply_many(db, changes)
+        return {
+            "status": "undone",
+            "count": len(changes),
+            "remote_untouched": all(item["remote_untouched"] for item in undone),
+        }
 
     def apply_many(
         self, db: Any, changes: list[dict[str, Any]]
@@ -193,7 +197,13 @@ class HistoryUndoService:
             "change_id": history["id"],
             "entity_type": entity_type,
             "entity_id": entity_id,
-            "remote_untouched": True,
+            # A restored zone threshold of a consented field goes to Intervals.icu:
+            # the zone owner requests the export (#4524).
+            "remote_untouched": not (
+                entity_type == "zone_configuration"
+                and self._zone_service is not None
+                and self._zone_service.exported(db, entity_id)
+            ),
         }
 
     @staticmethod

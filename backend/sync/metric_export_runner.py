@@ -30,6 +30,8 @@ class AutomaticMetricExport(Protocol):
 
     def record_status(self, message: str) -> None: ...
 
+    def consented_in(self, db: Any) -> frozenset[str]: ...
+
 
 class OperationGate(Protocol):
     """The maintenance gate: a restore waits for an open operation."""
@@ -76,6 +78,13 @@ class MetricExportRunner:
                 target=self._run_loop, name="metric-export", daemon=True
             )
             self._thread.start()
+
+    def consented(self, db: Any) -> frozenset[str]:
+        """The consented export fields in ``db``, empty while the export is not
+        configured; read without the export's lock, so a writer may ask (#4524)."""
+        if not self._enabled():
+            return frozenset()
+        return self._service().consented_in(db)
 
     def after_job(self, job: Mapping[str, Any]) -> None:
         """A sync-job hook: a successful Wahoo sync can change the resolved FTP."""

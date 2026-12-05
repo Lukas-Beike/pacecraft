@@ -140,6 +140,15 @@ def rule_cap(
     return hr_cap(percents[focus], source)
 
 
+def rule_cap_bpm(
+    focus: str, lthr: float | None, lt1: float | None, estimated: bool = False
+) -> int | None:
+    """The bpm of ``rule_cap`` for that day's threshold HR; None without one."""
+    if not lthr or lthr <= 0:
+        return None
+    return resolve_bpm(rule_cap(focus, lthr, lt1, estimated)[PERCENT_KEY], lthr)
+
+
 def without_origin(cap: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """The cap's values without its origin: what a provider receives."""
     if cap is None:

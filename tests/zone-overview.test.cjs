@@ -124,3 +124,14 @@ test("LT2 comes from the performance values, LT1 from the thresholds", () => {
   const empty = thresholdRows("run", {}, {});
   assert.deepEqual([empty.lt1.main, empty.lt1.hr, empty.lt2.main, empty.lt2.hr, empty.origins.lt1, empty.origins.lt2], [null, null, null, null, null, null]);
 });
+
+test("the Schwellen editor shows the values in effect and sends only changed ones (#4524)", () => {
+  const editor = extractFunctions("settings.js", ["paceInputText", "paceInputSeconds", "thresholdEditorValues", "thresholdValue", "thresholdChanges"]);
+  const rows = { lt1: { hr: 151.4, main: null }, lt2: { hr: 170, main: 268 } };
+  assert.deepEqual(plain(editor.thresholdEditorValues("run", rows)), { lt1_hr: "151", lt2_hr: "170", lt2_pace: "4:28", ftp: "" });
+  const shown = (sport) => ({ run: { lt1_hr: "151", lt2_hr: "170", lt2_pace: "4:28", ftp: "" }, ride: { lt1_hr: "", lt2_hr: "160", lt2_pace: "", ftp: "285" } })[sport];
+  // Unchanged values stay out; 4:20 /km is 260 s; an emptied LT1 clears it, an emptied FTP is no change.
+  const edits = { run: { lt1_hr: "", lt2_hr: "174", lt2_pace: "4:20" }, ride: { lt2_hr: "160", ftp: "" } };
+  assert.deepEqual(plain(editor.thresholdChanges(edits, shown)), { run: { lt1_hr: null, lt2_hr: 174, lt2_pace: 260 } });
+  assert.equal(editor.thresholdChanges({ run: { lt2_hr: "170" }, ride: {} }, shown), null);
+});

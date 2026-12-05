@@ -173,6 +173,7 @@ class CoachTurnFailureTests(unittest.TestCase):
 
         history = Mock()
         history.profile_mutation_coordinator = threading.RLock()
+        history.apply_many.return_value = []
         undo = CoachTurnUndoService(lambda: self.manager, lambda: history, now=self.now)
         self.assertEqual(undo.undo("turn-1")["status"], "undone")
         history.apply_many.assert_called_once()

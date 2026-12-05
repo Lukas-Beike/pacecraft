@@ -112,13 +112,19 @@ def public_configuration(configuration: ZoneConfiguration) -> dict[str, Any]:
 def _audit_value(configuration: ZoneConfiguration | None) -> dict[str, Any] | None:
     if configuration is None:
         return None
-    # Only a marked configuration carries the Garmin limits mark (#4135), so
-    # every other audit value keeps its recorded hash.
-    view = {**public_configuration(configuration), "garmin_limits": True}
+    # Only a marked configuration carries the Garmin limits mark (#4135) or an
+    # estimate (#4524), so every other audit value keeps its recorded hash.
+    estimate = configuration.threshold_estimate
+    view = {
+        **public_configuration(configuration),
+        "garmin_limits": True,
+        "threshold_estimate": None if estimate is None else dict(estimate),
+    }
     return {
         field: view[field]
         for field in change_history.ZONE_CONFIGURATION_FIELDS
-        if field != "garmin_limits" or configuration.garmin_limits
+        if (field != "garmin_limits" or configuration.garmin_limits)
+        and (field != "threshold_estimate" or estimate is not None)
     }
 
 
@@ -245,9 +251,38 @@ def local_configuration(payload: Mapping[str, Any]) -> ZoneConfiguration:
             provenance=_local_provenance(),
             threshold_origin=payload.get("threshold_origin") or None,
             garmin_limits=payload.get("garmin_limits") is True,
+            threshold_estimate=_estimate(payload.get("threshold_estimate")),
         )
     except (TypeError, ValueError) as exc:
         raise AppError(400, _invalid(exc)) from exc
+
+
+def _estimate(value: Any) -> tuple[tuple[str, str], ...] | None:
+    """An adopted estimate's method and window as stored pairs, or None."""
+    if not isinstance(value, Mapping) or not value:
+        return None
+    return tuple(sorted((str(key), str(item)) for key, item in value.items()))
+
+
+# The consented Intervals.icu export fields (``metric_export_consent``) a local
+# configuration of a sport and metric carries.
+_EXPORT_KEYS: Final = {
+    ZoneConfigurationMetric.HEART_RATE: ("threshold_hr", "max_hr"),
+    ZoneConfigurationMetric.PACE: ("threshold_pace",),
+}
+
+
+def export_keys(key: str) -> frozenset[str]:
+    """The export fields of the configuration ``key`` (provider|metric|sport|...)."""
+    parts = str(key).split("|")
+    if len(parts) < 3 or parts[2] not in (Sport.RUN.value, Sport.RIDE.value):
+        return frozenset()
+    if parts[1] == ZoneConfigurationMetric.POWER.value:
+        return frozenset({"ftp" if parts[2] == Sport.RIDE.value else "run_ftp"})
+    try:
+        return frozenset(_EXPORT_KEYS.get(ZoneConfigurationMetric(parts[1]), ()))
+    except ValueError:
+        return frozenset()
 
 
 EffectiveZone = Callable[..., ZoneConfiguration | None]
@@ -298,8 +333,12 @@ class ZoneConfigurationService:
             [Any, Sport, float, date | None, date | None], None
         ]
         | None = None,
+        export_fields: Callable[[Any], frozenset[str]] = lambda _db: frozenset(),
     ) -> None:
         self._database_manager = database_manager
+        # The consented Intervals.icu export fields in a transaction; empty
+        # when the export is not configured (#4524).
+        self._export_fields = export_fields
         # Refuses a threshold HR at or below any LT1 of the sport in the span the
         # configuration is in effect (#4522).
         self._first_threshold_check = first_threshold_check
@@ -356,7 +395,12 @@ class ZoneConfigurationService:
         """
         # Only an adoption names an origin or Garmin's limits (#4135); a value
         # entered by hand has neither.
-        dated = {**payload, "threshold_origin": None, "garmin_limits": None}
+        dated = {
+            **payload,
+            "threshold_origin": None,
+            "garmin_limits": None,
+            "threshold_estimate": None,
+        }
         if payload.get("from_beginning") is True:
             dated["valid_from"] = None
         elif payload.get("valid_from") in (None, ""):
@@ -374,37 +418,72 @@ class ZoneConfigurationService:
         )
 
     def _save(self, configuration: ZoneConfiguration) -> dict[str, Any]:
+        with self._database_manager.unit_of_work() as db:
+            change = self.save_in_transaction(db, configuration)
+        self._on_change()
+        return self._receipt(public_configuration(configuration), change)
+
+    def save_in_transaction(
+        self, db: Any, configuration: ZoneConfiguration
+    ) -> dict[str, Any] | None:
+        """Store one checked local configuration in the caller's transaction and
+        record it; the caller runs ``changed`` after the commit."""
         if configuration.valid_from and configuration.valid_from > self._today():
             raise AppError(400, "Das Datum „Gilt ab“ darf nicht in der Zukunft liegen.")
         key = canonical_domain_store.zone_configuration_key(configuration)
-        with self._database_manager.unit_of_work() as db:
-            if (
-                self._first_threshold_check is not None
-                and configuration.metric is ZoneConfigurationMetric.HEART_RATE
-                and configuration.sport is not None
-                and configuration.threshold is not None
-            ):
-                self._first_threshold_check(
-                    db,
-                    configuration.sport,
-                    configuration.threshold,
-                    configuration.valid_from,
-                    self._next_local_start(db, configuration),
-                )
-            current, _ = self.current(db, key)
-            canonical_domain_store.upsert_local_zone_configuration(
-                db, configuration, now=self._now()
-            )
-            change = change_history.record_change(
+        if (
+            self._first_threshold_check is not None
+            and configuration.metric is ZoneConfigurationMetric.HEART_RATE
+            and configuration.sport is not None
+            and configuration.threshold is not None
+        ):
+            self._first_threshold_check(
                 db,
-                ENTITY_TYPE,
-                key,
-                "create" if current is None else "update",
-                current,
-                _audit_value(configuration),
+                configuration.sport,
+                configuration.threshold,
+                configuration.valid_from,
+                self._next_local_start(db, configuration),
             )
+        current, _ = self.current(db, key)
+        canonical_domain_store.upsert_local_zone_configuration(
+            db, configuration, now=self._now()
+        )
+        return change_history.record_change(
+            db,
+            ENTITY_TYPE,
+            key,
+            "create" if current is None else "update",
+            current,
+            _audit_value(configuration),
+        )
+
+    def export_fields(self, db: Any) -> frozenset[str]:
+        """The consented export fields in ``db``, empty without a configured export."""
+        return self._export_fields(db)
+
+    def exported(self, db: Any, key: str) -> bool:
+        """Whether a change of the configuration ``key`` reaches Intervals.icu."""
+        return bool(export_keys(key) & self._export_fields(db))
+
+    def changed(self) -> None:
+        """What follows a committed zone change: the local load and the export."""
         self._on_change()
-        return self._receipt(public_configuration(configuration), change)
+
+    def effective_on(
+        self, db: Any, metric: ZoneConfigurationMetric, sport: Sport, *, indoor: bool
+    ) -> ZoneConfiguration | None:
+        """The configuration of ``metric`` in effect today for ``sport``, read in ``db``."""
+        return self._effective_zone(
+            self._reader.zone_configurations(db),
+            metric,
+            sport,
+            indoor=indoor,
+            day=self._today(),
+        )
+
+    def default_limits(self, metric: ZoneConfigurationMetric) -> tuple[float, ...]:
+        """The standard zones in percent of the threshold, without the open top."""
+        return tuple(self._default_limits.get(metric.value, ()))
 
     def _next_local_start(
         self, db: Any, configuration: ZoneConfiguration

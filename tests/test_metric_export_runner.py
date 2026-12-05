@@ -42,6 +42,9 @@ class _Service:
     def record_status(self, message: str) -> None:
         self.statuses.append(message)
 
+    def consented_in(self, db) -> frozenset[str]:
+        return frozenset({"threshold_hr"}) if db == "db" else frozenset()
+
 
 class MetricExportRunnerTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -87,6 +90,15 @@ class MetricExportRunnerTests(unittest.TestCase):
         self._join()
         self.assertEqual(disabled.runs, 0)
         self.assertEqual(self.threads, [])
+        # The consent a threshold change reads in its own transaction (#4524):
+        # none while the export is not configured.
+        self.assertEqual(
+            (frozenset({"threshold_hr"}), frozenset()),
+            (
+                self._runner(service).consented("db"),
+                self._runner(service, enabled=False).consented("db"),
+            ),
+        )
 
     def test_a_request_during_a_run_asks_for_one_more_run(self) -> None:
         service = _Service({"exported": 0, "failed": 0, "conflicts": 0})
