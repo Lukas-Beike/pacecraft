@@ -237,6 +237,8 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
                 "energy_goal_check",
                 *["outlined", "best", "measured_deficit_28d", "goal_kcal"],
                 *["neat_latest_vs_base", "calibration_factor"],
+                # The week's protected days and cap, counts only (#4580).
+                *["week", "week.protected_days", "week.capped"],
             ),
             *(
                 f"energy_goal_check.signed_error_by_source.{span}.{source}"

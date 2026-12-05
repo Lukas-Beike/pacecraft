@@ -75,6 +75,12 @@ from backend.nutrition.energy_inputs import (
     skinfold_state,
     summary_holds,
 )
+from backend.nutrition.energy_week import (
+    availability_ceiling,
+    read_protected_days,
+    week_days,
+    week_schedule,
+)
 from backend.nutrition.water_hint import water_hint_for_today
 from backend.performance.activity_energy import TEF_ERROR_KCAL
 from backend.performance.daily_health import complete_garmin_day
@@ -662,11 +668,14 @@ def energy_view(
     fit_inputs: EnergyInputs | None = None,
     fit_days: int | None = None,
     planned_kcal: float | None = None,
+    protected: Mapping[date, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The source rows of ``day``, each source's fit over the windows, and the basis.
 
     ``planned_kcal`` is today's planned units' net kcal (#3917); with it, today's
-    read carries the expected day total.
+    read carries the expected day total. ``protected`` are the days that take
+    no deficit in the shown week and in today's (``read_protected_days``,
+    #4580); without it the goal's deficit is the same every day.
 
     ``body_missing`` is why the formula rows have no body (#3336), shown with them.
     ``day`` (default the latest window's end) gives the formula and device rows
@@ -783,6 +792,12 @@ def energy_view(
             base,
         )
     )
+    ceiling = _floor_ceiling(predictions, learned, outlined, latest, bodies[-1])
+    week = _week_schedule(goal, ceiling, day_window.end, protected)
+    # The deficit card's aim is today's week, whichever day is shown (#4580).
+    today_week = _week_schedule(
+        goal, ceiling, latest.end + timedelta(days=1), protected
+    )
     return {
         "end": latest.end.isoformat(),
         # The daily estimate's 12-week base (#3687), named "12-Wochen-Basis".
@@ -814,7 +829,9 @@ def energy_view(
         # A period inside the 12-week read takes it; 6 Monate needs its own read,
         # given only when Verlauf asks for it (#3711).
         "fit_scale": {
-            key: _fit_scale(given, trend, health, latest, days, goal, learned)
+            key: _fit_scale(
+                given, trend, health, latest, days, goal, learned, today_week
+            )
             for key, (given, days) in _period_inputs(
                 inputs, fit_inputs, latest.end, fit_days
             ).items()
@@ -825,7 +842,9 @@ def energy_view(
         "own_window": _unmeasured(
             _own_window_row(shown, implausible, latest), shown, reference
         ),
-        "goal": _energy_goal(rows, outlined, goal, inputs.days.get(day_window.end)),
+        "goal": _energy_goal(
+            rows, outlined, goal, inputs.days.get(day_window.end), day_window.end, week
+        ),
         # Today's total with the usual steps and digestion and the planned
         # units; it informs, "Ziel heute" stays on the total so far (#3917).
         "expected_total_kcal": _expected_today(
@@ -849,6 +868,7 @@ def energy_view(
             goal,
             _short_edges(inputs, latest),
             inputs,
+            today_week,
         ),
         # Without enough logged days, the intake from weight and activity (#3604).
         "estimated_intake": _estimated_intake(
@@ -864,30 +884,44 @@ GOAL_NEAR_KCAL: Final = 150
 GOAL_MID_KCAL: Final = 350
 
 
+def _set_goal(profile: Mapping[str, str] | None) -> tuple[str, int]:
+    """The profile's goal (empty without a valid one) and its kcal per day."""
+    kind = (profile or {}).get("energy_goal") or ""
+    if kind not in _GOAL_SIGN:
+        return "", 0
+    try:
+        kcal = round(float((profile or {}).get("energy_goal_kcal") or 0))
+    except ValueError:
+        kcal = 0
+    return kind, kcal * abs(_GOAL_SIGN[kind])
+
+
 def _goal_status(
-    deficit: float, goal: Mapping[str, str] | None
+    deficit: float, goal: Mapping[str, str] | None, week: Mapping[str, Any] | None
 ) -> dict[str, Any] | None:
     """The 28-day deficit against the goal (#3606): ``in`` within
     ``GOAL_NEAR_KCAL`` either way, else ``under`` or ``over`` the goal's deficit
-    (surplus for build), with the distance class that colours the card."""
-    kind = (goal or {}).get("energy_goal") or ""
-    if kind not in _GOAL_SIGN:
+    (surplus for build), with the distance class that colours the card. A lost
+    week's schedule gives the aim, its effective mean (#4580)."""
+    kind, kcal = _set_goal(goal)
+    if not kind:
         return None
-    try:
-        kcal = round(float((goal or {}).get("energy_goal_kcal") or 0)) * abs(
-            _GOAL_SIGN[kind]
-        )
-    except ValueError:
-        kcal = 0
+    aim = kcal if week is None else week["mean_kcal"]
     # Lose and hold count a deficit up, build a surplus.
-    gap = (-deficit if kind == "build" else deficit) - kcal
+    gap = (-deficit if kind == "build" else deficit) - aim
     status = "in"
     if abs(gap) > GOAL_NEAR_KCAL:
         status = "over" if gap > 0 else "under"
     distance = "near" if abs(gap) <= GOAL_NEAR_KCAL else "mid"
     if abs(gap) > GOAL_MID_KCAL:
         distance = "far"
-    return {"goal": kind, "goal_kcal": kcal, "status": status, "distance": distance}
+    return {
+        "goal": kind,
+        "goal_kcal": kcal,
+        "effective_kcal": aim,
+        "status": status,
+        "distance": distance,
+    }
 
 
 def _measured_terms(
@@ -977,6 +1011,7 @@ def _deficit(
     goal: Mapping[str, str] | None,
     shown: WeightChange | None,
     inputs: EnergyInputs,
+    week: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """'Dein Defizit, letzte 28 Tage' (#3548): the energy per day from (deficit)
     or into (surplus) the body stores, with the terms of its boxes. The weigh-ins
@@ -1032,7 +1067,7 @@ def _deficit(
         "total_kcal": _round(tdee.kcal) if tdee else None,
         "expenditure_missing": None if tdee else latest.insufficient,
         "device_total_kcal": _round(device_total),
-        "goal": _goal_status(deficit, goal),
+        "goal": _goal_status(deficit, goal, week),
     }
 
 
@@ -1201,28 +1236,73 @@ def _learned_view(fit: LearnedEveryday | None) -> dict[str, Any] | None:
     }
 
 
+def _floor_ceiling(
+    predictions: Mapping[str, Sequence[Prediction]],
+    learned: Mapping[str, LearnedEveryday | None],
+    outlined: str | None,
+    latest: EnergyWindow,
+    body: Mapping[str, Any] | None,
+) -> float | None:
+    """The deepest deficit of a day by the availability floor (#4580), from the
+    latest window alone, so it does not follow the shown day or the outlined
+    source: a formula's resting energy (the outlined one, else Katch-McArdle)
+    with the window's mean steps and digestion and that formula's learned
+    term. Garmin's own day is not used: its everyday part holds the sessions
+    of the other days too."""
+    name = outlined if outlined in FORMULAS else ESTIMATE_FORMULA
+    resting = predictions[name][-1][0]
+    neat, tef = latest.neat_kcal_raw, latest.tef_kcal
+    if resting is None or neat is None or tef is None:
+        return None
+    fit = learned.get(name)
+    base = resting + neat + tef + (round(fit.kcal) if fit else 0)
+    return availability_ceiling(base, None if body is None else body["lean_mass_kg"])
+
+
+def _week_schedule(
+    profile: Mapping[str, str] | None,
+    ceiling: float | None,
+    day: date,
+    protected: Mapping[date, Mapping[str, Any]] | None,
+) -> dict[str, Any] | None:
+    """The deficit per day of the week of ``day`` (#4580), for the goal "lose"
+    only; a day's deficit is held at ``ceiling``."""
+    kind, kcal = _set_goal(profile)
+    if kind != "lose" or not kcal or protected is None:
+        return None
+    days = week_days(day)
+    return week_schedule(days, kcal, protected, dict.fromkeys(days, ceiling))
+
+
 def _energy_goal(
     rows: Sequence[Mapping[str, Any]],
     source: str | None,
     profile: Mapping[str, str] | None,
     day: DayInputs | None,
+    shown: date,
+    week: Mapping[str, Any] | None,
 ) -> dict[str, Any] | None:
     """'Offene Kalorien' (#3547): the outlined source's day total (so far
-    today) with the goal's deficit or surplus, less what was eaten."""
-    kind = (profile or {}).get("energy_goal") or ""
-    if kind not in _GOAL_SIGN:
+    today) with the goal's deficit or surplus, less what was eaten. The goal's
+    kcal stay as set; the shown day's own deficit and why come from the week's
+    schedule (#4580)."""
+    kind, kcal = _set_goal(profile)
+    if not kind:
         return None
-    try:
-        kcal = round(float((profile or {}).get("energy_goal_kcal") or 0))
-    except ValueError:
-        kcal = 0
-    kcal *= abs(_GOAL_SIGN[kind])
+    entry = next(
+        (d for d in (week or {}).get("days", ()) if d["date"] == shown.isoformat()),
+        None,
+    )
+    effective = kcal if entry is None else entry["deficit_kcal"]
     total = next((r["total_kcal"] for r in rows if r["source"] == source), None)
     eaten = round(day.intake_kcal or 0) if day else 0
-    target = None if total is None else total + _GOAL_SIGN[kind] * kcal
+    target = None if total is None else total + _GOAL_SIGN[kind] * effective
     return {
         "goal": kind,
         "goal_kcal": kcal,
+        "effective_kcal": effective,
+        "reason": {"kind": "none"} if entry is None else entry["reason"],
+        "week": week,
         "source": source if total is not None else None,
         "total_kcal": total,
         "target_kcal": target,
@@ -1398,11 +1478,16 @@ def _fit_scale(
     days: int,
     goal: Mapping[str, str] | None = None,
     learned: Mapping[str, LearnedEveryday | None] | None = None,
+    week: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Each source's mean daily total over ``days`` against the own estimate,
     and the period's deficit card (#3704). A formula row with a learned
     everyday estimate also carries its total with it (#3723); its own total
     and the ranking stay raw.
+
+    ``week`` is today's deficit schedule (#4580): the 28-day card compares
+    with its effective mean; the longer periods keep the set goal, as the
+    schedule says nothing of the weeks before it.
 
     ``own_days`` names the span of the own value and its band. A period with
     its own value averages every source over that value's days: the complete
@@ -1460,6 +1545,11 @@ def _fit_scale(
         }
     )
     tdee = own.adaptive_tdee
+    scheduled = week if days == latest.days else None
+    kind, set_kcal = _set_goal(goal)
+    aim_kcal = set_kcal if kind else None
+    if scheduled is not None:
+        aim_kcal = scheduled["mean_kcal"]
     return {
         "days": days,
         "own_days": own.days,
@@ -1477,7 +1567,14 @@ def _fit_scale(
             goal,
             _short_edges(inputs, deficit_window),
             inputs,
+            scheduled,
         ),
+        # What the period's balance is compared with, whether or not the card
+        # exists, and the 28 days' day rows' own deficits (#4580).
+        "goal_aim_kcal": aim_kcal,
+        "goal_days": None
+        if scheduled is None
+        else {d["date"]: d["deficit_kcal"] for d in scheduled["days"]},
     }
 
 
@@ -1789,6 +1886,7 @@ def read_energy_view(
         else None
     )
     # The bias comes from the windows already built, not a second build (Gitar).
+    goal = sources.profile()
     view = energy_view(
         inputs,
         windows,
@@ -1797,10 +1895,13 @@ def read_energy_view(
         windows_bias(windows),
         body_missing=missing,
         day=day,
-        goal=sources.profile(),
+        goal=goal,
         fit_inputs=periods,
         fit_days=fit_days,
         planned_kcal=planned,
+        protected=read_protected_days(db, sources, day, end + timedelta(days=1))
+        if _set_goal(goal)[0] == "lose"
+        else None,
     )
     # Digestion counts kcal without macros at 10 %, so it is estimated (#3617).
     view["tef_estimated"] = inputs.days.get(day, DayInputs()).uncovered_kcal > 0
@@ -1854,6 +1955,7 @@ def energy_goal_check(
     windows: Sequence[EnergyWindow],
     health: Mapping[str, Mapping[str, Any]],
     goal: Mapping[str, str],
+    protected: Mapping[date, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Rounded values only (#4542): whether the source that prices the diary
     goal sits above or below the weight-based TDEE.
@@ -1863,9 +1965,12 @@ def energy_goal_check(
     newest 4 and 6 estimated windows; the measured 28-day deficit (positive:
     a deficit); the goal's kcal; the latest window's mean NEAT less the mean
     NEAT of every day of the read with a known activity; each formula's raw
-    learned everyday term; and the activity factor k. kcal to 50."""
+    learned everyday term; and the activity factor k. kcal to 50. ``week`` counts
+    the protected days of the newest window's week and whether its deficit was
+    capped (#4580); null without the goal "lose"."""
     _, bodies, predictions = _window_predictions(inputs, windows, health)
-    view = energy_view(inputs, windows, health, goal=goal)
+    view = energy_view(inputs, windows, health, goal=goal, protected=protected)
+    week = (view["goal"] or {}).get("week")
     latest = windows[-1]
     neat = [
         d.neat_kcal
@@ -1897,6 +2002,12 @@ def energy_goal_check(
             for name, fit in learned.items()
         },
         "calibration_factor": round(latest.calibration_factor, 2),
+        "week": None
+        if week is None
+        else {
+            "protected_days": sum(d["protected"] for d in week["days"]),
+            "capped": week["capped"],
+        },
     }
 
 
@@ -1904,5 +2015,12 @@ def read_energy_goal_check(
     db: Any, sources: EnergySources, today: date
 ) -> dict[str, Any]:
     """The goal check over the 12 weeks ending yesterday, as the view's."""
-    inputs, windows, health = own_history(db, sources, today - timedelta(days=1))
-    return energy_goal_check(inputs, windows, health, sources.profile())
+    end = today - timedelta(days=1)
+    inputs, windows, health = own_history(db, sources, end)
+    goal = sources.profile()
+    protected = (
+        read_protected_days(db, sources, end, today)
+        if _set_goal(goal)[0] == "lose"
+        else None
+    )
+    return energy_goal_check(inputs, windows, health, goal, protected)

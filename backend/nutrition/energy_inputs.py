@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any, Final, NamedTuple, cast
@@ -121,6 +121,15 @@ class EnergySources:
     # The day's planned units as ``sport`` and ``duration_s`` (the expected total).
     planned: Callable[[Any, date], Sequence[Mapping[str, Any]]] = field(
         default=lambda _db, _day: ()
+    )
+    # The key sessions among the planned units of the days from start to end,
+    # the longest first, and the days of the competitions in that span, for the
+    # week's deficit (#4580).
+    key_units: Callable[[Any, date, date], Sequence[Mapping[str, Any]]] = field(
+        default=lambda _db, _start, _end: ()
+    )
+    competition_days: Callable[[Any, date, date], Collection[date]] = field(
+        default=lambda _db, _start, _end: ()
     )
 
 

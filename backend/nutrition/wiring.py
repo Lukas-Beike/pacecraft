@@ -53,6 +53,7 @@ from backend.nutrition.energy_view import (
     selected_day,
 )
 from backend.nutrition.energy_view import own_day_totals as own_totals
+from backend.nutrition.energy_week import competition_days
 from backend.nutrition.food_database import FoodDatabaseService
 from backend.nutrition.food_mirror import FoodDatabaseMirror
 from backend.nutrition.meal_library import NutritionMealLibraryService
@@ -265,6 +266,12 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
             ),
             planned=lambda _db, day: planned_inputs(
                 ctx.planning.planned_unit().list_between(day, day)
+            ),
+            key_units=lambda _db, s, e: ctx.planning.planned_unit().key_units_between(
+                s, e
+            ),
+            competition_days=lambda db, s, e: competition_days(
+                ctx.planning.competition().list(db=db), s, e
             ),
         )
 

@@ -72,7 +72,9 @@ class PlannedUnitFocusPostRoutes:
         """Change a unit's content or day without a remote write.
 
         Request: path `{id}`; JSON body with the fields of the create route (a
-        missing field keeps its stored value), `expected_payload_hash` (the unit's
+        missing field keeps its stored value; `key_session` true or false makes a
+        run or ride a key session or not, null leaves it to the app's rule and
+        reaches no provider, #4580), `expected_payload_hash` (the unit's
         hash from the read the form came from) and `accept_plan_findings`.
 
         Response: 200 `{"status": "local", "local_id", "plan_check_notes",

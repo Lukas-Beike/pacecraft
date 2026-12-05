@@ -78,8 +78,8 @@ class LibraryPostRoutes:
 
         Request: JSON body with `name`, `description` (the workout text), `sport`,
         `environment`, `duration_minutes` (5 to 1440), `target`, `session_focus`,
-        `strength_intensity`, `strength_structure` and `hr_cap`, and no other
-        field. The entry stays local until the athlete syncs the library.
+        `strength_intensity`, `strength_structure`, `hr_cap` and `key_session`
+        (true or false for a run or ride, else null; #4580), and no other field. The entry stays local until the athlete syncs the library.
 
         Response: 200 `{"status": "local", "local_id", "library_entry", "change"}`;
         `change` is the undo reference.

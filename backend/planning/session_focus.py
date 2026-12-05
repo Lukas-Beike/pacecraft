@@ -19,6 +19,7 @@ from backend.activities.zone_settings import ZoneSettings
 from backend.athlete.measurements import number
 from backend.canonical import planning_fields
 from backend.canonical.planning_fields import (
+    KEY_SESSION,
     SESSION_FOCUS,
     SESSION_FOCUS_KEYS,
     STRENGTH_INTENSITY,
@@ -142,6 +143,7 @@ def normalize_session_focus(record: dict[str, Any]) -> None:
     intensity = _text_value(record, INTENSITY_KEY)
     structure = record.get(STRENGTH_STRUCTURE)
     cap = record.get(HR_CAP_KEY)
+    key_session = record.get(KEY_SESSION)
     for key in FOCUS_KEYS:
         record.pop(key, None)
     if focus is not None:
@@ -154,6 +156,10 @@ def normalize_session_focus(record: dict[str, Any]) -> None:
         record[INTENSITY_KEY] = intensity
     _set_structure(record, sport, structure)
     _set_hr_cap(record, sport, cap)
+    if key_session is not None:
+        if not isinstance(key_session, bool) or sport not in {Sport.RUN, Sport.RIDE}:
+            raise _invalid("Die Schlüsseleinheit gilt nur für Lauf- und Radeinheiten.")
+        record[KEY_SESSION] = key_session
 
 
 def _set_hr_cap(record: dict[str, Any], sport: Sport, cap: Any) -> None:

@@ -13,6 +13,7 @@ EXPECTED_LIBRARY_FIELDS = {
     "strength_intensity",
     "strength_structure",
     "hr_cap",
+    "key_session",
     "name",
     "description",
     "type",
