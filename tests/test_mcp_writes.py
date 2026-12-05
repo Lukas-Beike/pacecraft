@@ -18,6 +18,7 @@ from support import (
     isolated_server,
     metric_export_stopped,
     reset_application_state,
+    store_garmin_activities,
 )
 
 import server
@@ -691,6 +692,153 @@ class McpWriteTests(unittest.TestCase):
         )
         self.assertEqual("impact_not_confirmed", replaced["gate_reason"])
         self.assertEqual(172.0, _threshold_view()["hr"])
+
+    def test_equipment_is_kept_over_mcp_and_retiring_it_stays_in_the_app(self) -> None:
+        # #4594: create, edit, assign and maintain run as the profile domain's
+        # budgeted writes with receipt and undo; archiving is a delete, which
+        # no MCP credential confirms.
+        store_garmin_activities(
+            server,
+            [
+                {
+                    "activityId": "synthetic-run",
+                    "activityName": "Synthetic run",
+                    "activityType": {"typeKey": "running"},
+                    "startTimeLocal": "2026-09-06 10:00:00",
+                    "duration": 1800.0,
+                    "distance": 5000.0,
+                }
+            ],
+        )
+        request = _request(["local_equipment"])
+        shoes = {
+            "name": "Synthetic shoes",
+            "sport": "Run",
+            "kind": "shoes",
+            "start_date": "2026-09-01",
+            "initial_distance_km": 0,
+            "initial_hours": 0,
+        }
+        created = self.call("save_equipment", {"payload": shoes, "_request": request})
+        self.assertTrue(created["ok"], created)
+        self.assertTrue(created["receipt"]["undoable"])
+        item = created["equipment"]
+        edited = self.call(
+            "save_equipment",
+            {
+                "payload": {
+                    **shoes,
+                    "id": item["id"],
+                    "expected_revision": item["revision"],
+                    "name": "Synthetic shoes 2",
+                },
+                "_request": request,
+            },
+        )
+        self.assertTrue(edited["ok"], edited)
+        assigned = self.call(
+            "assign_activity_equipment",
+            {
+                "payload": {
+                    "activity_id": "synthetic-run",
+                    "equipment_id": item["id"],
+                },
+                "_request": request,
+            },
+        )
+        self.assertTrue(assigned["ok"], assigned)
+        self.assertEqual(item["id"], assigned["assignment"]["equipment_id"])
+        maintained = self.call(
+            "log_equipment_maintenance",
+            {
+                "payload": {
+                    "equipment_id": item["id"],
+                    "date": "2026-09-07",
+                    "notes": "Synthetic",
+                },
+                "_request": request,
+            },
+        )
+        self.assertTrue(maintained["ok"], maintained)
+        for result in (created, edited, assigned, maintained):
+            self.assertTrue(result["receipt"]["labels"])
+            self.assertTrue(result["receipt"]["undoable"])
+        self.assertEqual(
+            {"writes": 4, "records": 4}, _state()["daily"]["domains"]["profile"]
+        )
+        self.assertEqual(
+            4, self.history_sources().count("mcp:" + CREDENTIAL), self.history_sources()
+        )
+        # Retiring is a delete: denied whatever the spelling, nothing written.
+        for payload in (
+            {"status": "archived"},
+            {"status": " Archived "},
+            {"action": "delete"},
+        ):
+            with self.subTest(payload=payload):
+                denied = self.call(
+                    "save_equipment",
+                    {
+                        "payload": {
+                            **shoes,
+                            "id": item["id"],
+                            "expected_revision": item["revision"] + 1,
+                            **payload,
+                        },
+                        "_request": request,
+                    },
+                )
+                self.assertEqual("impact_not_confirmed", denied["gate_reason"])
+        self.assertEqual(
+            {"writes": 4, "records": 4}, _state()["daily"]["domains"]["profile"]
+        )
+        # The same values again record nothing and leave the turn undoable.
+        again = self.call(
+            "save_equipment",
+            {
+                "payload": {
+                    **shoes,
+                    "id": item["id"],
+                    "expected_revision": edited["equipment"]["revision"],
+                    "name": "Synthetic shoes 2",
+                },
+                "_request": request,
+            },
+        )
+        self.assertEqual("unchanged", again.get("status"), again)
+        self.assertTrue(
+            self.call("save_nutrition_entry", _meal())["receipt"]["undoable"]
+        )
+        # An edit naming no status never un-retires an item the app retired.
+        old = server.ATHLETE_DATA.equipment().save({**shoes, "name": "Old shoes"})
+        retired = server.ATHLETE_DATA.equipment().save(
+            {
+                **shoes,
+                "id": old["equipment"]["id"],
+                "expected_revision": 1,
+                "status": "archived",
+            }
+        )["equipment"]
+        kept = self.call(
+            "save_equipment",
+            {
+                "payload": {
+                    **shoes,
+                    "id": retired["id"],
+                    "expected_revision": retired["revision"],
+                    "name": "Old shoes 2",
+                },
+                "_request": request,
+            },
+        )
+        self.assertEqual("archived", kept["equipment"]["status"])
+        # A default rule, applied to earlier sessions or not, is not offered.
+        for action in ("set", "apply"):
+            rule = self.call(
+                "set_equipment_rule",
+                {"payload": {"action": action, "kind": "run"}, "_request": request},
+            )
+            self.assertFalse(rule["ok"], action)
 
     def test_an_illness_finding_is_never_overridden_over_mcp(self) -> None:
         seen = []

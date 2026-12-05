@@ -377,7 +377,10 @@ class EquipmentService:
                 "name": name,
                 **_equipment_sport_fields(sport),
                 "kind": payload["kind"],
-                "status": payload.get("status", "active"),
+                # An edit that names no status keeps it: it never un-retires.
+                "status": payload.get(
+                    "status", previous["status"] if previous else "active"
+                ),
                 "parent_id": parent_id,
                 "start_date": start.isoformat(),
                 **amounts,

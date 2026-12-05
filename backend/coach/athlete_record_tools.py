@@ -262,7 +262,11 @@ class CoachAthleteRecordToolService:
             "assign_activity_equipment": self._equipment.assign,
             "log_equipment_maintenance": self._equipment.maintain,
         }[name]
-        return method(payload)
+        result = method(payload)
+        if isinstance(result, dict) and result.get("change", 0) is None:
+            # The same values again: nothing recorded, no receipt (as zones).
+            return {**result, "status": "unchanged"}
+        return result
 
     def _equipment_rule(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Set a kind's default item, count or apply it as Ausrüstung does (#3957).
