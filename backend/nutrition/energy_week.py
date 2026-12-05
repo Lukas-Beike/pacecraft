@@ -16,6 +16,7 @@ from datetime import date, timedelta
 from typing import Any, Final
 
 from backend.canonical.stored_sports import workout_sport_from_record
+from backend.nutrition.energy_guard import EA_FLOOR_KCAL_PER_KG_FFM
 from backend.nutrition.energy_inputs import EnergySources
 
 DAY_CAP_FACTOR: Final = 1.5
@@ -37,6 +38,15 @@ def availability_ceiling(
     if non_sport_kcal is None or not lean_mass_kg:
         return None
     return non_sport_kcal - SCHEDULE_EA_FLOOR_KCAL_PER_KG_FFM * lean_mass_kg
+
+
+def notes_gap(lean_mass_kg: float | None) -> float | None:
+    """The kcal between the schedule's floor and the energy notes' 30 kcal per
+    kg fat-free mass: a deficit deeper than the ceiling less this puts the day
+    below 30."""
+    if not lean_mass_kg:
+        return None
+    return (EA_FLOOR_KCAL_PER_KG_FFM - SCHEDULE_EA_FLOOR_KCAL_PER_KG_FFM) * lean_mass_kg
 
 
 def protected_days(
@@ -108,16 +118,24 @@ def read_protected_days(
     return protected
 
 
+def _below(kcal: int, notes: float | None) -> bool | None:
+    """Whether ``kcal`` lies deeper than the notes' 30 allow; None unknown."""
+    return None if notes is None else kcal > max(0, notes)
+
+
 def week_schedule(
     days: Sequence[date],
     set_kcal: int,
     protected: Mapping[date, Mapping[str, Any]],
     ceilings: Mapping[date, float | None],
+    gap: float | None = None,
 ) -> dict[str, Any]:
     """The deficit of each of ``days`` (a Monday-based week).
 
     ``ceilings`` is the deepest deficit a day allows by the energy availability
-    floor, or None where the fat-free mass is unknown. ``capped`` is true when a
+    floor, or None where the fat-free mass is unknown; ``gap`` (``notes_gap``)
+    marks a day's ``below_30``: its deficit puts the energy availability under
+    the notes' 30 kcal per kg, None without a ceiling or gap. ``capped`` is true when a
     cap held a day below its share, so the week's deficit shrank. A day's
     reason is its protection, ``availability`` where the floor held it,
     ``balance`` where it carries a protected day's share and ``none``.
@@ -125,12 +143,15 @@ def week_schedule(
     free = [day for day in days if day not in protected]
     share = set_kcal * len(days) / len(free) if free else 0.0
     cap = DAY_CAP_FACTOR * set_kcal
-    rows, capped = [], False
+    rows: list[tuple[date, int, bool, dict[str, Any], bool | None]] = []
+    capped = False
     for day in days:
-        if day in protected:
-            rows.append((day, 0, True, dict(protected[day])))
-            continue
         ceiling = ceilings.get(day)
+        notes = None if ceiling is None or gap is None else ceiling - gap
+        if day in protected:
+            # 0 kcal is never below; unknown without a fat-free mass.
+            rows.append((day, 0, True, dict(protected[day]), _below(0, notes)))
+            continue
         floor = cap if ceiling is None else max(0.0, ceiling)
         kcal = round(min(share, cap, floor))
         capped = capped or kcal < round(share)
@@ -139,7 +160,7 @@ def week_schedule(
             kind = "availability"
         elif protected:
             kind = "balance"
-        rows.append((day, kcal, False, {"kind": kind}))
+        rows.append((day, kcal, False, {"kind": kind}, _below(kcal, notes)))
     return {
         "days": [
             {
@@ -147,8 +168,9 @@ def week_schedule(
                 "deficit_kcal": kcal,
                 "protected": is_protected,
                 "reason": reason,
+                "below_30": below,
             }
-            for day, kcal, is_protected, reason in rows
+            for day, kcal, is_protected, reason, below in rows
         ],
         "capped": capped,
         "mean_kcal": round(sum(row[1] for row in rows) / len(days)),

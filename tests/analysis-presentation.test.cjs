@@ -381,7 +381,7 @@ test("of two overlapping body re-reads only the newest answer is applied (#4378)
 test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#3547, #3703)", async () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
   const opened = [];
-  const { energyGoalStrip, energyGoalText } = extractFunctions("analysis.js", ["ENERGY_GOAL_NAMES", "energyGoalText", "energyGoalStrip"], {
+  const { energyGoalStrip, energyGoalText } = extractFunctions("analysis.js", ["ENERGY_GOAL_NAMES", "energyGoalText", "energyProtectionText", "energyReasonText", "energyGoalStrip"], {
     h, formatWhole: (v) => String(v), openEnergyGoalDialog: () => opened.push("dialog"),
     AppRouter: { navigate: async (route) => { opened.push(route); } },
   });
@@ -407,8 +407,68 @@ test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#
   none.children[0].fire("click");
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(opened, ["dialog"]);
-  assert.equal(energyGoalText({ energy_goal: "lose", energy_goal_kcal: "500" }), "Abnehmen, 500 kcal/Tag");
+  // #4580: the row names the week's balance for a lose goal only.
+  assert.equal(energyGoalText({ energy_goal: "lose", energy_goal_kcal: "500" }), "Abnehmen, 500 kcal/Tag, Wochenausgleich");
+  assert.equal(energyGoalText({ energy_goal: "build", energy_goal_kcal: "300" }), "Aufbauen, 300 kcal/Tag");
   assert.equal(energyGoalText({ energy_goal: "hold" }), "Halten");
+  // #4580: the reason sits as a small line under the label, lose goal only; the aim is the day's own deficit.
+  const label = (reason, effective, extra = {}) => energyGoalStrip({ ...read, ...extra, goal: { ...goal, effective_kcal: effective, reason } }).children[0].children[0];
+  assert.equal(textOf(label({ kind: "none" }, 500)), "Offene Kalorien");
+  assert.equal(label({ kind: "none" }, 500).children.length, 1, "no reason, no extra line");
+  assert.equal(textOf(label({ kind: "key_session_tomorrow", unit: { name: "Langer Lauf", sport: "run" } }, 0)), "Offene Kalorienkein Defizit · morgen Langer Lauf");
+  assert.equal(textOf(label({ kind: "competition", in_days: 2 }, 0)), "Offene Kalorienkein Defizit · Wettkampf in 2 Tagen");
+  assert.equal(textOf(label({ kind: "competition", in_days: 1 }, 0)), "Offene Kalorienkein Defizit · Wettkampf morgen");
+  assert.equal(textOf(label({ kind: "balance" }, 700)), "Offene Kalorien700 Defizit · Ausgleich");
+  assert.equal(textOf(label({ kind: "availability" }, 520)), "Offene Kalorien520 Defizit · gekappt");
+  assert.equal(label({ kind: "balance" }, 700).children[1].tag, "small");
+  const build = energyGoalStrip({ ...read, goal: { ...goal, goal: "build", reason: { kind: "balance" } } });
+  assert.equal(build.children[0].children[0].children.length, 1, "a build goal has no reason");
+  // The hint for the shown day whose deficit puts the energy availability under 30; none otherwise.
+  const week = { days: [{ date: "2026-12-01", below_30: true }, { date: "2026-12-02", below_30: false }, { date: "2026-12-03", below_30: null }] };
+  const hint = (day) => energyGoalStrip({ ...read, day, goal: { ...goal, week } }).children[3];
+  assert.equal(textOf(hint("2026-12-01")), "Energieverfügbarkeit unter 30");
+  assert.equal(hint("2026-12-02"), undefined);
+  assert.equal(hint("2026-12-03"), undefined);
+  assert.equal(hint("2026-12-09"), undefined);
+});
+
+test("the week strip shows a bar per day with the cap mark, protected days in words and the capped sum (#4580)", () => {
+  const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
+  const AppFormat = require("../public/format.js");
+  const { energyWeekCard, energyWeekSummary } = extractFunctions("analysis.js", ["ANALYSIS_PERIODS", "analysisPeriod", "verlaufPeriod", "verlaufHead", "deficitDay", "energyProtectionText", "ENERGY_WEEKDAYS", "energyWeekSummary", "energyWeekRow", "energyWeekCard"], {
+    h, formatWhole: (v) => AppFormat.number(Math.round(v), { digits: 0 }),
+  });
+  const days = [
+    { date: "2026-11-30", deficit_kcal: 750, protected: false, reason: { kind: "balance" }, below_30: false },
+    { date: "2026-12-01", deficit_kcal: 520, protected: false, reason: { kind: "availability" }, below_30: true },
+    { date: "2026-12-02", deficit_kcal: 0, protected: true, reason: { kind: "key_session_tomorrow", unit: { name: "Schwelle", sport: "ride" } }, below_30: false },
+    { date: "2026-12-03", deficit_kcal: 375, protected: false, reason: { kind: "balance" }, below_30: false },
+    { date: "2026-12-04", deficit_kcal: 0, protected: true, reason: { kind: "competition", in_days: 2 }, below_30: false },
+    { date: "2026-12-05", deficit_kcal: 0, protected: true, reason: { kind: "competition", in_days: 1 }, below_30: false },
+    { date: "2026-12-06", deficit_kcal: 750, protected: false, reason: { kind: "balance" }, below_30: false },
+  ];
+  const week = { days, capped: true, mean_kcal: 342 };
+  assert.equal(energyWeekSummary(week, 500), "2.395 statt 3.500 · Ø 342 pro Tag");
+  assert.equal(energyWeekSummary({ ...week, capped: false, days: days.slice(0, 2) }, 500), "1.270 · Ø 342 pro Tag");
+  const card = energyWeekCard({ goal: { goal: "lose", goal_kcal: 500, week } });
+  assert.equal(textOf(card.children[0]), "Defizit der Woche30.11.–06.12.");
+  assert.equal(card.children[1].className, "energy-week-sum is-capped");
+  const rows = card.children[2].children;
+  assert.equal(rows.length, 7);
+  // The bar is the deficit of the cap 750 (1.5 x 500); a cap day and a floor day are orange, the rest plain.
+  const bar = (row) => row.children[1].children[0];
+  assert.deepEqual([750, 520, 375].map((_, i) => bar(rows[[0, 1, 3][i]]).style.width), ["100%", `${(520 / 750) * 100}%`, "50%"]);
+  assert.deepEqual([0, 1, 3].map((i) => bar(rows[i]).className), ["energy-week-fill is-cap", "energy-week-fill is-cap", "energy-week-fill"]);
+  assert.equal(textOf(rows[0].children[0]), "Mo 30.11.");
+  assert.equal(textOf(rows[1].children[3]), "Energieverfügbarkeit unter 30");
+  // A protected day is hatched, has no bar and names its reason in words.
+  assert.deepEqual([2, 4, 5].map((i) => [rows[i].className, bar(rows[i]).className, textOf(rows[i].children[1]), textOf(rows[i].children[2])]), [
+    ["is-protected", "energy-week-in", "morgen Schwelle", "0"],
+    ["is-protected", "energy-week-in", "Wettkampf in 2 Tagen", "0"],
+    ["is-protected", "energy-week-in", "Wettkampf morgen", "0"],
+  ]);
+  assert.equal(energyWeekCard({ goal: { goal: "hold", week } }), null);
+  assert.equal(energyWeekCard({ goal: { goal: "lose", week: null } }), null);
 });
 
 const DEFICIT_CARD_FUNCTIONS = ["energyFatSharePrior", "energyFatShareRule", "DEFICIT_UNCERTAINTY", "DEFICIT_GOAL_STATUS", "deficitDecimal", "deficitSigned", "deficitDay", "deficitSpan", "deficitGoalBar", "deficitBoxes", "deficitText", "ESTIMATE_MISSING", "deficitIntake", "deficitSpanDays", "deficitFatBox", "ANALYSIS_PERIODS", "analysisPeriod", "verlaufPeriod", "verlaufHead", "energyKcalText", "energyFlaggedText", "energyDeficitCard"];

@@ -42,7 +42,12 @@ from backend.nutrition.energy_view import (
     read_own_day_totals,
     selected_day,
 )
-from backend.nutrition.energy_week import protected_days, week_days, week_schedule
+from backend.nutrition.energy_week import (
+    notes_gap,
+    protected_days,
+    week_days,
+    week_schedule,
+)
 from backend.performance.activity_energy import TEF_ERROR_KCAL
 from backend.planning.plan_checks import key_units
 from backend.providers.source_labels import SourceView, provider_label
@@ -1159,6 +1164,22 @@ class WeekScheduleTests(unittest.TestCase):
         )
         # 2,000 kcal over seven days; a day held below its share shrinks the week.
         self.assertEqual((286, True), (week["mean_kcal"], week["capped"]))
+        # 100 kcal between the floor and the notes' 30: 300 is deeper than the
+        # 200 that keeps the day at 30, a day without ceiling or fat-free mass is
+        # unknown, 0 is never below, and a protected day takes no deficit.
+        notes = week_schedule(WEEK, 500, {WEEK[3]: KEY}, ceilings, 100.0)
+        self.assertEqual(
+            [True, None, False, False, True],
+            [notes["days"][n]["below_30"] for n in (0, 1, 2, 3, 4)],
+        )
+        self.assertIsNone(week["days"][0]["below_30"])
+        # A protected day without a fat-free mass is unknown, not "not below".
+        unknown = week_schedule(WEEK, 500, {WEEK[1]: KEY}, ceilings, 100.0)
+        self.assertIsNone(unknown["days"][1]["below_30"])
+        # 5 kcal per kg fat-free mass between 25 and 30: 60 kg make 300 kcal.
+        self.assertEqual(
+            (300, None, None), (notes_gap(60), notes_gap(None), notes_gap(0))
+        )
 
     def test_a_key_session_protects_the_day_before_it(self) -> None:
         units = [

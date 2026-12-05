@@ -345,7 +345,9 @@ class AthleteGetRoutes:
         `reason` (`kind` `key_session_tomorrow` with its `unit` `name` and
         `sport`, `competition` with `in_days`, `balance`, `availability` or
         `none`), `week` (the Monday-based week of `day`, null unless the goal is
-        `lose`: `days` with `date`, `deficit_kcal`, `protected` and `reason`;
+        `lose`: `days` with `date`, `deficit_kcal`, `protected`, `reason` and
+        `below_30` (the deficit puts that day under 30 kcal per kg fat-free mass
+        of energy availability; null without a fat-free mass);
         `capped`, true when a day's cap, 1.5 times `goal_kcal` or the energy
         availability floor, held its deficit down so the week's deficit shrank;
         `mean_kcal`, the effective mean; #4580), `source` (`outlined`; null without its

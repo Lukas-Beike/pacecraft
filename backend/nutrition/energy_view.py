@@ -77,6 +77,7 @@ from backend.nutrition.energy_inputs import (
 )
 from backend.nutrition.energy_week import (
     availability_ceiling,
+    notes_gap,
     read_protected_days,
     week_days,
     week_schedule,
@@ -792,11 +793,11 @@ def energy_view(
             base,
         )
     )
-    ceiling = _floor_ceiling(predictions, learned, outlined, latest, bodies[-1])
-    week = _week_schedule(goal, ceiling, day_window.end, protected)
+    ceiling, gap = _floor_ceiling(predictions, learned, outlined, latest, bodies[-1])
+    week = _week_schedule(goal, ceiling, day_window.end, protected, gap)
     # The deficit card's aim is today's week, whichever day is shown (#4580).
     today_week = _week_schedule(
-        goal, ceiling, latest.end + timedelta(days=1), protected
+        goal, ceiling, latest.end + timedelta(days=1), protected, gap
     )
     return {
         "end": latest.end.isoformat(),
@@ -1242,21 +1243,22 @@ def _floor_ceiling(
     outlined: str | None,
     latest: EnergyWindow,
     body: Mapping[str, Any] | None,
-) -> float | None:
-    """The deepest deficit of a day by the availability floor (#4580), from the
-    latest window alone, so it does not follow the shown day or the outlined
-    source: a formula's resting energy (the outlined one, else Katch-McArdle)
-    with the window's mean steps and digestion and that formula's learned
-    term. Garmin's own day is not used: its everyday part holds the sessions
-    of the other days too."""
+) -> tuple[float | None, float | None]:
+    """The deepest deficit of a day by the availability floor (#4580) and the
+    kcal from it to the notes' 30 per kg, from the latest window alone, so it
+    does not follow the shown day or the outlined source: a formula's resting
+    energy (the outlined one, else Katch-McArdle) with the window's mean steps
+    and digestion and that formula's learned term. Garmin's own day is not
+    used: its everyday part holds the sessions of the other days too."""
     name = outlined if outlined in FORMULAS else ESTIMATE_FORMULA
     resting = predictions[name][-1][0]
     neat, tef = latest.neat_kcal_raw, latest.tef_kcal
+    lean = None if body is None else body["lean_mass_kg"]
     if resting is None or neat is None or tef is None:
-        return None
+        return None, notes_gap(lean)
     fit = learned.get(name)
     base = resting + neat + tef + (round(fit.kcal) if fit else 0)
-    return availability_ceiling(base, None if body is None else body["lean_mass_kg"])
+    return availability_ceiling(base, lean), notes_gap(lean)
 
 
 def _week_schedule(
@@ -1264,6 +1266,7 @@ def _week_schedule(
     ceiling: float | None,
     day: date,
     protected: Mapping[date, Mapping[str, Any]] | None,
+    gap: float | None,
 ) -> dict[str, Any] | None:
     """The deficit per day of the week of ``day`` (#4580), for the goal "lose"
     only; a day's deficit is held at ``ceiling``."""
@@ -1271,7 +1274,7 @@ def _week_schedule(
     if kind != "lose" or not kcal or protected is None:
         return None
     days = week_days(day)
-    return week_schedule(days, kcal, protected, dict.fromkeys(days, ceiling))
+    return week_schedule(days, kcal, protected, dict.fromkeys(days, ceiling), gap)
 
 
 def _energy_goal(

@@ -1086,6 +1086,7 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 /* The label sits above its select, so a phone never breaks it inside a word (#2370). */
 .planned-focus-field { display: grid; flex: 0 1 12rem; gap: 4px; font-size: .78rem; font-weight: 700; }
 .planned-focus-field select { min-height: 44px; width: 100%; padding: 4px 8px; }
+.planned-focus-form .appearance-control { flex: 1 1 100%; }
 .planned-focus-status { color: var(--muted); font-size: .72rem; }
 output.planned-move-status { display: block; }
 .planned-move-status, .planned-delete-note { margin: 0; color: var(--muted); font-size: .72rem; }
@@ -2167,7 +2168,24 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 /* "Offene Kalorien" head the diary's energy card (#3547, #3703). */
 .energy-goal { display: grid; gap: 6px; margin: 0 0 14px; }
 .energy-goal > p { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0; }
-.energy-goal strong { font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+.energy-goal strong { font-size: 1.4rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.energy-goal-label { display: grid; gap: 1px; }
+.energy-goal-label small { color: var(--muted); font-size: .8rem; }
+/* "Defizit der Woche" (#4580): a bar per day up to the cap mark at 1.5 times the set deficit. */
+.energy-week-sum { margin: -4px 0 12px; font-size: .9rem; }
+.energy-week-sum.is-capped { color: var(--orange); }
+.energy-week { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.energy-week li { display: grid; grid-template-columns: 56px minmax(0, 1fr) 40px; align-items: center; gap: 0 10px; font-size: .9rem; }
+.energy-week-day small, .energy-week-sub { color: var(--muted); }
+.energy-week li > strong { text-align: right; font-variant-numeric: tabular-nums; }
+.energy-week li.is-protected > strong { color: var(--muted); }
+.energy-week-track { position: relative; height: 22px; border-radius: 6px; background: var(--surface-raised); overflow: hidden; }
+.energy-week-track::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 2px; background: var(--orange); opacity: .8; }
+.energy-week-fill { position: absolute; top: 0; bottom: 0; left: 0; background: var(--accent); }
+.energy-week-fill.is-cap { background: var(--orange); }
+.energy-week li.is-protected .energy-week-track { background: repeating-linear-gradient(135deg, var(--surface-raised) 0 6px, var(--transparent) 6px 12px); box-shadow: inset 0 0 0 1px var(--line); }
+.energy-week-in { position: absolute; inset: 0 8px; display: flex; align-items: center; font-size: .75rem; white-space: nowrap; overflow: hidden; }
+.energy-week-sub { grid-column: 2; margin-top: 2px; font-size: .75rem; }
 .energy-goal progress { width: 100%; height: 10px; accent-color: var(--energy-intake); border: 0; border-radius: 5px; overflow: hidden; }
 .energy-goal-items { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: .85rem; }
 .energy-usage { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }

@@ -371,3 +371,53 @@ test("the week's plan check takes each finding with its days in that week (#4404
     { code: "intensity_distribution", dates: ["2099-01-12"] },
   ]);
 });
+
+// #4580: the key session override of a run or ride, a segmented choice saved with the focus fields.
+test("the key session choice saves true, false or null with the focus fields and undoes a failed save", async () => {
+  const { h: plainH } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
+  const h = (...args) => Object.assign(plainH(...args), { closest: () => null });
+  const calls = [];
+  let fail = false;
+  const { plannedFocusForm, keySessionChoice } = extractFunctions("plan-views.js", [
+    "FOCUS_LABELS", "STRENGTH_INTENSITY_LABELS", "FOCUS_OPTIONS", "focusSport", "plannedEntryKey", "plannedFocusStatuses", "refreshFocusChip", "focusSelect",
+    "KEY_SESSION_CHOICES", "keySessionChoice", "keySessionControl", "plannedFocusForm",
+  ], {
+    h, plannedFocusStatuses: new Map(),
+    api: async (path, options) => {
+      calls.push([path, JSON.parse(options.body)]);
+      if (fail) throw new Error("Nicht gespeichert");
+    },
+  });
+  assert.deepEqual(plain([undefined, null, true, false].map((key_session) => keySessionChoice({ key_session }))), ["auto", "auto", "yes", "no"]);
+  const entry = { local_id: "u1", sport: "run", date: "2026-12-07", focus_origin: "set", session_focus: "long", key_session: false };
+  const form = plannedFocusForm(entry, "2026-12-07");
+  const fieldset = form.children.find((child) => child.tag === "fieldset");
+  const radios = fieldset.descendants().filter((node) => node.tag === "input");
+  assert.deepEqual(plain(radios.map((radio) => [radio.value, radio.checked])), [["auto", false], ["yes", false], ["no", true]]);
+  assert.equal(textOf(fieldset.children[0]), "Schlüsseleinheit");
+  // The fake does not model the selected option: the select holds the stored focus, as a browser's does.
+  form.children[0].children.find((child) => child.tag === "select").value = "long";
+  const choose = async (value) => {
+    radios.forEach((radio) => { radio.checked = radio.value === value; });
+    await fieldset.listeners.change();
+  };
+  await choose("yes");
+  await choose("auto");
+  assert.deepEqual(plain(calls), [
+    ["/api/planned-units/u1/focus", { session_focus: "long", strength_intensity: null, key_session: true }],
+    ["/api/planned-units/u1/focus", { session_focus: "long", strength_intensity: null, key_session: null }],
+  ]);
+  assert.equal(entry.key_session, null);
+  // A failed save puts the choice back and names the error; the focus select alone sends no key_session.
+  fail = true;
+  await choose("no");
+  assert.deepEqual(radios.map((radio) => radio.checked), [true, false, false]);
+  assert.equal(textOf(form.children.at(-1)), "Nicht gespeichert");
+  fail = false;
+  calls.length = 0;
+  await form.children[0].children.find((child) => child.tag === "select").listeners.change();
+  assert.equal("key_session" in calls[0][1], false);
+  // A strength unit has no key session.
+  const strength = plannedFocusForm({ local_id: "u2", sport: "strength", date: "2026-12-08" }, "2026-12-08");
+  assert.equal(strength.children.some((child) => child.tag === "fieldset"), false);
+});
