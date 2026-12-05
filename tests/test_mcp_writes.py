@@ -792,6 +792,46 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(
             {"writes": 4, "records": 4}, _state()["daily"]["domains"]["profile"]
         )
+        # The same values again record nothing and leave the turn undoable.
+        again = self.call(
+            "save_equipment",
+            {
+                "payload": {
+                    **shoes,
+                    "id": item["id"],
+                    "expected_revision": edited["equipment"]["revision"],
+                    "name": "Synthetic shoes 2",
+                },
+                "_request": request,
+            },
+        )
+        self.assertEqual("unchanged", again.get("status"), again)
+        self.assertTrue(
+            self.call("save_nutrition_entry", _meal())["receipt"]["undoable"]
+        )
+        # An edit naming no status never un-retires an item the app retired.
+        old = server.ATHLETE_DATA.equipment().save({**shoes, "name": "Old shoes"})
+        retired = server.ATHLETE_DATA.equipment().save(
+            {
+                **shoes,
+                "id": old["equipment"]["id"],
+                "expected_revision": 1,
+                "status": "archived",
+            }
+        )["equipment"]
+        kept = self.call(
+            "save_equipment",
+            {
+                "payload": {
+                    **shoes,
+                    "id": retired["id"],
+                    "expected_revision": retired["revision"],
+                    "name": "Old shoes 2",
+                },
+                "_request": request,
+            },
+        )
+        self.assertEqual("archived", kept["equipment"]["status"])
         # A default rule, applied to earlier sessions or not, is not offered.
         for action in ("set", "apply"):
             rule = self.call(
