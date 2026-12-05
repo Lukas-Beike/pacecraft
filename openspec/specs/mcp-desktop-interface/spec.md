@@ -348,6 +348,22 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_kept_zone_preview_waits_in_zonen_und_schwellen_until_taken_over`
 - `tests/test_coach_profile_update.py:CoachProfileUpdateTests.test_thresholds_come_only_from_a_schreibend_mcp_call`
 
+### Requirement: MD22 Further local writes over MCP
+The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4594), each as one budgeted write of its tool's domain with receipt and undo and never a delete: `save_equipment` (create and edit), `assign_activity_equipment` and `log_equipment_maintenance`. Retiring equipment (`status` archived, `action` delete) is a delete no MCP credential confirms, and `set_equipment_rule` stays in the app.
+
+#### Scenario: Equipment over MCP
+- **WHEN** a `full` credential creates or edits equipment, assigns it to a session or planned unit, or logs maintenance
+- **THEN** each call is one profile-domain write with a receipt, a change-history row sourced `mcp:<credential id>` and an undoable turn; a `read` credential's call is denied and writes nothing
+
+#### Scenario: Retiring equipment
+- **WHEN** a `full` credential archives or deletes equipment, in any spelling the app reads the same way
+- **THEN** it is denied with `impact_not_confirmed` and nothing is written
+
+Evidence:
+- `backend/coach/tool_specs.py:MCP_SCOPES`
+- `tests/test_mcp_writes.py:McpWriteTests.test_equipment_is_kept_over_mcp_and_retiring_it_stays_in_the_app`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_a_tool_without_the_scope_is_denied_inside_the_gate`
+
 ### Requirement: MD12 MCP write surface and its limits
 The system SHALL offer to `full` credentials ("Schreibend", #4519) the local write tools whose spec names the `full` MCP scope, `lookup_food` and `calculate_food_nutrition` within 30 calls per hour across all credentials, and a provider refresh only as MD15 caps it; `read` credentials SHALL keep the read surface only, and a write SHALL re-check its credential under the process-wide write lock.
 

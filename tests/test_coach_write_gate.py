@@ -1184,6 +1184,10 @@ class McpFullTierTests(unittest.TestCase):
             # Profile, thresholds and zones are Schreibend's (#4525).
             ("update_profile", gate.MCP_AUTHORITY),
             ("save_zones", gate.MCP_AUTHORITY),
+            # Equipment is Schreibend's too (#4594).
+            ("save_equipment", gate.MCP_AUTHORITY),
+            ("assign_activity_equipment", gate.MCP_AUTHORITY),
+            ("log_equipment_maintenance", gate.MCP_AUTHORITY),
         ):
             with self.subTest(tool=tool):
                 decision = gate.check_write(tool, authority, state=state)

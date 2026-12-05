@@ -458,6 +458,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=PROFILE,
         done="Ausrüstung lokal gespeichert",
         action="Ausrüstung speichern",
+        mcp=MCP_FULL,
         requirements=("athlete-profile-and-checkins/AP8", CA4),
     ),
     ToolSpec(
@@ -466,6 +467,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=PROFILE,
         done="Ausrüstung zugeordnet",
         action="Ausrüstung zuordnen",
+        mcp=MCP_FULL,
         requirements=(AP9, CA2),
     ),
     ToolSpec(
@@ -536,6 +538,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=PROFILE,
         done="Wartung lokal erfasst",
         action="Wartung erfassen",
+        mcp=MCP_FULL,
         requirements=("athlete-profile-and-checkins/AP10", CA2),
     ),
     ToolSpec(
