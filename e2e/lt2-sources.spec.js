@@ -100,7 +100,7 @@ test("adopting DFA-α1 offers each value and asks once more above 5 %", async ({
       await route.fulfill({ status: 409, json: { error: "Herzfrequenz 169 bpm weicht 7 % vom geltenden Wert ab.", reason: "lt2_deviation" } });
       return;
     }
-    await route.fulfill({ json: { configuration: { threshold: 169 }, change: { id: "change-1", entity_type: "zone_configuration", action: "create", after_hash: "x" } } });
+    await route.fulfill({ json: { threshold_receipt: { changes: [{ id: "change-1", entity_type: "zone_configuration", action: "create", after_hash: "x" }], text: "LT2 169 bpm · HF-Zonen angepasst", hints: [], previews: [] } } });
   });
   await page.locator('[data-lt2-source="dfa_alpha1"]').getByRole("button", { name: "Übernehmen" }).click();
   const dialog = page.locator("#lt2AdoptDialog");
@@ -114,7 +114,7 @@ test("adopting DFA-α1 offers each value and asks once more above 5 %", async ({
   await expect(confirmation.locator("#confirmationDialogTitle")).toHaveText("Große Abweichung");
   await expect(confirmation.locator("#confirmationDialogMessage")).toContainText("weicht 7 %");
   await confirmation.getByRole("button", { name: "Trotzdem übernehmen" }).click();
-  await expect(page.locator("#zoneReceipt")).toContainText("DFA-α1: Herzfrequenz 169 bpm übernommen");
+  await expect(page.locator("#zoneReceipt")).toContainText("DFA-α1: LT2 169 bpm · HF-Zonen angepasst");
   expect(requests.map((body) => [body.value, body.shown, Boolean(body.confirm_deviation)])).toEqual([["heart_rate", 169, false], ["heart_rate", 169, true]]);
 });
 
@@ -145,7 +145,7 @@ test("Übernehmen posts the offer's adopt body, Verwerfen removes its card (#413
   const adopted = [];
   await page.route("**/api/zones/lt2/adopt", async (route) => {
     adopted.push(route.request().postDataJSON());
-    await route.fulfill({ json: { configuration: { threshold: 172 }, change: { id: "change-1", entity_type: "zone_configuration", action: "create", after_hash: "x" } } });
+    await route.fulfill({ json: { threshold_receipt: { changes: [{ id: "change-1", entity_type: "zone_configuration", action: "create", after_hash: "x" }], text: "LT2 172 bpm", hints: [], previews: [] } } });
   });
   const dismissed = [];
   await page.route("**/api/zones/threshold-offers/dismiss", async (route) => {
@@ -155,7 +155,7 @@ test("Übernehmen posts the offer's adopt body, Verwerfen removes its card (#413
   });
   const offer = page.locator('#zoneOverview [data-threshold-offer="lt2:run:heart_rate:dfa_alpha1:172"]');
   await offer.getByRole("button", { name: "Übernehmen" }).click();
-  await expect(page.locator("#zoneReceipt")).toContainText("DFA-α1 0,5: LT2 172 bpm übernommen");
+  await expect(page.locator("#zoneReceipt")).toContainText("DFA-α1 0,5: LT2 172 bpm");
   expect(adopted).toEqual([{ sport: "run", source: "dfa_alpha1", value: "heart_rate", shown: 172 }]);
   await page.locator('#zoneOverview [data-threshold-offer="lt2:run:heart_rate:dfa_alpha1:172"]').getByRole("button", { name: "Verwerfen" }).click();
   await expect(page.locator('#zoneOverview [data-threshold-offer="lt2:run:heart_rate:dfa_alpha1:172"]')).toHaveCount(0);
@@ -171,7 +171,7 @@ test("a profile read taken before Verwerfen does not bring the dismissed offer b
   await page.route("**/api/zones/lt2/adopt", (route) => {
     // The adopt's own reload is the next profile read.
     holding = true;
-    return route.fulfill({ json: { configuration: { threshold: 172 }, change: { id: "change-1", entity_type: "zone_configuration", action: "create", after_hash: "x" } } });
+    return route.fulfill({ json: { threshold_receipt: { changes: [{ id: "change-1", entity_type: "zone_configuration", action: "create", after_hash: "x" }], text: "LT2 172 bpm", hints: [], previews: [] } } });
   });
   await page.route("**/api/zones/threshold-offers/dismiss", (route) => {
     served.offers = [OFFER_LT1];

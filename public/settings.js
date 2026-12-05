@@ -129,8 +129,12 @@ async function adoptFirstThresholdPercent(percent, button) {
     const result = await api("/api/profile/first-threshold/adopt", { method: "POST", body: JSON.stringify({ percent_lthr: percent, ...(replacesMeasured ? { replace_measured: true } : {}) }) });
     applyAdoptedFirstThreshold(result);
     invalidateContextPreview();
-    toast(result.adopted === false ? "Wert aus DFA-α1 ist bereits übernommen" : "Erste Schwelle übernommen");
+    const receipt = result.threshold_receipt;
+    if (receipt?.text) showZoneReceipt(`DFA-α1: ${receipt.text}`, receipt.changes, receipt);
+    // In Analyse the zone receipt is out of view; its undo stays in Zonen & Schwellen.
+    if (!receipt?.text || !button.closest("#zoneSettings")) toast(result.adopted === false ? "Wert aus DFA-α1 ist bereits übernommen" : "Erste Schwelle übernommen");
     await load();
+    if (receipt?.text) await loadZones();
   } catch (error) {
     toast(error.message, true);
     // A changed estimate answers 409: read it again so the block and the offer show the new value (#4135).
@@ -824,25 +828,38 @@ async function adoptLt2(sport, row, button) {
   const chosen = row.adopt.length > 1 ? await chooseLt2Values(row) : row.adopt;
   if (!chosen.length) return;
   setSaving(button, true);
+  // Pulse and pace of one row share one receipt and one undo (#4518).
+  const shown = { texts: [], changes: [], hints: [], previews: [] };
   try {
     for (const item of chosen) {
-      if (!await adoptLt2Value(sport, row, item, {})) break;
+      if (!await adoptLt2Value(sport, row, item, {}, shown)) break;
     }
   } finally { setSaving(button, false); }
 }
 
+// Pure: the receipts of one row so far with `receipt` added, as one receipt.
+function mergedLt2Receipt(shown, receipt) {
+  if (receipt.text) shown.texts.push(receipt.text);
+  shown.changes.push(...(receipt.changes || []));
+  shown.hints.push(...(receipt.hints || []));
+  shown.previews.push(...(receipt.previews || []));
+  return { text: shown.texts.join(" · "), changes: shown.changes, hints: shown.hints, previews: shown.previews };
+}
+
 // One value; the server asks for the second step above 5 % (F9) or before replacing an entered value.
-async function adoptLt2Value(sport, row, item, flags) {
+async function adoptLt2Value(sport, row, item, flags, shown = null) {
   try {
     const result = await api("/api/zones/lt2/adopt", { method: "POST", body: JSON.stringify({ sport, source: row.source, value: item.value, shown: item.shown, ...(row.activity_id ? { activity_id: row.activity_id } : {}), ...flags }) });
-    showZoneReceipt(`${row.name}: ${item.label} übernommen`, [result.change]);
+    const receipt = result.threshold_receipt;
+    const merged = mergedLt2Receipt(shown || { texts: [], changes: [], hints: [], previews: [] }, receipt);
+    if (merged.text) showZoneReceipt(`${row.name}: ${merged.text}`, merged.changes, merged);
     // From the calendar's step test (#3833) the zone receipt is out of view; undo stays in the zones.
-    if (row.activity_id) toast(`${row.name}: ${item.label} übernommen`);
+    if (row.activity_id || !receipt.text) toast(`${row.name}: ${item.label} ${receipt.text ? "übernommen" : "bereits übernommen"}`);
     await reloadZonesAndThresholds();
     return true;
   } catch (error) {
     const flag = await confirmLt2Step(error, flags);
-    if (flag) return adoptLt2Value(sport, row, item, { ...flags, [flag]: true });
+    if (flag) return adoptLt2Value(sport, row, item, { ...flags, [flag]: true }, shown);
     if (flag === null) toast(error.message, true);
     // The value changed or is gone since it was shown: the current state shows instead (#4135).
     if (error.reason === "lt2_changed" || error.reason === "lt2_unknown") await reloadZonesAndThresholds();

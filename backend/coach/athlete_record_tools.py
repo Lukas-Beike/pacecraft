@@ -65,6 +65,18 @@ _ZONE_FIELDS = (
     "from_beginning",
 )
 _LT2_FIELDS = ("sport", "source", "value", "shown", "confirm_deviation", "activity_id")
+_UNCHANGED = {"status": "unchanged"}
+
+
+def _adopted_receipt(result: dict[str, Any]) -> dict[str, Any]:
+    """An adoption's ``threshold_receipt`` without its undo batch, which is the
+    turn's (as for ``update_profile``); only a status when nothing moved (#4518)."""
+    receipt = result["threshold_receipt"]
+    if not receipt["changes"]:
+        return _UNCHANGED
+    return {"threshold_receipt": {k: v for k, v in receipt.items() if k != "changes"}}
+
+
 # Produkte's card and list actions, through the routes' use cases (#3958).
 _PRODUCT_TOOLS = frozenset({"manage_nutrition_products", "refresh_nutrition_products"})
 _NUTRITION_TOOLS = frozenset(
@@ -574,12 +586,14 @@ class CoachAthleteRecordToolService:
                 {key: arguments[key] for key in _ZONE_FIELDS if key in arguments}
             )
         elif action == "adopt_lt2":
-            result = second().adopt(
-                {
-                    **{key: arguments.get(key) for key in _LT2_FIELDS},
-                    "replace_local": replace,
-                },
-                self._step_test,
+            result = _adopted_receipt(
+                second().adopt(
+                    {
+                        **{key: arguments.get(key) for key in _LT2_FIELDS},
+                        "replace_local": replace,
+                    },
+                    self._step_test,
+                )
             )
         elif action == "adopt_first_threshold":
             result = self._adopt_first_threshold(first(), arguments, replace)
@@ -610,7 +624,7 @@ class CoachAthleteRecordToolService:
         result = service.adopt({**shown, "replace_measured": replace}, tested)
         return {
             # An adoption already stored writes nothing: no receipt (#3956).
-            **({} if result["adopted"] else {"status": "unchanged"}),
+            **(_adopted_receipt(result) if result["adopted"] else _UNCHANGED),
             "first_threshold_bpm": result["profile"].get(FIRST_THRESHOLD_FIELD),
             "first_threshold_estimate": result["first_threshold_estimate"],
         }

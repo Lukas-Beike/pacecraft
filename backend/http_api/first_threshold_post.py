@@ -38,10 +38,12 @@ class FirstThresholdPostRoutes:
         `GET /api/activities/{id}`.
 
         Response: 200 `{"profile": object, "first_threshold_estimate": object,
-        "adopted": boolean}`. The estimate is stored in bpm of today's run
-        threshold HR with origin `estimated` as the run LT1 valid from today
-        (#4522); `adopted` is `false` without a write when that value is already
-        in effect.
+        "adopted": boolean, "threshold_receipt": object}`. The estimate is stored
+        in bpm of today's run threshold HR with origin `estimated`, its method
+        and window as the run LT1 valid from today, through the threshold change
+        of `PUT /api/profile` (#4518); `threshold_receipt` is its receipt (see
+        there). `adopted` is `false` without a write and without a receipt when
+        that value is already in effect.
 
         Errors: 409 "Es liegt keine Schätzung der ersten Schwelle vor."; 409 "Die
         Schätzung hat sich geändert. Bitte die Anzeige aktualisieren." when
