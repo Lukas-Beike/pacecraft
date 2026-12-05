@@ -135,8 +135,8 @@ class CoachReadToolService:
             return self._read_coach_context(arguments)
         return self._execute_domain_read(name, arguments)
 
-    def _read_coach_context(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        sections = arguments.get("sections")
+    def context_sections(self, sections: Any) -> tuple[list[str], dict[str, Any]]:
+        """The requested context sections, validated and unbounded."""
         if (
             not isinstance(sections, list)
             or not 1 <= len(sections) <= 15
@@ -160,6 +160,10 @@ class CoachReadToolService:
                 include_library=False,
             )
         )
+        return requested, context
+
+    def _read_coach_context(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        requested, context = self.context_sections(arguments.get("sections"))
         bounded = bounded_coach_context_sections_by_priority(context, 40_000)
         return {
             "ok": True,
