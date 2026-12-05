@@ -16,6 +16,7 @@ from backend.calendar.canonical import canonical_planned_workouts
 from backend.canonical.planning_fields import (
     FOCUS_ONLY_KEYS,
     HR_CAP,
+    KEY_SESSION,
     STRENGTH_STRUCTURE,
     STRENGTH_STRUCTURE_VERSIONS,
     TEMPLATE_ID,
@@ -46,8 +47,9 @@ _PLANS = TrainingPlanRepository()
 _LOGGER = logging.getLogger("intervals_coach")
 
 
-# Local keys no provider receives: the classification and the template link.
-_LOCAL_LINK_KEYS = {*FOCUS_ONLY_KEYS, TEMPLATE_ID}
+# Local keys no provider receives: the classification, the key session override
+# and the template link.
+_LOCAL_LINK_KEYS = {*FOCUS_ONLY_KEYS, KEY_SESSION, TEMPLATE_ID}
 
 
 def _move_refusal(conflicts: list[dict[str, Any]]) -> AppError:

@@ -774,6 +774,52 @@ class PlannedUnitServiceTests(unittest.TestCase):
         planned, _history, _revision = self.state()
         self.assertEqual(json.loads(planned[0]["payload"])["source"], "coach")
 
+    def test_the_key_session_override_is_local_recorded_and_undoable(self):
+        # #4580: yes or no is stored in the unit; null leaves it to the app's rule.
+        self.service.create(self.workout())
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "UPDATE planned_units SET sync_state='synced', sync_dirty=0 "
+                "WHERE local_id=?",
+                (str(self.id),),
+            )
+
+        self.service.update(str(self.id), {"key_session": False})
+        planned, _history, _revision = self.state()
+        self.assertIs(json.loads(planned[0]["payload"])["key_session"], False)
+        # No provider holds it, so the unit stays synced.
+        self.assertEqual(
+            (planned[0]["sync_state"], planned[0]["sync_dirty"]), ("synced", 0)
+        )
+        with self.manager.reader() as db:
+            current = db.execute(
+                "SELECT * FROM planned_units WHERE local_id=?", (str(self.id),)
+            ).fetchone()
+            row = db.execute(
+                "SELECT * FROM change_history ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+        target, _ = ChangeHistoryService.target(dict(row))
+        self.assertEqual({"key_session": None}, target)
+        with self.manager.unit_of_work() as db:
+            self.service.restore_in_transaction(
+                db, str(self.id), dict(current), target, "undo"
+            )
+        planned, _history, _revision = self.state()
+        self.assertNotIn("key_session", json.loads(planned[0]["payload"]))
+        self.assertEqual(planned[0]["sync_dirty"], 0)
+
+        self.service.update(str(self.id), {"key_session": True})
+        self.service.update(str(self.id), {"key_session": None})
+        planned, _history, _revision = self.state()
+        self.assertNotIn("key_session", json.loads(planned[0]["payload"]))
+        for bad in ("yes", 1):
+            with self.assertRaises(AppError):
+                self.service.update(str(self.id), {"key_session": bad})
+        with self.assertRaises(AppError):
+            self.service.update(
+                str(self.id), {"sport": "strength", "key_session": True}
+            )
+
     def test_undoing_a_focus_edit_keeps_the_sync_state(self):
         self.service.create(self.workout())
         with self.manager.unit_of_work() as db:

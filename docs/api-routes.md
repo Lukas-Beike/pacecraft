@@ -532,9 +532,17 @@ device value counts from 90 days before up to a day after `end`) and
 `skinfold_missing` (why the formula rows are empty: `no_skinfold`,
 `skinfold_too_old`, `no_birth_year`, `no_weight` or `invalid`; null with a
 body), and `goal` (#3547; null without the profile's `energy_goal`):
-`goal`, `goal_kcal` (0 for `hold`), `source` (`outlined`; null without its
+`goal`, `goal_kcal` (as set, 0 for `hold`), `effective_kcal` (the day's own
+deficit: with the goal `lose` the week's schedule, else `goal_kcal`),
+`reason` (`kind` `key_session_tomorrow` with its `unit` `name` and
+`sport`, `competition` with `in_days`, `balance`, `availability` or
+`none`), `week` (the Monday-based week of `day`, null unless the goal is
+`lose`: `days` with `date`, `deficit_kcal`, `protected` and `reason`;
+`capped`, true when a day's cap, 1.5 times `goal_kcal` or the energy
+availability floor, held its deficit down so the week's deficit shrank;
+`mean_kcal`, the effective mean; #4580), `source` (`outlined`; null without its
 total), `total_kcal` (that row's `total_kcal` of `day`), `target_kcal`
-(the total minus the deficit or plus the surplus), `eaten_kcal` (the
+(the total minus the day's deficit or plus the surplus), `eaten_kcal` (the
 day's logged kcal) and `remaining_kcal` (target minus eaten, negative
 above it; null without a total), and `deficit` (#3548; the latest
 window's energy per day from the body stores, null when its weigh-ins
@@ -562,8 +570,10 @@ weight change, null below 0.05 kg), `stored_kcal` (over the span),
 overlapping windows contradict each other, #3614), `total_kcal` (the window's
 expenditure, null without enough logged meals) with
 `expenditure_missing` (then its reason, such as `intake_days`, else
-null), `device_total_kcal` and `goal` (`goal`, `goal_kcal` and
-`status` `in` within 150 kcal per day of the goal either way, else
+null), `device_total_kcal` and `goal` (`goal`, `goal_kcal`, `effective_kcal`
+(the aim: the shown week's `mean_kcal` with the goal `lose`, else
+`goal_kcal`; #4580) and
+`status` `in` within 150 kcal per day of the aim either way, else
 `under` or `over`, and `distance` `near` (within 150), `mid` (within
 350) or `far` (#3606); null without a goal), `estimated_intake` (#3604;
 null with enough logged days or without a store): `kcal` with its 95 %
@@ -1415,8 +1425,8 @@ Errors: none beyond the common ones.
 
 Request: JSON body with `name`, `description` (the workout text), `sport`,
 `environment`, `duration_minutes` (5 to 1440), `target`, `session_focus`,
-`strength_intensity`, `strength_structure` and `hr_cap`, and no other
-field. The entry stays local until the athlete syncs the library.
+`strength_intensity`, `strength_structure`, `hr_cap` and `key_session`
+(true or false for a run or ride, else null; #4580), and no other field. The entry stays local until the athlete syncs the library.
 
 Response: 200 `{"status": "local", "local_id", "library_entry", "change"}`;
 `change` is the undo reference.
@@ -2240,7 +2250,9 @@ Garmin-Übung: ..." with suggestions for a name the catalogue does not know.
 ### `POST /api/planned-units/{id}/update`
 
 Request: path `{id}`; JSON body with the fields of the create route (a
-missing field keeps its stored value), `expected_payload_hash` (the unit's
+missing field keeps its stored value; `key_session` true or false makes a
+run or ride a key session or not, null leaves it to the app's rule and
+reaches no provider, #4580), `expected_payload_hash` (the unit's
 hash from the read the form came from) and `accept_plan_findings`.
 
 Response: 200 `{"status": "local", "local_id", "plan_check_notes",

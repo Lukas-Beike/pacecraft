@@ -35,6 +35,7 @@ UNIT_FIELDS = frozenset(
         "strength_intensity",
         "strength_structure",
         "hr_cap",
+        "key_session",
         "template_id",
     }
 )

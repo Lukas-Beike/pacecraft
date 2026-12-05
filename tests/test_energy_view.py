@@ -42,6 +42,7 @@ from backend.nutrition.energy_view import (
     read_own_day_totals,
     selected_day,
 )
+from backend.nutrition.energy_week import protected_days, week_days, week_schedule
 from backend.performance.activity_energy import TEF_ERROR_KCAL
 from backend.providers.source_labels import SourceView, provider_label
 from tests.test_energy_inputs import DAY1, DAY3, sources
@@ -962,6 +963,9 @@ class EnergyGoalTests(unittest.TestCase):
                     {
                         "goal": goal,
                         "goal_kcal": abs(delta),
+                        "effective_kcal": abs(delta),
+                        "reason": {"kind": "none"},
+                        "week": None,
                         "source": "katch_mcardle",
                         "total_kcal": total,
                         "target_kcal": total + delta,
@@ -1050,6 +1054,7 @@ class EnergyGoalTests(unittest.TestCase):
                 "neat_latest_vs_base": 0,
                 "learned_raw_by_formula": {"katch_mcardle": None, "cunningham": None},
                 "calibration_factor": 1.05,
+                "week": None,
             },
             check,
         )
@@ -1085,6 +1090,288 @@ class EnergyGoalTests(unittest.TestCase):
             None, replace(sources(), profile=lambda: LOSE), DAY3
         )
         self.assertEqual(500, read["goal_kcal"])
+
+
+WEEK = week_days(END)  # Monday 2026-11-09 to Sunday 2026-11-15
+KEY = {"kind": "key_session_tomorrow", "unit": {"name": "x", "sport": "run"}}
+
+
+def planned(day: str, name: str = "Lauf", **extra: Any) -> dict[str, Any]:
+    return {
+        "date": day,
+        "sport": "run",
+        "name": name,
+        "planned_duration_s": 3600,
+        **extra,
+    }
+
+
+def deficits(schedule: dict[str, Any]) -> list[int]:
+    return [d["deficit_kcal"] for d in schedule["days"]]
+
+
+class WeekScheduleTests(unittest.TestCase):
+    """The goal deficit spread over a Monday-based week (#4580)."""
+
+    def test_the_week_deficit_is_shared_evenly_by_the_unprotected_days(self) -> None:
+        # 7 x 500 = 3,500 over six days: 583.3 each; the mean stays 500.
+        week = week_schedule(WEEK, 500, {WEEK[0]: KEY}, {})
+        self.assertEqual([0, 583, 583, 583, 583, 583, 583], deficits(week))
+        self.assertEqual((500, False), (week["mean_kcal"], week["capped"]))
+        self.assertEqual(
+            (KEY, {"kind": "balance"}),
+            (week["days"][0]["reason"], week["days"][1]["reason"]),
+        )
+        free = week_schedule(WEEK, 500, {}, {})
+        self.assertEqual([500] * 7, deficits(free))
+        self.assertEqual({"kind": "none"}, free["days"][3]["reason"])
+
+    def test_a_day_takes_at_most_one_and_a_half_times_the_set_deficit(self) -> None:
+        # Four protected days leave three: 3,500 / 3 = 1,167 would be 2.3 times
+        # the goal; each stops at 750, the week shrinks to 2,250 (mean 321).
+        protected = {day: KEY for day in WEEK[:4]}
+        week = week_schedule(WEEK, 500, protected, {})
+        self.assertEqual([0, 0, 0, 0, 750, 750, 750], deficits(week))
+        self.assertEqual((321, True), (week["mean_kcal"], week["capped"]))
+        # Seven protected days: nothing to share and no cap that bound.
+        none = week_schedule(WEEK, 500, {day: KEY for day in WEEK}, {})
+        self.assertEqual(
+            ([0] * 7, 0, False), (deficits(none), none["mean_kcal"], none["capped"])
+        )
+
+    def test_the_energy_availability_ceiling_holds_a_day_down(self) -> None:
+        ceilings: dict[date, float | None] = {day: 300.0 for day in WEEK}
+        ceilings[WEEK[1]] = None  # unknown fat-free mass: no floor that day
+        ceilings[WEEK[2]] = -40.0  # the floor lies above the day's energy
+        week = week_schedule(WEEK, 500, {}, ceilings)
+        self.assertEqual([300, 500, 0, 300, 300, 300, 300], deficits(week))
+        self.assertEqual(
+            ["availability", "none", "availability"],
+            [week["days"][n]["reason"]["kind"] for n in (0, 1, 2)],
+        )
+        # 2,000 kcal over seven days; a day held below its share shrinks the week.
+        self.assertEqual((286, True), (week["mean_kcal"], week["capped"]))
+
+    def test_a_key_session_protects_the_day_before_it(self) -> None:
+        units = [
+            planned("2026-11-11", "Intervalle", session_focus="vo2max"),
+            planned("2026-11-13", "Locker", session_focus="easy"),
+            {**planned("2026-11-12", "Beine"), "sport": "strength"},
+        ]
+        found = protected_days(WEEK, units, set())
+        self.assertEqual(
+            {
+                WEEK[1]: {
+                    "kind": "key_session_tomorrow",
+                    "unit": {"name": "Intervalle", "sport": "run"},
+                }
+            },
+            found,
+        )
+
+    def test_consecutive_key_sessions_protect_each_day_once(self) -> None:
+        units = [
+            planned("2026-11-11", "Intervalle", session_focus="vo2max"),
+            planned("2026-11-12", "Schwelle", session_focus="threshold"),
+            # Two key sessions on Friday: Thursday is protected once, by the longer.
+            planned("2026-11-13", "Kurz", session_focus="vo2max"),
+            {
+                **planned("2026-11-13", "Rad", session_focus="vo2max"),
+                "sport": "ride",
+                "planned_duration_s": 5400,
+            },
+        ]
+        found = protected_days(WEEK, units, set())
+        self.assertEqual([WEEK[1], WEEK[2], WEEK[3]], sorted(found))
+        self.assertEqual({"name": "Rad", "sport": "ride"}, found[WEEK[3]]["unit"])
+        # Three protected days leave four: 3,500 / 4 = 875 stops at 750 a day.
+        self.assertEqual(
+            [750, 0, 0, 0, 750, 750, 750],
+            deficits(week_schedule(WEEK, 500, found, {})),
+        )
+
+    def test_the_sunday_follows_the_next_mondays_key_session(self) -> None:
+        units = [planned("2026-11-16", "Intervalle", session_focus="vo2max")]
+        found = protected_days(WEEK, units, set())
+        self.assertEqual([WEEK[6]], list(found))
+        self.assertEqual("Intervalle", found[WEEK[6]]["unit"]["name"])
+
+    def test_two_days_before_a_competition_take_no_deficit(self) -> None:
+        # The race is on Saturday the 14th: Thursday (2 days) and Friday (1).
+        found = protected_days(WEEK, [], {date(2026, 11, 14)})
+        self.assertEqual(
+            {
+                WEEK[3]: {"kind": "competition", "in_days": 2},
+                WEEK[4]: {"kind": "competition", "in_days": 1},
+            },
+            found,
+        )
+        # A key session the next day names the day first.
+        units = [planned("2026-11-13", "Intervalle", session_focus="vo2max")]
+        both = protected_days(WEEK, units, {date(2026, 11, 14)})
+        self.assertEqual(
+            ["key_session_tomorrow", "competition"],
+            [both[WEEK[3]]["kind"], both[WEEK[4]]["kind"]][:2],
+        )
+
+    def test_the_athletes_override_beats_the_apps_rule_either_way(self) -> None:
+        units = [
+            # Easy by the rule, a key session by the athlete.
+            planned("2026-11-11", "Locker", session_focus="easy", key_session=True),
+            # Hard by the rule, not a key session by the athlete.
+            planned(
+                "2026-11-13", "Intervalle", session_focus="vo2max", key_session=False
+            ),
+            # The week's longest run of 90 minutes is a key session by the rule ...
+            planned(
+                "2026-11-15", "Lang", session_focus="easy", planned_duration_s=6000
+            ),
+        ]
+        self.assertEqual([WEEK[1], WEEK[5]], sorted(protected_days(WEEK, units, set())))
+        # ... until the athlete says no; automatic (absent) leaves it to the rule.
+        units[2] = {**units[2], "key_session": False}
+        self.assertEqual([WEEK[1]], sorted(protected_days(WEEK, units, set())))
+        units[2] = {**units[2], "key_session": None}
+        self.assertEqual([WEEK[1], WEEK[5]], sorted(protected_days(WEEK, units, set())))
+
+    def test_a_deleted_or_archived_unit_protects_nothing(self) -> None:
+        for flag in ("local_deleted", "archived"):
+            units = [{**planned("2026-11-11", session_focus="vo2max"), flag: True}]
+            self.assertEqual({}, protected_days(WEEK, units, set()), flag)
+
+    def test_the_view_prices_the_shown_day_with_its_own_deficit(self) -> None:
+        # Monday is protected; the other six days carry 3,500 but the energy
+        # availability floor stops them: 1,838.8 resting rounded to 1,839 +
+        # 250 steps + 250 digestion - 30 x 68 kg lean mass = 299 kcal a day.
+        view = energy_view(
+            inputs(), windows(), garmin(), day=END, goal=LOSE, protected={WEEK[0]: KEY}
+        )
+        goal = view["goal"]
+        total = row(view, "katch_mcardle")["total_kcal"]
+        self.assertEqual((500, 299), (goal["goal_kcal"], goal["effective_kcal"]))
+        self.assertEqual({"kind": "availability"}, goal["reason"])
+        self.assertEqual(
+            (total - 299, total - 299), (goal["target_kcal"], goal["remaining_kcal"])
+        )
+        self.assertEqual(([0, 299, 299, 299, 299, 299, 299], True, 256),
+            (deficits(goal["week"]), goal["week"]["capped"], goal["week"]["mean_kcal"]))  # fmt: skip
+        # A protected shown day takes none; the reason names why.
+        monday = energy_view(
+            inputs(),
+            windows(),
+            garmin(),
+            day=WEEK[0],
+            goal=LOSE,
+            protected={WEEK[0]: KEY},
+        )["goal"]
+        self.assertEqual((0, KEY), (monday["effective_kcal"], monday["reason"]))
+        self.assertEqual(monday["total_kcal"], monday["target_kcal"])
+
+    def test_without_a_fat_free_mass_there_is_no_floor(self) -> None:
+        view = energy_view(
+            inputs({}),
+            windows(),
+            garmin(),
+            day=END,
+            goal=LOSE,
+            protected={WEEK[0]: KEY},
+        )
+        goal = view["goal"]
+        self.assertIsNone(view["body"])
+        self.assertEqual(
+            (583, {"kind": "balance"}, 500, False),
+            (
+                goal["effective_kcal"],
+                goal["reason"],
+                goal["week"]["mean_kcal"],
+                goal["week"]["capped"],
+            ),
+        )
+
+    def test_only_the_goal_lose_has_a_schedule(self) -> None:
+        for profile, kcal in (({"energy_goal": "build", "energy_goal_kcal": "300"}, 300),
+                              ({"energy_goal": "hold"}, 0)):  # fmt: skip
+            goal = energy_view(
+                inputs(),
+                windows(),
+                garmin(),
+                day=END,
+                goal=profile,
+                protected={WEEK[0]: KEY},
+            )["goal"]
+            self.assertEqual(
+                (kcal, kcal, {"kind": "none"}, None),
+                (
+                    goal["goal_kcal"],
+                    goal["effective_kcal"],
+                    goal["reason"],
+                    goal["week"],
+                ),
+            )
+        # Without protected days given the goal "lose" keeps its flat deficit.
+        flat = energy_view(inputs(), windows(), garmin(), day=END, goal=LOSE)["goal"]
+        self.assertEqual((500, None), (flat["effective_kcal"], flat["week"]))
+
+    def test_the_deficit_card_compares_with_the_effective_mean(self) -> None:
+        # The measured 565 kcal against the set 500 is within 150 (in); against
+        # the week's mean of 256 it is 309 above: over, mid.
+        latest = replace(window(END, 2700.0, 1850.0), store=MEASURED)
+        view = energy_view(
+            inputs(), [*windows()[:-1], latest], garmin(), day=END, goal=LOSE,
+            protected={WEEK[0]: KEY},
+        )  # fmt: skip
+        status = view["deficit"]["goal"]
+        self.assertEqual(
+            (500, view["goal"]["week"]["mean_kcal"], "over", "mid"),
+            (
+                status["goal_kcal"],
+                status["effective_kcal"],
+                status["status"],
+                status["distance"],
+            ),
+        )
+        flat = energy_view(
+            inputs(), [*windows()[:-1], latest], garmin(), day=END, goal=LOSE
+        )
+        self.assertEqual(("in", 500), (flat["deficit"]["goal"]["status"], flat["deficit"]["goal"]["effective_kcal"]))  # fmt: skip
+
+    def test_the_reader_takes_the_week_from_the_plan_and_competitions(self) -> None:
+        # DAY3 is Saturday 2026-10-03: a key session on Sunday protects it.
+        asked: list[tuple[date, date]] = []
+        races: list[tuple[date, date]] = []
+
+        def planned_week(_db: Any, start: date, end: date) -> list[dict[str, Any]]:
+            asked.append((start, end))
+            return [planned("2026-10-04", "Intervalle", session_focus="vo2max")]
+
+        def competition_days(_db: Any, start: date, end: date) -> list[date]:
+            races.append((start, end))
+            return []
+
+        source = replace(
+            sources(),
+            profile=lambda: LOSE,
+            planned_week=planned_week,
+            competition_days=competition_days,
+        )
+        goal = read_energy_view(None, source, DAY3)["goal"]
+        self.assertEqual(
+            (0, "key_session_tomorrow"),
+            (goal["effective_kcal"], goal["reason"]["kind"]),
+        )
+        # The units reach into the next week, whose Monday decides the Sunday;
+        # the competitions two days past the week's end.
+        self.assertEqual([(date(2026, 9, 28), date(2026, 10, 11))], asked)
+        self.assertEqual([(date(2026, 9, 28), date(2026, 10, 6))], races)
+        # Other goals read neither the plan nor the competitions.
+        asked.clear()
+        hold = replace(source, profile=lambda: {"energy_goal": "hold"})
+        read_energy_view(None, hold, DAY3)
+        self.assertEqual([], asked)
+        # The diagnostics count the protected days and whether a cap held.
+        check = read_energy_goal_check(None, source, DAY3 + timedelta(days=1))
+        self.assertEqual(1, check["week"]["protected_days"])
+        self.assertIsInstance(check["week"]["capped"], bool)
 
 
 # #3555: a share of 0.80, 28 % of it from the measurements.
