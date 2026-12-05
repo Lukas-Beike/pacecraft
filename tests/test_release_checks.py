@@ -132,6 +132,8 @@ class ReleaseDispatchTests(unittest.TestCase):
         self.assertIn("ok promotion PR #2 MERGED", out)
         self.assertIn(f"ok release {V} published", out)
         self.assertIn("ok publish run 9 success", out)
+        self.assertIn(f"next: release {V} is published", out)
+        self.assertNotIn("newest version PR", out)  # the version was named
         for call in calls:
             self.assertNotIn("merge", call[1:3])
 
@@ -140,10 +142,30 @@ class ReleaseDispatchTests(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("pending promotion PR not created yet", out)
         self.assertIn("pending release", out)
+        # #4572: every pending state names the one recovery, follow, never dispatch.
+        self.assertIn(
+            f"next: waiting for promotion PR not created yet; resume with `python "
+            f"scripts/release_dispatch.py follow --version {V} --wait`, never "
+            "`dispatch`",
+            out,
+        )
+        # Nothing exists yet: a dispatch that never ran is told apart by the run list.
+        code, out, _ = follow("--version", V, prs=[])
+        self.assertIn("shows no active run, nothing was dispatched", out)
+        open_version = dict(VERSION_PR, state="OPEN")
+        code, out, _ = follow("--version", V, prs=[open_version])
+        self.assertIn("next: waiting for version PR #1 OPEN; resume with `python", out)
         closed = dict(PROMOTION_PR, state="CLOSED")
         code, out, _ = follow("--version", V, prs=[VERSION_PR, closed])
         self.assertEqual(code, 1)
         self.assertIn("failed promotion PR #2 CLOSED", out)
+        self.assertIn("next: fix promotion PR #2 CLOSED, then rerun", out)
+        self.assertIn(f"do not dispatch {V} again", out)
+        # A version PR closed unmerged leaves the version free: dispatch is the way on.
+        code, out, _ = follow("--version", V, prs=[dict(VERSION_PR, state="CLOSED")])
+        self.assertEqual(code, 1)
+        self.assertIn(f"leaves {V} free; `dispatch --version {V}` is safe", out)
+        self.assertNotIn("do not dispatch", out)
         failed_run = {"databaseId": 9, "status": "completed", "conclusion": "failure", "headBranch": V, "url": "u"}  # fmt: skip
         code, out, _ = follow("--version", V, prs=[VERSION_PR], publish=[failed_run])
         self.assertEqual(code, 1)
@@ -215,11 +237,21 @@ class ReleaseDispatchTests(unittest.TestCase):
         self.assertEqual((code, out, len(calls)), (2, "", 1))
 
     def test_follow_finds_the_version_from_the_newest_version_pr(self):
-        code, out, _ = follow("--since", "2026-11-11T09:00:00Z", prs=[VERSION_PR])
+        published = {
+            "prs": [VERSION_PR, PROMOTION_PR],
+            "release": {"tagName": V, "isDraft": False, "targetCommitish": "abc123"},
+            "publish": [{"databaseId": 9, "status": "completed", "conclusion": "success", "headBranch": V, "url": "u"}],
+        }  # fmt: skip
+        code, out, _ = follow("--since", "2026-11-11T09:00:00Z", **published)
         self.assertIn("ok version PR #1 MERGED", out)
+        # Without --version the newest version PR is followed; a published one is
+        # not read as "done" for a newer release without a version PR yet (#4572).
+        self.assertIn(f"next: {V} is the newest version PR and it is published", out)
+        self.assertNotIn("nothing more to do", out)
         code, out, _ = follow("--since", "2026-11-12T00:00:00Z", prs=[VERSION_PR])
         self.assertEqual(code, 3)
         self.assertIn("none found yet", out)
+        self.assertIn("next: `gh run list --workflow daily-release.yml", out)
 
     def test_dispatch_passes_the_version_and_rejects_bad_ones(self):
         run, calls = fake_gh(prs=[])
