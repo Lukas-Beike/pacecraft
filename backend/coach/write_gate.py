@@ -973,12 +973,17 @@ def _mcp_full_denial(
         return "impact_not_confirmed"
     if tool_name == "start_intervals_plan_sync" and not _names_its_units(arguments):
         return "mcp_sync_scope"
+    return "impact_not_confirmed" if _clears_decisions(tool_name, arguments) else None
+
+
+def _clears_decisions(tool_name: str, arguments: Mapping[str, Any] | None) -> bool:
+    """Whether a full call would remove stored decisions (#4596): its field is
+    null, or a series decision deletes the occurrence decisions of its event."""
     field = MCP_FULL_NO_CLEAR.get(tool_name)
+    if field is None:
+        return False
     values = arguments or {}
-    # A series decision deletes the occurrence decisions of its event.
-    if field and (values.get(field) is None or values.get("series") is True):
-        return "impact_not_confirmed"
-    return None
+    return values.get(field) is None or values.get("series") is True
 
 
 def _named_removal(tool_name: str, arguments: Mapping[str, Any] | None) -> bool:
