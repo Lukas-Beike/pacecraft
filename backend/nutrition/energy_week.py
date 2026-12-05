@@ -118,6 +118,11 @@ def read_protected_days(
     return protected
 
 
+def _below(kcal: int, notes: float | None) -> bool | None:
+    """Whether ``kcal`` lies deeper than the notes' 30 allow; None unknown."""
+    return None if notes is None else kcal > max(0, notes)
+
+
 def week_schedule(
     days: Sequence[date],
     set_kcal: int,
@@ -141,12 +146,12 @@ def week_schedule(
     rows: list[tuple[date, int, bool, dict[str, Any], bool | None]] = []
     capped = False
     for day in days:
-        if day in protected:
-            known = gap is not None and ceilings.get(day) is not None
-            rows.append((day, 0, True, dict(protected[day]), False if known else None))
-            continue
         ceiling = ceilings.get(day)
         notes = None if ceiling is None or gap is None else ceiling - gap
+        if day in protected:
+            # 0 kcal is never below; unknown without a fat-free mass.
+            rows.append((day, 0, True, dict(protected[day]), _below(0, notes)))
+            continue
         floor = cap if ceiling is None else max(0.0, ceiling)
         kcal = round(min(share, cap, floor))
         capped = capped or kcal < round(share)
@@ -155,8 +160,7 @@ def week_schedule(
             kind = "availability"
         elif protected:
             kind = "balance"
-        below = None if notes is None else kcal > max(0, notes)
-        rows.append((day, kcal, False, {"kind": kind}, below))
+        rows.append((day, kcal, False, {"kind": kind}, _below(kcal, notes)))
     return {
         "days": [
             {
