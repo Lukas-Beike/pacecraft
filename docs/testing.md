@@ -38,6 +38,19 @@ read-only non-root run of `Container unit tests`, the image start, and
 Not run on a Linux host here: the commands above are the CI shards' steps, not a
 separate local run. The Windows skips are unchanged.
 
+For a screenshot or an app-style mockup the disposable fixture also starts natively,
+from a scratch venv with `requirements.txt` (including `sqlcipher3`) installed outside
+the checkout. `FIXTURE_DATA_DIR` (a directory named `coach-fixture-data`) and
+`FIXTURE_APP_DIR` (the checkout) replace the container paths; synthetic data only,
+the Coach off as in CI:
+
+```text
+AI_COACH_DISPOSABLE_FIXTURE=1 FIXTURE_AUTO_SEED=1 PORT=8095 FIXTURE_APP_DIR=$PWD \
+  FIXTURE_DATA_DIR=<scratch>/coach-fixture-data <venv>/bin/python e2e/fixture_runtime.py
+node scripts/mockup_capture.mjs --url http://127.0.0.1:8095 --route analysis/running \
+  --out <png in the temp directory> --width 390 --height 700 --scale 2
+```
+
 ## Changed-Test Selection
 Local runs can skip modules a change cannot affect. `--changed` compares the
 merge base with `--base` (default `origin/develop`), including uncommitted and

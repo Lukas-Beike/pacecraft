@@ -20,6 +20,12 @@ test("mockup capture reaches only the local demo and keeps its files in the temp
   assert.throws(() => options(["--url", "http://127.0.0.1:8123", "--route", "coach", "--out", path.join(os.tmpdir(), "shot.jpg")]), /\.png/);
   assert.throws(() => options(["--url", "http://127.0.0.1:8123", "--route", "coach", "--out", out, "--width", "99"]), /280 to 1920/);
   assert.throws(() => options(["--url", "http://127.0.0.1:8123", "--route", "coach", "--out", out, "--theme", "blue"]), /light or dark/);
+  // A phone shot of one viewport at double density: --width 390 --height 700 --scale 2 (#4691).
+  const phone = options(["--url", "http://127.0.0.1:8123", "--route", "coach", "--out", out, "--width", "390", "--height", "700", "--scale", "2"]);
+  assert.deepEqual({ height: phone.height, scale: phone.scale, width: phone.width }, { height: 700, scale: 2, width: 390 });
+  assert.deepEqual({ height: parsed.height, scale: parsed.scale }, { height: null, scale: 1 });
+  assert.throws(() => options(["--url", "http://127.0.0.1:8123", "--route", "coach", "--out", out, "--height", "99"]), /280 to 4000/);
+  assert.throws(() => options(["--url", "http://127.0.0.1:8123", "--route", "coach", "--out", out, "--scale", "5"]), /1, 2 or 3/);
   assert.throws(() => options(["--url", "http://127.0.0.1:8123", "--out", out]), /required/);
   assert.equal(options(["--url", "http://localhost:8123", "--route", "coach", "--out", out, "--wait-for", "#card"]).waitFor, "#card");
   // The inject script comes on standard input only, never from a file path (Sonar S8707).
