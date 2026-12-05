@@ -195,7 +195,6 @@ async function disconnectWahoo() {
   try {
     await api("/api/wahoo/disconnect", { method: "POST", body: "{}" });
     toast(`${label} getrennt`);
-    invalidateContextPreview();
     invalidateProviderChecks("wahoo-connection");
     void loadProviderChecks();
     await load();

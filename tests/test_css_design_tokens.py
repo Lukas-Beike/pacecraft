@@ -198,28 +198,8 @@ class CssDesignTokenTests(unittest.TestCase):
             notice = _colour(tokens, "--danger-surface", surface)
             hover = _colour(tokens, "--planning-danger-hover-surface", notice)
             pairs = [
-                (
-                    "notice detail",
-                    _colour(tokens, "--planning-danger-ink", notice),
-                    notice,
-                ),
-                (
-                    "coach button",
-                    _colour(tokens, "--coach-planning-danger-ink", notice),
-                    notice,
-                ),
                 ("solid button hover", _colour(tokens, "--white", hover), hover),
             ]
-            if theme == ":root":
-                # The light theme repaints the coach button on hover, so only the
-                # dark theme shows the coach ink on the hover surface.
-                pairs.append(
-                    (
-                        "coach button hover",
-                        _colour(tokens, "--coach-planning-danger-ink", hover),
-                        hover,
-                    )
-                )
             for sport in ("default", "bike", "run", "swim", "strength"):
                 session = _colour(tokens, f"--planned-session-{sport}", surface)
                 tint = _colour(tokens, f"--planned-session-{sport}-surface", surface)
@@ -267,8 +247,16 @@ class CssDesignTokenTests(unittest.TestCase):
             # The low-confidence nutrition input on the input surface (#2630).
             field = _colour(tokens, "--surface-input", surface)
             pairs = [
-                ("nutrition input", _colour(tokens, "--nutrition-warning-border", field), field),
-                ("nutrition card", _colour(tokens, "--nutrition-warning-border", surface), surface),
+                (
+                    "nutrition input",
+                    _colour(tokens, "--nutrition-warning-border", field),
+                    field,
+                ),
+                (
+                    "nutrition card",
+                    _colour(tokens, "--nutrition-warning-border", surface),
+                    surface,
+                ),
             ]
             for element, border, background in pairs:
                 with self.subTest(theme=theme, element=element):
@@ -310,7 +298,7 @@ class CssDesignTokenTests(unittest.TestCase):
             if selector in {":root", ':root[data-theme="light"]'}
             and name.startswith("--")
         }
-        self.assertTrue({"--danger", "--stop", "--disabled-ink"}.issubset(root_tokens))
+        self.assertTrue({"--danger", "--disabled-ink"}.issubset(root_tokens))
 
     def test_color_literals_are_confined_to_theme_token_blocks(self):
         violations = []

@@ -1,13 +1,9 @@
 const $ = (selector) => document.querySelector(selector);
-const QUICK_TEMPLATES_INACTIVITY_MS = 6 * 60 * 60 * 1000;
-const LAST_PWA_ACTIVITY_KEY = "intervals-coach-last-pwa-activity";
 const APPEARANCE_KEY = "intervals-coach-appearance";
 const SYNC_POLL_ACTIVE_MS = 1_500;
 const SYNC_POLL_IDLE_MS = 60_000;
 const SYNC_POLL_RETRY_MS = 5_000;
 let mobileViewportFrame = null;
-const mobileViewportBaselines = { portrait: 0, landscape: 0 };
-let mobileViewportInputWasFocused = false;
 
 if ("scrollRestoration" in globalThis.history) globalThis.history.scrollRestoration = "manual";
 
@@ -41,54 +37,12 @@ globalThis.matchMedia?.("(prefers-color-scheme: light)").addEventListener?.("cha
   if (appearance === "system") applyAppearance(appearance);
 });
 
-function hasTouchFirstInput() {
-  return Boolean(globalThis.navigator?.maxTouchPoints > 0
-    && globalThis.matchMedia?.("(pointer: coarse)").matches);
-}
-
-function shouldRestoreChatInputFocus() {
-  return Boolean(globalThis.matchMedia?.("(hover: hover) and (pointer: fine)").matches);
-}
-
 function updateMobileViewportLayout() {
   mobileViewportFrame = null;
   const viewport = globalThis.visualViewport;
-  // Playwright and some embedded browsers resize layoutViewport before
-  // visualViewport. Use the smaller measurement so keyboard detection does
-  // not miss a real visible-area reduction during that transition.
+  // Some embedded browsers resize layoutViewport before visualViewport: use the smaller measurement.
   const viewportHeight = Math.max(1, Math.round(viewport ? Math.min(viewport.height, globalThis.innerHeight) : globalThis.innerHeight));
-  const viewportWidth = Math.max(1, Math.round(viewport?.width || globalThis.innerWidth));
   document.documentElement.style.setProperty("--app-viewport-height", `${viewportHeight}px`);
-  const input = $("#messageInput");
-  const inputFocused = document.activeElement === input;
-  const screenOrientation = globalThis.screen?.orientation?.type || "";
-  let orientation;
-  if (screenOrientation) {
-    orientation = screenOrientation.startsWith("landscape") ? "landscape" : "portrait";
-  } else {
-    orientation = (globalThis.screen?.width || viewportWidth) > (globalThis.screen?.height || viewportHeight) ? "landscape" : "portrait";
-  }
-  // A viewport resize can transiently blur the input in mobile emulation even
-  // though the keyboard interaction is still active. Preserve the previous
-  // baseline for that transition so the next focused measurement detects it.
-  if (!mobileViewportBaselines[orientation] || (!inputFocused && !mobileViewportInputWasFocused)) {
-    mobileViewportBaselines[orientation] = viewportHeight;
-  }
-  const keyboardOpen = hasTouchFirstInput()
-    && inputFocused
-    && mobileViewportBaselines[orientation] - viewportHeight >= 100;
-  mobileViewportInputWasFocused = inputFocused;
-  document.documentElement.classList.toggle("chat-keyboard-open", keyboardOpen);
-  if (keyboardOpen && $("#chatPanel")?.classList.contains("active")) {
-    const composer = $("#chatForm");
-    const viewportTop = Math.round(viewport?.offsetTop || 0);
-    const viewportBottom = viewportTop + viewportHeight;
-    const bounds = composer?.getBoundingClientRect();
-    if (bounds && (bounds.top < viewportTop || bounds.bottom > viewportBottom)) {
-      composer.scrollIntoView({ block: "nearest", behavior: "auto" });
-    }
-  }
-  updateChatComposerVisibility();
 }
 
 function scheduleMobileViewportLayout() {
@@ -97,7 +51,7 @@ function scheduleMobileViewportLayout() {
 }
 
 function currentPlanLoadAreas() {
-  const areas = new Set(["chat", "performance", "feedback", "profile", "weather"]);
+  const areas = new Set(["performance", "feedback", "profile", "weather"]);
   const route = AppRouter.baseRoute();
   if (route === "plan") {
     areas.add("plan");
@@ -177,71 +131,14 @@ function renderActiveRoute(mainRoute, panelRoute) {
     AppViews.renderPlanSegments(planSegment);
   }
   if (mainRoute === "nutrition") { renderNutritionSegments(panelRoute); if (state.data) { if (panelRoute === "nutrition/products") { void reloadNutritionProducts(); void pollNutritionRefreshAll(); } else void loadNutrition(); } }
-  // The Coach context loads when its section opens, not with every Mehr route (#3936 M-07).
   if (state.data && mainRoute === "more") void loadLogs();
 }
 
-function restoreRouteScroll(mainRoute, returningToChat, shouldFocusPlannedToday) {
-  if (mainRoute === "coach") {
-    if (returningToChat) resetChatWindowScrollAnchor();
-    // A reader who scrolled away before leaving returns to their position, not to the reply start.
-    if (!state.chatFollowLatest) state.chatResponseScrollPending = false;
-    if (state.chatResponseScrollPending) scrollChatToResponseStart();
-    else if (state.chatInitialScrollPending || state.chatCacheSyncing) scrollChatToLatest();
-    // A reader who followed the newest message returns to it: the stored position predates
-    // a composer that grew meanwhile, such as with the quick messages (#3862).
-    else if (!returningToChat || state.chatFollowLatest || !restoreChatScrollPosition()) scrollChatToLatest();
-    if (state.chatProposalRefreshPending) void refreshChatProposalsInBackground(state.chatContentVersion);
-    return;
-  }
+function restoreRouteScroll(shouldFocusPlannedToday) {
   requestAnimationFrame(() => {
     if (!shouldFocusPlannedToday || !focusPlannedToday()) globalThis.scrollTo({ top: 0, behavior: "auto" });
   });
 }
-
-function readLastPwaActivity() {
-  try {
-    const value = Number(localStorage.getItem(LAST_PWA_ACTIVITY_KEY));
-    return Number.isFinite(value) && value > 0 ? value : 0;
-  } catch {
-    // Browsers may deny storage access; the activity marker is optional.
-    return 0;
-  }
-}
-
-function savePwaActivity() {
-  try { localStorage.setItem(LAST_PWA_ACTIVITY_KEY, String(Date.now())); } catch { }
-}
-
-function notePwaActivity() {
-  if (!state.activityTracked) {
-    const lastActivity = readLastPwaActivity();
-    state.quickTemplatesVisible = Boolean(lastActivity && Date.now() - lastActivity >= QUICK_TEMPLATES_INACTIVITY_MS);
-    state.activityTracked = true;
-  }
-  savePwaActivity();
-}
-
-function renderQuickMessageTemplates() {
-  const root = $("#quickMessageTemplates");
-  const hidden = !state.quickTemplatesVisible || state.busy;
-  if (!root || root.hidden === hidden) return;
-  root.hidden = hidden;
-  // Shown after the jump to the newest message, the taller composer would cover it; a
-  // reader following the newest message stays there (#3862). Hiding them covers nothing.
-  if (!hidden && state.chatFollowLatest && !state.busy) scrollChatToLatest();
-}
-
-function updatePwaActivity() {
-  if (!state.data || document.visibilityState !== "visible") return;
-  const lastActivity = readLastPwaActivity();
-  if (lastActivity && Date.now() - lastActivity >= QUICK_TEMPLATES_INACTIVITY_MS) state.quickTemplatesVisible = true;
-  savePwaActivity();
-  renderQuickMessageTemplates();
-}
-
-const checkPwaReturn = updatePwaActivity;
-const handlePwaInteraction = updatePwaActivity;
 
 const SESSION_ENDED_MESSAGE = "Die Sitzung ist abgelaufen. Bitte erneut anmelden.";
 
@@ -304,9 +201,8 @@ function formatTime(value) {
 }
 
 
-function hasUnsavedChanges({ includeChatDraft = true } = {}) {
-  return state.profileDirty
-    || (includeChatDraft && (state.chatQueue.length > 0 || state.rejectedMessages.length > 0 || state.chatDraftDirty || Boolean($("#messageInput")?.value.trim())));
+function hasUnsavedChanges() {
+  return state.profileDirty;
 }
 
 
@@ -322,7 +218,7 @@ async function confirmDiscardDraft(isDirty) {
 
 
 async function confirmDiscardChanges() {
-  return confirmDiscardDraft(hasUnsavedChanges({ includeChatDraft: false }));
+  return confirmDiscardDraft(hasUnsavedChanges());
 }
 
 
@@ -332,38 +228,16 @@ function discardUnsavedChanges() {
 }
 
 
-// The in-app Coach runs only with IN_APP_COACH=on (#4404); while it is off the root carries
-// `coach-off`, which hides every Coach surface, and the model key is no notice.
-function inAppCoach(data = state.data) {
-  return data?.coach?.in_app !== false;
-}
-
-function applyCoachSwitch(data) {
-  document.documentElement?.classList?.toggle("coach-off", !inAppCoach(data));
-  // A Coach route opened before the state arrived gives way once it says the Coach is off.
-  const away = { coach: "plan/overview", "more/coach": "more/connections" }[state.route];
-  if (!inAppCoach(data) && away) globalThis.AppRouter?.navigate(away, { historyMode: "replace", focus: false }).catch(() => {});
-}
-
 function renderStatus(data) {
-  const configured = data.configured;
-  const openaiStatus = inAppCoach(data) ? data.usage?.status || {} : {};
-  const error = data.sync.last_error || data.library_sync?.last_error
-    || (openaiStatus.state === "error" ? openaiStatus.message : null);
-  const activePanel = document.querySelector(".nav-item.active")?.dataset.panel || "chatPanel";
-  const connections = { href: "#more/connections", label: "Anbindungen" };
-  const modelKeyMissing = (provider, action) => provider === "anthropic"
-    ? { level: "critical", title: "Anthropic-API-Schlüssel fehlt", action: { ...action, connection: "anthropic" } }
-    : { level: "critical", title: "OpenAI-API-Schlüssel (Server) fehlt", action: { ...action, connection: "openai" } };
-  // The OpenAI key is read from the server environment only. Intervals.icu only receives workouts: its
-  // missing key is no notice (the first-run list in the Coach names the steps that matter, #3936 G-13).
-  // The Mehr tab shows its problems on the cards themselves.
+  const error = data.sync.last_error || data.library_sync?.last_error;
+  const activePanel = document.querySelector(".nav-item.active")?.dataset.panel || "workoutsPanel";
+  // Intervals.icu only receives workouts: its missing key is no notice. The Mehr tab shows its problems
+  // on the cards themselves.
   renderZoneSummary(data.threshold_warnings);
   updateStatusSources({
     loading: null,
     load_failure: null,
-    openai: !inAppCoach(data) || (configured.coach ?? configured.openai) ? null : modelKeyMissing(data.model?.provider, connections),
-    coach_error: error && activePanel !== "settingsPanel" ? { level: "critical", title: "Coach benötigt Aufmerksamkeit", detail: error } : null,
+    sync_error: error && activePanel !== "settingsPanel" ? { level: "critical", title: "Synchronisierung benötigt Aufmerksamkeit", detail: error } : null,
     thresholds: thresholdStatusItem(data.threshold_warnings),
   });
   // Due equipment joins the strip once the browser is idle (#2809).
@@ -420,10 +294,10 @@ async function downloadRequest(path, fallback, timeoutMs = 25_000) {
   });
 }
 
-// The plan checks' notes on a receipt: the Coach's answer and every planning receipt of the UI (#4404 G4).
+// The plan checks' notes on a receipt: every planning receipt of the UI (#4404 G4).
 // One entry per known finding and severity, its dates merged (#2617); a
-// distribution note covers a week, named by its first planned day. The Coach's
-// receipt names the severity; a planning route returns the finding itself, whose
+// distribution note covers a week, named by its first planned day. A receipt that
+// names the severity keeps it; a planning route returns the finding itself, whose
 // severity is in its evidence and an accepted blocking finding is a warning.
 function groupPlanNotes(planNotes, labels) {
   const groups = new Map();

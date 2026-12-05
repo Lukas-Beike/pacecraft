@@ -109,18 +109,17 @@ test("a step test's LT1 is adopted with the same refresh as the profile's estima
     state: { data: { profile: {} } },
     api: async (url, options) => { calls.push(["api", url, JSON.parse(options.body)]); return result; },
     applyAdoptedFirstThreshold: (value) => calls.push(["apply", value]),
-    invalidateContextPreview: () => calls.push(["invalidate"]),
     showZoneReceipt: (...args) => calls.push(["receipt", ...args]),
     toast: (text) => calls.push(["toast", text]),
     load: async () => { calls.push(["load"]); },
     requestConfirmation: async () => true,
   });
   await context.adoptStepTestValue("act_1", { key: "lt1", adopt: { heart_rate_bpm: 152 } }, { disabled: false });
-  assert.deepEqual(calls.map(([name]) => name), ["api", "apply", "invalidate", "receipt", "toast", "load"]);
+  assert.deepEqual(calls.map(([name]) => name), ["api", "apply", "receipt", "toast", "load"]);
   assert.deepEqual(calls[0][2], { step_test: "act_1", heart_rate_bpm: 152 });
   assert.equal(calls[1][1], result);
   // The receipt keeps its undo although it is out of view here (#4518).
-  assert.deepEqual(calls[3].slice(1), ["Stufentest: LT1 153 bpm · Deckel 151 → 153 bpm", receipt.changes, receipt]);
+  assert.deepEqual(calls[2].slice(1), ["Stufentest: LT1 153 bpm · Deckel 151 → 153 bpm", receipt.changes, receipt]);
 });
 
 function adoptSettingsContext(result, { inZoneSettings }) {
@@ -129,7 +128,6 @@ function adoptSettingsContext(result, { inZoneSettings }) {
     state: { data: { profile: {} } },
     api: async (url) => { calls.push(["api", url]); return result; },
     applyAdoptedFirstThreshold: () => {},
-    invalidateContextPreview: () => {},
     showZoneReceipt: (...args) => calls.push(["receipt", ...args]),
     toast: (text) => calls.push(["toast", text]),
     load: async () => {},

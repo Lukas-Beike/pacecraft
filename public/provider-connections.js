@@ -370,7 +370,6 @@ async function saveProviderCredentials(event, provider) {
     await runCredentialRequest(provider, async () => {
       await api("/api/settings/credentials", { method: "PUT", body: JSON.stringify(payload) });
       toast("Zugangsdaten gespeichert");
-      invalidateContextPreview();
       await load();
     });
   } catch (error) {
@@ -395,7 +394,6 @@ async function clearProviderCredential(field, provider) {
     await runCredentialRequest(provider, async () => {
       await api("/api/settings/credentials", { method: "PUT", body: JSON.stringify({ [field]: null }) });
       toast(`${label} entfernt`);
-      invalidateContextPreview();
       await load();
     });
   } catch (error) {
@@ -683,7 +681,44 @@ function renderMcpCredentials(result) {
   $("#mcpTurns").hidden = !turns.length;
 }
 
-// One MCP operation with the Coach's own receipt line and whole-turn undo (#4389).
+// The line naming the labels of an MCP operation's changes, with its one undo for the whole operation.
+function changesLine(turn, changes, labels, onUndone = null) {
+  const undone = Boolean(changes.undone_at);
+  const line = h("div", `message-changes${undone ? " is-undone" : ""}`);
+  const icon = h("span", "message-changes-icon");
+  icon.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${undone ? "M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" : "m5 12 5 5 9-10"}"></path></svg>`;
+  line.append(icon, h("span", "message-changes-text", undone ? ["Zurückgenommen: ", h("s", null, labels.join(" · "))] : labels.join(" · ")));
+  if (changes.undoable && !undone && turn.client_turn_id) {
+    const undo = h("button", { type: "button", className: "message-undo" }, "Rückgängig");
+    undo.addEventListener("click", () => undoMcpTurn(turn.client_turn_id, undo, onUndone));
+    line.append(undo);
+  }
+  return line;
+}
+
+async function undoMcpTurn(clientTurnId, button, onUndone = null) {
+  if (button.disabled) return;
+  button.disabled = true;
+  const confirmed = await requestConfirmation("Alle lokalen Änderungen dieser Operation werden zurückgenommen. Intervals.icu bleibt unverändert.", { title: "Änderungen zurücknehmen?", confirmLabel: "Zurücknehmen" });
+  if (!confirmed) {
+    button.disabled = false;
+    return;
+  }
+  setSaving(button, true);
+  try {
+    const result = await api("/api/change-history/undo-turn", { method: "POST", body: JSON.stringify({ client_turn_id: clientTurnId }) });
+    // A removal a sync already carried comes back unsynced: say so (#4438).
+    toast(result.sync_note || "Änderungen zurückgenommen");
+    onUndone?.();
+    await load("/api/bootstrap?local=1", ["plan", "library", "profile"]);
+  } catch (error) {
+    setSaving(button, false);
+    toast(error.message, true);
+    onUndone?.();
+  }
+}
+
+// One MCP operation with its receipt line and whole-operation undo (#4389).
 function mcpTurnRow(turn, names) {
   const labels = Array.isArray(turn.labels) ? turn.labels : [];
   // The label kept with the change names a revoked access too (#4533).

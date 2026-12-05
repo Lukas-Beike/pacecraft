@@ -84,6 +84,13 @@ function table(columns, rows, { className = "", caption = "" } = {}) {
   return h("table", className, caption ? h("caption", null, caption) : null, h("thead", null, head), body);
 }
 
+// The icon button of rows and cards (#4279): an icon from the sprite and an accessible name.
+function messageActionButton(icon, label) {
+  const button = h("button", { type: "button", className: "message-action", "aria-label": label, title: label });
+  button.innerHTML = `<svg class="message-action-icon" aria-hidden="true"><use href="#icon-${icon}"></use></svg>`;
+  return button;
+}
+
 const dialogFocusReturn = new WeakMap();
 
 function showAccessibleDialog(dialog, initialFocus = null) {
@@ -165,21 +172,3 @@ function markValueMissing(element, text = "nicht erfasst") {
   element.classList.add("value-missing");
   return element;
 }
-
-function createSkeletonStack(rows = 3) {
-  const root = document.createElement("div");
-  root.className = "skeleton-stack";
-  for (let index = 0; index < rows; index += 1) {
-    const row = document.createElement("div");
-    row.className = "skeleton-row";
-    row.append(Object.assign(document.createElement("span"), { className: "skeleton skeleton-avatar" }));
-    const copy = document.createElement("div");
-    copy.className = "skeleton-copy";
-    copy.append(Object.assign(document.createElement("span"), { className: "skeleton" }));
-    copy.append(Object.assign(document.createElement("span"), { className: "skeleton skeleton-short" }));
-    row.append(copy);
-    root.append(row);
-  }
-  return root;
-}
-

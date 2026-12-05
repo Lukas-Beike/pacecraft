@@ -19,6 +19,7 @@
 - [ ] 3.0 Prepare every phase 6 PR with auto-merge off; report to the orchestrator when all are green; the orchestrator merges them as one batch outside 10:30–12:30 UTC and dispatches 2.3.0
 - [ ] 3.0a Each PR writes the deltas of the capabilities it changes (proposal, phase 6 list, including the CC16 and MU18 removals) in its own change and archives them with it; it moves the matching deltas out of this change (coach-conversation, model-selection-and-usage, notifications, MD22), so this change keeps only BR-R1 for phase 7
 
+- [x] 3.0b Slice 1: the notifications and MD22 deltas moved to `remove-coach-chat-ui` and were archived with the chat UI removal
 - [ ] 3.1 Chat UI, automations and Coach push removed; the switch-off's `IN_APP_COACH`, CC16 and MU18 removed with them
 - [ ] 3.2 The moves of D1 first (move 5 only its wiring and import, fail-closed, D2), each with its test; then providers, settings, conversation, jobs, streams, attachments, the model loop and the live eval removed; the import-graph allowlist is empty
 - [ ] 3.3 The classifier pieces of `write_gate.py` and the write gate with one authority model (D2), wording guards MCP reaches kept as denials, and its Fable security review; context tests moved to `read_coach_context`

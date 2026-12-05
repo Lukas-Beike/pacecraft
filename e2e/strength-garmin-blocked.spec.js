@@ -17,7 +17,7 @@ test("@responsive a strength unit says why it does not reach Garmin and offers t
   });
   await blocked.scrollIntoViewIfNeeded();
   await expect(blocked).toBeVisible();
-  // With the in-app Coach off (the fixture's default) no hand-over button is offered; coach-handoff.spec.js checks it with the Coach on.
+  // No hand-over button is offered.
   await expect(blocked.getByRole("button", { name: "Mit Coach besprechen" })).toHaveCount(0);
   await showCalendarDay(page, markedDates[1]);
   const unmapped = page.locator(".planned-garmin-blocked").filter({ hasText: "Keine Garmin-Übung: Kabelrudern eng" }).first();

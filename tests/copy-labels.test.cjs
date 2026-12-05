@@ -33,39 +33,6 @@ test("a nutrition entry without a recorded basis is labelled by its source and l
   assert.equal(nutritionBasisLabel({ kind: "composite" }, "Erfasst"), "");
 });
 
-function contextValueNodeFor() {
-  return extractFunctions("coach.js", ["CONTEXT_PREVIEW_MAX_DEPTH", "CONTEXT_PREVIEW_MAX_ITEMS", "CONTEXT_HIDDEN_KEYS", "CONTEXT_KEY_LABELS", "CONTEXT_ENVIRONMENTS", "contextWallTime", "contextScalarText", "contextPreNode", "contextTextNode", "contextListNode", "contextObjectNode", "contextValueNode"], {
-    document: fakeDocument(),
-    formatTime: (value) => value,
-    profileSportsLabel: extractFunctions("views.js", ["PROFILE_SPORT_LABELS", "profileSportsLabel"]).profileSportsLabel,
-  }).contextValueNode;
-}
-
-function descendants(node) {
-  return node.children.filter((child) => typeof child !== "string").flatMap((child) => [child, ...descendants(child)]);
-}
-
-test("the context preview shows readable values and keeps deeply nested provider data as compact text", () => {
-  const contextValueNode = contextValueNodeFor();
-  const readable = contextValueNode({ unlabelled_key: "ok", flag: true, empty: [], missing: null });
-  const text = readable.children.map((node) => node.textContent);
-  assert.deepEqual(text, ["unlabelled key", "ok", "flag", "Ja", "empty", "Keine Angaben", "missing", "–"]);
-  const nested = descendants(contextValueNode({ a: { b: { c: { d: 1 } } } }));
-  assert.deepEqual(nested.filter((node) => node.tag === "pre").map((node) => node.textContent), ['{\n  "d": 1\n}']);
-  // The profile's own keys and sports read in German (#3933).
-  const profile = contextValueNode({ goals: "Marathon", training_background: "Lauf", availability: "Abends", sports: "Cycling, Running" });
-  assert.deepEqual(profile.children.map((node) => node.textContent), ["Ziele", "Marathon", "Trainingshintergrund", "Lauf", "Verfügbarkeit", "Abends", "Sportarten", "Radfahren, Laufen"]);
-  // A competition row: no ids or sync flags, German keys, readable dates and categories (#3981).
-  const race = contextValueNode({ id: 7, local_id: "x", sync_dirty: 1, name: "Rennen", event_date: "2026-11-21", category: "RACE_A", sport: "ride", environment: "virtual", starts_at_local: "2026-11-21T10:00" });
-  assert.deepEqual(race.children.map((node) => node.textContent), ["Name", "Rennen", "Datum", "21.11.2026", "Kategorie", "Wettkampf A", "Sportart", "Radfahren", "Umgebung", "Indoor", "Beginn", "21.11.2026, 10:00"]);
-  // A local wall time is shown as stored, never converted between zones (Gitar, #3981).
-  assert.equal(contextValueNode({ starts_at_local: "2026-11-21T23:30:00" }).children[1].textContent, "21.11.2026, 23:30");
-  assert.equal(contextValueNode("Langer Text", "content").tag, "pre");
-  const longList = contextValueNode(Array.from({ length: 30 }, (_, index) => index));
-  assert.equal(longList.children.length, 26);
-  assert.equal(longList.children[25].textContent, "… 5 weitere Einträge");
-});
-
 test("release changes are grouped as Neu, Verbessert, Behoben and the rest, without type and pull request number", () => {
   const { releaseChangeGroups } = extractFunctions("views.js", ["releaseChangeGroups"]);
   const groups = releaseChangeGroups([
