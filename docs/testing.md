@@ -35,6 +35,8 @@ python tests/run_tests.py --changed
 is a separate step there. What stays CI-only is what needs the image: the
 read-only non-root run of `Container unit tests`, the image start, and
 `scripts/run_browser_tests.py`, whose fixtures and browser run in containers.
+Not run on a Linux host here: the commands above are the CI shards' steps, not a
+separate local run. The Windows skips are unchanged.
 
 For a screenshot or an app-style mockup the disposable fixture also starts natively,
 from a scratch venv with `requirements.txt` (including `sqlcipher3`) installed outside
@@ -48,8 +50,6 @@ AI_COACH_DISPOSABLE_FIXTURE=1 FIXTURE_AUTO_SEED=1 PORT=8095 FIXTURE_APP_DIR=$PWD
 node scripts/mockup_capture.mjs --url http://127.0.0.1:8095 --route analysis/running \
   --out <png in the temp directory> --width 390 --height 700 --scale 2
 ```
-Not run on a Linux host here: the commands above are the CI shards' steps, not a
-separate local run. The Windows skips are unchanged.
 
 ## Changed-Test Selection
 Local runs can skip modules a change cannot affect. `--changed` compares the

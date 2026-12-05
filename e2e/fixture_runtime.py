@@ -35,9 +35,11 @@ def require_disposable_fixture_marker() -> None:
 if __name__ == "__main__":
     require_disposable_fixture_marker()
 # The container paths are the defaults; a host without Docker names its own (docs/testing.md).
-FIXTURE_DATA_DIR = os.environ.get("FIXTURE_DATA_DIR") or "/data/coach-fixture-data"
+FIXTURE_DATA_DIR = os.path.normpath(
+    os.environ.get("FIXTURE_DATA_DIR") or "/data/coach-fixture-data"
+)
 FIXTURE_APP_DIR = os.environ.get("FIXTURE_APP_DIR") or "/app"
-if os.path.basename(os.path.normpath(FIXTURE_DATA_DIR)) != "coach-fixture-data":
+if os.path.basename(FIXTURE_DATA_DIR) != "coach-fixture-data":
     raise SystemExit(
         "FIXTURE_DATA_DIR must name a directory called coach-fixture-data: the fixture never uses another data directory."
     )
