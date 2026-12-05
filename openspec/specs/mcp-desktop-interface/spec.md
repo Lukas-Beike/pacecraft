@@ -389,15 +389,19 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_revoked_credential_writes_nothing`
 
 ### Requirement: MD23 Product upkeep over MCP
-The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4595) `fill_nutrition_product_gaps` and the `favorite` action of `manage_nutrition_products`: a gap fill writes only empty fields and never replaces a known value; the first product of an open MCP turn is an ordinary nutrition write with receipt and undo, two or more in one call, or a second product within the open turn (the tool's per-turn threshold), are one bulk (`MCP_FULL_ALLOWED`) of the shared rolling cap, kept in a turn of its own with an undo snapshot of the touched `nutrition_products` rows and no counted records; every other action of the product tool (`archive`, `forget`, `cleanup_preview`, `cleanup`, any new one) is denied with `impact_not_confirmed` (`MCP_FULL_ACTIONS`), and `refresh_nutrition_products` and the web search stay without MCP scope.
+The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4595) `fill_nutrition_product_gaps` and the `favorite` action of `manage_nutrition_products`: a gap fill writes only empty fields and never replaces a known value, a bulk gap fill is capped and snapshotted (`MCP_FULL_ALLOWED`), and every other action of the product tool is denied (`MCP_FULL_ACTIONS`).
 
 #### Scenario: Bulk gap fill
-- **WHEN** a `full` credential fills gaps of two products in one call
-- **THEN** only empty fields change, the call spends one bulk of the cap and one nutrition write, its receipt is undoable, the whole-turn undo restores the rows as they were, and the fourth call within 24 hours is denied with `cap_exceeded`
+- **WHEN** a `full` credential fills gaps of two products in one call, or of a second product within the open MCP turn (the tool's per-turn threshold)
+- **THEN** only empty fields change, the call spends one bulk of the shared rolling cap and one nutrition write, runs in a turn of its own with an undo snapshot of the touched `nutrition_products` rows, its receipt is undoable, the whole-turn undo restores the rows as they were, and the fourth call within 24 hours is denied with `cap_exceeded`
+
+#### Scenario: Single product
+- **WHEN** the first product of an open MCP turn is filled
+- **THEN** it is an ordinary nutrition write with receipt and undo
 
 #### Scenario: Favourite and other actions
 - **WHEN** a `full` credential marks a product as favourite
-- **THEN** it is saved with a receipt (no undo: the flag is no history record), while archive, forget and clean-up are denied and nothing is written
+- **THEN** it is saved with a receipt (no undo: the flag is no history record), while archive, forget, clean-up, any new action, `refresh_nutrition_products` and the web search stay without effect or MCP scope and nothing is written
 
 Evidence:
 - `backend/coach/write_gate.py:MCP_FULL_ACTIONS`
