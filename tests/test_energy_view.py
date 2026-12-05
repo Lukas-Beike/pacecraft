@@ -1587,9 +1587,11 @@ class DeficitCardTests(unittest.TestCase):
 
     def test_the_goal_projection_runs_the_line_to_the_next_a_competition(self) -> None:
         # #4593: 89.2 kg at the line's end less 565 kcal/day at 7,916 kcal/kg
-        # (share 0.80) over 30 days is 87.06; the deficit's band (t 2.101 x 120
-        # = 252 kcal/day, 0.0318 kg/day) over 30 days plus half the 28-day span.
-        store = MEASURED._replace(weight_date_end=END)
+        # (share 0.80) over 30 days is 87.06; the band is the deficit's t 2.101
+        # x the weight slope's own 0.01 kg/day (not the 120 kcal/day, which
+        # holds the fat share's term too) over 30 days plus half the 28-day
+        # span: 2.101 x 0.01 x 44 = 0.92.
+        store = MEASURED._replace(weight_date_end=END, weight_sd_kg=0.01)
         race = (END + timedelta(days=30), "Stadtlauf")
 
         def card(
@@ -1610,7 +1612,7 @@ class DeficitCardTests(unittest.TestCase):
         self.assertEqual(
             {
                 "kg": 87.1,
-                "band_kg": 1.4,
+                "band_kg": 0.9,
                 "date": "2026-12-14",
                 "competition": "Stadtlauf",
             },

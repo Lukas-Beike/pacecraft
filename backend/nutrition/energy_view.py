@@ -1031,8 +1031,9 @@ def _deficit(
     store, tdee = latest.store, latest.adaptive_tdee
     if store is None:
         return None
-    deficit, band = -store.kcal_per_day, _deficit_t(latest, store) * store.sd
-    projection = goal_projection(latest, band, race)
+    t = _deficit_t(latest, store)
+    deficit, band = -store.kcal_per_day, t * store.sd
+    projection = goal_projection(latest, t, race)
     if shown:
         store = store._replace(
             weight_start_kg=shown.first_kg,

@@ -243,6 +243,9 @@ class StoredEnergy(NamedTuple):
     # A long period's weigh-ins in its first and last edge window, whose means
     # are weight_start_kg and weight_end_kg; None for the line (#3739).
     edge_weighins: tuple[int, int] | None = None
+    # The weight slope's own standard error in kg per day, without the energy
+    # density's share term: the band of the goal projection (#4593).
+    weight_sd_kg: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -686,6 +689,7 @@ def _stored_energy(
         change.day_first,
         change.day_last,
         change.edges,
+        math.hypot(slope_se, WATER_KG_SD / max(1.0, span)),
     )
 
 

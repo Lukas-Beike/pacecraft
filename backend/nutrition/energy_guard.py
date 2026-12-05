@@ -95,16 +95,17 @@ def loss_rate(window: EnergyWindow) -> dict[str, Any] | None:
 
 
 def goal_projection(
-    window: EnergyWindow, band_kcal: float, race: tuple[date, str] | None
+    window: EnergyWindow, t: float, race: tuple[date, str] | None
 ) -> dict[str, Any] | None:
     """Where the 28-day weight line ends on the next A competition's day if it
     keeps its pace, with its 95 % band (#4593); None without a race, with too
     few weigh-ins, an unstable window or a race beyond ``PROJECTION_MAX_DAYS``.
 
     The line's slope is the stored energy over the energy density. The band is
-    the deficit's band (the slope's, #3739) over the days from the line's centre
-    to the race: the line pivots about its centre, so the end's level is as
-    uncertain as the slope over half the span."""
+    the weight slope's own error (``weight_sd_kg``, without the density's share
+    term, which does not move the kg) at the deficit's t quantile ``t``, over
+    the days from the line's centre to the race: the line pivots about its
+    centre, so the end's level is as uncertain as the slope over half the span."""
     store = window.store
     if (
         race is None
@@ -121,7 +122,7 @@ def goal_projection(
     density = energy_density(store.fat_share)
     return {
         "kg": round(store.weight_end_kg + store.kcal_per_day / density * ahead, 1),
-        "band_kg": round(band_kcal / density * (ahead + store.days / 2), 1),
+        "band_kg": round(t * store.weight_sd_kg * (ahead + store.days / 2), 1),
         "date": race[0].isoformat(),
         "competition": race[1],
     }
