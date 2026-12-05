@@ -8,13 +8,15 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from typing import cast
+from unittest import mock
 
 from support import temp_database
 
 from backend.db import row_factory
 from backend.db.schema import initialize_schema
 from backend.errors import AppError
-from backend.planning.plan_guard_service import PlanCheckError
+from backend.planning.plan_guard_service import PlanCheckError, PlanGuardService
 from backend.planning.training_plan_artifact_service import (
     TrainingPlanArtifactService,
 )
@@ -137,7 +139,7 @@ class TrainingPlanArtifactServiceTests(unittest.TestCase):
             lambda: TODAY,
             lambda: NOW,
             lambda: next(self.ids),
-            lambda: self.guard,
+            lambda: cast(PlanGuardService, self.guard),
         )
 
     @staticmethod
@@ -408,9 +410,8 @@ class TrainingPlanArtifactServiceTests(unittest.TestCase):
         )
         self.assertEqual(self.count("training_plans"), 0)
         self.assertEqual(self.count("planned_units"), 0)
-        self.assertEqual(
-            self.row("SELECT revision FROM planning_state WHERE id=1")["revision"], 7
-        )
+        revision = self.row("SELECT revision FROM planning_state WHERE id=1") or {}
+        self.assertEqual(revision["revision"], 7)
 
     def test_list_leaves_out_closed_drafts_and_marks_a_stale_one(self) -> None:
         self.stage()
@@ -437,7 +438,7 @@ class TrainingPlanArtifactServiceTests(unittest.TestCase):
             calls.append(1)
             raise RuntimeError("late failure")
 
-        self.local_plan.save = broken
+        self.enterContext(mock.patch.object(self.local_plan, "save", broken))
         with self.assertLogs("intervals_coach", "WARNING"):
             [draft] = self.service.drafts()
 
@@ -453,7 +454,11 @@ class TrainingPlanArtifactServiceTests(unittest.TestCase):
         with self.database_manager.unit_of_work() as db:
             db.execute("DELETE FROM planning_state")
         self.stage()
-        self.local_plan.save = lambda *_a, **_k: self.fail("no trial commit")
+        self.enterContext(
+            mock.patch.object(
+                self.local_plan, "save", side_effect=AssertionError("no trial commit")
+            )
+        )
 
         [draft] = self.service.drafts()
 
@@ -467,7 +472,7 @@ class TrainingPlanArtifactServiceTests(unittest.TestCase):
         def refuse(*_args, **_kwargs):
             raise AppError(409, "Kalender belegt.", reason="plan_date_conflict")
 
-        self.local_plan.save = refuse
+        self.enterContext(mock.patch.object(self.local_plan, "save", refuse))
         [draft] = self.service.drafts()
 
         self.assertEqual(draft["check_error"], "Kalender belegt.")
@@ -504,7 +509,7 @@ class TrainingPlanArtifactServiceTests(unittest.TestCase):
         )
         self.assertEqual(self.count("planned_units"), 1)
         self.assertEqual(
-            self.row("SELECT conversation_id FROM coach_plan_artifacts")[
+            (self.row("SELECT conversation_id FROM coach_plan_artifacts") or {})[
                 "conversation_id"
             ],
             "mcp:credential-1",
@@ -566,7 +571,8 @@ class TrainingPlanArtifactServiceTests(unittest.TestCase):
             result, {"ok": True, "status": "discarded", "artifact_id": ARTIFACT_ID}
         )
         self.assertEqual(
-            self.row("SELECT status FROM coach_plan_artifacts")["status"], "superseded"
+            (self.row("SELECT status FROM coach_plan_artifacts") or {})["status"],
+            "superseded",
         )
         self.assertEqual(self.count("training_plans"), 0)
         with self.assertRaises(AppError) as again:

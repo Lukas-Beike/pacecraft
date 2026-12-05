@@ -60,17 +60,18 @@ class PlanDraftRouteTests(ServerTestCase):
         return [plan["name"] for plan in server.APP.planning.training_plan().list()]
 
     def test_routes_need_a_session_and_writes_need_the_csrf_token(self) -> None:
-        access = {
-            (method, path): server.HTTP_API.route_table.match(method, path)[0].access
-            for method, path in (
-                ("GET", "/api/training-plans/drafts"),
-                ("POST", "/api/training-plans/drafts/x/approve"),
-                ("POST", "/api/training-plans/drafts/x/discard"),
-            )
-        }
+        access = []
+        for method, path in (
+            ("GET", "/api/training-plans/drafts"),
+            ("POST", "/api/training-plans/drafts/x/approve"),
+            ("POST", "/api/training-plans/drafts/x/discard"),
+        ):
+            match = server.HTTP_API.route_table.match(method, path)
+            self.assertIsNotNone(match, path)
+            assert match is not None
+            access.append(match[0].access)
         self.assertEqual(
-            [Access.SESSION, Access.SESSION_CSRF, Access.SESSION_CSRF],
-            list(access.values()),
+            [Access.SESSION, Access.SESSION_CSRF, Access.SESSION_CSRF], access
         )
 
     def test_a_draft_staged_over_mcp_is_listed_and_approved_with_receipt_and_undo(
