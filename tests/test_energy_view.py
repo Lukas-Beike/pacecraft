@@ -154,7 +154,7 @@ class EnergyViewTests(unittest.TestCase):
         # the activity's M11 error 60 and digestion's 80 (#3552):
         # hypot(218.78, 60, 80) = 240.55, hypot(233.27, 60, 80) = 253.80.
         # #3723: the provisional learned everyday (Katch-McArdle +8, Cunningham
-        # -106 counted 0) adds to the total, its band 255.94 to the band:
+        # -106 with its sign, #4553) adds to the total, its band 255.94 to the band:
         # hypot(240.55, 255.94) = 351.2; Cunningham's band, 254 before (its
         # unrounded inputs), gives hypot(254, 256) = 360.6.
         view = energy_view(inputs(), [window(END, 2700.0, 1850.0)], garmin())
@@ -169,7 +169,7 @@ class EnergyViewTests(unittest.TestCase):
             ),
         )
         self.assertEqual(
-            (1996, 233, 2846, 361),
+            (1996, 233, 2846 - 106, 361),
             (
                 cunningham["resting_kcal"],
                 cunningham["resting_band_kcal"],
@@ -241,8 +241,8 @@ class EnergyViewTests(unittest.TestCase):
         )  # fmt: skip
 
         # #3723: before the athlete's check each row counts the provisional
-        # estimate floored at 0: Katch-McArdle 2,689 + 8, its band widened as
-        # below; Cunningham's -106 counts 0, so its 2,846 stays.
+        # estimate: Katch-McArdle 2,689 + 8, its band widened as below; #4553:
+        # Cunningham's negative -106 reduces its 2,846 to 2,740.
         def learned(view: dict[str, Any], source: str) -> tuple[Any, ...]:
             shown = row(view, source)
             split = shown["split"]
@@ -255,7 +255,7 @@ class EnergyViewTests(unittest.TestCase):
 
         self.assertEqual((2697, 351, 8, True), learned(plain, "katch_mcardle"))
         total, _, kcal, provisional = learned(plain, "cunningham")
-        self.assertEqual((2846, 0, True), (total, kcal, provisional))
+        self.assertEqual((2740, -106, True), (total, kcal, provisional))
         checked = energy_view(
             inputs(), [window(END, 2700.0, 1850.0)], garmin(),
             goal={"learned_everyday_checked": "2026-11-19"},
@@ -293,8 +293,8 @@ class EnergyViewTests(unittest.TestCase):
             )
         self.assertEqual(plain["fit_scale"], checked["fit_scale"])
         # #3723: the source card keeps each raw total and adds its 'mit Alltag'
-        # total, check or not: the qualified term with its sign, else the
-        # provisional estimate floored at 0; none on the device row. Two
+        # total, check or not: the qualified or provisional term with its sign
+        # (#4553); none on the device row. Two
         # logged days give the period its formula totals.
         logged = DayInputs(
             weight_kg=80.0, intake_kcal=2500.0, entries=3, activity_kcal=500.0
@@ -333,8 +333,8 @@ class EnergyViewTests(unittest.TestCase):
         self.assertEqual(
             {
                 "katch_mcardle": (2339, 2339 + terms["katch_mcardle"]["kcal"], False),
-                # A negative provisional estimate counts 0.
-                "cunningham": (2496, 2496, False),
+                # A negative provisional estimate lowers it (#4553).
+                "cunningham": (2496, 2496 + terms["cunningham"]["kcal"], False),
                 "device": (3120, None, None),
             },
             provisional,

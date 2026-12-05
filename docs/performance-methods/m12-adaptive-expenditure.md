@@ -176,7 +176,8 @@ estimate. It never rewrites logged values and never falls back to a formula.
    profile check), each formula row carries it with its sign as
    "Übriger Alltag" in its split, day total and band, and so in
    "Offene Kalorien". Until then a row with an estimate carries its
-   current point estimate floored at 0 as "Übriger Alltag (vorläufig)",
+   current point estimate with its sign (a negative one as a reduction,
+   athlete decision #4553) as "Übriger Alltag (vorläufig)",
    with the same band; without an estimate the line reads "noch nicht
    gelernt" and it counts 0 (athlete decision, #3723). The fit with the
    weight, its hit rate and the outlined source keep comparing the raw
@@ -184,7 +185,7 @@ estimate. It never rewrites logged values and never falls back to a formula.
    Verlauf's source card ("Welche Quelle trifft dein Gewicht?", #3723)
    keeps each formula row's raw total, distance and rank, and adds that
    row's total with its own learned term, check or not: the qualified term
-   with its sign, else the provisional point estimate floored at 0, drawn
+   with its sign, else the provisional point estimate with its sign, drawn
    as a ring linked to the raw dot, under "mit Alltag ≈" and labelled
    "vorläufig" until every shown term qualifies; the device row has none.
    The diary card's small "i"
