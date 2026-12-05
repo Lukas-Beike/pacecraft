@@ -7,7 +7,8 @@ names the preview's digest, so a client never applies blind:
   is no creation (undoing one deletes the record, which stays in the app, D1
   2026-10-23), and it is still its record's latest state;
 * one MCP turn: every write of the turn is this credential's and tracked
-  (``change_summary.undoable``), as the app's whole-turn undo needs.
+  (``change_summary.undoable``), as the app's whole-turn undo needs, and the
+  turn created no record, which the undo would delete.
 
 A preview creates no Coach proposal and writes nothing.
 """
@@ -21,7 +22,7 @@ from typing import Any
 
 from backend.coach.authorization import MCP_TURN_PREFIX
 from backend.coach.change_receipts import turn_changes
-from backend.coach.mcp_snapshots import turn_snapshots
+from backend.coach.mcp_snapshots import McpSnapshotStore, turn_snapshots
 from backend.coach.service import command_receipt
 from backend.coach.turn_undo import CoachTurnUndoService
 from backend.db import coach_store
@@ -51,7 +52,9 @@ class McpUndoService:
         database_manager: Callable[[], DatabaseManager],
         history_undo_service: Callable[[], HistoryUndoService],
         turn_undo_service: Callable[[], CoachTurnUndoService],
+        snapshots: McpSnapshotStore,
     ) -> None:
+        self._snapshots = snapshots
         self._database_manager = database_manager
         self._history_undo_service = history_undo_service
         self._turn_undo_service = turn_undo_service
@@ -80,15 +83,19 @@ class McpUndoService:
         if change.get("action") == "create":
             raise AppError(409, _CREATION, reason="mcp_undo_creation")
         expected = preview["proposal"]["payload"]["expected_current_hash"]
+        # Binds the apply to the state this preview showed, including the
+        # state the undo restores, which only a preview names.
+        confirm = _digest(
+            [credential, change_id, expected, preview.get("undo_target_hash")]
+        )
         if not apply:
             return {
                 "ok": True,
                 "status": "preview",
                 "change": change,
-                "expected_current_hash": expected,
-                "undo_target_hash": preview.get("undo_target_hash"),
+                "confirm": confirm,
             }
-        if arguments.get("expected_current_hash") != expected:
+        if arguments.get("confirm") != confirm:
             raise AppError(409, _NOT_PREVIEWED, reason="mcp_undo_not_previewed")
         result = service.apply(
             {"change_id": change_id, "expected_current_hash": expected}
@@ -98,6 +105,37 @@ class McpUndoService:
     def _turn(
         self, turn_id: str, credential: str, apply: bool, arguments: dict[str, Any]
     ) -> dict[str, Any]:
+        steps, summary = self._own_turn(turn_id, credential)
+        # A turn's undo would delete what it created, as undoing a creation
+        # does: that stays in the app (D1, 2026-10-23).
+        with self._database_manager().reader() as db:
+            creates = self._snapshots.creates(db, turn_snapshots(steps))
+        if creates or any(
+            isinstance(change, dict) and change.get("action") == "create"
+            for change in turn_changes(steps)
+        ):
+            raise AppError(409, _CREATION, reason="mcp_undo_creation")
+        # What the undo restores: the previews of this very turn change no step
+        # that writes.
+        confirm = _digest(
+            [summary.get("labels"), turn_changes(steps), turn_snapshots(steps)]
+        )
+        if not apply:
+            return {
+                "ok": True,
+                "status": "preview",
+                "turn_id": turn_id,
+                "labels": summary.get("labels") or [],
+                "confirm": confirm,
+            }
+        if arguments.get("confirm") != confirm:
+            raise AppError(409, _NOT_PREVIEWED, reason="mcp_undo_not_previewed")
+        return {"ok": True, **self._turn_undo_service().undo(turn_id)}
+
+    def _own_turn(
+        self, turn_id: str, credential: str
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """The steps and change summary of an own, tracked, not undone MCP turn."""
         if not turn_id.startswith(MCP_TURN_PREFIX) or len(turn_id) > 120:
             raise AppError(400, _TURN_ID, reason="mcp_undo_turn")
         with self._database_manager().reader() as db:
@@ -129,19 +167,4 @@ class McpUndoService:
                 "Dieser MCP-Auftrag lässt sich nicht gesammelt zurücknehmen.",
                 reason="mcp_undo_untracked",
             )
-        # What the undo restores: the previews of this very turn change no step
-        # that writes.
-        confirm = _digest(
-            [summary.get("labels"), turn_changes(steps), turn_snapshots(steps)]
-        )
-        if not apply:
-            return {
-                "ok": True,
-                "status": "preview",
-                "turn_id": turn_id,
-                "labels": summary.get("labels") or [],
-                "confirm": confirm,
-            }
-        if arguments.get("confirm") != confirm:
-            raise AppError(409, _NOT_PREVIEWED, reason="mcp_undo_not_previewed")
-        return {"ok": True, **self._turn_undo_service().undo(turn_id)}
+        return steps, summary
