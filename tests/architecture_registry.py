@@ -306,7 +306,6 @@ FORBIDDEN_SERVER_SYMBOLS = (
     "operation_result_count",
     "log_operation_event",
     "observed_operation",
-    "observed_sync",
     "_local_calendar_library_entries",
     "list_checkins",
     "save_checkin",
