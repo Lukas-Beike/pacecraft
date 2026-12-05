@@ -238,19 +238,28 @@ class PlannedUnitEstimator:
         of the heart-rate bands (``lt1_share_on``, #3915, #4522). The own LT1
         pace or power is no part of it: only the estimate reads sessions.
         """
-        inputs = self._read_once()
-        settings = unit_thresholds(unit, *inputs)
-        if self._lt1 is None:
-            return settings
-        share = lt1_share_on(
-            self._lt1,
-            planned_sport_environment(unit)[0],
-            _unit_day(unit) or self._today(),
-            lambda sport: (
-                unit_thresholds({**unit, "sport": _SPORT_NAMES[sport]}, *inputs).lthr
-            ),
-        )
+        settings = unit_thresholds(unit, *self._read_once())
+        sport, environment = planned_sport_environment(unit)
+        share = self.lt1_share(sport, environment, _unit_day(unit))
         return settings if share is None else replace(settings, lt1_share=share)
+
+    def lt1_share(
+        self, sport: Sport, environment: Environment, day: date | None
+    ) -> float | None:
+        """The LT1 share of the heart-rate bands of ``sport`` on ``day``.
+
+        The one source of the distribution and the plan checks (#4578): the
+        LT1 of the day over that day's threshold HR (``lt1_share_on``).
+        """
+        inputs = self._read_once()
+        if self._lt1 is None:
+            return None
+        return lt1_share_on(
+            self._lt1,
+            sport,
+            day or self._today(),
+            lambda of: resolve_thresholds(*inputs, of, environment, day).lthr,
+        )
 
     def _read_once(
         self,
