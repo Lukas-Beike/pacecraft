@@ -413,28 +413,33 @@
   const REPORT_PERCENT_THRESHOLDS = new Set(["plan_duration", "plan_load", "race_fade"]);
   let reportInfoId = 0;
 
-  // The check's headline number: the value itself, or the field of its value that carries the unit.
+  // Every unit the report emits; a count shows the bare number.
+  const REPORT_UNITS = { bpm: " bpm", km: " km", RPE: " RPE", s: " s", m: " m", "m/s": " m/s", C: " °C", "s/km": " s/km", kcal: " kcal", count: "" };
+
+  // The check's headline number in its unit; % is formatted as a percentage.
   function reportNumber(number, unit) {
     if (!finite(number)) return null;
     if (unit === "%") return AppFormat.percent(number);
-    const suffix = unit === "bpm" || unit === "km" ? " " + unit : "";
-    return numberText(number, 2) + suffix;
+    return numberText(number, 2) + (REPORT_UNITS[unit] ?? "");
   }
 
-  function reportValue({ value, unit }) {
+  // The unit the threshold and the measure it judges are in.
+  const reportThresholdUnit = (check) => (REPORT_PERCENT_THRESHOLDS.has(check.id) ? "%" : check.unit);
+
+  function reportValue(check) {
+    const { value, unit } = check;
     if (!value || typeof value !== "object" || Array.isArray(value)) return reportNumber(value, unit);
-    const suffixes = { "%": "_pct", bpm: "_bpm", km: "_km" };
-    // A check in another unit (seconds, a count) still states its percentage.
-    const [shown, suffix] = suffixes[unit] ? [unit, suffixes[unit]] : ["%", "_pct"];
-    const key = Object.keys(value).find((name) => name.endsWith(suffix) && finite(value[name]));
-    return key == null ? null : reportNumber(value[key], shown);
+    const suffix = { "%": "_pct", bpm: "_bpm", km: "_km" }[unit];
+    const key = suffix && Object.keys(value).find((name) => name.endsWith(suffix) && finite(value[name]));
+    // A value without a field in its unit (a count of reps, a pair of laps) shows the measure its rule judges.
+    return key ? reportNumber(value[key], unit) : reportNumber(check.measure, reportThresholdUnit(check));
   }
 
   function reportThreshold(check) {
     if (!finite(check.threshold) || check.threshold <= 0) return null;
-    const unit = REPORT_PERCENT_THRESHOLDS.has(check.id) ? "%" : check.unit;
-    const suffix = { "%": " %", bpm: " bpm", RPE: " RPE" }[unit];
-    return suffix ? `Regel ≤ ${numberText(check.threshold, 1)}${suffix}` : null;
+    const unit = reportThresholdUnit(check);
+    if (unit !== "%" && !(unit in REPORT_UNITS)) return null;
+    return `Regel ≤ ${unit === "%" ? numberText(check.threshold, 1) + " %" : reportNumber(check.threshold, unit)}`;
   }
 
   function reportRow(check) {

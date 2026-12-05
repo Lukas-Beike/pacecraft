@@ -2063,6 +2063,8 @@ def _judged(
         "unit": unit,
         "rule": rule,
         "threshold": threshold,
+        # The number the threshold judges, in the threshold's unit (#4606).
+        "measure": measure,
         "basis": basis,
         "verdict": "notable" if notable else "ok",
         "severity": severity if notable else 0,

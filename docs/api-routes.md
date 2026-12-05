@@ -247,7 +247,7 @@ and `quality`, or `not_reached`/`unknown` with `reason`; `stages`,
 without a stored DFA-α1 window series),
 `session_report` for a run or ride the report covers (#4606: the
 report `get_activity_details` returns, built by the same code: `checks`
-each with `id`, `title`, `value`, `unit`, `rule`, `threshold`, `basis`
+each with `id`, `title`, `value`, `unit`, `rule`, `threshold`, `measure` (the number the threshold judges), `basis`
 `personal`, `plan` or `fixed`, `verdict` `ok`, `notable`, `unknown` or
 `not_applicable`, `reason` and `severity`; `lead`, `notable`, `unknown`
 and `facts`; no streams),

@@ -5,7 +5,7 @@ const { extractFunctions, fakeDocument, textOf } = require("./frontend-harness.c
 // #4606: the session report's findings in the session details, built from the report the MCP tool returns.
 const { findings } = extractFunctions("activity-analysis.js", [
   "finite", "numberText", "clock", "REPORT_LABELS", "REPORT_BASIS", "REPORT_VERDICTS", "REPORT_PERCENT_THRESHOLDS", "reportInfoId",
-  "reportNumber", "reportValue", "reportThreshold", "reportRow", "reportFact", "findings",
+  "REPORT_UNITS", "reportThresholdUnit", "reportNumber", "reportValue", "reportThreshold", "reportRow", "reportFact", "findings",
 ], { document: fakeDocument(), bindAnalysisPopover: () => {} });
 
 const check = (id, verdict, extra = {}) => ({ id, title: id, value: null, unit: null, verdict, basis: "fixed", severity: 0, ...extra });
@@ -39,6 +39,18 @@ test("a notable check leads with its value, threshold and basis, ok checks fold,
   const folded = section.children.find((child) => child.tag === "details");
   assert.ok(folded);
   assert.match(textOf(folded), /Gleichmäßigkeit · 1,02 fest/);
+});
+
+test("a count, seconds or temperature check shows the measure its rule judges, in its unit", () => {
+  const text = textOf(findings({
+    checks: [
+      check("rep_target", "notable", { value: { reps: 6, missed_reps: 2 }, unit: "count", measure: 2, threshold: 1, severity: 40 }),
+      check("heat", "ok", { value: 29, unit: "C", measure: 29, threshold: 32 }),
+    ],
+    notable: ["rep_target"],
+  }));
+  assert.match(text, /· 2 · Regel ≤ 1(?!\d)/);
+  assert.match(text, /· 29 °C · Regel ≤ 32 °C/);
 });
 
 test("facts show as rows only when they have a plain text, and the section is absent without a report", () => {
