@@ -2114,6 +2114,7 @@
     }
   ],
   "coverage_evidence": {
+    "note": "Basis of fail_under in pyproject.toml, refreshed on demand when the floor is raised, from the totals line of the CI quality job's merged coverage report; the figures below are of the Python 3.14 image and lag the 3.15 runtime until then (#4603).",
     "platform": "Linux",
     "python": "3.14.7",
     "coverage": "7.16.2",

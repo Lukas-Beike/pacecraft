@@ -121,3 +121,24 @@ profile only retires values of its fetch day; values of earlier days stay as
 history.
 
 Schema version 9 stores sports in the canonical vocabulary (`sport` such as `ride`, `run` or `strength`, plus `environment` and, for text without a canonical sport, a lossless `sport_detail`) for equipment, competitions, the workout library and planned units. The HTTP API and coach tools keep accepting the previous Intervals.icu-style tokens (for example `VirtualRide` becomes `ride` + `virtual`), and Intervals.icu payloads are unchanged because only the Intervals.icu adapter maps canonical values back to its activity types. Likewise only that adapter maps `starts_at_local` and `planned_duration_s` to the Intervals.icu event and workout fields, and Coach tools take `starts_at_local` and `planned_duration_s` as well.
+
+## One-time upgrade stages
+
+A one-time stage runs once after the release that introduced it and records
+that it ran. It is retired (code, registration and this row) when the baseline
+release above is newer than the release that introduced it: every database the
+code still opens, and every restorable backup, already passed it. Until then it
+stays, because an older database or backup of a kept release must still get it.
+Each stage registered in `extra_followups` of `server.py` has one row; a stage
+due for retirement stays listed as `due` until its code is removed (#4603).
+
+<!-- one-time-stages -->
+| Stage | Introduced | Status |
+| --- | --- | --- |
+| `SessionFocusBackfill` | 2.0.1 | due |
+| `ProfileWeeklyPlanRemoval` | 2.0.1 | due |
+| `RatingBackfillRemoval` | 2.1.1 | kept |
+| `SessionRebundle` | 2.0.4 | due |
+| `GarminThresholdStore` | 2.2.30 | kept |
+| `FirstThresholdSeed` | 2.2.60 | kept |
+| `CapOriginBackfill` | 2.2.61 | kept |

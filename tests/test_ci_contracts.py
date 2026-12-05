@@ -180,6 +180,13 @@ class WorkflowSourceTests(unittest.TestCase):
         self.assertIn("::error::Test shard ${shard}", quality)
         self.assertIn("coverage combine", quality)
         self.assertIn("coverage report", quality)
+        # #4603: the totals behind the recorded evidence are in the job log.
+        self.assertIn("coverage json --quiet -o coverage.json", quality)
+        self.assertIn("'coverage totals'", quality)
+        # Printed before the report: its fail_under exit ends the step.
+        self.assertLess(
+            quality.index("'coverage totals'"), quality.index("coverage report")
+        )
         self.assertNotIn("-ne 4", quality)
         self.assertIn("exit 1", quality)
         self.assertNotIn("coverage run", quality)
