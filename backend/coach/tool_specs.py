@@ -737,9 +737,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         done="Rückgängig-Vorschau vorbereitet",
         action="Rückgängig-Vorschau erstellen",
         mutates_profile=True,
-        # An undo counts no record of the turn, so a full turn never locks its
-        # own correction out (#4597); the undo domain's daily budget bounds it.
-        no_record=True,
         mcp=MCP_FULL,
         requirements=(
             "change-history-and-undo/HU3",
