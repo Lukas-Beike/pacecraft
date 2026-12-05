@@ -149,11 +149,11 @@ and lanes idled; V7 2026-11-15 on a calorie-gap question (#3348). So:
 ## Merge rules
 
 The athlete decides whether the merge rules (required up-to-date branches) are
-on. While they are off, each lane rebases on current `origin/develop` before
+on. While they are off, each lane rebases on `origin/develop` before
 creating a PR and right before enabling auto-merge, and checks the `develop`
 push run after every merge. Announce a switch to every lane. Never change
-rulesets or workflows yourself. Close a Dependabot Python runtime PR only
-after filing its tracking issue (#4570).
+rulesets or workflows yourself. File a tracking issue before closing a
+Dependabot Python runtime PR (#4570).
 
 ## Ledger
 
@@ -193,7 +193,7 @@ still hold work when:
 Restart a flagged lane with a message naming its next item (it starts a new
 run), or report it to the athlete when a restart fails. Report, never
 restart, a run the athlete stopped.
-L20's run ended after 3 s and sat idle 3 h, unseen (#3352).
+On 2026-11-15 L20 sat idle 3 h unseen: checks read only messages (#3352).
 Nudge a lane that has stalled without a stated reason; answer questions or put
 them to the athlete as deliver-issue's "Working with the athlete" says (one
 decision per question), within [Athlete questions](#athlete-questions). A lane is settled when its queue is

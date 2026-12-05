@@ -54,7 +54,7 @@ chromium`) for a native run (#3332).
 
 A Dependabot PR for the Python base image (the `python:*-slim` tag of the
 Dockerfile) that is closed unmerged always leaves a tracking issue, filed before
-or when it is closed, naming the blocker and the next step; a hand-made bump of
+it is closed, naming the blocker and the next step; a hand-made bump of
 a CI `python-version` (Dependabot does not raise those inputs) follows the same
 rule. A closed bump without one left the runtime on Python 3.14 for about two
 months after 3.15.0 (#4570, #4561). The orchestrator skill carries the rule for
