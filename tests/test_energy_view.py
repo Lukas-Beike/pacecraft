@@ -1382,8 +1382,8 @@ class WeekScheduleTests(unittest.TestCase):
                 (card["goal_kcal"], card["effective_kcal"], card["status"]),
             )
         longer = view["fit_scale"]["91d"]["deficit"]
-        if longer is not None:
-            self.assertEqual(500, longer["goal"]["effective_kcal"])
+        self.assertIsNotNone(longer)
+        self.assertEqual(500, longer["goal"]["effective_kcal"])
         # The balance of a period is compared with `goal_aim_kcal`, also without
         # a deficit card: 291 for the 28 days, the set 500 for 91; the day
         # rows of today's week with their own deficit.
