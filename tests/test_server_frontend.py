@@ -954,6 +954,16 @@ class ServerFrontendTests(ServerTestCase):
         self.assertTrue((server.PUBLIC_DIR / "logo.png").is_file())
         self.assertTrue((server.PUBLIC_DIR / "apple-touch-icon.png").is_file())
 
+    def test_app_is_named_pacecraft_with_an_unchanged_install_identity(self):
+        manifest = json.loads(
+            (server.PUBLIC_DIR / "manifest.webmanifest").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            (manifest["name"], manifest["short_name"]), ("Pacecraft", "Pacecraft")
+        )
+        self.assertEqual((manifest["id"], manifest["start_url"]), ("/", "/"))
+        self.assertIn("<title>Pacecraft</title>", served_page("index.html"))
+
     def test_manifest_declares_any_and_maskable_icons_that_are_precached(self):
         manifest = json.loads(
             (server.PUBLIC_DIR / "manifest.webmanifest").read_text(encoding="utf-8")

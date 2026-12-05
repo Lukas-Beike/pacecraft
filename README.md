@@ -1,4 +1,4 @@
-# Pacecraft · AI Coach
+# Pacecraft
 
 Pace and power, planned and analysed by your AI coach. Pacecraft is a private, mobile-first PWA for a single athlete. It reads completed training and health data from Garmin and Wahoo, keeps plans, workouts and history in an encrypted local database, and coaches through the athlete's MCP client; with `IN_APP_COACH=on` an in-app Coach uses a selected model: OpenAI Responses (or a compatible endpoint) or Claude through the Anthropic Messages API, without fallback ([privacy](docs/operations.md)). Intervals.icu is an output target only: the app writes indoor ride workouts (for Zwift), competitions and thresholds there when the athlete asks, and never reads activities or wellness history from it; its only reads are the read-backs of what an explicit export wrote, the one-day wellness and threshold values a metric export compares, the calendar window of a competition push and the connection check ([every call](docs/provider-endpoints.md)).
 
