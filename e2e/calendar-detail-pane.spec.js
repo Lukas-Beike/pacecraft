@@ -86,7 +86,9 @@ test("@responsive a performed long ride shows its fuelling against the advice wi
   await expect(block.locator(".race-plan-rows > div").filter({ hasText: "Gegessen" })).toContainText("42 g/h");
   await expect(block.locator(".race-plan-rows > div").filter({ hasText: "Sportgetränk · 0,4 l" })).toContainText("25 g");
   await expect(block.locator(".race-plan-rows > div").filter({ hasText: "Riegel · danach" })).toContainText("30 g");
-  // The past ride's two reads; an upcoming unit opened on some weekdays reads its own advice.
+  // The past ride's two reads; an upcoming unit opened on some weekdays reads only its own advice.
+  const others = queries.filter((query) => !query.includes(`date=${days.past}`));
+  expect(others.filter((query) => query.includes("session_id=") || new URLSearchParams(query).get("date") < days.past)).toEqual([]);
   expect(queries.filter((query) => query.includes(`date=${days.past}`)).sort()).toEqual([
     `session_id=past-ride&date=${days.past}`,
     `sport=ride&environment=outdoor&date=${days.past}&duration_s=7500`,
