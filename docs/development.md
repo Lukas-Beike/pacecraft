@@ -38,8 +38,9 @@ interpreter or written to a file, or in `python -c`, `sed -i` and similar inline
 edits; write such files and scripts with the Write or Edit tool.
 `scripts/hooks/guard_inline_writes.py` blocks a Bash or PowerShell call whose
 heredoc or `-c`/`-e`/`-Command` script writes a file (`write_text(`,
-`open(..., 'w')`, `.write(`, `writeFile(`, `Set-Content`, `Out-File`), and every
-`sed -i` or `perl -i` in-place edit; read-only
+`open(..., 'w')`, `.write(`, `writeFile(`, `Set-Content`, `Out-File`), and a
+`sed -i` or `perl -i` in-place edit, wherever the file is (a disguised name or
+`$S -i` passes); read-only
 scripts, scripts run by path, `cat > file <<EOF` and `tee` pass, and commit or PR
 text that names these words belongs in `-F` or `--body-file` (#2723, #4568, #4699).
 `scripts/hooks/guard_empty_body.py` blocks a `gh pr` or `gh issue` write whose
