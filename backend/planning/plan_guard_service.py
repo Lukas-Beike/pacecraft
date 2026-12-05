@@ -386,7 +386,12 @@ def build_planning_brief(
     last_tests: Mapping[str, Any] | None = None,
     complaints: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Compact deterministic brief for plan_week, plan_block and adjust_week turns."""
+    """Compact deterministic brief for plan_week, plan_block and adjust_week turns.
+
+    ``planned_units`` run from the last days through the future when the history
+    is wired; the leg-strength weeks read the future ones only.
+    """
+    days = [day for unit in planned_units if (day := unit_date(unit)) is not None]
     weeks = [
         item for item in progress.get("week_list", []) if item.get("status") != "future"
     ][-BRIEF_WEEKS:]
@@ -416,12 +421,24 @@ def build_planning_brief(
                 training_model, planned_weeks, BRIEF_WEEKS
             ),
             "strength": leg_strength.brief_strength(
-                leg_strength.planned_weeks(planned_units, today, completed),
+                leg_strength.planned_weeks(
+                    [
+                        unit
+                        for unit in planned_units
+                        if (unit_date(unit) or date.min) >= today
+                    ],
+                    today,
+                    completed,
+                ),
                 BRIEF_WEEKS,
             ),
             "strength_progress": strength_progress(
                 completed,
+                # The hard-set plan needs the past weeks' units (``planned_units``
+                # run from the last days through the future); with future units
+                # only, earlier weeks plan None and this week is partial.
                 planned_units=planned_units,
+                planned_from=None if any(day < today for day in days) else today,
                 weeks=[
                     running_week.week_start(today) + timedelta(weeks=offset)
                     for offset in range(-BRIEF_HARD_SET_WEEKS + 2, 2)
@@ -778,6 +795,7 @@ class PlanGuardService:
         units = self._planned_units()
         completed = self._recent(today)
         competitions = self._competitions()
+        recent_units = self._history.recent_units()
         brief = build_planning_brief(
             progress=self._progress(),
             completed=completed,
@@ -786,12 +804,12 @@ class PlanGuardService:
             today=today,
             planned_weeks=self._planned_weeks(units, today, completed),
             planned_sessions=planned_focus(units, self._estimate_unit, today),
-            planned_units=units,
+            planned_units=recent_units or units,
             calendar_busy=calendar_load.busy_minutes(self._events(), today, 35),
             all_day_events=calendar_load.all_day_brief(self._events(), today, 35),
             lessons=self._history.lessons(),
             last_tests=last_tests(
-                self._history.recent_units(),
+                recent_units,
                 competitions,
                 self._history.recent_completed(),
                 today,

@@ -953,11 +953,11 @@ function strengthSideChart(title, key, color, report) {
 // beside it; a derived count. The category table opens on request; nothing shows without sets and without a plan.
 const HARD_SET_REGIONS = Object.freeze({ legs: "Beine", push: "Drücken", pull: "Ziehen", core: "Rumpf", other: "Sonstige" });
 const HARD_SET_WEEKS = 4;
-const HARD_SETS_INFO = "Abgeleiteter Wert, nicht gemessen: jeder ausgeführte Arbeitssatz zählt, Aufwärmsätze nicht; geplant sind die Sätze der geplanten Einheiten. Methode M15.";
+const HARD_SETS_INFO = "Abgeleiteter Wert, nicht gemessen: jeder ausgeführte Arbeitssatz zählt, Aufwärmsätze nicht (auch die geplanten Aufwärmsätze der Einheit des Tages); geplant sind die Sätze der geplanten Einheiten. Methode M15.";
 
-// Only a region with a plan can be missed; Sonstige has none.
+// Only a region with a plan can be missed; Sonstige has none. A week with a session without a stored set list is unknown, not missed.
 function hardSetMissed(week, region) {
-  return region !== "other" && week.planned?.[region] > week.done?.[region];
+  return region !== "other" && !week.sessions_without_sets && week.planned?.[region] > week.done?.[region];
 }
 
 function hardSetRows(hardSets) {
@@ -1005,10 +1005,11 @@ function hardSetsCard(hardSets) {
 
 function strengthAnalysisCards(report) {
   const unknown = (report.weeks || []).reduce((total, week) => total + (week.unknown || 0), 0);
+  const sessions = (report.weeks || []).some((week) => week.sessions);
   return [
     hardSetsCard(report.hard_sets),
-    strengthSideChart("Oberkörper", "upper", 2, report),
-    strengthSideChart("Beine", "legs", 3, report),
+    sessions ? strengthSideChart("Oberkörper", "upper", 2, report) : null,
+    sessions ? strengthSideChart("Beine", "legs", 3, report) : null,
     unknown ? h("p", "analysis-reference-note", `${AppFormat.plural(unknown, "Einheit", "Einheiten")} ohne Oberkörper- oder Beinschwerpunkt, nicht zugeordnet.`) : null,
   ].filter(Boolean);
 }
@@ -1028,7 +1029,8 @@ async function renderStrengthAnalysis() {
     // The selector stays above the empty card, so a short period without sessions can be widened.
     document.getElementById("strengthPeriod").replaceChildren(controls);
     root.replaceChildren(...strengthAnalysisCards(report));
-    root.dataset.analysisEmpty = String(!(report.weeks || []).some((week) => week.sessions));
+    // A plan without sessions still shows the hard-set card.
+    root.dataset.analysisEmpty = String(!root.childElementCount);
   } catch (error) {
     if (generation !== strengthAnalysisGeneration) return;
     root.dataset.analysisEmpty = "failed";

@@ -25,6 +25,7 @@ from backend.coach.tool_schemas import ACCEPT_PLAN_FINDINGS
 from backend.planning import brief_budget, calendar_load, plan_checks
 from backend.planning.load_checks import LoadThresholds
 from backend.planning.plan_guard_service import (
+    BriefHistory,
     IllnessNotConfirmedError,
     PlanCheckError,
     PlanGuardService,
@@ -216,6 +217,50 @@ class PlanGuardWriteTests(unittest.TestCase):
         self.illness = ""
         self.run_tool("replace_training_plan", workouts=[{}])
         self.assertEqual(["replace_training_plan"], self.published)
+
+    def test_brief_hard_set_plan_covers_past_weeks_through_recent_units(self) -> None:
+        # #4589: the weekly plan of the hard sets reads the units of the last
+        # days, not only the future ones; without them earlier weeks are unknown.
+        def squat(day: str, sets: int) -> dict[str, Any]:
+            item = {
+                "name": "Squat",
+                "sets": sets,
+                "reps": 5,
+                "garmin_pair": {"category": "SQUAT", "exercise": "BARBELL_BACK_SQUAT"},
+            }
+            return {
+                "local_id": day,
+                "date": day,
+                "sport": "Strength",
+                "strength_structure": [item],
+            }
+
+        past, future = squat("2026-10-20", 4), squat("2026-11-05", 3)
+        self.units = [future]
+
+        def weeks(history: BriefHistory | None) -> dict[str, Any]:
+            guard = PlanGuardService(
+                planned_units=lambda: list(self.units),
+                completed_activities=list,
+                competitions=list,
+                illness=lambda: "",
+                progress=lambda: {"week_list": []},
+                training_model=lambda: "pyramidal",
+                today=lambda: date(2026, 11, 4),  # a Wednesday
+                estimate_unit=lambda unit: estimate_planned_unit(unit, ZoneSettings()),
+                history=history,
+            )
+            sets = guard.brief()["strength_progress"]["hard_sets"]
+            return {week["week_start"]: week for week in sets["weeks"]}
+
+        known = weeks(BriefHistory(recent_units=lambda: [past, future]))
+        self.assertEqual(known["2026-10-19"]["planned"]["legs"], 4)
+        self.assertEqual(known["2026-11-02"]["planned"]["legs"], 3)
+        self.assertNotIn("planned_partial", known["2026-11-02"])
+        unknown = weeks(None)
+        self.assertIsNone(unknown["2026-10-19"]["planned"])
+        self.assertEqual(unknown["2026-11-02"]["planned"]["legs"], 3)
+        self.assertTrue(unknown["2026-11-02"]["planned_partial"])
 
     def test_distribution_note_in_write_result(self) -> None:
         self.illness = ""

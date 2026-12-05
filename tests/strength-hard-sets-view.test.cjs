@@ -4,15 +4,16 @@ const { extractFunctions, fakeDocument } = require("./frontend-harness.cjs");
 
 // Analyse › Kraft, weekly hard sets per region (#4589, M15).
 function load() {
-  return extractFunctions("analysis.js", ["analysisInfoId", "HARD_SET_REGIONS", "HARD_SET_WEEKS", "HARD_SETS_INFO", "hardSetMissed", "hardSetRows", "hardSetsMappingTable", "hardSetsCard"], {
+  return extractFunctions("analysis.js", ["analysisInfoId", "HARD_SET_REGIONS", "HARD_SET_WEEKS", "HARD_SETS_INFO", "hardSetMissed", "hardSetRows", "hardSetsMappingTable", "hardSetsCard", "strengthAnalysisCards"], {
     document: fakeDocument(),
+    strengthSideChart: (title) => ({ title }),
     makeScrollRegionFocusable: (element) => element,
     isoWeekNumber: (weekKey) => Number(weekKey.slice(-2)),
   });
 }
 
 const zero = () => ({ legs: 0, push: 0, pull: 0, core: 0, other: 0 });
-const week = (start, done = {}, planned = {}, unmapped = []) => ({ week_start: start, done: { ...zero(), ...done }, planned: { ...zero(), ...planned }, warmup_sets: 0, unmapped });
+const week = (start, done = {}, planned = {}, unmapped = [], extra = {}) => ({ week_start: start, done: { ...zero(), ...done }, planned: { ...zero(), ...planned }, warmup_sets: 0, sessions_without_sets: 0, unmapped, ...extra });
 const MAPPING = { legs: ["squat", "deadlift"], push: ["bench_press"], pull: ["row"], core: ["plank"], warmup_excluded: ["warm_up"] };
 const SETS = {
   mapping: MAPPING,
@@ -53,6 +54,22 @@ test("the last four weeks stand beside the row, the current one bold and missed 
   assert.ok(other.every((cell) => !hasClass(cell, "hs-miss")), "Sonstige is never missed");
   const head = all(hardSetsCard(SETS), (node) => hasClass(node, "hs-head"))[0];
   assert.deepEqual(all(head, (node) => hasClass(node, "hs-t")).map((cell) => cell.textContent), ["9", "16", "23", "30"]);
+});
+
+test("a week with a session without a stored set list is not shown as missed", () => {
+  const { hardSetsCard } = load();
+  const weeks = [week("2026-11-16", { legs: 4 }, { legs: 12 }, [], { sessions_without_sets: 1 }), week("2026-11-23", { legs: 4 }, { legs: 12 }), week("2026-11-30", { legs: 4 }, { legs: 12 }, [], { planned: null })];
+  const [legs] = all(hardSetsCard({ mapping: MAPPING, weeks }), (node) => node.dataset?.region);
+  assert.deepEqual(all(legs, (node) => hasClass(node, "hs-t")).map((cell) => hasClass(cell, "hs-miss")), [false, true, false], "unknown and unplanned weeks are not missed");
+});
+
+test("a plan without sessions still shows the card, the side charts need sessions", () => {
+  const { strengthAnalysisCards } = load();
+  const kinds = (report) => Array.from(strengthAnalysisCards(report), (card) => (card.dataset?.hardSets ? "hard-sets" : card.title));
+  const planOnly = { hard_sets: { mapping: MAPPING, weeks: [week("2026-11-30", {}, { legs: 6 })] }, weeks: [{ week_start: "2026-11-30", sessions: 0, upper: 0, legs: 0, unknown: 0 }] };
+  assert.deepEqual(kinds(planOnly), ["hard-sets"]);
+  assert.deepEqual(kinds({ ...planOnly, weeks: [{ ...planOnly.weeks[0], sessions: 1, legs: 1 }] }), ["hard-sets", "Oberkörper", "Beine"]);
+  assert.deepEqual(kinds({ hard_sets: { weeks: [] }, weeks: planOnly.weeks }), [], "nothing without sessions and without a plan");
 });
 
 test("a region without a plan shows its number only", () => {

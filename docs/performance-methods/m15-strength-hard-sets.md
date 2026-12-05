@@ -30,6 +30,14 @@ Label everywhere: derived value, not measured.
   `backend/activities/strength_sets.py` groups them by Garmin exercise
   category. Rest sets are not sets. Bodyweight sets and timed holds count as
   sets; so do sets without reported reps.
+- Planned warm-ups in the executed sets: the pushed Garmin workout records its
+  planned warm-up sets first, as ordinary sets of the same category. For a
+  session with a unit planned on its day (the structure as trained, the first
+  such unit), the plan comparison's rule is applied per category, planned
+  exercises in plan order: of each exercise the first
+  `min(warm-up sets x sides, max(0, executed - planned working sets))` executed
+  sets of its category are warm-ups; they leave the hard sets and join
+  `warmup_sets`. A skipped warm-up therefore costs no working set.
 - Region of a set: the explicit table below, by its Garmin exercise category.
   The result carries the table (`mapping`) for the UI.
 
@@ -50,11 +58,14 @@ Label everywhere: derived value, not measured.
 - `other` is a bucket, not a region. Its category and exercise names appear per
   week under `unmapped` (at most 10), so nothing is hidden or reassigned.
 - Output per week: `week_start`, `done` and `planned` (sets per region and
-  `other`), `warmup_sets` (warm-up category sets that did not count),
-  `unmapped`. Analyse › Kraft (`/api/analysis/strength`, key `hard_sets`) gives
-  the weeks of its period with the category table; the planning brief
-  (`strength_progress.hard_sets`) gives the last three weeks, this one and the
-  next, without the table.
+  `other`), `warmup_sets` (warm-up sets that did not count), `sessions_without_sets`
+  (strength sessions without a stored set list), `unmapped`. Analyse › Kraft
+  (`/api/analysis/strength`, key `hard_sets`) gives the weeks of its period
+  with the category table; the planning brief (`strength_progress.hard_sets`)
+  gives the last three weeks, this one and the next, without the table. The
+  brief reads the planned units of the last 120 days through the future; where
+  no unit before today is known, earlier weeks have `planned: null` and the
+  running week `planned_partial: true`.
 - Worked example: a session with 3 squat sets, 2 warm-up sets of the category
   `warm_up`, 4 row sets and 3 sets of an unrecognized exercise `ABC_EXERCISE`:
   `legs` 3, `pull` 4, `other` 3 (`unmapped`: `ABC_EXERCISE`), `warmup_sets` 2.
@@ -101,9 +112,11 @@ lookup, not a measurement.
   reserve) is recorded, so sets far from failure count as much as hard ones.
   "Hard set" is the name of the unit in the literature, not a measured effort.
 - Warm-up detection depends on the provider: Garmin and FIT store only active
-  and rest sets, so only a set the provider (or the athlete in Connect) puts in
-  the category `warm_up` is left out. A warm-up done as an ordinary set of a
-  working exercise counts as a hard set.
+  and rest sets, so a set the provider (or the athlete in Connect) puts in the
+  category `warm_up` is left out, and so are the warm-up sets the app planned
+  and pushed (they come first, as ordinary sets of the category, see the rule
+  above). A warm-up the athlete did on top of the plan, or in a session without
+  a unit planned that day, counts as a hard set.
 - Bodyweight sets, timed holds and carries count as sets of their category
   like weighted sets; a set of 5 seconds equals a set of 12 reps.
 - A compound exercise trains several regions; each set counts in one region
@@ -126,8 +139,9 @@ lookup, not a measurement.
 ## Minimum data and stop rules
 
 - A session without a stored set list contributes no done sets; it is not a
-  zero-set session. Planned sets of a unit without `strength_structure` are not
-  counted.
+  zero-set session: its week carries `sessions_without_sets` and the UI does not
+  mark that week as missed. Planned sets of a unit without `strength_structure`
+  are not counted.
 - No statement about progress, adequacy or adaptation is made from the counts.
 - The count never changes a plan, a session or any load figure; strength stays
   out of TSS and session-RPE load.
@@ -136,7 +150,7 @@ lookup, not a measurement.
 
 | Rule | Value | Tag | Rationale |
 | --- | --- | --- | --- |
-| Hard set | every executed set except warm-up category sets | product assumption | No per-set effort is recorded. Chosen by the athlete (2026-12-05, #4589). |
+| Hard set | every executed set except warm-up category sets and the planned warm-up sets of the unit planned that day | product assumption | No per-set effort is recorded. Chosen by the athlete (2026-12-05, #4589). The warm-up rule is the plan comparison's (#4453). |
 | Regions | legs, push, pull, core, other | product assumption | Four regions of the athlete's training; the table above fixes the Garmin categories. Chosen by the athlete. |
 | Dose unit | weekly sets per region | source | Weekly sets are the dose measure of R90 and R91. |
 | Week | ISO week, Monday to Sunday of the local start date | product assumption | Same weeks as Analyse › Kraft. |
@@ -148,8 +162,8 @@ lookup, not a measurement.
 
 - "Last week you did 9 sets for the legs against 10 planned (Garmin, derived,
   not measured)."
-- "Every working set counts the same; no effort is recorded, and a warm-up set
-  recorded as an ordinary set counts too."
+- "Every working set counts the same; no effort is recorded, and a warm-up the
+  plan did not name counts too."
 - "These sets are not assigned to a region: total_body, ABC_EXERCISE."
 
 ## Forbidden statements
@@ -164,8 +178,6 @@ lookup, not a measurement.
 ## Open points
 
 - Athlete review of this card before release.
-- Whether the Garmin watch records warm-up sets in a way the mapping can
-  recognize; until then warm-ups count unless the category is `warm_up`.
 - Regions for total body, carries and shoulder stability are left to the
   athlete's decision.
 
@@ -179,7 +191,7 @@ lookup, not a measurement.
 | `SOURCE` | `'Executed strength sets of completed sessions (Garmin exercise sets, else the FIT set messages); ... (sha256 3efc0851)` | `backend/activities/strength_progress.py` |  |
 | `METHOD` | `'strength-hard-sets-v1'` | `backend/activities/strength_progress.py` |  |
 | `METHOD_VERSION` | `1` | `backend/activities/strength_progress.py` |  |
-| `HARD_SETS_SOURCE` | `"Derived value, not measured: every executed working set of completed strength sessions counts as... (sha256 160cd624)` | `backend/activities/strength_progress.py` |  |
+| `HARD_SETS_SOURCE` | `"Derived value, not measured: every executed working set of completed strength sessions counts as... (sha256 f6f49b00)` | `backend/activities/strength_progress.py` |  |
 | `OTHER_REGION` | `'other'` | `backend/activities/strength_progress.py` |  |
 | `MAX_UNMAPPED_NAMES` | `10` | `backend/activities/strength_progress.py` |  |
 <!-- END GENERATED CONSTANTS -->
