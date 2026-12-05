@@ -140,12 +140,20 @@ function performanceDataStatus(performance) {
 }
 
 // One row per metric with a value, in the given order.
+// A label "Group · Row" becomes a group heading once and a short row; the group stays in the row's accessible name.
 function currentPerformanceRows(metrics, items) {
   const body = h("tbody");
+  let group = "";
   for (const [key, label] of items) {
     const metric = metrics?.[key];
     if (metric?.value == null) continue;
-    body.append(h("tr", { dataset: { metric: key } }, h("th", { scope: "row" }, label), h("td", null, analysisValue(metric.value, metric.unit || ""))));
+    const [prefix, short] = label.includes(" · ") ? [label.slice(0, label.indexOf(" · ")), label.slice(label.indexOf(" · ") + 3)] : ["", label];
+    if (prefix !== group) {
+      group = prefix;
+      if (prefix) body.append(h("tr", "current-performance-group", h("th", { scope: "colgroup", colSpan: 2 }, prefix)));
+    }
+    const name = prefix ? [h("span", "sr-only", `${prefix} · `), short] : label;
+    body.append(h("tr", { className: prefix ? "is-grouped" : null, dataset: { metric: key } }, h("th", { scope: "row" }, name), h("td", null, analysisValue(metric.value, metric.unit || ""))));
   }
   return body;
 }
