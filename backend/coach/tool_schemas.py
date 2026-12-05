@@ -220,6 +220,13 @@ HR_CAP_SCHEMA: dict[str, Any] = {
         SOURCE_KEY: {"type": "string", "enum": list(SOURCES)},
     },
 }
+KEY_SESSION_SCHEMA: dict[str, Any] = {
+    "type": ["boolean", "null"],
+    "description": (
+        "Run and ride units only: the athlete's key-session override (true or false); "
+        "null leaves the app's automatic rule. Set it only when the athlete asks."
+    ),
+}
 STRENGTH_INTENSITY_SCHEMA: dict[str, Any] = {
     "type": ["string", "null"],
     "enum": [*STRENGTH_INTENSITIES, None],
@@ -640,6 +647,7 @@ def build_structured_tool_schemas(
                                     "strength_intensity",
                                     "strength_structure",
                                     "hr_cap",
+                                    "key_session",
                                     "template_id",
                                 ],
                                 "properties": {
@@ -675,6 +683,7 @@ def build_structured_tool_schemas(
                                     "strength_intensity": STRENGTH_INTENSITY_SCHEMA,
                                     "strength_structure": STRENGTH_STRUCTURE_SCHEMA,
                                     "hr_cap": HR_CAP_SCHEMA,
+                                    "key_session": KEY_SESSION_SCHEMA,
                                     "template_id": TEMPLATE_ID_SCHEMA,
                                 },
                             },
@@ -724,6 +733,7 @@ def build_structured_tool_schemas(
                                     "strength_intensity",
                                     "strength_structure",
                                     "hr_cap",
+                                    "key_session",
                                     "template_id",
                                 ],
                                 "properties": {
@@ -752,6 +762,7 @@ def build_structured_tool_schemas(
                                     "strength_intensity": STRENGTH_INTENSITY_SCHEMA,
                                     "strength_structure": STRENGTH_STRUCTURE_SCHEMA,
                                     "hr_cap": HR_CAP_SCHEMA,
+                                    "key_session": KEY_SESSION_SCHEMA,
                                     "template_id": TEMPLATE_ID_SCHEMA,
                                 },
                             },
@@ -799,6 +810,7 @@ def build_structured_tool_schemas(
                             "strength_intensity": STRENGTH_INTENSITY_SCHEMA,
                             "strength_structure": STRENGTH_STRUCTURE_SCHEMA,
                             "hr_cap": HR_CAP_SCHEMA,
+                            "key_session": KEY_SESSION_SCHEMA,
                             "template_id": TEMPLATE_ID_SCHEMA,
                         },
                         "additionalProperties": False,
@@ -869,6 +881,7 @@ def build_structured_tool_schemas(
                             "strength_intensity": STRENGTH_INTENSITY_SCHEMA,
                             "strength_structure": STRENGTH_STRUCTURE_SCHEMA,
                             "hr_cap": HR_CAP_SCHEMA,
+                            "key_session": KEY_SESSION_SCHEMA,
                             "step_test": {
                                 "type": ["object", "null"],
                                 "additionalProperties": False,
