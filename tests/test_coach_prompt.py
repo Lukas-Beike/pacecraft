@@ -7,7 +7,7 @@ from backend.coach.dialogue import INSTRUCTIONS
 from backend.coach.playbooks import _TASKS, nutrition_playbook, playbook_for
 from backend.coach.prompt import COACH_PROMPT
 
-EXPECTED_SHA256 = "3bfab5d34fc02436ae43e5e89498680c0679820e03110d3ea19aaf1143a1bb28"
+EXPECTED_SHA256 = "c9dde30c29983d4dc511759af86aece92dd169bb8ae2bba3eb9479e209c3cc92"
 
 
 class CoachPromptTests(unittest.TestCase):

@@ -24,6 +24,7 @@ from backend.canonical.planning_fields import SESSION_FOCUS_KEYS as FOCUS_KEYS
 from backend.canonical.vocabulary import ProviderId, RemoteEntityKind
 from backend.db import planning_store
 from backend.db.remote_links import RemoteLinkRepository
+from backend.db.repositories import TrainingPlanRepository
 from backend.errors import CORRUPT_PLANNING_ERROR, INVALID_PLANNING_DATE_ERROR, AppError
 from backend.planning import calendar as planning_calendar
 from backend.planning import planned_units, workouts
@@ -41,6 +42,7 @@ from backend.planning.run_hr_cap import with_resolved_caps
 from backend.planning.wahoo_orphans import find_wahoo_orphans
 
 _REMOTE_LINKS = RemoteLinkRepository()
+_PLANS = TrainingPlanRepository()
 _LOGGER = logging.getLogger("intervals_coach")
 
 
@@ -81,12 +83,13 @@ def _without_unset_focus(
 
 
 def _differs_only_in_focus(restored: dict[str, Any], current: dict[str, Any]) -> bool:
-    """Whether an undo changes nothing but the local focus (sync state stays).
+    """Whether an undo changes nothing but local metadata (sync state stays).
 
-    A focus that changes the effective heart-rate cap changes the exported text;
-    the cap's origin alone does not (#4523).
+    That is the focus and the plan reference (#4584). A focus that changes the
+    effective heart-rate cap changes the exported text; the cap's origin alone
+    does not (#4523).
     """
-    ignored = {*FOCUS_KEYS, TEMPLATE_ID, "sync_status"}
+    ignored = {*FOCUS_KEYS, TEMPLATE_ID, "sync_status", "plan_id", "plan_name"}
 
     def comparable(payload: dict[str, Any]) -> dict[str, Any]:
         result = {key: value for key, value in payload.items() if key not in ignored}
@@ -124,6 +127,17 @@ def _moved_plan_ids(
         for state in (before, after)
         if (plan_id := str((state or {}).get("plan_id") or "").strip())
     }
+
+
+def _without_deleted_plans(db: Any, payloads: list[dict[str, Any]]) -> None:
+    """A unit that names a plan whose row is gone reads as planless (#4584)."""
+    if not any(payload.get("plan_id") for payload in payloads):
+        return
+    existing = _PLANS.ids(db)
+    for payload in payloads:
+        if payload.get("plan_id") and payload["plan_id"] not in existing:
+            del payload["plan_id"]
+            payload.pop("plan_name", None)
 
 
 def _start_time_suffix(start: str) -> str | None:
@@ -524,6 +538,7 @@ class PlannedUnitService:
                 for row in rows
                 if (payload := planned_unit_payload(row, include_archived)) is not None
             ]
+            _without_deleted_plans(db, [payload for _row, payload in pairs])
             resync = (
                 self._hr_cap_resync(db, [payload for _row, payload in pairs])
                 if push_state
@@ -554,6 +569,7 @@ class PlannedUnitService:
             payloads = [
                 payload for row in rows if (payload := planned_unit_payload(row, False))
             ]
+            _without_deleted_plans(db, payloads)
             if trained_versions:
                 with_structure_versions(db, payloads)
         return payloads

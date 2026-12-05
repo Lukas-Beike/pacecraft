@@ -1345,6 +1345,9 @@ class TrainingPlanRepository:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    def ids(self, db: Any) -> set[str]:
+        return {row["id"] for row in db.execute("SELECT id FROM training_plans")}
+
     def get(self, db: Any, plan_id: str) -> dict[str, Any] | None:
         row = db.execute(
             "SELECT id, name, goal, start_date, end_date, status, created_at, updated_at "

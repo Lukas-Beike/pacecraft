@@ -1089,7 +1089,12 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 {"payload": {"plan_id": plan_id, **payload}},
                 ["training_plan:" + plan_id],
             )
-            self.assertEqual(self.state()["planned_units"], units)
+            current = self.state()["planned_units"]
+            if payload.get("action") == "delete":
+                # The units stay scheduled; only their plan reference, and so their hash, goes (#4584).
+                units = [{**u, "expected_payload_hash": None} for u in units]
+                current = [{**u, "expected_payload_hash": None} for u in current]
+            self.assertEqual(current, units)
             if "name" in payload:
                 self.assertEqual(
                     server.PLANNING_DATA.training_plan().list()[0]["name"],

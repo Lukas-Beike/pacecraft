@@ -42,7 +42,9 @@ class TrainingPlanServiceTests(unittest.TestCase):
                 id TEXT PRIMARY KEY, name TEXT, goal TEXT, start_date TEXT,
                 end_date TEXT, status TEXT, created_at TEXT, updated_at TEXT
             );
-            CREATE TABLE planned_units (local_id TEXT PRIMARY KEY, payload TEXT);
+            CREATE TABLE planned_units (
+                local_id TEXT PRIMARY KEY, payload TEXT, sync_state TEXT
+            );
             CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
             CREATE TABLE planning_state (
                 id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, updated_at TEXT
@@ -223,11 +225,11 @@ class TrainingPlanServiceTests(unittest.TestCase):
 
     def test_update_bounds_uses_caller_transaction_and_records_change(self):
         self.db.execute(
-            "INSERT INTO planned_units VALUES (?, ?)",
+            "INSERT INTO planned_units(local_id, payload) VALUES (?, ?)",
             ("u1", json.dumps({"plan_id": self.plan_id, "date": "2026-01-03"})),
         )
         self.db.execute(
-            "INSERT INTO planned_units VALUES (?, ?)",
+            "INSERT INTO planned_units(local_id, payload) VALUES (?, ?)",
             ("u2", json.dumps({"plan_id": self.plan_id, "date": "2026-01-05"})),
         )
         changes = []

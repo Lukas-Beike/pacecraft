@@ -1235,7 +1235,7 @@ def build_structured_tool_schemas(
         ),
         _canonical_coach_tool(
             "update_training_plan",
-            "Update or delete metadata for a plan resolved by list_training_plans. Deletion removes only the plan metadata; scheduled workouts remain. Use apply_training_patch for workout changes.",
+            "Update or delete metadata for a plan resolved by list_training_plans. Deletion removes the plan; its scheduled workouts remain without the plan. Use apply_training_patch for workout changes.",
             {
                 "payload": {
                     "type": "object",
