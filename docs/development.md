@@ -50,6 +50,10 @@ model, effort or explicit runtime mode the rule in
 refused whatever the file says. After each `t3_thread_read`,
 `scripts/hooks/orchestrator_question_flag.py` notes a lane item that was cut
 off or an `ORCHESTRATOR:` question no later message answers.
+The hooks in `.claude/settings.json` run in exec form (`python` with
+`${CLAUDE_PROJECT_DIR}/scripts/...` as argument, no shell), so Linux, macOS and
+Windows need only `python` on `PATH`; the blocking hooks keep
+`"onFailure": "block"`, so a missing `python` blocks the call (#4574).
 
 Sessions default to `medium` effort (`effortLevel` in `.claude/settings.json`);
 raise it with `/effort high` for tricky work. Agents may not go above `high`
