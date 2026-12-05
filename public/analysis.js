@@ -1108,8 +1108,12 @@ async function renderBlockReview() {
     const review = await requestAnalysisReport(`/api/analysis/block-review?window=${blockReviewWindow}`);
     if (generation !== blockReviewGeneration) return;
     root.replaceChildren(...blockReviewCard(review));
+    // A block with sessions is Belastung content of its own; a failed read keeps its retry in view.
+    const sessions = Object.values(review?.volume || {}).reduce((sum, sport) => sum + (Number(sport?.completed_sessions) || 0), 0);
+    root.dataset.analysisEmpty = String(sessions === 0);
   } catch (error) {
     if (generation !== blockReviewGeneration) return;
+    root.dataset.analysisEmpty = "failed";
     root.replaceChildren(createErrorState(error.message, () => void renderBlockReview()));
   }
   renderAnalysisSegmentsIfActive();
@@ -3368,7 +3372,7 @@ async function renderTrainingRecords({ background = false } = {}) { // NOSONAR
 const ANALYSIS_SEGMENT_CONTENT = {
   running: [["currentPerformance", "analysisEmptyRunning"], ["analysisHistoryCharts", "analysisEmptyRunning"], ["performancePredictions"], ["runningCriticalSpeed"], ["runningRecurringSessions"], ["runningControlRuns"], ["runActivityRecords"], ["runningBestEfforts"]],
   cycling: [["currentPerformance", "analysisEmptyCycling"], ["analysisHistoryCharts", "analysisEmptyCycling"], ["cyclingCriticalPower"], ["cyclingRecurringSessions"], ["rideActivityRecords"], ["cyclingPowerProfile"]],
-  load: [["sessionPerformance"], ["analysisLoadCharts"], ["trainingZoneCharts"], ["performanceEnduranceCharts"]],
+  load: [["sessionPerformance"], ["analysisLoadCharts"], ["trainingZoneCharts"], ["performanceEnduranceCharts"], ["blockReview"]],
   recovery: [["personalRecovery"]],
   strength: [["strengthAnalysis"]],
 };
