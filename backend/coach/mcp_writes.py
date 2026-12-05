@@ -102,13 +102,16 @@ TURN_IDLE_SECONDS = 30 * 60
 # An identical call within this window is a client retry and is replayed; a
 # later identical call (a second coffee) is a new entry (#4397 review).
 REPLAY_SECONDS = 120
-# Writes and counted records per local day and domain, across credentials
+# Writes and counted records per UTC day and domain, across credentials
 # (orchestrator decision 2026-11-30, #4401); another domain gets DEFAULT_BUDGET.
+# The UTC day, not the athlete's: a timezone written over MCP never moves it
+# (#4525). Profile: profile, thresholds (one write each) and zones.
 DOMAIN_BUDGETS = {
     "nutrition": (60, 40),
     "checkin": (20, 20),
     "planning": (20, 15),
     "body": (10, 10),
+    "profile": (10, 10),
     "competition": (5, 5),
 }
 DEFAULT_BUDGET = (10, 10)
@@ -465,11 +468,15 @@ class McpWriteService:
             return False
         return today - timedelta(days=BODY_DAYS - 1) <= day <= today
 
+    def _budget_day(self) -> str:
+        """The UTC day the domain budgets count, which no client moves (#4525)."""
+        return _iso(self._now())[:10]
+
     def _daily(self, state: dict[str, Any]) -> dict[str, dict[str, int]]:
         """Today's writes and records per domain; another day starts at zero."""
         daily = state.get("daily") or {}
         domains = daily.get("domains")
-        if daily.get("day") != self._local_day() or not isinstance(domains, dict):
+        if daily.get("day") != self._budget_day() or not isinstance(domains, dict):
             return {}
         return {
             str(domain): {
@@ -1049,7 +1056,7 @@ class McpWriteService:
                 "turn_id": turn_id,
                 "last_write_at": now,
                 "turn_closed": step.get("mcp_snapshot") is True,
-                "daily": {"day": self._local_day(), "domains": domains},
+                "daily": {"day": self._budget_day(), "domains": domains},
                 # The day's removed records, for the evening digest (#4432).
                 "removed": self._removed_today(state, turn_id, result),
             }

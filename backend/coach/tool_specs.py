@@ -229,6 +229,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         done="Profil aktualisiert",
         action="Profil aktualisieren",
         mutates_profile=True,
+        # Profile and thresholds over MCP through the threshold change (#4525).
+        mcp=MCP_FULL,
         requirements=("athlete-profile-and-checkins/AP2",),
     ),
     ToolSpec(
@@ -429,6 +431,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         action="Zonen speichern",
         # Adopting the first threshold saves the profile: its lock comes first.
         mutates_profile=True,
+        # Its replace stays a delete MCP never confirms; delete_zones stays off.
+        mcp=MCP_FULL,
         requirements=("athlete-profile-and-checkins/Coach zone changes",),
     ),
     ToolSpec(

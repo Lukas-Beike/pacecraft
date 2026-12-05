@@ -10,7 +10,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from zoneinfo import ZoneInfo
 
 from support import (
     canonical_backfill_stopped,
@@ -21,7 +22,12 @@ from support import (
 
 import server
 from backend import change_history
-from backend.canonical.vocabulary import RemoteEntityKind
+from backend.canonical.first_threshold import ORIGIN_ESTIMATED, ORIGIN_MEASURED
+from backend.canonical.vocabulary import (
+    RemoteEntityKind,
+    Sport,
+    ZoneConfigurationMetric,
+)
 from backend.coach import mcp_snapshots, mcp_surface, mcp_writes
 from backend.coach.mcp_credentials import McpCredentialStore
 from backend.coach.mcp_packs import McpContextPacks
@@ -33,6 +39,7 @@ from backend.db import snapshot_rows
 from backend.db.remote_links import RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError, DatabaseBusyError
+from backend.http_api.route_table import RouteRequest
 from backend.nutrition.food_database import FoodDatabaseService
 from backend.planning import plan_guard_service
 from backend.planning.competitions import COMPETITION_EXTERNAL_PREFIX
@@ -41,6 +48,7 @@ from backend.sync.reconcile import PlannedUnitSyncStateWriter
 
 CREDENTIAL = "a1b2c3d4"
 PEER = "192.168.1.30"
+HEART_RATE = ZoneConfigurationMetric.HEART_RATE
 
 
 def _limits(case: McpWriteTests, authority: str | None) -> mcp_writes.McpWriteLimits:
@@ -399,6 +407,290 @@ class McpWriteTests(unittest.TestCase):
                 "n"
             ]
         self.assertEqual(count, 2)
+
+    def test_a_timezone_change_never_resets_the_daily_budgets(self) -> None:
+        # Fable P1 on #4525: the budgets count the UTC day. 12:00 UTC on
+        # 2026-09-07 is 02:00 on 2026-09-08 at UTC+14.
+        self.enterContext(
+            patch.object(
+                server.ATHLETE_CLOCK,
+                "now",
+                side_effect=lambda: datetime(2026, 9, 7, 12, tzinfo=UTC).astimezone(
+                    ZoneInfo(server.APP.athlete.profile().get()["timezone"])
+                ),
+            )
+        )
+        _set_state(
+            {
+                "daily": {
+                    "day": "2026-09-07",
+                    "domains": {"nutrition": {"writes": 60, "records": 3}},
+                }
+            }
+        )
+        self.assertEqual(
+            self.call("save_nutrition_entry", _meal())["gate_reason"], "cap_exceeded"
+        )
+        timezone = server.APP.athlete.profile().get()["timezone"]
+        moved = self.call(
+            "update_profile",
+            {
+                "changes": [
+                    {
+                        "field": "timezone",
+                        "expected_value": timezone,
+                        "value": "Pacific/Kiritimati",
+                    }
+                ],
+                "_request": _request(["local_profile"]),
+            },
+        )
+        self.assertTrue(moved["ok"], moved)
+        self.assertEqual("2026-09-08", self.service._local_day())
+        denied = self.call("save_nutrition_entry", _meal())
+        self.assertEqual(denied["gate_reason"], "cap_exceeded")
+        self.assertEqual(
+            {"writes": 1, "records": 1}, _state()["daily"]["domains"]["profile"]
+        )
+
+    def test_thresholds_are_one_profile_write_with_their_receipt_and_undo(
+        self,
+    ) -> None:
+        # Worked values: own percent zones at 170 bpm and an own indoor set at
+        # 168 bpm; LT2 174 moves the indoor set to 168 * 174 / 170 = 172 bpm.
+        # The measured LT1 is the easy cap (150, then 152 bpm).
+        zones = server.APP.athlete.zones()
+        percents = [80, 90, 100, 105, 999]
+        for environment, threshold in ((None, 170), ("indoor", 168)):
+            zones.save(
+                {
+                    "sport": "run",
+                    "metric": "heart_rate",
+                    "environment": environment,
+                    "threshold": threshold,
+                    "percent_limits": percents,
+                    "from_beginning": True,
+                }
+            )
+        server.APP.athlete.first_thresholds().save(Sport.RUN, 150.0, ORIGIN_MEASURED)
+        before = _threshold_view()
+        with patch.object(
+            server.METRIC_EXPORT_RUNNER,
+            "consented",
+            return_value=frozenset({"threshold_hr"}),
+        ):
+            result = self.call(
+                "update_profile",
+                {
+                    "changes": [
+                        {"field": "name", "expected_value": "", "value": "Ada"}
+                    ],
+                    "thresholds": {"run": {"lt1_hr": 152, "lt2_hr": 174}},
+                    "_request": _request(["local_profile"]),
+                },
+            )
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(
+                {
+                    "text": "LT1 152 bpm · LT2 174 bpm · HF-Zonen (auch Indoor) "
+                    "angepasst · Deckel 150 → 152 bpm · wird an Intervals.icu "
+                    "übertragen",
+                    "hints": [],
+                    "previews": [],
+                },
+                result["threshold_receipt"],
+            )
+            after = _threshold_view()
+            self.assertEqual("Ada", after["name"])
+            self.assertEqual((152.0, ORIGIN_MEASURED), after["lt1"])
+            self.assertEqual((174.0, 172.0), (after["hr"], after["indoor"]))
+            (step,) = _steps(result)
+            self.assertEqual(
+                ["first_threshold", "profile", "zone_configuration"],
+                sorted({change["entity_type"] for change in step["changes"]}),
+            )
+            self.assertEqual(
+                {"writes": 1, "records": 1}, _state()["daily"]["domains"]["profile"]
+            )
+            self.assertTrue(result["receipt"]["undoable"])
+            undone = _undo(result["receipt"]["mcp_turn_id"])
+        # The restored LT2 is a consented field: Intervals.icu gets it too.
+        self.assertIs(undone["remote_untouched"], False)
+        self.assertEqual(before, _threshold_view())
+
+    def test_a_kept_zone_preview_waits_in_zonen_und_schwellen_until_taken_over(
+        self,
+    ) -> None:
+        # #4525 review: own bpm zones stay with LT2 174 and are previewed scaled
+        # by 174 / 170: 130 -> 133, 145 -> 148, 155 -> 159, 166 -> 170; the top
+        # bound stays at the own maximum of 186 bpm.
+        server.APP.athlete.zones().save(
+            {
+                "sport": "run",
+                "metric": "heart_rate",
+                "threshold": 170,
+                "maximum": 186,
+                "limits": [130, 145, 155, 166, 186],
+                "from_beginning": True,
+            }
+        )
+        result = self.call(
+            "update_profile",
+            {
+                "thresholds": {"run": {"lt2_hr": 174}},
+                "_request": _request(["local_profile"]),
+            },
+        )
+        (preview,) = result["threshold_receipt"]["previews"]
+        text = "HF-Zonen bleiben: Z1 ≤ 130 → 133, Z2 ≤ 145 → 148, Z3 ≤ 155 → 159, Z4 ≤ 166 → 170"
+        self.assertEqual(text, preview["text"])
+        (waiting,) = _route("GET", "/api/zones")["threshold_previews"]
+        self.assertEqual(preview, waiting)
+        taken = _route("POST", "/api/thresholds/zones", {**waiting, "changes": []})
+        self.assertEqual("HF-Zonen angepasst", taken["text"])
+        with server.database_manager().reader() as db:
+            kept = server.APP.athlete.zones().effective_on(
+                db, HEART_RATE, Sport.RUN, indoor=False
+            )
+        self.assertEqual((133.0, 148.0, 159.0, 170.0, 186.0), kept.limits)
+        self.assertEqual([], _route("GET", "/api/zones")["threshold_previews"])
+        # A preview whose kept zones changed since is not shown.
+        result = self.call(
+            "update_profile",
+            {
+                "thresholds": {"run": {"lt2_hr": 178}},
+                "_request": _request(["local_profile"]),
+            },
+        )
+        self.assertEqual(
+            result["threshold_receipt"]["previews"],
+            _route("GET", "/api/zones")["threshold_previews"],
+        )
+        server.APP.athlete.zones().save(
+            {
+                "sport": "run",
+                "metric": "heart_rate",
+                "threshold": 178,
+                "maximum": 186,
+                "limits": [135, 150, 160, 172, 186],
+            }
+        )
+        self.assertEqual([], _route("GET", "/api/zones")["threshold_previews"])
+
+    def test_an_lt1_over_mcp_is_the_athletes_own_and_its_origin_stays_read_only(
+        self,
+    ) -> None:
+        server.APP.athlete.first_thresholds().save(Sport.RUN, 148.0, ORIGIN_ESTIMATED)
+
+        def lt1(value: float | None) -> dict[str, Any]:
+            return self.call(
+                "update_profile",
+                {
+                    "thresholds": {"run": {"lt1_hr": value}},
+                    "_request": _request(["local_profile"]),
+                },
+            )
+
+        # An athlete-stated value replaces the estimate as measured.
+        replaced = lt1(150)
+        self.assertTrue(replaced["ok"], replaced)
+        self.assertEqual([], replaced["updated_fields"])
+        self.assertEqual((150.0, ORIGIN_MEASURED), _threshold_view()["lt1"])
+        self.assertTrue(lt1(152)["ok"])
+        self.assertEqual((152.0, ORIGIN_MEASURED), _threshold_view()["lt1"])
+        cleared = lt1(None)
+        self.assertEqual("LT1 entfernt", cleared["threshold_receipt"]["text"])
+        self.assertIsNone(_threshold_view()["lt1"][0])
+        # The same value again, past the replay window, writes nothing and
+        # shows no receipt.
+        self.clock.value += mcp_writes.REPLAY_SECONDS + 1
+        self.assertEqual("unchanged", lt1(None)["status"])
+        # The LT1 is never exported: the turn's undo puts the estimate back and
+        # leaves Intervals.icu alone.
+        with patch.object(
+            server.METRIC_EXPORT_RUNNER,
+            "consented",
+            return_value=frozenset({"threshold_hr"}),
+        ):
+            undone = _undo(cleared["receipt"]["mcp_turn_id"])
+        self.assertIs(undone["remote_untouched"], True)
+        self.assertEqual((148.0, ORIGIN_ESTIMATED), _threshold_view()["lt1"])
+        # The origin and the legacy field stay read-only, and so does an
+        # origin among the thresholds.
+        for arguments in (
+            {
+                "changes": [
+                    {
+                        "field": field,
+                        "expected_value": "",
+                        "value": value,
+                    }
+                ]
+            }
+            for field, value in (
+                ("first_threshold_origin", "estimated"),
+                ("first_threshold_hr", "150"),
+            )
+        ):
+            refused = self.call(
+                "update_profile",
+                {**arguments, "_request": _request(["local_profile"])},
+            )
+            self.assertEqual("tool_arguments_invalid", refused["reason"], refused)
+        refused = self.call(
+            "update_profile",
+            {
+                "thresholds": {"run": {"lt1_hr": 150, "lt1_origin": "estimated"}},
+                "_request": _request(["local_profile"]),
+            },
+        )
+        self.assertIs(refused["ok"], False)
+        self.assertEqual((148.0, ORIGIN_ESTIMATED), _threshold_view()["lt1"])
+
+    def test_zones_are_saved_and_tracked_and_a_replace_stays_in_the_app(
+        self,
+    ) -> None:
+        zones = {
+            "action": "save",
+            "sport": "run",
+            "metric": "heart_rate",
+            "threshold": 170,
+            "percent_limits": [80, 90, 100, 105, 999],
+            "from_beginning": True,
+            "_request": _request(["local_zones"]),
+        }
+        with patch.object(
+            server.METRIC_EXPORT_RUNNER,
+            "consented",
+            return_value=frozenset({"threshold_hr"}),
+        ):
+            saved = self.call("save_zones", zones)
+        self.assertTrue(saved["ok"], saved)
+        self.assertEqual("wird an Intervals.icu übertragen", saved["export"])
+        self.assertTrue(saved["receipt"]["undoable"])
+        (step,) = _steps(saved)
+        self.assertEqual(
+            ["zone_configuration"],
+            [change["entity_type"] for change in step["changes"]],
+        )
+        self.assertEqual(170.0, _threshold_view()["hr"])
+        self.assertEqual(
+            {"writes": 1, "records": 1}, _state()["daily"]["domains"]["profile"]
+        )
+        # Without a consented field the receipt names no export.
+        self.assertNotIn("export", self.call("save_zones", {**zones, "threshold": 172}))
+        # Replacing a measured or entered value is a delete MCP never confirms.
+        replaced = self.call(
+            "save_zones",
+            {
+                "action": "adopt_first_threshold",
+                "shown": 88,
+                "replace": True,
+                "_request": _request(["local_zones"]),
+            },
+        )
+        self.assertEqual("impact_not_confirmed", replaced["gate_reason"])
+        self.assertEqual(172.0, _threshold_view()["hr"])
 
     def test_an_illness_finding_is_never_overridden_over_mcp(self) -> None:
         seen = []
@@ -2184,6 +2476,36 @@ def _illness_sync(case: McpWriteTests) -> dict[str, Any]:
             target="intervals",
             remote_write=True,
         ),
+    }
+
+
+def _route(method: str, path: str, body: Any = None) -> Any:
+    """The app route's JSON answer, after its access check."""
+    found = server.HTTP_API.route_table.match(method, path)
+    assert found is not None, path
+    route, params = found
+    handler = Mock()
+    handler.read_json.return_value = body
+    route.handle(handler, RouteRequest(path, params, {}, {}))
+    return handler.send_json.call_args.args[1]
+
+
+def _threshold_view() -> dict[str, Any]:
+    """The profile name, today's run LT1 (bpm, origin) and the run LT2 of the
+    general and the indoor heart-rate zones in effect."""
+    athlete = server.APP.athlete
+    zones = athlete.zones()
+    with server.database_manager().reader() as db:
+        lt1 = athlete.first_thresholds().dated(db).on(Sport.RUN, date(2026, 9, 7))
+        found = [
+            zones.effective_on(db, HEART_RATE, Sport.RUN, indoor=indoor)
+            for indoor in (False, True)
+        ]
+    return {
+        "name": athlete.profile().get()["name"],
+        "lt1": None if lt1 is None else (lt1.bpm, lt1.origin),
+        "hr": None if found[0] is None else found[0].threshold,
+        "indoor": None if found[1] is None else found[1].threshold,
     }
 
 

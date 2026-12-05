@@ -1181,12 +1181,25 @@ class McpFullTierTests(unittest.TestCase):
             ("classify_calendar_event", gate.MCP_FULL_AUTHORITY),
             ("start_provider_refresh", gate.MCP_AUTHORITY),
             ("clarify_coach_request", gate.MCP_FULL_AUTHORITY),
+            # Profile, thresholds and zones are Schreibend's (#4525).
+            ("update_profile", gate.MCP_AUTHORITY),
+            ("save_zones", gate.MCP_AUTHORITY),
         ):
             with self.subTest(tool=tool):
                 decision = gate.check_write(tool, authority, state=state)
                 self.assertFalse(decision.allowed)
                 self.assertEqual(decision.reason, "mcp_scope_denied")
         self.assertEqual((state.writes_count, state.records_count), (0, 0))
+        # A threshold change, an LT1 clear included, is one ordinary write of
+        # one record; only replace makes a zone call a delete.
+        clear = {"thresholds": {"run": {"lt1_hr": None, "lt2_hr": 174}}}
+        self.assertEqual(gate.call_impact("update_profile", clear), frozenset())
+        self.assertTrue(
+            gate.check_write(
+                "update_profile", gate.MCP_FULL_AUTHORITY, state=state, arguments=clear
+            ).allowed
+        )
+        self.assertEqual((state.writes_count, state.records_count), (1, 1))
         # The in-app Coach is not limited by MCP scopes.
         self.assertTrue(
             gate.check_write("classify_calendar_event", _authority("Ordne ein")).allowed
