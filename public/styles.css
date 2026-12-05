@@ -953,8 +953,9 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 .lt2-source-values[data-unknown] { color: var(--muted); }
 .lt2-source-basis { color: var(--muted); font-size: .78rem; }
 .lt2-source > .push-button { grid-column: 2; grid-row: 1 / span 3; align-self: center; min-height: 44px; }
-.lt2-sources .segmented-control { margin: 6px 0 4px; flex-wrap: nowrap; }
-.lt2-sources .segmented-control > * { flex: 1 1 0; min-width: 0; }
+.lt2-sources .segmented-control { margin: 6px 0 4px; }
+/* Three weeks fit one row; at large text they wrap (200 % reflow). */
+.lt2-sources .segmented-control > * { flex-basis: 5rem; }
 .lt2-sources h5 { margin: 10px 0 0; color: var(--muted); font-size: .78rem; }
 /* New LT1/LT2 offers (#4135): a card each above the thresholds, one card of rows from 1100 px, "Neue Schwelle" in Analyse. */
 .threshold-offers { display: grid; gap: 10px; }
