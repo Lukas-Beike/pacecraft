@@ -873,36 +873,35 @@ class WorkflowSourceTests(unittest.TestCase):
 
 
 class CodexReviewWorkflowTests(unittest.TestCase):
-    def test_dependabot_automerge_is_limited_to_develop(self):
+    def test_dependabot_automerge_is_armed_from_trusted_develop_code(self):
+        # #4577: GitHub blocks pull_request_target on public repositories by
+        # default (2026-12-02), so no workflow may use it; the auto-rebase job
+        # arms Dependabot PRs instead, from develop's copy, with auto-merge only.
         root = Path(__file__).resolve().parents[1]
-        workflow = (root / ".github/workflows/dependabot-automerge.yml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn(
-            "github.event.pull_request.user.login == 'dependabot[bot]'", workflow
-        )
-        self.assertIn("github.event.pull_request.base.ref == 'develop'", workflow)
-        self.assertIn(
-            "github.event.pull_request.head.repo.full_name == github.repository",
-            workflow,
-        )
-
-    def test_dependabot_automerge_security_and_major_updates(self):
-        root = Path(__file__).resolve().parents[1]
-        workflow = (root / ".github/workflows/dependabot-automerge.yml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("permissions: {}", workflow)
-        # Stays on pull_request_target (#3277): under pull_request a Dependabot run
-        # gets no Actions secrets, so the release app token could not be created;
-        # the job checks out nothing and runs no pull-request code.
-        self.assertIn("pull_request_target:", workflow)
-        self.assertIn("--auto --squash", workflow)
-        self.assertNotIn("actions/checkout", workflow)
+        workflows = root / ".github/workflows"
+        self.assertFalse((workflows / "dependabot-automerge.yml").exists())
+        for path in workflows.glob("*.yml"):
+            with self.subTest(workflow=path.name):
+                self.assertNotIn(
+                    "pull_request_target:", path.read_text(encoding="utf-8")
+                )
+        workflow = (workflows / "auto-rebase-squash.yml").read_text(encoding="utf-8")
+        arm = workflow.split("- name: Arm squash auto-merge for Dependabot", 1)[
+            1
+        ].split("- name: Rebase eligible pull requests", 1)[0]
+        # Same limits as the old workflow: Dependabot author, this repository,
+        # base develop, and a head that is the one that was read.
+        self.assertIn("--base develop", arm)
+        self.assertIn("--author app/dependabot", arm)
+        self.assertIn('startswith("dependabot/")', arm)
+        self.assertIn("select(.isCrossRepository == false)", arm)
+        self.assertIn("--auto --squash", arm)
+        self.assertIn('--match-head-commit "$head_sha"', arm)
+        # Never a direct merge or an admin merge: every required check gates it.
+        self.assertEqual(1, workflow.count("gh pr merge"))
         self.assertNotIn("--admin", workflow)
-        self.assertNotIn("update-type", workflow)
-        self.assertIn("steps.release-app-token.outputs.token", workflow)
-        self.assertNotIn("secrets.GITHUB_TOKEN", workflow)
+        self.assertNotIn("actions/checkout@", arm)
+        self.assertIn("steps.branch-app-token.outputs.token", arm)
 
     def test_dependabot_tool_bumps_align_the_baseline_without_running_pr_code(self):
         root = Path(__file__).resolve().parents[1]
@@ -910,7 +909,7 @@ class CodexReviewWorkflowTests(unittest.TestCase):
             encoding="utf-8"
         )
         align = workflow.split("- name: Align quality baseline", 1)[1].split(
-            "- name: Rebase eligible pull requests", 1
+            "- name: Arm squash auto-merge for Dependabot", 1
         )[0]
         self.assertIn("branches:\n      - develop", workflow)
         self.assertIn("schedule:\n    - cron: '*/10 * * * *'", workflow)

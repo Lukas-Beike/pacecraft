@@ -127,6 +127,59 @@ jobs:
             echo "Could not align $failed Dependabot pull request(s); see the warnings above."
             exit 1
           fi
+      # Dependabot pull requests get squash auto-merge here, from trusted develop
+      # code with no pull-request trigger. A `pull_request_target` workflow did
+      # this until GitHub blocked that event by default on public repositories
+      # (2026-12-02, #4577). Auto-merge only, pinned to the head read here: every
+      # required check, Gitar included, still gates the merge.
+      - name: Arm squash auto-merge for Dependabot pull requests
+        if: ${{ !cancelled() && steps.branch-app-token.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.branch-app-token.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          pull_request_rows="$(
+            gh pr list \
+              --repo "$REPOSITORY" \
+              --base develop \
+              --state open \
+              --author app/dependabot \
+              --limit 1000 \
+              --json number,headRefName,headRefOid,isCrossRepository,autoMergeRequest \
+              --jq '
+                .[]
+                | select(.isCrossRepository == false)
+                | select(.headRefName | startswith("dependabot/"))
+                | select(.autoMergeRequest == null)
+                | [.number, .headRefOid]
+                | @tsv
+              '
+          )"
+          if [[ -z "$pull_request_rows" ]]; then
+            echo "No open Dependabot PR without auto-merge found."
+            exit 0
+          fi
+          mapfile -t pull_requests <<< "$pull_request_rows"
+
+          failed=0
+          for pull_request in "${pull_requests[@]}"; do
+            IFS=$'\t' read -r pull_request_number head_sha <<< "$pull_request"
+            echo "Arming squash auto-merge for PR #$pull_request_number."
+            if ! gh pr merge "$pull_request_number" \
+              --repo "$REPOSITORY" \
+              --auto --squash \
+              --match-head-commit "$head_sha"; then
+              echo "::warning::Could not arm auto-merge for PR #$pull_request_number."
+              failed=$((failed + 1))
+            fi
+          done
+          if ((failed > 0)); then
+            echo "Could not arm $failed Dependabot pull request(s); see the warnings above."
+            exit 1
+          fi
       - name: Rebase eligible pull requests
         # A failed alignment must not block rebasing the other pull requests.
         # develop requires up-to-date branches, so every push leaves each armed PR
