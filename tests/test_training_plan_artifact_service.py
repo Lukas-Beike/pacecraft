@@ -427,6 +427,28 @@ class TrainingPlanArtifactServiceTests(unittest.TestCase):
         self.service.discard(ARTIFACT_ID)
         self.assertEqual(self.service.drafts(), [])
 
+    def test_an_unexpected_trial_failure_marks_only_its_own_draft(
+        self,
+    ) -> None:
+        self.stage()
+        calls = []
+
+        def broken(*_args, **_kwargs):
+            calls.append(1)
+            raise RuntimeError("late failure")
+
+        self.local_plan.save = broken
+        with self.assertLogs(
+            "backend.planning.training_plan_artifact_service", "WARNING"
+        ):
+            [draft] = self.service.drafts()
+
+        # One broken draft shows its own message instead of failing the list.
+        self.assertEqual(
+            draft["check_error"], "Die Plan-Prüfung ist gerade nicht möglich."
+        )
+        self.assertEqual(len(calls), 1)
+
     def test_list_runs_no_trial_while_the_revision_row_is_missing(self) -> None:
         # After a confirmed purge the first write recreates the revision row once;
         # a rolled-back trial would take that reset with it (Fable on #4645).

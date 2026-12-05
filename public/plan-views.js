@@ -3754,7 +3754,7 @@ function renderPlans() {
   loadPlanDrafts();
   const drafts = archivedView ? [] : planDrafts.list;
   const empty = plans.length || drafts.length ? [] : [h("p", "context-empty", archivedView ? "Keine archivierten Pläne." : "Noch kein Plan.")];
-  root.replaceChildren(plansToolbar(), ...lost, ...drafts.map(planDraftCard), ...plans.map(planCard), ...empty);
+  root.replaceChildren(plansToolbar(), ...lost, ...drafts.map((draft, index) => planDraftCard(draft, index)), ...plans.map(planCard), ...empty);
 }
 
 function libraryToolbar() {

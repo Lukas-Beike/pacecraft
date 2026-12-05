@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable
 from datetime import date
 from typing import Any
@@ -17,6 +18,9 @@ from backend.planning.plan_guard_service import (
     PlanGuardService,
 )
 from backend.planning.planned_unit_edit_service import illness_block
+
+_LOGGER = logging.getLogger(__name__)
+_REVISION_SQL = "SELECT revision FROM planning_state WHERE id=1"
 
 
 class _Previewed(Exception):
@@ -64,9 +68,7 @@ class TrainingPlanArtifactService:
         self._local_plan_creation_service.validate_calendar(payload["workouts"])
 
         with self._database_manager.unit_of_work() as db:
-            revision_row = db.execute(
-                "SELECT revision FROM planning_state WHERE id=1"
-            ).fetchone()
+            revision_row = db.execute(_REVISION_SQL).fetchone()
             base_revision = int((revision_row or {}).get("revision") or 0)
             artifact_id = str(self._id_factory())
             now = self._now()
@@ -165,9 +167,7 @@ class TrainingPlanArtifactService:
         """
         with self._database_manager.reader() as db:
             rows = coach_store.open_plan_drafts(db)
-            revision_row = db.execute(
-                "SELECT revision FROM planning_state WHERE id=1"
-            ).fetchone()
+            revision_row = db.execute(_REVISION_SQL).fetchone()
         current = int((revision_row or {}).get("revision") or 0)
         # Without the revision row (after a confirmed local purge, before the first
         # write) a trial would take the one-time revision reset with it and roll it
@@ -208,7 +208,14 @@ class TrainingPlanArtifactService:
             }
         if not trial:
             return {"plan_check_notes": []}
-        return self._trial(row["id"], str(row["conversation_id"] or ""))
+        try:
+            return self._trial(str(row["id"]), str(row["conversation_id"] or ""))
+        except Exception as exc:  # noqa: BLE001 - one draft never hides the others
+            _LOGGER.warning("plan draft check failed: %s", type(exc).__name__)
+            return {
+                "plan_check_notes": [],
+                "check_error": "Die Plan-Prüfung ist gerade nicht möglich.",
+            }
 
     def _trial(self, artifact_id: str, conversation_id: str) -> dict[str, Any]:
         """The plan checks of a commit, run in a transaction that always rolls back.
@@ -299,9 +306,7 @@ class TrainingPlanArtifactService:
                 (conversation_id, self._now(), artifact_id),
             )
 
-        revision_row = db.execute(
-            "SELECT revision FROM planning_state WHERE id=1"
-        ).fetchone()
+        revision_row = db.execute(_REVISION_SQL).fetchone()
         current_revision = int((revision_row or {}).get("revision") or 0)
         if int(artifact["base_revision"] or 0) != current_revision:
             raise AppError(
