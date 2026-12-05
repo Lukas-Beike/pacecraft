@@ -61,7 +61,8 @@ None.
 - Code:
   - Phase 4 adds routes and views: about +1,100 production and +900 test
     lines.
-  - Phase 6 removes 37 of the 80 modules in `backend/coach/` and trims 16.
+  - Phase 6 removes about 34 of the 82 modules in `backend/coach/` and trims
+    about 17 (re-derived per PR).
     It also removes 14 model modules in `backend/providers/`, seven
     `backend/http_api/` modules and `public/coach.js`, about 36,600 lines in
     all, of which about 22,200 are tests.

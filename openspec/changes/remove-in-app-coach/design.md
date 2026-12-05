@@ -67,9 +67,10 @@ The MCP surface keeps these parts of the Coach:
 - the context builder, as the MCP context source, with its source labels,
   untrusted-data marking and per-task budgets.
 
-Today the MCP code reaches removed code in eight places. Each is cut by moving
-one constant or function into a module that stays, with no new module and no
-content change:
+Today the MCP code reaches removed code in at least eleven places (the first
+eight by the shortest-path method, three more found by the 2026-12-05 review).
+Each is cut by moving one constant or function into a module that stays, or
+by trimming an import, with no new module and no content change:
 
 | MCP dependency today | Removed module | Becomes |
 | --- | --- | --- |
@@ -80,22 +81,26 @@ content change:
 | `mcp_writes` → `turn_write_gate` ← `model_seam` (impact classifier) | `model_seam.py` | classifier removed with D2's authority model |
 | `mcp_writes` ← `structured_tool_round.command_step` | `structured_tool_round.py` (model loop, job store) | function moves into `tool_call_metadata.py` |
 | `read_coach_context` → `context.py` ← `conversation.CoachMessageService` | `conversation.py` | only the context preview used it (G16) |
-| `read_training_state` → `planning/wiring.py` ← `dialogue_read_service().artifact_refs` | `dialogue.py` read service | function over `coach_store.draft_artifact_refs` |
+| `read_training_state` → `planning/wiring.py` ← `dialogue_read_service().artifact_refs` | `dialogue.py` read service | function over `coach_store.draft_artifact_refs`, rewritten to select drafts by status alone: today it lists a draft only when a `messages` row exists for its turn, so it already hides MCP-staged drafts and would fail once `messages` is dropped |
+| `tool_execution_service` ← `clarification` | `clarification.py` | the clarification path goes with `clarify_coach_request` |
+| `push/service` → `backend.settings` ← `providers.claude_models` | `claude_models.py` | `settings.py` loses its model options (D5 trims) |
+| `read_tools` → `nutrition/catalog`, `nutrition/meal_library` ← `photo`, `web_search` ← `model_seam` | `model_seam.py`, `web_search.py`, `photo.py` | the model paths leave `catalog.py` and `meal_library.py` as G12 and G13 decide |
 
 - The Coach tool specs without an MCP scope stay as specs and handlers while
   #4402 may offer them.
 - `clarify_coach_request` and `cancel_coach_request` (dialogue mechanics) go.
 - An architecture test asserts that the MCP closure reaches no removed
-  module. It is added in phase 4 with an allowlist of today's offenders, and
-  phase 6 empties the allowlist.
+  module. It is added in phase 4 with an allowlist of today's offenders,
+  computed by the test over the whole closure rather than one path per
+  target, and phase 6 empties the allowlist.
 
 ### D2 Phase 6: one authority model in the write gate, and the unattended rule
 
 Today `TurnAuthority` combines three things:
 - **An athlete-message authority:** the turn was started by the athlete's own
   stored message, checked against the `messages` table by
-  `dialogue_action.py:108-110`, `dialogue_plan_scope.py:72` and
-  `adaptive_apply.py:80-85`.
+  `dialogue_action.py`, `dialogue_plan_scope.py` and
+  `adaptive_apply._require_next_message`.
 - **A model impact classifier:** `turn_write_gate.build_impact_classifier`,
   `write_gate.CLASSIFIER_*`, `classifier_input`, `parse_verdict`.
 - **The MCP authorities** `MCP_AUTHORITY` (#4397) and `MCP_FULL_AUTHORITY`
@@ -110,14 +115,24 @@ credential scope**, with the two levels of #4530.
 | Lesend (`read`) | reads | any write |
 | Schreibend (`full`) | the write surface AGENTS.md names for MCP credentials: budgeted local writes, body push, thresholds and zones, planning bulk and whole plans, named preview approval, illness actions, bounded named syncs and the normal refresh, and only the #4432 deletes and archives, within persisted caps | every other delete or archive, conflict resolution, full resync, other syncs |
 
-- The message guards and the classifier are removed. Every check keyed on
-  "the athlete's words" becomes a scope check.
+- The message reads and the classifier are removed.
+- Every check keyed on "the athlete's words" that an MCP credential can
+  still reach becomes an **unconditional denial** with its reason code and
+  its test kept, never an allow. Today these are: the full resync
+  (`write_gate.py` `full_resync_not_requested`; AGENTS.md lists it under
+  "never"), the provider connection check (`no_athlete_message`), the
+  `no_athlete_message` default, and the `remote_requested` and Garmin wording
+  checks for tools outside `MCP_FULL_ALLOWED`. Phase 6 re-derives the list
+  from every `athlete_started` and `resync_requests` read.
+- Reads a Lesend credential does not get today (`get_sync_job`,
+  `lookup_food`, `calculate_food_nutrition`) stay as they are.
 - Receipts, undo, the plan guard, the illness block, the snapshots and the
   budgets are unchanged. UI writes keep their own confirmations.
 - No guard is relaxed: each removed guard protects only an in-app turn that
-  no longer exists, and each scope check is the `MCP_FULL_AUTHORITY` check of
-  today, unchanged.
-- Phase 6 includes a Fable security review of the gate diff.
+  no longer exists, each wording guard MCP reaches becomes a denial, and each
+  scope check is the `MCP_FULL_AUTHORITY` check of today, unchanged.
+- The classifier removal (move 5) and the gate's single authority model land
+  in the same phase 6 PR, the one with the Fable security review (task 3.3).
 
 **Unattended-runs rule** (AGENTS.md, phase 6):
 - Scheduled MCP-client runs (morning check-in, session analysis) use a
@@ -188,7 +203,8 @@ looks reasonable the row says so; **the athlete decides every drop**.
 | G21 | Approve a staged multi-week plan draft (`coach_plan_artifacts` draft) | MCP only since #4402: `stage_training_plan` and `commit_training_plan` are Schreibend tools, and no screen shows a draft | Kalender › Pläne shows the draft as an "Entwurf" card with its plan checks, "Übernehmen" (commit through the existing plan service, with receipt and undo) and "Verwerfen". Needed, because #4402 lets MCP stage plans; drafts left over from the Coach show there too | M8 | Possible only if MCP clients stop staging drafts; today a staged draft is invisible in the UI |
 | G22 | Meal estimation from text or photo (a meal with estimated values and no products) | Coach only: `save_nutrition_entry` with `estimate`/`manual` components; the route accepts them, but no UI sends them | "Schätzung hinzufügen" in "Mahlzeit zusammenstellen": name, kcal, carbohydrates, protein, fat, and "Mengen nur geschätzt" (`estimate_uncertain`) | M8 | No: this is the manual path |
 | G23 | Plan generation (a multi-week plan from goals) | Coach (`stage_training_plan`) | The manual path exists: "+ Plan", the unit editor, "Einplanen" in the library, "Zeitraum ersetzen". There is no deterministic generator | — | **Athlete's decision:** manual path only (recommended), or a deterministic template generator as a new feature |
-| G24 | Confirm a remote write prepared in the chat (card) | chat only | The named sync buttons cover each remote write; the card itself goes in phase 6 | — | — |
+| G24 | Confirm a remote write prepared in the chat (card) | chat only | The named sync buttons cover each remote write except G25; the card itself goes in phase 6 | — | — |
+| G25 | Send an illness pause to Intervals.icu with the replan | MCP only: `apply_adaptive_replan` with the illness sync (Schreibend); the UI "Übernehmen" always passes `sync_illness_to_intervals=False` (`adaptive_replan_action.py`) and no route reaches `IllnessPauseSyncService.sync` | An explicit option on the "Plananpassung" card's "Übernehmen" when it pauses for illness ("Auch an Intervals.icu senden"), over the same use case | M9 | Possible: the week sync button sends the changed units anyway; the athlete decides |
 
 **Generative functions inventory** (#4403 phase 4):
 - G12, web search for product values;
@@ -205,7 +221,9 @@ label check in #4495; the `session_report` label check comes with G2, and
 `OPEN_GAPS` empties as G1 and G21 close). In `tests/test_api_routes_doc.py`, the matrix's tool column becomes "MCP". It
 lists every tool in `MCP_SCOPES` (from #4397 and #4402) plus the remaining
 specs. The test then requires that:
-- the values `Coach only` and `neither` are rejected;
+- the values `MCP only` and `neither` are allowed only for the gaps
+  `OPEN_GAPS` names, each with its issue, and `OPEN_GAPS` is empty before
+  phase 6;
 - every row names an existing UI route;
 - a dropped function has neither a row nor a tool;
 - every check name that `session_report` can emit and every plan-check
@@ -229,9 +247,11 @@ next schema version at that time (v35 if no other change takes it first).
 | Data | Where | How |
 | --- | --- | --- |
 | Messages and their attachments | `messages`; attachments are its JSON column, with no files on disk (`coach_store.stored_attachment_bytes`) | `DROP TABLE messages`; the current DDL no longer creates the table |
-| Provider state | kv keys `openai_conversation_id`, `openai_status`, `openai_rate_limits`, `anthropic_status`, `claude_models`, `last_coach_ai_provider`, `chat_generation`, `last_chat_reset_at`, `coach_pending_request`, `selected_model_*`, `selected_thinking_level*`, `selected_service_tier`, `coach_automatic_*`, `morning_checkin_*`; the OpenAI and Anthropic fields of `provider_credentials`; in non-`mcp:` receipts of `coach_commands`, the continuation fields `openai_response_id`, `response_input`, `previous_response_id`, `pending_tool_outputs` and the attachment evidence | `DELETE`, plus a JSON rewrite of each receipt that removes only those fields |
-| Usage | kv keys `openai_usage`, `anthropic_usage`; the usage fields in in-app receipts | `DELETE`; JSON rewrite |
-| Conversation references | `coach_commands.conversation_id` and `coach_plan_artifacts.conversation_id`, which hold provider conversation ids | set to `NULL`; the columns stay, because dropping them would rebuild both tables for no gain |
+| Provider state | kv keys `openai_conversation_id`, `openai_status`, `openai_rate_limits`, `anthropic_status`, `claude_models`, `last_coach_ai_provider`, `chat_generation`, `last_chat_reset_at`, `coach_pending_request`, `selected_model_*`, `selected_thinking_level*`, `selected_service_tier`, `coach_automatic_*`, `morning_checkin_*`; the OpenAI and Anthropic fields of `provider_credentials` | `DELETE` |
+| Usage | kv keys `openai_usage`, `anthropic_usage` | `DELETE` |
+| Conversation text in in-app receipts | non-`mcp:` rows of `coach_commands`: the receipt's `message` (the stored assistant row with the Coach's full answer, `final_receipt.py`, `turn_failures.py`), the steps' `request.summary`, `constraints` and clarification `question`, the continuation fields (`openai_response_id`, `response_input`, `previous_response_id`, `pending_tool_outputs`), attachment evidence and usage | a JSON rewrite **by allowlist**: only `change_summary` and, per step, `tool`, `changes`, `record_ids`, `snapshot` and the result's `ok` and `status` stay; undo needs nothing else |
+| Captured provider requests | `diagnostic_capture_entries` (sanitized OpenAI request bodies, `providers/http.py`) | `DELETE` of the provider rows |
+| Conversation references | `coach_commands.conversation_id` and `coach_plan_artifacts.conversation_id` where the value does not start with `mcp:` (provider conversation ids); MCP-staged drafts keep `mcp:<credential id>`, which their commit checks (`dialogue_plan_scope.py`, `training_plan_artifact_service.py`) | set to `NULL` for non-`mcp:` values only; the columns stay, because dropping them would rebuild both tables for no gain |
 
 **What stays:**
 - `coach_commands`, with every receipt's change list. Undo and "Änderungen
@@ -252,15 +272,26 @@ in the same step.
 - A same-build restart.
 - A restore of an older backup.
 - An undo of a pre-migration Coach turn after the migration.
+- An MCP-staged draft committed by its credential after the migration.
+- No statement in the current code names `messages` (the retention purge in
+  `db/bootstrap.py` and the task 1.3 count included).
 
 **Restore of an older backup:** the backup's schema is accepted and upgraded
 through the chain, so the deletion runs again on it.
 
 **Backups:**
-- The pre-migration copy (#3760) holds the conversations until the next
-  schema migration replaces it.
+- The pre-migration copy (#3760) and the newest restore recovery copy (#2914)
+  hold the conversations until a newer copy replaces them.
 - The nightly copies rotate out after 7 nights.
 - Both follow their normal rotation, and the docs say so.
+
+**The remote OpenAI conversation:** the only remote delete is the confirmed
+purge (`privacy.py`, D8 of the switch-off). Phase 6 removes the client and
+phase 7 deletes the stored id, so a stored OpenAI Conversation would stay at
+the provider with no way left to delete it. Open for the athlete: a one-time,
+explicit "Coach-Gespräch beim Anbieter löschen" in Datenschutz before phase 6
+(counts-only diagnostics outcome), or the remote copy stays. Anthropic keeps
+no server-side conversation.
 
 **Release rollback:** an older release refuses the new schema. This is
 accepted, because this is the last step and comes after the use period.
@@ -281,9 +312,11 @@ drafted on the then-current version after #4397 and #4402:
   client".
 - "Chat uses saved profile/…" → "The MCP context uses saved profile/…".
 - "OpenAI Conversation state is dialogue continuity only." is cut.
-- "from a Coach turn started by the athlete's own stored message, never from
-  an unattended turn" → "from an MCP call within its credential's scope;
-  scheduled client runs use a Lesend credential only".
+- "or a Coach turn of the athlete's stored message" → "or an MCP call
+  within its credential's scope; scheduled client runs use a Lesend
+  credential only". The Schreibend list ("Schreibend, capped across clients:
+  … no other delete/archive …, conflict resolution, full resync, other
+  syncs") is carried forward unchanged, without "replace the stored message".
 - "Preserve explicit model selection … no cross-provider fallback. There is no
   in-app voice input…" → "The app calls no model provider (#4404)."
 - "sanitized Coach request/response bodies" → "sanitized MCP request logs".
@@ -343,7 +376,7 @@ Each must be cut before its target goes (the providers PR of phase 6 does the mo
    (`turn_failures.py:59-82`) into `tool_failures.py`.
 5. `turn_write_gate.py:31` (used by `mcp_writes`) → `model_seam`, only for
    `build_impact_classifier`; `tool_wiring.py:285-293` builds it from the
-   conversation transport. Remove both; MCP turns run under `MCP_AUTHORITY`,
+   conversation transport. Remove both; MCP writes run under `MCP_FULL_AUTHORITY`,
    which has no classifier (#4397). The write gate's guards are unchanged; the
    classifier pieces of `write_gate.py` (`CLASSIFIER_INSTRUCTIONS`,
    `CLASSIFIER_SCHEMA`, `classifier_input`, `parse_verdict`) become dead and go.
@@ -398,7 +431,7 @@ Also reaching removed state, kept with a change:
 | `turn_write_gate.py`, `write_gate.py` | TRIM | model classifier only (move 5); every guard stays |
 | `wiring.py` | TRIM | conversation, quick actions, morning, request payload, preview, proposal read/confirm/execute builders |
 | `proposal_creation.py` | STAY | remote-write cards are reached only by tools MCP does not offer; trimmed with #4402 |
-| all other files (`activity_read_tools`, `athlete_record_tools`, `authorization`, `capabilities`, `change_receipts`, `library_plan_tools`, `mcp_credentials`, `mcp_writes`, `outcomes`, `plan_artifact_tools`, `planning_*_tools`, `profile_update`, `proposal_models`, `proposal_validation`, `read_tools`, `service`, `session_checks`, `sync_tools`, `tool_dispatch`, `tool_preparation`, `tool_registry`, `tool_replay`, `tool_schemas`, `tool_specs`, `training_patch`, `training_template_tools`, `turn_undo`) | STAY | MCP core |
+| all other files (`activity_read_tools`, `athlete_record_tools`, `authorization`, `capabilities`, `change_receipts`, `library_plan_tools`, `mcp_credentials`, `mcp_writes`, `outcomes`, `plan_artifact_tools`, `planning_*_tools`, `profile_update`, `proposal_models`, `proposal_validation`, `read_tools`, `service`, `session_checks`, `sync_tools`, `tool_dispatch`, `tool_preparation`, `tool_registry`, `tool_replay`, `tool_schemas`, `tool_specs`, `training_patch`, `training_template_tools`, `turn_undo`, `mcp_packs`, `mcp_snapshots`) | STAY | MCP core |
 
 ### backend/providers
 
@@ -439,6 +472,8 @@ Also reaching removed state, kept with a change:
 | `backend/push/events.py`, `service.py`, `checks.py` | TRIM `coach_answer` and the automatic-turn suppression |
 | `backend/nutrition/web_search.py`, `catalog.search_web_values` | GO with G12 |
 | `backend/nutrition/photo.py`, `nutrition/wiring.py` | GO or STAY with G13 |
+| `backend/nutrition/catalog.py`, `nutrition/meal_library.py` | TRIM their imports of `photo` and `web_search` per G12 and G13 |
+| `backend/db/bootstrap.py` | TRIM the retention purge of `messages` (phase 7 at the latest) |
 
 ### Frontend
 
@@ -505,6 +540,7 @@ are not tracked:
 - **M6:** the Analyse gaps G6–G8 and G11.
 - **M7:** Produkte without the label photo.
 - **M8:** approving a plan draft (G21) and entering a meal estimate (G22).
+- **M9:** the illness-pause sync option on "Übernehmen" (G25).
 
 ## Risks / Trade-offs
 
@@ -515,7 +551,8 @@ are not tracked:
   import-graph test.
 - **The gate simplification is a guard change.**
   - Each removed guard protects only a removed in-app turn.
-  - Each scope check is at least as strict as `MCP_AUTHORITY` is today.
+  - Each scope check is the `MCP_FULL_AUTHORITY` check of today, and each
+    wording guard MCP reaches becomes a denial.
   - The change gets a Fable security review.
 - **Old links to `#coach` keep working.** They redirect, as set up by the
   switch-off.
@@ -546,7 +583,7 @@ are not tracked:
    carries the spec deltas of the capabilities it changes. Three PRs:
    - Chat UI, automations and push: about −4,000 production and −6,000 test
      lines.
-   - Providers, settings and the turn machinery, including the eight moves of
+   - Providers, settings and the turn machinery, including the moves of
      D1: about −8,000 production and −14,000 test lines.
    - The write gate's single authority model with its Fable review, plus the
      AGENTS.md and README rewrite.
@@ -563,7 +600,9 @@ For the athlete (content and visual, with the mockups):
 - **G12:** drop the web search for product values?
 - **G13:** keep the label photo with one model call, or drop it (M7)?
 - **G8, G11, G16:** build or drop?
-- **G21:** add a card for plan drafts? It is needed only if #4402 stages plans.
+- **G21:** the "Entwurf" card for plan drafts (MCP stages plans since #4402)?
+- **G25:** an illness-pause sync option on "Übernehmen", or drop it?
+- **Remote OpenAI conversation:** delete it once before phase 6, or let it stay (D4)?
 - **G23:** keep plan generation as a manual path only?
 - **G19:** which model-free reminders stay?
 

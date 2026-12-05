@@ -1,11 +1,15 @@
 ## ADDED Requirements
 
 ### Requirement: BR-R1 Retired Coach conversation data is deleted by a schema migration
-After the in-app Coach code is removed, a versioned, transactional migration of its own release SHALL drop `messages` with its attachments, delete the provider-state and usage keys and credential fields, strip provider continuation, attachment and usage fields from in-app receipts and null provider conversation ids, keeping `coach_commands` change lists, `change_history` and `coach_plan_artifacts` (named exception, athlete 2026-11-30, #4404; no export).
+After the in-app Coach code is removed, a versioned, transactional migration of its own release SHALL delete the retired conversation data: `messages` with its attachments, provider state, usage and captured provider requests, the conversation text of in-app receipts, and provider conversation ids. It SHALL keep the `coach_commands` change lists, `change_history` and `coach_plan_artifacts` (named exception, athlete 2026-11-30, #4404; no export).
 
 #### Scenario: Populated upgrade from the baseline
 - **WHEN** a populated database at the frozen v26 baseline (or any accepted later schema) with messages, attachments, provider keys, usage, in-app and `mcp:` receipts and plan drafts is upgraded
-- **THEN** the current schema has no `messages` table and none of the retired keys or fields, every `coach_commands` row keeps its change list (an `mcp:` row is byte-identical), `change_history` and `coach_plan_artifacts` keep every row with `conversation_id` NULL, and undo of a pre-migration Coach turn still works
+- **THEN** the current schema has no `messages` table and none of the retired keys or fields, every `coach_commands` row keeps its change list (an `mcp:` row is byte-identical), `change_history` and `coach_plan_artifacts` keep every row, a `conversation_id` is NULL unless it starts with `mcp:`, undo of a pre-migration Coach turn still works, and an MCP-staged draft is still committed by its credential
+
+#### Scenario: In-app receipts keep only what undo needs
+- **WHEN** the migration rewrites a non-`mcp:` `coach_commands` receipt
+- **THEN** only its change summary and each step's tool, changes, record ids, snapshot and result status remain, and a `conversation_id` that does not start with `mcp:` is NULL
 
 #### Scenario: Failure rolls back
 - **WHEN** any statement of the migration step fails
