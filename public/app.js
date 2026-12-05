@@ -40,7 +40,8 @@ document.addEventListener("keydown", (event) => {
   if (!position || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return;
   if (event.target?.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open], [role='menu']:popover-open")) return;
   const link = document.querySelectorAll(".desktop-nav .nav-item")[Number(position) - 1];
-  if (!link) return;
+  // While the in-app Coach is off its hidden tab keeps Alt+1, which then does nothing (#4404).
+  if (!link || (link.dataset.route === "coach" && document.documentElement.classList.contains("coach-off"))) return;
   event.preventDefault();
   link.click();
 });

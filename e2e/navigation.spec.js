@@ -71,6 +71,14 @@ test("@responsive with the in-app Coach off the app opens on the Kalender and sh
   await page.goto("/#nutrition/products");
   await expect(page.locator("#nutritionProductManual")).toBeVisible();
   await expect(page.locator("#nutritionLabelButton")).toBeHidden();
+  // Alt+1 belongs to the hidden Coach tab: it keeps the view instead of jumping to the Kalender.
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Alt+Digit3");
+  await expect(page).toHaveURL(/#analysis/);
+  await page.keyboard.press("Alt+Digit1");
+  // A negative check: give a wrong jump the time a route change takes.
+  await page.waitForTimeout(500);
+  await expect(page).toHaveURL(/#analysis/);
   // A reload starts cold again: its first load must not read the chat either.
   await page.reload();
   await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
