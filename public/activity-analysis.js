@@ -479,7 +479,7 @@
     chevron.append(svgNode("path", { d: "M6 9l6 6 6-6" }));
     const folded = ok.length && h("details", "training-focus-details", h("summary", null, `${ok.length} ${ok.length === 1 ? "Prüfung" : "Prüfungen"} ok`, chevron), list(ok));
     const facts = (report?.facts || []).map(reportFact).filter(Boolean);
-    const parts = [list(notable), folded, list([...byVerdict("unknown"), ...byVerdict("not_applicable")]), facts.length ? h("dl", "activity-analysis-stats", facts) : null].filter(Boolean);
+    const parts = [list(notable), folded, list([...byVerdict("unknown"), ...byVerdict("not_applicable")]), facts.length ? h("dl", "activity-report-facts", facts) : null].filter(Boolean);
     if (!parts.length) return null;
     return h("section", { className: "activity-adherence", dataset: { section: "findings" }, "aria-label": "Befunde" },
       h("div", "activity-adherence-header", h("h4", null, "Befunde")), parts);
