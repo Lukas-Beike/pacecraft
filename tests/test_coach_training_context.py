@@ -166,6 +166,18 @@ class CoachTrainingContextServiceTests(unittest.TestCase):
             },
         )
 
+    def test_a_planned_row_names_its_tags_and_an_untagged_one_none(self):
+        # #4590: the Coach sees the control_run tag it must not set twice.
+        tagged = compact_coach_local_planned_workout(
+            {"id": "u", "date": "2026-12-01", "tags": ["control_run"]},
+            select=planning_context.selected,
+        )
+        self.assertEqual(["control_run"], tagged["tags"])
+        untagged = compact_coach_local_planned_workout(
+            {"id": "u", "date": "2026-12-01"}, select=planning_context.selected
+        )
+        self.assertNotIn("tags", untagged)
+
     def test_the_planning_reader_resolves_each_cap_on_the_units_date(self):
         capped = {
             "id": "u1",
