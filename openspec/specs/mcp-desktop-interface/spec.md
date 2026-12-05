@@ -334,7 +334,7 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_revoked_credential_writes_nothing`
 
 ### Requirement: MD13 MCP results under the client's output cap
-The system SHALL keep every MCP read result under 60,000 characters (about 20,000 tokens at 3 characters each, below Claude Code's default `MAX_MCP_OUTPUT_TOKENS` of 25,000), so a locked-down client that may not read spill files gets the whole answer; per-sample streams SHALL be omitted by default, every omitted part SHALL name the section and page that read it, and the in-app Coach's results SHALL stay unchanged (#4401).
+The system SHALL keep every MCP read result under 60,000 characters (about 20,000 tokens at 3 characters each, below Claude Code's default `MAX_MCP_OUTPUT_TOKENS` of 25,000), so a locked-down client that may not read spill files gets the whole answer; per-sample streams and the entries of a nutrition range SHALL be omitted by default (#4558), every omitted part SHALL name the section and page that read it, and the in-app Coach's results SHALL stay unchanged (#4401).
 
 #### Scenario: Session analysis under the cap
 - **WHEN** an MCP client reads the coaching context, the activity detail, the nutrition day and the training report of a long run with laps and fuelling
@@ -343,6 +343,10 @@ The system SHALL keep every MCP read result under 60,000 characters (about 20,00
 #### Scenario: Omitted part
 - **WHEN** a result would exceed the budget or holds a part read only on request
 - **THEN** that part is replaced by `{"omitted": true, "section": "<path>"}` and listed in `mcp_paging` with how to read it: the same tool and arguments plus `section` and, for a list, `page`
+
+#### Scenario: Nutrition range and energy windows
+- **WHEN** a client reads `read_nutrition` for a range of up to 31 days, or with `energy` true
+- **THEN** the range gives every day's totals in one result with each day's entries as an omitted section, and the energy read lists in `window_basis` each of the 12 windows' days, complete days, weigh-ins, weighed TDEE with its band or the reason it has none, the stores' deficit, and each source's raw total with its signed error against that TDEE, read-only for every scope
 
 #### Scenario: Pages of a list
 - **WHEN** a client reads a list section page by page
@@ -357,6 +361,8 @@ Evidence:
 - `backend/coach/mcp_surface.py:MCP_SIZE_NOTE`
 - `tests/test_mcp.py:ResultSizeTests.test_a_session_analysis_reads_every_fact_under_the_cap`
 - `tests/test_mcp.py:ResultSizeTests.test_large_parts_become_sections_with_pages`
+- `tests/test_mcp.py:ResultSizeTests.test_a_nutrition_range_gives_every_day_total_in_one_result`
+- `tests/test_energy_view.py:EnergyViewTests.test_a_window_without_an_estimate_has_no_error`
 
 ### Requirement: MD16 Task-keyed context packs
 The system SHALL offer every MCP credential the read tool `read_context_pack` with the tasks `session_analysis`, `week_planning`, `meals` and `checkin` (#4401, epic #4403): one deterministic pack per task from the app's local reads, with `pack_version`, the facts that task needs, and the tools that read more, at most 20,000 estimated tokens (60,000 characters at 3 per token) for a typical day, without an in-app Coach turn, request classification or `_request` envelope.

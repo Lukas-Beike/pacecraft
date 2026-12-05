@@ -453,6 +453,37 @@ class EnergyViewTests(unittest.TestCase):
         )
         km = row(view, "katch_mcardle")
         self.assertEqual([None, 11], km["errors_kcal"])
+        # Each window's basis, with the signed error the row's |error| hides
+        # (#4558): Katch-McArdle 2,688.8 - 2,700, Garmin 3,120 - 2,700.
+        old, latest = view["window_basis"]
+        self.assertEqual(
+            {
+                "end": "2026-11-07",
+                "days": 28,
+                "complete_days": 24,
+                "flagged_days": 2,
+                "weighins": 20,
+                "adaptive_tdee_kcal": None,
+                "adaptive_tdee_band_kcal": None,
+                "insufficient": "weighins",
+                "stable": True,
+                "deficit_kcal": None,
+                "deficit_band_kcal": None,
+            },
+            {k: v for k, v in old.items() if k != "sources"},
+        )
+        self.assertEqual(
+            {"total_kcal": 2689, "error_kcal": None}, old["sources"]["katch_mcardle"]
+        )
+        self.assertEqual(
+            (2700, 120),
+            (latest["adaptive_tdee_kcal"], latest["adaptive_tdee_band_kcal"]),
+        )
+        self.assertEqual(
+            {"total_kcal": 2689, "error_kcal": -11},
+            latest["sources"]["katch_mcardle"],
+        )
+        self.assertEqual(420, latest["sources"]["device"]["error_kcal"])
         self.assertEqual(11, km["mean_error_kcal"])
         self.assertEqual(["2026-11-07", "2026-11-14"], view["windows"])
         self.assertEqual(1, view["basis"]["windows_with_estimate"])

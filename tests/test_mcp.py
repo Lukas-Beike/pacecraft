@@ -1395,6 +1395,39 @@ class ResultSizeTests(unittest.TestCase):
             with self.subTest(section=section), self.assertRaises(AppError):
                 mcp_surface.bounded_result("x", result, section, page)
 
+    def test_a_nutrition_range_gives_every_day_total_in_one_result(self) -> None:
+        # #4558: a range's entries filled the pages one day each; its day
+        # totals come in one result and each day's entries by its section.
+        entry = {"id": "e", "name": "Haferflocken mit Skyr " * 10, "kcal": 400}
+        result = {
+            "ok": True,
+            "templates": [],
+            "summaries": [
+                {"date": f"2026-11-{day:02d}", "total_kcal": 2400, "entry_count": 40}
+                | {"entries": [entry] * 40}
+                for day in range(1, 31)
+            ],
+        }
+        bounded = mcp_surface.bounded_result("read_nutrition", result, None, None)
+        self.assertLessEqual(_chars(bounded), mcp_surface.RESULT_CHARS)
+        days = bounded["summaries"]
+        self.assertEqual(30, len(days))
+        self.assertEqual((2400, 40), (days[29]["total_kcal"], days[29]["entry_count"]))
+        self.assertEqual(
+            {"omitted": True, "section": "summaries.29.entries", "items": 40},
+            days[29]["entries"],
+        )
+        self.assertEqual(30, len(bounded["mcp_paging"]["omitted"]))
+        page = mcp_surface.bounded_result(
+            "read_nutrition", result, "summaries.29.entries", 1
+        )
+        self.assertEqual([entry] * 40, page["items"])
+        # One day's read keeps its entries.
+        day = {"ok": True, "entries": [entry] * 40}
+        self.assertIs(
+            day, mcp_surface.bounded_result("read_nutrition", day, None, None)
+        )
+
     def test_a_session_analysis_reads_every_fact_under_the_cap(self) -> None:
         import coach_live_eval
         from support import (

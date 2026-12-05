@@ -343,10 +343,12 @@ def read_skill_file(uri: Any) -> dict[str, Any]:
 # read by section and page. The in-app Coach reads the same tools unchanged.
 RESULT_CHARS = 60_000
 PAGE_CHARS = 30_000
-# Raw data a client reads only on request: per-sample streams. "*"
-# stands for every item of a list.
+# Raw data a client reads only on request: per-sample streams, and a range's
+# entries, so its day totals fit one result (#4558). "*" stands for every item
+# of a list.
 _DEFAULT_OMITTED: dict[str, tuple[tuple[str, ...], ...]] = {
     "get_activity_details": (("streams",),),
+    "read_nutrition": (("summaries", "*", "entries"),),
 }
 _PAGING_FIELDS: dict[str, Any] = {
     "section": {

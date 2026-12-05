@@ -611,6 +611,45 @@ def _window_predictions(
     return trend, bodies, predictions
 
 
+def _window_basis(
+    windows: Sequence[EnergyWindow], predictions: Mapping[str, Sequence[Prediction]]
+) -> list[dict[str, Any]]:
+    """Each window's basis, oldest first (#4558): its days, the weighed TDEE or
+    why there is none, the stores' deficit and every source's raw total with
+    its signed error against that TDEE, as the fit above compares them."""
+    basis = []
+    for index, w in enumerate(windows):
+        tdee, store = w.adaptive_tdee, w.store
+        sources = {}
+        for name, values in predictions.items():
+            total = values[index][2]
+            sources[name] = {
+                "total_kcal": _round(total),
+                "error_kcal": _round(total - tdee.kcal)
+                if total is not None and tdee is not None
+                else None,
+            }
+        basis.append(
+            {
+                "end": w.end.isoformat(),
+                "days": w.days,
+                "complete_days": w.complete_days,
+                "flagged_days": w.flagged_days,
+                "weighins": w.weighins,
+                "adaptive_tdee_kcal": _round(tdee.kcal) if tdee else None,
+                "adaptive_tdee_band_kcal": _round(tdee.band_kcal) if tdee else None,
+                "insufficient": w.insufficient,
+                "stable": w.stable,
+                "deficit_kcal": _round(-store.kcal_per_day) if store else None,
+                "deficit_band_kcal": _round(_deficit_t(w, store) * store.sd)
+                if store
+                else None,
+                "sources": sources,
+            }
+        )
+    return basis
+
+
 def energy_view(
     inputs: EnergyInputs,
     windows: Sequence[EnergyWindow],
@@ -752,6 +791,8 @@ def energy_view(
         "day": day_window.end.isoformat(),
         "day_partial": day_window.end > latest.end,
         "windows": [w.end.isoformat() for w in windows],
+        # Each window's days, weighed TDEE, deficit and source totals (#4558).
+        "window_basis": _window_basis(windows, predictions),
         "rows": rows,
         "best": best,
         # The one source the diary outlines, the goal prices and Verlauf's
