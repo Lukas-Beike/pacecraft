@@ -2198,7 +2198,7 @@ function energyGoalStrip(read) {
   const left = goal.remaining_kcal < 0 ? `${kcal(-goal.remaining_kcal)} über Ziel` : kcal(goal.remaining_kcal);
   const target = Math.max(goal.target_kcal, 1);
   const wording = { lose: "Defizit", build: "Überschuss" }[goal.goal];
-  const aim = ["Ziel heute", formatWhole(goal.target_kcal), wording && `(${formatWhole(goal.goal_kcal)} ${wording})`].filter(Boolean).join(" ");
+  const aim = ["Ziel heute", formatWhole(goal.target_kcal), wording && `(${formatWhole(goal.effective_kcal ?? goal.goal_kcal)} ${wording})`].filter(Boolean).join(" ");
   return h("div", { className: "energy-goal", dataset: { energyGoal: goal.goal } },
     h("p", null, h("span", null, "Offene Kalorien"), h("strong", null, left)),
     h("progress", { max: String(target), value: String(Math.min(goal.eaten_kcal, target)), "aria-label": "Gegessen von deinem Ziel" }),
@@ -2498,10 +2498,11 @@ function verlaufHead(title, period, info = []) {
 }
 
 // The distance of a balance per day to the energy goal, as the deficit card's (#3606): within 150 kcal
-// "near", within 350 "mid", else "far"; null without a goal or a balance.
+// "near", within 350 "mid", else "far"; null without a goal or a balance. The aim is the week's
+// effective mean where the read has one (#4580), else the set goal.
 function verlaufGoalDistance(balance, goal) {
   if (!goal || balance == null) return null;
-  const gap = (goal.goal === "build" ? balance : -balance) - goal.goal_kcal;
+  const gap = (goal.goal === "build" ? balance : -balance) - (goal.week?.mean_kcal ?? goal.effective_kcal ?? goal.goal_kcal);
   if (Math.abs(gap) <= 150) return "near";
   return Math.abs(gap) <= 350 ? "mid" : "far";
 }
@@ -2536,7 +2537,8 @@ function deficitGoalBar(card) {
   const goal = card.goal;
   if (!goal) return [];
   const sign = goal.goal === "build" ? -1 : 1;
-  const target = sign * goal.goal_kcal;
+  const aim = goal.effective_kcal ?? goal.goal_kcal;
+  const target = sign * aim;
   const low = card.deficit_kcal - card.band_kcal;
   const high = card.deficit_kcal + card.band_kcal;
   const min = Math.min(low, target) - 100;
@@ -2544,7 +2546,7 @@ function deficitGoalBar(card) {
   const at = (value) => `${((value - min) / (max - min)) * 100}%`;
   const mark = (className, left, width) => h("span", { className, style: width ? { left, width } : { left } });
   const noun = goal.goal === "build" ? "Überschuss" : "Defizit";
-  const label = goal.goal === "hold" ? "Ziel: Halten" : `Ziel: ${formatWhole(goal.goal_kcal)} kcal ${noun}`;
+  const label = goal.goal === "hold" ? "Ziel: Halten" : `Ziel: ${formatWhole(aim)} kcal ${noun}`;
   return [h("div", { className: "energy-deficit-bar", "aria-hidden": "true" },
     mark("energy-deficit-band", at(low), `calc(${at(high)} - ${at(low)})`),
     mark("energy-deficit-mark", at(card.deficit_kcal)),

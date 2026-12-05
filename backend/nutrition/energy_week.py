@@ -89,17 +89,20 @@ def week_days(day: date) -> list[date]:
 
 
 def read_protected_days(
-    db: Any, sources: EnergySources, day: date
+    db: Any, sources: EnergySources, *days: date
 ) -> dict[date, dict[str, Any]]:
-    """The protected days of the week of ``day`` from the plan and competitions."""
-    week = week_days(day)
-    # The next week too: its Monday decides the Sunday, and the week's longest
-    # session decides which units are key.
-    units = sources.key_units(db, week[0], week[-1] + timedelta(days=WEEK_DAYS))
-    competitions = sources.competition_days(
-        db, week[0], week[-1] + timedelta(days=max(COMPETITION_DAYS))
-    )
-    return protected_days(week, units, set(competitions))
+    """The protected days of the weeks of ``days`` from the plan and competitions."""
+    protected: dict[date, dict[str, Any]] = {}
+    for first in sorted({week_days(day)[0] for day in days}):
+        week = week_days(first)
+        # The next week too: its Monday decides the Sunday, and the week's longest
+        # session decides which units are key.
+        units = sources.key_units(db, week[0], week[-1] + timedelta(days=WEEK_DAYS))
+        competitions = sources.competition_days(
+            db, week[0], week[-1] + timedelta(days=max(COMPETITION_DAYS))
+        )
+        protected |= protected_days(week, units, set(competitions))
+    return protected
 
 
 def week_schedule(

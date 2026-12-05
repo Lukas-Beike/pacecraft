@@ -509,10 +509,11 @@ function nutritionMacroCard(week) {
 }
 
 // The goal as a balance per day: "Ziel −300" for a deficit, "Ziel +300" for a surplus, "Ziel 0" to hold.
+// A period is compared with the week's effective mean where the read has one (#4580), else the set goal.
 function nutritionGoalText(goal) {
   if (!goal) return null;
   if (goal.goal === "hold") return "Ziel 0";
-  return `Ziel ${goal.goal === "build" ? "+" : "−"}${formatWhole(goal.goal_kcal)}`;
+  return `Ziel ${goal.goal === "build" ? "+" : "−"}${formatWhole(goal.week?.mean_kcal ?? goal.effective_kcal ?? goal.goal_kcal)}`;
 }
 
 // "Bilanz": the mean balance per day as the hero, coloured by its distance to the goal (#3606),

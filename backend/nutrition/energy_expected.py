@@ -87,23 +87,6 @@ def planned_net_kcal(
     return total
 
 
-def usual_non_sport_kcal(
-    row: Mapping[str, Any] | None,
-    latest: EnergyWindow,
-    device: bool,
-    device_neat: float | None = None,
-) -> int | None:
-    """A day's energy without its sport on the outlined ``row``: the resting
-    energy, the learned term and the 28-day mean steps and digestion, as
-    ``expected_total_kcal`` takes them. None where any part is unknown."""
-    split = (row or {}).get("split")
-    neat = device_neat if device else latest.neat_kcal_raw
-    tef = 0.0 if device else latest.tef_kcal
-    if split is None or split["resting_kcal"] is None or neat is None or tef is None:
-        return None
-    return round(split["resting_kcal"] + (split.get("learned_kcal") or 0) + neat + tef)
-
-
 def expected_total_kcal(
     row: Mapping[str, Any] | None,
     latest: EnergyWindow,

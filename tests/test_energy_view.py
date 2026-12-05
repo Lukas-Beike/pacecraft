@@ -1341,6 +1341,49 @@ class WeekScheduleTests(unittest.TestCase):
             inputs(), [*windows()[:-1], latest], garmin(), day=END, goal=LOSE
         )
         self.assertEqual(("in", 500), (flat["deficit"]["goal"]["status"], flat["deficit"]["goal"]["effective_kcal"]))  # fmt: skip
+        # Verlauf renders the period's own card: the 28 days compare with the
+        # effective mean of today's week, the older diary day shown does not
+        # change it, and the longer period keeps the set goal.
+        older = energy_view(
+            inputs(), [*windows()[:-1], latest], garmin(), day=END - timedelta(days=14), goal=LOSE,
+            protected={WEEK[0]: KEY},
+        )  # fmt: skip
+        # The shown week is a flat one, held at the floor: 1,838.8 resting + 8
+        # learned + 250 + 250 - 2,040 = 307; today's week has Monday free of it,
+        # 6 x 307 / 7 = 263.
+        self.assertEqual(307, older["goal"]["effective_kcal"])
+        for shown in (view, older):
+            card = shown["fit_scale"]["28d"]["deficit"]["goal"]
+            self.assertEqual(
+                (500, 263, "over"),
+                (card["goal_kcal"], card["effective_kcal"], card["status"]),
+            )
+        longer = view["fit_scale"]["91d"]["deficit"]
+        if longer is not None:
+            self.assertEqual(500, longer["goal"]["effective_kcal"])
+
+    def test_the_floor_follows_the_latest_window_not_the_outlined_source(self) -> None:
+        # Garmin's total is nearest here, so the diary outlines the device; its
+        # everyday part holds the sessions of other days, so the floor reads the
+        # Katch-McArdle resting energy with the window's means as before: 299.
+        protected = {WEEK[0]: KEY}
+        shown = [
+            energy_view(
+                inputs(),
+                windows(),
+                garmin(total=2700.0),
+                day=day,
+                goal=LOSE,
+                protected=protected,
+            )
+            for day in (END, END - timedelta(days=2))
+        ]
+        self.assertEqual(["device", "device"], [view["outlined"] for view in shown])
+        for view in shown:
+            self.assertEqual(
+                ([0, 299, 299, 299, 299, 299, 299], True),
+                (deficits(view["goal"]["week"]), view["goal"]["week"]["capped"]),
+            )
 
     def test_the_reader_takes_the_week_from_the_plan_and_competitions(self) -> None:
         # DAY3 is Saturday 2026-10-03: a key session on Sunday protects it.
