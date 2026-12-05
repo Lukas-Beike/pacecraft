@@ -63,8 +63,15 @@ def _move_refusal(conflicts: list[dict[str, Any]]) -> AppError:
     return AppError(409, message, reason=open_event_reason(conflicts))
 
 
-# The keys that name or guard a change without changing content.
-_ENVELOPE_KEYS = {"action", "local_id", "expected_payload_hash"}
+# The keys that name or guard a change, or that an update never applies, without
+# changing content.
+_ENVELOPE_KEYS = {
+    "action",
+    "local_id",
+    "expected_payload_hash",
+    "rationale",
+    "plan_id",
+}
 
 
 def _is_focus_only(values: dict[str, Any]) -> bool:

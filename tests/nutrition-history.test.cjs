@@ -161,6 +161,19 @@ test("the Bilanz and Makros cards: hero by goal distance, three tiles, no empty 
   assert.equal(row.children[2].dataset.goalDistance, "near");
   assert.equal(textOf(row.children[2]), "-300");
   assert.deepEqual(ctx.nutritionChartDayRow({ ...day, balance_kcal: null }, 2300, lose).children[2].dataset, {});
+  // #4580: a period is compared with its own aim (`aim_kcal`, the 28 days' effective mean), and a day of
+  // today's week with its own deficit: a protected day (0) that met its target is "near", not "mid".
+  const scheduled = { ...lose, aim_kcal: 100, day_aims: { "2026-10-22": 0 } };
+  const aimed = ctx.nutritionBalanceCard(week(-8400, 28), scheduled).children[1];
+  assert.equal(aimed.dataset.goalDistance, "mid");
+  assert.equal(textOf(aimed), "-300 kcalØ pro TagZiel −100");
+  const rest = { ...day, balance_kcal: 0 };
+  assert.equal(ctx.nutritionChartDayRow(rest, 2300, scheduled).children[2].dataset.goalDistance, "near");
+  assert.equal(ctx.nutritionChartDayRow(rest, 2300, lose).children[2].dataset.goalDistance, "mid");
+  // A day outside the schedule keeps the set goal; a week row (no date) takes the period's aim.
+  assert.equal(ctx.nutritionChartDayRow({ ...rest, date: "2026-10-01" }, 2300, scheduled).children[2].dataset.goalDistance, "mid");
+  assert.equal(ctx.nutritionChartBalance(-300, scheduled).dataset.goalDistance, "mid");
+  assert.equal(ctx.nutritionChartBalance(-300, lose).dataset.goalDistance, "near");
 });
 
 // #3852: the energy read follows every change of the day's entries the read consumes, not only kcal.

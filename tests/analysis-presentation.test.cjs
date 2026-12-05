@@ -431,6 +431,9 @@ test("Verlauf's deficit card: hero, goal marker, boxes and text agree, measured 
   assert.equal(card.children[0].className, "verlauf-head");
   assert.match(textOf(card.children[1]), /^≈ 565 kcalpro Tag aus den Reserven330–800/);
   assert.equal(textOf(card.children[3]), "Ziel: 500 kcal Defizit · ✓ im Ziel");
+  // #4580: the goal marker and label take the effective aim (the 28 days' mean) where the read has one.
+  const aimed = energyDeficitCard({ rows, deficit: { ...measured, goal: { ...measured.goal, effective_kcal: 263, status: "over" } } });
+  assert.match(textOf(aimed.children[3]), /^Ziel: 263 kcal Defizit/);
   // #3596: the bar's span and markers carry their positions (330–800 with the goal 500 and the
   // estimate 565 on a 230–900 scale), on each element's own style, as a browser applies them.
   const [band, estimate, target] = card.children[2].children;

@@ -460,9 +460,10 @@ function nutritionChartSeries(day, [key, label, kind], scale) {
     track, h("span", null, amountText, coverage ? [h("br"), h("small", null, coverage)] : null));
 }
 
-// The day's balance, coloured by its distance to the energy goal (#3704).
-function nutritionChartBalance(balance, goal) {
-  const distance = verlaufGoalDistance(balance, goal);
+// The day's balance, coloured by its distance to the energy goal (#3704); a day of today's week
+// is compared with its own deficit (#4580).
+function nutritionChartBalance(balance, goal, date = null) {
+  const distance = verlaufGoalDistance(balance, goal, date);
   const text = balance == null ? "keine Daten" : nutritionWeekValue(balance, "kcal", true);
   return h("span", { className: "nutrition-week-chart-balance", "aria-label": `Bilanz: ${text}`, dataset: distance ? { goalDistance: distance } : {} },
     balance == null ? "–" : nutritionWeekValue(balance, "", true));
@@ -488,7 +489,7 @@ function nutritionChartDayRow(day, scale, goal = null) {
     ...[["intake_kcal", "Aufnahme", "intake"], ["expenditure_kcal", "Verbrauch", "expenditure"]].map((series) => nutritionChartSeries(day, series, scale)));
   return h("div", "nutrition-week-chart-day",
     h("strong", { "aria-label": (day.end_date && `${nutritionExpenditureDate(day.date)} bis ${nutritionExpenditureDate(day.end_date)}`) || null }, nutritionRowLabel(day)),
-    bars, nutritionChartBalance(day.balance_kcal, goal));
+    bars, nutritionChartBalance(day.balance_kcal, goal, day.end_date ? null : day.date));
 }
 
 const NUTRITION_WEEK_MACROS = [["Kohlenhydrate", "carbs_g"], ["Protein", "protein_g"], ["Fett", "fat_g"], ["Zucker", "sugar_g"], ["Salz", "salt_g"]];
@@ -509,11 +510,11 @@ function nutritionMacroCard(week) {
 }
 
 // The goal as a balance per day: "Ziel −300" for a deficit, "Ziel +300" for a surplus, "Ziel 0" to hold.
-// A period is compared with the week's effective mean where the read has one (#4580), else the set goal.
+// A period shows its own aim (`aim_kcal`, from its fit scale, #4580), else the set goal.
 function nutritionGoalText(goal) {
   if (!goal) return null;
   if (goal.goal === "hold") return "Ziel 0";
-  return `Ziel ${goal.goal === "build" ? "+" : "−"}${formatWhole(goal.week?.mean_kcal ?? goal.effective_kcal ?? goal.goal_kcal)}`;
+  return `Ziel ${goal.goal === "build" ? "+" : "−"}${formatWhole(goal.aim_kcal ?? goal.goal_kcal)}`;
 }
 
 // "Bilanz": the mean balance per day as the hero, coloured by its distance to the goal (#3606),
@@ -538,7 +539,9 @@ function nutritionBalanceCard(week, goal) {
 
 // The parts that depend on the energy goal, drawn again when the read that holds it arrives.
 function renderNutritionGoalParts(week) {
-  const goal = energyRead?.goal || null;
+  // The period's aim and, for the 28 days, each day of today's week's own deficit come from its fit scale (#4580).
+  const fit = energyRead?.fit_scale?.[verlaufPeriod().key];
+  const goal = energyRead?.goal ? { ...energyRead.goal, aim_kcal: fit?.goal_aim_kcal, day_aims: fit?.goal_days } : null;
   document.querySelector("#nutritionWeekBalance").replaceChildren(nutritionBalanceCard(week, goal));
   const chartDays = nutritionChartDays(week.days);
   const scale = Math.max(1, ...chartDays.flatMap((day) => [day.intake_kcal, day.expenditure_kcal].filter((value) => Number.isFinite(value) && value >= 0)));

@@ -510,9 +510,14 @@ else null), `outlined` (`best`, else the source with the lowest
 Verlauf names for every period, #3613), `fit` (`shared_windows`, `windows`, `min_windows`,
 `reference_band_kcal`), `fit_scale` (Verlauf's periods `28d`, `91d`,
 `182d` and `365d`, #3704: `days`, `own_days`, `span_start`, `span_end`, `own_kcal`,
-`own_band_kcal`, `sources`, `weeks`, `weeks_with_data` and `deficit`, the
+`own_band_kcal`, `sources`, `weeks`, `weeks_with_data`, `deficit`, the
 deficit card of that period with the fields below, null when its weigh-ins
-do not suffice), `strength` (the day's strength sessions with `rpe`, local first, the
+do not suffice, `goal_aim_kcal`, the kcal per day the period's balance is
+compared with, even without a deficit card: with the goal `lose` the
+effective mean of today's week for `28d`, else the set `goal_kcal`, null
+without a goal, and `goal_days`, for `28d` with the goal `lose` the
+effective deficit of each day of today's week by date, else null; #4580),
+`strength` (the day's strength sessions with `rpe`, local first, the
 `met` it set and `kcal`, #3530), `flagged` (meals marked as estimated: `days` in
 the latest window, `unflagged` from the latest window without any
 flagged day or null, `corrected` with the learned per-entry correction
@@ -571,8 +576,9 @@ overlapping windows contradict each other, #3614), `total_kcal` (the window's
 expenditure, null without enough logged meals) with
 `expenditure_missing` (then its reason, such as `intake_days`, else
 null), `device_total_kcal` and `goal` (`goal`, `goal_kcal`, `effective_kcal`
-(the aim: the shown week's `mean_kcal` with the goal `lose`, else
-`goal_kcal`; #4580) and
+(the aim: with the goal `lose` the effective mean of today's week for the
+28 days, whichever day is shown, the set `goal_kcal` for longer periods
+and for other goals; #4580) and
 `status` `in` within 150 kcal per day of the aim either way, else
 `under` or `over`, and `distance` `near` (within 150), `mid` (within
 350) or `far` (#3606); null without a goal), `estimated_intake` (#3604;

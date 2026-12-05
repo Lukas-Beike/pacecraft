@@ -2498,11 +2498,12 @@ function verlaufHead(title, period, info = []) {
 }
 
 // The distance of a balance per day to the energy goal, as the deficit card's (#3606): within 150 kcal
-// "near", within 350 "mid", else "far"; null without a goal or a balance. The aim is the week's
-// effective mean where the read has one (#4580), else the set goal.
-function verlaufGoalDistance(balance, goal) {
+// "near", within 350 "mid", else "far"; null without a goal or a balance. The aim of a day (`date`) is
+// its own deficit from the 28 days' schedule, else the set goal; of a period its `aim_kcal` (#4580).
+function verlaufGoalDistance(balance, goal, date = null) {
   if (!goal || balance == null) return null;
-  const gap = (goal.goal === "build" ? balance : -balance) - (goal.week?.mean_kcal ?? goal.effective_kcal ?? goal.goal_kcal);
+  const aim = date ? (goal.day_aims?.[date] ?? goal.goal_kcal) : (goal.aim_kcal ?? goal.goal_kcal);
+  const gap = (goal.goal === "build" ? balance : -balance) - aim;
   if (Math.abs(gap) <= 150) return "near";
   return Math.abs(gap) <= 350 ? "mid" : "far";
 }

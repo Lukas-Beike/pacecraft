@@ -244,6 +244,14 @@ class PlannedUnitEditServiceTests(unittest.TestCase):
         self.assertEqual(("synced", 0), (row["sync_state"], row["sync_dirty"]))
         self.assertEqual("endurance", json.loads(row["payload"])["session_focus"])
 
+        # A rationale or plan id on the change is never applied by an update.
+        self.planned.update(
+            local_id, {"key_session": False, "rationale": "Grund", "plan_id": "p"}
+        )
+        row = stored()
+        self.assertEqual(("synced", 0), (row["sync_state"], row["sync_dirty"]))
+        self.assertNotEqual("Grund", json.loads(row["payload"]).get("rationale"))
+
         # Content beside the field is a change the provider must be offered.
         self.service.update(
             local_id,

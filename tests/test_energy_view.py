@@ -1361,6 +1361,27 @@ class WeekScheduleTests(unittest.TestCase):
         longer = view["fit_scale"]["91d"]["deficit"]
         if longer is not None:
             self.assertEqual(500, longer["goal"]["effective_kcal"])
+        # The balance of a period is compared with `goal_aim_kcal`, also without
+        # a deficit card: 263 for the 28 days, the set 500 for 91; the day
+        # rows of today's week with their own deficit.
+        for shown in (view, older):
+            fit = shown["fit_scale"]
+            self.assertEqual((263, 500), tuple(fit[k]["goal_aim_kcal"] for k in fit))
+            self.assertEqual(
+                {
+                    day.isoformat(): kcal
+                    for day, kcal in zip(WEEK, [0, 307, 307, 307, 307, 307, 307])
+                },
+                fit["28d"]["goal_days"],
+            )
+            self.assertIsNone(fit["91d"]["goal_days"])
+        bare = energy_view(
+            inputs(), windows(), garmin(), day=END, goal=LOSE, protected={WEEK[0]: KEY}
+        )
+        self.assertIsNone(bare["fit_scale"]["28d"]["deficit"])
+        self.assertEqual(256, bare["fit_scale"]["28d"]["goal_aim_kcal"])
+        none = energy_view(inputs(), windows(), garmin(), day=END)["fit_scale"]["28d"]
+        self.assertEqual((None, None), (none["goal_aim_kcal"], none["goal_days"]))
 
     def test_the_floor_follows_the_latest_window_not_the_outlined_source(self) -> None:
         # Garmin's total is nearest here, so the diary outlines the device; its

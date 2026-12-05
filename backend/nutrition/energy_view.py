@@ -1545,6 +1545,11 @@ def _fit_scale(
         }
     )
     tdee = own.adaptive_tdee
+    scheduled = week if days == latest.days else None
+    kind, set_kcal = _set_goal(goal)
+    aim_kcal = set_kcal if kind else None
+    if scheduled is not None:
+        aim_kcal = scheduled["mean_kcal"]
     return {
         "days": days,
         "own_days": own.days,
@@ -1562,8 +1567,14 @@ def _fit_scale(
             goal,
             _short_edges(inputs, deficit_window),
             inputs,
-            week if days == latest.days else None,
+            scheduled,
         ),
+        # What the period's balance is compared with, whether or not the card
+        # exists, and the 28 days' day rows' own deficits (#4580).
+        "goal_aim_kcal": aim_kcal,
+        "goal_days": None
+        if scheduled is None
+        else {d["date"]: d["deficit_kcal"] for d in scheduled["days"]},
     }
 
 
