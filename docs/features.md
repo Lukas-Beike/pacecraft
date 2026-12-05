@@ -184,7 +184,7 @@
   AI estimates and Intervals.icu values are never sent.
   Baselines survive restarts and backup/restore in the existing encrypted database; no schema change is needed.
   The Coach has no metric export tool.
-- **Illness Pause Synchronization**: Explicit synchronization of confirmed illness pauses to Intervals.icu as `SICK` calendar events only upon dedicated athlete request.
+- **Illness Pause Synchronization**: Explicit synchronization of confirmed illness pauses to Intervals.icu as `SICK` calendar events only upon dedicated athlete request. In the calendar, the card "Plananpassung" of an illness pause offers the switch "Auch an Intervals.icu senden" (off by default) before "Übernehmen"; with it on, applying sends the pause days once after the local apply committed, the receipt names the days sent, and a failed send keeps the apply (#4646).
 - **Competition Sync**: Local competitions (dates, priorities A/B/C, target sports, goal times) are pushed to Intervals.icu on explicit synchronization; remote values never overwrite a clean local row. "Wettkämpfe senden" in the Intervals.icu card under Mehr > Anbindungen runs that sync once, removals included; nothing runs without the press (#3881).
 
 ## Garmin Connect Integration & Health Metrics

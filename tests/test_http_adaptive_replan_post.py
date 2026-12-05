@@ -37,7 +37,7 @@ class AdaptiveReplanPostRoutesTests(unittest.TestCase):
         self.assertEqual("confirmation_required", raised.exception.reason)
         self.service.apply.assert_not_called()
 
-        def applied(*_args):
+        def applied(*_args, **_kwargs):
             changes = change_history._collected_changes.get()
             changes.append(
                 {"id": "c1", "entity_type": "planned_unit", "after_hash": "h1"}
@@ -58,7 +58,10 @@ class AdaptiveReplanPostRoutesTests(unittest.TestCase):
             },
         )
 
-        self.service.apply.assert_called_once_with(ID, ["illness_hard"])
+        # Without the switch the route never asks for the Intervals.icu write.
+        self.service.apply.assert_called_once_with(
+            ID, ["illness_hard"], sync_illness_to_intervals=False
+        )
         self.assertEqual(
             (
                 200,
@@ -67,6 +70,35 @@ class AdaptiveReplanPostRoutesTests(unittest.TestCase):
             ),
             (status, body["updated"], body["changes"]),
         )
+
+    def test_the_athletes_switch_reaches_the_service_and_only_as_a_boolean(
+        self,
+    ) -> None:
+        # #4646: the Intervals.icu write of an illness pause is the explicit field.
+        path = "/api/planning/replan/apply"
+        self.service.apply.return_value = {"status": "ok", "id": ID, "updated": 1}
+
+        self.post(
+            path,
+            {"adjustment_id": ID, "confirmed": True, "sync_illness_to_intervals": True},
+        )
+        self.service.apply.assert_called_once_with(
+            ID, None, sync_illness_to_intervals=True
+        )
+
+        self.service.apply.reset_mock()
+        for value in ("true", 1, None, [], {"on": True}):
+            with self.assertRaises(AppError) as raised:
+                self.post(
+                    path,
+                    {
+                        "adjustment_id": ID,
+                        "confirmed": True,
+                        "sync_illness_to_intervals": value,
+                    },
+                )
+            self.assertEqual(400, raised.exception.status)
+        self.service.apply.assert_not_called()
 
     def test_a_fresh_preview_is_computed_on_request(self) -> None:
         # #4404 G10: "Plan prüfen" recalculates the preview; nothing is applied.

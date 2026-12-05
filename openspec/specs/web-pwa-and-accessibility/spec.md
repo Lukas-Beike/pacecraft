@@ -383,7 +383,11 @@ The client SHALL present domain-provided planning, performance, activity, and eq
 
 #### Scenario: Apply a shown replan preview
 - **WHEN** a stored adaptive preview with changes exists
-- **THEN** a card "Plananpassung" above the week lists each changed unit with its day and before and after ("Grundlage 60 min → 40 min") and, for an illness pause, that applying records today's check-in as ill; "Übernehmen" posts `confirmed` and the preview id to `POST /api/planning/replan/apply`, the Coach's local apply under the plan checks (an illness check offers "Trotzdem übernehmen"), and the receipt "Angepasst: n Einheiten" offers "Rückgängig" for all changes at once (`POST /api/change-history/undo-batch`); "Verwerfen" hides it until a newer preview; nothing is written remotely, the Intervals.icu entry of an illness pause stays with the named sync.
+- **THEN** a card "Plananpassung" above the week lists each changed unit with its day and before and after ("Grundlage 60 min → 40 min") and, for an illness pause, that applying records today's check-in as ill; "Übernehmen" posts `confirmed` and the preview id to `POST /api/planning/replan/apply`, the Coach's local apply under the plan checks (an illness check offers "Trotzdem übernehmen"), and the receipt "Angepasst: n Einheiten" offers "Rückgängig" for all changes at once (`POST /api/change-history/undo-batch`); "Verwerfen" hides it until a newer preview; nothing is written remotely unless the switch of an illness pause is on (next scenario).
+
+#### Scenario: Send an illness pause to Intervals.icu with the replan
+- **WHEN** the shown replan pauses for illness (an illness pause not yet approved)
+- **THEN** the card offers the switch "Auch an Intervals.icu senden" above "Übernehmen", off by default and absent without such a pause; with it on, "Übernehmen" adds `sync_illness_to_intervals: true` (a boolean, anything else is 400) to `POST /api/planning/replan/apply`, which writes the pause days as SICK events through the same illness-pause sync the MCP `apply_adaptive_replan` uses, once, after the local apply committed (a failed write keeps the apply and the receipt says the send failed); the receipt names the days sent ("Krankheitspause an Intervals.icu gesendet: 3 Tage (07.12.–09.12.)"); with the switch off no request to Intervals.icu is made (#4646)
 
 #### Scenario: Ask for a fresh replan preview
 - **WHEN** the athlete taps "Plan prüfen" on the card "Plananpassung" under the calendar while no preview is open, or "Neu prüfen" beside "Übernehmen" on a shown preview
@@ -454,6 +458,7 @@ Evidence:
 - `e2e/calendar-detail-pane.spec.js::@responsive Mit Coach besprechen puts the planned unit into the Coach field without sending`
 - `e2e/unit-editor.spec.js::@responsive the calendar edits and archives a unit`
 - `e2e/unit-editor.spec.js::@responsive the calendar applies a shown replan preview and Rückgängig takes it back as one batch`
+- `e2e/unit-editor.spec.js::@responsive the replan card of an illness pause sends it to Intervals.icu only with its switch`
 - `e2e/calendar-detail-pane.spec.js::@responsive Verschieben moves a planned unit to a tapped day and Rückgängig puts it back`
 - `e2e/calendar-week-compact.spec.js::@responsive compact calendar week shows one week, groups repeats and keeps one conflict style`
 - `e2e/calendar-week-compact.spec.js::@responsive the Monat switch shows the month grid and the calendar returns to the week`

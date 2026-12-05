@@ -1,15 +1,17 @@
-"""The athlete's apply of the shown adaptive replan preview (#4020)."""
+"""The athlete's apply of the shown adaptive replan preview (#4020, #4646)."""
 
 from __future__ import annotations
 
 import unittest
 from contextlib import contextmanager
+from datetime import date
 from unittest.mock import Mock
 
 from backend.errors import AppError
 from backend.planning import plan_checks
 from backend.planning.adaptive_replan_action import AdaptiveReplanActionService
 from backend.planning.plan_guard_service import PlanCheckError
+from backend.sync.adaptive import IllnessPauseSyncService
 
 ID = "12345678-1234-5678-1234-567812345678"
 
@@ -42,6 +44,35 @@ class AdaptiveReplanActionTests(unittest.TestCase):
             lambda: self.guard,
         )
 
+    def real_sync_service(self, writer: Mock) -> AdaptiveReplanActionService:
+        """The action over the real illness sync, as the MCP apply uses it."""
+        applied = {
+            "status": "applied",
+            "id": ID,
+            "stale": [],
+            "updated": 3,
+            "updated_checkins": 1,
+            "illness_pause": {
+                "start_date": "2026-12-07",
+                "end_date": "2026-12-09",
+                "illness": "Grippe",
+            },
+        }
+        self.marked = Mock(latest_preview=Mock(return_value=None))
+        self.marked.status.return_value = {}
+        real = IllnessPauseSyncService(
+            Mock(intervals_api_key="key"),
+            writer,
+            adaptive_replan_apply_service=Mock(apply=Mock(return_value=applied)),
+            competition_service=Mock(list=Mock(return_value=[])),
+            adaptive_replan_preview_service=self.marked,
+            redactor=Mock(redact_text=lambda text: text),
+            today=lambda: date(2026, 12, 5),
+        )
+        return AdaptiveReplanActionService(
+            self.manager, lambda: self.previews, lambda: real, lambda: self.guard
+        )
+
     def test_apply_runs_the_local_apply_under_the_plan_checks_and_never_syncs(
         self,
     ) -> None:
@@ -51,14 +82,64 @@ class AdaptiveReplanActionTests(unittest.TestCase):
         self.guard.verify.assert_called_once_with(
             [], ["illness_hard"], inherited=plan_checks.REQUIRED_CODES
         )
-        # The Intervals.icu write of an illness pause stays with the named sync.
+        # Without the athlete's switch nothing is written to Intervals.icu.
         self.sync.complete.assert_called_once_with(
             {"status": "applied", "id": ID}, sync_illness_to_intervals=False
         )
+        self.sync.sync.assert_not_called()
         self.assertEqual(
             ("ok", [{"code": "load_spike"}]),
             (result["status"], result["plan_check_notes"]),
         )
+
+    def test_the_switch_sends_the_pause_after_the_local_apply_committed(self) -> None:
+        order: list[str] = []
+        self.sync.apply_local.side_effect = lambda _id: (
+            order.append(f"local:{self.manager.entered}")
+            or {"status": "applied", "id": ID}
+        )
+        self.sync.complete.side_effect = lambda *_a, **_k: (
+            order.append("complete") or {"status": "ok", "id": ID}
+        )
+
+        self.service.apply(ID, sync_illness_to_intervals=True)
+
+        self.sync.complete.assert_called_once_with(
+            {"status": "applied", "id": ID}, sync_illness_to_intervals=True
+        )
+        self.assertEqual(["local:1", "complete"], order)
+
+    def test_the_real_sync_writes_the_pause_days_once_and_off_never_calls_the_writer(
+        self,
+    ) -> None:
+        writer = Mock()
+        writer.upsert_calendar_events.side_effect = lambda events: events
+        service = self.real_sync_service(writer)
+
+        off = service.apply(ID)
+        writer.upsert_calendar_events.assert_not_called()
+        self.assertIsNone(off["intervals_sync"])
+
+        on = service.apply(ID, sync_illness_to_intervals=True)
+        writer.upsert_calendar_events.assert_called_once()
+        self.assertEqual(
+            ("ok", 3), (on["intervals_sync"]["status"], on["intervals_sync"]["synced"])
+        )
+        self.marked.mark_pause_synced.assert_called_once_with(ID)
+
+    def test_a_failed_remote_write_keeps_the_apply(self) -> None:
+        writer = Mock()
+        writer.upsert_calendar_events.side_effect = RuntimeError("remote down")
+
+        result = self.real_sync_service(writer).apply(
+            ID, sync_illness_to_intervals=True
+        )
+
+        self.assertEqual(
+            ("ok", 3, "error"),
+            (result["status"], result["updated"], result["intervals_sync"]["status"]),
+        )
+        self.marked.mark_pause_synced.assert_not_called()
 
     def test_only_the_latest_shown_preview_can_be_applied(self) -> None:
         for latest in (

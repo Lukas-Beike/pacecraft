@@ -58,25 +58,36 @@ class AdaptiveReplanPostRoutes:
         handler.send_json(200, self._preview_service().preview())
 
     def _apply(self, handler: Any, _request: RouteRequest) -> None:
-        """Apply the shown preview to future local units; nothing is written remotely.
+        """Apply the shown preview to future local units; remote only with `sync_illness_to_intervals`.
 
         Request: JSON body `{"adjustment_id": string, "confirmed": true,
-        "accept_plan_findings": [string]}` (the codes of blocking plan checks the
-        athlete accepts, `illness_hard`). During an illness pause applying also
-        records today's check-in as ill; the Intervals.icu entry of the pause goes
-        only with the athlete's named sync.
+        "accept_plan_findings": [string], "sync_illness_to_intervals": boolean}`
+        (the codes of blocking plan checks the athlete accepts, `illness_hard`).
+        During an illness pause applying also records today's check-in as ill;
+        the Intervals.icu entries of the pause days are written only with
+        `sync_illness_to_intervals: true` (default false), once the local apply
+        committed, so a failed write keeps the apply.
 
         Response: 200 `{"status", "id", "updated", "updated_checkins", "stale",
-        "illness_pause", "planning", "plan_check_notes", "changes"}`; `changes` is
-        one undo batch for `POST /api/change-history/undo-batch`.
+        "illness_pause", "intervals_sync", "planning", "plan_check_notes",
+        "changes"}`; `intervals_sync` is null without the sync, else
+        `{"status": "ok", "synced": days}` or `{"status": "error", "error"}`;
+        `changes` is one undo batch for `POST /api/change-history/undo-batch`.
 
         Errors: 409 `confirmation_required` without `confirmed: true`; 409
         `preview_outdated` when a newer preview replaced it; 409 `illness_hard` for
         a hard or long unit within days of a reported illness; 400 for an id that
-        is no UUID; 404 "Plananpassung nicht gefunden.".
+        is no UUID or a `sync_illness_to_intervals` that is no boolean; 404
+        "Plananpassung nicht gefunden.".
         """
         payload = _read_fields(
-            handler, {"adjustment_id", "confirmed", "accept_plan_findings"}
+            handler,
+            {
+                "adjustment_id",
+                "confirmed",
+                "accept_plan_findings",
+                "sync_illness_to_intervals",
+            },
         )
         if payload.get("confirmed") is not True:
             raise AppError(
@@ -84,12 +95,18 @@ class AdaptiveReplanPostRoutes:
                 "Das Übernehmen muss bestätigt werden.",
                 reason="confirmation_required",
             )
+        sync_illness = payload.get("sync_illness_to_intervals", False)
+        if not isinstance(sync_illness, bool):
+            raise AppError(
+                400, "Das Senden an Intervals.icu muss true oder false sein."
+            )
         accept = payload.get("accept_plan_findings")
         try:
             with change_history.collect_changes() as changes:
                 result = self._replan_service().apply(
                     payload.get("adjustment_id"),
                     accept if isinstance(accept, list) else None,
+                    sync_illness_to_intervals=sync_illness,
                 )
         except PlanCheckError as error:
             if {item["code"] for item in error.findings} != {"illness_hard"}:

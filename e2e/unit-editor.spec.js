@@ -294,6 +294,39 @@ test("@responsive the calendar applies a shown replan preview and Rückgängig t
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
+// #4646: an illness pause reaches Intervals.icu only with the switch on the card; the receipt names the days sent.
+test("@responsive the replan card of an illness pause sends it to Intervals.icu only with its switch", async ({ page, request }) => {
+  test.setTimeout(180_000);
+  const posts = [];
+  await page.route("**/api/planning/replan/apply", async (route) => {
+    posts.push(route.request().postDataJSON());
+    const pause = { approved: true, start_date: "2026-12-07", end_date: "2026-12-09" };
+    await route.fulfill({ json: { status: "ok", id: "p1", updated: 1, illness_pause: pause, intervals_sync: { status: "ok", synced: 3 }, plan_check_notes: [], changes: [] } });
+  });
+  await openApp(page, request, "/#plan/overview");
+  const day = new Date(Date.parse(`${todayIn("UTC")}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  await page.evaluate((date) => {
+    state.data.planning = { ...state.data.planning, latest_replan: {
+      id: "p1", status: "preview",
+      illness_pause: { approved: false, start_date: date, end_date: date },
+      changes: [{ date, name: "Lauf", blocking_triggers: ["illness"], before: { duration_minutes: 55 }, after: { duration_minutes: 0 } }],
+    } };
+    globalThis.load = async () => renderPlanned(state.data.training_calendar);
+    renderPlanned(state.data.training_calendar);
+  }, day);
+  const card = page.locator(".planned-replan");
+  const send = card.getByLabel("Auch an Intervals.icu senden");
+  await expect(send).not.toBeChecked();
+  await send.check();
+  await expect(send).toBeChecked();
+  await card.getByRole("button", { name: "Übernehmen" }).click();
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]).toEqual({ adjustment_id: "p1", confirmed: true, sync_illness_to_intervals: true });
+  await expect(page.locator("#plannedCalendar .planned-move-status").first()).toContainText("Krankheitspause an Intervals.icu gesendet: 3 Tage");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 // #4404 G10: "Plan prüfen" asks for a fresh preview without the Coach; "Neu prüfen" recomputes a shown one.
 test("@responsive the calendar asks for a fresh replan preview with Plan prüfen and Neu prüfen", async ({ page, request }) => {
   test.setTimeout(180_000);
