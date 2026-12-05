@@ -79,7 +79,7 @@
         ]
       },
       {
-        "matcher": "mcp__t3-code__t3_thread_launch|mcp__t3-code__create_threads|mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_configure",
+        "matcher": "mcp__t3-code__t3_thread_launch|mcp__t3-code__create_threads|mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_configure|mcp__t3-code__t3_project_create|mcp__t3-code__t3_project_update|Agent",
         "hooks": [
           {
             "type": "command",

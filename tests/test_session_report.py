@@ -1781,7 +1781,7 @@ class FindingLabelTests(unittest.TestCase):
         source = Path(__file__).resolve().parents[1] / "public" / "activity-analysis.js"
         text = source.read_text(encoding="utf-8")
         labels = text.split("const REPORT_LABELS = {")[1].split("\n  };")[0]
-        labelled = set(re.findall(r"(\w+): \"", labels))
+        labelled = set(re.findall(r"\b(\w{1,60}): \"", labels))
         ids = set(session_report_module._WEIGHT) | session_report_module.FACT_IDS
         self.assertEqual(sorted(ids - labelled), [])
         self.assertEqual(sorted(labelled - ids), [])
