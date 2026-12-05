@@ -45,6 +45,12 @@ every named number the code fixes. A test fails when it is out of date.
 | `BODY_PERIODS` | `(28, 91)` | `backend/performance/body.py` | The periods of the base read; a longer one is read on demand with its own span. |
 | `ENTERED_LABEL` | `'eingetragen'` | `backend/performance/body.py` | The source of one day's value in the merged body series (#3464). |
 | `SKINFOLD_LABEL` | `'Hautfalten'` | `backend/performance/body.py` | The profile's earlier body fat values are 3-site skinfolds (#3557, #3569). |
+| `FEEDBACK_DAYS` | `7` | `backend/performance/briefing.py` | Sessions without feedback count from this many days back, today included. |
+| `PUSH_DAYS` | `14` | `backend/performance/briefing.py` | The units a Garmin push covers (the app sends the next 14 days). |
+| `SAMPLES` | `5` | `backend/performance/briefing.py` |  |
+| `PRODUCT_LIMIT` | `50` | `backend/performance/briefing.py` | list_incomplete_nutrition_products answers at most this many products. |
+| `NOT_COVERED_ANALYSIS` | `'No source lists which sessions lack an analysis; read the session with get_activity_details.'` | `backend/performance/briefing.py` |  |
+| `KINDS` | `('sessions_without_feedback', 'session_analysis', 'missed_units', 'moved_units', 'threshold_offer... (sha256 e4cfe75f)` | `backend/performance/briefing.py` |  |
 | `WINDOW_DAYS` | `91` | `backend/performance/canonical_body.py` | The base read serves 4 Wochen and 3 Monate; a longer period reads its own span. |
 | `WEIGHT_LOOKBACK_DAYS` | `7` | `backend/performance/canonical_body.py` | The weight quotient looks back 7 days before the chart window. |
 | `WEIGHT_BOUNDS` | `(30.0, 300.0)` | `backend/performance/canonical_body.py` |  |

@@ -57,6 +57,7 @@ handler's docstring. Regenerate it with
 | PUT | `/api/body/weight` | Session + CSRF | before access | Save one weight the athlete entered; one of the same day is replaced. |
 | PUT | `/api/body/weight/remove` | Session + CSRF | before access | Remove the entered weight of one day. |
 | GET | `/api/bootstrap` | Session | no | Initial authenticated client state. |
+| GET | `/api/briefing` | Session | no | What needs the athlete's attention now, the list the calendar shows as "Offen" (#4585). A read; nothing is written or sent, no model runs. |
 | GET | `/api/change-history` | Session | no | One newest-first page of the local change history. |
 | POST | `/api/change-history/undo` | Session + CSRF | after access | Apply an undo from the change history. |
 | POST | `/api/change-history/undo-batch` | Session + CSRF | after access | Undo the changes of one write together, as a period replacement returns them. |
@@ -731,6 +732,22 @@ keys include `state_versions`, `app`, `messages`, `planned`, `calendar`,
 `thinking_level`, `configured`, `credentials`, `usage` and
 `provider_status`. Lists that have their own route (`library`,
 `activities`, `checkins`) are empty.
+
+Errors: none beyond the common ones.
+
+### `GET /api/briefing`
+
+Request: no parameters.
+
+Response: 200 `{"as_of", "open_kinds", "items"}`. `items` holds each kind
+(`sessions_without_feedback`, `session_analysis`, `missed_units`,
+`moved_units`, `threshold_offers`, `stale_thresholds`, `infection_hint`,
+`sync_conflicts`, `failed_jobs`, `units_not_pushed`, `incomplete_products`,
+`energy_gaps`, `maintenance_due`) as `{"status", "count", "samples",
+"read", "screen"}`: `status` `ok`, `not_covered` (no source answers the
+kind) or `unavailable` (its source failed), both without a count and
+never zero; `samples` at most 5 identifiers; `screen` the route hash that
+owns the kind; `open_kinds` the kinds with a count above zero.
 
 Errors: none beyond the common ones.
 

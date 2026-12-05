@@ -30,7 +30,7 @@ from backend.coach.mcp_credentials import (
     McpWrongPeer,
     stored_scope_counts,
 )
-from backend.coach.mcp_packs import _CONTEXT, McpContextPacks
+from backend.coach.mcp_packs import _CONTEXT, McpContextPacks, read_briefing
 from backend.coach.playbooks import nutrition_playbook, playbook_for
 from backend.coach.tool_specs import (
     MCP_SCOPES,
@@ -46,6 +46,7 @@ from backend.http_api import wiring
 from backend.http_api.mcp import McpRoutes, default_gateways
 from backend.http_api.rate_limit import RateLimiter
 from backend.http_api.route_table import Access, Route
+from backend.performance.briefing import KINDS, BriefingSources
 from backend.provider_credentials import CREDENTIAL_KV_KEYS, MCP_CREDENTIALS_KEY
 
 PASSWORD = "fake-app-password-1234"
@@ -631,7 +632,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "11"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "12"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
@@ -647,12 +648,13 @@ class SurfaceTests(unittest.TestCase):
             "progress-review": playbook_for("progress_review"),
             "week-adjustment": playbook_for("adjust_week").split("- If an event")[0],
             "race-week": playbook_for("adjust_week").split("- If an event")[0],
+            "briefing": mcp_surface._BRIEFING_RULES,
         }
         for name, source in sources.items():
             with self.subTest(skill=name):
                 text = mcp_surface.read_skill_file(f"skill://{name}/SKILL.md")["text"]
                 self.assertTrue(text.startswith(f"---\nname: {name}\ndescription: "))
-                self.assertIn('metadata:\n  version: "11"\n---', text)
+                self.assertIn('metadata:\n  version: "12"\n---', text)
                 self.assertIn("Start with read_context_pack and task ", text)
                 self.assertIn(source, text)
                 rules = mcp_surface.read_skill_file(f"skill://{name}/coach-rules.md")[
@@ -1027,6 +1029,7 @@ class EndpointTests(unittest.TestCase):
                 "week-adjustment",
                 "threshold-estimates",
                 "race-week",
+                "briefing",
             },
         )
         for name, entry in listed.items():
@@ -1797,6 +1800,214 @@ def _race_packs(reads: Any) -> McpContextPacks:
     )
 
 
+def _unavailable() -> Any:
+    raise AppError(503, "Nicht lesbar.")
+
+
+# Wednesday 2026-09-09 (_REVIEW_TODAY): every kind of open item once or twice.
+_BRIEFING_UNRATED = {
+    "2026-09-09": ["s-3"],
+    "2026-09-08": ["s-2", "s-1"],
+    "2026-09-04": ["s-0"],
+    "2026-09-02": ["s-old"],  # beyond the 7 days
+}
+_BRIEFING_CHANGES = [
+    {  # moved this week
+        "entity_type": "planned_unit",
+        "entity_id": "u-1",
+        "action": "update",
+        "created_at": "2026-09-08T08:00:00+00:00",
+        "diff": {"fields": {"date": {"changed": True}}},
+    },
+    {  # the same unit again: one moved unit
+        "entity_type": "planned_unit",
+        "entity_id": "u-1",
+        "action": "update",
+        "created_at": "2026-09-09T08:00:00+00:00",
+        "diff": {"fields": {"starts_at_local": {"changed": True}}},
+    },
+    {  # a rename, a creation, an earlier week and another entity: not moved
+        "entity_type": "planned_unit",
+        "entity_id": "u-2",
+        "action": "update",
+        "created_at": "2026-09-08T08:00:00+00:00",
+        "diff": {"fields": {"name": {"changed": True}}},
+    },
+    {
+        "entity_type": "planned_unit",
+        "entity_id": "u-3",
+        "action": "create",
+        "created_at": "2026-09-08T08:00:00+00:00",
+        "diff": {"fields": {"date": {"changed": True}}},
+    },
+    {
+        "entity_type": "planned_unit",
+        "entity_id": "u-4",
+        "action": "update",
+        "created_at": "2026-09-06T08:00:00+00:00",
+        "diff": {"fields": {"date": {"changed": True}}},
+    },
+    {
+        "entity_type": "competition",
+        "entity_id": "c-1",
+        "action": "update",
+        "created_at": "2026-09-08T08:00:00+00:00",
+        "diff": {"fields": {"event_date": {"changed": True}}},
+    },
+]
+_BRIEFING_READS: dict[str, dict[str, Any]] = {
+    "list_change_history": {"changes": _BRIEFING_CHANGES},
+    "list_competitions": {
+        "competitions": [
+            {"id": "c-1", "name": "Giro", "sync_state": "conflict"},
+            {"id": "c-2", "name": "Berlin", "sync_state": "synced"},
+        ]
+    },
+    "list_incomplete_nutrition_products": {
+        "products": [
+            {"id": "p-1", "name": "Riegel", "missing_fields": ["fat_g"]},
+            {"id": "p-2", "name": "Gel", "missing_fields": ["carbs_g", "kcal"]},
+        ]
+    },
+    "read_nutrition": {
+        "energy": {
+            "window_basis": [
+                {"end": "2026-08-30", "insufficient": "weighins"},
+                {"end": "2026-09-06", "insufficient": "intake_days"},
+                {"end": "2026-09-07", "insufficient": None},
+                {"end": "2026-09-08", "insufficient": "weight_span"},
+            ],
+            "skinfold_missing": "skinfold_too_old",
+        }
+    },
+}
+_BRIEFING_UNITS = [
+    {"id": "u-a", "date": "2026-09-10", "push_pending": {"garmin": True}},
+    {"id": "u-b", "date": "2026-09-23", "push_pending": {"garmin": True}},  # day 15
+    {"id": "u-c", "date": "2026-09-12", "push_pending": {"garmin": False}},
+    {
+        "id": "u-d",
+        "date": "2026-09-22",  # the 14th day
+        "push_pending": {"garmin": True},
+        "push_blocked": {"garmin": "unmapped"},
+    },
+    {"id": "u-e", "date": "2026-09-11", "push_pending": {}},  # a ride
+    {"id": "u-f", "date": "2026-09-14", "sync_status": "conflict"},
+]
+
+
+def _briefing_sources(**override: Any) -> BriefingSources:
+    values: dict[str, Any] = {
+        "unrated_sessions": lambda day: list(
+            _BRIEFING_UNRATED.get(day.isoformat(), ())
+        ),
+        "week_plan": lambda: {"missed_units": [{"date": "2026-09-08", "name": "Lauf"}]},
+        "threshold_offers": lambda: [
+            {
+                "key": "lt2:run",
+                "sport": "run",
+                "source": "garmin",
+                "newest": "2026-09-08",
+            },
+            {"key": "lt1:run", "sport": "run", "source": "own", "newest": "2026-09-01"},
+        ],
+        "threshold_warnings": lambda: {
+            "items": [
+                {
+                    "metric": "ftp",
+                    "sport": "ride",
+                    "dated_on": "2026-06-01",
+                    "reason": "stale",
+                },
+                {
+                    "metric": "lt2",
+                    "sport": "run",
+                    "dated_on": "2026-09-01",
+                    "reason": "expired",
+                },
+            ]
+        },
+        "infection_hint": lambda: {"as_of": "2026-09-09", "status": "hint"},
+        "sync_jobs": lambda: [  # newest first
+            {"id": "j-1", "provider": "garmin", "type": "refresh", "status": "failed"},
+            {
+                "id": "j-2",
+                "provider": "garmin",
+                "type": "refresh",
+                "status": "completed",
+            },
+            {
+                "id": "j-3",
+                "provider": "wahoo",
+                "type": "refresh",
+                "status": "completed",
+            },
+            {"id": "j-4", "provider": "wahoo", "type": "refresh", "status": "failed"},
+            {
+                "id": "j-5",
+                "provider": "intervals",
+                "type": "export",
+                "status": "failed",
+            },
+        ],
+        "planned_units": lambda: copy.deepcopy(_BRIEFING_UNITS),
+        "equipment": lambda: {
+            "items": [
+                {
+                    "id": "e-1",
+                    "name": "Kette",
+                    "status": "active",
+                    "usage": {"maintenance_due": True},
+                },
+                {
+                    "id": "e-2",
+                    "name": "Schuh",
+                    "status": "active",
+                    "usage": {"maintenance_due": False},
+                },
+                {
+                    "id": "e-3",
+                    "name": "Alt",
+                    "status": "retired",
+                    "usage": {"maintenance_due": True},
+                },
+                {
+                    "id": "e-4",
+                    "name": "Rad",
+                    "status": "active",
+                    "usage": {"maintenance_due": None},
+                },
+            ]
+        },
+        **override,
+    }
+    return BriefingSources(**values)
+
+
+def _briefing_reads(reads: dict[str, dict[str, Any]] | None = None) -> Any:
+    """Local reads of a briefing; ``context_sections`` pads nothing."""
+    table = _BRIEFING_READS if reads is None else reads
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        calls.append((name, arguments))
+        return {"ok": True, **copy.deepcopy(table.get(name, {}))}
+
+    def context_sections(names: list[str]) -> tuple[list[str], dict[str, Any]]:
+        return names, {name: {"ok": True} for name in names}
+
+    return SimpleNamespace(
+        execute=execute, context_sections=context_sections, calls=calls
+    )
+
+
+def _briefing_pack(reads: Any, sources: BriefingSources | None) -> dict[str, Any]:
+    packs = McpContextPacks(
+        lambda: reads, lambda: _REVIEW_TODAY, briefing_sources=sources
+    )
+    return packs.build({"task": "briefing"})
+
+
 class ResultSizeTests(unittest.TestCase):
     """Every MCP read result stays under the client's output cap (#4401)."""
 
@@ -1929,6 +2140,7 @@ class ResultSizeTests(unittest.TestCase):
                 lambda: datetime(2026, 9, 7, tzinfo=UTC).date(),
                 wiring._race_plan_read(server.APP),
                 wiring._race_results_read(server.APP),
+                wiring.briefing_sources(server.APP),
             ),
         )
         calls: dict[str, dict[str, Any]] = {
@@ -1989,6 +2201,7 @@ class ResultSizeTests(unittest.TestCase):
             "progress_review": (*_REVIEW_FACTS["progress_review"], "context"),
             "adjust_week": (*_REVIEW_FACTS["adjust_week"], "context"),
             "race": (*_RACE_FACTS, "context"),
+            "briefing": ("open_kinds", *KINDS, "context"),
         }
         for task, keys in required.items():
             with self.subTest(pack=task):
@@ -2050,6 +2263,11 @@ class ResultSizeTests(unittest.TestCase):
                 fit["sport"]
                 for fit in race["predictions"]["critical_power_model"]["fits"]
             },
+        )
+        # The real sources answer every kind of the briefing.
+        briefing = surface.call("read", "read_context_pack", {"task": "briefing"})
+        self.assertNotIn(
+            "unavailable", {briefing["facts"][kind]["status"] for kind in KINDS}
         )
         names = {tool["name"] for tool in surface.tools("read")}
         self.assertIn("read_context_pack", names)
@@ -2451,6 +2669,170 @@ class ResultSizeTests(unittest.TestCase):
                     bool(bulk),
                     bool(cut or pack["projection"]["truncated_sections"]),
                 )
+
+    def test_the_briefing_pack_names_every_kind_of_open_item(self) -> None:
+        # #4585: with the morning check-in and the automatic analysis gone,
+        # nothing told the athlete what is open; one read does.
+        reads = _briefing_reads()
+        pack = _briefing_pack(reads, _briefing_sources())
+        facts = pack["facts"]
+        self.assertTrue(pack["projection"]["complete"])
+        self.assertLessEqual(_chars(pack), mcp_surface.RESULT_CHARS - 1_000)
+        for key in ("open_kinds", *KINDS, "context"):
+            self.assertIn(key, facts)
+        # Every kind but the uncovered one is open, in the order of KINDS.
+        self.assertEqual(
+            [kind for kind in KINDS if kind != "session_analysis"], facts["open_kinds"]
+        )
+        self.assertEqual("not_covered", facts["session_analysis"]["status"])
+        counts = {kind: facts[kind].get("count") for kind in KINDS}
+        # By hand from the fixtures: 4 unrated sessions of the 7 days, 1 missed
+        # unit, 1 moved unit (u-1 twice), 2 offers, 1 stale threshold, 1 hint,
+        # 2 conflicts (a competition, a unit), 2 newest-failed jobs (Garmin and
+        # Intervals), 2 units waiting for Garmin in 14 days, 2 products, 3
+        # energy gaps (2 weigh-in windows, 1 stale skinfold) and 1 part due.
+        self.assertEqual(
+            {
+                "sessions_without_feedback": 4,
+                "session_analysis": None,
+                "missed_units": 1,
+                "moved_units": 1,
+                "threshold_offers": 2,
+                "stale_thresholds": 1,
+                "infection_hint": 1,
+                "sync_conflicts": 2,
+                "failed_jobs": 2,
+                "units_not_pushed": 2,
+                "incomplete_products": 2,
+                "energy_gaps": 3,
+                "maintenance_due": 1,
+            },
+            counts,
+        )
+        self.assertEqual(
+            ["s-3", "s-2", "s-1", "s-0"], facts["sessions_without_feedback"]["samples"]
+        )
+        self.assertEqual("u-1", facts["moved_units"]["samples"][0]["unit_id"])
+        self.assertEqual(
+            ["j-1", "j-5"], [job["id"] for job in facts["failed_jobs"]["samples"]]
+        )
+        self.assertEqual(
+            [("u-a", None), ("u-d", "unmapped")],
+            [(u["id"], u["blocked"]) for u in facts["units_not_pushed"]["samples"]],
+        )
+        self.assertEqual(
+            ["competition", "planned_unit"],
+            [row["kind"] for row in facts["sync_conflicts"]["samples"]],
+        )
+        self.assertEqual(
+            ["weigh_ins", "weigh_ins", "skinfold"],
+            [gap["gap"] for gap in facts["energy_gaps"]["samples"]],
+        )
+        self.assertEqual("e-1", facts["maintenance_due"]["samples"][0]["id"])
+        # Each open kind points at the tool that reads more and the screen.
+        for kind in facts["open_kinds"]:
+            self.assertTrue(
+                facts[kind]["read"] and facts[kind]["screen"].startswith("#")
+            )
+        self.assertIn(
+            ("read_nutrition", {"energy": True, "date": "2026-09-08"}), reads.calls
+        )
+        # The "Offen" list links these: the sync state of a provider is shown
+        # under Anbindungen, a unit's conflict in the calendar, a competition's
+        # alone under Wettkämpfe.
+        self.assertEqual("#more/connections", facts["failed_jobs"]["screen"])
+        self.assertEqual("#plan/overview", facts["sync_conflicts"]["screen"])
+        only = _briefing_pack(reads, _briefing_sources(planned_units=list))["facts"]
+        self.assertEqual("#plan/season", only["sync_conflicts"]["screen"])
+
+    def test_the_briefing_reads_every_kind_over_the_real_wiring(self) -> None:
+        # The route of the "Offen" list asks the same owners as the pack: on an
+        # empty athlete every kind answers and none says unavailable, and none
+        # is open (no skinfold ever recorded is no gap).
+        from support import (
+            canonical_backfill_stopped,
+            isolated_server,
+            metric_export_stopped,
+            reset_application_state,
+        )
+
+        import server
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="briefing-")))
+        self.enterContext(isolated_server(server, root))
+        self.enterContext(canonical_backfill_stopped(server))
+        self.enterContext(metric_export_stopped(server))
+        reset_application_state(server)
+        found = read_briefing(
+            server.APP.coach_read_tools.read_service(),
+            wiring.briefing_sources(server.APP),
+            date(2026, 9, 7),
+        )
+        self.assertEqual("2026-09-07", found["as_of"])
+        self.assertEqual([], found["open_kinds"])
+        self.assertEqual(
+            {
+                kind: "not_covered" if kind == "session_analysis" else "ok"
+                for kind in KINDS
+            },
+            {kind: item["status"] for kind, item in found["items"].items()},
+        )
+
+    def test_skinfold_gaps_count_only_once_a_skinfold_was_recorded(self) -> None:
+        # Athlete decision (#4585): without a skinfold ever, only missing
+        # weigh-ins are a gap; a recorded skinfold gone stale is one too.
+        windows = [{"end": "2026-08-30", "insufficient": "weighins"}]
+
+        def gaps(missing: str | None) -> list[str]:
+            energy = {"window_basis": windows, "skinfold_missing": missing}
+            facts = _briefing_pack(
+                _briefing_reads({"read_nutrition": {"energy": energy}}),
+                _briefing_sources(),
+            )["facts"]
+            return [gap["gap"] for gap in facts["energy_gaps"]["samples"]]
+
+        self.assertEqual(["weigh_ins"], gaps("no_skinfold"))
+        self.assertEqual(["weigh_ins"], gaps("no_weight"))
+        self.assertEqual(["weigh_ins"], gaps(None))
+        self.assertEqual(["weigh_ins", "skinfold"], gaps("skinfold_too_old"))
+
+    def test_the_briefing_counts_nothing_as_zero_and_names_unreadable_sources(
+        self,
+    ) -> None:
+        empty = _briefing_sources(
+            unrated_sessions=lambda day: [],
+            week_plan=dict,
+            threshold_offers=list,
+            threshold_warnings=lambda: None,
+            infection_hint=lambda: None,
+            sync_jobs=list,
+            planned_units=list,
+            equipment=dict,
+        )
+        facts = _briefing_pack(
+            _briefing_reads({"read_nutrition": {"energy": {}}}), empty
+        )["facts"]
+        self.assertEqual([], facts["open_kinds"])
+        for kind in KINDS:
+            if kind != "session_analysis":
+                self.assertEqual(
+                    ("ok", 0, []),
+                    tuple(facts[kind][key] for key in ("status", "count", "samples")),
+                    kind,
+                )
+        # A source that cannot be read is unknown, never zero.
+        broken = _briefing_sources(equipment=_unavailable, planned_units=_unavailable)
+        facts = _briefing_pack(_briefing_reads(), broken)["facts"]
+        self.assertEqual("unavailable", facts["maintenance_due"]["status"])
+        self.assertEqual("unavailable", facts["units_not_pushed"]["status"])
+        self.assertNotIn("maintenance_due", facts["open_kinds"])
+        # The conflicts still count the competition and say the units are unknown.
+        self.assertEqual(
+            (1, "unavailable"),
+            (facts["sync_conflicts"]["count"], facts["sync_conflicts"]["units"]),
+        )
+        with self.assertRaises(AppError):
+            _briefing_pack(_briefing_reads(), None)
 
 
 if __name__ == "__main__":

@@ -3416,6 +3416,55 @@ function plannedNoSourceState(entries) {
   return createEmptyState("Noch keine Aktivitäten", "Verbinde Garmin oder Wahoo, dann erscheinen deine Einheiten hier.", h("a", { className: "secondary-button", href: "#more/connections" }, "Datenquelle verbinden"));
 }
 
+// "Offen" (#4585): one row per group of the briefing's kinds, with the summed count and a link to the
+// screen that owns it; a kind that is zero, not covered or unavailable adds nothing, and without a row the
+// card is not there. The orange count marks what is overdue or at risk.
+const OFFEN_ROWS = Object.freeze([
+  ["Einheiten ohne Feedback", ["sessions_without_feedback"], false],
+  ["Verpasst oder verschoben", ["missed_units", "moved_units"], true],
+  ["Schwellenwerte", ["threshold_offers", "stale_thresholds"], false],
+  ["Infektionshinweis", ["infection_hint"], true],
+  ["Konflikte und Fehler", ["sync_conflicts", "failed_jobs"], true],
+  ["Nicht gesendet (14 Tage)", ["units_not_pushed"], false],
+  ["Unvollständige Produkte", ["incomplete_products"], false],
+  ["Messlücken", ["energy_gaps"], false],
+  ["Wartung fällig", ["maintenance_due"], false],
+]);
+
+function offenRows(briefing) {
+  const items = briefing?.items || {};
+  return OFFEN_ROWS.flatMap(([label, kinds, warn]) => {
+    const open = kinds.map((kind) => items[kind]).filter((item) => item?.status === "ok" && item.count > 0 && /^#[a-z]+\/[a-z]+$/.test(item.screen));
+    if (!open.length) return [];
+    const count = open.reduce((sum, item) => sum + item.count, 0);
+    return [{ label, warn, href: open[0].screen, count: open.some((item) => item.at_least) ? `${count}+` : String(count) }];
+  });
+}
+
+// Read with every load of the plan (state-loader.js); the latest answer wins, and a failed read leaves the
+// card as it was.
+let offenSequence = 0;
+
+async function refreshOffen() {
+  const sequence = ++offenSequence;
+  const session = state.sessionGeneration;
+  try {
+    const briefing = await api("/api/briefing");
+    if (sequence === offenSequence && session === state.sessionGeneration) renderOffen(briefing);
+  } catch { /* The card keeps its last rows. */ }
+}
+
+function renderOffen(briefing) {
+  const root = $("#planOffen");
+  if (!root) return;
+  const rows = offenRows(briefing);
+  root.replaceChildren(...(rows.length ? [h("section", { className: "library-card offen-card", "aria-labelledby": "planOffenTitle" },
+    h("div", null, h("h4", { id: "planOffenTitle" }, "Offen")),
+    h("div", "offen-list", rows.map((row) => h("a", { href: row.href },
+      h("span", null, row.label),
+      h("span", "offen-end", h("span", `offen-count${row.warn ? " is-warn" : ""}`, row.count), h("span", { className: "offen-go", "aria-hidden": "true" }, "›"))))))] : []));
+}
+
 function renderPlanned(trainingCalendar) {
   const root = $("#plannedCalendar");
   if (!root) return;

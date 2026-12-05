@@ -38,3 +38,42 @@ test("@responsive a coming week shows what the plan checks find in it, without t
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
+
+// #4585: "Offen" tops the calendar overview with one link per open group; without an open item there is no card.
+const open = (count, screen) => ({ status: "ok", count, samples: [], read: "x", screen });
+
+test("@responsive the calendar overview opens with the Offen list and its links", async ({ page, request }) => {
+  expect((await request.get("/api/fixture/demo")).ok()).toBeTruthy();
+  await page.route("**/api/briefing", (route) => route.fulfill({ json: { as_of: todayIn("UTC"), open_kinds: [], items: {
+    sessions_without_feedback: open(3, "#plan/overview"),
+    session_analysis: { status: "not_covered", reason: "none" },
+    missed_units: open(1, "#plan/overview"),
+    moved_units: open(1, "#plan/overview"),
+    stale_thresholds: open(1, "#more/profile"),
+    infection_hint: { status: "unavailable" },
+    maintenance_due: open(0, "#more/equipment"),
+  } } }));
+  await page.goto("/#plan/overview");
+  await page.waitForFunction(() => state.initialStateLoaded);
+  const card = page.getByRole("region", { name: "Offen" });
+  await expect(card).toBeVisible();
+  await expect(card.getByRole("link")).toHaveText(["Einheiten ohne Feedback3›", "Verpasst oder verschoben2›", "Schwellenwerte1›"]);
+  // The card sits above the calendar, and a row opens the screen that owns it.
+  expect((await card.boundingBox()).y).toBeLessThan((await page.locator("#plannedCalendar").boundingBox()).y);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+  await card.getByRole("link", { name: /Schwellenwerte/ }).click();
+  await expect(page).toHaveURL(/#more\/profile$/);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
+test("@responsive the calendar overview shows no Offen card without an open item", async ({ page, request }) => {
+  expect((await request.get("/api/fixture/demo")).ok()).toBeTruthy();
+  await page.route("**/api/briefing", (route) => route.fulfill({ json: { as_of: todayIn("UTC"), open_kinds: [], items: { missed_units: open(0, "#plan/overview"), infection_hint: { status: "unavailable" } } } }));
+  const answered = page.waitForResponse("**/api/briefing");
+  await page.goto("/#plan/overview");
+  await answered;
+  await page.waitForFunction(() => state.initialStateLoaded);
+  await expect(page.locator(".planned-day.is-today")).toHaveCount(1);
+  await expect(page.locator("#planOffen")).toBeEmpty();
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
