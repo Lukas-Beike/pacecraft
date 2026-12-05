@@ -355,7 +355,8 @@ h2 {
 .more-area:not(:has(> .panel.active)) > :is(.section-heading, .more-segment-nav) { display: none; }
 .plan-segment-nav { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 16px; }
 .plan-segment-nav a { display: grid; min-width: min-content; min-height: 44px; flex: 1 1 0; place-items: center; border-radius: var(--radius-sm); color: var(--muted); font-size: .75rem; font-weight: 750; text-decoration: none; }
-.plan-segment-nav a:hover { color: var(--ink); background: var(--accent-soft); }
+/* Hover only where a pointer hovers: a tap on a phone leaves no highlighted tab behind. */
+@media (hover: hover) { .plan-segment-nav a:hover { color: var(--ink); background: var(--accent-soft); } }
 .plan-segment-nav a:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
 /* Five segments no longer fit one row on the smallest phones. */
 @media (max-width: 360px) { .plan-segment-nav:has(> a:nth-child(5)) { flex-wrap: wrap; } .plan-segment-nav:has(> a:nth-child(5)) a { flex-basis: 30%; } }
@@ -996,8 +997,11 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 .planned-week-end:empty { display: none; }
 @media (max-width: 767px) {
   /* The row's chips never widen the card: in the month view they pushed the page past the screen (#4308). */
-  .planned-week-heading .planned-sport-filter { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; scroll-padding-inline: 8px; contain: inline-size; }
+  .planned-week-heading .planned-sport-filter { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; scroll-padding-inline: 8px; contain: inline-size; gap: 6px; }
   .planned-week-heading .planned-sport-filter > .chip { flex: 0 0 auto; }
+  /* Tight chips so Alle, Lauf, Rad, Kraft and Andere fit a 390 px phone without a cut-off word. */
+  .planned-week-heading .planned-sport-filter .chip span { padding: 0 11px; font-size: .8rem; }
+  .planned-week-heading .planned-sport-filter .chip input:checked + span::before { margin-right: 4px; }
 }
 .planned-week-summary { color: var(--muted); font-size: .75rem; line-height: 1.4; }
 /* Timeline: a date column with a connecting line beside each day's units (#2189). */
@@ -1207,7 +1211,7 @@ output.planned-move-status { display: block; }
 
 .more-segment-nav { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 16px; }
 .more-segment-nav a { display: grid; min-height: 44px; min-width: min-content; flex: 1 1 calc(33.333% - 4px); place-items: center; padding: 9px 6px; overflow-wrap: break-word; border-radius: 10px; color: var(--muted); font-size: .8rem; font-weight: 700; text-align: center; text-decoration: none; }
-.more-segment-nav a:hover { color: var(--ink); background: var(--accent-soft); }
+@media (hover: hover) { .more-segment-nav a:hover { color: var(--ink); background: var(--accent-soft); } }
 .more-segment-nav a:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
 .library { display: grid; gap: 10px; margin-top: 10px; }
 /* One translucent card family: library sport groups and workout cards. */
@@ -1709,6 +1713,9 @@ body:has(#profilePanel.active .dirty-indicator:not([hidden])) .toast { bottom: c
 @media (max-width: 767px) {
   html { scroll-padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
   .panel:not(#chatPanel) { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
+  /* An opaque strip from the floating bar down to the screen edge: no control shows through beside or below it. */
+  #appShell:not(:has(#chatPanel.active))::after { content: ""; position: fixed; z-index: 4; right: 0; bottom: 0; left: 0; height: calc(76px + env(safe-area-inset-bottom)); background: var(--bg); pointer-events: none; }
+  #appShell.is-loading::after { display: none; }
   /* Coach tab: #chatPanel carries the offset below the composer; the shell adds no extra bottom gap so the sticky composer's resting edge matches its stuck edge at max scroll. */
   .shell:has(#chatPanel.active) { padding-bottom: 0; }
   #chatPanel { padding-bottom: var(--composer-offset); }
