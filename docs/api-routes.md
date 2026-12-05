@@ -157,7 +157,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/planned-units/{id}/focus` | Session + CSRF | after access | Set or clear the focus of a planned unit without a remote write. |
 | POST | `/api/planned-units/{id}/garmin-exercise` | Session + CSRF | after access | Assign the Garmin catalogue exercise of one strength exercise of a unit. |
 | POST | `/api/planned-units/{id}/update` | Session + CSRF | after access | Change a unit's content or day without a remote write. |
-| POST | `/api/planning/replan/apply` | Session + CSRF | after access | Apply the shown preview to future local units; nothing is written remotely. |
+| POST | `/api/planning/replan/apply` | Session + CSRF | after access | Apply the shown preview to future local units; remote only with `sync_illness_to_intervals`. |
 | POST | `/api/planning/replan/preview` | Session + CSRF | after access | Compute and store a fresh replan preview (#4404 G10); no unit changes until it is applied. |
 | GET | `/api/privacy/backup` | Session | no | Download the encrypted database backup. |
 | POST | `/api/privacy/delete` | Session + CSRF | after access | Delete the local athlete data after the typed confirmation (`confirm`). |
@@ -2284,19 +2284,24 @@ unknown id.
 ### `POST /api/planning/replan/apply`
 
 Request: JSON body `{"adjustment_id": string, "confirmed": true,
-"accept_plan_findings": [string]}` (the codes of blocking plan checks the
-athlete accepts, `illness_hard`). During an illness pause applying also
-records today's check-in as ill; the Intervals.icu entry of the pause goes
-only with the athlete's named sync.
+"accept_plan_findings": [string], "sync_illness_to_intervals": boolean}`
+(the codes of blocking plan checks the athlete accepts, `illness_hard`).
+During an illness pause applying also records today's check-in as ill;
+the Intervals.icu entries of the pause days are written only with
+`sync_illness_to_intervals: true` (default false), once the local apply
+committed, so a failed write keeps the apply.
 
 Response: 200 `{"status", "id", "updated", "updated_checkins", "stale",
-"illness_pause", "planning", "plan_check_notes", "changes"}`; `changes` is
-one undo batch for `POST /api/change-history/undo-batch`.
+"illness_pause", "intervals_sync", "planning", "plan_check_notes",
+"changes"}`; `intervals_sync` is null without the sync, else
+`{"status": "ok", "synced": days}` or `{"status": "error", "error"}`;
+`changes` is one undo batch for `POST /api/change-history/undo-batch`.
 
 Errors: 409 `confirmation_required` without `confirmed: true`; 409
 `preview_outdated` when a newer preview replaced it; 409 `illness_hard` for
 a hard or long unit within days of a reported illness; 400 for an id that
-is no UUID; 404 "Plananpassung nicht gefunden.".
+is no UUID or a `sync_illness_to_intervals` that is no boolean; 404
+"Plananpassung nicht gefunden.".
 
 ### `POST /api/planning/replan/preview`
 

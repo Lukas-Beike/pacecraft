@@ -1013,7 +1013,8 @@ function announcePlanChange(message) {
 
 // The adaptive replan preview as a card above the week (#4020): every changed unit before and after, "Übernehmen" applies
 // it to the future local units (an illness pause names the check-in it writes), "Verwerfen" hides it until a newer
-// preview. The receipt offers "Rückgängig" for the whole change; nothing goes to a provider.
+// preview. The receipt offers "Rückgängig" for the whole change; nothing goes to a provider unless an illness pause's
+// switch "Auch an Intervals.icu senden" is on.
 let dismissedReplanId = "";
 let replanReceipt = null;
 // The id of a preview the athlete asked for that changed nothing, so its card says so.
@@ -1037,15 +1038,35 @@ function replanRow(change) {
   return h("li", "replan-row", h("strong", null, day), h("span", null, [`${change.name || "Einheit"} ${replanMinutes(change.before?.duration_minutes)} → ${replanMinutes(change.after?.duration_minutes)}`, reason].filter(Boolean).join(" · ")));
 }
 
-async function applyReplan(preview, button, status, accept = false) {
+// The apply request; the Intervals.icu field is sent only with the athlete's switch (#4646).
+function replanApplyBody(preview, accept, sendIllness) {
+  const body = { adjustment_id: preview.id, confirmed: true };
+  if (accept) body.accept_plan_findings = ["illness_hard"];
+  if (sendIllness) body.sync_illness_to_intervals = true;
+  return body;
+}
+
+// What the receipt says of the illness pause the switch sent: the days, or that the send failed while the apply stands.
+function replanSyncNote(result) {
+  const sync = result.intervals_sync;
+  if (!sync) return "";
+  if (sync.status !== "ok") return " · Senden an Intervals.icu fehlgeschlagen";
+  const days = Number(sync.synced) || 0;
+  const range = `${dateLabel(result.illness_pause?.start_date)}–${dateLabel(result.illness_pause?.end_date)}`;
+  return ` · Krankheitspause an Intervals.icu gesendet: ${days} Tag${days === 1 ? "" : "e"} (${range})`;
+}
+
+async function applyReplan(preview, button, status, accept = false, sendIllness = false) {
   setSaving(button, true);
   status.textContent = "";
   try {
-    const body = { adjustment_id: preview.id, confirmed: true, ...(accept ? { accept_plan_findings: ["illness_hard"] } : {}) };
-    const result = await api("/api/planning/replan/apply", { method: "POST", body: JSON.stringify(body) });
+    // The send to Intervals.icu runs inside the request; give it the server's provider time (#4646).
+    const options = { method: "POST", body: JSON.stringify(replanApplyBody(preview, accept, sendIllness)) };
+    if (sendIllness) options.timeoutMs = 55_000;
+    const result = await api("/api/planning/replan/apply", options);
     // Units that changed since the preview stay as they are; the receipt says how many.
     const skipped = result.stale?.length ? ` · ${result.stale.length} unverändert, da inzwischen geändert` : "";
-    replanReceipt = { previewId: preview.id, text: `Angepasst: ${result.updated ?? 0} Einheit${result.updated === 1 ? "" : "en"}${skipped}`, changes: result.changes || [], notes: result.plan_check_notes };
+    replanReceipt = { previewId: preview.id, text: `Angepasst: ${result.updated ?? 0} Einheit${result.updated === 1 ? "" : "en"}${skipped}${replanSyncNote(result)}`, changes: result.changes || [], notes: result.plan_check_notes, sentPause: result.intervals_sync?.status === "ok" };
     await globalThis.load?.();
     announcePlanChange(replanReceipt.text);
   } catch (error) {
@@ -1075,7 +1096,9 @@ function batchUndoButton(changes, status, undone) {
 function replanReceiptLine() {
   const receipt = replanReceipt;
   const status = h("p", { className: "planned-move-status", role: "status" }, receipt.text);
-  if (receipt.changes.length) status.append(" ", batchUndoButton(receipt.changes, status, () => { replanReceipt = { previewId: receipt.previewId, text: "Zurückgenommen.", changes: [] }; }));
+  // Undo takes back the local changes only; a pause already sent stays at Intervals.icu (#4646).
+  const undoneText = receipt.sentPause ? "Zurückgenommen. Die Krankheitspause bleibt in Intervals.icu." : "Zurückgenommen.";
+  if (receipt.changes.length) status.append(" ", batchUndoButton(receipt.changes, status, () => { replanReceipt = { previewId: receipt.previewId, text: undoneText, changes: [] }; }));
   appendPlanNotes(status, receipt.notes);
   return status;
 }
@@ -1129,7 +1152,11 @@ function plannedReplanCard() {
   const discard = h("button", { type: "button", className: "secondary-button" }, "Verwerfen");
   const status = h("p", { className: "planned-delete-note", role: "status" });
   const recheck = replanCheckButton("Neu prüfen", status);
-  apply.addEventListener("click", () => void applyReplan(preview, apply, status, apply.dataset.accept === "1"));
+  // Off by default: an illness pause reaches Intervals.icu only when the athlete switches it on (#4646).
+  // Without an Intervals.icu key the send could only fail, so the switch is not offered.
+  const intervalsReady = Boolean(state.data?.configured?.[providerIds().intervals]);
+  const send = pause && intervalsReady ? h("input", { type: "checkbox", name: "intervalsSend" }) : null;
+  apply.addEventListener("click", () => void applyReplan(preview, apply, status, apply.dataset.accept === "1", send?.checked === true));
   discard.addEventListener("click", () => {
     dismissedReplanId = preview.id;
     try { localStorage.setItem(REPLAN_UNDO_KEY, preview.id); } catch { /* The choice then holds until the next load. */ }
@@ -1139,6 +1166,7 @@ function plannedReplanCard() {
     h("div", null, h("h4", null, "Plananpassung"), h("span", null, `${changes.length} Einheit${changes.length === 1 ? "" : "en"}`)),
     h("ul", "replan-rows", changes.map(replanRow)),
     pause ? h("p", null, `Krankheitspause bis ${dateLabel(pause.end_date)}: Übernehmen trägt den heutigen Check-in als krank ein.`) : null,
+    send ? h("label", "chip", send, h("span", null, "Auch an Intervals.icu senden")) : null,
     h("div", "planned-activity-actions", apply, recheck, discard), status);
 }
 

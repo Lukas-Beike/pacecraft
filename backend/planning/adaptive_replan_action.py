@@ -3,8 +3,9 @@
 The same local apply the Coach runs (the latest preview only, under the plan
 checks that block an illness override and a unit the replan leaves without its
 data); the athlete's tap on "Übernehmen" is the approval the Coach path takes
-from the next message. The Intervals.icu write of an illness pause stays with
-the athlete's named sync.
+from the next message. The Intervals.icu write of an illness pause goes only
+with the athlete's switch "Auch an Intervals.icu senden" (#4646), through the
+sync the MCP apply uses, after the local apply committed.
 """
 
 from __future__ import annotations
@@ -41,9 +42,18 @@ class AdaptiveReplanActionService:
         )
 
     def apply(
-        self, adjustment_id: Any, accept: list[str] | None = None
+        self,
+        adjustment_id: Any,
+        accept: list[str] | None = None,
+        *,
+        sync_illness_to_intervals: bool = False,
     ) -> dict[str, Any]:
-        """Apply the latest preview; a plan check that blocks rolls it back."""
+        """Apply the latest preview; a plan check that blocks rolls it back.
+
+        With ``sync_illness_to_intervals`` the pause of an illness replan is
+        written to Intervals.icu once the local apply committed; a failed
+        write keeps the apply and shows in the result.
+        """
         latest = self._preview_service().latest_preview()
         if (
             not latest
@@ -65,5 +75,7 @@ class AdaptiveReplanActionService:
             notes = guard.verify(
                 before, accept or [], inherited=plan_checks.REQUIRED_CODES
             )
-        result = sync.complete(applied, sync_illness_to_intervals=False)
+        result = sync.complete(
+            applied, sync_illness_to_intervals=sync_illness_to_intervals
+        )
         return {**result, "plan_check_notes": notes}
