@@ -33,6 +33,7 @@ TODAY = date(2026, 11, 2)
 # Equal run and ride threshold HRs, FTP 250 W, threshold speed 4.0 m/s (250 s/km).
 OWN_RUN = ZoneSettings(lthr=160, threshold_pace=4.0)
 OWN_RIDE = ZoneSettings(ftp=250, lthr=160)
+INDOOR_RIDE = ZoneSettings(ftp=230, lthr=160)
 
 
 def steady_sessions(days: tuple[str, ...]) -> list[dict[str, Any]]:
@@ -263,9 +264,13 @@ class EstimatorTests(unittest.TestCase):
             patch(
                 "backend.planning.planned_unit_load.unit_thresholds",
                 side_effect=lambda row, *_: (
-                    OWN_RUN if row["sport"] == "Run" else OWN_RIDE
+                    OWN_RUN
+                    if row["sport"] == "Run"
+                    else INDOOR_RIDE
+                    if row.get("environment") == "indoor"
+                    else OWN_RIDE
                 ),
-            ) as zones,
+            ),
         ):
             self.assertEqual(
                 0.8, estimator.output_share(Sport.RIDE, date(2026, 11, 20))
@@ -276,16 +281,21 @@ class EstimatorTests(unittest.TestCase):
             self.assertIsNone(estimator.thresholds(own).lt1_output_share)
             estimator.hr_cap(own)
             records.assert_called_once_with(60)
-            # The own watts are outdoor ones: an indoor unit's share is taken
-            # of the outdoor thresholds of its day.
+            # Outdoor watts over the outdoor FTP, also for an indoor unit; only
+            # indoor sessions go over the indoor FTP: 200 W of 230 W.
             self.assertEqual(0.8, estimator(indoor).lt1_output_share)
-            self.assertEqual(
-                {"outdoor"},
-                {
-                    call.args[0]["environment"]
-                    for call in zones.call_args_list
-                    if "environment" in call.args[0]
-                },
+            indoor_only = PlannedUnitEstimator(
+                MagicMock,
+                lambda: "reader",
+                lambda: (),
+                today=lambda: date(2026, 11, 10),
+                first_thresholds=lambda: lt1,
+                session_records=lambda _days: [
+                    {**row, "environment": "indoor"} for row in records.return_value
+                ],
+            )
+            self.assertAlmostEqual(
+                0.869565, indoor_only(indoor).lt1_output_share or 0.0, places=6
             )
             # The past unit's day lies 9 days back: the window reaches further.
             self.assertIsNone(estimator.output_share(Sport.RIDE, date(2026, 11, 1)))

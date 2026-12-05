@@ -264,9 +264,10 @@ class PlannedUnitEstimator:
         """The own LT1 pace or power share of a planned unit on ``day`` (#4526).
 
         Only with ``session_records`` (the plan checks, brief and distribution):
-        the sessions dated up to that day, a future day's up to today, against
-        the outdoor thresholds of ``day``, since an indoor unit's percent is of
-        the indoor FTP but the own watts are outdoor ones. A unit more than
+        the sessions dated up to that day, a future day's up to today. The
+        outdoor sessions against the outdoor thresholds of ``day``, else the
+        indoor ones against the indoor thresholds, so a share never mixes an
+        outdoor value with an indoor threshold. A unit more than
         ``OWN_OUTPUT_MAX_DAYS`` back, a failed read or no own value: None,
         the fixed share.
         """
@@ -281,24 +282,30 @@ class PlannedUnitEstimator:
         key = (sport, day)
         if key not in self._shares:
             inputs = self._read_once()
-            zones = {
-                of: unit_thresholds(
-                    {
-                        "sport": name,
-                        "environment": "outdoor",
-                        "date": day.isoformat(),
-                    },
-                    *inputs,
+            records = self._records_since(days)
+            share = None
+            for environment in ("outdoor", "indoor"):
+                zones = {
+                    of: unit_thresholds(
+                        {
+                            "sport": name,
+                            "environment": environment,
+                            "date": day.isoformat(),
+                        },
+                        *inputs,
+                    )
+                    for of, name in _SPORT_NAMES.items()
+                }
+                share = own_output_share(
+                    sport,
+                    dated,
+                    self._lt1 or DatedFirstThresholds(),
+                    zones,
+                    [row for row in records if row.get("environment") == environment],
                 )
-                for of, name in _SPORT_NAMES.items()
-            }
-            self._shares[key] = own_output_share(
-                sport,
-                dated,
-                self._lt1 or DatedFirstThresholds(),
-                zones,
-                self._records_since(days),
-            )
+                if share is not None:
+                    break
+            self._shares[key] = share
         return self._shares[key]
 
     def _records_since(self, days: int) -> Sequence[Mapping[str, Any]]:

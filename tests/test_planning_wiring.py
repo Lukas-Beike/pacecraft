@@ -13,6 +13,7 @@ from backend.planning import adaptive as planning_adaptive
 from backend.planning import changes as planning_changes
 from backend.planning import wiring as planning_wiring
 from backend.planning.adaptive_preview_service import AdaptivePreviewLimits
+from backend.planning.load_checks import LoadThresholds
 from backend.providers.calendar import EXTERNAL_CALENDAR_WINDOW_DAYS
 from backend.runtime import clock as runtime_clock
 from backend.runtime import events as runtime_events
@@ -314,6 +315,8 @@ class PlanGuardBuilderTests(unittest.TestCase):
         self.assertIs(self.today, kwargs["today"]())
         kwargs["zone_configurations"]()
         self.ctx.athlete.zones.return_value.configurations.assert_called_once_with()
+        # Outside the plan guard no session is read for the own LT1 (#4526).
+        self.assertIsNone(kwargs["session_records"])
 
     def test_every_guard_is_fresh_and_reads_the_late_owners_on_use(self) -> None:
         _service, kwargs = self.build()
@@ -341,11 +344,22 @@ class PlanGuardBuilderTests(unittest.TestCase):
 
         with (
             patch.object(planning_wiring, "read_completed") as completed,
-            patch.object(planning_wiring, "read_load_thresholds") as thresholds,
+            patch.object(
+                planning_wiring, "read_load_thresholds", return_value=LoadThresholds()
+            ) as thresholds,
         ):
             kwargs["completed_activities"]()
             kwargs["history"].recent_completed()
-            kwargs["thresholds"]()
+            # The load checks split at the guard estimator's own LT1 (#4526),
+            # read from stored curves only.
+            self.assertIs(
+                self.estimator.return_value.output_share,
+                kwargs["thresholds"]().output_share,
+            )
+        self.assertIs(
+            self.ctx.performance.stored_curve_records,
+            self.estimator.call_args.kwargs["session_records"],
+        )
 
         self.assertEqual(
             [
