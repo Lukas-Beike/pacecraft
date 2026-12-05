@@ -50,6 +50,26 @@ BLOCKED = (
     "python - <<'EOF'\nimport os\nx = 1\nopen(os.path.join(a, 'b'), 'w').close()\nEOF",
     # Accepted: message text with these words goes in -F or --body-file.
     "git commit -m \"docs: python -c with open(p, 'w') is blocked\"",
+    # In-place edits (#4699), in every spelling of the flag.
+    "sed -i 's/a/b/' scripts/x.py",
+    "sed -i.bak -e 's/a/b/' x.py",
+    "sed -i'' 's/a/b/' x.py",
+    "sed -Ei 's/a+/b/' x.py",
+    "sed -ni '1d' x.py",
+    "sed --in-place 's/a/b/' x.py",
+    "sed --in-place=.bak 's/a/b/' x.py",
+    "perl -pi -e 's/a/b/' x.py",
+    "perl -i.orig -pe 's/a/b/' x.py",
+    "perl -0777pi -e 's/a/b/g' x.py",
+    "perl -pie 's/a/b/' x.py",
+    "gsed -i 's/a/b/' x.py",
+    "/usr/bin/sed -i 's/a/b/' x.py",
+    # Behind another command, on a later line or in an interpreter heredoc.
+    "grep -l a *.py | xargs sed -i 's/a/b/'",
+    "find . -name '*.py' -exec sed -i 's/a/b/' {} +",
+    "sudo sed -i 's/a/b/' x.py",
+    "git status\ncd repo && sed -i 's/a/b/' x.py",
+    "bash - <<'EOF'\nsed -i 's/a/b/' x.py\nEOF",
 )
 PASSING = (
     # The case of the issue: a read-only -c print.
@@ -80,6 +100,18 @@ PASSING = (
     "python -c \"import io; io.StringIO().write('x')\"",
     "python -c \"print(open('a', 'r', encoding='ascii').read())\"",
     "python -c \"import tarfile; tarfile.open(p, 'r:gz')\"",
+    # Reading with sed or perl, and the flag as text, is not an in-place edit.
+    "sed -n '1,5p' x.py",
+    "sed -e 's/a/b/' x.py > y.py",
+    "sed -E 's/a+/b/' x.py | head",
+    "sed -n '/ -i /p' x.py",
+    "perl -ne 'print if /a/' x.py",
+    "perl -Mwarnings -e 'print 1'",
+    "perl -I lib -e 'print 1'",
+    "perl -pe 's/a/b/' x.py",
+    "grep -n 'sed -i' docs/development.md",
+    "git commit -m 'docs: sed -i is blocked'",
+    "gh pr comment 1 --body-file - <<'EOF'\nsed -i is blocked\nEOF",
 )
 
 
@@ -119,6 +151,9 @@ class GuardInlineWritesTests(unittest.TestCase):
             (f'python -c "{opens}"', 0),
             (f"python -c \"{opens}'a', 'w')\"", 2),
             ("echo" + ";" * 100_000, 0),
+            ("sed -n 1p x;" * 20_000, 0),
+            ("sed -n 1p x " * 20_000, 0),  # one segment of many words
+            ("sed -n 1p x;" * 20_000 + "sed -i s/a/b/ x", 2),
         ):
             started = time.monotonic()
             self.assertEqual(exit_code(command)[0], code)
