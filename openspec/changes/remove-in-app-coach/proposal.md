@@ -20,7 +20,7 @@ UI parity (phase 4), code removal (phase 6) and data deletion (phase 7).
   - The write gate keeps one authority model, the MCP credential scope. The
     classifier and the message guards go.
   - AGENTS.md and README are rewritten without growing.
-  - Scheduled client runs use a "Lesen" credential only.
+  - Scheduled client runs use a "Lesend" credential only.
 - Phase 7, **BREAKING**: a schema migration of its own deletes the stored
   messages, attachments, provider state and usage, with no export. Receipts,
   change history and plan artifacts stay.
@@ -36,7 +36,7 @@ None.
 - `model-selection-and-usage`: every requirement is removed (phase 6).
 - `coach-conversation`: every requirement is removed (phase 6).
 - `notifications`: the Coach answer event and the Coach links go (phase 6).
-- `mcp-desktop-interface`: MD13, MCP is the only coaching path and the app
+- `mcp-desktop-interface`: MD22, MCP is the only coaching path and the app
   works without it; parity is checked (phase 4).
 - `backup-restore-and-privacy`: BR-R1, the deletion migration (phase 7); the
   privacy export, purge and diagnostics requirements that name OpenAI or the

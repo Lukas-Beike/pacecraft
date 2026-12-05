@@ -5,9 +5,9 @@ answers; binding) delivers #4404 in steps:
 
 | Phase | What | Change |
 | --- | --- | --- |
-| 1 | Switch the in-app Coach **off**, reversibly by configuration, right after #4397 | `switch-off-in-app-coach` (detailed design, PR 1) |
-| 2, 3 | Context packs (#4401), Vollzugriff (#4402) | their own issues |
-| 4 | **UI parity**: every Coach-only function gets a UI path or the athlete drops it; generative functions inventoried; parity check re-keyed to the MCP surface | this design, D3 |
+| 1 | Switch the in-app Coach **off**, reversibly by configuration, right after #4397 | done: #4413 (2.2.48) |
+| 2, 3 | Context packs (#4401), the full MCP credential (#4402, #4432), since #4530 the level "Schreibend" beside "Lesend" | done |
+| 4 | **UI parity**: every Coach-only function gets a UI path or the athlete drops it; generative functions inventoried; parity check re-keyed to the MCP surface | this design, D3; in progress |
 | 5 | Use period with the Coach off but restorable | — |
 | 6 | **Remove code**: chat UI, worker, providers and settings, live eval; write gate simplified to one authority model; AGENTS.md and README rewrite; unattended-runs rule | this design, D1, D2, D5 |
 | 7 | **Delete data** in its own release with full baseline evidence and a Fable review; no export | this design, D4 |
@@ -17,8 +17,8 @@ Athlete decisions in force:
 - Coach-only functions get UI paths, and dropping one is the athlete's
   decision;
 - conversations are deleted without an export, as the last step;
-- Vollzugriff stands permanently, and the illness override stays in the app
-  only.
+- the full MCP level stands permanently; since #4530 (athlete, 2026-12-04)
+  there are two levels, "Lesend" and "Schreibend" (the former Vollzugriff).
 
 Hard acceptance criterion (#4403, #4404 comment, orchestrator): the app does
 **everything** without any Coach.
@@ -28,7 +28,10 @@ Hard acceptance criterion (#4403, #4404 comment, orchestrator): the app does
   body entries, nutrition and analysis facts.
 - The deterministic facts the Coach used to explain are visible in the UI.
 
-Inspected revision: `develop` at 47c9f831afc plus #4397.
+Inspected revision: `develop` at 47c9f831afc plus #4397. Re-checked on
+2026-12-05 against `develop` at 8e42e9f1 (D2 levels, D3 status, G21); the
+removal map's line counts are from the first revision, and each phase 6 PR
+re-derives them.
 
 Method:
 - an AST import graph of `backend/` and `server.py`;
@@ -95,29 +98,30 @@ Today `TurnAuthority` combines three things:
   `adaptive_apply.py:80-85`.
 - **A model impact classifier:** `turn_write_gate.build_impact_classifier`,
   `write_gate.CLASSIFIER_*`, `classifier_input`, `parse_verdict`.
-- **`MCP_AUTHORITY`**, since #4397.
+- **The MCP authorities** `MCP_AUTHORITY` (#4397) and `MCP_FULL_AUTHORITY`
+  (#4402); since #4530 only the full one writes, and a stored `read_write`
+  credential reads only.
 
 With no in-app turn left, the gate keeps one authority model: **the MCP
-credential scope**.
+credential scope**, with the two levels of #4530.
 
-| Scope | Allows | Never |
+| Level | Allows | Never |
 | --- | --- | --- |
-| Lesen | reads | any write |
-| Schreiben | local writes without delete or bulk impact (#4397) | deletes, archives, bulk, approvals, remote writes |
-| Vollzugriff (#4402) | additionally bulk changes, whole-plan create/replace/adapt, approvals, syncs, within persisted daily caps | deletes, archives, the illness override |
+| Lesend (`read`) | reads | any write |
+| Schreibend (`full`) | the write surface AGENTS.md names for MCP credentials: budgeted local writes, body push, thresholds and zones, planning bulk and whole plans, named preview approval, illness actions, bounded named syncs and the normal refresh, and only the #4432 deletes and archives, within persisted caps | every other delete or archive, conflict resolution, full resync, other syncs |
 
 - The message guards and the classifier are removed. Every check keyed on
   "the athlete's words" becomes a scope check.
-- Receipts, undo, the plan guard, the illness block and the budgets are
-  unchanged. UI writes keep their own confirmations.
+- Receipts, undo, the plan guard, the illness block, the snapshots and the
+  budgets are unchanged. UI writes keep their own confirmations.
 - No guard is relaxed: each removed guard protects only an in-app turn that
-  no longer exists, and each scope check is at least as strict as
-  `MCP_AUTHORITY` today.
+  no longer exists, and each scope check is the `MCP_FULL_AUTHORITY` check of
+  today, unchanged.
 - Phase 6 includes a Fable security review of the gate diff.
 
 **Unattended-runs rule** (AGENTS.md, phase 6):
 - Scheduled MCP-client runs (morning check-in, session analysis) use a
-  "Lesen" credential only.
+  "Lesend" credential only.
 - The server cannot see whether a call is scheduled, so this is a documented
   rule.
 - The MCP card shows each credential's scope, and the docs name the rule
@@ -164,15 +168,15 @@ looks reasonable the row says so; **the athlete decides every drop**.
 | G1 | Archive and restore a dated planned unit (#4307) | Coach only (`apply_training_patch` `archive`/`restore`); the archive route has no caller; no restore route, no list | Bibliothek › Archiviert gains "Geplante Einheiten" with the library's own archived card. New routes `GET /api/planned-units?archived=1` and `POST /api/planned-units/{id}/restore` over `set_archived` | M4 | Yes (option B). The athlete chose "only Löschen with Rückgängig" for dated units (2026-11-27). Then the archive route and patch actions go, and restoring a deleted unit stays in Verlauf. First, diagnostics count the archived planned units (counts only) |
 | G2 | Session findings: `session_report` (~30 checks with verdict, lead, unknowns), comparable sessions, pace at heart rate, cap execution, strength vs plan, strength before, weather gap | Coach/MCP only | "Befunde" in the session details (`activity-analysis.js`): the `activity-adherence` list, lead checks first, unknowns with their reason. `/api/activities/{id}` adds `session_report` | M5 | No |
 | G3 | Fuelling of a performed session (intake vs advice), energy before | the route exists but is unused for performed sessions | The session card's `planned-fuelling` also for performed sessions; energy before as a Befunde row | M5 | No |
-| G4 | Plan-check notes after a UI write | routes return `plan_check_notes`, but only `coach.js` renders them | `appendPlanNotes` moves to `shared.js`, and every planning receipt shows the notes | M5 | No |
-| G5 | Standing plan findings (load spikes, back-to-back hard days, missing taper or lighter week, intensity distribution, leg-strength and calendar checks) | Coach only | "Plan-Prüfung" tiles in the Kalender week, from a read route over `PlanGuardService.findings()` | M5 | No |
+| G4 | Plan-check notes after a UI write | **Done:** #4490, #4495, #4497 | `appendPlanNotes` moves to `shared.js`, and every planning receipt shows the notes | M5 | No |
+| G5 | Standing plan findings (load spikes, back-to-back hard days, missing taper or lighter week, intensity distribution, leg-strength and calendar checks) | **Done:** #4498 | "Plan-Prüfung" tiles in the Kalender week, from a read route over `PlanGuardService.findings()` | M5 | No |
 | G6 | Block and progress review | Coach only | Analyse "Rückblick" (4/8/12 weeks, "Seit Test") over `report.block_review`/`progress` | M6 | No |
 | G7 | Pace-at-heart-rate trend | served by `/api/analysis/trends`, not rendered | A chart under Analyse › Laufen | M6 | No |
 | G8 | Check-in tag impact, sleep timing variability | Coach only | "Einflüsse" under Analyse › Erholung | M6 | Possible: descriptive only |
-| G9 | Free Garmin exercise ("Andere…") | Coach only | An input with catalogue suggestions plus "Zuordnen"; the route already accepts any name | M5 | No |
-| G10 | Fresh replan preview on request | sync jobs or the Coach only | "Neu prüfen" / "Plan prüfen" over `adaptive_preview_service.preview()` | M5 | No |
+| G9 | Free Garmin exercise ("Andere…") | **Done:** #4492 | An input with catalogue suggestions plus "Zuordnen"; the route already accepts any name | M5 | No |
+| G10 | Fresh replan preview on request | **Done:** #4500 | "Neu prüfen" / "Plan prüfen" over `adaptive_preview_service.preview()` | M5 | No |
 | G11 | Planning brief | Coach only | "Planungsgrundlage" under Kalender › Pläne | M6 | Possible, once G5 and G6 exist |
-| G12 | Web search for missing product values | Coach only, needs the model | none | — | **Recommended drop.** Produkte keeps manual edit and the database re-check. An MCP client searches the web itself and calls `fill_nutrition_product_gaps` |
+| G12 | Web search for missing product values | Coach only, needs the model; unreachable since the switch-off (the tool has no MCP scope) | none | — | **Recommended drop.** Produkte keeps manual edit and the database re-check. An MCP client searches the web itself and saves the values with `save_nutrition_product` (`fill_nutrition_product_gaps` has no MCP scope) |
 | G13 | Label photo ("Nährwerttabelle fotografieren") | UI, needs the model; unavailable since the switch-off | Option A: keep one key-gated model call for this feature only. Option B: drop it; barcode, manual entry and database lookup stay | M7 | **Recommended B.** Option A keeps a provider client, a key field and error mapping |
 | G14 | "Mit Coach besprechen" on a calendar conflict | prefilled prompt | "Verschieben" (done in the switch-off PR) | M3 | — |
 | G15 | Other "Mit Coach besprechen", "Kraftstruktur", "Rückkehr planen", "In Coach-Nachricht einfügen", quick actions | prefilled prompts | Removed. Their facts are G2–G11, and editing stays in the unit editor | M1 | — |
@@ -181,7 +185,7 @@ looks reasonable the row says so; **the athlete decides every drop**.
 | G18 | Analysing an uploaded GPX, FIT or image in the chat | chat only, transient | none | — | **Drop.** Nothing is stored, and the MCP client reads files itself |
 | G19 | Automatic morning check-in, automatic session analysis, Coach answer push | Coach | None (athlete decision). Which model-free reminders stay ("Neue Einheit", "Morgenwerte") is decided per event with the athlete in this phase | — | Decided |
 | G20 | Navigation, Mehr, model cards | Coach tab, Coach & Modell, OpenAI and Claude cards | Hidden by the switch-off, removed in phase 6 | M1, M2 | — |
-| G21 | Approve a staged multi-week plan draft (`coach_plan_artifacts` draft) | chat only (`commit_training_plan`) | Kalender › Pläne shows the draft as an "Entwurf" card with its plan checks, "Übernehmen" (commit through the existing plan service, with receipt and undo) and "Verwerfen". Needed when #4402 lets MCP stage plans; drafts left over from the Coach show there too | M8 | Possible, if #4402 commits whole plans directly |
+| G21 | Approve a staged multi-week plan draft (`coach_plan_artifacts` draft) | MCP only since #4402: `stage_training_plan` and `commit_training_plan` are Schreibend tools, and no screen shows a draft | Kalender › Pläne shows the draft as an "Entwurf" card with its plan checks, "Übernehmen" (commit through the existing plan service, with receipt and undo) and "Verwerfen". Needed, because #4402 lets MCP stage plans; drafts left over from the Coach show there too | M8 | Possible only if MCP clients stop staging drafts; today a staged draft is invisible in the UI |
 | G22 | Meal estimation from text or photo (a meal with estimated values and no products) | Coach only: `save_nutrition_entry` with `estimate`/`manual` components; the route accepts them, but no UI sends them | "Schätzung hinzufügen" in "Mahlzeit zusammenstellen": name, kcal, carbohydrates, protein, fat, and "Mengen nur geschätzt" (`estimate_uncertain`) | M8 | No: this is the manual path |
 | G23 | Plan generation (a multi-week plan from goals) | Coach (`stage_training_plan`) | The manual path exists: "+ Plan", the unit editor, "Einplanen" in the library, "Zeitraum ersetzen". There is no deterministic generator | — | **Athlete's decision:** manual path only (recommended), or a deterministic template generator as a new feature |
 | G24 | Confirm a remote write prepared in the chat (card) | chat only | The named sync buttons cover each remote write; the card itself goes in phase 6 | — | — |
@@ -196,8 +200,9 @@ looks reasonable the row says so; **the athlete decides every drop**.
 - workout and strength structuring from text, whose manual path is the unit
   editor (`unit-editor.js:239-258`).
 
-**Parity check re-keyed to the MCP surface.** In
-`tests/test_api_routes_doc.py`, the matrix's tool column becomes "MCP". It
+**Parity check re-keyed to the MCP surface** (done in #4493; the plan-check
+label check in #4495; the `session_report` label check comes with G2, and
+`OPEN_GAPS` empties as G1 and G21 close). In `tests/test_api_routes_doc.py`, the matrix's tool column becomes "MCP". It
 lists every tool in `MCP_SCOPES` (from #4397 and #4402) plus the remaining
 specs. The test then requires that:
 - the values `Coach only` and `neither` are rejected;
@@ -278,7 +283,7 @@ drafted on the then-current version after #4397 and #4402:
 - "OpenAI Conversation state is dialogue continuity only." is cut.
 - "from a Coach turn started by the athlete's own stored message, never from
   an unattended turn" → "from an MCP call within its credential's scope;
-  scheduled client runs use a Lesen credential only".
+  scheduled client runs use a Lesend credential only".
 - "Preserve explicit model selection … no cross-provider fallback. There is no
   in-app voice input…" → "The app calls no model provider (#4404)."
 - "sanitized Coach request/response bodies" → "sanitized MCP request logs".
@@ -525,12 +530,13 @@ are not tracked:
    CC16, MU18). The purge keeps a real OpenAI client built outside the
    off-transport (`PROVIDER_MODEL_TRANSPORT`), and its remote delete is the one
    provider call the recorder test allows.
-2. **Phase 4, UI parity.** Two to three PRs, with nothing removed, about
-   +1,100 production and +900 test lines. It needs the athlete's decisions
-   and the mockups.
-   - Kalender: G1, G4, G5, G9, G10, G21.
-   - Session and analysis: G2, G3, G6–G8, G11.
-   - Ernährung G22, the re-keyed parity check and the import-graph test.
+2. **Phase 4, UI parity.** One PR per gap, with nothing removed. It needs the
+   athlete's decisions and the mockups.
+   - Done (2026-12-02): G4, G5, G9, G10 and the re-keyed parity check.
+   - Kalender: G1 and G21 as decided.
+   - Session and analysis: G2, G3, G6, G7, and G8 and G11 as decided.
+   - Ernährung: G22, and G12 and G13 as decided.
+   - The import-graph test with its allowlist.
 3. **Phase 6, code removal, release 2.3.0** (athlete, 2026-12-01). The PRs are
    prepared with auto-merge **off**. The orchestrator merges them as one batch,
    outside the daily release window (10:30–12:30 UTC), and dispatches 2.3.0

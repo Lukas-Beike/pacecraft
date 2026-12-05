@@ -1,6 +1,6 @@
 ## ADDED Requirements
 
-### Requirement: MD13 MCP is the only coaching path, and the app works without it
+### Requirement: MD22 MCP is the only coaching path, and the app works without it
 The app SHALL contain no model provider client, model selection or chat. Coaching runs only in the athlete's MCP client over the MCP endpoint. Every MCP tool that reads or writes athlete data SHALL have a UI path, or the athlete has dropped the function explicitly; the deterministic facts a read tool computes SHALL be visible in the UI.
 
 #### Scenario: No in-app Coach

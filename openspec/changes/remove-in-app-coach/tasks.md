@@ -6,10 +6,12 @@
 
 ## 2. Phase 4 – UI parity
 
-- [ ] 2.1 Kalender: G1 as decided, G4 plan notes on receipts, G5 Plan-Prüfung, G9 free Garmin exercise, G10 Neu prüfen, G21 as decided
+- [x] 2.1a Kalender: G4 plan notes on receipts (#4490, #4495, #4497), G5 Plan-Prüfung (#4498), G9 free Garmin exercise (#4492), G10 Neu prüfen (#4500)
+- [ ] 2.1 Kalender: G1 and G21 as decided
 - [ ] 2.2 Sessions and Analyse: G2 Befunde, G3 performed-session fuelling, G6 Rückblick, G7 pace at heart rate, G8 and G11 as decided
 - [ ] 2.3 Ernährung: G22 estimate entry; G12/G13 as decided
-- [ ] 2.4 Parity test re-keyed to `MCP_SCOPES` without `Coach only`/`neither`, the two finding-map checks, and the import-graph test with its allowlist
+- [x] 2.4a Parity test re-keyed to `MCP_SCOPES` (#4493) and the plan-check label check (#4495)
+- [ ] 2.4 The `session_report` label check (with G2), an empty `OPEN_GAPS`, and the import-graph test with its allowlist
 - [ ] 2.5 Browser specs for each new UI path; run the affected browser selection
 
 ## 3. Phase 6 – code removal (release 2.3.0)
