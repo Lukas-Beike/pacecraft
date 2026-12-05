@@ -2364,11 +2364,6 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
   /* #3981 G-11: forms and tool blocks keep a reading width; card lists use two columns. */
   #chatPanel > .coach-adaptive-planning-notice { margin-top: 16px; }
   .more-area > .panel, .nutrition-tools, .nutrition-toolbar,.nutrition-week-table, [data-body-overview], #nutritionTotals, #nutritionEntries { max-width: 720px; }
-  /* Calories and the three macros are one row of tiles; Zucker and Salz keep their slim line below. */
-  #nutritionTotals { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  #nutritionTotals .nutrition-total, #nutritionTotals .nutrition-total.is-hero { grid-column: span 1; padding: 12px; }
-  #nutritionTotals .nutrition-total.is-hero strong { font-size: 1.6rem; }
-  #nutritionTotals .nutrition-minor-line { grid-column: 1 / -1; }
   .competition-list, .library-sport-cards, #nutritionEntries, #nutritionProducts { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .competition-list > :not(.competition-item), :is(#nutritionEntries, #nutritionProducts) > :not(.nutrition-card) { grid-column: 1 / -1; }
   .analysis-period-controls { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(4.5rem, 1fr); }
