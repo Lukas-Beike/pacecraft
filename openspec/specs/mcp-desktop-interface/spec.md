@@ -410,11 +410,15 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_only_the_favorite_action_of_the_product_tool_is_offered`
 
 ### Requirement: MD24 Unit refinement over MCP
-The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4596) `classify_calendar_event`, `split_activity_session`, `merge_activity_sessions` and `rename_activity_route`, each as one budgeted write of its tool's domain (planning for the classification, profile for the others) with a receipt, never a delete: `delete_activity_session` stays in the app, and a classification with `impact` null, which removes the stored decision, is denied with `impact_not_confirmed` (`MCP_FULL_NO_CLEAR`). A split and a merge are change-history records with undo; a calendar decision and a route name are not, so a turn that holds one is listed without whole-turn undo.
+The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4596) `classify_calendar_event`, `split_activity_session`, `merge_activity_sessions` and `rename_activity_route`, each as one budgeted write of its tool's domain with a receipt and never a delete: `delete_activity_session` stays in the app, and a classification that removes decisions is denied (`MCP_FULL_NO_CLEAR`).
 
 #### Scenario: Classification
-- **WHEN** a `full` credential classifies an event with `impact` block, short, easy or none
-- **THEN** the decision is stored with a receipt and one planning write, while `impact` null is denied and the stored decision stays
+- **WHEN** a `full` credential classifies one occurrence of an event with `impact` block, short, easy or none
+- **THEN** the decision is stored with a receipt and one planning write, while `impact` null and `series` true are denied with `impact_not_confirmed` and the stored decisions stay
+
+#### Scenario: Undo of a decision and a route name
+- **WHEN** a turn holds a calendar decision or a route rename, which are no change-history records
+- **THEN** the turn is listed without whole-turn undo, while split and merge are history records with undo
 
 #### Scenario: Sessions and route
 - **WHEN** a `full` credential splits a recording off a session, merges two sessions or renames a route

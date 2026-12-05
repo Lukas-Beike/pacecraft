@@ -1003,8 +1003,8 @@ class McpWriteTests(unittest.TestCase):
     def test_a_calendar_event_is_classified_but_its_decision_is_never_cleared(
         self,
     ) -> None:
-        # #4596: Einordnen is a planning write with a receipt; null would
-        # remove the decision, which stays in the app.
+        # #4596: Einordnen is a planning write with a receipt; null and a
+        # series remove decisions, which stays in the app.
         start = "2026-09-10T18:00:00"
         with server.database_manager().unit_of_work() as db:
             db.execute(
@@ -1043,6 +1043,18 @@ class McpWriteTests(unittest.TestCase):
         )
         cleared = classify(None)
         self.assertEqual("impact_not_confirmed", cleared["gate_reason"])
+        # A series decision would delete the event's occurrence decisions.
+        series = self.call(
+            "classify_calendar_event",
+            {
+                "name": "Synthetic team evening",
+                "start_local": start,
+                "impact": "none",
+                "series": True,
+                "_request": _request(["local_calendar"]),
+            },
+        )
+        self.assertEqual("impact_not_confirmed", series["gate_reason"])
         self.assertEqual([("uid-team", "short")], stored())
 
     def test_sessions_are_split_merged_and_a_route_renamed_without_a_delete(
