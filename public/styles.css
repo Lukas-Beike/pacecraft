@@ -1004,7 +1004,7 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
    panel's heading for assistive technology. The status line there stays a live region, out of sight
    so it never covers the chips. */
 #workoutsPanel > .section-heading:not(:has(.view-refresh)), .planned-refresh-slot #planRefreshStatus { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-.planned-week-figures { display: grid; gap: 6px; flex-basis: 100%; }
+.planned-week-figures { display: grid; gap: 6px; flex-basis: 100%; container-type: inline-size; }
 .planned-week-end { display: grid; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
 .planned-week-end > .planned-week-totals { padding: 0; border-top: 0; }
 .planned-week-end:empty { display: none; }
@@ -1019,10 +1019,10 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 .planned-week-summary { color: var(--muted); font-size: .75rem; line-height: 1.4; }
 /* Timeline: a date column with a connecting line beside each day's units (#2189). */
 .planned-week-days { display: grid; padding: 6px 0; }
-.planned-day { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 0 10px; padding: 0 12px 0 8px; background: var(--surface); scroll-margin-top: 16px; }
+.planned-day { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); gap: 0 10px; padding: 0 12px 0 8px; background: var(--surface); scroll-margin-top: 16px; }
 .planned-day-date { display: flex; flex-direction: column; align-items: center; gap: 2px; margin: 0; padding-top: 4px; color: var(--muted); font-size: .72rem; font-weight: 650; }
 .planned-day-date::after { content: ""; flex: 1 1 auto; width: 2px; min-height: 8px; border-radius: 1px; background: var(--line); }
-.planned-day-date time { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 50%; color: var(--ink); background: var(--surface-raised); font-size: .9rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.planned-day-date time { display: grid; width: 2.2em; height: 2.2em; place-items: center; border-radius: 50%; color: var(--ink); background: var(--surface-raised); font-size: .9rem; font-weight: 750; font-variant-numeric: tabular-nums; }
 .planned-day.is-today .planned-day-date time { color: var(--on-accent); background: var(--accent); }
 .planned-day-heading { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; color: var(--muted); font-size: .78rem; }
 .planned-today-label { color: var(--accent-bright); font-size: .72rem; font-weight: 750; }
@@ -1041,18 +1041,26 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 .infection-hint-actions { margin: 10px 0 4px; }
 .planned-day-empty { margin: 0; padding-top: 6px; color: var(--subtle); font-size: .78rem; line-height: 1.5; }
 .planned-card, .planned-group { --session-color: var(--planned-session-default); --session-on-color: var(--planned-session-default-on); overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
-.planned-entry > summary, .planned-group > summary { position: relative; display: grid; gap: 4px; min-height: 48px; padding: 6px 10px; cursor: pointer; list-style: none; }
+.planned-entry > summary, .planned-group > summary { position: relative; display: grid; gap: 4px; min-height: 48px; padding: 6px 10px; cursor: pointer; list-style: none; container-type: inline-size; }
 .planned-entry > summary::-webkit-details-marker, .planned-group > summary::-webkit-details-marker { display: none; }
 .planned-entry > summary:focus-visible, .planned-group > summary:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; border-radius: 8px; }
 .planned-card[data-sport="Radfahren"], .planned-card[data-sport="Rad indoor"], .planned-group[data-sport="Radfahren"], .planned-group[data-sport="Rad indoor"], .planned-month-mark[data-sport="Radfahren"], .planned-month-mark[data-sport="Rad indoor"] { --session-color: var(--planned-session-bike); --session-on-color: var(--planned-session-bike-on); }
 .planned-card[data-sport="Laufen"], .planned-group[data-sport="Laufen"], .planned-month-mark[data-sport="Laufen"] { --session-color: var(--planned-session-run); --session-on-color: var(--planned-session-run-on); }
 .planned-card[data-sport="Schwimmen"], .planned-group[data-sport="Schwimmen"], .planned-month-mark[data-sport="Schwimmen"] { --session-color: var(--planned-session-swim); --session-on-color: var(--planned-session-swim-on); }
 .planned-card[data-sport="Kraft"], .planned-group[data-sport="Kraft"], .planned-month-mark[data-sport="Kraft"] { --session-color: var(--planned-session-strength); --session-on-color: var(--planned-session-strength-on); }
-.planned-session-header { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 0 10px; color: var(--ink); background: var(--surface); }
-.planned-session-icon { display: grid; width: 30px; height: 30px; grid-row: 1 / 3; place-items: center; border-radius: 50%; color: var(--session-on-color); background: var(--session-color); font-size: .9rem; line-height: 1; }
+.planned-session-header { display: grid; grid-template-columns: calc(.9rem * 2.1) minmax(0, 1fr) auto; align-items: center; gap: 0 10px; color: var(--ink); background: var(--surface); }
+/* The circle follows the text size (2.1 em of .9rem is 30 px at the normal size), so a larger symbol is never cut. */
+.planned-session-icon { display: grid; width: 2.1em; height: 2.1em; grid-row: 1 / 3; place-items: center; border-radius: 50%; color: var(--session-on-color); background: var(--session-color); font-size: .9rem; line-height: 1; }
 .planned-session-title { min-width: 0; color: var(--ink); font-size: .88rem; line-height: 1.35; font-weight: 650; overflow-wrap: break-word; hyphens: auto; }
 .planned-session-line { grid-column: 2; color: var(--muted); font-size: .72rem; line-height: 1.4; }
 .planned-session-value { display: grid; grid-column: 3; grid-row: 1 / 3; justify-items: end; color: var(--muted); font-size: .72rem; font-variant-numeric: tabular-nums; }
+/* A row too narrow for three columns (large text) puts duration and distance under the title instead of squeezing the title. */
+@container (max-width: 12rem) {
+  .planned-session-header { grid-template-columns: calc(.9rem * 2.1) minmax(0, 1fr); }
+  .planned-session-value { grid-column: 2; grid-row: auto; justify-items: start; }
+  /* Only a word that fits no line breaks here, not one that would fit the next line ("fue-ling"). */
+  .planned-session-title { hyphens: manual; }
+}
 .planned-session-value strong { color: var(--ink); font-size: .85rem; font-weight: 650; }
 .planned-session-metrics { color: var(--muted); font-size: .75rem; }
 .planned-week-metrics { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); gap: 2px 14px; grid-column: 1; color: var(--muted); font-size: .75rem; line-height: 1.45; }
@@ -1102,6 +1110,12 @@ output.planned-move-status { display: block; }
 .planned-week-metrics[data-columns="1"] { grid-template-columns: auto minmax(0, 1fr); }
 .planned-week-metrics small { display: block; color: var(--subtle); font-size: .72rem; font-weight: 400; }
 .planned-week-column { color: var(--subtle); font-size: .72rem; }
+/* Too narrow for a label column and two value columns (large text): each label stands over its two values. */
+@container (max-width: 12rem) {
+  .planned-week-metrics[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .planned-week-metrics[data-columns="2"] > span:not(.planned-week-column) { grid-column: 1 / -1; }
+  .planned-week-metrics[data-columns="2"] > span:empty { display: none; }
+}
 .planned-card:is(.is-planned, .is-today, .is-skipped) { border: 1.5px dashed var(--accent-bright); background: var(--transparent); }
 .planned-card.is-missed { border: 1.5px solid var(--danger); background: var(--transparent); }
 .planned-card.is-completed { border-color: var(--line); border-left: 4px solid var(--session-color); }
@@ -2236,7 +2250,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 
 .analysis-section-toggle > summary { display: flex; gap: 12px; justify-content: space-between; list-style: none; }
 .analysis-section-toggle > summary::-webkit-details-marker { display: none; }
-.analysis-section-toggle > summary::after { content: "\203a"; font-size: 1.5rem; transform: rotate(90deg); }
+/* The turned chevron sits in a square box: its tall line box, turned by 90 degrees, was wider than the summary at large text sizes. */
+.analysis-section-toggle > summary::after { content: "\203a"; display: block; width: .5em; height: .5em; font-size: 1.5rem; line-height: .5; overflow: clip; transform: rotate(90deg); }
 .analysis-section-toggle:not([open]) > summary::after { transform: rotate(0deg); }
 .analysis-section-toggle > summary h3 { flex: 1; }
 .analysis-section-content { display: grid; gap: 12px; margin-top: 12px; }
@@ -2346,7 +2361,9 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .week-review-head h5 { margin: 0; font-size: .85rem; font-weight: 750; }
 .week-review-head span { margin-left: auto; color: var(--muted); font-size: .76rem; font-variant-numeric: tabular-nums; }
 .week-review > .loading-state, .week-review > .error-state { margin: 0 12px 12px; }
-.week-review-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 12px 12px; }
+.week-review-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 12px 12px; container-type: inline-size; }
+/* Large text: a label wider than its half-width tile ("Ruheherzfrequenz") breaks instead of running out of the tile. */
+@container (max-width: 12rem) { .week-review-tile { overflow-wrap: break-word; } }
 .week-review-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .week-review-tile { min-width: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface); }
 .week-review-tile small { display: block; color: var(--muted); font-size: .72rem; }
