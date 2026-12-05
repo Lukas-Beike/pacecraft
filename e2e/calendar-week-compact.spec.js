@@ -163,6 +163,44 @@ test("the desktop detail pane starts at the top of the week for its top and bott
   expect(paneBox.y + paneBox.height).toBeLessThanOrEqual(weekBox.y + weekBox.height + 1);
 });
 
+test("the desktop week takes the full width until a unit is open and splits in half with one; the month grid stands left of its week", async ({ page, request }, testInfo) => {
+  // #4605 decisions 1 and 2 (athlete, option A).
+  test.skip(testInfo.project.name !== "desktop", "the split is the wide layout only");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openCalendar(page, request);
+  const days = await renderSyntheticCalendar(page);
+  await showCalendarDay(page, days.next);
+  const root = page.locator("#plannedCalendar");
+  const week = page.locator(".planned-week");
+  const card = page.locator(`.planned-day[data-date="${days.next}"] .planned-entry`).first();
+  const box = async (locator) => locator.boundingBox();
+  // Nothing open: the agenda uses the whole calendar area.
+  await setEntryOpen(card, false);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect.poll(async () => Math.round((await box(root)).width - (await box(week)).width)).toBe(0);
+  // A unit open: the area splits in half, the pane top-aligned with the week card.
+  await setEntryOpen(card, true);
+  const pane = card.locator(":scope > .planned-entry-details");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect.poll(async () => Math.abs((await box(week)).width - (await box(pane)).width) <= 2 && Math.abs((await box(week)).width * 2 + 24 - (await box(root)).width) <= 2).toBe(true);
+  await expect.poll(async () => Math.round((await box(pane)).y - (await box(week)).y)).toBe(0);
+  // The month view: the grid on the left, the selected week on the right without its own week arrows, the open unit inside its card.
+  await page.locator(".planned-view-switch [data-view='month']").click();
+  await waitForOlderSessions(page);
+  await page.locator(`.planned-month-day[data-date="${days.next}"]`).click();
+  await waitForOlderSessions(page);
+  const month = page.locator(".planned-month");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect.poll(async () => Math.round((await box(week)).y - (await box(month)).y)).toBe(0);
+  expect((await box(week)).x).toBeGreaterThanOrEqual((await box(month)).x + (await box(month)).width);
+  await expect(week.locator(".planned-week-step").first()).toBeHidden();
+  const inline = page.locator(`.planned-day[data-date="${days.next}"] .planned-entry[open] > .planned-entry-details`);
+  await expect(inline).toBeVisible();
+  expect((await box(inline)).x).toBeGreaterThanOrEqual((await box(week)).x);
+  expect((await box(inline)).x + (await box(inline)).width).toBeLessThanOrEqual((await box(week)).x + (await box(week)).width);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+});
+
 test("extra activities show no Ungeplant badge in a week without a plan", async ({ page, request }) => {
   await openCalendar(page, request);
   await page.evaluate(() => {

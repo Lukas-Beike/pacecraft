@@ -1178,12 +1178,21 @@ output.planned-move-status { display: block; }
 @media (max-width: 1099px) {
   .planned-entry[open] > summary .calendar-workout-profile { display: none; }
 }
-/* Wide screens: the week on the left, the open card's body as the detail pane on the right. */
+/* Wide screens: the week takes the full width; an open card splits it in half (agenda left, the card's body as the detail pane right). The month grid stands left, the selected week right. */
 @media (min-width: 1100px) {
-  .planned-calendar { --planned-week-width: 460px; position: relative; grid-template-columns: minmax(0, var(--planned-week-width)) minmax(0, 1fr); column-gap: 0; align-content: start; }
+  .planned-calendar { --planned-week-width: calc(50% - 12px); position: relative; grid-template-columns: minmax(0, 1fr); column-gap: 0; align-content: start; }
+  .planned-calendar:has(> .planned-month) { --planned-week-width: 460px; }
+  .planned-calendar:is(.has-detail, :has(> .planned-month)) { grid-template-columns: minmax(0, var(--planned-week-width)) minmax(0, 1fr); }
   /* Notices span the whole calendar area; the week or month stays in the left column beside the detail pane. */
   .planned-calendar > :not(.planned-week, .planned-month) { grid-column: 1 / -1; }
   .planned-calendar > :is(.planned-week, .planned-month) { grid-column: 1; }
+  .planned-calendar:not(.has-detail, :has(> .planned-month)) .week-review-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .planned-calendar > .planned-month { align-self: start; }
+  .planned-calendar > .planned-month ~ .planned-week { position: sticky; top: 24px; grid-column: 2; align-self: start; margin-left: 24px; }
+  .planned-calendar > .planned-month ~ .planned-week .planned-week-step, .planned-calendar > .planned-month ~ .planned-week .planned-detail-head { display: none; }
+  /* In the month view the open card's body stays inside its card. */
+  .planned-calendar > .planned-month ~ .planned-week .planned-entry[open] > .planned-entry-details { position: static; padding: 14px 6px 6px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: var(--transparent); box-shadow: none; }
+  .planned-calendar > .planned-month ~ .planned-week .planned-card:has(> .planned-entry[open]) { background: var(--surface); }
   .planned-card:has(> .planned-entry[open]) { border: 2px solid var(--accent-bright); background: var(--accent-soft); }
   .planned-entry[open] .planned-session-header { background: var(--transparent); }
   .planned-entry[open] > .planned-entry-details { position: absolute; top: 0; right: 0; left: calc(var(--planned-week-width) + 24px); gap: 16px; padding: 24px 28px; border: 1px solid var(--line); border-top: 4px solid var(--session-color); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-soft); }
