@@ -18,7 +18,8 @@ instead of the checks, only the allow-listed counts, flags, state words and
 ages in hours (a `*_at` time as `*_hours`) of the sections in SECTION_FIELDS,
 or the sums of a section in DERIVED_SECTIONS (`coach_local_first`: the #3080
 counts over the Coach history; `route_timings`: count, p50, p95 and maximum ms
-per route pattern, #3630); the state words in FAIL_STATES and a missing
+per route pattern with the p50 and p95 of the share spent queueing for the
+heavy-read gate or a reader slot, #3630, #4623); the state words in FAIL_STATES and a missing
 section print as FAIL. `--check-docs` also compares the production schema and
 version with the production line in AGENTS.md and the db-migrations skill and
 with the docs/schema-history.md row, and names the exact change when stale;
@@ -132,13 +133,15 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     "database": re.compile(
         "|".join(("schema_version", *COUNTS, *STORAGE))
         + r"|(workout_library_state|workout_library_archive|stored_payload_bytes)\.[a-z_]+"
+        # How much history the slow reads walk; counts, not compared between releases (#4623).
+        + r"|activity_sessions(_365d|_84d)?"
     ),
     "runtime": Either(
         (
             FieldNames(("uptime_s", "malloc_arena_max")),
             VERSION_PATHS,
             re.compile(r"process_memory\.[a-z_]+"),
-            re.compile(r"(reader_slots|heavy_read_gate)\.[a-z_0-9]+"),
+            re.compile(r"(reader_slots|heavy_read_gate|read_caches)\.[a-z_0-9]+"),
             # Session reports, checks by verdict and resolutions: counts only (#3084).
             re.compile(
                 r"session_reports\.(reports|(checks_by_verdict|resolutions)\.[a-z_]+)"
@@ -739,7 +742,16 @@ def local_first_lines(report: dict[str, Any]) -> list[tuple[str, str]]:
     ]
 
 
-ROUTE_TIMING_FIELDS = ("count", "p50_ms", "p95_ms", "max_ms", "disconnects")
+ROUTE_TIMING_FIELDS = (
+    "count",
+    "p50_ms",
+    "p95_ms",
+    # The queueing share (heavy-read gate and reader slot) of the same samples (#4623).
+    "wait_p50_ms",
+    "wait_p95_ms",
+    "max_ms",
+    "disconnects",
+)
 
 
 def route_timing_lines(report: dict[str, Any]) -> list[tuple[str, str]]:

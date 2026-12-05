@@ -29,7 +29,7 @@ from backend.coach.morning import MorningCheckinStateService
 from backend.config import DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_OPENAI_BASE_URL, Config
 from backend.db import planning_store
 from backend.db.activity_detail_store import dfa_series_counts
-from backend.db.manager import DatabaseManager
+from backend.db.manager import DatabaseManager, kept_read_counts
 from backend.db.repositories import KeyValueRepository
 from backend.diagnostics.canonical_backfill import (
     CanonicalBackfillStatusReader,
@@ -229,6 +229,17 @@ class DiagnosticReportService:
                 "zone_configurations WHERE provider IS NULL AND state = 'active' "
                 "AND maximum IS NOT NULL "
                 "AND json_extract(details, '$.threshold_origin') IS NOT NULL"
+            ),
+            # How much history the slow reads walk: active sessions in all, the last
+            # year and the last 12 weeks (the energy window), by local day (#4623).
+            "activity_sessions": count("activity_sessions WHERE state = 'active'"),
+            "activity_sessions_365d": count(
+                "activity_sessions WHERE state = 'active' "
+                "AND local_date >= date('now', '-365 days')"
+            ),
+            "activity_sessions_84d": count(
+                "activity_sessions WHERE state = 'active' "
+                "AND local_date >= date('now', '-84 days')"
             ),
         }
         counts["stored_payload_bytes"] = self._stored_payload_bytes(db)
@@ -446,6 +457,10 @@ class DiagnosticReportService:
                     "process_memory": process_memory(),
                     **process_settings(),
                     "reader_slots": deps.database_manager.reader_slot_waits(),
+                    # Commit-keyed read caches: served, read afresh, waited for, and the
+                    # committed revisions since start (their rate is the commit rate; #4623).
+                    "read_caches": kept_read_counts()
+                    | {"write_revision": deps.database_manager.write_revision},
                     "heavy_read_gate": deps.heavy_read_gate()
                     if deps.heavy_read_gate
                     else {},

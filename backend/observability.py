@@ -731,15 +731,20 @@ class RouteTimings:
                 "max_ms": 0.0,
                 "disconnects": 0,
                 "samples": deque(maxlen=self.SAMPLES),
+                "waits": deque(maxlen=self.SAMPLES),
             },
         )
 
-    def record(self, key: str, duration_ms: float) -> None:
+    def record(self, key: str, duration_ms: float, waited_ms: float = 0.0) -> None:
+        """One response time; ``waited_ms`` is what of it was queueing for the
+        heavy-read gate and a reader slot, so a slow route reads as waiting or
+        working (#4623)."""
         with self._lock:
             route = self._route(key)
             route["count"] += 1
             route["max_ms"] = max(route["max_ms"], duration_ms)
             route["samples"].append(duration_ms)
+            route["waits"].append(waited_ms)
 
     def disconnect(self, key: str) -> None:
         with self._lock:
@@ -762,6 +767,9 @@ class RouteTimings:
                     # The median beside p95 tells a slow route from a rare wait (#3630).
                     "p50_ms": _quantile(route["samples"], 0.50),
                     "p95_ms": _quantile(route["samples"], 0.95),
+                    # The queueing share of the same samples (#4623).
+                    "wait_p50_ms": _quantile(route["waits"], 0.50),
+                    "wait_p95_ms": _quantile(route["waits"], 0.95),
                     "max_ms": round(route["max_ms"]),
                     "disconnects": route["disconnects"],
                     "buckets_ms": self._buckets(route["samples"]),

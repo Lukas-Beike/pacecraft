@@ -94,6 +94,8 @@ class _DatabaseManager:
         self.transactions += 1
         yield self.database
 
+    write_revision = 7
+
     @staticmethod
     def reader_slot_waits():
         return {"slots": 2, "waits_over_1s": 3, "longest_wait_s": 1.25}
@@ -203,6 +205,12 @@ class DiagnosticReportServiceTests(unittest.TestCase):
             {"slots": 2, "waits_over_1s": 3, "longest_wait_s": 1.25},
             report["runtime"]["reader_slots"],
         )
+        # Commit-keyed read caches and the committed revisions, counts only (#4623).
+        self.assertEqual(
+            {"hits", "fills", "waits", "write_revision"},
+            set(report["runtime"]["read_caches"]),
+        )
+        self.assertEqual(7, report["runtime"]["read_caches"]["write_revision"])
         # The heavy view reads' gate, counts only (#3029).
         self.assertEqual(
             {"waits_over_1s": 1, "timeouts": 0}, report["runtime"]["heavy_read_gate"]
@@ -364,6 +372,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "entered_weights": 0,
                 "entered_body_fats": 0,
                 "adopted_zone_maximums": 0,
+                "activity_sessions": 0,
+                "activity_sessions_365d": 0,
+                "activity_sessions_84d": 0,
                 "stored_payload_bytes": {
                     "garmin_state": 4096,
                     "garmin_snapshot_legacy": 0,
@@ -450,8 +461,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # Garmin workouts read their links, and the orphans their links and the
         # remembered exercises, and the automatic send its state and the units
         # removed on purpose (#4456); the dated LT1 reads its rows (#4523); the
-        # SQLite and SQLCipher versions add two (#4571).
-        self.assertEqual(len(self.db.queries), 61)
+        # SQLite and SQLCipher versions add two (#4571); the active sessions in
+        # all, the last year and the last 12 weeks add three (#4623).
+        self.assertEqual(len(self.db.queries), 64)
         self.assertEqual(
             [query.rsplit("FROM ", 1)[1] for query in count_queries],
             [
@@ -552,6 +564,26 @@ class DiagnosticReportServiceTests(unittest.TestCase):
             db.execute(
                 "CREATE TABLE zone_configurations "
                 "(provider TEXT, state TEXT, maximum REAL, details TEXT)"
+            )
+            db.execute("CREATE TABLE activity_sessions (state TEXT, local_date TEXT)")
+            # The sessions the slow reads walk: active ones, by local day (#4623).
+            db.executemany(
+                "INSERT INTO activity_sessions VALUES (?, date('now', ?))",
+                [
+                    ("active", "-10 days"),
+                    ("active", "-100 days"),
+                    ("active", "-400 days"),
+                    ("duplicate", "-1 days"),
+                ],
+            )
+            counts = self.service._database_counts(db)
+            self.assertEqual(
+                (
+                    counts["activity_sessions"],
+                    counts["activity_sessions_365d"],
+                    counts["activity_sessions_84d"],
+                ),
+                (3, 2, 1),
             )
             # Only the athlete's own active weigh-ins count (#3252).
             db.executemany(
