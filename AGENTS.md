@@ -115,11 +115,11 @@ Overview, setup and operations: `README.md`.
   named Intervals.icu or Garmin sync needs no card and covers its remote
   deletions; an explicit Garmin removal keeps its card (#2342).
   Named exception (athlete, 2026-11-30/12-04, #4389, #4402, #4432, #4519, #4533, #4525): MCP
-  credentials replace the stored message. Schreibend, capped across clients:
+  credentials replace stored message. Schreibend, capped across clients:
   budgeted local writes, #3403/#3559 body push, thresholds/zones (+ consented
-  export), planning bulk, whole plans, named preview approval, illness actions,
+  export), planning/product-gap bulk, whole plans, named preview approval, illness actions,
   bounded Intervals.icu/Garmin/illness pause syncs, normal refresh
-  (remote-write, replan bullets too), only #4432 deletes/archives (meal
+  (remote-write, replan bullets), only #4432 deletes/archives (meal
   (template), competition, plan unit; library/plan archive); no other
   delete/archive (incl. `replace: true`), conflict resolution, full resync,
   other syncs. Lesend and `read_write` never write. No guard trusts clients.
