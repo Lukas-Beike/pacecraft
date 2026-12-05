@@ -130,13 +130,18 @@ jobs:
       # Dependabot pull requests get squash auto-merge here, from trusted develop
       # code with no pull-request trigger. A `pull_request_target` workflow did
       # this until GitHub blocked that event by default on public repositories
-      # (2026-12-02, #4577). Auto-merge only, pinned to the head read here: every
-      # required check, Gitar included, still gates the merge.
+      # (2026-12-02, #4577). Same actor and command as before: the release app
+      # arms squash auto-merge (it is exempt from the Gitar ruleset, as it was);
+      # the Default ruleset's checks, up-to-date rule and thread resolution still
+      # gate it, and `--auto` merges at once only when GitHub already calls the
+      # head mergeable. A draft PR or one labelled `hold` is left alone, which
+      # is how a Dependabot PR is kept back (turning auto-merge off is not).
       - name: Arm squash auto-merge for Dependabot pull requests
         if: ${{ !cancelled() && steps.branch-app-token.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.branch-app-token.outputs.token }}
           REPOSITORY: ${{ github.repository }}
+          SCHEDULED: ${{ github.event_name != 'push' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -148,12 +153,14 @@ jobs:
               --state open \
               --author app/dependabot \
               --limit 1000 \
-              --json number,headRefName,headRefOid,isCrossRepository,autoMergeRequest \
+              --json number,headRefName,headRefOid,isCrossRepository,autoMergeRequest,isDraft,labels \
               --jq '
                 .[]
                 | select(.isCrossRepository == false)
                 | select(.headRefName | startswith("dependabot/"))
                 | select(.autoMergeRequest == null)
+                | select(.isDraft == false)
+                | select(([.labels[].name] | index("hold")) == null)
                 | [.number, .headRefOid]
                 | @tsv
               '
@@ -176,7 +183,8 @@ jobs:
               failed=$((failed + 1))
             fi
           done
-          if ((failed > 0)); then
+          # A scheduled run only warns, the next one tries again; a push run fails.
+          if ((failed > 0)) && [[ "$SCHEDULED" != "true" ]]; then
             echo "Could not arm $failed Dependabot pull request(s); see the warnings above."
             exit 1
           fi

@@ -381,7 +381,7 @@ Dependabot SHALL propose npm, pip, Docker and GitHub Actions updates against `de
 
 #### Scenario: Auto-merge scope
 - **WHEN** the auto-rebase workflow runs (a push to `develop`, every 10 minutes, or after a container CI run)
-- **THEN** squash auto-merge is armed, pinned to the head it read, only on open pull requests whose author is Dependabot, whose head branch starts with `dependabot/` in this repository and whose base is `develop`; it never merges directly or as an administrator, so every required check still gates the merge, and the step checks out and runs no pull-request code; no workflow uses the `pull_request_target` event, which GitHub blocks by default on public repositories since 2026-12-02 (#4577)
+- **THEN** squash auto-merge is armed, guarded by the head it read, only on open pull requests whose author is Dependabot, whose head branch starts with `dependabot/` in this repository and whose base is `develop`, that are not drafts and carry no `hold` label (the way to keep one back); the release app arms it, as before, and is exempt from the Gitar ruleset, the Default ruleset's required checks, up-to-date rule and thread resolution still gate the merge, and a head GitHub already calls mergeable merges at once; there is no administrator merge, and the step checks out and runs no pull-request code; no workflow uses the `pull_request_target` event, which GitHub blocks by default on public repositories since 2026-12-02 (#4577)
 
 #### Scenario: Rebase after a develop push
 - **WHEN** `develop` receives a push
