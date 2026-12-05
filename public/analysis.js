@@ -1090,7 +1090,7 @@ function blockReviewCard(review) {
     button.addEventListener("click", () => { blockReviewWindow = key; void renderBlockReview(); });
     controls.append(button);
   }
-  const tiles = blockReviewTiles(review).map(([label, value, detail]) => h("div", null, h("dt", null, label), h("dd", null, value ?? "–"), detail ? h("span", "analysis-metric-change", detail) : null));
+  const tiles = blockReviewTiles(review).map(([label, value, detail]) => h("div", null, h("dt", null, label), h("dd", null, value ?? "–"), detail ? h("dd", "analysis-metric-change", detail) : null));
   const span = `${AppFormat.date(review.start)} – ${AppFormat.date(review.effective_end)}`;
   return [h("h3", null, "Rückblick"), h("div", "analysis-trend-controls", controls, h("span", "analysis-metric-change", span)), h("dl", "activity-analysis-stats", tiles)];
 }

@@ -65,7 +65,7 @@ test("@responsive Rückblick shows an unknown fact as a dash", async ({ page }) 
   }) }));
   const card = page.locator("#blockReview");
   for (const label of ["Umfang", "Last", "Plan", "Bestwerte", "Letzter Test"]) {
-    await expect(card.locator("dl > div").filter({ has: page.getByText(label, { exact: true }) }).locator("dd")).toHaveText("–");
+    await expect(card.locator("dl > div").filter({ has: page.getByText(label, { exact: true }) }).locator("dd").first()).toHaveText("–");
   }
 });
 
