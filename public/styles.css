@@ -1006,10 +1006,10 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 .planned-week-summary { color: var(--muted); font-size: .75rem; line-height: 1.4; }
 /* Timeline: a date column with a connecting line beside each day's units (#2189). */
 .planned-week-days { display: grid; padding: 6px 0; }
-.planned-day { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 0 10px; padding: 0 12px 0 8px; background: var(--surface); scroll-margin-top: 16px; }
+.planned-day { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); gap: 0 10px; padding: 0 12px 0 8px; background: var(--surface); scroll-margin-top: 16px; }
 .planned-day-date { display: flex; flex-direction: column; align-items: center; gap: 2px; margin: 0; padding-top: 4px; color: var(--muted); font-size: .72rem; font-weight: 650; }
 .planned-day-date::after { content: ""; flex: 1 1 auto; width: 2px; min-height: 8px; border-radius: 1px; background: var(--line); }
-.planned-day-date time { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 50%; color: var(--ink); background: var(--surface-raised); font-size: .9rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.planned-day-date time { display: grid; width: 2.2em; height: 2.2em; place-items: center; border-radius: 50%; color: var(--ink); background: var(--surface-raised); font-size: .9rem; font-weight: 750; font-variant-numeric: tabular-nums; }
 .planned-day.is-today .planned-day-date time { color: var(--on-accent); background: var(--accent); }
 .planned-day-heading { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; color: var(--muted); font-size: .78rem; }
 .planned-today-label { color: var(--accent-bright); font-size: .72rem; font-weight: 750; }
@@ -1035,8 +1035,9 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 .planned-card[data-sport="Laufen"], .planned-group[data-sport="Laufen"], .planned-month-mark[data-sport="Laufen"] { --session-color: var(--planned-session-run); --session-on-color: var(--planned-session-run-on); }
 .planned-card[data-sport="Schwimmen"], .planned-group[data-sport="Schwimmen"], .planned-month-mark[data-sport="Schwimmen"] { --session-color: var(--planned-session-swim); --session-on-color: var(--planned-session-swim-on); }
 .planned-card[data-sport="Kraft"], .planned-group[data-sport="Kraft"], .planned-month-mark[data-sport="Kraft"] { --session-color: var(--planned-session-strength); --session-on-color: var(--planned-session-strength-on); }
-.planned-session-header { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 0 10px; color: var(--ink); background: var(--surface); }
-.planned-session-icon { display: grid; width: 30px; height: 30px; grid-row: 1 / 3; place-items: center; border-radius: 50%; color: var(--session-on-color); background: var(--session-color); font-size: .9rem; line-height: 1; }
+.planned-session-header { display: grid; grid-template-columns: calc(.9rem * 2.1) minmax(0, 1fr) auto; align-items: center; gap: 0 10px; color: var(--ink); background: var(--surface); }
+/* The circle follows the text size (2.1 em of .9rem is 30 px at the normal size), so a larger symbol is never cut. */
+.planned-session-icon { display: grid; width: 2.1em; height: 2.1em; grid-row: 1 / 3; place-items: center; border-radius: 50%; color: var(--session-on-color); background: var(--session-color); font-size: .9rem; line-height: 1; }
 .planned-session-title { min-width: 0; color: var(--ink); font-size: .88rem; line-height: 1.35; font-weight: 650; overflow-wrap: break-word; hyphens: auto; }
 .planned-session-line { grid-column: 2; color: var(--muted); font-size: .72rem; line-height: 1.4; }
 .planned-session-value { display: grid; grid-column: 3; grid-row: 1 / 3; justify-items: end; color: var(--muted); font-size: .72rem; font-variant-numeric: tabular-nums; }
