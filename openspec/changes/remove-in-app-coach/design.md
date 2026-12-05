@@ -292,9 +292,8 @@ through the chain, so the deletion runs again on it.
 **The remote OpenAI conversation:** the only remote delete is the confirmed
 purge (`privacy.py`, D8 of the switch-off). Phase 6 removes the client and
 phase 7 deletes the stored id, so a stored OpenAI Conversation would stay at
-the provider with no way left to delete it. Open for the athlete: a one-time,
-explicit "Coach-Gespräch beim Anbieter löschen" in Datenschutz before phase 6
-(counts-only diagnostics outcome), or the remote copy stays. Anthropic keeps
+the provider with no way left to delete it. The athlete decided on 2026-12-05
+that the remote copy stays: no delete offer before phase 6. Anthropic keeps
 no server-side conversation.
 
 **Release rollback:** an older release refuses the new schema. This is
@@ -340,9 +339,8 @@ drafted on the then-current version after #4397 and #4402:
   `view-catalogue.md`, `provider-endpoints.md`, and `ui-coach-parity.md`
   (D3).
 - Generated: `api-routes.md`, `kv-catalogue.md`, `bootstrap-contract.md`.
-- Deleted: `coach-dialogue-evaluation.md`,
-  `openai-decisions-coach-routing-idea.md`,
-  `openai-decisions-coach-routing-plan.md`.
+- Deleted: `coach-dialogue-evaluation.md`; the two
+  `openai-decisions-coach-routing-*` documents went already (#4625).
 - `openspec/config.yaml` drops "and OpenAI Responses".
 
 **Tests:**
@@ -599,17 +597,19 @@ Until phase 7, each PR can be undone with a plain revert.
 
 ## Open Questions
 
-For the athlete (content and visual, with the mockups):
-- **G1:** archive and restore planned units with option A (M4), or drop the
-  function?
-- **G12:** drop the web search for product values?
-- **G13:** keep the label photo with one model call, or drop it (M7)?
-- **G8, G11, G16:** build or drop?
-- **G21:** the "Entwurf" card for plan drafts (MCP stages plans since #4402)?
-- **G25:** an illness-pause sync option on "Übernehmen", or drop it?
-- **Remote OpenAI conversation:** delete it once before phase 6, or let it stay (D4)?
-- **G23:** keep plan generation as a manual path only?
-- **G19:** which model-free reminders stay?
+Answered by the athlete on 2026-12-05, with the mockups (recorded on #4404):
+- **Build as mocked:** G2 (#4606), G3 (#4607), G6 (#4608), G7 (#4609),
+  G22 (#4610), G21 option A, the draft card (#4645), and G25 option A, the
+  "Auch an Intervals.icu senden" switch (#4646).
+- **G1:** option B. Dated units are only deleted, with undo; archiving them
+  goes, also over MCP (#4647).
+- **Dropped in phase 6:** G8, G11, G16, G12 (web search) and G13 (label photo).
+- **G23:** the manual plan path only.
+- **G19:** "Neue Einheit" and "Morgenwerte" stay; the Coach answer push goes.
+- **Remote OpenAI conversation:** it stays at the provider (D4).
+- **Also decided:** the app is named "Pacecraft" (#4648), and the profile
+  section "Quellen & Coach" is dissolved, with "Coaching-Stil" moving to
+  "Person" (#4649).
 
-For the orchestrator:
+Still open, for the orchestrator:
 - **Phase 7:** also drop `coach_action_proposals`?
