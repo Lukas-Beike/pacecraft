@@ -261,18 +261,22 @@ class SyncGetRoutesTests(unittest.TestCase):
         tool.session_report.assert_called_once_with("a1")
         self.assertEqual(
             {"method": "session-report-v1", "checks": []},
-            handler.responses[0][1]["session_report"],
+            cast(dict[str, Any], handler.responses[0][1])["session_report"],
         )
         tool.session_report.return_value = None
         handler = FakeHandler()
         dispatch_route(routes, handler, "/api/activities/a1")
-        self.assertNotIn("session_report", handler.responses[0][1])
+        self.assertNotIn(
+            "session_report", cast(dict[str, Any], handler.responses[0][1])
+        )
         tool.session_report.side_effect = RuntimeError("read")
         handler = FakeHandler()
         with self.assertLogs("intervals_coach", "WARNING") as logs:
             dispatch_route(routes, handler, "/api/activities/a1")
         self.assertEqual(200, handler.responses[0][0])
-        self.assertNotIn("session_report", handler.responses[0][1])
+        self.assertNotIn(
+            "session_report", cast(dict[str, Any], handler.responses[0][1])
+        )
         self.assertEqual(
             ["WARNING:intervals_coach:session report unavailable: RuntimeError"],
             logs.output,
