@@ -107,12 +107,13 @@ class NutritionBuilderTests(unittest.TestCase):
             )
         self.assertEqual(2, read.call_count)
 
-    def test_tomorrow_answers_only_its_expected_part_and_the_day_after_is_refused(
+    def test_todays_read_carries_tomorrows_part_and_the_day_after_is_refused(
         self,
     ) -> None:
-        # #4591: the expected total, the day's carbohydrate range (a planned 2 h
-        # ride is a 1-3 h day: 6-10 g/kg, Thomas, Erdman & Burke 2016, at 70 kg)
-        # and the advice for its first long ride; nothing of the so-far view.
+        # #4591: today's read carries tomorrow's expected total, its carbohydrate
+        # range (a planned 2 h ride is a 1-3 h day: 6-10 g/kg, Thomas, Erdman &
+        # Burke 2016, at 70 kg) and the advice for its first long ride, from one
+        # view read; asked for tomorrow, only that part answers.
         services = self.make_services()
         self.ctx.database.return_value = MagicMock()
         self.ctx.clock.now.return_value = datetime(2026, 11, 19, 12, tzinfo=UTC)
@@ -141,7 +142,11 @@ class NutritionBuilderTests(unittest.TestCase):
             patch.object(
                 nutrition_wiring,
                 "read_energy_view",
-                return_value={"expected_total_kcal": 3120},
+                side_effect=lambda *args: {
+                    "day": "2026-11-19",
+                    "day_partial": True,
+                    "tomorrow_expected_total_kcal": 3120,
+                },
             ) as read,
             patch.object(
                 nutrition_wiring, "macro_context", return_value=(70.0, calendar)
@@ -150,26 +155,36 @@ class NutritionBuilderTests(unittest.TestCase):
                 nutrition_wiring, "read_session_fuelling", return_value=advice
             ) as fuelling,
         ):
-            plan = services.energy_view("2026-11-20")
+            part = {
+                "day": "2026-11-20",
+                "expected_total_kcal": 3120,
+                "carbs_g": [420, 700],
+                "fuelling": {**advice, "sport": "ride"},
+            }
+            today = services.energy_view("2026-11-19")
             self.assertEqual(
-                {
-                    "day": "2026-11-20",
-                    "day_partial": True,
-                    "expected_total_kcal": 3120,
-                    "carbs_g": [420, 700],
-                    "fuelling": {**advice, "sport": "ride"},
-                },
-                plan,
+                {"day": "2026-11-19", "day_partial": True, "tomorrow": part}, today
             )
             self.assertEqual(
-                (date(2026, 11, 18), date(2026, 11, 20)), read.call_args.args[2:4]
+                (date(2026, 11, 18), date(2026, 11, 19)), read.call_args.args[2:4]
             )
             self.assertEqual(["7200"], fuelling.call_args.args[-1]["duration_s"])
+            # Asked for tomorrow: only its part, from today's one read.
+            read.reset_mock()
+            self.assertEqual(
+                {"day_partial": True, **part}, services.energy_view("2026-11-20")
+            )
+            self.assertEqual(
+                (1, date(2026, 11, 19)), (read.call_count, read.call_args.args[3])
+            )
             # No long run or ride: no advice, and none is read.
             fuelling.reset_mock()
             listing.return_value = [{**ride, "planned_duration_s": 1800}]
             self.assertIsNone(services.energy_view("2026-11-20")["fuelling"])
             fuelling.assert_not_called()
+            # A day that is over has no tomorrow.
+            read.side_effect = lambda *args: {"day_partial": False}
+            self.assertNotIn("tomorrow", services.energy_view("2026-11-18"))
             with self.assertRaises(AppError) as refused:
                 services.energy_view("2026-11-21")
             self.assertEqual(400, refused.exception.status)

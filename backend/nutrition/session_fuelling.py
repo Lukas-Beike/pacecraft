@@ -28,6 +28,7 @@ from backend.nutrition.fuelling import (
     weight_block,
 )
 from backend.nutrition.models import SESSION_MEAL_TYPES
+from backend.planning.local_start import known_start
 
 LONG_SESSION_S: Final = 3600
 WINDOW_DAYS: Final = 365
@@ -154,8 +155,10 @@ def first_long_query(
             and isinstance(seconds, (int, float))
             and seconds >= LONG_SESSION_S
         ):
-            start = str(unit.get("starts_at_local") or "~")
-            found.append((start, sport, str(unit.get("environment") or ""), seconds))
+            # A missing start or a synthetic midnight is no start: last.
+            start = known_start(unit)
+            order = (start is None, start.isoformat() if start else "")
+            found.append((order, sport, str(unit.get("environment") or ""), seconds))
     if not found:
         return None
     _, sport, environment, seconds = min(found)

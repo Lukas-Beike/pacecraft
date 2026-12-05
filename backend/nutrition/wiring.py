@@ -130,14 +130,17 @@ def _read_energy_day(
     periods: Callable[[], EnergyInputs | None] | None = None,
     fit_days: int | None = None,
 ) -> dict[str, Any]:
-    """The energy view of the diary ``day``; tomorrow has only its expected
-    part (#4591): the day's expected total, its carbohydrate range and the
-    advice for its first long run or ride."""
+    """The energy view of the diary ``day``. Today's carries ``tomorrow`` (#4591):
+    the next day's expected total, its carbohydrate range and the advice for its
+    first long run or ride. Asked for that day itself, only that part answers,
+    from today's read."""
     with ctx.database().reader() as db:
-        if day is None or day <= today:
-            return read_energy_view(db, sources, end, day, periods, fit_days, today)
-        expected = read_energy_view(db, sources, end, day)["expected_total_kcal"]
-    iso = day.isoformat()
+        shown = None if day is None else min(day, today)
+        view = read_energy_view(db, sources, end, shown, periods, fit_days, today)
+    if not view.get("day_partial"):
+        return view
+    ahead = today + timedelta(days=1)
+    iso = ahead.isoformat()
     weight, calendar = macro_context(
         ctx.public_state.performance_state_service,
         ctx.public_state.plan_state_service,
@@ -145,18 +148,22 @@ def _read_energy_day(
     )
     carbs = macro_ranges(weight, calendar, iso, None).get("carbs_g")
     fuelling = None
-    query = first_long_query(ctx.planning.planned_unit().list_between(day, day), iso)
+    query = first_long_query(
+        ctx.planning.planned_unit().list_between(ahead, ahead), iso
+    )
     if query:
         advice = _session_fuelling(ctx, query)
         if advice["status"] == "ready":
             fuelling = {**advice, "sport": query["sport"][0]}
-    return {
+    tomorrow = {
         "day": iso,
-        "day_partial": True,
-        "expected_total_kcal": expected,
+        "expected_total_kcal": view.pop("tomorrow_expected_total_kcal"),
         "carbs_g": None if carbs is None else [round(grams) for grams in carbs],
         "fuelling": fuelling,
     }
+    if day == ahead:
+        return {"day_partial": True, **tomorrow}
+    return {**view, "tomorrow": tomorrow}
 
 
 def build_nutrition(ctx: AppContext) -> NutritionServices:

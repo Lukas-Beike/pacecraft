@@ -2181,6 +2181,12 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             set(ahead),
         )
         self.assertEqual((tomorrow, True), (ahead["day"], ahead["day_partial"]))
+        # Today's read carries the same part, and no loose internal key.
+        self.assertEqual(
+            {k: v for k, v in ahead.items() if k != "day_partial"},
+            energy_today["tomorrow"],
+        )
+        self.assertNotIn("tomorrow_expected_total_kcal", energy_today)
         after = (today + timedelta(days=2)).isoformat()
         future, _ = self.turn(
             message_for("read_nutrition"),

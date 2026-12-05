@@ -196,6 +196,13 @@ class SessionFuellingTests(unittest.TestCase):
             ),
         )
         self.assertIsNone(first_long_query(noise, "2026-11-20"))
+        # A synthetic midnight (a date move or an import stores it) is no start:
+        # it sorts after the unit with a real one, not before it.
+        placeholder = unit("Run", "2026-11-20T00:00:00", planned_duration_s=7200)
+        self.assertEqual(
+            ["ride"],
+            first_long_query([placeholder, late], "2026-11-20")["sport"],
+        )
 
     def test_invalid_queries_are_rejected(self):
         for bad in (

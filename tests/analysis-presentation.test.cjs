@@ -644,9 +644,10 @@ test("the diary's usage card draws the outlined source's parts, its day total an
   assert.deepEqual(opened.map(textOf), ["Kohlenhydrate420–700 g", "TrinkenPro Stunde 0,19 l · Gesamt 0,52 l", "Kohlenhydrate unterwegs60–90 g/h"]);
   assert.deepEqual(ahead({ expected_total_kcal: 3120, carbs_g: null, fuelling: null })[0].children[0].children.length, 1, "no range and no long unit: the line only");
   assert.deepEqual([ahead(null).length, ahead({ ...plan, expected_total_kcal: null }).length], [0, 0]);
-  const withTomorrow = energyUsage({ ...read, expected_total_kcal: 3050 }, plan).children[2].children;
+  // It comes with today's read and shows in its first paint, with no read of its own.
+  const withTomorrow = energyUsage({ ...read, expected_total_kcal: 3050, tomorrow: plan }).children[2].children;
   assert.deepEqual(withTomorrow.slice(-2).map((item) => item.className), ["energy-expected", "energy-expected energy-tomorrow"]);
-  assert.equal(energyUsage({ ...read, day_partial: false }, plan).children[2].children.length, parts.children.length, "a past day has none");
+  assert.equal(energyUsage({ ...read, day_partial: false, tomorrow: plan }).children[2].children.length, parts.children.length, "a past day has none");
   // #3917: the notes are the card's last lines after the source line, only past their line.
   const availability = { kcal_per_kg_ffm: 27, days: 6, floor_kcal_per_kg_ffm: 30, below: true };
   const loss = { pct_per_week: 1.3, limit_pct_per_week: 1, fast: true };
