@@ -367,11 +367,17 @@ def detail_sets_for_session(db: Any, activity_id: str) -> list[StoredDetailSet]:
     Records of sessions merged into ``activity_id`` belong to it as alternatives.
     A deleted session returns nothing.
     """
-    return _read_sets(
-        db,
-        "(s.activity_id = ? OR (s.state = ? AND s.merged_into = ?)) "
-        "AND NOT EXISTS (SELECT 1 FROM activity_sessions AS owner "
-        "WHERE owner.activity_id = ? AND owner.state = ?)",
+    return _read_sets(db, *_session_scope(activity_id))
+
+
+def _session_scope(activity_id: str) -> tuple[str, tuple[object, ...]]:
+    """The ``where`` and parameters of every set bundled in one session."""
+    return (
+        (
+            "(s.activity_id = ? OR (s.state = ? AND s.merged_into = ?)) "
+            "AND NOT EXISTS (SELECT 1 FROM activity_sessions AS owner "
+            "WHERE owner.activity_id = ? AND owner.state = ?)"
+        ),
         (
             activity_id,
             ActivitySessionState.DUPLICATE.value,
@@ -380,6 +386,38 @@ def detail_sets_for_session(db: Any, activity_id: str) -> list[StoredDetailSet]:
             ActivitySessionState.DELETED.value,
         ),
     )
+
+
+def stream_channels_for_session(
+    db: Any, activity_id: str, wanted: Collection[StreamChannel]
+) -> dict[StreamChannel, tuple[float | None, ...]]:
+    """The ``wanted`` channels of the session's first readable stream set.
+
+    The same set ``detail_sets_for_session`` lists first among the stream sets,
+    but only its header and those channels (and ``time_s``) are read and
+    decoded, not the other kinds of the session and not the other channels
+    (#4623). A set the narrow read cannot build (one without any wanted
+    channel, or an unreadable one) is rebuilt in full, as before. Empty when
+    the session has no readable stream set.
+    """
+    where, params = _session_scope(activity_id)
+    kind = ActivityDetailKind.STREAMS.value
+    for raw in _set_rows(db, f"d.detail_kind = ? AND {where}", (kind, *params)):
+        row = dict(raw)
+        for only in (wanted, None):
+            try:
+                detail = _rebuild(db, row, only)
+            except (TypeError, ValueError) as error:
+                if only is None:
+                    _log_unreadable(row, error)
+                continue
+            if isinstance(detail, ActivityStreamSet):
+                return {
+                    channel: values
+                    for channel, values in detail.channels.items()
+                    if channel in wanted
+                }
+    return {}
 
 
 @dataclass(frozen=True, slots=True)
@@ -1716,11 +1754,9 @@ def _insert_children(
         )
 
 
-def _read_sets(
-    db: Any, where: str, params: tuple[object, ...]
-) -> list[StoredDetailSet]:
-    """Rebuild typed sets; a set that no longer validates is skipped, not raised."""
-    cursor = db.execute(
+def _set_rows(db: Any, where: str, params: tuple[object, ...]) -> list[Any]:
+    """The headers of the stored sets matching ``where``, in the stored order."""
+    return db.execute(
         "SELECT d.provider, d.provider_activity_id, d.detail_kind, d.mapper_version, "
         "d.origin, d.source_kind, d.recorded_by, d.source_record_id, d.resolution, "
         "d.lap_source, d.zone_boundary_source, d.set_source, d.summary_sha256, "
@@ -1736,9 +1772,15 @@ def _read_sets(
             ActivitySessionState.DELETED.value,
             *params,
         ),
-    )
+    ).fetchall()
+
+
+def _read_sets(
+    db: Any, where: str, params: tuple[object, ...]
+) -> list[StoredDetailSet]:
+    """Rebuild typed sets; a set that no longer validates is skipped, not raised."""
     stored: list[StoredDetailSet] = []
-    for raw in cursor.fetchall():
+    for raw in _set_rows(db, where, params):
         row = dict(raw)
         try:
             detail = _rebuild(db, row)
@@ -1776,7 +1818,13 @@ def _provenance(row: Mapping[str, Any]) -> Provenance:
     )
 
 
-def _rebuild(db: Any, row: Mapping[str, Any]) -> ActivityDetailSet:
+def _rebuild(
+    db: Any,
+    row: Mapping[str, Any],
+    only: Collection[StreamChannel] | None = None,
+) -> ActivityDetailSet:
+    """The typed set of a stored header; ``only`` limits a stream set to those
+    channels and ``time_s``, which every stream set must carry (#4623)."""
     key = (row["provider"], row["provider_activity_id"], row["detail_kind"])
     kind = ActivityDetailKind(row["detail_kind"])
     common = {
@@ -1785,14 +1833,19 @@ def _rebuild(db: Any, row: Mapping[str, Any]) -> ActivityDetailSet:
         "origin": ActivityDetailOrigin(row["origin"]),
     }
     if kind is ActivityDetailKind.STREAMS:
+        names = None if only is None else sorted({StreamChannel.TIME_S, *only})
+        narrowing = (
+            "" if names is None else f" AND channel IN ({', '.join('?' * len(names))})"
+        )
         channels = {
             StreamChannel(channel["channel"]): decode_series(
                 channel["data"], channel["point_count"], channel["valid_count"]
             )
             for channel in db.execute(
                 "SELECT channel, point_count, valid_count, data FROM activity_stream_channels "
-                "WHERE provider = ? AND provider_activity_id = ? AND detail_kind = ?",
-                key,
+                "WHERE provider = ? AND provider_activity_id = ? AND detail_kind = ?"
+                + narrowing,
+                (*key, *([] if names is None else [name.value for name in names])),
             ).fetchall()
         }
         return ActivityStreamSet(

@@ -8,13 +8,12 @@ from dataclasses import replace
 from datetime import date, timedelta
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from backend.athlete import body_records
 from backend.athlete.body_composition import Sex
 from backend.athlete.body_records import skinfold_body_fats, weight_trend
 from backend.athlete.skinfolds import SkinfoldMeasurement
-from backend.canonical.activity_detail import ActivityStreamSet
 from backend.canonical.vocabulary import ProviderId, StreamChannel
 from backend.nutrition import energy_inputs
 from backend.nutrition.energy_balance import (
@@ -777,20 +776,19 @@ class StoreAdapterTests(unittest.TestCase):
             energy_inputs.underlog_counts(steady, energy_windows(steady, end, weeks=8)),
         )  # fmt: skip
 
-    def test_session_streams_take_the_first_stream_set(self) -> None:
-        laps = SimpleNamespace(detail=object())
-        streams = SimpleNamespace(
-            detail=Mock(spec=ActivityStreamSet, channels={"d": (1.0,)})
-        )
+    def test_session_streams_read_only_the_distance_and_altitude(self) -> None:
         with patch.object(
-            energy_inputs, "detail_sets_for_session", return_value=[laps, streams]
+            energy_inputs,
+            "stream_channels_for_session",
+            return_value={StreamChannel.DISTANCE_M: (1.0,)},
         ) as read:
-            self.assertEqual(energy_inputs.session_streams("db", "a1"), {"d": (1.0,)})
-        read.assert_called_once_with("db", "a1")
-        with patch.object(
-            energy_inputs, "detail_sets_for_session", return_value=[laps]
-        ):
-            self.assertEqual(energy_inputs.session_streams("db", "a1"), {})
+            self.assertEqual(
+                energy_inputs.session_streams("db", "a1"),
+                {StreamChannel.DISTANCE_M: (1.0,)},
+            )
+        read.assert_called_once_with(
+            "db", "a1", (StreamChannel.DISTANCE_M, StreamChannel.ALTITUDE_M)
+        )
 
 
 FOLDS = {"chest": 10.0, "abdomen": 20.0, "thigh": 15.0}
