@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de" class="coach-off">
+<html lang="de">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
@@ -20,23 +20,19 @@
   <div class="shell" id="appShell" hidden>
     <a class="skip-link" href="#main">Zum Inhalt springen</a>
     <svg class="icon-sprite" aria-hidden="true" focusable="false">
-      <symbol id="icon-coach" viewBox="0 0 24 24"><path d="M5 6.5A3.5 3.5 0 0 1 8.5 3h7A3.5 3.5 0 0 1 19 6.5v5a3.5 3.5 0 0 1-3.5 3.5h-3l-3.5 3v-3H8.5A3.5 3.5 0 0 1 5 11.5z"/><path d="M8 8.5h8M8 11.5h5"/></symbol>
       <symbol id="icon-plan" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/></symbol>
       <symbol id="icon-analysis" viewBox="0 0 24 24"><path d="M5 19V5M5 19h15"/><path d="m8 15 3-4 3 2 4-6"/></symbol>
       <symbol id="icon-nutrition" viewBox="0 0 24 24"><path d="M5 3v6m3-6v6M5 6h3M6.5 9v12M17 3v18M17 3c-4 3-4 8 0 8"/></symbol>
       <symbol id="icon-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></symbol>
-      <symbol id="icon-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
       <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4L4 9M4 5v4h4M4 13a8 8 0 0 0 14.5 4L20 15m0 4v-4h-4"/></symbol>
-      <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></symbol>
       <symbol id="icon-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
       <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13M10 11v6M14 11v6"/></symbol>
     </svg>
     <aside class="desktop-nav" aria-label="Hauptnavigation">
-      <a class="nav-item active" href="#coach" aria-current="page" aria-controls="chatPanel" aria-label="Coach" data-panel="chatPanel" data-route="coach" aria-keyshortcuts="Alt+1"><svg class="nav-icon" aria-hidden="true"><use href="#icon-coach"></use></svg><span>Coach</span></a>
-      <a class="nav-item" href="#plan/overview" aria-controls="workoutsPanel" aria-label="Kalender" data-panel="workoutsPanel" data-route="plan" aria-keyshortcuts="Alt+2"><svg class="nav-icon" aria-hidden="true"><use href="#icon-plan"></use></svg><span>Kalender</span></a>
-      <a class="nav-item" href="#analysis/running" aria-controls="dataPanel" aria-label="Analyse" data-panel="dataPanel" data-route="analysis" aria-keyshortcuts="Alt+3"><svg class="nav-icon" aria-hidden="true"><use href="#icon-analysis"></use></svg><span>Analyse</span></a>
-      <a class="nav-item" href="#nutrition/diary" aria-controls="nutritionPanel" aria-label="Ernährung" data-panel="nutritionPanel" data-route="nutrition" aria-keyshortcuts="Alt+4"><svg class="nav-icon" aria-hidden="true"><use href="#icon-nutrition"></use></svg><span>Ernährung</span></a>
-      <a class="nav-item" href="#more" aria-controls="settingsPanel" aria-label="Mehr" data-panel="settingsPanel" data-route="more" aria-keyshortcuts="Alt+5"><svg class="nav-icon" aria-hidden="true"><use href="#icon-more"></use></svg><span>Mehr</span></a>
+      <a class="nav-item active" href="#plan/overview" aria-current="page" aria-controls="workoutsPanel" aria-label="Kalender" data-panel="workoutsPanel" data-route="plan" aria-keyshortcuts="Alt+1"><svg class="nav-icon" aria-hidden="true"><use href="#icon-plan"></use></svg><span>Kalender</span></a>
+      <a class="nav-item" href="#analysis/running" aria-controls="dataPanel" aria-label="Analyse" data-panel="dataPanel" data-route="analysis" aria-keyshortcuts="Alt+2"><svg class="nav-icon" aria-hidden="true"><use href="#icon-analysis"></use></svg><span>Analyse</span></a>
+      <a class="nav-item" href="#nutrition/diary" aria-controls="nutritionPanel" aria-label="Ernährung" data-panel="nutritionPanel" data-route="nutrition" aria-keyshortcuts="Alt+3"><svg class="nav-icon" aria-hidden="true"><use href="#icon-nutrition"></use></svg><span>Ernährung</span></a>
+      <a class="nav-item" href="#more" aria-controls="settingsPanel" aria-label="Mehr" data-panel="settingsPanel" data-route="more" aria-keyshortcuts="Alt+4"><svg class="nav-icon" aria-hidden="true"><use href="#icon-more"></use></svg><span>Mehr</span></a>
     </aside>
     <header class="topbar">
       <h1 class="sr-only">Pacecraft</h1>
@@ -47,54 +43,7 @@
     <main id="main" tabindex="-1">
       <section id="statusStrip" class="status-strip" aria-label="Hinweise" hidden></section>
 
-      <section id="chatPanel" class="panel active" aria-label="Coach-Chat">
-        <div id="coachAdaptivePlanningNotice" class="adaptive-planning-notice coach-adaptive-planning-notice" hidden aria-live="polite">
-          <div><strong>Deine Planung braucht eine Anpassung</strong><small></small></div>
-          <button type="button" id="coachAdaptivePlanningButton" class="secondary-button">Coach fragen</button>
-        </div>
-        <output id="chatOperationStatus" class="sr-only" aria-live="polite" aria-atomic="true"></output>
-        <div id="messages" class="messages"></div>
-        <section id="coachActionReview" class="coach-action-review" aria-labelledby="coachActionReviewTitle" hidden>
-          <div class="coach-action-review-heading">
-            <div><h2 id="coachActionReviewTitle">Lokale Planung</h2></div>
-            <span class="coach-action-review-status">Noch nicht gespeichert</span>
-          </div>
-          <div id="coachActionReviewContent"></div>
-        </section>
-        <form id="chatForm" class="composer">
-          <section id="quickMessageTemplates" class="quick-message-templates" hidden aria-label="Schnelle Nachrichten">
-            <button id="quickMorningCheckinButton" type="button" data-request-kind="morning_checkin" data-message="Gib mir den heutigen Morgen-Check-in. Lade dafür die aktuellen Garmin- und Wahoo-Daten, bewerte Erholung, Belastung und die geplante Einheit und sag mir, was heute sinnvoll ist.">Morgen-Check-in</button>
-            <button id="quickAnalysisButton" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="quickAnalysisMenu" popovertarget="quickAnalysisMenu">Analyse &amp; Plan</button>
-            <div id="quickAnalysisMenu" class="quick-action-menu" popover="auto" role="menu" aria-label="Analyse und Plan">
-              <button type="button" role="menuitem" data-request-kind="session_analysis" data-message="Aktualisiere zuerst meine Garmin- und Wahoo-Daten. Analysiere danach meine letzte absolvierte Einheit: Was lief gut, was sollte ich anpassen und wie beeinflusst sie die nächste Einheit? Nutze bei einer nahezu gleichen Wahoo- und Garmin-Radaufzeichnung immer Wahoo.">Einheit analysieren</button>
-              <div class="quick-action-periods"><span aria-hidden="true">Fortschritt</span><button type="button" role="menuitem" aria-label="Fortschritt 4 Wo." data-request-kind="progress_review" data-message="Werde ich besser? Werte meine Entwicklung der letzten 4 Wochen aus.">4 Wo.</button><button type="button" role="menuitem" aria-label="Fortschritt 8 Wo." data-request-kind="progress_review" data-message="Werde ich besser? Werte meine Entwicklung der letzten 8 Wochen aus.">8 Wo.</button><button type="button" role="menuitem" aria-label="Fortschritt 12 Wo." data-request-kind="progress_review" data-message="Werde ich besser? Werte meine Entwicklung der letzten 12 Wochen aus.">12 Wo.</button><button type="button" role="menuitem" aria-label="Fortschritt seit Test" data-request-kind="progress_review" data-message="Werde ich besser? Werte meine Entwicklung seit meinem letzten Test aus.">seit Test</button></div>
-              <button type="button" role="menuitem" data-request-kind="plan_week" data-message="Plane meine nächste Woche.">Plan nächste Woche</button>
-              <div class="quick-action-periods"><span aria-hidden="true">Planblock</span><button type="button" role="menuitem" aria-label="Plan 2 Wo." data-request-kind="plan_block" data-message="Plane meine nächsten 2 Wochen als Trainingsblock.">2 Wo.</button><button type="button" role="menuitem" aria-label="Plan 3 Wo." data-request-kind="plan_block" data-message="Plane meine nächsten 3 Wochen als Trainingsblock.">3 Wo.</button><button type="button" role="menuitem" aria-label="Plan 4 Wo." data-request-kind="plan_block" data-message="Plane meine nächsten 4 Wochen als Trainingsblock.">4 Wo.</button></div>
-              <button type="button" role="menuitem" data-request-kind="adjust_week" data-message="Vergleiche in meiner aktuellen Woche Plan und Ist und passe die restlichen Tage an, falls nötig.">Woche anpassen</button>
-            </div>
-          </section>
-          <div id="composerPlusMenu" class="quick-action-menu" popover="auto" role="menu" aria-label="Aktionen"><button type="button" role="menuitem" id="attachFileMenuItem">Datei anhängen</button></div>
-          <div id="chatQueueStatus" class="chat-queue-status" hidden aria-live="polite"></div>
-          <div id="chatAttachments" class="chat-attachments" hidden aria-live="polite"></div>
-          <label for="attachmentInput" class="sr-only">GPX- oder FIT-Dateien oder Bilder auswählen</label>
-          <input id="attachmentInput" type="file" accept=".gpx,.fit,.png,.jpg,.jpeg,.webp" multiple hidden aria-label="GPX- oder FIT-Dateien oder Bilder auswählen">
-          <textarea id="messageInput" rows="1" maxlength="12000" placeholder="Frage deinen Coach…" aria-label="Nachricht an deinen Coach"></textarea>
-          <div class="composer-actions">
-            <button type="button" id="attachmentButton" class="secondary-button attachment-button" aria-label="Aktionen und Anhänge" title="Aktionen" aria-haspopup="menu" aria-expanded="false" aria-controls="composerPlusMenu" popovertarget="composerPlusMenu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
-            <button type="button" id="steerButton" class="secondary-button steer-button" aria-label="Als Nächstes senden" aria-describedby="steerButtonHint" title="Als Nächstes senden" hidden>Als Nächstes</button>
-            <span id="steerButtonHint" class="sr-only"></span>
-            <button type="button" id="cancelChatButton" class="composer-stop-button" hidden aria-label="Antwort stoppen" title="Antwort stoppen"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1"></rect></svg></button>
-            <button type="submit" id="sendButton" aria-label="Senden" title="Senden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m0 0 6 6m-6-6-6 6"></path></svg></button>
-          </div>
-          <output id="chatSyncStatus" class="chat-sync" aria-live="polite" hidden><span class="chat-sync-spinner" aria-hidden="true"></span>Nachrichten werden synchronisiert…</output>
-          <button type="button" id="chatJumpToComposer" class="chat-jump" hidden aria-label="Zu den neuesten Nachrichten springen" title="Zu den neuesten Nachrichten springen">
-            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14m0 0 5-5m-5 5-5-5"></path></svg>
-            <span class="chat-jump-label" hidden>Neue Antwort</span>
-          </button>
-        </form>
-      </section>
-
-      <section id="workoutsPanel" class="panel" aria-label="Trainingskalender und Trainingsbibliothek">
+      <section id="workoutsPanel" class="panel active" aria-label="Trainingskalender und Trainingsbibliothek">
         <div class="section-heading">
           <div><h2>Kalender</h2></div>
           <div class="view-refresh"><button type="button" class="icon-button" id="planRefreshButton" aria-label="Kalender aktualisieren"><svg aria-hidden="true"><use href="#icon-refresh"></use></svg></button><output id="planRefreshStatus" aria-live="polite"></output></div>
@@ -180,9 +129,7 @@
           <h3>Produkte</h3>
           <div class="nutrition-actions">
             <button type="button" class="push-button" id="nutritionBarcodeButton">Barcode scannen</button>
-            <button type="button" class="secondary-button" id="nutritionLabelButton">Nährwerttabelle fotografieren</button>
             <button type="button" class="secondary-button" id="nutritionProductManual">Produkt manuell erfassen</button>
-            <input id="nutritionLabelInput" type="file" accept="image/*" capture="environment" aria-label="Nährwerttabelle auswählen" hidden>
           </div>
           <form id="nutritionProductSearch" class="nutrition-search">
             <label for="nutritionProductQuery">Produkte suchen</label>
@@ -226,7 +173,6 @@
           <a href="#more/profile" data-more-segment="profile" aria-current="page">Profil</a>
           <a href="#more/connections" data-more-segment="connections">Anbindungen</a>
           <a href="#more/equipment" data-more-segment="equipment">Ausrüstung</a>
-          <a href="#more/coach" data-more-segment="coach">Coach &amp; Modell</a>
           <a href="#more/app" data-more-segment="app">App</a>
           <a href="#more/operations" data-more-segment="operations">Betrieb &amp; Diagnose</a>
         </nav>
@@ -329,7 +275,6 @@
             <button id="notificationEnableButton" type="button" class="secondary-button">Benachrichtigungen aktivieren</button>
           </div>
           <fieldset id="notificationTypes" class="notification-types" hidden><legend class="sr-only">Benachrichtigungsarten</legend></fieldset>
-          <fieldset id="coachAutomaticTurns" class="notification-types"><legend class="sr-only">Automatische Coach-Läufe</legend><label class="chip"><input type="checkbox" data-automatic-turn="morning"><span>Morgen-Check-in automatisch</span></label><label class="chip"><input type="checkbox" data-automatic-turn="sessions"><span>Einheiten automatisch analysieren</span></label><fieldset id="coachAutomaticSports" class="notification-types automatic-sports" hidden><legend class="sr-only">Analysierte Sportarten</legend><label class="chip"><input type="checkbox" data-automatic-sport="run"><span>Laufen</span></label><label class="chip"><input type="checkbox" data-automatic-sport="ride"><span>Radfahren</span></label><label class="chip"><input type="checkbox" data-automatic-sport="strength"><span>Kraft</span></label><label class="chip"><input type="checkbox" data-automatic-sport="other"><span>Sonstiges</span></label></fieldset></fieldset>
         </section>
         <section class="settings-section" data-more-segment-panel="connections" aria-label="Anbindungen">
           <output id="connectionsSyncProgress" class="connections-sync-progress" aria-label="Laufende Synchronisierungen" aria-live="polite" hidden></output>
@@ -473,7 +418,7 @@
                 <p id="intervalsSetupHint" class="provider-setup-hint" hidden>Intervals.icu ist nicht eingerichtet. Hinterlege API-Schlüssel und Athleten-ID unter „Zugang“ oder in den Server-Einstellungen.</p>
               </div>
             </details>
-            <details id="connection-openai" class="connection-card">
+            <details id="connection-openai" class="connection-card" hidden>
               <summary><strong>OpenAI</strong><span id="openaiConnectionStatus" class="connection-chip">Status wird geprüft…</span></summary>
               <div class="connection-card-body">
                 <div class="connection-card-status">
@@ -503,7 +448,7 @@
                 <div class="connection-actions"><button data-check-button="openai" class="secondary-button" type="button">Verbindung prüfen</button></div>
               </div>
             </details>
-            <details id="connection-anthropic" class="connection-card">
+            <details id="connection-anthropic" class="connection-card" hidden>
               <summary><strong>Claude (Anthropic)</strong><span id="anthropicConnectionStatus" class="connection-chip">Status wird geprüft…</span></summary>
               <div class="connection-card-body">
                 <div class="connection-card-status">
@@ -624,75 +569,7 @@
         </section>
         <details class="settings-section collapsible-section shortcut-help" data-more-segment-panel="app">
           <summary class="collapsible-summary"><span class="collapsible-summary-title">Tastenkürzel</span></summary>
-          <dl class="shortcut-list"><dt class="coach-only"><kbd>Alt</kbd>+<kbd>1</kbd></dt><dd class="coach-only">Coach</dd><dt><kbd>Alt</kbd>+<kbd>2</kbd></dt><dd>Kalender</dd><dt><kbd>Alt</kbd>+<kbd>3</kbd></dt><dd>Analyse</dd><dt><kbd>Alt</kbd>+<kbd>4</kbd></dt><dd>Ernährung</dd><dt><kbd>Alt</kbd>+<kbd>5</kbd></dt><dd>Mehr</dd></dl>
-        </details>
-        <details class="settings-section collapsible-section" data-more-segment-panel="coach">
-          <summary class="collapsible-summary"><span class="collapsible-summary-title">Coach-Modell &amp; Denktiefe</span><span id="modelSettingsSummary" class="collapsible-summary-meta">Auswahl wird geladen…</span></summary>
-          <div id="modelSettingsTarget">
-            <div class="task-model">
-              <div class="task-model-heading"><h3>Gespräch</h3><button type="button" class="analysis-legend-info analysis-info-icon" data-model-info aria-label="Gespräch: Wann dieses Modell genutzt wird" popovertarget="modelInfoConversation">i</button></div>
-              <div id="modelInfoConversation" class="analysis-info-tooltip" popover="auto" role="tooltip">Für alles, was du im Chat schreibst, auch den Morgen-Check-in, und für „Mit Coach besprechen“ an geplanten Einheiten im Kalender.</div>
-              <div class="task-model-pair">
-                <label for="modelSelect">Modell<select id="modelSelect" data-task="conversation"></select></label>
-                <label for="thinkingLevelSelect">Denktiefe<select id="thinkingLevelSelect" data-task="conversation"></select></label>
-              </div>
-              <small id="modelNotice" class="model-notice" hidden></small>
-            </div>
-            <div class="task-model">
-              <div class="task-model-heading"><h3>Planen &amp; Analysieren</h3><button type="button" class="analysis-legend-info analysis-info-icon" data-model-info aria-label="Planen und Analysieren: Wann dieses Modell genutzt wird" popovertarget="modelInfoPlanning">i</button></div>
-              <div id="modelInfoPlanning" class="analysis-info-tooltip" popover="auto" role="tooltip">Für die Schnellaktionen unter „Analyse &amp; Plan“ und im „+“-Menü sowie „Mit Coach besprechen“ an abgeschlossenen Einheiten im Kalender.</div>
-              <div class="task-model-pair">
-                <label for="planningModelSelect">Modell<select id="planningModelSelect" data-task="planning"></select></label>
-                <label for="planningThinkingLevelSelect">Denktiefe<select id="planningThinkingLevelSelect" data-task="planning"></select></label>
-              </div>
-              <small id="planningModelNotice" class="model-notice" hidden></small>
-            </div>
-            <div class="task-model">
-              <div class="task-model-heading"><h3>Ernährung</h3><button type="button" class="analysis-legend-info analysis-info-icon" data-model-info aria-label="Ernährung: Wann dieses Modell genutzt wird" popovertarget="modelInfoNutrition">i</button></div>
-              <div id="modelInfoNutrition" class="analysis-info-tooltip" popover="auto" role="tooltip">Für „Nährwerttabelle fotografieren“ und die Websuche nach fehlenden Nährwerten, die der Coach startet.</div>
-              <div class="task-model-pair">
-                <label for="nutritionModelSelect">Modell<select id="nutritionModelSelect" data-task="nutrition"></select></label>
-                <label for="nutritionThinkingLevelSelect">Denktiefe<select id="nutritionThinkingLevelSelect" data-task="nutrition"></select></label>
-              </div>
-              <small id="nutritionModelNotice" class="model-notice" hidden></small>
-            </div>
-            <div id="serviceTierRow" class="model-selector">
-              <label for="serviceTierSelect">Geschwindigkeit<select id="serviceTierSelect"></select></label>
-            </div>
-          </div>
-        </details>
-        <details class="settings-section collapsible-section" data-more-segment-panel="coach" open>
-          <summary class="collapsible-summary"><span class="collapsible-summary-title">Gespräch</span></summary>
-          <button id="coachChatResetButton" class="secondary-button danger-button" type="button">Chat zurücksetzen</button>
-        </details>
-        <details class="settings-section collapsible-section" data-more-segment-panel="coach">
-          <summary class="collapsible-summary"><span class="collapsible-summary-title">Verbrauch</span><span id="usageSummary" class="collapsible-summary-meta">Verbrauch wird geladen…</span></summary>
-          <dl class="usage-stats">
-            <div><dt>Eingabe-Tokens</dt><dd id="usageInputTokens">–</dd></div>
-            <div><dt>Ausgabe-Tokens</dt><dd id="usageOutputTokens">–</dd></div>
-          </dl>
-          <dl class="usage-details">
-            <div><dt>Restkontingent Anfragen</dt><dd id="usageRemainingRequests">–</dd></div>
-            <div><dt>Restkontingent Tokens</dt><dd id="usageRemainingTokens">–</dd></div>
-            <div><dt>Letzte Anfrage</dt><dd id="usageLastRequest">–</dd></div>
-            <div><dt>Status</dt><dd id="usageStatus">–</dd></div>
-          </dl>
-          <div id="usageMonth" class="usage-month" hidden>
-            <h3 id="usageMonthTitle">Dieser Monat</h3>
-            <table>
-              <thead><tr><th scope="col">Modell</th><th scope="col">Antworten</th><th scope="col">Eingabe</th><th scope="col">Cache</th><th scope="col">Ausgabe</th></tr></thead>
-              <tbody id="usageMonthRows"></tbody>
-            </table>
-          </div>
-        </details>
-        <details class="settings-section context-preview collapsible-section" data-more-segment-panel="coach" aria-label="Chat-Kontext und Prompt">
-          <summary class="collapsible-summary"><span class="collapsible-summary-title">Chat-Kontext und Prompt</span></summary>
-          <div class="context-preview-heading">
-            <h3 id="systemContextPreviewTitle" class="sr-only">Chat-Kontext und Prompt</h3>
-            <button type="button" id="systemContextPreviewButton" class="secondary-button">Kontext laden</button>
-          </div>
-          <div id="systemContextPreviewStatus" class="context-preview-status">Noch nicht geladen.</div>
-          <div id="systemContextPreviewContent" class="context-preview-content" hidden></div>
+          <dl class="shortcut-list"><dt><kbd>Alt</kbd>+<kbd>1</kbd></dt><dd>Kalender</dd><dt><kbd>Alt</kbd>+<kbd>2</kbd></dt><dd>Analyse</dd><dt><kbd>Alt</kbd>+<kbd>3</kbd></dt><dd>Ernährung</dd><dt><kbd>Alt</kbd>+<kbd>4</kbd></dt><dd>Mehr</dd></dl>
         </details>
         <details id="changeHistorySection" class="settings-section collapsible-section" data-more-segment-panel="operations">
           <summary class="collapsible-summary"><span class="collapsible-summary-title">Verlauf der Änderungen</span></summary>
@@ -756,11 +633,10 @@
     </main>
 
     <nav class="bottom-nav" aria-label="Hauptnavigation">
-      <a class="nav-item active" href="#coach" aria-current="page" aria-controls="chatPanel" aria-label="Coach" data-panel="chatPanel" data-route="coach" aria-keyshortcuts="Alt+1"><svg class="nav-icon" aria-hidden="true"><use href="#icon-coach"></use></svg><span>Coach</span></a>
-      <a class="nav-item" href="#plan/overview" aria-controls="workoutsPanel" aria-label="Kalender" data-panel="workoutsPanel" data-route="plan" aria-keyshortcuts="Alt+2"><svg class="nav-icon" aria-hidden="true"><use href="#icon-plan"></use></svg><span>Kalender</span></a>
-      <a class="nav-item" href="#analysis/running" aria-controls="dataPanel" aria-label="Analyse" data-panel="dataPanel" data-route="analysis" aria-keyshortcuts="Alt+3"><svg class="nav-icon" aria-hidden="true"><use href="#icon-analysis"></use></svg><span>Analyse</span></a>
-      <a class="nav-item" href="#nutrition/diary" aria-controls="nutritionPanel" aria-label="Ernährung" data-panel="nutritionPanel" data-route="nutrition" aria-keyshortcuts="Alt+4"><svg class="nav-icon" aria-hidden="true"><use href="#icon-nutrition"></use></svg><span>Ernährung</span></a>
-      <a class="nav-item" href="#more" aria-controls="settingsPanel" aria-label="Mehr" data-panel="settingsPanel" data-route="more" aria-keyshortcuts="Alt+5"><svg class="nav-icon" aria-hidden="true"><use href="#icon-more"></use></svg><span>Mehr</span></a>
+      <a class="nav-item active" href="#plan/overview" aria-current="page" aria-controls="workoutsPanel" aria-label="Kalender" data-panel="workoutsPanel" data-route="plan" aria-keyshortcuts="Alt+1"><svg class="nav-icon" aria-hidden="true"><use href="#icon-plan"></use></svg><span>Kalender</span></a>
+      <a class="nav-item" href="#analysis/running" aria-controls="dataPanel" aria-label="Analyse" data-panel="dataPanel" data-route="analysis" aria-keyshortcuts="Alt+2"><svg class="nav-icon" aria-hidden="true"><use href="#icon-analysis"></use></svg><span>Analyse</span></a>
+      <a class="nav-item" href="#nutrition/diary" aria-controls="nutritionPanel" aria-label="Ernährung" data-panel="nutritionPanel" data-route="nutrition" aria-keyshortcuts="Alt+3"><svg class="nav-icon" aria-hidden="true"><use href="#icon-nutrition"></use></svg><span>Ernährung</span></a>
+      <a class="nav-item" href="#more" aria-controls="settingsPanel" aria-label="Mehr" data-panel="settingsPanel" data-route="more" aria-keyshortcuts="Alt+4"><svg class="nav-icon" aria-hidden="true"><use href="#icon-more"></use></svg><span>Mehr</span></a>
     </nav>
   </div>
 
@@ -811,7 +687,7 @@
       <fieldset id="nutritionProductUseSizes" class="chip-field" hidden><legend class="sr-only">Menge wählen</legend><div class="chip-group"></div></fieldset>
       <label for="nutritionProductUseMeal">Eintragen in<select id="nutritionProductUseMeal"></select></label>
       <output id="nutritionProductUseStatus" class="tab-sync-detail" aria-live="polite"></output>
-      <div class="dialog-actions"><button type="button" id="nutritionProductUseCancel" class="secondary-button">Abbrechen</button><button type="button" id="nutritionProductUseCoach" class="secondary-button">In Coach-Nachricht einfügen</button><button type="submit" id="nutritionProductUseAdd">Ins Tagebuch eintragen</button></div>
+      <div class="dialog-actions"><button type="button" id="nutritionProductUseCancel" class="secondary-button">Abbrechen</button><button type="submit" id="nutritionProductUseAdd">Ins Tagebuch eintragen</button></div>
     </form>
   </dialog>
   <dialog id="unitEditDialog" aria-labelledby="unitEditTitle">
@@ -940,7 +816,6 @@
   <script src="/connection-status.js" defer></script>
   <script src="/status-strip.js" defer></script>
   <script src="/outbox.js" defer></script>
-  <script src="/coach.js" defer></script>
   <script src="/shared.js" defer></script>
   <script src="/auth.js" defer></script>
   <script src="/sync-status.js" defer></script>

@@ -315,7 +315,7 @@ class SelectModulesTests(unittest.TestCase):
         # keeps the Python readers of the changed files and the repository checks.
         modules, _reason = changed_tests.select_modules(
             [
-                "public/coach.js",
+                "public/app.js",
                 "tests/frontend-harness.cjs",
                 "tests/chart-golden.test.cjs",
                 "tests/fixtures/chart-golden/activity-analysis.txt",

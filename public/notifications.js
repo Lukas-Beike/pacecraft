@@ -19,7 +19,6 @@ async function currentPushSubscription() {
 
 // The per-type switches (#3914), in the server's order of the types; all on by default.
 const PUSH_TYPE_LABELS = Object.freeze({
-  coach_answer: "Coach-Antwort fertig",
   morning_plan: "Tagesplan am Morgen",
   provider_problem: "Probleme mit Anbindungen",
   upcoming: "Wettkampf, Stufentest, Infekt-Hinweis",
@@ -63,38 +62,6 @@ async function savePushType(event) {
   input.disabled = true;
   try {
     await api("/api/push/preferences", { method: "POST", body: JSON.stringify({ types: { [input.dataset.pushType]: input.checked } }) });
-  } catch (error) {
-    input.checked = !input.checked;
-    toast(error.message || "Die Einstellung konnte nicht gespeichert werden", true);
-  } finally {
-    input.disabled = false;
-  }
-}
-
-// The opt-in automatic Coach turns (#4274) and the analysed sports under the session
-// switch (#4275), off by default; a save in flight keeps its switch.
-function renderAutomaticTurns(data) {
-  const turns = data?.model?.automatic_turns || {};
-  for (const input of document.querySelectorAll("#coachAutomaticTurns input[data-automatic-turn]")) {
-    if (!input.disabled) input.checked = turns[input.dataset.automaticTurn] === true;
-  }
-  for (const input of document.querySelectorAll("#coachAutomaticSports input[data-automatic-sport]")) {
-    if (!input.disabled) input.checked = turns.sports?.[input.dataset.automaticSport] === true;
-  }
-  $("#coachAutomaticSports").hidden = turns.sessions !== true;
-}
-
-async function saveAutomaticTurn(event) {
-  const input = event.target.closest?.("input[data-automatic-turn], input[data-automatic-sport]");
-  if (!input) return;
-  const { automaticTurn: turn, automaticSport: sport } = input.dataset;
-  input.disabled = true;
-  try {
-    const body = sport ? { sports: { [sport]: input.checked } } : { [turn]: input.checked };
-    const turns = await api("/api/settings/automatic-turns", { method: "PUT", body: JSON.stringify(body) });
-    if (state.data?.model) state.data.model.automatic_turns = turns;
-    input.disabled = false;
-    renderAutomaticTurns({ model: { automatic_turns: turns } });
   } catch (error) {
     input.checked = !input.checked;
     toast(error.message || "Die Einstellung konnte nicht gespeichert werden", true);
@@ -216,16 +183,12 @@ function registerServiceWorker() {
   document.addEventListener("focusout", () => { if (!pointerHeld) requestAnimationFrame(reloadForUpdateWhenSafe); });
   document.addEventListener("pointerdown", () => { pointerHeld = true; }, true);
   for (const type of ["pointerup", "pointercancel"]) document.addEventListener(type, () => { pointerHeld = false; setTimeout(() => requestAnimationFrame(reloadForUpdateWhenSafe), 0); }, true);
-  // A Coach answer push stays silent while this window shows the Coach: the worker asks the route (#4276).
-  navigator.serviceWorker.addEventListener("message", (event) => {
-    if (event.data?.type === "route-request") event.ports[0]?.postMessage({ route: `#${AppRouter.baseRoute()}` });
-  });
   navigator.serviceWorker.register("/service-worker.js").catch(() => {});
 }
 
 // A replaced service worker serves the new assets, so the page reloads once to run
 // them, but only while nothing would be lost. Otherwise the reload waits for the
-// next check: when a chat or load state ends, or when the page is hidden.
+// next check: when a load state ends, or when the page is hidden.
 let serviceWorkerReplaced = false;
 let serviceWorkerReloaded = false;
 let pointerHeld = false;
@@ -233,7 +196,7 @@ let pointerHeld = false;
 // Any form the athlete typed into counts as unsaved until it is submitted or reset.
 function trackUnsavedForms() {
   document.addEventListener("input", (event) => {
-    const scope = event.isTrusted && event.target.closest?.("form:not(#chatForm), #garminSyncDays");
+    const scope = event.isTrusted && event.target.closest?.("form, #garminSyncDays");
     if (scope) scope.dataset.dirty = "1";
   });
   // A submitted form stays unsaved until the server confirms a change, so a rejected save keeps its input.
@@ -254,10 +217,9 @@ const UPDATE_RELOAD_INPUT_FIELDS = "#cred-form-openai input, #cred-form-anthropi
 
 function pageInputPending() {
   const active = document.activeElement;
-  return Boolean(active?.matches?.("input, textarea, select") && !active.closest?.("#chatForm"))
+  return Boolean(active?.matches?.("input, textarea, select"))
     || [...document.querySelectorAll(UPDATE_RELOAD_INPUT_FIELDS)].some((field) => field.value.trim())
     || Boolean($("#notificationTypes input[data-push-type]:disabled"))
-    || Boolean($("#coachAutomaticTurns input:disabled"))
     || (typeof providerCredentialBusy !== "undefined" && providerCredentialBusy.size > 0)
     || editedFormPending()
     || Boolean($("#nutritionExtraction") && !$("#nutritionExtraction").hidden && $("#nutritionExtraction").childElementCount);
@@ -265,8 +227,6 @@ function pageInputPending() {
 
 function updateReloadIsSafe() {
   return !hasUnsavedChanges() && !pageInputPending()
-    && !(state.chatAttachments || []).length && !state.chatAttachmentsLoading
-    && !chatStatusJobActive()
     && !state.loadPromise && !$("#backupRestoreButton")?.disabled && !$("dialog[open]");
 }
 

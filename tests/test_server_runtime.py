@@ -54,9 +54,10 @@ class ServerRuntimeTests(ServerTestCase):
         index = (
             Path(__file__).resolve().parents[1] / "public" / "index.html"
         ).read_text(encoding="utf-8")
-        for segment in ("profile", "connections", "coach", "operations"):
+        for segment in ("profile", "connections", "operations"):
             self.assertIn(f'"more/{segment}"', navigation)
             self.assertIn(f'href="#more/{segment}"', index)
+        self.assertNotIn('href="#more/coach"', index)
         self.assertNotIn("more/privacy", navigation)
         self.assertNotIn("more/privacy", index)
         self.assertIn(

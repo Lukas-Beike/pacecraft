@@ -5,8 +5,6 @@ const { expectEachRouteRenderedOnce, expectFittingNavigation, expectNavigationLi
 // does not test the worker, so it is blocked and every route applies (#3842).
 test.use({ serviceWorkers: "block" });
 
-// The fixture runs with the in-app Coach off, as in production (#4598): the checks of the Coach's own
-// tab, its shortcut and its removed-route fallback are in coach-navigation.spec.js.
 test("@responsive each hash navigation renders its target once", async ({ page }) => {
   await expectEachRouteRenderedOnce(page, ["plan", "nutrition", "analysis", "more"]);
 });
@@ -54,12 +52,11 @@ test("@responsive with the in-app Coach off the app opens on the Kalender and sh
   await page.goto("/#nutrition/products");
   await expect(page.locator("#nutritionProductManual")).toBeVisible();
   await expect(page.locator("#nutritionLabelButton")).toBeHidden();
-  // Alt+1 belongs to the hidden Coach tab: it keeps the view instead of jumping to the Kalender.
   await page.evaluate(() => document.activeElement?.blur());
-  await page.keyboard.press("Alt+Digit3");
+  await page.keyboard.press("Alt+Digit2");
   await expect(page).toHaveURL(/#analysis/);
-  await page.keyboard.press("Alt+Digit1");
-  // A negative check: give a wrong jump the time a route change takes.
+  await page.keyboard.press("Alt+Digit5");
+  // A negative check: there is no fifth tab, so a wrong jump has the time a route change takes.
   await page.waitForTimeout(500);
   await expect(page).toHaveURL(/#analysis/);
   // A reload starts cold again: its first load must not read the chat either.
@@ -74,7 +71,6 @@ test("@responsive the logout button only appears in Betrieb & Diagnose", async (
   await page.goto("/");
   await expect(page.locator("#appShell")).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
-  // The Coach & Modell segment is hidden with the Coach off; coach-navigation.spec.js checks it.
   for (const segment of ["app", "equipment", "connections"]) {
     await page.goto(`/#more/${segment}`);
     await expect(page.locator(`#settingsPanel [data-more-segment-panel="${segment}"]`).first()).toBeVisible();
@@ -99,15 +95,14 @@ test("@responsive each navigation item is a stable hash link that opens and focu
   await expectNavigationLinks(page, [["Analyse", "#analysis/running", "dataPanel"], ["Mehr", "#more", "profilePanel"], ["Kalender", "#plan/overview", "workoutsPanel"]], [/#plan\/overview$/, "workoutsPanel"]);
 });
 
-// With the Coach off the first tab is the Kalender, on Alt+2: the Coach's Alt+1 is checked in coach-navigation.spec.js.
-test("@responsive Alt+2 to Alt+5 switch the main views outside text fields and are listed in App", async ({ page }) => {
+test("@responsive Alt+1 to Alt+4 switch the main views outside text fields and are listed in App", async ({ page }) => {
   await page.route("**/api/state/events*", (route) => route.abort());
   await page.goto("/");
   await expect(page.locator("#appShell")).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
   const current = page.locator(".bottom-nav .nav-item[aria-current='page'], .desktop-nav .nav-item[aria-current='page']").first();
   // Navigation order, as the nav lists them (#2812).
-  for (const [digit, name, hash] of [[5, "Mehr", /#more/], [3, "Analyse", /#analysis/], [2, "Kalender", /#plan/], [4, "Ernährung", /#nutrition/]]) {
+  for (const [digit, name, hash] of [[4, "Mehr", /#more/], [2, "Analyse", /#analysis/], [1, "Kalender", /#plan/], [3, "Ernährung", /#nutrition/]]) {
     await page.keyboard.press(`Alt+Digit${digit}`);
     await expect(page).toHaveURL(hash);
     await expect(current).toHaveAttribute("aria-label", name);
@@ -136,7 +131,7 @@ test("@responsive Alt+2 to Alt+5 switch the main views outside text fields and a
   }
   await expect(page).toHaveURL(/#nutrition/);
   await probe("tooltip");
-  await page.keyboard.press("Alt+Digit3");
+  await page.keyboard.press("Alt+Digit2");
   await expect(page).toHaveURL(/#analysis/);
   await page.evaluate(async () => { document.getElementById("shortcutProbe").remove(); await AppRouter.navigate("more/app", { historyMode: "replace" }); });
   const help = page.locator(".shortcut-help");
@@ -145,7 +140,7 @@ test("@responsive Alt+2 to Alt+5 switch the main views outside text fields and a
     return;
   }
   await help.locator("summary").click();
-  await expect(help.locator("dt:visible")).toHaveText(["Alt+2", "Alt+3", "Alt+4", "Alt+5"]);
+  await expect(help.locator("dt:visible")).toHaveText(["Alt+1", "Alt+2", "Alt+3", "Alt+4"]);
   await expect(help.locator("dd:visible")).toHaveText(["Kalender", "Analyse", "Ernährung", "Mehr"]);
 });
 

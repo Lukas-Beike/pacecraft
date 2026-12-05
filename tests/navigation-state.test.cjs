@@ -20,17 +20,15 @@ function element(dataset = {}) {
   };
 }
 
-// State and navigation run in one context, with a small page of five nav items and their panels.
-function router({ hash = "", coachOff = false } = {}) {
-  const panels = new Map(["chatPanel", "workoutsPanel", "nutritionPanel", "dataPanel", "settingsPanel", "profilePanel"].map((id) => [id, element()]));
-  const items = new Map([["coach", "chatPanel"], ["plan", "workoutsPanel"], ["nutrition", "nutritionPanel"], ["analysis", "dataPanel"], ["more", "settingsPanel"]]
+// State and navigation run in one context, with a small page of four nav items and their panels.
+function router({ hash = "" } = {}) {
+  const panels = new Map(["workoutsPanel", "nutritionPanel", "dataPanel", "settingsPanel", "profilePanel"].map((id) => [id, element()]));
+  const items = new Map([["plan", "workoutsPanel"], ["nutrition", "nutritionPanel"], ["analysis", "dataPanel"], ["more", "settingsPanel"]]
     .map(([route, panel]) => [route, element({ route, panel })]));
   const listeners = [];
   const history = [];
   const location = { hash };
   const document = {
-    // `coach-off` on the root while the in-app Coach is off (#4404).
-    documentElement: { classList: { contains: (name) => coachOff && name === "coach-off" } },
     querySelectorAll(selector) {
       if (selector === ".nav-item, .panel") return [...items.values(), ...panels.values()];
       if (selector === ".nav-item") return [...items.values()];
@@ -46,7 +44,6 @@ function router({ hash = "", coachOff = false } = {}) {
     },
   };
   const context = loadPublicScript(["state.js", "navigation.js"], {
-    crypto: { randomUUID: () => "00000000-0000-4000-8000-000000000000" },
     document, location,
     history: { pushState: (...args) => { history.push(["push", ...args]); location.hash = args[2]; }, replaceState: (...args) => { history.push(["replace", ...args]); location.hash = args[2]; } },
     addEventListener: (type, handler) => listeners.push([type, handler]),
@@ -66,15 +63,12 @@ function router({ hash = "", coachOff = false } = {}) {
   return { context, panels, items, listeners, history, location, handlers, calls };
 }
 
-test("the app state starts with its defaults and refuses to mint tokens without a secure generator", () => {
+test("the app state starts with its defaults", () => {
   const { context } = router();
   const state = context.AppState.state;
   assert.ok(Object.isFrozen(context.AppState));
-  assert.equal(state.chatScrollRestoring, false);
   assert.equal(state.planSegment, "overview");
   assert.equal(state.route, null);
-  assert.equal(context.AppState.secureToken("tab"), "tab-00000000-0000-4000-8000-000000000000");
-  assert.throws(() => loadPublicScript("state.js", {}).AppState.secureToken("tab"), /Secure random generator unavailable/);
 });
 
 test("the route and plan segment are set through the state owner", () => {
@@ -89,9 +83,10 @@ test("the routes name their panels and the segments the views offer", () => {
   const { routes, planSegments, moreSegments, linkRoutes, defaultRoute } = context.AppNavigation;
   assert.ok(Object.isFrozen(context.AppNavigation));
   assert.deepEqual(plain(planSegments), ["overview", "library", "plans", "season"]);
-  assert.deepEqual(plain(moreSegments), ["profile", "connections", "equipment", "coach", "app", "operations"]);
-  assert.deepEqual(plain(Object.keys(linkRoutes)), ["coach", "plan", "nutrition", "analysis", "more"]);
-  assert.equal(defaultRoute, "coach");
+  assert.deepEqual(plain(moreSegments), ["profile", "connections", "equipment", "app", "operations"]);
+  assert.deepEqual(plain(Object.keys(linkRoutes)), ["plan", "nutrition", "analysis", "more"]);
+  assert.equal(defaultRoute, "plan/overview");
+  assert.equal(routes.coach, undefined);
   assert.equal(routes.plan, "workoutsPanel");
   assert.equal(routes["plan/overview"], "workoutsPanel");
   assert.equal(routes["plan/library"], "workoutsPanel");
@@ -102,7 +97,7 @@ test("the routes name their panels and the segments the views offer", () => {
   assert.equal(routes["more/profile"], "profilePanel");
 });
 
-test("a hash names a known route in any case, and a removed route falls back to the Coach", () => {
+test("a hash names a known route in any case, and a removed route falls back to the Kalender", () => {
   const { context } = router();
   const { routeFromHash, hashContainsKnownRoute } = context.AppRouter;
   assert.equal(routeFromHash("#Plan/Overview"), "plan/overview");
@@ -110,26 +105,22 @@ test("a hash names a known route in any case, and a removed route falls back to 
   // The former Leistung link opens Laufen (#2265).
   assert.equal(routeFromHash("#analysis/performance"), "analysis/running");
   for (const removed of ["#today", "#activities", "#planned", "#performance", "#analysis/history", "", "#unknown"]) {
-    assert.equal(routeFromHash(removed), "coach", removed);
+    assert.equal(routeFromHash(removed), "plan/overview", removed);
     assert.equal(hashContainsKnownRoute(removed), false, removed);
   }
   assert.equal(hashContainsKnownRoute("#more"), true);
 });
 
-test("while the in-app Coach is off its routes and the fallback open the Kalender and the connections", () => {
-  // #4404: old links, bookmarks and push targets to the Coach still land somewhere useful.
-  const { context } = router({ coachOff: true });
-  const { routeFromHash, baseRoute } = context.AppRouter;
-  // Before the state arrives the routes stay as they are; the state decides.
-  assert.equal(routeFromHash("#coach"), "coach");
-  context.AppState.state.data = { coach: { in_app: false } };
-  for (const hash of ["#coach", "#Coach", "", "#unknown"]) assert.equal(routeFromHash(hash), "plan/overview", hash);
+test("old links to the Coach still land somewhere useful (#4404)", () => {
+  const { context } = router();
+  const { routeFromHash, hashContainsKnownRoute } = context.AppRouter;
+  for (const hash of ["#coach", "#Coach"]) assert.equal(routeFromHash(hash), "plan/overview", hash);
   assert.equal(routeFromHash("#more/coach"), "more/connections");
   assert.equal(routeFromHash("#more/app"), "more/app");
-  assert.equal(baseRoute(null), "plan");
   // The redirect replaces the hash, so the address names the view that shows.
-  assert.equal(context.AppRouter.hashContainsKnownRoute("#coach"), false);
-  assert.equal(context.AppRouter.hashContainsKnownRoute("#plan/overview"), true);
+  assert.equal(hashContainsKnownRoute("#coach"), false);
+  assert.equal(hashContainsKnownRoute("#more/coach"), false);
+  assert.equal(hashContainsKnownRoute("#plan/overview"), true);
 });
 
 test("the route parts fall back to the first plan segment and the connections section", () => {
@@ -140,7 +131,7 @@ test("the route parts fall back to the first plan segment and the connections se
   assert.equal(moreSegmentFromRoute("more/operations"), "operations");
   assert.equal(moreSegmentFromRoute("more"), "profile");
   assert.equal(baseRoute("analysis/running"), "analysis");
-  assert.equal(baseRoute(null), "coach");
+  assert.equal(baseRoute(null), "plan");
 });
 
 test("the router needs every handler before it navigates and listens to the hash once", async () => {
@@ -161,21 +152,21 @@ test("navigating shows the panel and its nav item, records the history and focus
   assert.equal(await context.AppRouter.navigate("plan/library", { historyMode: "push" }), true);
   assert.equal(context.AppState.state.route, "plan/library");
   assert.equal(panels.get("workoutsPanel").classes.has("active"), true);
-  assert.equal(panels.get("chatPanel").classes.has("active"), false);
+  assert.equal(panels.get("dataPanel").classes.has("active"), false);
   assert.equal(items.get("plan").attributes["aria-current"], "page");
-  assert.equal(items.get("coach").attributes["aria-current"], undefined);
+  assert.equal(items.get("analysis").attributes["aria-current"], undefined);
   assert.deepEqual(plain(history), [["push", { route: "plan/library" }, "", "#plan/library"]]);
   assert.deepEqual(plain(calls), [["render", "plan", "plan/library"], ["data", "plan/library"]]);
   assert.equal(panels.get("workoutsPanel").attributes.tabindex, "-1");
   assert.deepEqual(plain(panels.get("workoutsPanel").focused), [{ preventScroll: true }]);
 });
 
-test("an unknown route opens the Coach, and a hash change applies the hash route", async () => {
+test("an unknown route opens the Kalender, and a hash change applies the hash route", async () => {
   const { context, handlers, panels, location } = router();
   context.AppRouter.configure(handlers);
   await context.AppRouter.navigate("nowhere");
-  assert.equal(context.AppState.state.route, "coach");
-  assert.equal(panels.get("chatPanel").classes.has("active"), true);
+  assert.equal(context.AppState.state.route, "plan/overview");
+  assert.equal(panels.get("workoutsPanel").classes.has("active"), true);
   location.hash = "#analysis/cycling";
   await context.AppRouter.syncFromHash();
   assert.equal(context.AppState.state.route, "analysis/cycling");
@@ -185,12 +176,12 @@ test("an unknown route opens the Coach, and a hash change applies the hash route
 test("leaving a panel with unsaved changes asks first and stays when the athlete declines", async () => {
   const { context, handlers, calls } = router();
   context.AppRouter.configure(handlers);
-  await context.AppRouter.navigate("coach");
+  await context.AppRouter.navigate("analysis");
   handlers.unsaved = true;
   handlers.confirm = false;
   calls.length = 0;
   assert.equal(await context.AppRouter.navigate("plan"), false);
-  assert.equal(context.AppState.state.route, "coach");
+  assert.equal(context.AppState.state.route, "analysis");
   assert.deepEqual(plain(calls), []);
   handlers.confirm = true;
   assert.equal(await context.AppRouter.navigate("plan"), true);
@@ -231,7 +222,7 @@ test("every route has one view descriptor that the sources bear out", () => {
   const scripts = publicFiles().filter((file) => file !== "navigation.js").map(publicSource).join("\n");
   const markup = publicSource("index.html").replaceAll("&amp;", "&");
   assert.deepEqual(contractProblems(routes, views, scripts, markup), []);
-  assert.ok(Object.isFrozen(views) && Object.isFrozen(views.coach) && Object.isFrozen(views.coach.loads));
+  assert.ok(Object.isFrozen(views) && Object.isFrozen(views.plan) && Object.isFrozen(views.plan.loads));
 });
 
 test("a missing, extra or unfounded view descriptor is a problem", () => {

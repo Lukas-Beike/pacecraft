@@ -1,18 +1,3 @@
-// The server sends a heartbeat every 15 seconds; three missed ones make the stream stale.
-const STATE_EVENT_STALE_MS = 45_000;
-
-// True while the event stream is connected and has been heard from recently, so
-// Coach status changes arrive as events and need no frequent status polling.
-function stateEventStreamHealthy() {
-  return Boolean(state.stateEventSource && state.stateEventReady
-    && Date.now() - state.stateEventActivityAt < STATE_EVENT_STALE_MS);
-}
-
-// Milliseconds until a silent stream counts as stale.
-function stateEventStaleInMs() {
-  return Math.max(0, state.stateEventActivityAt + STATE_EVENT_STALE_MS - Date.now());
-}
-
 function scheduleStateEventRefresh(areas) {
   (areas || []).forEach((area) => state.stateEventRefreshAreas.add(area));
   if (state.stateEventRefreshTimer) clearTimeout(state.stateEventRefreshTimer);
@@ -21,7 +6,7 @@ function scheduleStateEventRefresh(areas) {
     const requested = [...state.stateEventRefreshAreas];
     state.stateEventRefreshAreas.clear();
     // A load already in flight takes these areas as one follow-up load.
-    requestBackgroundLoad("/api/bootstrap?local=1", requested).catch(() => {});
+    load("/api/bootstrap?local=1", requested).catch(() => {});
   }, 400);
 }
 
@@ -40,17 +25,12 @@ function handleStateEvent(event) {
   // The first stream after the state load replays what that load already shows.
   if (!state.stateEventBaselined) return;
   if (event.type === "reset") {
-    scheduleStateEventRefresh(["chat", "plan", "library", "performance", "feedback", "profile"]);
-    scheduleChatStatusPoll(0);
+    scheduleStateEventRefresh(["plan", "library", "performance", "feedback", "profile"]);
     return;
   }
-  // A submitted or finished Coach turn (possibly from another device) checks the status once.
-  if (event.type === "coach" && (payload.role === "user" || payload.role === "assistant")) {
-    state.chatStatusTurnEnded = payload.role === "assistant";
-    scheduleChatStatusPoll(0);
-  }
   const areas = {
-    coach: ["chat", "profile"],
+    // The server also names plan, calendar and competition changes made over MCP "coach".
+    coach: ["profile"],
     planning: ["plan", "library"],
     provider: (() => {
       if (payload.status === "loading") return [];
@@ -98,8 +78,6 @@ function connectStateEvents() {
     if (openedAt !== null && performance.now() - openedAt >= 30_000) state.stateEventBackoff = 1000;
     disconnectStateEvents();
     scheduleStateEventReconnect();
-    // Without the stream, Coach status changes are found by the polling fallback.
-    if (chatStatusPollWanted()) scheduleChatStatusPoll(0);
   };
 }
 
@@ -112,7 +90,6 @@ function changedSyncAreas(nextVersions) {
     // Also moved by a zone save, removal or undo: LT1/LT2 derive from the zones (#2479).
     performance: ["performance", "plan"],
     ...(providerIds().garmin ? { [providerIds().garmin]: ["performance", "plan"] } : {}),
-    chat: ["chat"],
     library: ["library", "plan"],
     checkins: ["feedback", "plan"],
     activity_feedback: ["feedback", "plan", "performance"],
@@ -167,7 +144,7 @@ function handleSyncStatus(status) {
   const changedAreas = changedSyncAreas(status.state_versions);
   if (changedAreas.length && state.data) {
     Object.assign(state.requestedStateVersions, status.state_versions);
-    requestBackgroundLoad("/api/bootstrap?local=1", changedAreas).catch(() => {});
+    load("/api/bootstrap?local=1", changedAreas).catch(() => {});
   } else if (state.data && status.state_versions) {
     // Versions with a load still pending are recorded by that load, not here.
     const settled = Object.fromEntries(Object.entries(status.state_versions).filter(([key]) => !(key in state.requestedStateVersions)));

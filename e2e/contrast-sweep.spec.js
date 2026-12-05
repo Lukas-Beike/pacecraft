@@ -10,8 +10,7 @@ const THEMES = ["light", "dark"];
 const PHONE_MAX_WIDTH = 480;
 // [view label, route, calendar view]. One test per group and theme keeps each test short.
 const GROUPS = {
-  "Coach und Kalender": [
-    ["Coach", "coach"],
+  "Kalender": [
     ["Kalender Woche", "plan/overview"],
     ["Kalender Monat", "plan/overview", "month"],
     ["Kalender Bibliothek", "plan/library"],
@@ -20,7 +19,7 @@ const GROUPS = {
   ],
   Analyse: ["running", "cycling", "load", "recovery"].map((segment) => [`Analyse ${segment}`, `analysis/${segment}`]),
   "Ernährung": ["diary", "week", "body", "products"].map((segment) => [`Ernährung ${segment}`, `nutrition/${segment}`]),
-  Mehr: ["appearance", "profile", "equipment", "connections", "coach", "operations"].map((segment) => [`Mehr ${segment}`, `more/${segment}`]),
+  Mehr: ["appearance", "profile", "equipment", "connections", "operations"].map((segment) => [`Mehr ${segment}`, `more/${segment}`]),
 };
 // The active view plus the shell around it: sidebar, topbar, status strip and bottom navigation with the active item.
 const SCOPES = [".panel.active", ".desktop-nav", ".topbar", "#statusStrip", ".bottom-nav"];
@@ -182,9 +181,9 @@ const TEXT_FORMATS = [
 ];
 
 async function expectTextFormats(page, view) {
-  // The Coach context preview shows the raw JSON the Coach receives and the changelog the release notes; neither is a displayed value.
+  // Raw logs and the changelog release notes are no displayed values.
   const text = await page.locator(".panel.active").evaluate((panel) => {
-    const raw = [...panel.querySelectorAll("pre, .release-changelog, .context-preview-content")];
+    const raw = [...panel.querySelectorAll("pre, .release-changelog")];
     raw.forEach((node) => { node.hidden = true; });
     const shown = panel.innerText;
     raw.forEach((node) => { node.hidden = false; });

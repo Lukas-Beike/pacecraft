@@ -1028,12 +1028,6 @@
     },
     {
       "tool": "format",
-      "path": "tests/test_css_design_tokens.py",
-      "code": "format",
-      "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
-    },
-    {
-      "tool": "format",
       "path": "tests/test_equipment_history.py",
       "code": "format",
       "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
@@ -1521,18 +1515,6 @@
     {
       "tool": "eslint",
       "path": "e2e/calendar-detail-pane.spec.js",
-      "code": "sonarjs/no-nested-conditional",
-      "message_sha256": "b3a19eafd7b066e5bfab7ae8edf10a154fd6667bc3d403636346ae546c44244a"
-    },
-    {
-      "tool": "eslint",
-      "path": "e2e/coach.spec.js",
-      "code": "sonarjs/no-nested-conditional",
-      "message_sha256": "b3a19eafd7b066e5bfab7ae8edf10a154fd6667bc3d403636346ae546c44244a"
-    },
-    {
-      "tool": "eslint",
-      "path": "e2e/coach.spec.js",
       "code": "sonarjs/no-nested-conditional",
       "message_sha256": "b3a19eafd7b066e5bfab7ae8edf10a154fd6667bc3d403636346ae546c44244a"
     },

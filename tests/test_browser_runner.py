@@ -623,9 +623,9 @@ class BrowserRunnerTests(unittest.TestCase):
             spec.write_text("// the in-app Coach on (#4598).\n", encoding="utf-8")
             self.assertFalse(runner.needs_in_app_coach(spec))
             self.assertFalse(runner.needs_in_app_coach(Path(directory) / "gone.js"))
-        # Every spec of the Coach itself opts in, until 2.3.0 removes them (#4404).
-        for spec in sorted((runner.ROOT / "e2e").glob("coach-*.spec.js")):
-            self.assertTrue(runner.needs_in_app_coach(spec), spec.name)
+        # No spec of the Coach is left: none opts in.
+        for spec in sorted((runner.ROOT / "e2e").glob("*.spec.js")):
+            self.assertFalse(runner.needs_in_app_coach(spec), spec.name)
 
     def test_failed_child_survives_cleanup_failure_and_does_not_save_raw_output(self):
         fake = FakeProcesses(fail_browser=True, cleanup_error=True)

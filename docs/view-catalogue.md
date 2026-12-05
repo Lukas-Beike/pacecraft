@@ -20,7 +20,7 @@ route has no descriptor, a descriptor names no route, or a read path or control
 label appears in none of the public sources.
 
 <!-- BEGIN GENERATED VIEWS -->
-Default route: `#coach`. Navigation items: `#coach`, `#plan`, `#nutrition`, `#analysis`, `#more`.
+Default route: `#plan/overview`. Navigation items: `#plan`, `#nutrition`, `#analysis`, `#more`.
 
 | Route | Panel | Navigation item | Loads | Actions | States |
 | --- | --- | --- | --- | --- | --- |
@@ -30,27 +30,25 @@ Default route: `#coach`. Navigation items: `#coach`, `#plan`, `#nutrition`, `#an
 | `#analysis/recovery` | `dataPanel` | `analysis` | `/api/performance` | Analyse aktualisieren, Jetzt abgleichen, Anbindung einrichten, 4 Wochen, 3 Monate, 6 Monate, 12 Monate, 3 Monate anzeigen | loading, empty, error, notConfigured, offline |
 | `#analysis/running` | `dataPanel` | `analysis` | `/api/performance`, `/api/analysis/power-profiles` | Analyse aktualisieren, Jetzt abgleichen, Anbindung einrichten | loading, empty, error, notConfigured, offline |
 | `#analysis/strength` | `dataPanel` | `analysis` | `/api/performance`, `/api/analysis/strength` | Analyse aktualisieren, Jetzt abgleichen, Anbindung einrichten | loading, empty, error, notConfigured, offline |
-| `#coach` | `chatPanel` | `coach` | `/api/chat/history?limit=100` | Senden, Morgen-Check-in, Analyse & Plan, Antwort stoppen, Weitere Nachrichten laden, Coach fragen | loading, empty, error, notConfigured, offline |
-| `#more` | `profilePanel` | `more` | `/api/context-preview`, `/api/logs?limit=250`, `/api/profile`, `/api/zones` | Profil speichern, Lokal speichern, Übernehmen | empty, offline |
-| `#more/app` | `settingsPanel` | `more` | `/api/context-preview`, `/api/logs?limit=250`, `/api/push` | System, Hell, Dunkel, Benachrichtigungen aktivieren | loading, offline |
-| `#more/coach` | `settingsPanel` | `more` | `/api/context-preview`, `/api/logs?limit=250` | Chat zurücksetzen, Kontext laden | loading, error, offline |
-| `#more/connections` | `settingsPanel` | `more` | `/api/context-preview`, `/api/logs?limit=250`, `/api/providers/connections`, `/api/nutrition/yazio/status` | Verbindung prüfen, Mit Garmin anmelden, Garmin trennen, Wahoo verbinden, Synchronisieren, Speichern, Entfernen | loading, error, notConfigured, offline |
-| `#more/equipment` | `settingsPanel` | `more` | `/api/context-preview`, `/api/logs?limit=250`, `/api/analysis/training-records` | Fahrrad, Laufschuhe, Wartung erledigt, Rückgängig | loading, empty, error, offline |
-| `#more/operations` | `settingsPanel` | `more` | `/api/context-preview`, `/api/logs?limit=250`, `/api/privacy/gps` | Logs herunterladen, Daten exportieren, Lokale Daten löschen, Backup herunterladen, Backup wiederherstellen, Diagnose herunterladen, Diagnose löschen, Abmelden | loading, empty, error, offline |
-| `#more/profile` | `profilePanel` | `more` | `/api/context-preview`, `/api/logs?limit=250`, `/api/profile`, `/api/zones` | Profil speichern, Lokal speichern, Übernehmen | empty, offline |
+| `#more` | `profilePanel` | `more` | `/api/logs?limit=250`, `/api/profile`, `/api/zones` | Profil speichern, Lokal speichern, Übernehmen | empty, offline |
+| `#more/app` | `settingsPanel` | `more` | `/api/logs?limit=250`, `/api/push` | System, Hell, Dunkel, Benachrichtigungen aktivieren | loading, offline |
+| `#more/connections` | `settingsPanel` | `more` | `/api/logs?limit=250`, `/api/providers/connections`, `/api/nutrition/yazio/status` | Verbindung prüfen, Mit Garmin anmelden, Garmin trennen, Wahoo verbinden, Synchronisieren, Speichern, Entfernen | loading, error, notConfigured, offline |
+| `#more/equipment` | `settingsPanel` | `more` | `/api/logs?limit=250`, `/api/analysis/training-records` | Fahrrad, Laufschuhe, Wartung erledigt, Rückgängig | loading, empty, error, offline |
+| `#more/operations` | `settingsPanel` | `more` | `/api/logs?limit=250`, `/api/privacy/gps` | Logs herunterladen, Daten exportieren, Lokale Daten löschen, Backup herunterladen, Backup wiederherstellen, Diagnose herunterladen, Diagnose löschen, Abmelden | loading, empty, error, offline |
+| `#more/profile` | `profilePanel` | `more` | `/api/logs?limit=250`, `/api/profile`, `/api/zones` | Profil speichern, Lokal speichern, Übernehmen | empty, offline |
 | `#nutrition` | `nutritionPanel` | `nutrition` | `/api/nutrition/day`, `/api/body/energy` | Ernährung aktualisieren, Vorheriger Tag, Nächster Tag, Heute, Mahlzeit bearbeiten, Mahlzeit löschen, Als geschätzt markieren, Markierung entfernen, Als Mahlzeit speichern, Rückgängig, Erneut laden | loading, empty, error, offline |
 | `#nutrition/body` | `nutritionPanel` | `nutrition` | `/api/performance`, `/api/body/skinfolds`, `/api/body/energy` | Ernährung aktualisieren, 4 Wochen, 3 Monate, 6 Monate, 12 Monate, Gewicht eintragen, Körperfett eintragen, Prozent, Hautfalten, Speichern, Löschen, Abbrechen | loading, empty, error, offline |
 | `#nutrition/diary` | `nutritionPanel` | `nutrition` | `/api/nutrition/day`, `/api/body/energy` | Ernährung aktualisieren, Vorheriger Tag, Nächster Tag, Heute, Mahlzeit bearbeiten, Mahlzeit löschen, Als geschätzt markieren, Markierung entfernen, Als Mahlzeit speichern, Rückgängig, Erneut laden | loading, empty, error, offline |
-| `#nutrition/products` | `nutritionPanel` | `nutrition` | `/api/nutrition/products?scope=all`, `/api/nutrition/products/refresh-all` | Barcode scannen, Nährwerttabelle fotografieren, Produkt manuell erfassen, Suchen, Alle aktualisieren, Aufräumen | loading, empty, error, offline |
+| `#nutrition/products` | `nutritionPanel` | `nutrition` | `/api/nutrition/products?scope=all`, `/api/nutrition/products/refresh-all` | Barcode scannen, Produkt manuell erfassen, Suchen, Alle aktualisieren, Aufräumen | loading, empty, error, offline |
 | `#nutrition/week` | `nutritionPanel` | `nutrition` | `/api/nutrition/week` | Ernährung aktualisieren, 4 Wochen, 3 Monate, 6 Monate, 12 Monate, Tageswerte anzeigen | loading, empty, error, offline |
-| `#plan` | `workoutsPanel` | `plan` | `/api/plan`, `/api/library?limit=100`, `/api/activities?limit=100`, `/api/analysis/week-review` | Kalender aktualisieren, Woche, Monat, Woche synchronisieren, Verschieben, Feedback, Mit Coach besprechen, Mit Coach besprechen | loading, empty, error, notConfigured, offline |
+| `#plan` | `workoutsPanel` | `plan` | `/api/plan`, `/api/library?limit=100`, `/api/activities?limit=100`, `/api/analysis/week-review` | Kalender aktualisieren, Woche, Monat, Woche synchronisieren, Verschieben, Feedback | loading, empty, error, notConfigured, offline |
 | `#plan/library` | `workoutsPanel` | `plan` | `/api/plan`, `/api/library?limit=100` | Kalender aktualisieren, Weitere Bibliothekseinheiten laden, Erneut senden | loading, empty, error, offline |
-| `#plan/overview` | `workoutsPanel` | `plan` | `/api/plan`, `/api/library?limit=100`, `/api/activities?limit=100`, `/api/analysis/week-review` | Kalender aktualisieren, Woche, Monat, Woche synchronisieren, Verschieben, Feedback, Mit Coach besprechen, Mit Coach besprechen | loading, empty, error, notConfigured, offline |
+| `#plan/overview` | `workoutsPanel` | `plan` | `/api/plan`, `/api/library?limit=100`, `/api/activities?limit=100`, `/api/analysis/week-review` | Kalender aktualisieren, Woche, Monat, Woche synchronisieren, Verschieben, Feedback | loading, empty, error, notConfigured, offline |
 | `#plan/plans` | `workoutsPanel` | `plan` | `/api/plan`, `/api/library?limit=100` | Kalender aktualisieren, Erneut senden | loading, empty, error, offline |
 | `#plan/season` | `workoutsPanel` | `plan` | `/api/plan`, `/api/library?limit=100`, `/api/profile` | Kalender aktualisieren, Erneut laden | loading, empty, error, offline |
 
 Kalender segments: `overview`, `library`, `plans`, `season`.
-Mehr segments: `profile`, `connections`, `equipment`, `coach`, `app`, `operations`.
+Mehr segments: `profile`, `connections`, `equipment`, `app`, `operations`.
 
 Former routes that open another view:
 
@@ -59,6 +57,7 @@ Former routes that open another view:
 - `#analysis/sessions` opens `#plan/overview`
 - `#analysis/week` opens `#plan/overview`
 - `#more/appearance` opens `#more/app`
+- `#more/coach` opens `#more/connections`
 - `#more/profile/ride` opens `#more/profile`
 - `#more/profile/run` opens `#more/profile`
 - `#plan/checkin` opens `#plan/overview`
@@ -107,12 +106,6 @@ expression. Other inline status lines are not listed.
 | `renderTrainingRecords` | `createLoadingState` | Ausrüstung wird geladen… |  |
 | `renderTrainingRecords` | `createErrorState` | (computed) ` error?.message ` |  |
 | `analysisEmptyCard` | `createEmptyState` | (computed) ` ANALYSIS_EMPTY_TITLES[segment] ` | (computed) ` cause ` |
-
-### `public/coach.js`
-
-| Function | Helper | Text | Detail |
-| --- | --- | --- | --- |
-| `renderMessages` | `createEmptyState` | Dein Coach ist bereit | – |
 
 ### `public/nutrition.js`
 
@@ -188,8 +181,6 @@ texts.
 | `public/analysis.js` `bindBodyFatDialog` | (computed) `` `${name} löschen?` `` | (computed) `` `${name} vom ${dateLabel(day)} wird gelöscht.` `` | Löschen |
 | `public/analysis.js` `bindWeightDialog` | Gewicht löschen? | (computed) `` `Das Gewicht vom ${dateLabel(day)} wird gelöscht.` `` | Löschen |
 | `public/auth.js` `logout` | Abmelden? | (computed) `` `Du wirst auf diesem Gerät abgemeldet. Deine Daten bleiben verschlüsselt gespeichert.${outboxLossNote()}` `` | Abmelden |
-| `public/coach.js` `resetCoachChat` | Coach-Chat zurücksetzen? | Der Verlauf dieses Chats wird gelöscht, eine neue Unterhaltung beginnt. Profil, Pläne und Einträge bleiben. | Zurücksetzen |
-| `public/coach.js` `undoCoachTurn` | Änderungen zurücknehmen? | Alle lokalen Änderungen dieser Coach-Antwort werden zurückgenommen. Intervals.icu bleibt unverändert. | Zurücknehmen |
 | `public/diagnostics.js` `undoChangeHistoryEntry` | Änderung zurücknehmen? | (computed) `` `Die Änderung „${change.line \|\| "Änderung"}“ wird zurückgenommen. Anbieter bleiben unverändert.` `` | Zurücknehmen |
 | `public/diagnostics.js` `deleteServerLogs` | Server-Logs löschen? | Alle gespeicherten Server-Logs werden gelöscht. | Löschen |
 | `public/diagnostics.js` `deleteDiagnostics` | Diagnose löschen? | Alle gespeicherten Diagnosedaten werden gelöscht. | Löschen |
@@ -200,6 +191,7 @@ texts.
 | `public/provider-connections.js` `configureAutomaticMetricExport` | (computed) ` enabled ? "Automatischen Abgleich aktivieren?" : "Automatischen Abgleich deaktivieren?" ` | (computed) ` message ` | (computed) ` enabled ? "Aktivieren" : "Deaktivieren" ` |
 | `public/provider-connections.js` `clearProviderCredential` | (computed) `` `${label} entfernen?` `` | Danach gilt wieder der Wert aus der Server-Einstellung, falls dort einer gesetzt ist. | Entfernen |
 | `public/provider-connections.js` `disconnectGarmin` | Garmin trennen? | Die in der App gespeicherten Garmin-Tokens werden gelöscht. Bereits geladene Daten bleiben erhalten. | Trennen |
+| `public/provider-connections.js` `undoMcpTurn` | Änderungen zurücknehmen? | Alle lokalen Änderungen dieser Operation werden zurückgenommen. Intervals.icu bleibt unverändert. | Zurücknehmen |
 | `public/provider-connections.js` `revokeMcpCredential` | Zugang widerrufen? | (computed) `` `„${credential.label}“ wird sofort gesperrt.` `` | Widerrufen |
 | `public/settings.js` `adoptFirstThresholdPercent` | Gemessenen Wert ersetzen? | Der gemessene Wert wird durch den Wert aus DFA-α1 ersetzt. | Ersetzen |
 | `public/settings.js` `restoreDatabaseBackup` | Datenbank-Backup wiederherstellen? | Das aktuelle Datenbank-Backup wird vorher gesichert und durch die ausgewählte Datei ersetzt. | Wiederherstellen |

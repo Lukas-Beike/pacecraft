@@ -1,4 +1,3 @@
-// Fixture: in-app Coach on (#4598).
 const { test, expect } = require("@playwright/test");
 
 async function toastContrast(page) {
@@ -15,17 +14,11 @@ async function toastContrast(page) {
   });
 }
 
-test("@responsive error toasts are readable, dismissible and stay above the coach composer", async ({ page }) => {
-  await page.goto("/#coach");
+test("@responsive error toasts are readable, dismissible and stay above the bottom navigation", async ({ page }) => {
+  await page.goto("/#plan/overview");
   await expect(page.locator("#appShell")).toBeVisible();
   await expect.poll(() => page.evaluate(() => !state.loadPromise)).toBe(true);
-  await expect(page.locator("#chatPanel")).toHaveClass(/active/);
-  await expect(page.locator("#chatForm")).toBeVisible();
-  // CI starts with an empty chat; give the transcript history-like height so the composer is pinned as in real use.
-  await page.evaluate(() => {
-    document.querySelector("#messages").style.minHeight = "200vh";
-    window.scrollTo(0, document.scrollingElement.scrollHeight);
-  });
+  await expect(page.locator("#workoutsPanel")).toHaveClass(/active/);
 
   await page.evaluate(() => toast("Testfehler", true));
   const toastNode = page.locator("#toast");
@@ -40,17 +33,13 @@ test("@responsive error toasts are readable, dismissible and stay above the coac
     expect(await toastContrast(page), `${theme} error toast contrast`).toBeGreaterThanOrEqual(4.5);
   }
 
-  const toastBox = await toastNode.boundingBox();
-  const composerBox = await page.locator("#chatForm").boundingBox();
-  expect(toastBox.y + toastBox.height).toBeLessThanOrEqual(composerBox.y + 1);
-
-  // Growing the composer while the toast is visible must move the toast up with it.
-  await page.locator("#chatForm textarea").fill("Zeile\n".repeat(12));
-  await expect.poll(async () => (await page.locator("#chatForm").boundingBox()).height).toBeGreaterThan(composerBox.height);
-  await expect.poll(async () => {
-    const [grownToast, grownComposer] = await Promise.all([toastNode.boundingBox(), page.locator("#chatForm").boundingBox()]);
-    return grownToast.y + grownToast.height <= grownComposer.y + 1;
-  }, { message: "toast stays above the grown composer" }).toBe(true);
+  // Under 1100 px the floating bar sits at the bottom edge; the toast stays above it.
+  const bar = page.locator(".bottom-nav");
+  if (await bar.isVisible()) {
+    const toastBox = await toastNode.boundingBox();
+    const barBox = await bar.boundingBox();
+    expect(toastBox.y + toastBox.height).toBeLessThanOrEqual(barBox.y + 1);
+  }
 
   // The geometry checks can outlast the 8 s error lifetime on a slow runner, so dismiss a freshly shown toast.
   await page.evaluate(() => toast("Testfehler", true));

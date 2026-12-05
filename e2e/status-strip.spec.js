@@ -2,16 +2,15 @@ const { test, expect } = require("@playwright/test");
 const AxeBuilder = require("@axe-core/playwright").default;
 const { THRESHOLDS, openStart, showNotices } = require("./helpers/status-strip");
 
-// The strip runs on the start view of the fixture, the Kalender with the in-app Coach off (#4598); the composer
-// beside a critical notice is checked in coach-layout.spec.js.
+// The strip runs on the start view of the fixture, the Kalender.
 
-test("@responsive offline, a Coach error and the missing Intervals.icu key show one strip", async ({ page, context }) => {
+test("@responsive offline, a sync error and the missing Intervals.icu key show one strip", async ({ page, context }) => {
   await openStart(page);
   await showNotices(page);
   await context.setOffline(true);
   const strip = page.locator("#statusStrip");
   await expect(strip).toBeVisible();
-  // Offline explains the rest, so it leads; the Coach error is behind the count.
+  // Offline explains the rest, so it leads; the sync error is behind the count.
   await expect(strip.locator(".status-strip-main .status-strip-text")).toContainText("Offline");
   await expect(strip.locator(".status-strip-main .status-strip-text")).not.toContainText("Intervals.icu");
   await expect(strip.locator(".status-strip-more")).toContainText("+1 Hinweis");
@@ -21,7 +20,7 @@ test("@responsive offline, a Coach error and the missing Intervals.icu key show 
   expect(box.height).toBeLessThanOrEqual(120);
   expect((await new AxeBuilder({ page }).include("#statusStrip").analyze()).violations).toEqual([]);
   await context.setOffline(false);
-  await expect(strip.locator(".status-strip-main .status-strip-text")).toContainText("Coach benötigt Aufmerksamkeit");
+  await expect(strip.locator(".status-strip-main .status-strip-text")).toContainText("Synchronisierung benötigt Aufmerksamkeit");
 });
 
 test("@responsive +N Hinweise opens the other notices and closes again", async ({ page, context }) => {
@@ -37,7 +36,7 @@ test("@responsive +N Hinweise opens the other notices and closes again", async (
   await expect(more).toHaveAttribute("aria-expanded", "true");
   const items = strip.locator("#statusStripList li:visible");
   await expect(items).toHaveCount(2);
-  await expect(items.nth(0)).toContainText("Coach benötigt Aufmerksamkeit");
+  await expect(items.nth(0)).toContainText("Synchronisierung benötigt Aufmerksamkeit");
   await expect(items.nth(1)).toContainText("Schwellenwerte prüfen");
   await expect(items.nth(1).getByRole("link", { name: "Prüfen" })).toHaveAttribute("href", "#more/profile");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -104,7 +103,7 @@ test("@responsive a low screen keeps the strip to one line", async ({ page }) =>
   await showNotices(page, { thresholds: THRESHOLDS });
   const text = strip.locator(".status-strip-main .status-strip-text");
   await expect(text).toBeVisible();
-  await expect(text).toContainText("Coach benötigt Aufmerksamkeit");
+  await expect(text).toContainText("Synchronisierung benötigt Aufmerksamkeit");
   expect((await strip.boundingBox()).height).toBeLessThanOrEqual(56);
 });
 
@@ -148,7 +147,7 @@ test("the equipment notice reads only after the Coach view's own reads finished 
   let release;
   const held = new Promise((resolve) => { release = resolve; });
   await page.route("**/api/feedback", async (route) => { await held; await route.continue(); });
-  await page.goto("/#coach");
+  await page.goto("/#plan/overview");
   await page.waitForFunction(() => state.data && !state.replaceDataOnLoad);
   // Past the idle callback and its 2 s fallback, the read still waits for the view.
   await page.waitForTimeout(2500);

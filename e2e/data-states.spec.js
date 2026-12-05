@@ -161,8 +161,6 @@ test("@responsive the shared calendar without an address says what to do and ref
   await expect(page.locator("#externalCalendarSyncButton")).toBeDisabled();
 });
 
-// With the in-app Coach off (the fixture's default) the way back to the Coach is not offered; coach-handoff.spec.js
-// checks it with the Coach on.
 test("@responsive a pause day names its end and offers no way back to the Coach (#3932 K-03)", async ({ page }) => {
   const day = await showPauseDays(page);
   await expect(day.getByRole("button", { name: "Mit Coach besprechen" })).toHaveCount(0);
