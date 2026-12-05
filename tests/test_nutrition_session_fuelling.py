@@ -552,6 +552,29 @@ class SessionIntakeTests(unittest.TestCase):
         self.log("snack", None)
         self.assertEqual(4, len(self.intake("act_c")["before"]))
 
+    def test_the_report_lists_the_entries_behind_its_sums(self):
+        # #4607: a performed session's card shows what was logged around it.
+        self.store(RIDE)  # 09:15 to 12:25
+        self.log("during_session", "11:00", description="Sportgetränk", volume_ml=400)
+        self.log("pre_session", "08:45", description="Haferbrei", carbs_g=60)
+        self.log("during_session", "10:00", description="Gel", carbs_g=40)
+        self.log("snack", "12:45", description="Riegel", carbs_g=None)
+        items = self.intake("act_a")["items"]
+        self.assertEqual(
+            [
+                ("before", "Haferbrei", 60, None),
+                ("during", "Gel", 40, None),
+                ("during", "Sportgetränk", 25, 400),
+                ("after", "Riegel", None, None),
+            ],
+            [
+                (i["side"], i["description"], i["carbs_g"], i["volume_ml"])
+                for i in items
+            ],
+        )
+        self.store(brief("act_z", "2026-11-14T20:00:00", 3600))
+        self.assertEqual([], self.intake("act_z")["items"])
+
     def test_the_time_decides_during_and_after_whatever_the_meal_type(self):
         self.store(brief("act_c", "2026-11-14T12:31:00", 3000, "run"))
         self.log("snack", "12:45", volume_ml=500)

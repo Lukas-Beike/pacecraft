@@ -41,6 +41,58 @@ test("@responsive a long planned unit shows drinking and carbohydrates with thei
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
 });
 
+test("@responsive a performed long ride shows its fuelling against the advice with the logged items", async ({ page, request }) => {
+  // #4607: the same two reads as the Coach's; the card lists the advice and what was logged around the session.
+  const queries = [];
+  await page.route("**/api/nutrition/session-fuelling*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    queries.push(params.toString());
+    if (params.has("session_id")) {
+      return route.fulfill({ json: {
+        session_id: "past-ride", duration_s: 7500,
+        during: { entries: 3, carbs_g: 87.5, carbs_g_per_h: 42, ml_per_h: 500, volume_ml: 1041.7 },
+        before: [], after: [],
+        items: [
+          { side: "during", description: "Gel", carbs_g: 40, volume_ml: null },
+          { side: "during", description: "Banane", carbs_g: 22, volume_ml: null },
+          { side: "during", description: "Sportgetränk", carbs_g: 25, volume_ml: 400 },
+          { side: "after", description: "Riegel", carbs_g: 30, volume_ml: null },
+        ],
+      } });
+    }
+    return route.fulfill({ json: {
+      status: "ready", duration_s: 7500, forecast_c: null,
+      sweat_rate: { l_per_h: 0.8, sessions: 6, similar: true, temperature_c: [8, 12] },
+      drinking: { l_per_h: 0.6, total_l: 1.25, max_l_per_h: 0.8, sodium_g_per_l: [0.5, 0.7] },
+      carbohydrate_source: "Thomas, Erdman und Burke 2016",
+      carbohydrates: { step: "high", low_g: 60, high_g: 120 },
+    } });
+  });
+  await openCalendar(page, request);
+  const days = await renderSyntheticCalendar(page);
+  await page.evaluate((day) => {
+    const ride = state.data.training_calendar.find((item) => item.id === "past-ride");
+    Object.assign(ride, { sport: "ride", environment: "outdoor", started_at_local: `${day}T08:15:00`, moving_duration_s: 7500, elapsed_duration_s: 7500 });
+    renderPlanned(state.data.training_calendar);
+  }, days.past);
+  await showCalendarDay(page, days.past);
+  const card = page.locator(`.planned-day[data-date="${days.past}"] .planned-entry`).filter({ hasText: "Vergangene Ausfahrt" });
+  await card.evaluate((element) => { for (let node = element; node; node = node.parentElement) if (node.tagName === "DETAILS") node.open = true; });
+  const block = card.locator(".planned-fuelling");
+  await expect(block).toContainText("Schweißrate 0,8 l/h · 6 Einheiten bei 8–12 °C");
+  await expect(block.locator(".race-plan-rows > div").filter({ hasText: "Getrunken" })).toContainText("0,5 l/h");
+  await expect(block.locator(".race-plan-rows > div").filter({ hasText: "Empfohlen" }).first()).toContainText("0,6 l/h");
+  await expect(block).toContainText("Einheit von 2 h 5 min");
+  await expect(block.locator(".race-plan-rows > div").filter({ hasText: "Gegessen" })).toContainText("42 g/h");
+  await expect(block.locator(".race-plan-rows > div").filter({ hasText: "Sportgetränk · 0,4 l" })).toContainText("25 g");
+  await expect(block.locator(".race-plan-rows > div").filter({ hasText: "Riegel · danach" })).toContainText("30 g");
+  expect(queries.sort()).toEqual([
+    `session_id=past-ride&date=${days.past}`,
+    `sport=ride&environment=outdoor&date=${days.past}&duration_s=7500`,
+  ].sort());
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+});
+
 test("@responsive a planned unit lists its steps with zone and target range instead of the workout notation", async ({ page, request }) => {
   await openCalendar(page, request);
   const days = await renderSyntheticCalendar(page);

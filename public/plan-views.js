@@ -2047,6 +2047,45 @@ function plannedFuellingBlock(plan) {
   ];
 }
 
+// A performed run or ride of at least an hour: the same advice and the intake the athlete logged around it (#4607).
+function performedFuellingQueries(actual, dateKey) {
+  const day = String(actual.started_at_local || "").slice(0, 10) || dateKey;
+  const query = plannedFuellingQuery({ sport: actual.sport, environment: actual.environment, planned_duration_s: AppFormat.sessionSeconds(actual) }, day);
+  const sessionId = String(actual.activity_id || actual.id || "");
+  return query && sessionId ? { query, intakeQuery: new URLSearchParams({ session_id: sessionId, date: day }).toString() } : null;
+}
+
+const PERFORMED_INTAKE_SIDES = { before: " · vorher", during: "", after: " · danach" };
+
+function performedFuellingBlock(plan, intake) {
+  const rate = plan.sweat_rate;
+  const band = rate?.similar && Array.isArray(rate.temperature_c) ? ` bei ${AppFormat.number(rate.temperature_c[0], { digits: 1 })}–${AppFormat.number(rate.temperature_c[1], { digits: 1 })} °C` : "";
+  const basis = rate ? `Schweißrate ${FUELLING_LITRES.format(rate.l_per_h)} l/h · ${AppFormat.plural(rate.sessions, "Einheit", "Einheiten")}${band}` : "Startwert ohne eigene Daten";
+  const rows = (items) => h("div", "race-plan-rows", items.map(([label, value]) => h("div", null, h("span", null, label), h("strong", null, value))));
+  const advised = (plannedFuellingRows(plan.drinking || {}).find((row) => row?.[0] === "Pro Stunde") || [])[1];
+  const during = intake.during || {};
+  const known = (value, format) => (value == null ? "–" : format(value));
+  const grams = (value) => known(value, (number) => `${AppFormat.number(number, { digits: 0 })} g`);
+  const items = (intake.items || []).map((item) => {
+    const volume = item.volume_ml > 0 ? ` · ${FUELLING_LITRES.format(item.volume_ml / 1000)} l` : "";
+    return [`${item.description || "Eintrag"}${volume}${PERFORMED_INTAKE_SIDES[item.side] || ""}`, grams(item.carbs_g)];
+  });
+  return [
+    h("h4", null, "Verpflegung"),
+    racePlanHeading("Trinken", basis),
+    rows([
+      ["Empfohlen", advised ? advised.replace(/ l$/, " l/h") : "–"],
+      ["Getrunken", known(during.ml_per_h, (ml) => `${FUELLING_LITRES.format(ml / 1000)} l/h`)],
+    ]),
+    racePlanHeading("Kohlenhydrate", `Einheit von ${AppFormat.duration(intake.duration_s)}`),
+    rows([
+      ["Empfohlen", racePlanDuring(plan.carbohydrates) || "–"],
+      ["Gegessen", known(during.carbs_g_per_h, (value) => `${AppFormat.number(value, { digits: 0 })} g/h`)],
+    ]),
+    ...(items.length ? [h("h5", null, "Eingetragen"), rows(items)] : []),
+  ];
+}
+
 // One fuelling read per query and calendar data, cleared with the session reads in renderPlanned
 // (#2991). A read started while the view still loads waits out its reads instead of joining their
 // burst (as #2979); one a newer render or another session replaced meanwhile is dropped unsent.
@@ -2068,23 +2107,25 @@ function plannedFuellingRead(query) {
   return read;
 }
 
-function loadPlannedFuelling(section, query) {
+function loadPlannedFuelling(section, query, intakeQuery = null) {
   if (section.dataset.state === "loading" || section.dataset.state === "ready") return;
   section.dataset.state = "loading";
   const status = h("output", null, "Verpflegung wird berechnet …");
   section.replaceChildren(h("h4", null, "Verpflegung"), status);
-  const read = plannedFuellingRead(query);
-  read.then((plan) => {
+  // A performed session reads its logged intake beside the advice (#4607).
+  const keys = intakeQuery ? [query, intakeQuery] : [query];
+  const reads = keys.map(plannedFuellingRead);
+  Promise.all(reads).then(([plan, intake]) => {
     section.dataset.state = "ready";
-    if (plan?.status === "ready") section.replaceChildren(...plannedFuellingBlock(plan));
+    if (plan?.status === "ready") section.replaceChildren(...(intake ? performedFuellingBlock(plan, intake) : plannedFuellingBlock(plan)));
     // Keep the empty section marked ready, so reopening does not read again.
     else section.hidden = true;
   }).catch(() => {
     // A plan that could not be shown is not kept either, so "Erneut laden" reads again.
-    if (plannedFuellingReads.get(query) === read) plannedFuellingReads.delete(query);
+    keys.forEach((key, index) => { if (plannedFuellingReads.get(key) === reads[index]) plannedFuellingReads.delete(key); });
     section.dataset.state = "failed";
     const retry = h("button", { type: "button", className: "secondary-button" }, "Erneut laden");
-    retry.addEventListener("click", () => loadPlannedFuelling(section, query));
+    retry.addEventListener("click", () => loadPlannedFuelling(section, query, intakeQuery));
     status.textContent = "Verpflegung konnte nicht geladen werden.";
     section.append(retry);
   });
@@ -2100,16 +2141,17 @@ function appendOpenedPlannedFrame(details, head, entry, actual) {
 function appendOpenedPlannedParts(details, head, entry, actual) {
   appendOpenedPlannedFrame(details, head, entry, actual);
   const upcoming = details.dataset.dateKey >= timezoneDateKey(state.data?.profile?.timezone, new Date());
-  const fuellingQuery = actual || !upcoming ? null : plannedFuellingQuery(entry, details.dataset.dateKey);
+  const performed = actual ? performedFuellingQueries(actual, details.dataset.dateKey) : null;
+  const fuellingQuery = actual ? performed?.query : upcoming ? plannedFuellingQuery(entry, details.dataset.dateKey) : null;
   if (fuellingQuery) {
     let section = details.querySelector(".planned-fuelling");
     if (!section) {
       section = h("section", "race-plan planned-fuelling");
-      const steps = details.querySelector(".planned-steps");
-      if (steps) steps.after(section);
+      const anchor = details.querySelector(".planned-steps, .planned-actual-facts");
+      if (anchor) anchor.after(section);
       else details.append(section);
     }
-    loadPlannedFuelling(section, fuellingQuery);
+    loadPlannedFuelling(section, fuellingQuery, performed?.intakeQuery);
   }
   const activityId = actual ? String(actual.activity_id || actual.id || "") : "";
   if (activityId && !details.querySelector(".planned-zone-time")) {

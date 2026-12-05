@@ -313,10 +313,17 @@ def session_intake(
     by_time = timed_intake(window, timed, others)
     seconds = None if window is None else (window[1] - window[0]).total_seconds()
     hours = seconds / 3600 if seconds else None
-    during = [
-        *(e for e in entries if e["meal_type"] == "during_session"),
-        *by_time["during"],
-    ]
+    during = sorted(
+        [
+            *(e for e in entries if e["meal_type"] == "during_session"),
+            *by_time["during"],
+        ],
+        key=lambda e: wall_clock(e["logged_at"]),
+    )
+    before = sorted(
+        [*(e for e in entries if e["meal_type"] == "pre_session"), *by_time["before"]],
+        key=lambda e: wall_clock(e["logged_at"]),
+    )
     carbs = _sum_known(e.get("carbs_g") for e in during)
     # An entry without ml counts as 0 ml, e.g. a gel; the report names how many
     # had none (athlete decision 2026-11-16, #3234).
@@ -348,13 +355,7 @@ def session_intake(
                 "minutes_before": _minutes_before(window, e),
                 **_shared(e),
             }
-            for e in sorted(
-                [
-                    *(e for e in entries if e["meal_type"] == "pre_session"),
-                    *by_time["before"],
-                ],
-                key=lambda e: wall_clock(e["logged_at"]),
-            )
+            for e in before
         ],
         "after": [
             {
@@ -363,6 +364,21 @@ def session_intake(
                 **_shared(e),
             }
             for e in by_time["after"]
+        ],
+        # The logged entries behind the sums, so a card can list them.
+        "items": [
+            {
+                "side": side,
+                "description": e.get("description"),
+                "carbs_g": e.get("carbs_g"),
+                "volume_ml": e.get("volume_ml"),
+            }
+            for side, found in (
+                ("before", before),
+                ("during", during),
+                ("after", by_time["after"]),
+            )
+            for e in found
         ],
     }
 
