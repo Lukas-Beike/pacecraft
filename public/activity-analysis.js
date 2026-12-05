@@ -414,7 +414,12 @@
   let reportInfoId = 0;
 
   // The check's headline number: the value itself, or the field of its value that carries the unit.
-  const reportNumber = (number, unit) => (!finite(number) ? null : unit === "%" ? AppFormat.percent(number) : `${numberText(number, 2)}${unit === "bpm" || unit === "km" ? ` ${unit}` : ""}`);
+  function reportNumber(number, unit) {
+    if (!finite(number)) return null;
+    if (unit === "%") return AppFormat.percent(number);
+    const suffix = unit === "bpm" || unit === "km" ? " " + unit : "";
+    return numberText(number, 2) + suffix;
+  }
 
   function reportValue({ value, unit }) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return reportNumber(value, unit);
@@ -426,7 +431,7 @@
   }
 
   function reportThreshold(check) {
-    if (!(check.threshold > 0)) return null;
+    if (!finite(check.threshold) || check.threshold <= 0) return null;
     const unit = REPORT_PERCENT_THRESHOLDS.has(check.id) ? "%" : check.unit;
     const suffix = { "%": " %", bpm: " bpm", RPE: " RPE" }[unit];
     return suffix ? `Regel ≤ ${numberText(check.threshold, 1)}${suffix}` : null;
