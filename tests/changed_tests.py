@@ -80,6 +80,24 @@ HEAVY_MODULES = {
 # subdirectory also needs that subdirectory named the same way by the module or
 # a module it imports, unless one of them scans directories (#2516).
 FIXTURES = "tests/fixtures/"
+# Fixtures read only by their full name, never through a loader: they select
+# the modules that name them, not every fixture reader (#4559).
+NAMED_FIXTURES = frozenset({"tests/fixtures/quality_baseline.json"})
+# Tests that reach their subject only through server.py's wiring follow these
+# modules and their direct imports: the diagnostics report imports each
+# section's producer, the wiring modules build those reached through the app
+# context (#4557).
+WIRED_SUBJECTS = {
+    "test_prod_checks": (
+        "backend.diagnostics.report",
+        "backend.diagnostics.wiring",
+        "backend.nutrition.wiring",
+        "backend.nutrition.diary",
+        "backend.sync.garmin_wiring",
+        "backend.performance.wiring",
+        "backend.coach.tool_wiring",
+    ),
+}
 # Tests that check tracked files across the repository (line endings, guidance
 # links to files such as tests/fixtures/providers/README.md), so any changed
 # path can break them: every change selects them (#2502).
@@ -329,14 +347,20 @@ def select_modules(
         _module_name(root / path, root): path for path in paths if path.endswith(".py")
     }
     needles = {path: _needles(path) for path in paths}
-    fixtures = [p.removeprefix(FIXTURES) for p in paths if p.startswith(FIXTURES)]
+    fixtures = [
+        p.removeprefix(FIXTURES)
+        for p in paths
+        if p.startswith(FIXTURES) and p not in NAMED_FIXTURES
+    ]
     folders = (
         None
         if any("/" not in fixture for fixture in fixtures)
         else {fixture.split("/")[0] for fixture in fixtures}
     )
     for path, (exact, dotted) in needles.items():
-        if path.endswith(".py") or not path.startswith("backend/"):
+        if path.endswith(".py") or not (
+            path.startswith("backend/") or path in NAMED_FIXTURES
+        ):
             continue
         for source in sources.values():
             if not source.path.startswith("tests/") and any(
@@ -361,6 +385,11 @@ def select_modules(
             selected[module] = "checks every tracked file"
             continue
         reach = _closure(module, sources, through_server)
+        for subject in WIRED_SUBJECTS.get(module, ()):
+            if subject in sources:
+                reach.add(subject)
+                for name in sources[subject].imports:
+                    reach.update(_resolve(name, sources))
         hit = next(
             (changed_modules[m] for m in sorted(reach) if m in changed_modules), None
         )

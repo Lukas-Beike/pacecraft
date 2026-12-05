@@ -56,7 +56,12 @@ modules; the run prints the reason. A changed file under `tests/fixtures/`
 selects every test whose sources or imported modules name `fixtures` as a path
 segment (loaders build fixture paths from parts); a fixture in a subdirectory
 such as `tests/fixtures/chart-golden/` also needs that subdirectory named the
-same way, unless one of those modules scans directories. A glob literal such as
+same way, unless one of those modules scans directories. The quality baseline
+`tests/fixtures/quality_baseline.json` is read only by name, so it selects just
+the tests of the modules that name it (#4559). `test_prod_checks` reaches the
+diagnostics producers only through `server.py`, so it also follows the
+diagnostics report and the wiring modules that build its sections, with their
+direct imports (#4557). A glob literal such as
 `backend/**/*.py` names its directory (`backend`) for a module that scans, so
 `test_source_encoding` runs for changes under the roots it globs (#2887). A
 module scans when it calls a scanning function: `os.walk(...)`,

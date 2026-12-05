@@ -261,6 +261,34 @@ class SelectModulesTests(unittest.TestCase):
                 self.assertIsNotNone(modules)
                 self.assertIn("test_activity_detail_store", modules)
 
+    def test_a_diagnostics_producer_change_selects_the_prod_leaf_check(self):
+        # #4557: test_prod_checks reaches the producers only through
+        # server.DIAGNOSTICS, so #4544's new energy leaves passed locally.
+        for path in (
+            "backend/nutrition/energy_view.py",
+            "backend/nutrition/wiring.py",
+            "backend/diagnostics/report.py",
+            "backend/sync/wahoo_weight_push.py",
+            "backend/sync/garmin_change_check.py",
+            "backend/nutrition/sync_status.py",
+            "backend/coach/mcp_writes.py",
+        ):
+            with self.subTest(path=path):
+                modules, _reason = changed_tests.select_modules([path])
+                self.assertIsNotNone(modules)
+                self.assertIn("test_prod_checks", modules)
+
+    def test_the_quality_baseline_selects_its_readers_not_every_fixture_reader(self):
+        # #4559: the fixtures-wide rule selected 286 modules for this one file.
+        baseline = "tests/fixtures/quality_baseline.json"
+        modules, _reason = changed_tests.select_modules([baseline])
+        self.assertIsNotNone(modules)
+        self.assertIn("test_quality_baseline", modules)
+        # check_changed.py names it; its test reads the baselined files.
+        self.assertIn("test_check_changed", modules)
+        self.assertNotIn("test_coach_dialogue", modules)
+        self.assertLess(len(modules), 20)
+
     def test_a_daily_health_kind_change_selects_the_tests_counting_its_reads(self):
         # #3592: both modules count one read per daily-health kind; the services
         # they build import the module, so the import closure selects them.
