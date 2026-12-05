@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#0b1111">
-  <meta name="description" content="Pacecraft · AI Coach is a private, self-hosted training app for one athlete: Garmin and Wahoo data, an encrypted local database and an AI coach that plans and analyses.">
-  <title>Pacecraft · AI Coach</title>
+  <meta name="description" content="Pacecraft is a private, self-hosted training app for one athlete: Garmin and Wahoo data, an encrypted local database and coaching in your own AI client over MCP.">
+  <title>Pacecraft</title>
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/site.css">
 </head>
@@ -14,7 +14,7 @@
   <a class="skip" href="#main">Skip to content</a>
   <header class="site-header">
     <div class="wrap">
-      <a class="brand" href="#top"><img src="assets/mark.svg" width="34" height="34" alt=""><span>Pacecraft <small>· AI Coach</small></span></a>
+      <a class="brand" href="#top"><img src="assets/mark.svg" width="34" height="34" alt=""><span>Pacecraft</span></a>
       <nav aria-label="Main">
         <ul>
           <li><a href="#features">Features</a></li>
@@ -30,17 +30,17 @@
     <div class="hero" id="top">
       <div class="wrap">
         <div>
-          <p class="eyebrow">Self-hosted · one athlete</p>
-          <h1>Pace and power, planned and analysed by <em>your AI coach.</em></h1>
-          <p class="lede">A private training app for running, cycling and strength. It reads your Garmin and Wahoo data, keeps everything in an encrypted local database, and coaches you in a chat that knows your calendar, load and recovery.</p>
+          <p class="eyebrow">Self-hosted · one athlete · MCP</p>
+          <h1>Pace and power, coached by <em>your own AI.</em></h1>
+          <p class="lede">A private training app for running, cycling and strength. It reads your Garmin and Wahoo data, keeps everything in an encrypted local database, and lets the AI client you already use, such as Claude, coach you over MCP. No model key in the app.</p>
           <div class="actions">
             <a class="button button-primary" href="https://github.com/Lukas-Beike/pacecraft#quick-start">Self-host it</a>
             <a class="button button-quiet" href="https://github.com/Lukas-Beike/pacecraft">View on GitHub</a>
           </div>
         </div>
         <div class="phones">
-          <figure class="phone"><img src="assets/screens/coach.png" width="780" height="1400" alt=""></figure>
           <figure class="phone"><img src="assets/screens/calendar.png" width="780" height="1400" alt=""></figure>
+          <figure class="phone"><img src="assets/screens/running.png" width="780" height="1400" alt=""></figure>
         </div>
       </div>
     </div>
@@ -49,9 +49,9 @@
       <div class="wrap">
         <ul>
           <li><b>Garmin and Wahoo in</b><span>Activities, sleep, HRV and thresholds</span></li>
+          <li><b>Your AI client</b><span>Claude or any MCP client on your private network</span></li>
           <li><b>Intervals.icu out</b><span>Only when you ask, never read</span></li>
           <li><b>Encrypted database</b><span>SQLCipher, verified nightly backups</span></li>
-          <li><b>Open source</b><span>AGPL-3.0, built for one athlete</span></li>
         </ul>
       </div>
     </div>
@@ -59,15 +59,15 @@
     <section id="features">
       <div class="wrap">
         <h2>What it does</h2>
-        <p class="section-lede">One place for the plan, the sessions behind it and the conversation about both.</p>
+        <p class="section-lede">One place for the plan, the sessions behind it and the coaching you do in your own client.</p>
         <div class="features">
-          <article class="feature"><span class="tag">COACH</span><h3>Chat that knows your week</h3><p>Ask in plain language or with photos and files. Every change the coach makes comes with a receipt and an undo.</p></article>
-          <article class="feature"><span class="tag">PLANNING</span><h3>Local calendar and library</h3><p>Plan running, cycling and strength, and manage your competitions. Check-ins track complaints by body area; a recurring one reaches planning as a note. Replanning changes future sessions only after you approve a preview.</p></article>
+          <article class="feature"><span class="tag">MCP</span><h3>Coaching in your own client</h3><p>Claude Desktop, Claude Code or any MCP client reads your week, sessions and nutrition and makes changes. Each task brings its context in one call; every change comes with a receipt and an undo.</p></article>
+          <article class="feature"><span class="tag">ACCESS</span><h3>Two levels, your rules</h3><p>A "Lesend" access only reads. A "Schreibend" access also writes, within daily budgets, with named deletes and bounded syncs; every other delete stays in the app.</p></article>
+          <article class="feature"><span class="tag">PLANNING</span><h3>Local calendar and library</h3><p>Plan running, cycling and strength, and manage your competitions. Check-ins track complaints by body area; weather, air quality, pollen and your private calendar enter replanning, which changes future sessions only after you approve a preview.</p></article>
           <article class="feature"><span class="tag">ANALYSIS</span><h3>Load, performance, recovery</h3><p>Fitness, fatigue and form, thresholds, sleep and HRV trends, strength top sets, all-time records and the history of each recurring route, over 4 weeks to 12 months.</p></article>
           <article class="feature"><span class="tag">METHODS</span><h3>Computed on your server</h3><p>Fourteen local performance methods, each with an evidence card that lists its limits and sources. They include an early infection hint from night values and a running step test for both thresholds.</p></article>
           <article class="feature"><span class="tag">STRENGTH</span><h3>Named exercises, on your watch</h3><p>Structured strength workouts with named exercises, sent to your Garmin watch when you ask.</p></article>
           <article class="feature"><span class="tag">NUTRITION</span><h3>Diary with context</h3><p>Local food databases, saved meals and products with default times by meal type, and your Garmin energy use next to what you ate.</p></article>
-          <article class="feature"><span class="tag">CONTEXT</span><h3>Weather and calendar</h3><p>Weather, air quality, pollen and your private calendar shape what the coach plans.</p></article>
           <article class="feature"><span class="tag">SOURCES</span><h3>Every value keeps its source</h3><p>A workout recorded by several devices becomes one session. Values are labelled Garmin, Wahoo, derived or AI estimate.</p></article>
         </div>
       </div>
@@ -76,14 +76,14 @@
     <section class="screens" id="screens">
       <div class="wrap">
         <h2>The app</h2>
-        <p class="section-lede">An installable, offline-capable web app, built for the phone first. Meals, weight, body fat and session feedback entered offline wait on the phone and are sent when the server is reachable. Five areas: Coach, Calendar, Analysis, Nutrition, More.</p>
+        <p class="section-lede">An installable, offline-capable web app, built for the phone first. Meals, weight, body fat and session feedback entered offline wait on the phone and are sent when the server is reachable. Four areas: Kalender, Analyse, Ernährung, Mehr.</p>
         <ul class="shots">
-          <li><figure class="shot"><img src="assets/screens/coach.png" width="780" height="1400" loading="lazy" alt="Coach chat with a question about the training week and the coach's answer."><figcaption><b>Coach</b>Ask, plan and change the week in one conversation.</figcaption></figure></li>
-          <li><figure class="shot"><img src="assets/screens/calendar.png" width="780" height="1400" loading="lazy" alt="Calendar, week view with the week's totals and its completed and planned sessions."><figcaption><b>Calendar</b>Planned and completed sessions, week by week.</figcaption></figure></li>
+          <li><figure class="shot"><img src="assets/screens/calendar.png" width="780" height="1400" loading="lazy" alt="Calendar, week view with the filters Alle, Lauf, Rad, Kraft and the week's completed sessions."><figcaption><b>Calendar</b>Planned and completed sessions, week by week.</figcaption></figure></li>
+          <li><figure class="shot"><img src="assets/screens/running.png" width="780" height="1400" loading="lazy" alt="Analysis, Laufen tab: current values with the thresholds LT1 and LT2 and the period selector 4 Wochen, 3, 6 and 12 Monate."><figcaption><b>Running</b>Current values, one period selector.</figcaption></figure></li>
+          <li><figure class="shot"><img src="assets/screens/cycling.png" width="780" height="1400" loading="lazy" alt="Analysis, Radfahren tab: current FTP, power per weight, the aerobic threshold and VO2max."><figcaption><b>Cycling</b>FTP, power per weight and thresholds.</figcaption></figure></li>
           <li><figure class="shot"><img src="assets/screens/load.png" width="780" height="1400" loading="lazy" alt="Analysis, Belastung tab: training focus split into easy aerobic, high aerobic and anaerobic, with the period selector."><figcaption><b>Load</b>Training focus and weekly load.</figcaption></figure></li>
-          <li><figure class="shot"><img src="assets/screens/running.png" width="780" height="1400" loading="lazy" alt="Analysis, Laufen tab: current running thresholds and the period selector 4 Wochen, 3, 6 and 12 Monate."><figcaption><b>Running</b>Current thresholds, one period selector.</figcaption></figure></li>
-          <li><figure class="shot"><img src="assets/screens/records.png" width="780" height="1400" loading="lazy" alt="Analysis, Rekorde tab: farthest and longest ride and the all-time power profile, each with its date."><figcaption><b>Records</b>All-time bests and single-activity records.</figcaption></figure></li>
           <li><figure class="shot"><img src="assets/screens/nutrition.png" width="780" height="1400" loading="lazy" alt="Nutrition diary: calories, carbohydrates, protein and fat for one day."><figcaption><b>Nutrition</b>Diary next to your energy use.</figcaption></figure></li>
+          <li><figure class="shot"><img src="assets/screens/mcp.png" width="780" height="1400" loading="lazy" alt="Mehr, Anbindungen: the MCP card with a name field, the rights Lesend and Schreibend and the button Zugang erstellen."><figcaption><b>MCP access</b>One access per client, created in the app.</figcaption></figure></li>
         </ul>
         <p class="note">Screenshots show the standard synthetic demo data, not a real athlete. The app interface is currently German.</p>
       </div>
@@ -92,11 +92,11 @@
     <section id="data">
       <div class="wrap">
         <h2>Data in, plans out</h2>
-        <p class="section-lede">Training data comes from Garmin and Wahoo. Plans and history live in your database. Intervals.icu is written only when you ask and never read; only the coach conversation goes to the OpenAI or Claude endpoint you select.</p>
+        <p class="section-lede">Training data comes from Garmin and Wahoo. Plans and history live in your database. Intervals.icu is written only when you ask and never read. By default the app calls no model provider; your MCP client reads what its tools return.</p>
         <div class="flow">
           <div><h3>Garmin · Wahoo</h3><p>Activities, sleep, HRV, daily health and thresholds are read and bundled into one session per workout.</p></div>
           <div class="arrow" aria-hidden="true">→</div>
-          <div class="core"><h3>Your Pacecraft server</h3><p>An encrypted local database holds sessions, plans, check-ins and conversations. The coach and all analysis work from it.</p></div>
+          <div class="core"><h3>Your Pacecraft server</h3><p>An encrypted local database holds sessions, plans, check-ins and the change history. Your MCP client and all analysis work from it.</p></div>
           <div class="arrow" aria-hidden="true">→</div>
           <div><h3>Your devices</h3><p>Workouts go to Intervals.icu on request, which keeps them right on Garmin and Zwift. Strength workouts go straight to the Garmin watch, and Wahoo gets plan export on request.</p></div>
         </div>
@@ -106,7 +106,8 @@
             <tr><th scope="row">Garmin</th><td><span class="role in">In</span>Activities, details, sleep, HRV, daily health, thresholds. Official Personal API key, optional login for the rest.</td></tr>
             <tr><th scope="row">Wahoo</th><td><span class="role in">In</span>Activities and FIT files, cycling FTP, weight.</td></tr>
             <tr><th scope="row">Intervals.icu</th><td><span class="role out">Out</span>Workouts, competitions (one button sends them) and thresholds, only on explicit synchronization. Never read.</td></tr>
-            <tr><th scope="row">OpenAI, Claude</th><td><span class="role">Coach</span>The model you select: OpenAI Responses API (or a compatible endpoint) or the Anthropic Messages API, no fallback between them. Keys stay on the server.</td></tr>
+            <tr><th scope="row">MCP clients</th><td><span class="role">Coach</span>Claude Desktop, Claude Code or any MCP client on your private network, with a "Lesend" or "Schreibend" access per client. Off until you allow its address.</td></tr>
+            <tr><th scope="row">OpenAI, Claude API</th><td><span class="role">Option</span>An in-app Coach, off by default; with <code>IN_APP_COACH=on</code> it uses the model you select, no fallback between providers. Keys stay on the server.</td></tr>
             <tr><th scope="row">Open-Meteo, DWD, ICS</th><td><span class="role in">In</span>Weather, air quality, pollen and calendar constraints.</td></tr>
           </tbody>
         </table>
@@ -117,7 +118,7 @@
       <div class="wrap host">
         <div>
           <h2>Run it yourself</h2>
-          <p class="section-lede">One container, one data folder. You need Docker and a password of at least 12 characters; it is also the database key.</p>
+          <p class="section-lede">One container, one data folder. You need Docker and a password of at least 12 characters; it is also the database key. To coach, list your MCP client's address in <code>MCP_ALLOWED_NETWORKS</code> and create an access in the app.</p>
           <ul>
             <li><b>Private network only.</b> Run it on a trusted LAN or private VPN, never directly on the internet.</li>
             <li><b>Keep the data folder.</b> It holds the encrypted database. Never run <code>docker rm -v</code>.</li>
@@ -125,7 +126,7 @@
           </ul>
           <div class="actions">
             <a class="button button-primary" href="https://github.com/Lukas-Beike/pacecraft#quick-start">Quick start</a>
-            <a class="button button-quiet" href="https://github.com/Lukas-Beike/pacecraft/blob/develop/docs/setup.md">Setup guide</a>
+            <a class="button button-quiet" href="https://github.com/Lukas-Beike/pacecraft/blob/develop/docs/setup.md#mcp-clients">MCP setup</a>
           </div>
         </div>
         <pre><code>mkdir -p data &amp;&amp; chown -R 100:101 data
@@ -145,6 +146,7 @@ docker run -d --name pacecraft \
       <ul>
         <li><a href="https://github.com/Lukas-Beike/pacecraft">GitHub</a></li>
         <li><a href="https://github.com/Lukas-Beike/pacecraft/blob/develop/docs/features.md">All features</a></li>
+        <li><a href="https://github.com/Lukas-Beike/pacecraft/blob/develop/docs/setup.md">Setup guide</a></li>
         <li><a href="https://github.com/Lukas-Beike/pacecraft/blob/develop/docs/performance-methods/README.md">Performance methods</a></li>
         <li><a href="https://github.com/Lukas-Beike/pacecraft/blob/develop/docs/canonical-model.md">Data model</a></li>
         <li><a href="https://github.com/Lukas-Beike/pacecraft/issues">Issues</a></li>
