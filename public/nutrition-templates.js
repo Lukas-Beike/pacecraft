@@ -225,8 +225,6 @@ function openNutritionCompose() {
     ...nutritionTemplateDayFields(nutritionSelectedDay()),
   ];
   const ui = nutritionTemplateDialog("Mahlzeit zusammenstellen", fields, keep, log);
-  // "Mengen nur geschätzt" of an added estimate flags the logged meal.
-  let uncertain = false;
   const redraw = () => list.replaceChildren(...rows.map((row) => nutritionComposeRow(rows, row, redraw)));
   estimate.addEventListener("click", () => {
     const number = (name, label, extra) => h("label", null, label, h("input", { name, type: "number", min: 0, step: "any", inputMode: "decimal", ...extra }));
@@ -247,8 +245,8 @@ function openNutritionCompose() {
       if (![...fieldset.elements].every((control) => control.reportValidity())) return;
       const value = (name) => fieldset.elements[name].value;
       const component = nutritionEstimateComponent(value("estimate_name"), value("estimate_kcal"), value("estimate_carbs_g"), value("estimate_protein_g"), value("estimate_fat_g"));
-      uncertain ||= fieldset.elements.estimate_uncertain.checked;
-      rows.push({ key: "estimate", component, name: component.name });
+      // "Mengen nur geschätzt" belongs to its row, so removing the row also drops the flag.
+      rows.push({ key: "estimate", component, name: component.name, uncertain: fieldset.elements.estimate_uncertain.checked });
       close();
       redraw();
     });
@@ -257,7 +255,7 @@ function openNutritionCompose() {
     estimate.after(fieldset);
     fieldset.elements.estimate_name.focus();
   });
-  const body = () => ({ name: ui.form.elements.name.value.trim(), components: nutritionComposeComponents(rows), estimate_uncertain: uncertain && rows.some((row) => row.key === "estimate") });
+  const body = () => ({ name: ui.form.elements.name.value.trim(), components: nutritionComposeComponents(rows), estimate_uncertain: rows.some((row) => row.key === "estimate" && row.uncertain) });
   const ready = () => {
     if (!rows.length) { ui.status.textContent = "Mindestens eine Zutat."; return false; }
     return ui.form.reportValidity();
