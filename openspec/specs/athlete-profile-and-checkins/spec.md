@@ -27,7 +27,7 @@ The system SHALL persist the known profile fields with normalized bounded text, 
 
 #### Scenario: Retired weekly plan
 - **WHEN** a stored profile, or a database restored from an older backup, still carries the retired `weekly_plan` field
-- **THEN** profile reads and saves ignore it, and a one-time versioned stage of the canonical backfill worker deletes that one key from the stored profile (status only in diagnostics); a restored older backup runs the stage again.
+- **THEN** profile reads and saves ignore it, and the next profile save stores the profile without it (#4639).
 
 #### Scenario: Default values
 - **WHEN** no profile is stored

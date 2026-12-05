@@ -851,7 +851,7 @@ def _write_rule_chunk(
 def _session_foci(db: Any, session_ids: Sequence[str]) -> dict[str, str | None]:
     """The stored focus of each session's matched planned unit.
 
-    The athlete, the Coach or the one-time backfill (#1849) stores it; a unit
+    The athlete or the Coach stores it; a unit
     without one counts as unknown, which makes a run easy.
     """
     links = activity_detail_store.planned_unit_links(db, session_ids)

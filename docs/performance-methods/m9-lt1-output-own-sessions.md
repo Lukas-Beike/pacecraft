@@ -44,7 +44,7 @@ at the same share as the distribution. They read only stored session
 curves, never computing one (a session without a stored curve counts as
 none), and a unit more than 30 days back (a read window past 90 days) keeps
 the fixed share. The activity details, the effective cap, the Coach's
-session report, the session focus backfill, and the hard-session rule
+session report, and the hard-session rule
 outside a plan check (`session_focus.py:is_hard` without computed values, as
 in the adaptive replan and calendar checks) keep the fixed share.
 
