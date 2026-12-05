@@ -261,7 +261,11 @@ class ThresholdEstimates:
         }
         if not values:
             return None
-        day = max(str(item["date"]) for item in known.values() if item.get("date"))
+        # A value without a known day (#4135 allows it) is shown without one.
+        day = max(
+            (str(item["date"]) for item in known.values() if item.get("date")),
+            default=None,
+        )
         return _row(
             GARMIN_SOURCE,
             values=values,

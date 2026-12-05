@@ -1755,7 +1755,14 @@ class ThresholdEstimatesTests(unittest.TestCase):
     """One window, side by side (#4518); today is Monday 2026-11-16."""
 
     def estimates(
-        self, *, zones=(), stored=None, tests=STEP_TESTS, view=DFA_LT1_VIEW, lt1=None
+        self,
+        *,
+        zones=(),
+        stored=None,
+        tests=STEP_TESTS,
+        view=DFA_LT1_VIEW,
+        lt1=None,
+        values=GARMIN_VALUES,
     ):
         from backend.athlete.first_threshold_store import (
             DatedFirstThresholds,
@@ -1775,7 +1782,7 @@ class ThresholdEstimatesTests(unittest.TestCase):
             lambda _days: [],
             lambda: TODAY,
             zones=lambda: FakeZones(*zones),
-            threshold_values=lambda: GARMIN_VALUES,
+            threshold_values=lambda: values,
         )
         second.estimates = lambda days=None: (
             self.seen.setdefault("lt2", days) and WINDOW_ESTIMATES
@@ -1799,6 +1806,19 @@ class ThresholdEstimatesTests(unittest.TestCase):
             lambda: DatedFirstThresholds(rows),
             lambda: LT1_SHOWN if lt1 is None else lt1,
             lambda: TODAY,
+        )
+
+    def test_a_garmin_value_without_a_day_is_shown_without_one(self) -> None:
+        # threshold_values may give a value with no known day (gitar, #4671).
+        undated = {
+            **GARMIN_VALUES,
+            "garmin": {"run": {"heart_rate": {"value": 158, "date": None}}},
+        }
+        garmin = self.rows(self.estimates(values=undated).read(8), "run", "lt2")[
+            "garmin"
+        ]
+        self.assertEqual(
+            (garmin["values"], garmin["to"]), ({"heart_rate_bpm": 158}, None)
         )
 
     def test_a_pending_performance_state_leaves_only_the_steady_rows_unknown(
