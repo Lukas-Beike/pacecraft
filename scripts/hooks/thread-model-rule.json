@@ -1,4 +1,4 @@
 {
-  "allowed": {"opus": "high", "fable": "high", "sonnet": "high"},
+  "allowed": {"opus": "high", "fable": "high", "sonnet": "high", "gemini-4-hydrogen": "high"},
   "runtimeMode": "full-access"
 }

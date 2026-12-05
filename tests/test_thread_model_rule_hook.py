@@ -48,13 +48,36 @@ def rule_json(allowed, mode="full-access"):
 OPUS_LOW = rule_json({"opus": "low"})
 
 
+def gemini(level, model="gemini-4-hydrogen", form="list", **more):
+    """A launch of the Gemini provider: its effort option is `thought_level`."""
+    named = {"thought_level": level, **more}
+    options = (
+        [{"id": key, "value": value} for key, value in named.items()]
+        if form == "list"
+        else named
+    )
+    return {
+        "tool_name": "mcp__t3-code__t3_thread_launch",
+        "tool_input": {
+            "title": "t",
+            "modelSelection": {"model": model, "options": options},
+        },
+    }
+
+
 class ThreadModelRuleHookTests(unittest.TestCase):
-    def test_repository_rule_is_opus_fable_and_sonnet_up_to_high(self):
-        # Mechanical lanes run Sonnet at high (athlete decision 2026-11-16, #3753).
+    def test_repository_rule_is_opus_fable_sonnet_and_gemini_up_to_high(self):
+        # Mechanical lanes run Sonnet at high (athlete decision 2026-11-16, #3753);
+        # Gemini 4 Hydrogen is allowed up to high (athlete decision 2026-12-05, #4655).
         self.assertEqual(
             json.loads(RULE.read_text(encoding="utf-8")),
             {
-                "allowed": {"opus": "high", "fable": "high", "sonnet": "high"},
+                "allowed": {
+                    "opus": "high",
+                    "fable": "high",
+                    "sonnet": "high",
+                    "gemini-4-hydrogen": "high",
+                },
                 "runtimeMode": "full-access",
             },
         )
@@ -65,6 +88,31 @@ class ThreadModelRuleHookTests(unittest.TestCase):
             (launch("claude-sonnet-5-5", "high"), 0),
             (launch("claude-sonnet-5-5", "xhigh"), 2),
             (launch("claude-haiku-5-5", "low"), 2),
+            # Gemini 4 Hydrogen up to thought level high (#4655), in the list and
+            # in the mapping form; above high, another Gemini model, an unknown
+            # level, or a second option naming a higher one is refused.
+            (gemini("high"), 0),
+            (gemini("high", form="mapping"), 0),
+            (gemini("medium"), 0),
+            (gemini("xhigh"), 2),
+            (gemini("xhigh", form="mapping"), 2),
+            (gemini("max"), 2),
+            (gemini("high", effort="xhigh"), 2),
+            (gemini("low", effort="high"), 0),
+            (gemini("high", model="gemini-4-flash"), 2),
+            (gemini("extreme"), 2),
+            # An empty level is refused, not a crash; the highest of several wins
+            # in either order; a level above the cap under an id the hook does not
+            # know is refused too, and an unrelated option value passes.
+            (gemini(""), 2),
+            (launch("claude-opus-5-5", ""), 2),
+            (gemini("xhigh", effort="low"), 2),
+            (gemini("high", thoughtLevel="xhigh"), 2),
+            (gemini("high", thinking_level="MAX", form="mapping"), 2),
+            (gemini("high", fastMode=False, thinking=True), 0),
+            # No model named: the strictest limit applies to the level.
+            (gemini("high", model=None), 0),
+            (gemini("xhigh", model=None), 2),
         ):
             with self.subTest(payload=payload):
                 self.assertEqual(run_hook(payload, rule).returncode, code)
@@ -102,6 +150,35 @@ class ThreadModelRuleHookTests(unittest.TestCase):
             },
         }
         self.assertEqual(run_hook(payload, OPUS_LOW).returncode, 2)
+
+    def test_an_off_scale_level_is_named_as_unknown_not_as_above_the_cap(self):
+        rule = RULE.read_text(encoding="utf-8")
+        empty = run_hook(gemini(""), rule)
+        self.assertEqual(empty.returncode, 2)
+        self.assertIn("not a known level", empty.stderr)
+        high = run_hook(gemini("xhigh"), rule)
+        self.assertIn("above the high cap", high.stderr)
+
+    def test_create_threads_checks_the_gemini_thought_level_of_every_target(self):
+        def threads(*levels):
+            return {
+                "tool_name": "mcp__t3-code__create_threads",
+                "tool_input": {
+                    "threads": [
+                        {
+                            "target": {
+                                "model": "gemini-4-hydrogen",
+                                "options": [{"id": "thought_level", "value": level}],
+                            }
+                        }
+                        for level in levels
+                    ]
+                },
+            }
+
+        rule = RULE.read_text(encoding="utf-8")
+        self.assertEqual(run_hook(threads("high", "medium"), rule).returncode, 0)
+        self.assertEqual(run_hook(threads("high", "xhigh"), rule).returncode, 2)
 
     def test_malformed_launch_input_fails_closed(self):
         for tool_input in ({"threads": ["x"]}, {"threads": [{"target": "x"}]}):

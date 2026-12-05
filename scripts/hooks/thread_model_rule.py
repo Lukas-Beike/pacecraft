@@ -4,7 +4,11 @@ The rule lives in thread-model-rule.json next to this file: "allowed" maps a
 model name fragment (case-insensitive, e.g. "opus") to the highest effort
 allowed for it. Edit that file to change the rule; no code change is needed.
 Effort above "high" is never allowed without the athlete's explicit approval,
-whatever the file says. A launch that inherits the model or effort is checked
+whatever the file says; the effort is the option `effort` (Claude) or
+`thought_level` (Gemini). Gemini 4 Hydrogen lanes are allowed since the athlete's
+decision of 2026-12-05 (#4655); they run without this and the other Claude Code
+hooks, so only bounded tasks and PRs the orchestrator arms after reading the
+diff belong there. A launch that inherits the model or effort is checked
 only on the parts it sets. "runtimeMode" names the only mode a launch may set
 explicitly, so a lane can message the full-access orchestrator (#3753); an
 omitted or "inherit" mode passes. Exit code 2 blocks the call and returns the
@@ -17,7 +21,9 @@ from pathlib import Path
 
 RULE_FILE = Path(__file__).with_name("thread-model-rule.json")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+EFFORT_OPTIONS = ("effort", "thought_level")
 CAP = "high"
+ABOVE_CAP = EFFORTS[EFFORTS.index(CAP) + 1 :]
 
 
 def load_rule(path=RULE_FILE):
@@ -35,20 +41,32 @@ def load_rule(path=RULE_FILE):
 
 
 def _effort(options):
+    """The effort a launch asks for: the option named `effort` (Claude) or
+    `thought_level` (Gemini). The highest level named counts; a word outside
+    the scale is returned as it stands and refused. The level words above the
+    cap (`xhigh`, `max`) in any other option count too, whatever its id, so a
+    spelling of the option this hook does not know cannot carry them past the
+    cap; other values under unknown ids are not read as levels."""
     if isinstance(options, dict):
-        value = options.get("effort")
+        pairs = list(options.items())
     elif isinstance(options, list):
-        value = next(
-            (
-                item.get("value")
-                for item in options
-                if isinstance(item, dict) and item.get("id") == "effort"
-            ),
-            None,
-        )
+        pairs = [
+            (item.get("id"), item.get("value"))
+            for item in options
+            if isinstance(item, dict)
+        ]
     else:
-        value = None
-    return str(value).lower() if value is not None else None
+        pairs = [(None, options)]
+    levels = [
+        str(value).lower()
+        for name, value in pairs
+        if value is not None
+        and (name in EFFORT_OPTIONS or str(value).lower() in ABOVE_CAP)
+    ]
+    unknown = next((level for level in levels if level not in EFFORTS), None)
+    return (
+        unknown if unknown is not None else max(levels, key=EFFORTS.index, default=None)
+    )
 
 
 def requested(tool_name, tool_input):
@@ -73,9 +91,11 @@ def requested(tool_name, tool_input):
 def violation(model, effort, rule, mode=None, allowed_mode=None):
     if mode not in (None, "inherit", allowed_mode):
         return f"runtime mode {mode} is not allowed (use {allowed_mode} or inherit)"
-    if effort is not None and (
-        effort not in EFFORTS or EFFORTS.index(effort) > EFFORTS.index(CAP)
-    ):
+    if effort is not None and effort not in EFFORTS:
+        return (
+            f"effort {effort!r} is not a known level (use one of {', '.join(EFFORTS)})"
+        )
+    if effort is not None and EFFORTS.index(effort) > EFFORTS.index(CAP):
         return f"effort {effort} is above the {CAP} cap"
     if model is None:
         # The inherited model is unknown: the effort must fit every allowed

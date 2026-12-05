@@ -52,7 +52,9 @@ with the model and effort of the orchestration skill's tiers.
 `scripts/hooks/thread_model_rule.py` blocks a T3 thread launch whose
 model, effort or explicit runtime mode the rule in
 `scripts/hooks/thread-model-rule.json` does not allow; an effort above `high` is
-refused whatever the file says. After each `t3_thread_read`,
+refused whatever the file says (the option `effort`, or `thought_level` for
+Gemini 4 Hydrogen, allowed since 2026-12-05, #4655: such a thread runs without
+the Claude Code hooks, so it gets bounded tasks and the orchestrator arms its PRs). After each `t3_thread_read`,
 `scripts/hooks/orchestrator_question_flag.py` notes a lane item that was cut
 off or an `ORCHESTRATOR:` question no later message answers.
 The hooks in `.claude/settings.json` run in exec form (`python` with
