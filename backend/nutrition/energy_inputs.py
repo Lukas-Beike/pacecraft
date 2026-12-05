@@ -897,7 +897,8 @@ def energy_basis(db: Any, sources: EnergySources, today: date) -> dict[str, Any]
             ),
             "step_source": inputs.step_source,
         }
-        # Formulas whose learned everyday fit lies below 0, shown as 0 (#3577),
+        # Formulas whose learned everyday fit lies below 0, counted with its
+        # sign (#3577, #4553),
         # and per state: none, provisional or qualified (#3723).
         | _learned_counts(learned_everyday(windows, bodies).values())
         # The weigh-ins in the 3-month deficit's first and last edge, null when
