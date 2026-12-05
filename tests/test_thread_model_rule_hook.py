@@ -159,6 +159,81 @@ class ThreadModelRuleHookTests(unittest.TestCase):
         high = run_hook(gemini("xhigh"), rule)
         self.assertIn("above the high cap", high.stderr)
 
+    def test_delegated_and_reconfigured_threads_are_held_to_the_effort_cap_only(self):
+        # #4666: no model list and no runtime mode for these two tools, so the L1
+        # helpers (Haiku, Gemini Flash) and supervised children keep working.
+        def delegate(model, options, mode="approval-required"):
+            target = {"model": model, "options": options}
+            return {
+                "tool_name": "mcp__t3-code__delegate_task",
+                "tool_input": {"task": "t", "target": target, "runtimeMode": mode},
+            }
+
+        def configure(model, options):
+            return {
+                "tool_name": "mcp__t3-code__t3_thread_configure",
+                "tool_input": {"modelSelection": {"model": model, "options": options}},
+            }
+
+        rule = RULE.read_text(encoding="utf-8")
+
+        def effort(level):
+            return [{"id": "effort", "value": level}]
+
+        def thought(level):
+            return {"thought_level": level}
+
+        for build in (delegate, configure):
+            for model, options, code in (
+                ("claude-haiku-5-5", effort("low"), 0),
+                ("claude-haiku-5-5", effort("high"), 0),
+                ("gemini-4-flash", thought("medium"), 0),
+                ("gpt-6", effort("high"), 0),
+                ("claude-haiku-5-5", None, 0),
+                (None, [], 0),
+                ("claude-haiku-5-5", effort("xhigh"), 2),
+                ("claude-opus-5-5", effort("max"), 2),
+                ("gemini-4-flash", thought("xhigh"), 2),
+                ("claude-haiku-5-5", [{"id": "Reasoning", "value": "MAX"}], 2),
+                ("claude-haiku-5-5", effort(""), 2),
+                (None, thought("max"), 2),
+                ("claude-haiku-5-5", [{"id": "mode", "value": "ultrathink"}], 2),
+                # Padding around a level word does not hide it, under any id.
+                ("claude-haiku-5-5", [{"id": "mode", "value": " xhigh "}], 2),
+                ("claude-haiku-5-5", {"reasoningEffort": "\tMax\n"}, 2),
+                ("claude-haiku-5-5", effort(" high "), 0),
+            ):
+                with self.subTest(tool=build.__name__, model=model, options=options):
+                    result = run_hook(build(model, options), rule)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    if code:
+                        # The cap-only text, not the lane models of a launch.
+                        self.assertIn("may use any model", result.stderr)
+                        self.assertNotIn("New threads must use", result.stderr)
+                        if model == "claude-haiku-5-5" and "ultrathink" in str(options):
+                            self.assertIn("above the high cap", result.stderr)
+        # The plain calls carry no selection: a delegation without a target and a
+        # read of a thread's configuration pass; a malformed selection is refused.
+        for tool, tool_input, code in (
+            ("delegate_task", {"task": "t"}, 0),
+            ("t3_thread_configure", {}, 0),
+            ("t3_thread_configure", {"threadId": "x"}, 0),
+            ("delegate_task", {"task": "t", "target": "x"}, 2),
+            ("t3_thread_configure", {"modelSelection": "x"}, 2),
+        ):
+            with self.subTest(tool=tool, tool_input=tool_input):
+                payload = {
+                    "tool_name": f"mcp__t3-code__{tool}",
+                    "tool_input": tool_input,
+                }
+                result = run_hook(payload, rule)
+                self.assertEqual(result.returncode, code, result.stderr)
+        # A narrower runtime mode is the caller's own choice for a delegated child.
+        self.assertEqual(
+            run_hook(delegate("claude-haiku-5-5", None, mode="auto"), rule).returncode,
+            0,
+        )
+
     def test_create_threads_checks_the_gemini_thought_level_of_every_target(self):
         def threads(*levels):
             return {
@@ -189,7 +264,7 @@ class ThreadModelRuleHookTests(unittest.TestCase):
                 }
                 result = run_hook(payload, OPUS_LOW)
                 self.assertEqual(result.returncode, 2)
-                self.assertIn("unreadable thread launch input", result.stderr)
+                self.assertIn("unreadable thread input", result.stderr)
 
     def test_missing_or_invalid_rule_fails_closed(self):
         for rule in (

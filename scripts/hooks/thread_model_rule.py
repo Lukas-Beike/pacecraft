@@ -8,7 +8,10 @@ whatever the file says; the effort is the option `effort` (Claude) or
 `thought_level` (Gemini). Gemini 4 Hydrogen lanes are allowed since the athlete's
 decision of 2026-12-05 (#4655); they run without this and the other Claude Code
 hooks, so only bounded tasks and PRs the orchestrator arms after reading the
-diff belong there. A launch that inherits the model or effort is checked
+diff belong there. `delegate_task` and `t3_thread_configure` are checked against
+the effort cap only (#4666): no model list, no runtime mode, so the helper models
+of the orchestration skill keep working. Residual: a thread launched with an
+allowed model can be reconfigured to another model up to the cap. A launch that inherits the model or effort is checked
 only on the parts it sets. "runtimeMode" names the only mode a launch may set
 explicitly, so a lane can message the full-access orchestrator (#3753); an
 omitted or "inherit" mode passes. Exit code 2 blocks the call and returns the
@@ -23,7 +26,8 @@ RULE_FILE = Path(__file__).with_name("thread-model-rule.json")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 EFFORT_OPTIONS = ("effort", "thought_level")
 CAP = "high"
-ABOVE_CAP = EFFORTS[EFFORTS.index(CAP) + 1 :]
+# Level words refused under any option id: above the cap, or Claude's `ultrathink`.
+ABOVE_CAP = (*EFFORTS[EFFORTS.index(CAP) + 1 :], "ultrathink")
 
 
 def load_rule(path=RULE_FILE):
@@ -58,10 +62,10 @@ def _effort(options):
     else:
         pairs = [(None, options)]
     levels = [
-        str(value).lower()
+        str(value).strip().lower()
         for name, value in pairs
         if value is not None
-        and (name in EFFORT_OPTIONS or str(value).lower() in ABOVE_CAP)
+        and (name in EFFORT_OPTIONS or str(value).strip().lower() in ABOVE_CAP)
     ]
     unknown = next((level for level in levels if level not in EFFORTS), None)
     return (
@@ -70,13 +74,17 @@ def _effort(options):
 
 
 def requested(tool_name, tool_input):
-    """Yield (model, effort, runtime mode) for each thread the call would start."""
+    """Yield (model, effort, runtime mode, cap only) for each thread the call
+    would start or change. A delegated child and a reconfigured thread are
+    checked against the effort cap only (#4666): the helpers the orchestration
+    skill prescribes, such as Haiku or Gemini Flash, are not lane models."""
     if tool_name.endswith("t3_thread_launch"):
         selection = tool_input.get("modelSelection") or {}
         yield (
             selection.get("model"),
             _effort(selection.get("options")),
             tool_input.get("runtimeMode"),
+            False,
         )
     elif tool_name.endswith("create_threads"):
         for thread in tool_input.get("threads") or []:
@@ -85,18 +93,32 @@ def requested(tool_name, tool_input):
                 target.get("model"),
                 _effort(target.get("options")),
                 (thread or {}).get("runtimeMode"),
+                False,
             )
+    elif tool_name.endswith("t3_thread_configure"):
+        selection = tool_input.get("modelSelection") or {}
+        yield None, _effort(selection.get("options")), None, True
+    elif tool_name.endswith("delegate_task"):
+        target = tool_input.get("target") or {}
+        yield None, _effort(target.get("options")), None, True
+
+
+def cap_violation(effort):
+    """The effort rule every model and every tool shares."""
+    if effort in ABOVE_CAP:
+        return f"effort {effort} is above the {CAP} cap"
+    if effort is not None and effort not in EFFORTS:
+        return (
+            f"effort {effort!r} is not a known level (use one of {', '.join(EFFORTS)})"
+        )
+    return None
 
 
 def violation(model, effort, rule, mode=None, allowed_mode=None):
     if mode not in (None, "inherit", allowed_mode):
         return f"runtime mode {mode} is not allowed (use {allowed_mode} or inherit)"
-    if effort is not None and effort not in EFFORTS:
-        return (
-            f"effort {effort!r} is not a known level (use one of {', '.join(EFFORTS)})"
-        )
-    if effort is not None and EFFORTS.index(effort) > EFFORTS.index(CAP):
-        return f"effort {effort} is above the {CAP} cap"
+    if problem := cap_violation(effort):
+        return problem
     if model is None:
         # The inherited model is unknown: the effort must fit every allowed
         # model's limit, so the strictest one applies.
@@ -135,13 +157,23 @@ def main(rule_file=RULE_FILE):
             )
         )
     except AttributeError, TypeError:
-        print("Blocked: unreadable thread launch input.", file=sys.stderr)
+        print("Blocked: unreadable thread input.", file=sys.stderr)
         return 2
-    for model, effort, mode in threads:
-        problem = violation(model, effort, rule, mode, allowed_mode)
+    for model, effort, mode, cap_only in threads:
+        problem = (
+            cap_violation(effort)
+            if cap_only
+            else violation(model, effort, rule, mode, allowed_mode)
+        )
         if problem:
+            rule_text = (
+                "A delegated or reconfigured thread may use any model, effort at most "
+                f"{CAP}"
+                if cap_only
+                else f"New threads must use: {text}"
+            )
             print(
-                f"Blocked: {problem}. New threads must use: {text} (scripts/hooks/{rule_file.name}).",
+                f"Blocked: {problem}. {rule_text} (scripts/hooks/{rule_file.name}).",
                 file=sys.stderr,
             )
             return 2
