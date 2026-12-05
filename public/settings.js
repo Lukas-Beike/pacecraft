@@ -780,6 +780,8 @@ function thresholdEstimateRow(sport, threshold, row) {
     threshold,
     source: row.method,
     name: row.method === "steady_sessions" ? THRESHOLD_STEADY_NAMES[sport] : THRESHOLD_ROW_NAMES[threshold][row.method] || thresholdProviderName(row.method),
+    // The receipt names the method, not its α1 cut-off (approved receipt, #4518).
+    receiptName: row.method === "dfa_alpha1" ? "DFA-α1" : null,
     quality: row.quality,
     inEffect: row.in_effect === true,
     unknown: row.status !== "ok",
@@ -904,9 +906,10 @@ async function adoptLt2Value(sport, row, item, flags, shown = null) {
     const result = await api("/api/zones/lt2/adopt", { method: "POST", body: JSON.stringify({ sport, source: row.source, value: item.value, shown: item.shown, ...(row.activity_id ? { activity_id: row.activity_id } : {}), ...(row.window_weeks ? { window_weeks: row.window_weeks } : {}), ...flags }) });
     const receipt = result.threshold_receipt;
     const merged = mergedLt2Receipt(shown || { texts: [], changes: [], hints: [], previews: [] }, receipt);
-    if (merged.text) showZoneReceipt(`${row.name}: ${merged.text}`, merged.changes, merged);
+    const name = row.receiptName || row.name;
+    if (merged.text) showZoneReceipt(`${name}: ${merged.text}`, merged.changes, merged);
     // From the calendar's step test (#3833) the zone receipt is out of view; undo stays in the zones.
-    if (row.activity_id || !receipt.text) toast(`${row.name}: ${item.label} ${receipt.text ? "übernommen" : "bereits übernommen"}`);
+    if (row.activity_id || !receipt.text) toast(`${name}: ${item.label} ${receipt.text ? "übernommen" : "bereits übernommen"}`);
     await reloadZonesAndThresholds();
     return true;
   } catch (error) {

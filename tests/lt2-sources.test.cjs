@@ -47,6 +47,8 @@ test("a run's LT2 rows read as method, quality, value in effect, values and basi
   const { thresholdEstimateRow } = estimates();
   const dfa = plain(thresholdEstimateRow("run", "lt2", DFA_LT2));
   assert.deepEqual([dfa.name, dfa.quality, dfa.inEffect, dfa.values, dfa.basis], ["DFA-α1 0,5", "good", true, "169 bpm (−24/+16) · 4:16 /km", "6 harte Läufe · 18.10.–30.11."]);
+  // Its receipt names the method as the approved receipt does: "DFA-α1: LT2 …".
+  assert.equal(dfa.receiptName, "DFA-α1");
   // F8: pulse and pace are adoptable one by one, from the server's bodies, with the window they were shown for.
   assert.deepEqual(dfa.adopt.map((item) => [item.value, item.shown, item.label]), [["heart_rate", 169, "Herzfrequenz 169 bpm"], ["pace", 256, "Pace 4:16 /km"]]);
   assert.deepEqual([dfa.window_weeks, dfa.activity_id, dfa.source], [8, null, "dfa_alpha1"]);
