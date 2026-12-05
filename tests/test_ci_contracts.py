@@ -793,6 +793,16 @@ class WorkflowSourceTests(unittest.TestCase):
             regenerate.index("npm run openspec -- update"),
             regenerate.index("--align-openspec-sizes"),
         )
+        # #4599: the tool's router skill is dropped before anything is collected,
+        # so the allow-list above needs no new path.
+        self.assertLess(
+            regenerate.index("npm run openspec -- update"),
+            regenerate.index("rm -rf .agents/skills/openspec\n"),
+        )
+        self.assertLess(
+            regenerate.index("rm -rf .agents/skills/openspec\n"),
+            regenerate.index("git add --all"),
+        )
         self.assertIn("beyond the generated skills' sizes", publish)
         self.assertLess(
             publish.index("beyond the generated skills' sizes"),
