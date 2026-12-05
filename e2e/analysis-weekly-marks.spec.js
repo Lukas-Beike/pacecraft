@@ -59,7 +59,8 @@ async function eachWeeklyChart(page, visit) {
   });
   for (const [route, root, titles] of [
     ["load", "#analysisLoadCharts", [/^Trainingszeit/, /^RPE-Belastung ·/, /^RPE-Belastung kurz und lang/, /^Fitness, Ermüdung, Form/, /^Schritte/]],
-    ["running", "#analysisHistoryCharts", [/^VO₂max$/, /^Schwellenpace$/]],
+    // A chart whose entries share one info icon has that icon's button in its heading: the name starts with the title.
+    ["running", "#analysisHistoryCharts", [/^VO₂max/, /^Schwellenpace/]],
   ]) {
     await page.goto(`/#analysis/${route}`);
     await expect(page.locator("#appShell")).toBeVisible();
