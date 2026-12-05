@@ -4,10 +4,10 @@ on:
   pull_request_target:
     types: [opened, synchronize, reopened]
 
-permissions: {}
-
 jobs:
   enable-automerge:
+    # No GITHUB_TOKEN permissions: the release app token below does the work.
+    permissions: {}
     if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.base.ref == 'develop' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
