@@ -30,6 +30,15 @@ that heart rate was correspondingly slow. The same LT1 heart rate drives the
 display, the default easy cap (84 % below the 85 % stand-in), and the
 low/moderate split of the 3-zone bands.
 
+Athlete decision (2026-12-05, #4526): planned units only. The own LT1 power
+(ride) or pace (run) of the unit's day, a future day's of today, read from the
+sessions up to that day, splits the low/moderate band of planned power and
+pace steps and of a stepless unit's planned intensity, as a share of the FTP
+or the threshold speed in effect (40 to 100 %, else the fixed share);
+`backend/planning/planned_unit_load.py:own_output_share`. The planned
+distribution names the basis (`lt1_basis_seconds`). Recorded sessions keep
+their stored power bands at the fixed share, so nothing is recomputed.
+
 ## Formula and units
 
 1. **Run profile** (`pace-at-heart-rate-v3`, numbers unchanged since v2): seconds, distance and
@@ -164,8 +173,6 @@ low/moderate split of the 3-zone bands.
 | `LOCAL_SOURCE_LABEL` | `'Lokal'` | `backend/performance/current_metrics.py` | The label of a locally confirmed zone configuration's value. |
 | `PROFILE_SOURCE_LABEL` | `'Manuell'` | `backend/performance/current_metrics.py` | The label of a profile value. |
 | `CURRENT_WEIGHT_LABEL` | `'aktuell'` | `backend/performance/current_metrics.py` | The weight is the weigh-in line's value, not one weigh-in (#3551, #3640). |
-| `LT1_OWN_SESSIONS` | `'own_sessions'` | `backend/performance/current_metrics.py` | Where an LT1 value comes from: the profile value (measured, or the adopted DFA-a1 estimate), the athlete's own steady sessions at the LT1 heart rate (pace and power only), or a fixed share of LT2 (the shown "Standardwert"). |
-| `LT1_FIXED_SHARE` | `'fixed_share'` | `backend/performance/current_metrics.py` |  |
 | `METHOD` | `'pace-at-heart-rate-v3'` | `backend/performance/pace_at_hr.py` | v2: treadmill and virtual runs are flat and never grade-adjusted. v3: the reasons name Herzfrequenz and Pace (#3981); the numbers are unchanged. |
 | `WARMUP_S` | `600` | `backend/performance/pace_at_hr.py` |  |
 | `MIN_DURATION_S` | `1800` | `backend/performance/pace_at_hr.py` |  |

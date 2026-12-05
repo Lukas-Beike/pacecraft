@@ -19,7 +19,9 @@ from backend.activities.hr_cap import (
 )
 from backend.activities.identity import activity_kind
 from backend.activities.zone_settings import (
+    LT1_FIXED_SHARE,
     LT1_HR_SHARE,
+    LT1_OWN_SESSIONS,
     LT1_POWER_SHARE,
     LT1_RUN_SPEED_SHARE,
 )
@@ -123,12 +125,9 @@ def coach_thresholds(
     return result
 
 
-# Where an LT1 value comes from: the profile value (measured, or the adopted
-# DFA-a1 estimate), the athlete's own steady sessions at the LT1 heart rate
-# (pace and power only), or a fixed share of LT2 (the shown "Standardwert").
-LT1_OWN_SESSIONS: Final = "own_sessions"
-LT1_FIXED_SHARE: Final = "fixed_share"
-
+# An LT1 heart rate comes from the profile value (measured, or the adopted
+# DFA-a1 estimate) or ``LT1_FIXED_SHARE``; pace and power also from
+# ``LT1_OWN_SESSIONS`` (both names live with the zone settings).
 type OutputAtHeartRate = Callable[[str, float], float | None]
 
 

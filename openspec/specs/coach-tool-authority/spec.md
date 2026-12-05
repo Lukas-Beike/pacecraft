@@ -404,7 +404,7 @@ The system SHALL check the resulting future plan of every Coach tool write that 
 
 #### Scenario: Intensity distribution
 - **WHEN** the planned run and ride time of a week (low/moderate/high from the workout steps, else for a unit without parseable steps from its numeric planned intensity with the progress-report zone mapping, else from its session focus (recovery, easy, endurance, long low; tempo, sweet_spot, threshold moderate; vo2max, anaerobic, race high) labelled approximate; steps always win; strength excluded, other unknown time reported as uncovered, never as low) lies more than 5 percentage points outside the reference range of the profile's `training_model`
-- **THEN** a non-blocking `intensity_distribution` note with the shares, ranges, evidence and the time per basis (`basis_seconds`: steps, planned_intensity, session_focus) is returned; the intensity or focus fallback gives band time only, never a load number; weeks with less than 2 h or 60 % covered time are not judged, and the `planning_brief` carries the planned distribution. The running week combines its completed run and ride days (zone times of the weekly progress report; completed time without zone times is uncovered) with the remaining planned days, labelled "running week: completed + planned", under the same coverage minimums.
+- **THEN** a non-blocking `intensity_distribution` note with the shares, ranges, evidence and the time per basis (`basis_seconds`: steps, planned_intensity, session_focus) is returned; power and pace band time splits low/moderate at the athlete's own LT1 power (ride) or pace (run) from their steady sessions of the unit's day (a future day: today's), else at the fixed share, and `lt1_basis_seconds` (own_sessions, fixed_share) names that basis (#4526); recorded sessions keep their stored bands; the intensity or focus fallback gives band time only, never a load number; weeks with less than 2 h or 60 % covered time are not judged, and the `planning_brief` carries the planned distribution. The running week combines its completed run and ride days (zone times of the weekly progress report; completed time without zone times is uncovered) with the remaining planned days, labelled "running week: completed + planned", under the same coverage minimums.
 
 #### Scenario: Leg strength notes
 - **WHEN** a planned strength unit has a leg session focus (`legs`, `full_body`, `plyometrics`, set or keyword-derived), or a completed one has executed strength sets (any leg exercise category is leg, only known non-leg categories are not, which wins over its focus), graded by strength intensity, else planned intensity (heavy from 0.85, moderate from 0.70), else RPE (8, 6), else text, else unknown
@@ -490,6 +490,7 @@ Evidence:
 - `backend/planning/session_focus.py:is_hard`
 - `backend/planning/unit_intensity.py:intensity_band`
 - `backend/planning/unit_intensity.py:unit_band`
+- `backend/planning/planned_unit_load.py:own_output_share`
 - `public/coach.js:appendMessageChanges`
 - `tests/coach-turn-undo.test.cjs`
 - `tests/test_coach_adaptive_apply.py:AdaptiveApplyPlanGuardTests`
@@ -498,6 +499,7 @@ Evidence:
 - `tests/test_intensity_distribution.py:RunningWeekTests`
 - `tests/test_intensity_distribution.py:test_easy_and_partial_weeks_are_not_judged`
 - `tests/test_intensity_distribution.py:UnitFallbackTests`
+- `tests/test_intensity_distribution.py:test_a_future_unit_takes_todays_own_lt1_and_a_past_one_its_days`
 - `tests/test_intensity_distribution.py`
 - `tests/test_leg_strength.py:RunningWeekTests`
 - `tests/test_leg_strength.py:test_completed_midnight_start_and_the_48_hour_edge`

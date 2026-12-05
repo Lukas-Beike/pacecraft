@@ -333,6 +333,7 @@ def build_plan_guard(ctx: AppContext) -> PlanGuardServices:
             today=local_date,
             first_thresholds=lambda: ctx.athlete.first_thresholds().dated(),
             heart_rate_references=thresholds,
+            session_records=lambda days: ctx.performance.curve_records(days),
         )
 
     def block_lessons() -> list[dict[str, object]]:

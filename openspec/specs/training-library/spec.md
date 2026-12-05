@@ -648,7 +648,7 @@ The system SHALL estimate a planned run or ride at read time from its workout st
 
 #### Scenario: Unit values
 - **WHEN** every step has a duration and an intensity
-- **THEN** the intensity factor is the time-weighted 4th-power mean when every step is a power step, else the quadratic mean, and the load is `hours × IF² × 100`, except that a unit of only heart-rate steps is scored with the M6 heart-rate (TRIMP) branch in the plan checks and the Coach's session report, unknown (`missing_heart_rate_reference`) without a resting, threshold and maximum heart rate (#3918); the band seconds are low, moderate and high by each step's intensity: low up to LT1 (the stored first threshold as share of the threshold HR, else 85 %; 75 % of the FTP; 88 % of the threshold speed), moderate up to the threshold, high above it, for every sensor (#3915); `load_basis` is `normalized_power_over_ftp`, `relative_pace_speed`, `relative_lthr` or `mixed_step_intensity`.
+- **THEN** the intensity factor is the time-weighted 4th-power mean when every step is a power step, else the quadratic mean, and the load is `hours × IF² × 100`, except that a unit of only heart-rate steps is scored with the M6 heart-rate (TRIMP) branch in the plan checks and the Coach's session report, unknown (`missing_heart_rate_reference`) without a resting, threshold and maximum heart rate (#3918); the band seconds are low, moderate and high by each step's intensity: low up to LT1 (the stored first threshold as share of the threshold HR, else 85 %; a ride's power and a run's pace steps at the own LT1 from sessions as share of the FTP or the threshold speed when the thresholds carry it, else 75 % of the FTP and 88 % of the threshold speed, each power or pace step naming its `lt1_basis`, #4526), moderate up to the threshold, high above it, for every sensor (#3915); `load_basis` is `normalized_power_over_ftp`, `relative_pace_speed`, `relative_lthr` or `mixed_step_intensity`.
 
 #### Scenario: Unknown values
 - **WHEN** a value cannot be resolved
@@ -664,6 +664,7 @@ Evidence:
 - `tests/test_workout_load.py:test_one_unknown_step_keeps_duration_but_not_load`
 - `tests/test_workout_load.py:test_percent_of_max_hr_needs_max_hr`
 - `tests/test_workout_load.py:test_repeats_percent_bands_and_load`
+- `tests/test_workout_load.py:test_own_lt1_pace_and_power_move_the_planned_pace_and_power_split`
 
 ### Requirement: Session focus of planned units and templates
 Planned units and library templates SHALL carry an optional local session focus, validated per sport, that no provider export writes. A Coach write that creates, moves or changes a strength unit without a strength structure, focus and strength intensity SHALL be blocked by the plan check `strength_incomplete`, which the Coach cannot accept away.

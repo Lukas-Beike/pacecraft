@@ -4,22 +4,74 @@ from __future__ import annotations
 
 import unittest
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import date
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 from backend.activities.workout_load import WorkoutEstimate
 from backend.activities.zone_settings import ZoneSettings
+from backend.athlete.first_threshold_store import (
+    DatedFirstThresholds,
+    FirstThreshold,
+)
+from backend.canonical.vocabulary import Sport
+from backend.performance.session_zones import zone_settings_part
 from backend.planning import intensity_distribution as dist
 from backend.planning import plan_checks
 from backend.planning.plan_guard_service import PlanGuardService, build_planning_brief
 from backend.planning.planned_unit_load import (
     PlannedUnitEstimator,
     estimate_planned_unit,
+    own_output_share,
 )
 
 THRESHOLDS = ZoneSettings(ftp=250, lthr=170, max_hr=190)
 TODAY = date(2026, 11, 2)
+# Equal run and ride threshold HRs, FTP 250 W, threshold speed 4.0 m/s (250 s/km).
+OWN_RUN = ZoneSettings(lthr=160, threshold_pace=4.0)
+OWN_RIDE = ZoneSettings(ftp=250, lthr=160)
+
+
+def steady_sessions(days: tuple[str, ...]) -> list[dict[str, Any]]:
+    """A steady ride at 200 W and a run at 3.125 m/s per day, 10 minutes at 125-129 bpm."""
+    seconds = 600
+    return [
+        record
+        for day in days
+        for record in (
+            {
+                "date": day,
+                "sport": "ride",
+                "environment": "outdoor",
+                "power_at_hr_profile": {
+                    "status": "ok",
+                    "bins": {
+                        "125": {
+                            "seconds": seconds,
+                            "work_j": 200 * seconds,
+                            "watts_sq": 200**2 * seconds,
+                        }
+                    },
+                },
+            },
+            {
+                "date": day,
+                "sport": "run",
+                "environment": "outdoor",
+                "pace_at_hr_profile": {
+                    "status": "ok",
+                    "bins": {
+                        "125": {
+                            "seconds": seconds,
+                            "distance_m": 3.125 * seconds,
+                            "speed_sq": 3.125**2 * seconds,
+                        }
+                    },
+                },
+            },
+        )
+    ]
 
 
 def estimate(unit: Mapping[str, Any]) -> WorkoutEstimate:
@@ -148,6 +200,89 @@ class EstimatorTests(unittest.TestCase):
             estimator(ride)
         read.assert_called_once()
         configurations.assert_called_once()
+
+    def test_own_lt1_power_and_pace_of_the_units_day_split_the_bands(self) -> None:
+        # #4526: three steady rides at 200 W and runs at 3.125 m/s (320 s/km)
+        # around the run LT1 of 128 bpm (the ride follows the run's share of
+        # equal threshold HRs). Against 250 W and 4.0 m/s that is 80 % and
+        # 78.125 %. Values from the worked example, not the code.
+        lt1 = DatedFirstThresholds(
+            [(Sport.RUN, FirstThreshold(128.0, "measured", date(2026, 10, 1)))]
+        )
+        zones = {Sport.RUN: OWN_RUN, Sport.RIDE: OWN_RIDE}
+        records = steady_sessions(("2026-11-02", "2026-11-03", "2026-11-04"))
+        day = date(2026, 11, 10)
+        self.assertEqual(0.8, own_output_share(Sport.RIDE, day, lt1, zones, records))
+        self.assertEqual(0.78125, own_output_share(Sport.RUN, day, lt1, zones, records))
+        # A day before those sessions (or after only one) keeps the fixed share.
+        for before in (date(2026, 11, 1), date(2026, 11, 2)):
+            with self.subTest(day=before):
+                self.assertIsNone(
+                    own_output_share(Sport.RIDE, before, lt1, zones, records)
+                )
+                self.assertIsNone(
+                    own_output_share(Sport.RUN, before, lt1, zones, records)
+                )
+        # Too few sessions: none.
+        self.assertIsNone(own_output_share(Sport.RIDE, day, lt1, zones, records[:4]))
+
+    def test_a_future_unit_takes_todays_own_lt1_and_a_past_one_its_days(self) -> None:
+        lt1 = DatedFirstThresholds(
+            [(Sport.RUN, FirstThreshold(128.0, "measured", date(2026, 10, 1)))]
+        )
+        records = MagicMock(
+            return_value=steady_sessions(("2026-11-02", "2026-11-03", "2026-11-04"))
+        )
+        estimator = PlannedUnitEstimator(
+            MagicMock,
+            lambda: "reader",
+            lambda: (),
+            today=lambda: date(2026, 11, 10),
+            first_thresholds=lambda: lt1,
+            session_records=records,
+        )
+        own = unit("f", "2026-11-20", "Ride", "- 60m 78%\n")
+        past = unit("p", "2026-11-01", "Ride", "- 60m 78%\n")
+        stepless = unit(
+            "s",
+            "2026-11-21",
+            "Ride",
+            "Ausfahrt",
+            planned_intensity=0.78,
+            duration_minutes=60,
+        )
+        with (
+            patch(
+                "backend.planning.planned_unit_load.read_zone_thresholds",
+                return_value=(),
+            ),
+            patch("backend.planning.planned_unit_load.resolve_reader"),
+            patch(
+                "backend.planning.planned_unit_load.unit_thresholds",
+                side_effect=lambda row, *_: (
+                    OWN_RUN if row["sport"] == "Run" else OWN_RIDE
+                ),
+            ),
+        ):
+            self.assertEqual(0.8, estimator.thresholds(own).lt1_output_share)
+            records.assert_called_once_with(60)
+            # The past unit's day lies 9 days back: the window reaches further.
+            self.assertIsNone(estimator.thresholds(past).lt1_output_share)
+            records.assert_called_with(69)
+            weeks = dist.planned_weeks([own, stepless], estimator, date(2026, 11, 10))
+        # 78 % of the FTP is low below the own 80 %, for steps and intensity.
+        self.assertEqual(
+            {"low": 2 * 3600, "moderate": 0, "high": 0}, weeks[0]["seconds"]
+        )
+        self.assertEqual({"own_sessions": 2 * 3600}, weeks[0]["lt1_basis_seconds"])
+        fixed = dist.planned_weeks([past], estimate, TODAY)[0]
+        self.assertEqual({"fixed_share": 3600}, fixed["lt1_basis_seconds"])
+        self.assertEqual(3600, fixed["seconds"]["moderate"])
+        # The own output share is no input of the stored session analyses.
+        self.assertEqual(
+            zone_settings_part(OWN_RIDE),
+            zone_settings_part(replace(OWN_RIDE, lt1_output_share=0.8)),
+        )
 
 
 class GuardIntegrationTests(unittest.TestCase):

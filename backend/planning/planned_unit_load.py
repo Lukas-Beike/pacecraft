@@ -3,11 +3,16 @@
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date
+from functools import partial
 from typing import Any
 
 from backend.activities.hr_cap import effective_cap
 from backend.activities.workout_load import WorkoutEstimate, estimate_workout
-from backend.activities.zone_settings import ZoneSettings
+from backend.activities.zone_settings import (
+    LT1_OWN_SESSIONS,
+    ZoneSettings,
+    own_lt1_share,
+)
 from backend.athlete.first_threshold_store import DatedFirstThresholds
 from backend.athlete.local_date import iso_date_prefix
 from backend.athlete.measurements import number
@@ -17,8 +22,12 @@ from backend.canonical.vocabulary import (
     Environment,
     Sport,
 )
+from backend.errors import DatabaseBusyError
 from backend.performance.canonical_current import read_zone_thresholds
 from backend.performance.canonical_inputs import resolve_reader
+from backend.performance.context import lt1_inputs
+from backend.performance.current_metrics import first_thresholds
+from backend.performance.pace_at_hr import LT1_DAYS, output_at_heart_rate
 from backend.performance.session_zones import lt1_share_on
 from backend.planning.sport import planned_sport_environment
 
@@ -107,6 +116,47 @@ def unit_cap(
     return effective_cap(unit, lthr, *basis)
 
 
+def own_output_share(
+    sport: Sport,
+    day: date,
+    lt1: DatedFirstThresholds,
+    zones: Mapping[Sport, ZoneSettings],
+    records: Sequence[Mapping[str, Any]],
+) -> float | None:
+    """The own LT1 pace (run) or power (ride) of ``day`` as a share of its LT2 (#4526).
+
+    ``first_thresholds`` with the LT1 heart rate of ``day`` and the sessions up
+    to it, as the LT1 history chart dates them; ``zones`` are the run and ride
+    thresholds of the unit's day. None without an own value or with an
+    implausible share (``own_lt1_share``): the fixed share applies.
+    """
+    run, ride = zones[Sport.RUN], zones[Sport.RIDE]
+    pace = run.threshold_pace
+    metrics = {
+        "run_threshold_hr_bpm": {"value": run.lthr},
+        "bike_threshold_hr_bpm": {"value": ride.lthr},
+        "run_threshold_pace_seconds_per_km": {"value": 1000 / pace if pace else None},
+        "cycling_ftp_watts": {"value": ride.ftp},
+    }
+    bpm, origin, own_ride = lt1_inputs(lt1, day)
+    values = first_thresholds(
+        metrics,
+        bpm,
+        origin,
+        partial(output_at_heart_rate, records, today=day),
+        own_ride,
+    )
+    if sport is Sport.RUN:
+        found = values.get("run", {})
+        if found.get("pace_origin") == LT1_OWN_SESSIONS:
+            return own_lt1_share(1000 / found["pace_seconds_per_km"], pace)
+    if sport is Sport.RIDE:
+        found = values.get("ride", {})
+        if found.get("power_origin") == LT1_OWN_SESSIONS:
+            return own_lt1_share(found["watts"], ride.ftp)
+    return None
+
+
 # The unit sport names whose threshold HR an LT1 share is taken of.
 _SPORT_NAMES = {Sport.RUN: "Run", Sport.RIDE: "Ride"}
 
@@ -127,8 +177,13 @@ class PlannedUnitEstimator:
         today: Callable[[], date] = date.today,
         first_thresholds: Callable[[], DatedFirstThresholds | None] = lambda: None,
         heart_rate_references: Callable[[], Any] | None = None,
+        session_records: Callable[[int], Sequence[Mapping[str, Any]]] | None = None,
     ) -> None:
         self._database_manager = database_manager
+        # The session records of the last ``days`` with their curves: the own LT1
+        # pace and power move the power and pace band split (#4526).
+        self._session_records = session_records
+        self._records: tuple[int, Sequence[Mapping[str, Any]]] | None = None
         # The LT1 of the unit's day and sport moves the heart-rate band split
         # (#3915, #4522); read once with the thresholds.
         self._first_thresholds = first_thresholds
@@ -172,21 +227,47 @@ class PlannedUnitEstimator:
         """The current thresholds of the unit's sport, as its estimate uses.
 
         The LT1 of the unit's day over that day's threshold HR is the LT1 share
-        of the heart-rate bands (``lt1_share_on``, #3915, #4522).
+        of the heart-rate bands (``lt1_share_on``, #3915, #4522); the own LT1
+        pace or power of that day, a future day's of today, is the share of
+        the pace or power bands (``own_output_share``, #4526).
         """
         if self._inputs is None:
             self._inputs = self._read_inputs()
             self._lt1 = self._first_thresholds()
         settings = unit_thresholds(unit, *self._inputs)
-        if self._lt1 is None:
-            return settings
         inputs = self._inputs
-        share = lt1_share_on(
-            self._lt1,
-            planned_sport_environment(unit)[0],
-            _unit_day(unit) or self._today(),
-            lambda sport: (
-                unit_thresholds({**unit, "sport": _SPORT_NAMES[sport]}, *inputs).lthr
-            ),
+        sport = planned_sport_environment(unit)[0]
+        day = _unit_day(unit) or self._today()
+
+        def zones(of: Sport) -> ZoneSettings:
+            return unit_thresholds({**unit, "sport": _SPORT_NAMES[of]}, *inputs)
+
+        if self._lt1 is not None:
+            share = lt1_share_on(self._lt1, sport, day, lambda of: zones(of).lthr)
+            if share is not None:
+                settings = replace(settings, lt1_share=share)
+        if self._session_records is None or sport not in _SPORT_NAMES:
+            return settings
+        dated = min(day, self._today())
+        output = own_output_share(
+            sport,
+            dated,
+            self._lt1 or DatedFirstThresholds(),
+            {of: zones(of) for of in _SPORT_NAMES},
+            self._records_since(dated),
         )
-        return settings if share is None else replace(settings, lt1_share=share)
+        return (
+            settings if output is None else replace(settings, lt1_output_share=output)
+        )
+
+    def _records_since(self, day: date) -> Sequence[Mapping[str, Any]]:
+        """The session records ``output_at_heart_rate`` reads for ``day``, read
+        again only for an earlier day; a busy database reads as none."""
+        days = LT1_DAYS + (self._today() - day).days
+        if self._records is None or self._records[0] < days:
+            try:
+                rows = self._session_records(days) if self._session_records else ()
+            except DatabaseBusyError, RuntimeError:
+                rows = ()
+            self._records = (days, rows)
+        return self._records[1]
