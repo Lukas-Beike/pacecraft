@@ -42,7 +42,8 @@ class Access(StrEnum):
 # reads up to two years of recovery values (#3765). The Rückblick reads up to
 # twelve weeks of sessions with the plan, as the Coach's block review (#4608).
 # The threshold estimates read the session curves and the performance state of
-# 12 weeks (#4518).
+# 12 weeks (#4518). The briefing reads the week review, the energy view and the
+# change history (#4585).
 HEAVY_READ_ROUTES = frozenset(
     {
         "/api/analysis/block-review",
@@ -54,6 +55,7 @@ HEAVY_READ_ROUTES = frozenset(
         "/api/analysis/week-review",
         "/api/body/energy",
         "/api/competitions/{id}/readiness",
+        "/api/briefing",
         "/api/performance",
         "/api/thresholds/estimates",
     }

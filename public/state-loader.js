@@ -177,6 +177,8 @@ function rememberViewCache(path, value, epoch) {
 function loadStateRequests(areas, query) {
   const requests = [];
   if (areas.has("plan")) requests.push(["plan", api(`/api/plan${query}`)]);
+  // The Offen list is read beside the plan, outside the areas: a failed read never fails the load (#4585).
+  if (areas.has("plan")) globalThis.refreshOffen?.();
   if (areas.has("weather") && !areas.has("plan")) requests.push(["weather", api(`/api/weather${query}`)]);
   if (areas.has("library")) requests.push(["library", api("/api/library?limit=100")]);
   if (areas.has("performance")) requests.push(["performance", api("/api/performance")]);

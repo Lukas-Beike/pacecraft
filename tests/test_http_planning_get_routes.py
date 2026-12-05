@@ -124,6 +124,25 @@ class PlanningGetRoutesTests(unittest.TestCase):
         )
         self.assertEqual(guard.method_calls, [call.standing_findings()])
 
+    def test_briefing_is_a_heavy_session_read_that_needs_its_source(self):
+        # #4585: the "Offen" list reads what needs attention, writing nothing.
+        self.assertFalse(dispatch_route(self.routes, self.handler, "/api/briefing"))
+        found = {"as_of": "2026-12-05", "open_kinds": [], "items": {}}
+        read = Mock(return_value=found)
+        routes = PlanningGetRoutes(
+            Mock(return_value=self.plan),
+            Mock(return_value=self.weather),
+            Mock(return_value=self.library),
+            briefing=read,
+        )
+        route = next(r for r in routes.routes() if r.path == "/api/briefing")
+        self.assertEqual(("GET", True), (route.method, route.heavy))
+
+        self.assertTrue(dispatch_route(routes, self.handler, "/api/briefing"))
+
+        read.assert_called_once_with()
+        self.handler.send_json.assert_called_once_with(200, found)
+
     def test_unknown_route_resolves_no_factory(self):
         factories = [
             Mock(return_value=self.plan),
