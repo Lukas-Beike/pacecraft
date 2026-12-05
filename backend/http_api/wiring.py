@@ -107,7 +107,6 @@ from backend.http_api.sync_get import SyncGetRoutes
 from backend.http_api.training_plan_post import TrainingPlanPostRoutes
 from backend.http_api.wahoo import WahooGetRoutes, WahooPostRoutes
 from backend.nutrition.macro_context import body_weight, macro_context
-from backend.nutrition.session_fuelling import read_session_fuelling
 from backend.performance import step_test
 from backend.performance.canonical_current import read_zone_thresholds
 from backend.performance.canonical_inputs import (
@@ -132,7 +131,6 @@ from backend.sync.authority import competition_push_manifest
 from backend.sync.library import workout_library_sync_running
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
 from backend.sync.status import SyncPublicStateService
-from backend.weather.activity_weather_store import session_temperatures
 from backend.weather.recommendations import PLANNED_WORKOUT_LABEL
 
 
@@ -367,11 +365,6 @@ class HttpApi:
 
 def _local_today(ctx: Any) -> Any:
     return ctx.clock.now().date()
-
-
-def _session_temperatures(ctx: Any, session_ids: list[str]) -> dict[str, float]:
-    with ctx.database().reader() as db:
-        return session_temperatures(db, session_ids)
 
 
 def _step_test(ctx: Any, activity_id: str) -> Any:
@@ -699,16 +692,7 @@ def _domain_routes(
                 public.performance_state_service,
                 public.plan_state_service,
             ),
-            partial(
-                read_session_fuelling,
-                lambda start, end: ctx.activity_reads.activity_read().summaries_between(
-                    start, end
-                ),
-                partial(_session_temperatures, ctx),
-                lambda: ctx.weather.service().state(refresh=False).get("days") or [],
-                partial(body_weight, public.performance_state_service),
-                lambda: _local_today(ctx),
-            ),
+            nutrition.session_fuelling,
             lambda: ctx.athlete_profile.get().get("energy_goal", ""),
         ),
         NutritionPutRoutes(nutrition.meal_library_service),

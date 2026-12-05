@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
+from backend.errors import AppError
 from backend.nutrition import wiring as nutrition_wiring
 from backend.providers.model_seam import ModelRequest
 
@@ -105,6 +106,73 @@ class NutritionBuilderTests(unittest.TestCase):
                 0, services.energy_view("2026-11-19")["goal"]["eaten_kcal"]
             )
         self.assertEqual(2, read.call_count)
+
+    def test_tomorrow_answers_only_its_expected_part_and_the_day_after_is_refused(
+        self,
+    ) -> None:
+        # #4591: the expected total, the day's carbohydrate range (a planned 2 h
+        # ride is a 1-3 h day: 6-10 g/kg, Thomas, Erdman & Burke 2016, at 70 kg)
+        # and the advice for its first long ride; nothing of the so-far view.
+        services = self.make_services()
+        self.ctx.database.return_value = MagicMock()
+        self.ctx.clock.now.return_value = datetime(2026, 11, 19, 12, tzinfo=UTC)
+        ride = {
+            "sport": "ride",
+            "starts_at_local": "2026-11-20T09:00:00",
+            "planned_duration_s": 7200,
+        }
+        listing = self.ctx.planning.planned_unit.return_value.list_between
+        listing.return_value = [ride]
+        profile = {
+            "axis": "duration",
+            "segments": [
+                {"duration": 7200, "zone": 2, "value": 1, "end_value": 1, "label": "Z2"}
+            ],
+        }
+        calendar = [
+            {
+                "date": "2026-11-20",
+                "planned_duration_s": 7200,
+                "workout_profile": profile,
+            }
+        ]
+        advice = {"status": "ready", "carbohydrates": {"step": "high"}}
+        with (
+            patch.object(
+                nutrition_wiring,
+                "read_energy_view",
+                return_value={"expected_total_kcal": 3120},
+            ) as read,
+            patch.object(
+                nutrition_wiring, "macro_context", return_value=(70.0, calendar)
+            ),
+            patch.object(
+                nutrition_wiring, "read_session_fuelling", return_value=advice
+            ) as fuelling,
+        ):
+            plan = services.energy_view("2026-11-20")
+            self.assertEqual(
+                {
+                    "day": "2026-11-20",
+                    "day_partial": True,
+                    "expected_total_kcal": 3120,
+                    "carbs_g": [420, 700],
+                    "fuelling": {**advice, "sport": "ride"},
+                },
+                plan,
+            )
+            self.assertEqual(
+                (date(2026, 11, 18), date(2026, 11, 20)), read.call_args.args[2:4]
+            )
+            self.assertEqual(["7200"], fuelling.call_args.args[-1]["duration_s"])
+            # No long run or ride: no advice, and none is read.
+            fuelling.reset_mock()
+            listing.return_value = [{**ride, "planned_duration_s": 1800}]
+            self.assertIsNone(services.energy_view("2026-11-20")["fuelling"])
+            fuelling.assert_not_called()
+            with self.assertRaises(AppError) as refused:
+                services.energy_view("2026-11-21")
+            self.assertEqual(400, refused.exception.status)
 
     def test_label_photo_uses_the_nutrition_model_and_thinking(self) -> None:
         self.make_services()

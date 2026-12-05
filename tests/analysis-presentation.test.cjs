@@ -583,7 +583,7 @@ test("Verlauf's deficit card: hero, goal marker, boxes and text agree, measured 
   assert.equal(energyDeficitCard({ rows, deficit: null }), null);
 });
 
-const ENERGY_CARD_FUNCTIONS = ["ENERGY_INSUFFICIENT", "ENERGY_STEP_SOURCES", "ENERGY_PARTS", "ENERGY_LEARNED", "energyRowParts", "FIT_SOURCE_NAMES", "energyFitSigned", "energyKcalRange", "energyKcalSpan", "energyKcal", "energyNeatInputs", "energyBodyText", "energyInfoItems", "energyBiasText", "energyInfoId", "ENERGY_DAY_NOTE", "energyInfoButton", "energyStandNote", "energyTefNote", "energyInfo", "energySplitValue", "energyStrengthNote", "energyPartText", "energySplitBar", "energySourceLine", "energyGuardNotes", "energyUsage"];
+const ENERGY_CARD_FUNCTIONS = ["ENERGY_INSUFFICIENT", "ENERGY_STEP_SOURCES", "ENERGY_PARTS", "ENERGY_LEARNED", "energyRowParts", "FIT_SOURCE_NAMES", "energyFitSigned", "energyKcalRange", "energyKcalSpan", "energyKcal", "energyNeatInputs", "energyBodyText", "energyInfoItems", "energyBiasText", "energyInfoId", "ENERGY_DAY_NOTE", "energyInfoButton", "energyStandNote", "energyTefNote", "energyInfo", "energySplitValue", "energyStrengthNote", "energyPartText", "energySplitBar", "energySourceLine", "energyGuardNotes", "energyTomorrowLine", "energyUsage"];
 const ENERGY_CARD_GLOBALS = (h) => ({
   bindAnalysisPopover: (button, info) => { button.dataset.popoverTarget = info.id; },
   h, formatWhole: (v) => String(v), dateLabel: (v) => v, analysisValue: (v, unit) => `${v} ${unit}`, AppFormat: require("../public/format.js"),
@@ -591,7 +591,8 @@ const ENERGY_CARD_GLOBALS = (h) => ({
 
 test("the diary's usage card draws the outlined source's parts, its day total and the info behind the small i (#3252, #3703)", () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
-  const { energyUsage, energyInfoItems, energyDeficitCard } = extractFunctions("analysis.js", [...ENERGY_CARD_FUNCTIONS, ...DEFICIT_CARD_FUNCTIONS], ENERGY_CARD_GLOBALS(h));
+  const { plannedFuellingRows, racePlanDuring } = extractFunctions("plan-views.js", ["FUELLING_LITRES", "RACE_PLAN_KM", "plannedFuellingRows", "racePlanDuring"]);
+  const { energyUsage, energyTomorrowLine, energyInfoItems, energyDeficitCard } = extractFunctions("analysis.js", [...ENERGY_CARD_FUNCTIONS, ...DEFICIT_CARD_FUNCTIONS], { ...ENERGY_CARD_GLOBALS(h), plannedFuellingRows, racePlanDuring });
   const split = { resting_kcal: 1839, neat_kcal: 250, sport_kcal: 350, tef_kcal: 250 };
   const read = {
     end: "2026-11-14", windows: ["2026-11-07", "2026-11-14"], best: "katch_mcardle", outlined: "katch_mcardle", day_partial: true,
@@ -630,6 +631,22 @@ test("the diary's usage card draws the outlined source's parts, its day total an
   for (const unknown of [{ expected_total_kcal: null }, {}, { expected_total_kcal: 3050, day_partial: false }]) {
     assert.equal(energyUsage({ ...read, ...unknown }).children[2].children.length, parts.children.length, JSON.stringify(unknown));
   }
+  // #4591: tomorrow is one collapsed line after it, with its expected total; opened, the day's carbohydrate range
+  // and the advice for its first long ride, in the unit card's own wording; only for today and a known total.
+  const ahead = energyTomorrowLine;
+  const plan = { expected_total_kcal: 3120, carbs_g: [420, 700], fuelling: { sport: "ride", drinking: { l_per_h: 0.19, total_l: 0.52 }, carbohydrates: { step: "high", low_g: 60, high_g: 90 } } };
+  const [line] = ahead(plan);
+  assert.equal(line.className, "energy-expected energy-tomorrow");
+  const [folded, ...opened] = line.children[0].children;
+  assert.equal(line.children[0].tag, "details");
+  assert.ok(!line.children[0].open, "collapsed");
+  assert.equal(textOf(folded), "Morgen inkl. Plan≈ 3120");
+  assert.deepEqual(opened.map(textOf), ["Kohlenhydrate420–700 g", "TrinkenPro Stunde 0,19 l · Gesamt 0,52 l", "Kohlenhydrate unterwegs60–90 g/h"]);
+  assert.deepEqual(ahead({ expected_total_kcal: 3120, carbs_g: null, fuelling: null })[0].children[0].children.length, 1, "no range and no long unit: the line only");
+  assert.deepEqual([ahead(null).length, ahead({ ...plan, expected_total_kcal: null }).length], [0, 0]);
+  const withTomorrow = energyUsage({ ...read, expected_total_kcal: 3050 }, plan).children[2].children;
+  assert.deepEqual(withTomorrow.slice(-2).map((item) => item.className), ["energy-expected", "energy-expected energy-tomorrow"]);
+  assert.equal(energyUsage({ ...read, day_partial: false }, plan).children[2].children.length, parts.children.length, "a past day has none");
   // #3917: the notes are the card's last lines after the source line, only past their line.
   const availability = { kcal_per_kg_ffm: 27, days: 6, floor_kcal_per_kg_ffm: 30, below: true };
   const loss = { pct_per_week: 1.3, limit_pct_per_week: 1, fast: true };

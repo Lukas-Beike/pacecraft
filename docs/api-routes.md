@@ -479,8 +479,13 @@ unless `confirmed` is `true`; 400 "Das Datum fehlt oder ist ungültig.";
 
 ### `GET /api/body/energy`
 
-Request: optional query `date` (ISO day, today or earlier; default
-yesterday); no body.
+Request: optional query `date` (ISO day, tomorrow or earlier; default
+yesterday); no body. Tomorrow answers only its expected part (#4591):
+`day`, `day_partial` true, `expected_total_kcal` (as below, for
+tomorrow's planned units), `carbs_g` (the day's carbohydrate range,
+`[low, high]`; null without a weight) and `fuelling` (the advice of
+`GET /api/nutrition/session-fuelling` with `sport`, for the first
+planned run or ride of an hour or more; null without one).
 
 Response: 200 with `end` (yesterday, where the windows end), `day` (the
 day the source rows show) and `day_partial` (true for today, whose values

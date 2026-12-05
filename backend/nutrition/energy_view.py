@@ -1444,14 +1444,15 @@ def _day_window(inputs: EnergyInputs, latest: EnergyWindow, day: date) -> Energy
 
 
 def selected_day(text: str | None, today: date) -> date | None:
-    """The diary day the table shows: an ISO date up to ``today``, or None."""
+    """The diary day the table shows: an ISO date up to tomorrow, or None.
+    Tomorrow has only the expected part (#4591)."""
     if not text:
         return None
     try:
         day = date.fromisoformat(text)
     except ValueError:
         raise AppError(400, "Das Datum fehlt oder ist ungültig.") from None
-    if day > today:
+    if day > today + timedelta(days=1):
         raise AppError(400, "Der Tag liegt in der Zukunft.")
     return day
 

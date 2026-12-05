@@ -57,16 +57,20 @@ from backend.nutrition.energy_view import own_day_totals as own_totals
 from backend.nutrition.energy_week import competition_days, next_a_competition
 from backend.nutrition.food_database import FoodDatabaseService
 from backend.nutrition.food_mirror import FoodDatabaseMirror
+from backend.nutrition.macro_context import body_weight, macro_context
+from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.photo import NutritionPhotoExtractionService
 from backend.nutrition.product_cleanup import ProductCleanupService
 from backend.nutrition.product_refresh import ProductRefreshRunner
+from backend.nutrition.session_fuelling import first_long_query, read_session_fuelling
 from backend.nutrition.web_search import NutritionWebSearchService
 from backend.performance.daily_health import read_daily_health_by_date
 from backend.providers.model_seam import ModelRequest, ModelTurn
 from backend.providers.open_food_facts import OpenFoodFactsClient
 from backend.providers.yazio import YazioClient
 from backend.runtime import clock as runtime_clock
+from backend.weather.activity_weather_store import session_temperatures
 
 
 class EnergyView(Protocol):
@@ -92,10 +96,67 @@ class NutritionServices:
     garmin_day_steps: Callable[[Any], dict[str, Any]]
     # Resting and daily expenditure per source and their fit (#3099).
     energy_view: EnergyView
+    # Drinking and carbohydrates for a long planned run or ride (#2804).
+    session_fuelling: Callable[[dict[str, list[str]]], dict[str, Any]]
     # The balance of the days before a session's day, for its analysis (#4136).
     energy_before: Callable[[date], dict[str, Any]]
     # One run re-checking every product (#3299); stopped at shutdown.
     product_refresh: ProductRefreshRunner
+
+
+def _session_fuelling(ctx: AppContext, query: dict[str, list[str]]) -> dict[str, Any]:
+    def temperatures(session_ids: list[str]) -> dict[str, float]:
+        with ctx.database().reader() as db:
+            return session_temperatures(db, session_ids)
+
+    return read_session_fuelling(
+        lambda start, end: ctx.activity_reads.activity_read().summaries_between(
+            start, end
+        ),
+        temperatures,
+        lambda: ctx.weather.service().state(refresh=False).get("days") or [],
+        partial(body_weight, ctx.public_state.performance_state_service),
+        lambda: ctx.clock.now().date(),
+        query,
+    )
+
+
+def _read_energy_day(
+    ctx: AppContext,
+    sources: EnergySources,
+    end: date,
+    day: date | None,
+    today: date,
+    periods: Callable[[], EnergyInputs | None] | None = None,
+    fit_days: int | None = None,
+) -> dict[str, Any]:
+    """The energy view of the diary ``day``; tomorrow has only its expected
+    part (#4591): the day's expected total, its carbohydrate range and the
+    advice for its first long run or ride."""
+    with ctx.database().reader() as db:
+        if day is None or day <= today:
+            return read_energy_view(db, sources, end, day, periods, fit_days, today)
+        expected = read_energy_view(db, sources, end, day)["expected_total_kcal"]
+    iso = day.isoformat()
+    weight, calendar = macro_context(
+        ctx.public_state.performance_state_service,
+        ctx.public_state.plan_state_service,
+        iso,
+    )
+    carbs = macro_ranges(weight, calendar, iso, None).get("carbs_g")
+    fuelling = None
+    query = first_long_query(ctx.planning.planned_unit().list_between(day, day), iso)
+    if query:
+        advice = _session_fuelling(ctx, query)
+        if advice["status"] == "ready":
+            fuelling = {**advice, "sport": query["sport"][0]}
+    return {
+        "day": iso,
+        "day_partial": True,
+        "expected_total_kcal": expected,
+        "carbs_g": None if carbs is None else [round(grams) for grams in carbs],
+        "fuelling": fuelling,
+    }
 
 
 def build_nutrition(ctx: AppContext) -> NutritionServices:
@@ -306,18 +367,14 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
 
         # Only Verlauf's 6 and 12 Monate need the longer read, each its own (#3711).
         if period not in LONG_PERIODS:
-            with ctx.database().reader() as db:
-                return read_energy_view(db, energy_sources(), end, day, today=today)
+            return _read_energy_day(ctx, energy_sources(), end, day, today)
         days = FIT_PERIODS[period]
 
         def periods() -> EnergyInputs | None:
             kept_end, inputs = kept_periods[period]()
             return inputs if kept_end == end else yesterdays_periods(days)[1]
 
-        with ctx.database().reader() as db:
-            return read_energy_view(
-                db, energy_sources(), end, day, periods, days, today
-            )
+        return _read_energy_day(ctx, energy_sources(), end, day, today, periods, days)
 
     def energy_before(day: date) -> dict[str, Any]:
         # The days before a session (#4136): from the kept history the energy
@@ -359,6 +416,7 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
             db, energy_sources(), ctx.clock.now().date()
         ),
         energy_view=energy_view,
+        session_fuelling=partial(_session_fuelling, ctx),
         energy_before=energy_before,
         product_refresh=ProductRefreshRunner(
             # Every product, not the first 1000 the list shows.

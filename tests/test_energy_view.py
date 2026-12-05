@@ -2518,11 +2518,12 @@ class SelectedDayTests(unittest.TestCase):
         self.assertEqual((1745, 3120), (past["resting_kcal"], past["total_kcal"]))
         self.assertNotIn("resting_from", past)
 
-    def test_the_selected_day_is_an_iso_date_up_to_today(self) -> None:
+    def test_the_selected_day_is_an_iso_date_up_to_tomorrow(self) -> None:
         today = date(2026, 11, 17)
         self.assertEqual(today, selected_day("2026-11-17", today))
+        self.assertEqual(date(2026, 11, 18), selected_day("2026-11-18", today))
         self.assertIsNone(selected_day(None, today))
-        for text in ("2026-11-18", "17.11.2026"):
+        for text in ("2026-11-19", "17.11.2026"):
             with self.subTest(text=text), self.assertRaises(AppError) as error:
                 selected_day(text, today)
             self.assertEqual(400, error.exception.status)
@@ -2999,6 +3000,11 @@ class ExpectedTotalTests(unittest.TestCase):
         self.assertAlmostEqual(177, expected([hour]) - rest, delta=1)
         self.assertIsNone(expected([{"sport": "ride", "duration_s": 3600.0}]))
         self.assertIsNone(expected([hour], SCENARIO_END), "yesterday has none")
+        # Tomorrow's reads the same way (#4591): the same 177 kcal for the hour.
+        tomorrow = SCENARIO_TODAY + timedelta(days=1)
+        self.assertAlmostEqual(
+            177, expected([hour], tomorrow) - expected([], tomorrow), delta=1
+        )
 
     def test_the_goal_stays_on_the_total_so_far(self) -> None:
         goal = {"energy_goal": "lose", "energy_goal_kcal": "500"}

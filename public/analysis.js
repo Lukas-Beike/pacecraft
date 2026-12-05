@@ -2452,6 +2452,9 @@ const ENERGY_STEP_SOURCES = { walks: "aus Gehen", height: "aus Körpergröße" }
 let energyRead = null;
 let energyRequest = null;
 let energyGeneration = 0;
+// Tomorrow's expected part for today's card, asked once per read (#4591).
+let energyTomorrow = null;
+let energyTomorrowAsked = false;
 // The diary day the read holds (#3395); a picked other day reads again.
 let energyReadDay = null;
 let energyReadPeriod = null;
@@ -2464,7 +2467,28 @@ function energyDay() {
 function resetEnergy() {
   energyRead = null;
   energyRequest = null;
+  energyTomorrow = null;
+  energyTomorrowAsked = false;
   energyGeneration += 1;
+}
+
+// Today's card asks for tomorrow's expected part once, after its own read, so the card is never held back (#4591);
+// a failed read leaves the line out, as an unknown total does.
+function loadEnergyTomorrow(day) {
+  if (energyTomorrowAsked) return;
+  energyTomorrowAsked = true;
+  const generation = energyGeneration;
+  const next = new Date(`${day}T12:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  api(`/api/body/energy?date=${next.toISOString().slice(0, 10)}`)
+    .then((plan) => {
+      if (generation !== energyGeneration) return;
+      energyTomorrow = plan;
+      const slot = document.querySelector("#nutritionEnergy");
+      if (slot) slot.energyShown = null;
+      renderDiaryEnergy();
+    })
+    .catch(() => {});
 }
 
 // Only Verlauf's 6 and 12 Monate ask for `period=182d` or `period=365d`, whose own read no other request pays for (#3711).
@@ -2683,7 +2707,7 @@ function energySourceLine(row) {
 
 // The diary's "Verbrauch" (#3703): the outlined source only, as a stacked bar and a row per part,
 // then the day total with its band; the comparison of all sources is Verlauf's.
-function energyUsage(read) {
+function energyUsage(read, tomorrow = null) {
   const row = read.rows.find((item) => item.source === read.outlined);
   const head = h("div", "energy-usage-head", h("h3", null, read.day_partial ? "Verbrauch heute (Stand jetzt)" : "Verbrauch"), ...energyInfo(read));
   if (!row?.split) return h("div", { className: "energy-usage" }, head, h("p", "muted", "Noch keine Quelle"));
@@ -2697,7 +2721,21 @@ function energyUsage(read) {
   // Today's total with the usual steps and digestion and the planned units (#3917); it only informs.
   const expected = read.day_partial && read.expected_total_kcal != null
     ? [h("li", { className: "energy-expected" }, h("span", null, "Tag inkl. Plan"), h("span", null, `≈ ${formatWhole(read.expected_total_kcal)}`))] : [];
-  return h("div", { className: "energy-usage" }, head, bar, h("ul", "energy-parts", ...items, total, ...expected), energySourceLine(row), ...energyGuardNotes(read));
+  return h("div", { className: "energy-usage" }, head, bar, h("ul", "energy-parts", ...items, total, ...expected, ...(read.day_partial ? energyTomorrowLine(tomorrow) : [])), energySourceLine(row), ...energyGuardNotes(read));
+}
+
+// Tomorrow as "Tag inkl. Plan" is for today (#4591): one collapsed line with its expected total; opened, the
+// day's carbohydrate range and the advice for its first long run or ride, as the planned unit shows it.
+function energyTomorrowLine(plan) {
+  if (plan?.expected_total_kcal == null) return [];
+  const advice = plan.fuelling;
+  const rows = [
+    plan.carbs_g ? ["Kohlenhydrate", `${plan.carbs_g.map(formatWhole).join("–")} g`] : null,
+    advice ? ["Trinken", plannedFuellingRows(advice.drinking || {}).filter(Boolean).map(([label, value]) => `${label} ${value}`).join(" · ")] : null,
+    advice ? ["Kohlenhydrate unterwegs", racePlanDuring(advice.carbohydrates) || "–"] : null,
+  ].filter(Boolean);
+  const summary = h("summary", null, h("span", null, "Morgen inkl. Plan"), h("span", null, `≈ ${formatWhole(plan.expected_total_kcal)}`));
+  return [h("li", { className: "energy-expected energy-tomorrow" }, h("details", null, summary, ...rows.map(([label, value]) => h("div", null, h("span", null, label), h("span", null, value)))))];
 }
 
 // Energy availability and the weight's loss rate, shown only past their line (#3917); neither blocks anything.
@@ -2947,8 +2985,9 @@ function energyPending(day = null, period = null) {
 function energyDiaryCards() {
   const pending = energyPending(energyDay());
   if (pending) return [pending];
+  if (energyRead.day_partial) loadEnergyTomorrow(energyRead.day);
   return [
-    h("section", { className: "analysis-chart-card", dataset: { energy: "" } }, energyGoalStrip(energyRead), energyUsage(energyRead), energyLearnedLine(energyRead)),
+    h("section", { className: "analysis-chart-card", dataset: { energy: "" } }, energyGoalStrip(energyRead), energyUsage(energyRead, energyTomorrow), energyLearnedLine(energyRead)),
     energyWeekCard(energyRead),
   ].filter(Boolean);
 }
