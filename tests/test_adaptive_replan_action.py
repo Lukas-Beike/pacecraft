@@ -99,15 +99,18 @@ class AdaptiveReplanActionTests(unittest.TestCase):
 
     def test_the_switch_sends_the_pause_after_the_local_apply_committed(self) -> None:
         order: list[str] = []
-        self.sync.apply_local.side_effect = lambda _id: (
+
+        def apply_local(_id: str) -> dict[str, str]:
             order.append(f"local:{self.manager.entered}")
-            or {"status": "applied", "id": ID}
-        )
+            return {"status": "applied", "id": ID}
+
         # The remote write runs only once the local unit of work has closed.
-        self.sync.complete.side_effect = lambda *_a, **_k: (
+        def complete(*_args: object, **_kwargs: object) -> dict[str, str]:
             order.append(f"complete:{'open' if self.manager.open else 'closed'}")
-            or {"status": "ok", "id": ID}
-        )
+            return {"status": "ok", "id": ID}
+
+        self.sync.apply_local.side_effect = apply_local
+        self.sync.complete.side_effect = complete
 
         self.service.apply(ID, sync_illness_to_intervals=True)
 

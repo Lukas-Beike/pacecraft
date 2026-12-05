@@ -87,7 +87,8 @@ class AdaptiveReplanPostRoutesTests(unittest.TestCase):
         )
 
         self.service.apply.reset_mock()
-        for value in ("true", 1, None, [], {"on": True}):
+        invalid: tuple[object, ...] = ("true", 1, None, [], {"on": True})
+        for value in invalid:
             with self.assertRaises(AppError) as raised:
                 self.post(
                     path,
