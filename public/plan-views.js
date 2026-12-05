@@ -3163,9 +3163,13 @@ const PANE_STICKY_TOP = 24;
 
 function syncPlannedDetailHeight() {
   const root = $("#plannedCalendar");
-  if (!root?.getClientRects().length) return;
-  const card = wideCalendar?.matches ? shownPlannedEntry(root) : null;
+  if (!root) return;
+  // The month view keeps the open card's body inline in its card, so only the week has a pane.
+  const card = wideCalendar?.matches && !root.querySelector(":scope > .planned-month") ? shownPlannedEntry(root) : null;
   const body = card?.querySelector(":scope > .planned-entry-details");
+  // Without an open card the week takes the full width; with one the area splits in half.
+  root.classList.toggle("has-detail", Boolean(body));
+  if (!root.getClientRects().length) return;
   if (!body) {
     root.style.minHeight = "";
     return;
