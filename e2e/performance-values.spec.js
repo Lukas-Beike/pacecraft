@@ -44,7 +44,7 @@ test("@responsive performance keeps Garmin measurements and one cycling best per
   await expect(current).not.toContainText("eFTP");
   await expect(page.locator("#analysisHistoryCharts")).not.toContainText("eFTP");
   await expect(page.locator("#analysisHistoryCharts").getByRole("heading", { name: "Rad-Leistung pro Gewicht" })).toHaveCount(0);
-  const ftp = page.locator(".analysis-subchart").filter({ has: page.getByRole("heading", { name: "Leistungsschwelle · FTP", exact: true }) });
+  const ftp = page.locator(".analysis-subchart").filter({ has: page.getByRole("heading", { name: /^Leistungsschwelle · FTP/ }) });
   await expect(ftp.locator('circle[data-series="0"]')).toHaveCount(3);
   await expect(ftp.locator(".analysis-chart-legend .analysis-legend-info")).toHaveCount(1);
   await expect(page.locator('#cyclingPowerProfile [data-power-duration="5"]')).toContainText("700 W");
@@ -147,7 +147,7 @@ test("@responsive the threshold charts show the LT1 progression with gaps, heart
     // A week's LT1 point sits on its week start, the slot of the other weekly series (#3450).
     return [addDateKey(weekEnd(3), -6), addDateKey(weekEnd(2), -6)];
   });
-  const pace = page.locator(".analysis-subchart").filter({ has: page.getByRole("heading", { name: "Schwellenpace", exact: true }) });
+  const pace = page.locator(".analysis-subchart").filter({ has: page.getByRole("heading", { name: /^Schwellenpace/ }) });
   await expect(pace.locator(".analysis-chart-legend")).toContainText("LT1 · aerobe Schwelle");
   // Three LT1 weeks drawn; the week without three own sessions stays a gap.
   await expect(pace.locator('circle[data-color="1"]')).toHaveCount(3);
