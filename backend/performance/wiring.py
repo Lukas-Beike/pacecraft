@@ -64,6 +64,9 @@ class PerformanceServices:
     # The session curve records over the one reader, without the report bundle;
     # the last read is shared while its inputs are unchanged, as read-only records.
     curve_records: Callable[[int], Sequence[Mapping[str, Any]]]
+    # The same records with only stored curves, none computed and none shared:
+    # the plan checks' own LT1 output under the writer lock (#4526).
+    stored_curve_records: Callable[[int], Sequence[Mapping[str, Any]]]
     # Every stored session with its curve, read in the background (#2694, #2693):
     # the records and whether they are current, None before the first read.
     all_time_records: Callable[[], tuple[tuple[Mapping[str, Any], ...], bool] | None]
@@ -195,6 +198,7 @@ def build_performance(
     return PerformanceServices(
         training_reports,
         curve_records,
+        lambda days: profiles().curve_records(days, stored_only=True),
         lambda: profiles().all_time_records(),
         power_curves.background_state,
         chest_strap_max_hr,

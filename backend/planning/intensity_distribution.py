@@ -4,7 +4,9 @@ Per ISO week the low / moderate / high time of the planned run and ride units is
 summed from their workout steps (``estimate_planned_unit``, the zone mapping of
 the weekly progress report). Time whose steps cannot be resolved is reported as
 ``uncovered_s``, never as low; strength does not count. A week is only judged
-when enough of its endurance time is covered.
+when enough of its endurance time is covered. ``lt1_basis_seconds`` names where
+the LT1 of its power and pace band time comes from: the athlete's own sessions
+or the fixed share (#4526).
 
 ``MODEL_RANGES`` are reference ranges of the share of covered time, not targets.
 Evidence: pyramidal and polarized after Seiler (2010) and Stoeggl & Sperlich
@@ -20,6 +22,7 @@ from datetime import date
 from typing import Any
 
 from backend.activities.workout_load import BANDS, WorkoutEstimate
+from backend.activities.zone_settings import LT1_FIXED_SHARE, LT1_OWN_SESSIONS
 from backend.athlete.local_date import iso_date_prefix
 from backend.athlete.measurements import number
 from backend.canonical.vocabulary import Sport
@@ -67,7 +70,8 @@ NOTE = (
     "Planned endurance time (run, ride) by 3-zone band; strength excluded. "
     "Reference range of the training model, not a target. Units without parseable "
     "steps count by planned intensity, else by session focus (approximate); "
-    "basis_seconds names the basis."
+    "basis_seconds names the basis; lt1_basis_seconds the LT1 of power and pace "
+    "bands (own_sessions or fixed_share)."
 )
 Estimator = Callable[[Mapping[str, Any]], WorkoutEstimate]
 
@@ -95,6 +99,7 @@ def _add_unit(
             "seconds": dict.fromkeys(BANDS, 0.0),
             "uncovered_s": 0.0,
             "basis_seconds": {},
+            "lt1_basis_seconds": {},
             "local_ids": [],
             "dates": [],
         },
@@ -114,19 +119,32 @@ def _add_time(
         for band, seconds in result.band_seconds.items():
             week["seconds"][band] += seconds
         _add_basis(week, unit_intensity.STEPS, sum(result.band_seconds.values()))
+        for step in result.steps:
+            if step.lt1_basis:
+                _add_basis(week, step.lt1_basis, step.duration_s or 0.0, "lt1_")
         return
     seconds = _unit_seconds(unit, result)
-    fallback = None if result.steps else unit_intensity.unit_band(unit)
+    fallback = (
+        None
+        if result.steps
+        else unit_intensity.unit_band(unit, result.lt1_output_share)
+    )
     if fallback is None or not seconds:
         week["uncovered_s"] += seconds
         return
     band, basis = fallback
     week["seconds"][band] += seconds
     _add_basis(week, basis, seconds)
+    if basis == unit_intensity.PLANNED_INTENSITY:
+        own = result.lt1_output_share is not None
+        _add_basis(week, LT1_OWN_SESSIONS if own else LT1_FIXED_SHARE, seconds, "lt1_")
 
 
-def _add_basis(week: dict[str, Any], basis: str, seconds: float) -> None:
-    week["basis_seconds"][basis] = week["basis_seconds"].get(basis, 0.0) + seconds
+def _add_basis(
+    week: dict[str, Any], basis: str, seconds: float, prefix: str = ""
+) -> None:
+    sums = week[f"{prefix}basis_seconds"]
+    sums[basis] = sums.get(basis, 0.0) + seconds
 
 
 def planned_weeks(
@@ -191,6 +209,10 @@ def _summary(week: dict[str, Any], partial: bool) -> dict[str, Any]:
         "uncovered_s": round(week["uncovered_s"]),
         "basis_seconds": {
             basis: round(seconds) for basis, seconds in week["basis_seconds"].items()
+        },
+        "lt1_basis_seconds": {
+            basis: round(seconds)
+            for basis, seconds in week["lt1_basis_seconds"].items()
         },
         "approximate": bool(week["basis_seconds"].get(unit_intensity.SESSION_FOCUS)),
         "coverage": round(known / total, 3) if total else None,
@@ -271,6 +293,7 @@ def distribution_findings(
                     "seconds": week["seconds"],
                     "uncovered_s": week["uncovered_s"],
                     "basis_seconds": week["basis_seconds"],
+                    "lt1_basis_seconds": week["lt1_basis_seconds"],
                     "approximate": week["approximate"],
                     "reference_ranges": MODEL_RANGES[model],
                     "deviating_bands": off,
@@ -304,6 +327,7 @@ def brief_distribution(
                     "shares",
                     "uncovered_s",
                     "basis_seconds",
+                    "lt1_basis_seconds",
                     "approximate",
                     "coverage",
                 )

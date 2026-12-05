@@ -98,8 +98,6 @@ every named number the code fixes. A test fails when it is out of date.
 | `LOCAL_SOURCE_LABEL` | `'Lokal'` | `backend/performance/current_metrics.py` | The label of a locally confirmed zone configuration's value. |
 | `PROFILE_SOURCE_LABEL` | `'Manuell'` | `backend/performance/current_metrics.py` | The label of a profile value. |
 | `CURRENT_WEIGHT_LABEL` | `'aktuell'` | `backend/performance/current_metrics.py` | The weight is the weigh-in line's value, not one weigh-in (#3551, #3640). |
-| `LT1_OWN_SESSIONS` | `'own_sessions'` | `backend/performance/current_metrics.py` | Where an LT1 value comes from: the profile value (measured, or the adopted DFA-a1 estimate), the athlete's own steady sessions at the LT1 heart rate (pace and power only), or a fixed share of LT2 (the shown "Standardwert"). |
-| `LT1_FIXED_SHARE` | `'fixed_share'` | `backend/performance/current_metrics.py` |  |
 | `DAILY_HEALTH_FIELDS` | `('steps', 'floors', 'calories')` | `backend/performance/daily_health.py` | The 7-day averaged daily totals and the energy components of one day. |
 | `DAILY_EXPENDITURE_FIELDS` | `('active_kcal', 'resting_kcal', 'total_kcal')` | `backend/performance/daily_health.py` |  |
 | `ESTIMATE_DAYS` | `60` | `backend/performance/first_threshold_estimate.py` |  |
@@ -540,6 +538,8 @@ every named number the code fixes. A test fails when it is out of date.
 | `LT1_HR_SHARE` | `0.85` | `backend/activities/zone_settings.py` | LT1 as a fixed share of LT2 when no measured or adopted value exists (athlete decisions 2026-11-12, #2427, and 2026-11-22, #3915): heart rate of the threshold HR, cycling power of the FTP and running speed of the threshold speed. The zone 2 top of a zone set is no LT1 (#3915). Change them here only. |
 | `LT1_POWER_SHARE` | `0.75` | `backend/activities/zone_settings.py` |  |
 | `LT1_RUN_SPEED_SHARE` | `0.88` | `backend/activities/zone_settings.py` |  |
+| `LT1_OWN_SESSIONS` | `'own_sessions'` | `backend/activities/zone_settings.py` | Where an LT1 pace or power comes from: the athlete's own steady sessions at the LT1 heart rate, or a fixed share of LT2 (the shown "Standardwert"). |
+| `LT1_FIXED_SHARE` | `'fixed_share'` | `backend/activities/zone_settings.py` |  |
 | `LTHR_SHARE_OF_MAX_HR` | `0.9` | `backend/activities/zone_settings.py` | Heart-rate steps are usually written as percent of max HR; threshold HR is about 90 % of it. |
 | `ZONE_STAND_IN_MAX_DAYS` | `90` | `backend/activities/zone_settings.py` | A provider configuration valid only after a session day stands in for it when its first day is at most this many days later (local_tss uses the same cap for thresholds). |
 | `DEFAULT_ZONE_SOURCE` | `'Standardzonen'` | `backend/activities/zone_settings.py` |  |

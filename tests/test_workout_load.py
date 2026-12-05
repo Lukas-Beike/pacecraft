@@ -162,6 +162,30 @@ class UnknownTests(unittest.TestCase):
         own = ZoneSettings(lthr=170, lt1_share=0.8)
         result = estimate_workout("- 60m 84% LTHR\n", Sport.RUN, own)
         self.assertEqual({"low": 0, "moderate": 3600, "high": 0}, result.band_seconds)
+        self.assertIsNone(result.steps[0].lt1_basis)
+
+    def test_own_lt1_pace_and_power_move_the_planned_pace_and_power_split(self):
+        # #4526: an own LT1 power of 200 W at an FTP of 250 W is 80 %; 78 % FTP
+        # is moderate at the fixed 75 % and low at the own 80 %. An own LT1 pace
+        # of 320 s/km at a threshold of 250 s/km (4.0 m/s) is 78.125 % of the
+        # threshold speed; 80 % is low at the fixed 88 % and moderate at it.
+        ride, run = "- 60m 78%\n", "- 60m 80% Pace\n"
+        fixed = ZoneSettings(ftp=250, threshold_pace=4.0)
+        own_ride = ZoneSettings(ftp=250, lt1_output_share=200 / 250)
+        own_run = ZoneSettings(threshold_pace=4.0, lt1_output_share=3.125 / 4.0)
+        cases = (
+            (ride, Sport.RIDE, fixed, "moderate", "fixed_share"),
+            (ride, Sport.RIDE, own_ride, "low", "own_sessions"),
+            (run, Sport.RUN, fixed, "low", "fixed_share"),
+            (run, Sport.RUN, own_run, "moderate", "own_sessions"),
+            # A run's power step has no own run power: the fixed share stays.
+            ("- 60m 78% FTP\n", Sport.RUN, ZoneSettings(ftp=250, lt1_output_share=0.8),
+             "moderate", "fixed_share"),
+        )  # fmt: skip
+        for text, sport, zones, band, basis in cases:
+            with self.subTest(sport=sport, zones=zones):
+                step = estimate_workout(text, sport, zones).steps[0]
+                self.assertEqual((band, basis), (step.band, step.lt1_basis))
 
 
 class PlannedUnitTests(unittest.TestCase):
