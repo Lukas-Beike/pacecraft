@@ -343,10 +343,13 @@ def read_skill_file(uri: Any) -> dict[str, Any]:
 # read by section and page. The in-app Coach reads the same tools unchanged.
 RESULT_CHARS = 60_000
 PAGE_CHARS = 30_000
-# Raw data a client reads only on request: per-sample streams. "*"
-# stands for every item of a list.
-_DEFAULT_OMITTED: dict[str, tuple[tuple[str, ...], ...]] = {
-    "get_activity_details": (("streams",),),
+# Parts a client reads only on request, each left out above its result size:
+# per-sample streams always, a range's entries first when the range passes the
+# budget, so every day's totals stay in one result (#4558). "*" stands for
+# every item of a list.
+_DEFAULT_OMITTED: dict[str, tuple[tuple[tuple[str, ...], int], ...]] = {
+    "get_activity_details": ((("streams",), 0),),
+    "read_nutrition": ((("summaries", "*", "entries"), RESULT_CHARS - 1_000),),
 }
 _PAGING_FIELDS: dict[str, Any] = {
     "section": {
@@ -479,7 +482,10 @@ def bounded_result(
     else:
         omitted = []
         bounded = result
-        for pattern in _DEFAULT_OMITTED.get(name, ()):
+        size = _size(result)
+        for pattern in [
+            p for p, above in _DEFAULT_OMITTED.get(name, ()) if size > above
+        ]:
             bounded = _omit(bounded, pattern, [], omitted)
         bounded = _fit(bounded, [], RESULT_CHARS - 1_000, omitted)
     if omitted:

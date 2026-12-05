@@ -453,6 +453,37 @@ class EnergyViewTests(unittest.TestCase):
         )
         km = row(view, "katch_mcardle")
         self.assertEqual([None, 11], km["errors_kcal"])
+        # Each window's basis, with the signed error the row's |error| hides
+        # (#4558): Katch-McArdle 2,688.8 - 2,700, Garmin 3,120 - 2,700.
+        old, latest = view["window_basis"]
+        self.assertEqual(
+            {
+                "end": "2026-11-07",
+                "days": 28,
+                "complete_days": 24,
+                "flagged_days": 2,
+                "weighins": 20,
+                "adaptive_tdee_kcal": None,
+                "adaptive_tdee_band_kcal": None,
+                "insufficient": "weighins",
+                "stable": True,
+                "deficit_kcal": None,
+                "deficit_band_kcal": None,
+            },
+            {k: v for k, v in old.items() if k != "sources"},
+        )
+        self.assertEqual(
+            {"total_kcal": 2689, "error_kcal": None}, old["sources"]["katch_mcardle"]
+        )
+        self.assertEqual(
+            (2700, 120),
+            (latest["adaptive_tdee_kcal"], latest["adaptive_tdee_band_kcal"]),
+        )
+        self.assertEqual(
+            {"total_kcal": 2689, "error_kcal": -11},
+            latest["sources"]["katch_mcardle"],
+        )
+        self.assertEqual(420, latest["sources"]["device"]["error_kcal"])
         self.assertEqual(11, km["mean_error_kcal"])
         self.assertEqual(["2026-11-07", "2026-11-14"], view["windows"])
         self.assertEqual(1, view["basis"]["windows_with_estimate"])
@@ -1181,6 +1212,20 @@ class DeficitCardTests(unittest.TestCase):
             with self.subTest(edges=edges):
                 card = self.view(MEASURED._replace(edge_weighins=edges))
                 self.assertEqual(band, card["band_kcal"])
+
+    def test_the_window_basis_carries_the_cards_deficit(self) -> None:
+        # #4558: the latest window's basis is the card's deficit and band.
+        latest = replace(window(END, 3800.0), store=MEASURED)
+        view = energy_view(inputs(), [*windows()[:-1], latest], garmin())
+        basis = view["window_basis"][-1]
+        self.assertEqual(
+            (565, 252),
+            (basis["deficit_kcal"], basis["deficit_band_kcal"]),
+        )
+        self.assertEqual(
+            (view["deficit"]["deficit_kcal"], view["deficit"]["band_kcal"]),
+            (basis["deficit_kcal"], basis["deficit_band_kcal"]),
+        )
 
     def test_the_card_shows_the_stores_terms_and_the_real_expenditure(self) -> None:
         # #4037: the readings are the period's own (from 18.10.); the window ends
