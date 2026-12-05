@@ -149,7 +149,7 @@ class BriefTests(unittest.TestCase):
             competitions=[],
             training_model="pyramidal",
             today=TODAY,
-            planned_strength=weeks,
+            planned_units=units,
         )
         self.assertEqual(2, len(brief["strength"]["weeks"]))
         self.assertNotIn("load", str(brief["strength"]["weeks"][0]))

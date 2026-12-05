@@ -28,6 +28,7 @@ from backend.planning import (
     leg_strength,
     plan_checks,
     run_hr_cap,
+    running_week,
     season,
 )
 from backend.planning.load_checks import (
@@ -45,6 +46,8 @@ PLAN_FINDINGS_ARGUMENT = "accept_plan_findings"
 # What a plan-check note shows the athlete: on a write's receipt and in the week's plan check.
 NOTE_KEYS = ("code", "blocking", "dates", "message", "evidence_strength", "evidence")
 BRIEF_WEEKS = 6
+# Weekly hard sets (M15): the last 3 weeks, this one and the next.
+BRIEF_HARD_SET_WEEKS = 5
 BRIEF_SPORTS = ("run", "ride", "strength")
 BRIEF_COMPETITIONS = 3
 BRIEF_FOCUS_DAYS = 14
@@ -376,14 +379,19 @@ def build_planning_brief(
     today: date,
     planned_weeks: Sequence[Mapping[str, Any]] = (),
     planned_sessions: Sequence[Mapping[str, Any]] = (),
-    planned_strength: Sequence[Mapping[str, Any]] = (),
+    planned_units: Sequence[Mapping[str, Any]] = (),
     calendar_busy: Mapping[str, int] | None = None,
     all_day_events: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
     lessons: Sequence[Mapping[str, Any]] = (),
     last_tests: Mapping[str, Any] | None = None,
     complaints: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Compact deterministic brief for plan_week, plan_block and adjust_week turns."""
+    """Compact deterministic brief for plan_week, plan_block and adjust_week turns.
+
+    ``planned_units`` run from the last days through the future when the history
+    is wired; the leg-strength weeks read the future ones only.
+    """
+    days = [day for unit in planned_units if (day := unit_date(unit)) is not None]
     weeks = [
         item for item in progress.get("week_list", []) if item.get("status") != "future"
     ][-BRIEF_WEEKS:]
@@ -412,8 +420,30 @@ def build_planning_brief(
             "planned_distribution": intensity_distribution.brief_distribution(
                 training_model, planned_weeks, BRIEF_WEEKS
             ),
-            "strength": leg_strength.brief_strength(planned_strength, BRIEF_WEEKS),
-            "strength_progress": strength_progress(completed),
+            "strength": leg_strength.brief_strength(
+                leg_strength.planned_weeks(
+                    [
+                        unit
+                        for unit in planned_units
+                        if (unit_date(unit) or date.min) >= today
+                    ],
+                    today,
+                    completed,
+                ),
+                BRIEF_WEEKS,
+            ),
+            "strength_progress": strength_progress(
+                completed,
+                # The hard-set plan needs the past weeks' units (``planned_units``
+                # run from the last days through the future); with future units
+                # only, earlier weeks plan None and this week is partial.
+                planned_units=planned_units,
+                planned_from=None if any(day < today for day in days) else today,
+                weeks=[
+                    running_week.week_start(today) + timedelta(weeks=offset)
+                    for offset in range(-BRIEF_HARD_SET_WEEKS + 2, 2)
+                ],
+            ),
             "planned_sessions": list(planned_sessions),
             "calendar_busy_minutes": dict(calendar_busy or {}),
             "all_day_events": {
@@ -765,6 +795,7 @@ class PlanGuardService:
         units = self._planned_units()
         completed = self._recent(today)
         competitions = self._competitions()
+        recent_units = self._history.recent_units()
         brief = build_planning_brief(
             progress=self._progress(),
             completed=completed,
@@ -773,12 +804,12 @@ class PlanGuardService:
             today=today,
             planned_weeks=self._planned_weeks(units, today, completed),
             planned_sessions=planned_focus(units, self._estimate_unit, today),
-            planned_strength=leg_strength.planned_weeks(units, today, completed),
+            planned_units=recent_units or units,
             calendar_busy=calendar_load.busy_minutes(self._events(), today, 35),
             all_day_events=calendar_load.all_day_brief(self._events(), today, 35),
             lessons=self._history.lessons(),
             last_tests=last_tests(
-                self._history.recent_units(),
+                recent_units,
                 competitions,
                 self._history.recent_completed(),
                 today,

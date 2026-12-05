@@ -13,7 +13,11 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 from backend.activities.calendar_projection import workout_compliance
-from backend.activities.strength_progress import strength_progress
+from backend.activities.strength_progress import (
+    HARD_SET_REGIONS,
+    hard_sets,
+    strength_progress,
+)
 from backend.activities.strength_sets import (
     plan_comparison,
     select_strength_sets,
@@ -550,6 +554,195 @@ class ProgressionTests(unittest.TestCase):
         )
 
 
+def session_row(day: str, rows: list[tuple[Any, ...]]) -> dict[str, Any]:
+    return {
+        "started_at_local": day,
+        "strength_sets": strength_summary(stored(set_list(rows)), set_list=False),
+    }
+
+
+class HardSetsTests(unittest.TestCase):
+    """Weekly hard sets per region against the plan (M15, #4589)."""
+
+    WEEKS = (date(2026, 11, 9), date(2026, 11, 16), date(2026, 11, 23))
+
+    def _result(self) -> dict[str, Any]:
+        row = session_row(
+            "2026-11-17T18:00:00",
+            [
+                *[(ACTIVE, SQUAT, "BARBELL_BACK_SQUAT", 5, 80.0, 30.0)] * 3,
+                (REST, None, None, None, None, 90.0),
+                *[(ACTIVE, ExerciseCategory.WARM_UP, "WARM_UP", None, None, 60.0)] * 2,
+                *[(ACTIVE, ExerciseCategory.ROW, "BARBELL_ROW", 8, 50.0, 30.0)] * 4,
+                (ACTIVE, ExerciseCategory.TOTAL_BODY, "BURPEE", 10, None, 40.0),
+                *[(ACTIVE, ExerciseCategory.OTHER, "MYSTERY_MOVE", 8, None, 30.0)] * 2,
+            ],
+        )
+        plank = (ACTIVE, ExerciseCategory.PLANK, "PLANK", None, None, 45.0)
+        bench = (ACTIVE, BENCH, "BARBELL_BENCH_PRESS", 8, 60.0, 30.0)
+        completed: list[dict[str, Any]] = [
+            row,
+            # Sunday evening is still the week of the Monday before it.
+            session_row("2026-11-15T23:30:00", [bench] * 3 + [plank] * 2),
+            session_row("2026-11-16T00:10:00", [bench] * 2),
+            # Outside the weeks and without sets: ignored.
+            session_row("2026-10-01T18:00:00", [bench] * 9),
+            {"started_at_local": "2026-11-18T07:00:00", "sport": "run"},
+        ]
+        units: list[dict[str, Any]] = [
+            {
+                "date": "2026-11-18",
+                "strength_structure": [
+                    planned("Back squat", "SQUAT", "BARBELL_BACK_SQUAT", 4, 5),
+                    {
+                        **planned("Walking lunge", "LUNGE", "DUMBBELL_LUNGE", 3, 10),
+                        "per_side": True,
+                    },
+                    planned("Easy start", "WARM_UP", "WARM_UP", 2, 10),
+                    planned("Row", "ROW", "BARBELL_ROW", 3, 8),
+                    {"name": "Zzzqx unknown", "sets": 2, "reps": 8},
+                ],
+            },
+            {
+                "starts_at_local": "2026-11-25T18:00:00",
+                "strength_structure": [
+                    planned("Bench", "BENCH_PRESS", "BARBELL_BENCH_PRESS", 5, 8)
+                ],
+            },
+            {
+                "date": "2026-10-01",
+                "strength_structure": [planned("S", "SQUAT", "X", 9, 5)],
+            },
+            {"date": "2026-11-19"},
+        ]
+        return hard_sets(completed, units, self.WEEKS, mapping=True)
+
+    def test_done_sets_per_region_without_warmups_and_rest(self) -> None:
+        weeks = {week["week_start"]: week for week in self._result()["weeks"]}
+        self.assertEqual(
+            weeks["2026-11-16"]["done"],
+            {"legs": 3, "push": 2, "pull": 4, "core": 0, "other": 3},
+        )
+        self.assertEqual(weeks["2026-11-16"]["warmup_sets"], 2)
+        # The Sunday session (a timed hold counts as a set) belongs to the week before.
+        self.assertEqual(
+            weeks["2026-11-09"]["done"],
+            {"legs": 0, "push": 3, "pull": 0, "core": 2, "other": 0},
+        )
+        self.assertEqual(
+            weeks["2026-11-23"]["done"], dict.fromkeys(weeks["2026-11-23"]["done"], 0)
+        )
+
+    def test_unmapped_categories_and_exercises_are_named(self) -> None:
+        weeks = {week["week_start"]: week for week in self._result()["weeks"]}
+        self.assertEqual(
+            weeks["2026-11-16"]["unmapped"],
+            ["MYSTERY_MOVE", "Zzzqx unknown", "total_body"],
+        )
+        self.assertEqual(weeks["2026-11-09"]["unmapped"], [])
+
+    def test_planned_sets_by_region_double_per_side_and_skip_warmups(self) -> None:
+        weeks = {week["week_start"]: week for week in self._result()["weeks"]}
+        self.assertEqual(
+            weeks["2026-11-16"]["planned"],
+            {"legs": 10, "push": 0, "pull": 3, "core": 0, "other": 2},
+        )
+        self.assertEqual(
+            weeks["2026-11-23"]["planned"],
+            {"legs": 0, "push": 5, "pull": 0, "core": 0, "other": 0},
+        )
+        self.assertEqual(sum(weeks["2026-11-09"]["planned"].values()), 0)
+
+    def test_planned_warmups_done_as_ordinary_sets_are_not_hard_sets(self) -> None:
+        # The pushed workout records its warm-up sets first, as ordinary sets of
+        # the same category (the plan comparison's rule, #4453).
+        squat = (ACTIVE, SQUAT, "BARBELL_BACK_SQUAT", 5, 80.0, 30.0)
+        lunge = (ACTIVE, ExerciseCategory.LUNGE, "DUMBBELL_LUNGE", 10, 20.0, 30.0)
+        item = {
+            **planned("Squat", "SQUAT", "BARBELL_BACK_SQUAT", 4, 5),
+            "warmup": {"sets": 2, "reps": 5},
+        }
+        split = {
+            **planned("Lunge", "LUNGE", "DUMBBELL_LUNGE", 3, 10),
+            "per_side": True,
+            "warmup": {"sets": 1, "reps": 10},
+        }
+        unit = {"date": "2026-11-17", "strength_structure": [item, split]}
+        week = (date(2026, 11, 16),)
+
+        def result(rows: list[tuple[Any, ...]], day: str = "2026-11-17") -> dict:
+            (found,) = hard_sets([session_row(f"{day}T18:00:00", rows)], [unit], week)[
+                "weeks"
+            ]
+            return found
+
+        # 2 warm-ups + 4 working squats; 2 per-side warm-ups + 6 working lunges.
+        found = result([squat] * 6 + [lunge] * 8)
+        self.assertEqual((found["done"]["legs"], found["warmup_sets"]), (10, 4))
+        # Skipped warm-ups cost no working set.
+        found = result([squat] * 4 + [lunge] * 6)
+        self.assertEqual((found["done"]["legs"], found["warmup_sets"]), (10, 0))
+        # One warm-up skipped: 5 squat sets are 1 warm-up and the 4 working sets.
+        found = result([squat] * 5)
+        self.assertEqual((found["done"]["legs"], found["warmup_sets"]), (4, 1))
+        # No unit planned on the day: every set counts.
+        found = result([squat] * 6, day="2026-11-18")
+        self.assertEqual((found["done"]["legs"], found["warmup_sets"]), (6, 0))
+
+    def test_a_strength_session_without_a_set_list_is_counted_apart(self) -> None:
+        rows = [
+            {"started_at_local": "2026-11-17T18:00:00", "sport": "strength"},
+            {"started_at_local": "2026-11-18T18:00:00", "sport": "run"},
+            session_row("2026-11-19T18:00:00", [(ACTIVE, SQUAT, "S", 5, 80.0, 30.0)]),
+        ]
+        (found,) = hard_sets(rows, [], (date(2026, 11, 16),))["weeks"]
+        self.assertEqual(
+            (found["sessions_without_sets"], found["done"]["legs"]), (1, 1)
+        )
+
+    def test_weeks_before_the_first_known_planned_day_have_no_plan(self) -> None:
+        unit = {
+            "date": "2026-11-18",
+            "strength_structure": [planned("Squat", "SQUAT", "X", 4, 5)],
+        }
+        weeks = (date(2026, 11, 9), date(2026, 11, 16), date(2026, 11, 23))
+        found = hard_sets([], [unit], weeks, planned_from=date(2026, 11, 17))["weeks"]
+        self.assertIsNone(found[0]["planned"])
+        self.assertEqual(found[1]["planned"]["legs"], 4)
+        self.assertTrue(found[1]["planned_partial"])
+        self.assertNotIn("planned_partial", found[2])
+        self.assertIsNotNone(hard_sets([], [unit], weeks)["weeks"][0]["planned"])
+
+    def test_result_carries_the_mapping_table_and_the_label(self) -> None:
+        result = self._result()
+        self.assertEqual(result["regions"], ["legs", "push", "pull", "core", "other"])
+        self.assertIn("not measured", result["source"])
+        self.assertEqual(result["mapping"]["warmup_excluded"], ["warm_up"])
+        self.assertIn("row", result["mapping"]["pull"])
+        self.assertNotIn("mapping", hard_sets([], [], self.WEEKS))
+
+    def test_every_garmin_category_has_one_decided_place(self) -> None:
+        regions = [
+            category for group in HARD_SET_REGIONS.values() for category in group
+        ]
+        self.assertEqual(len(regions), len(set(regions)))
+        undecided = set(ExerciseCategory) - set(regions) - {ExerciseCategory.WARM_UP}
+        self.assertEqual(
+            {category.value for category in undecided},
+            {"total_body", "carry", "shoulder_stability", "cardio", "run", "other"},
+        )
+
+    def test_strength_progress_adds_hard_sets_only_for_given_weeks(self) -> None:
+        rows = [
+            session_row("2026-11-17T18:00:00", [(ACTIVE, SQUAT, "S", 5, 80.0, 30.0)])
+        ]
+        self.assertNotIn("hard_sets", strength_progress(rows))
+        progress = strength_progress(rows, weeks=[date(2026, 11, 16)])
+        (week,) = progress["hard_sets"]["weeks"]
+        self.assertEqual((week["done"]["legs"], week["planned"]["legs"]), (1, 0))
+        self.assertNotIn("mapping", progress["hard_sets"])
+
+
 class StrengthAnalysisTests(unittest.TestCase):
     """Analyse › Kraft: sessions per week for the upper body and the legs."""
 
@@ -625,7 +818,18 @@ class StrengthAnalysisTests(unittest.TestCase):
         self.assertEqual(by_week["2026-11-09"], (2, 1, 1, 1))
         self.assertEqual(by_week["2026-08-31"], (1, 1, 1, 0))
         self.assertEqual(by_week["2026-10-05"], (0, 0, 0, 0))
-        self.assertEqual(set(result), {"start", "end", "weeks"})
+        self.assertEqual(set(result), {"start", "end", "weeks", "hard_sets"})
+        self.assertEqual(
+            [week["week_start"] for week in result["hard_sets"]["weeks"]],
+            [week["week_start"] for week in result["weeks"]],
+        )
+        self.assertIn("mapping", result["hard_sets"])
+        # Only the running week is not judged; earlier weeks keep their plan.
+        self.assertEqual(
+            [week.get("planned_partial") for week in result["hard_sets"]["weeks"]][-2:],
+            [None, True],
+        )
+        self.assertEqual(result["hard_sets"]["weeks"][-1]["week_start"], "2026-11-16")
 
     def test_the_period_is_one_of_the_shared_selector(self) -> None:
         for weeks in (4, 13, 26, 52):

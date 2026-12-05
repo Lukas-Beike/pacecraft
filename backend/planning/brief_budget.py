@@ -53,6 +53,14 @@ def _steps(brief: dict[str, Any]) -> list[tuple[str, Any]]:
             ),
         ),
         (
+            "strength_progress.hard_sets.weeks",
+            lambda: _trim_list(
+                (brief.get("strength_progress") or {}).get("hard_sets"),
+                "weeks",
+                oldest=True,
+            ),
+        ),
+        (
             "strength_progress.exercises",
             lambda: _trim_list(
                 brief.get("strength_progress"), "exercises", oldest=False

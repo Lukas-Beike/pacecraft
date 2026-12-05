@@ -782,6 +782,19 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 .training-focus-row progress::-webkit-progress-bar { background: var(--surface-raised); border-radius: 7px; }
 .training-focus-row progress::-webkit-progress-value { background: var(--zone-color, var(--training-zone-7)); border-radius: 7px; }
 .training-focus-row progress::-moz-progress-bar { background: var(--zone-color, var(--training-zone-7)); border-radius: 7px; }
+/* Harte Sätze pro Woche in Analyse › Kraft (#4589): a row per region, the last four weeks beside the current one. */
+.hs-map { margin-top: 4px; }
+.hs-list { margin: 8px 0 0; padding: 0; list-style: none; font-size: .8rem; }
+.hs-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; column-gap: 12px; padding: 10px 0 8px; border-top: 1px solid var(--line); }
+.hs-list li.hs-head { padding: 0 0 4px; border-top: 0; color: var(--muted); font-size: .72rem; }
+.hs-name { font-weight: 650; }
+.hs-val { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.hs-val b { color: var(--ink); font-size: .95rem; }
+.hs-trend { display: inline-grid; grid-template-columns: repeat(4, 2rem); color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.hs-t.hs-cur { color: var(--ink); font-weight: 700; }
+.hs-t.hs-miss { color: var(--orange); }
+.hs-bar { grid-column: 1 / -1; display: block; margin: 6px 0 0; }
+.hs-bar progress { height: 8px; border-radius: 4px; }
 /* One zone palette for the report overview and the session detail (#1782). */
 .training-focus-row[data-zone="Z1"], .activity-analysis-zones li[data-zone="Z1"] { --zone-color: var(--training-zone-1); }
 .training-focus-row[data-zone="Z2"], .activity-analysis-zones li[data-zone="Z2"] { --zone-color: var(--training-zone-2); }

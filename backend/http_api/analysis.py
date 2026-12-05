@@ -133,7 +133,10 @@ class AnalysisRoutes:
         `weeks` (`week_start`, `sessions`: completed strength sessions, `upper`
         and `legs`: sessions that trained that side, a full body session both,
         `unknown`: sessions that decide neither, never guessed; 0 without one).
-        No strength load.
+        No strength load. `hard_sets` (M15, derived, not measured): per week
+        `done` and `planned` sets per region (`legs`, `push`, `pull`, `core`,
+        `other`), `warmup_sets`, `sessions_without_sets`, `unmapped` names, and the category
+        `mapping`.
 
         Errors: 400 "Ungültiger Analysezeitraum." for another `weeks`.
         """

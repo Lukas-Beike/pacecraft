@@ -529,6 +529,11 @@ every named number the code fixes. A test fails when it is out of date.
 | `MAX_SESSIONS` | `6` | `backend/activities/strength_progress.py` |  |
 | `MAX_EXERCISES` | `10` | `backend/activities/strength_progress.py` |  |
 | `SOURCE` | `'Executed strength sets of completed sessions (Garmin exercise sets, else the FIT set messages); ... (sha256 3efc0851)` | `backend/activities/strength_progress.py` |  |
+| `METHOD` | `'strength-hard-sets-v1'` | `backend/activities/strength_progress.py` |  |
+| `METHOD_VERSION` | `1` | `backend/activities/strength_progress.py` |  |
+| `HARD_SETS_SOURCE` | `"Derived value, not measured: every executed working set of completed strength sessions counts as... (sha256 f6f49b00)` | `backend/activities/strength_progress.py` |  |
+| `OTHER_REGION` | `'other'` | `backend/activities/strength_progress.py` |  |
+| `MAX_UNMAPPED_NAMES` | `10` | `backend/activities/strength_progress.py` |  |
 | `MAX_EXERCISES` | `20` | `backend/activities/strength_sets.py` |  |
 | `STRENGTH_KEY` | `'strength_sets'` | `backend/activities/strength_sets.py` |  |
 | `SOURCE` | `'derived'` | `backend/activities/workout_load.py` |  |
