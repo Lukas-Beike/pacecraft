@@ -1127,7 +1127,7 @@ function paceAtHeartRateView(trend) {
       coverageShort: `${points.length} ${points.length === 1 ? "Lauf" : "Läufe"} im Pulsbereich ${low}–${high} bpm.`,
       explanation: "Je Lauf die Pace im gemeinsamen Pulsbereich; kleiner ist schneller.", points };
   });
-  const dates = series.flatMap((item) => item.points.map((point) => point.date)).sort();
+  const dates = series.flatMap((item) => item.points.map((point) => point.date)).sort((a, b) => String(a).localeCompare(String(b)));
   const reasons = [trend?.not_covered, ...blocks.map(({ block }) => block?.not_covered)].map((gap) => gap?.label).filter(Boolean);
   return { series, start: dates[0], end: dates.at(-1), reasons };
 }
