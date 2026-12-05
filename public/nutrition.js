@@ -318,15 +318,15 @@ function appendNutritionTotals(totals, day) {
   totals.append(nutritionMinorLine(day, hasEntries));
 }
 
-// Zucker and Salz as one slim line (#4300); each value keeps its own "nicht erfasst", and "unvollständig" stands
-// once on the right when either value is only a partial sum.
+// Zucker, Ballaststoffe and Salz as one slim line (#4300); each value keeps its own "nicht erfasst", and "unvollständig" stands
+// once on the right when any value is only a partial sum.
 function nutritionMinorLine(day, hasEntries) {
   const line = h("div", "nutrition-minor-line");
   let partial = false;
-  for (const [label, key] of [["Zucker", "sugar_g"], ["Salz", "salt_g"]]) {
+  for (const [index, [label, key]] of [["Zucker", "sugar_g"], ["Ballaststoffe", "fiber_g"], ["Salz", "salt_g"]].entries()) {
     const read = nutritionTotalValue(key, "g", day, hasEntries);
     partial ||= read.partial;
-    line.append(h("span", null, `${key === "salt_g" ? " · " : ""}${label} `, read.value));
+    line.append(h("span", null, `${index ? " · " : ""}${label} `, read.value));
   }
   if (partial) line.append(h("span", "nutrition-minor-partial", "unvollständig"));
   return line;
@@ -492,7 +492,7 @@ function nutritionChartDayRow(day, scale, goal = null) {
     bars, nutritionChartBalance(day.balance_kcal, goal, day.end_date ? null : day.date));
 }
 
-const NUTRITION_WEEK_MACROS = [["Kohlenhydrate", "carbs_g"], ["Protein", "protein_g"], ["Fett", "fat_g"], ["Zucker", "sugar_g"], ["Salz", "salt_g"]];
+const NUTRITION_WEEK_MACROS = [["Kohlenhydrate", "carbs_g"], ["Protein", "protein_g"], ["Fett", "fat_g"], ["Zucker", "sugar_g"], ["Ballaststoffe", "fiber_g"], ["Salz", "salt_g"]];
 
 // One stat tile of Verlauf's cards: label, value, a small line; a missing value says so.
 function nutritionStatTile(label, value, unit, note, signed = false) {
@@ -501,10 +501,10 @@ function nutritionStatTile(label, value, unit, note, signed = false) {
   return h("div", "stat-tile", h("span", null, label), number, note ? h("small", null, note) : null);
 }
 
-// "Makros" as tiles; Zucker and Salz only when logged on any day of the period (#3704).
+// "Makros" as tiles; Zucker, Ballaststoffe and Salz only when logged on any day of the period (#3704).
 function nutritionMacroCard(week) {
   const tiles = NUTRITION_WEEK_MACROS
-    .filter(([, key]) => !["sugar_g", "salt_g"].includes(key) || week.averages[key].days > 0)
+    .filter(([, key]) => !["sugar_g", "fiber_g", "salt_g"].includes(key) || week.averages[key]?.days > 0)
     .map(([label, key]) => nutritionStatTile(label, week.averages[key].value, "g", `an ${week.averages[key].days} von ${week.days.length} Tagen`));
   return h("section", { className: "analysis-chart-card", dataset: { verlaufCard: "macros" } }, verlaufHead("Makros", `${verlaufPeriod().label} · Ø pro Tag`), h("div", "stat-tiles", tiles));
 }

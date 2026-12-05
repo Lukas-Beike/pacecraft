@@ -44,6 +44,7 @@ class NutritionCompositionTests(unittest.TestCase):
                 "protein_g": 10,
                 "fat_g": 5,
                 "sugar_g": 12,
+                "fiber_g": 5,
                 "salt_g": 1.2,
             }
         )
@@ -51,9 +52,10 @@ class NutritionCompositionTests(unittest.TestCase):
         day = entry["meal_date"]
         summary = self.service.sync_status.get_day_summary(day)
         self.assertEqual(summary["total_sugar_g"], 6)
+        self.assertEqual(summary["total_fiber_g"], 2.5)
         self.assertEqual(summary["total_salt_g"], 0.6)
         self.library.product_catalog.update_product(
-            product["id"], {"sugar_g": 20, "salt_g": 2}
+            product["id"], {"sugar_g": 20, "fiber_g": 9, "salt_g": 2}
         )
         self._make_service()
         self.assertEqual(
@@ -62,10 +64,15 @@ class NutritionCompositionTests(unittest.TestCase):
         self.service.log_meal({"description": "Unknown nutrients", "kcal": 100})
         summary = self.service.sync_status.get_day_summary(day)
         self.assertIsNone(summary["total_sugar_g"])
+        self.assertIsNone(summary["total_fiber_g"])
         self.assertIsNone(summary["total_salt_g"])
-        self.assertEqual(summary["known_intake_totals"], {"sugar_g": 6, "salt_g": 0.6})
+        self.assertEqual(
+            summary["known_intake_totals"],
+            {"sugar_g": 6, "fiber_g": 2.5, "salt_g": 0.6},
+        )
         empty = self.service.sync_status.get_day_summary("2026-09-23")
         self.assertIsNone(empty["total_sugar_g"])
+        self.assertIsNone(empty["total_fiber_g"])
 
     def test_database_intake_uses_frozen_ingredients_and_partial_components(self):
         self.library.food_database.resolve = Mock(
@@ -79,6 +86,7 @@ class NutritionCompositionTests(unittest.TestCase):
                     "protein_g": 10,
                     "fat_g": 5,
                     "sugar_g": 8,
+                    "fiber_g": 2,
                     "salt_g": 1,
                 },
             }
@@ -117,7 +125,11 @@ class NutritionCompositionTests(unittest.TestCase):
         summary = self.service.sync_status.get_day_summary("2026-09-24")
         self.assertIsNone(summary["total_sugar_g"])
         self.assertIsNone(summary["total_salt_g"])
-        self.assertEqual(summary["known_intake_totals"], {"sugar_g": 6, "salt_g": 0.8})
+        self.assertIsNone(summary["total_fiber_g"])
+        self.assertEqual(
+            summary["known_intake_totals"],
+            {"sugar_g": 6, "fiber_g": 1.5, "salt_g": 0.8},
+        )
 
     def test_composite_salt_sugar_scale_with_template_portions_and_week_coverage(self):
         product = self.library.product_catalog.save_product(
@@ -130,9 +142,20 @@ class NutritionCompositionTests(unittest.TestCase):
                 "protein_g": 10,
                 "fat_g": 5,
                 "sugar_g": 0,
+                "fiber_g": 4,
                 "salt_g": 2,
             }
         )
+        no_fiber = self.library.product_catalog.save_product(
+            {
+                "name": "No fibre",
+                "basis_amount": 100,
+                "basis_unit": "g",
+                "kcal": 100,
+                "sugar_g": 10,
+            }
+        )
+        self.service.log_product(no_fiber["id"], 100, "g", meal_date="2026-09-22")
         template = self.library.save_template(
             {
                 "name": "Synthetic meal",
@@ -150,9 +173,21 @@ class NutritionCompositionTests(unittest.TestCase):
         self.service.log_template(template["id"], 0.5, meal_date="2026-09-23")
         summary = self.service.sync_status.get_day_summary("2026-09-23")
         self.assertEqual(summary["total_sugar_g"], 0)
+        self.assertEqual(summary["total_fiber_g"], 1)
         self.assertEqual(summary["total_salt_g"], 0.5)
+        self.assertIsNone(
+            self.service.sync_status.get_day_summary("2026-09-22")["total_fiber_g"]
+        )
+        # The range read behind the MCP read_nutrition carries the same totals.
+        by_date = {
+            day["date"]: day
+            for day in self.service.get_range_summary("2026-09-22", "2026-09-23")
+        }
+        self.assertEqual(by_date["2026-09-23"]["total_fiber_g"], 1)
+        self.assertIsNone(by_date["2026-09-22"]["total_fiber_g"])
         week = self.service.sync_status.get_week_summary(28)
-        self.assertEqual(week["averages"]["sugar_g"], {"value": 0, "days": 1})
+        self.assertEqual(week["averages"]["fiber_g"], {"value": 1, "days": 1})
+        self.assertEqual(week["averages"]["sugar_g"], {"value": 5, "days": 2})
         self.assertEqual(week["averages"]["salt_g"], {"value": 0.5, "days": 1})
 
     def test_composite_components_resolve_and_freeze_mixed_sources(self):
