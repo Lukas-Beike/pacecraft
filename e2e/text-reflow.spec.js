@@ -70,7 +70,7 @@ test("@responsive pages do not scroll horizontally at 200 % text size", async ({
 // that would fit on its own line. The check reads boxes, not pixels, so a hidden clip is found too.
 const WHOLE_SCREENS = [
   "more/app", "more/profile", "more/equipment", "more/connections", "more/coach", "more/operations",
-  "plan/season", "nutrition/products", "nutrition/diary", "analysis/records",
+  "plan/season", "nutrition/products", "nutrition/diary", "analysis/running",
 ];
 
 // Small helpers, installed once in the page so each check below stays short.
@@ -155,6 +155,8 @@ test("@responsive whole screens keep their controls and words intact at 200 % te
   await page.waitForFunction(() => state.initialStateLoaded);
   await page.evaluate(() => document.documentElement.style.setProperty("font-size", "200%", "important"));
   const found = {};
+  // A renamed route falls back to the default view, which then gets measured instead (#4598, #4636).
+  expect(await page.evaluate((list) => list.filter((route) => !Object.hasOwn(AppNavigation.routes, route)), WHOLE_SCREENS)).toEqual([]);
   for (const route of WHOLE_SCREENS) {
     await page.evaluate((target) => AppRouter.navigate(target, { historyMode: "replace" }), route);
     await page.waitForTimeout(600);
