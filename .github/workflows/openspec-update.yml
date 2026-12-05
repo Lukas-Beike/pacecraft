@@ -36,6 +36,12 @@ jobs:
         run: bash .github/scripts/npm_ci_retry.sh
       - name: Regenerate OpenSpec skills
         run: npm run openspec -- update
+      # OpenSpec 2.2 also writes a router skill, its own entry point. This
+      # repository routes through .agents/skills/README.md and the openspec-*
+      # workflows, so the router stays out of the update and the allow-list below
+      # stays as it was (#4599).
+      - name: Drop the generated router skill
+        run: rm -rf .agents/skills/openspec
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
