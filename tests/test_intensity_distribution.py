@@ -263,13 +263,12 @@ class EstimatorTests(unittest.TestCase):
             patch("backend.planning.planned_unit_load.resolve_reader"),
             patch(
                 "backend.planning.planned_unit_load.unit_thresholds",
-                side_effect=lambda row, *_: (
-                    OWN_RUN
-                    if row["sport"] == "Run"
-                    else INDOOR_RIDE
-                    if row.get("environment") == "indoor"
-                    else OWN_RIDE
-                ),
+                side_effect=lambda row, *_: {
+                    ("Run", None): OWN_RUN,
+                    ("Run", "outdoor"): OWN_RUN,
+                    ("Run", "indoor"): OWN_RUN,
+                    ("Ride", "indoor"): INDOOR_RIDE,
+                }.get((row["sport"], row.get("environment")), OWN_RIDE),
             ),
         ):
             self.assertEqual(
