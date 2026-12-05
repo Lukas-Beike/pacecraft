@@ -198,6 +198,10 @@ class ThreadModelRuleHookTests(unittest.TestCase):
                 ("claude-haiku-5-5", effort(""), 2),
                 (None, thought("max"), 2),
                 ("claude-haiku-5-5", [{"id": "mode", "value": "ultrathink"}], 2),
+                # Padding around a level word does not hide it, under any id.
+                ("claude-haiku-5-5", [{"id": "mode", "value": " xhigh "}], 2),
+                ("claude-haiku-5-5", {"reasoningEffort": "\tMax\n"}, 2),
+                ("claude-haiku-5-5", effort(" high "), 0),
             ):
                 with self.subTest(tool=build.__name__, model=model, options=options):
                     result = run_hook(build(model, options), rule)
@@ -206,6 +210,8 @@ class ThreadModelRuleHookTests(unittest.TestCase):
                         # The cap-only text, not the lane models of a launch.
                         self.assertIn("may use any model", result.stderr)
                         self.assertNotIn("New threads must use", result.stderr)
+                        if model == "claude-haiku-5-5" and "ultrathink" in str(options):
+                            self.assertIn("above the high cap", result.stderr)
         # The plain calls carry no selection: a delegation without a target and a
         # read of a thread's configuration pass; a malformed selection is refused.
         for tool, tool_input, code in (

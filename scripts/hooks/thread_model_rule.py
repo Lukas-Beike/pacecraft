@@ -62,10 +62,10 @@ def _effort(options):
     else:
         pairs = [(None, options)]
     levels = [
-        str(value).lower()
+        str(value).strip().lower()
         for name, value in pairs
         if value is not None
-        and (name in EFFORT_OPTIONS or str(value).lower() in ABOVE_CAP)
+        and (name in EFFORT_OPTIONS or str(value).strip().lower() in ABOVE_CAP)
     ]
     unknown = next((level for level in levels if level not in EFFORTS), None)
     return (
@@ -105,12 +105,12 @@ def requested(tool_name, tool_input):
 
 def cap_violation(effort):
     """The effort rule every model and every tool shares."""
+    if effort in ABOVE_CAP:
+        return f"effort {effort} is above the {CAP} cap"
     if effort is not None and effort not in EFFORTS:
         return (
             f"effort {effort!r} is not a known level (use one of {', '.join(EFFORTS)})"
         )
-    if effort is not None and EFFORTS.index(effort) > EFFORTS.index(CAP):
-        return f"effort {effort} is above the {CAP} cap"
     return None
 
 
