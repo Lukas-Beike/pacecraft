@@ -1188,6 +1188,8 @@ function showZoneReceipt(message, changes, { hints = [], previews = [] } = {}) {
       try {
         await api("/api/change-history/undo-batch", { method: "POST", body: JSON.stringify({ changes: batch }) });
         receipt.replaceChildren(h("p", null, "Zurückgenommen."));
+        // The receipt no longer shows its previews; the zone page may list them again.
+        receiptPreviewHashes = new Set();
         await reloadZonesAndThresholds();
       } catch (error) {
         setSaving(undo, false);
