@@ -85,12 +85,17 @@ FIXTURES = "tests/fixtures/"
 NAMED_FIXTURES = frozenset({"tests/fixtures/quality_baseline.json"})
 # Tests that reach their subject only through server.py's wiring follow these
 # modules and their direct imports: the diagnostics report imports each
-# section's producer, the nutrition wiring builds the energy block (#4557).
+# section's producer, the wiring modules build those reached through the app
+# context (#4557).
 WIRED_SUBJECTS = {
     "test_prod_checks": (
         "backend.diagnostics.report",
         "backend.diagnostics.wiring",
         "backend.nutrition.wiring",
+        "backend.nutrition.diary",
+        "backend.sync.garmin_wiring",
+        "backend.performance.wiring",
+        "backend.coach.tool_wiring",
     ),
 }
 # Tests that check tracked files across the repository (line endings, guidance
@@ -353,7 +358,9 @@ def select_modules(
         else {fixture.split("/")[0] for fixture in fixtures}
     )
     for path, (exact, dotted) in needles.items():
-        if path.endswith(".py") or not path.startswith("backend/"):
+        if path.endswith(".py") or not (
+            path.startswith("backend/") or path in NAMED_FIXTURES
+        ):
             continue
         for source in sources.values():
             if not source.path.startswith("tests/") and any(

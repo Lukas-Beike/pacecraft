@@ -269,6 +269,9 @@ class SelectModulesTests(unittest.TestCase):
             "backend/nutrition/wiring.py",
             "backend/diagnostics/report.py",
             "backend/sync/wahoo_weight_push.py",
+            "backend/sync/garmin_change_check.py",
+            "backend/nutrition/sync_status.py",
+            "backend/coach/mcp_writes.py",
         ):
             with self.subTest(path=path):
                 modules, _reason = changed_tests.select_modules([path])
@@ -281,6 +284,8 @@ class SelectModulesTests(unittest.TestCase):
         modules, _reason = changed_tests.select_modules([baseline])
         self.assertIsNotNone(modules)
         self.assertIn("test_quality_baseline", modules)
+        # check_changed.py names it; its test reads the baselined files.
+        self.assertIn("test_check_changed", modules)
         self.assertNotIn("test_coach_dialogue", modules)
         self.assertLess(len(modules), 20)
 
