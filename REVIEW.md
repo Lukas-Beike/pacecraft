@@ -162,7 +162,7 @@ flow rather than demanding unrelated changes or a repository-wide redesign.
 ### Delivery and validation
 
 - For dependency/runtime changes, inspect direct pins and generated locks,
-  Python 3.14 compatibility, and the non-root container with persistent writable
+  Python 3.15 compatibility, and the non-root container with persistent writable
   `/data`. Runtime data and secrets must not enter images or fixtures.
 - Release changes must preserve version/tag agreement, protected PR promotion,
   and publish-time mismatch rejection. Workflow changes must preserve trusted

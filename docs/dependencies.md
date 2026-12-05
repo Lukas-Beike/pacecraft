@@ -6,7 +6,7 @@ hashes. Docker and CI install only the app/development locks with `--require-has
 the Graphify lock is used only by its separate shared development environment.
 Dependabot recognizes this `.in`/`.txt` pairing and updates both files for the
 app and development pairs. When
-regenerating locally, use Python 3.14 on Linux, the platform of Docker and CI:
+regenerating locally, use Python 3.15 on Linux, the platform of Docker and CI:
 
 ```text
 pip-compile --allow-unsafe --generate-hashes --output-file=requirements.txt requirements.in
@@ -14,7 +14,8 @@ pip-compile --allow-unsafe --generate-hashes --output-file=requirements-dev.txt 
 pip-compile --allow-unsafe --generate-hashes --strip-extras --output-file=requirements-graphify.txt requirements-graphify.in
 ```
 
-Compile the Graphify pair on Windows/Python 3.14 instead: a Linux resolution
+Compile the Graphify pair on Windows/Python 3.14 instead (its `tree-sitter` and
+`pyyaml` pins have no 3.15 wheels yet): a Linux resolution
 drops the Windows-only `pywin32` pin that `mcp` needs, and a hash-only Windows
 setup then fails. Dependabot therefore ignores the direct Graphify requirements
 `graphifyy` and `pywin32` (#2554): when `python scripts/prepare_worktree.py`

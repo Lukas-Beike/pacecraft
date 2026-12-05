@@ -93,7 +93,7 @@ PINNED: Final[dict[str, tuple[tuple[int, ...], str]]] = {
     ),
     "canonical.domain_records": (
         (28,),
-        "c6641d6b54e9d806f0dd1ff01b8974008ceaa0bc24616794bb2417371d05641b",
+        "264579359352f09cae533a39b0fe13f62760c34993001ef84624db2cc32b722f",
     ),
     "canonical.local_time": (
         (13, 14, 21, 28, 8, 2),

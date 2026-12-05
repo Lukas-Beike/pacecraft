@@ -63,6 +63,9 @@ COACH_READ_ONLY_FIELDS = frozenset(
 LT1_FIELDS = (FIRST_THRESHOLD_FIELD, FIRST_THRESHOLD_ORIGIN_FIELD)
 # Added to a profile PATCH response that stored an unusual LT1.
 FIRST_THRESHOLD_HINT_FIELD = "first_threshold_hint"
+# The thresholds a profile save changes beside its fields, and their receipt (#4524).
+THRESHOLDS_FIELD = "thresholds"
+THRESHOLD_RECEIPT_FIELD = "threshold_receipt"
 
 
 def _without_lt1(profile: Mapping[str, Any]) -> dict[str, Any]:
@@ -459,10 +462,13 @@ class ProfileService:
         mutation_coordinator: Any,
         run_lthr_on: Callable[[date | None], float | None] = lambda _day: None,
         first_thresholds: Callable[[], Any] | None = None,
+        threshold_change: Callable[[], Any] | None = None,
     ):
         self.mutation_coordinator = mutation_coordinator
         # The dated LT1 store a profile edit of the LT1 writes to (#4522).
         self._first_thresholds = first_thresholds
+        # The threshold change use case a profile save hands its thresholds to (#4524).
+        self._threshold_change = threshold_change
         self._manager = manager
         self._profile_repository = profile_repository
         self._key_value_repository = key_value_repository
@@ -639,27 +645,50 @@ class ProfileService:
 
         A changed ``first_threshold_hr`` or origin is the run LT1 from today in the
         dated store (#4522); the response adds ``first_threshold_hint`` when that
-        value is unusual.
+        value is unusual. ``thresholds`` go to the threshold change use case in
+        the same transaction (#4524); its receipt is ``threshold_receipt``, with
+        its own undo batch apart from the profile's change.
         """
         if not isinstance(changes, dict):
             raise AppError(400, "Die Profiländerung muss ein Objekt sein.")
+        changes = dict(changes)
+        thresholds = changes.pop(THRESHOLDS_FIELD, None)
         with self.mutation_coordinator, self._manager.unit_of_work() as db:
             current = self.get_from_db(db)
             hint = self._save_first_threshold(db, changes, current)
-            saved = self.save_in_transaction({**current, **changes}, db)
+            saved: dict[str, Any] = self.save_in_transaction({**current, **changes}, db)
+            if thresholds is not None:
+                saved = {
+                    **self.get_from_db(db),
+                    THRESHOLD_RECEIPT_FIELD: self._changer().change(db, thresholds),
+                }
             return {**saved, FIRST_THRESHOLD_HINT_FIELD: hint} if hint else saved
+
+    def _changer(self) -> Any:
+        if self._threshold_change is None:
+            raise AppError(503, "Die Schwellen sind nicht verfügbar.")
+        return self._threshold_change()
 
     def set_first_threshold(self, bpm: str, origin: str) -> dict[str, str]:
         """Store a run LT1 (bpm) with its origin from today in the dated store."""
         with self.mutation_coordinator, self._manager.unit_of_work() as db:
             changes = {FIRST_THRESHOLD_FIELD: bpm, FIRST_THRESHOLD_ORIGIN_FIELD: origin}
-            self._save_first_threshold(db, changes, self.get_from_db(db))
+            self._save_first_threshold(db, changes, self.get_from_db(db), adopted=True)
             return self.get_from_db(db)
 
     def _save_first_threshold(
-        self, db: Any, changes: Mapping[str, Any], current: Mapping[str, str]
+        self,
+        db: Any,
+        changes: Mapping[str, Any],
+        current: Mapping[str, str],
+        *,
+        adopted: bool = False,
     ) -> str:
-        """Store a changed run LT1 of ``changes`` from today; returns its hint."""
+        """Store a changed run LT1 of ``changes`` from today; returns its hint.
+
+        An edit goes through the threshold change use case (#4524); an adopted
+        estimate still goes to the dated store until #4518 moves it there.
+        """
         if not {FIRST_THRESHOLD_FIELD, FIRST_THRESHOLD_ORIGIN_FIELD} & set(changes):
             return ""
         merged = _origin_after_edit({**current, **changes}, current)
@@ -667,12 +696,18 @@ class ProfileService:
         _normalize_first_threshold(value, strict=True)
         if all(value[key] == current.get(key, "") for key in LT1_FIELDS):
             return ""
-        if self._first_thresholds is None:
-            raise AppError(503, "Die erste Schwelle ist nicht verfügbar.")
-        saved = self._first_thresholds().save_in_transaction(
+        bpm = first_threshold_bpm(value[FIRST_THRESHOLD_FIELD])
+        origin = value[FIRST_THRESHOLD_ORIGIN_FIELD]
+        if adopted:
+            if self._first_thresholds is None:
+                raise AppError(503, "Die erste Schwelle ist nicht verfügbar.")
+            saved = self._first_thresholds().save_in_transaction(
+                db, Sport.RUN, bpm, origin
+            )
+            return str(saved["hint"])
+        receipt = self._changer().change(
             db,
-            Sport.RUN,
-            first_threshold_bpm(value[FIRST_THRESHOLD_FIELD]),
-            value[FIRST_THRESHOLD_ORIGIN_FIELD],
+            {Sport.RUN.value: {"lt1_hr": bpm}},
+            lt1_origin=origin or ORIGIN_MEASURED,
         )
-        return str(saved["hint"])
+        return str(next(iter(receipt["hints"]), ""))

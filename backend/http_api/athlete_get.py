@@ -288,8 +288,12 @@ class AthleteGetRoutes:
         input has not arrived counts 0 so far and is named in `pending_parts`,
         an unknown part stays null, #3494); `own` stays on its
         latest 28-day window, named by `window_days`; the first three also with
-        `errors_kcal` per window and `mean_error_kcal` over the shared windows,
-        and `split` (`resting_kcal`, `neat_kcal`, `sport_kcal`, `tef_kcal`, and
+        `errors_kcal` per window and `mean_error_kcal` over the shared windows
+        (`window_basis` lists each window oldest first: `end`, `days`,
+        `complete_days`, `flagged_days`, `weighins`, `adaptive_tdee_kcal` with
+        its band or `insufficient`, `stable`, the stores' `deficit_kcal` with
+        its band, and per source `total_kcal` and the signed `error_kcal`,
+        whose absolute values `errors_kcal` holds, #4558), and `split` (`resting_kcal`, `neat_kcal`, `sport_kcal`, `tef_kcal`, and
         `shared` with `neat`, `sport`, `tef` true for each part every row
         computes alike; null until
         known); null without a basis; `own` also has `resting_implausible`, true

@@ -6,7 +6,7 @@ recipe in [docs/dependencies.md](../../../../docs/dependencies.md).
 1. Record old/new versions and inspect upstream release notes and migration
    guidance. Search actual imports and call sites, including startup, tests, and
    browser consumers. Separate required code changes from optional features.
-2. Check Python 3.14, SQLCipher/encrypted startup, platform wheels, transitive
+2. Check Python 3.15, SQLCipher/encrypted startup, platform wheels, transitive
    changes, licenses, and any Node/browser constraints relevant to the package.
    A successful resolver does not establish runtime compatibility.
 3. Change direct pins in `requirements.in` or `requirements-dev.in` and regenerate

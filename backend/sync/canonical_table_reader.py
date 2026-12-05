@@ -491,7 +491,18 @@ def _zone_configuration(row: Mapping[str, Any]) -> ZoneConfiguration:
         model=details.get(canonical_domain_store.ZONE_MODEL_KEY),
         threshold_origin=_threshold_origin(row, details),
         garmin_limits=_garmin_limits(row, details),
+        threshold_estimate=_threshold_estimate(row, details),
     )
+
+
+def _threshold_estimate(
+    row: Mapping[str, Any], details: Mapping[str, Any]
+) -> tuple[tuple[str, str], ...] | None:
+    """The adopted estimate's method and window of a local threshold (#4524)."""
+    found = details.get(canonical_domain_store.ZONE_ESTIMATE_KEY)
+    if row["provider"] is not None or not isinstance(found, Mapping) or not found:
+        return None
+    return tuple(sorted((str(key), str(value)) for key, value in found.items()))
 
 
 def _garmin_limits(row: Mapping[str, Any], details: Mapping[str, Any]) -> bool:

@@ -75,7 +75,7 @@ class CoachTurnUndoService:
                 )
             now = self._now()
             unlinked = self._restore_snapshots(db, turn_id, snapshots, now)
-            history_undo.apply_many(db, changes)
+            undone = history_undo.apply_many(db, changes)
             summary = {**summary, "undone_at": now}
             coach_store.merge_command_receipt(
                 db, turn_id, {"change_summary": summary}, now, only=(), repair=False
@@ -84,7 +84,7 @@ class CoachTurnUndoService:
             "status": "undone",
             "client_turn_id": turn_id,
             "coach_changes": summary,
-            "remote_untouched": True,
+            "remote_untouched": all(item["remote_untouched"] for item in undone),
         }
         if unlinked:
             # A removal a sync already carried comes back unsynced (#4438).
