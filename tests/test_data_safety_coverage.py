@@ -220,8 +220,6 @@ KV_EXPORT_DISPOSITION: dict[str, str] = {
     "activity_routes": "exported",
     "activity_routes_state": "exported",
     "session_analysis_state": "exported",
-    "session_focus_backfill_state": "exported",
-    "profile_weekly_plan_removal_state": "exported",
     "session_rebundle_state": "exported",
     "canonical_backfill_state": "exported",
     "equipment:": "exported",

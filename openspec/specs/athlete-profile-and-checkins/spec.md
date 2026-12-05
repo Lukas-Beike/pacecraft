@@ -27,7 +27,7 @@ The system SHALL persist the known profile fields with normalized bounded text, 
 
 #### Scenario: Retired weekly plan
 - **WHEN** a stored profile, or a database restored from an older backup, still carries the retired `weekly_plan` field
-- **THEN** profile reads and saves ignore it, and a one-time versioned stage of the canonical backfill worker deletes that one key from the stored profile (status only in diagnostics); a restored older backup runs the stage again.
+- **THEN** profile reads and saves ignore it, and the next profile save stores the profile without it (#4639).
 
 #### Scenario: Default values
 - **WHEN** no profile is stored
@@ -57,7 +57,6 @@ Evidence:
 - `backend/athlete/profile.py:ProfileService.get_from_db`
 - `backend/athlete/profile.py:timezone_name`
 - `backend/performance/local_tss.py:trimp_sex`
-- `backend/sync/profile_weekly_plan_removal.py`
 - `tests/test_athlete_clock.py:test_invalid_profile_timezone_uses_existing_default`
 - `tests/test_athlete_clock.py:test_local_date_advances_across_dst_midnight`
 - `tests/test_athlete_clock.py:test_local_date_is_stable_across_utc_midnight`
@@ -76,7 +75,6 @@ Evidence:
 - `tests/test_characterization_recovery.py:test_sleep_target_bounds_and_falsy_zero_target`
 - `tests/test_local_date.py:test_iso_date_prefix_parses_dates_timestamps_and_legacy_values`
 - `tests/test_local_tss.py:test_unknown_sex_takes_the_assumed_male_constants`
-- `tests/test_profile_weekly_plan_removal.py`
 
 ### Requirement: AP2 Partial profile edits and optimistic Coach conflicts
 The system SHALL preserve unsubmitted profile fields on the profile patch API and require exact expected field values for a Coach batch, with atomic rejection of stale or invalid batches.

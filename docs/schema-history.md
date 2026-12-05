@@ -125,20 +125,26 @@ Schema version 9 stores sports in the canonical vocabulary (`sport` such as `rid
 ## One-time upgrade stages
 
 A one-time stage runs once after the release that introduced it and records
-that it ran. It is retired (code, registration and this row) when the baseline
-release above is newer than the release that introduced it: every database the
-code still opens, and every restorable backup, already passed it. Until then it
-stays, because an older database or backup of a kept release must still get it.
-Each stage registered in `extra_followups` of `server.py` has one row; a stage
-due for retirement stays listed as `due` until its code is removed (#4603).
+that it ran. A stage that carries a version runs again after a version bump, so
+the release that counts is the one that introduced its current version. It is
+retired (code, registration, diagnostic block and this row) when the baseline
+release above is newer than that release: every database the code still opens
+(the baseline or later) was written by a release that had it, so it had its
+chance to run. Until then it stays, because a database of a kept release must
+still get it. An older backup is opened with the baseline release first, which
+runs the stages; wait there until the diagnostics show them complete before
+upgrading further. Each stage
+registered in `extra_followups` of `server.py` has one row; a stage due for
+retirement stays listed as `due` until its code is removed (#4603). The session
+focus backfill and the profile weekly plan removal (both before 2.0.5) were
+retired this way (#4639); their state keys stay in an existing database as
+unused rows.
 
 <!-- one-time-stages -->
 | Stage | Introduced | Status |
 | --- | --- | --- |
-| `SessionFocusBackfill` | 2.0.1 | due |
-| `ProfileWeeklyPlanRemoval` | 2.0.1 | due |
-| `RatingBackfillRemoval` | 2.1.1 | kept |
-| `SessionRebundle` | 2.0.4 | due |
+| `RatingBackfillRemoval` | 2.1.62 | kept |
+| `SessionRebundle` | 2.0.7 | kept |
 | `GarminThresholdStore` | 2.2.30 | kept |
 | `FirstThresholdSeed` | 2.2.60 | kept |
 | `CapOriginBackfill` | 2.2.61 | kept |

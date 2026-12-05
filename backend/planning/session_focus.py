@@ -384,48 +384,6 @@ def carry_focus(target: dict[str, Any], source: Mapping[str, Any]) -> None:
     target.update({key: candidate[key] for key in FOCUS_KEYS if key in candidate})
 
 
-def _unambiguous_focus(
-    unit: Mapping[str, Any], estimate: WorkoutEstimate | None
-) -> str | None:
-    """The derived focus when its sources agree, else ``None``.
-
-    A focus from the parsed steps stands unless the text names only other foci;
-    without steps the text must name exactly one focus.
-    """
-    sport = planned_sport_environment(unit)[0]
-    candidates = _keyword_candidates(unit, sport)
-    stepped = None if sport is Sport.STRENGTH else _step_focus(estimate)
-    if stepped is not None:
-        return stepped if not candidates or stepped in candidates else None
-    return candidates[0] if len(candidates) == 1 else None
-
-
-def unambiguous_values(
-    unit: Mapping[str, Any], estimate: WorkoutEstimate | None = None
-) -> dict[str, str]:
-    """Focus fields a unit lacks that can be derived without doubt.
-
-    Only keys not yet stored are returned: the focus (sport with a focus
-    vocabulary) and, for strength, the intensity (from the structure, else from
-    exactly one named level). Anything contested stays a suggestion.
-    """
-    sport = planned_sport_environment(unit)[0]
-    allowed = allowed_foci(sport)
-    values: dict[str, str] = {}
-    if allowed and _text_value(unit, FOCUS_KEY) not in allowed:
-        focus = _unambiguous_focus(unit, estimate)
-        if focus in allowed:
-            values[FOCUS_KEY] = str(focus)
-    if sport is Sport.STRENGTH and _text_value(unit, INTENSITY_KEY) not in (
-        STRENGTH_INTENSITIES
-    ):
-        named = _text_intensities(unit)
-        intensity = structure_intensity(unit) or (named[0] if len(named) == 1 else None)
-        if intensity in STRENGTH_INTENSITIES:
-            values[INTENSITY_KEY] = str(intensity)
-    return values
-
-
 def planned_intensity_factor(unit: Mapping[str, Any]) -> float | None:
     """Planned intensity as a factor; percent values above 1.5 are divided by 100."""
     value = number(unit.get("planned_intensity"))
