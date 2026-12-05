@@ -28,10 +28,12 @@ class FirstThresholdPostRoutes:
     def _adopt(self, handler: Any, _request: RouteRequest) -> None:
         """Adopt the shown first threshold estimate into the profile.
 
-        Request: JSON body `{"percent_lthr": number, "replace_measured": boolean}`.
-        `percent_lthr` is required and must equal the current estimate from
-        `GET /api/profile`; `replace_measured: true` is needed to replace a value
-        stored with origin `measured`. Or `{"step_test": string, "heart_rate_bpm":
+        Request: JSON body `{"percent_lthr": number, "replace_measured": boolean,
+        "window_weeks": 6 | 8 | 12}`. `percent_lthr` is required and must equal the
+        current estimate from `GET /api/profile`, or with `window_weeks` the one of
+        that window from `GET /api/thresholds/estimates` (#4518);
+        `replace_measured: true` is needed to replace a value stored with origin
+        `measured`. Or `{"step_test": string, "heart_rate_bpm":
         number, "replace_measured": boolean}` adopts the good LT1 of the run step
         test with that session id (#3833) in bpm (#3915);
         `heart_rate_bpm` must equal `step_test.lt1.heart_rate_bpm` of

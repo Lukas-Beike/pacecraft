@@ -104,6 +104,7 @@ every named number the code fixes. A test fails when it is out of date.
 | `DAILY_HEALTH_FIELDS` | `('steps', 'floors', 'calories')` | `backend/performance/daily_health.py` | The 7-day averaged daily totals and the energy components of one day. |
 | `DAILY_EXPENDITURE_FIELDS` | `('active_kcal', 'resting_kcal', 'total_kcal')` | `backend/performance/daily_health.py` |  |
 | `ESTIMATE_DAYS` | `60` | `backend/performance/first_threshold_estimate.py` |  |
+| `WINDOW_WEEKS` | `(6, 8, 12)` | `backend/performance/first_threshold_estimate.py` | The windows the athlete picks for every estimate method, in weeks (#4518). |
 | `MIN_SESSIONS` | `3` | `backend/performance/first_threshold_estimate.py` |  |
 | `GOOD_MIN_SESSIONS` | `5` | `backend/performance/first_threshold_estimate.py` | The estimate is good with this many sessions that agree within this spread (percentage points of the threshold HR); otherwise it is low. |
 | `GOOD_MAX_SPREAD_PCT` | `5.0` | `backend/performance/first_threshold_estimate.py` |  |
@@ -449,6 +450,9 @@ every named number the code fixes. A test fails when it is out of date.
 | `LT1_NOT_REACHED` | `'α1 blieb über 0,75. Die Stufen waren nicht schnell genug.'` | `backend/performance/step_test.py` |  |
 | `LT2_NOT_REACHED` | `'α1 blieb über 0,5. Die letzten Stufen waren nicht schnell genug oder wurden abgebrochen.'` | `backend/performance/step_test.py` |  |
 | `NO_CROSSING` | `'keine klare Kreuzung'` | `backend/performance/step_test.py` |  |
+| `DFA` | `'dfa_alpha1'` | `backend/performance/threshold_estimates.py` |  |
+| `STEADY` | `'steady_sessions'` | `backend/performance/threshold_estimates.py` |  |
+| `NO_LT1` | `'keine erste Schwelle bekannt'` | `backend/performance/threshold_estimates.py` |  |
 | `EFFORT_WINDOW_DAYS` | `90` | `backend/performance/threshold_evidence.py` | The window of the session curve records the best efforts come from. |
 | `RIDE_EFFORT_SECONDS` | `1200` | `backend/performance/threshold_evidence.py` |  |
 | `RUN_EFFORT_METRES` | `5000` | `backend/performance/threshold_evidence.py` |  |

@@ -15,14 +15,14 @@ function profileFieldText(value) {
 }
 
 // The adopted value reaches the open form even while it holds unsaved edits: only the run LT1
-// input and the estimate block change, every other edit stays.
+// input and its label change, every other edit stays.
 function applyAdoptedFirstThreshold(result) {
   const form = $("#profileForm");
   delete thresholdEdits.run.lt1_hr;
   const input = $('#firstThresholdEditor [data-threshold-field="lt1_hr"]');
   if (input && zoneSport === "run") input.value = profileFieldText(result.profile?.first_threshold_hr);
   if (state.data) state.data = { ...state.data, profile: { ...state.data.profile, ...result.profile }, first_threshold_estimate: result.first_threshold_estimate };
-  renderFirstThresholdEstimate(result.first_threshold_estimate, result.profile);
+  renderFirstThresholdStored(result.profile);
   if (state.profileDirty && form && state.profileBaseline) {
     state.profileDirty = Object.keys(determineChangedProfileFields(profileFormValues(form), state.profileBaseline)).length > 0 || Boolean(thresholdChanges());
     setDirtyIndicator("profileDirtyIndicator", state.profileDirty);
@@ -104,9 +104,8 @@ function openThresholdEditor(box) {
   for (const input of editor.querySelectorAll("[data-threshold-field]")) {
     input.value = thresholdEdits[zoneSport][input.dataset.thresholdField] ?? shown[input.dataset.thresholdField];
   }
-  // The DFA-α1 estimate and the share of LSHF belong to the run LT1.
-  if (zoneSport === "run") renderFirstThresholdEstimate(state.data?.first_threshold_estimate, state.data?.profile);
-  else $("#firstThresholdEstimate").hidden = true;
+  // The share of LSHF belongs to the run LT1.
+  if (zoneSport === "run") renderFirstThresholdStored(state.data?.profile);
   $("#firstThresholdPercent").hidden = zoneSport !== "run";
   $("#zoneEditor").hidden = true;
   editor.hidden = false;
@@ -114,19 +113,15 @@ function openThresholdEditor(box) {
   editor.querySelector("input")?.focus();
 }
 
-async function adoptFirstThreshold(event) {
-  await adoptFirstThresholdPercent(Number($("#firstThresholdEstimate").dataset.percent), event.currentTarget);
-}
-
-// The LT1 estimate block and the LT1 offer (#4135) adopt the same way.
-async function adoptFirstThresholdPercent(percent, button) {
+// The LT1 estimate row and the LT1 offer (#4135) adopt the same way; the row names its window in weeks.
+async function adoptFirstThresholdPercent(percent, button, weeks = null) {
   if (!Number.isFinite(percent) || button.disabled) return;
   const profile = state.data?.profile || {};
   const replacesMeasured = Boolean(profile.first_threshold_hr) && profile.first_threshold_origin === "measured";
   if (replacesMeasured && !(await requestConfirmation("Der gemessene Wert wird durch den Wert aus DFA-α1 ersetzt.", { title: "Gemessenen Wert ersetzen?", confirmLabel: "Ersetzen" }))) return;
   setSaving(button, true);
   try {
-    const result = await api("/api/profile/first-threshold/adopt", { method: "POST", body: JSON.stringify({ percent_lthr: percent, ...(replacesMeasured ? { replace_measured: true } : {}) }) });
+    const result = await api("/api/profile/first-threshold/adopt", { method: "POST", body: JSON.stringify({ percent_lthr: percent, ...(weeks ? { window_weeks: weeks } : {}), ...(replacesMeasured ? { replace_measured: true } : {}) }) });
     applyAdoptedFirstThreshold(result);
     invalidateContextPreview();
     const receipt = result.threshold_receipt;
@@ -137,8 +132,11 @@ async function adoptFirstThresholdPercent(percent, button) {
     if (receipt?.text) await loadZones();
   } catch (error) {
     toast(error.message, true);
-    // A changed estimate answers 409: read it again so the block and the offer show the new value (#4135).
-    if (error.status === 409) await globalThis.load?.(undefined, ["profile"]);
+    // A changed estimate answers 409: read it again so the rows and the offer show the new value (#4135).
+    if (error.status === 409) {
+      await globalThis.load?.(undefined, ["profile"]);
+      await loadThresholdEstimates();
+    }
   }
   finally { setSaving(button, false); }
 }
@@ -457,6 +455,8 @@ async function loadZones() {
     const result = await api("/api/zones");
     applyZoneData(result);
     renderZoneOverview();
+    // The estimates follow every change of the thresholds and zones.
+    void loadThresholdEstimates();
     renderZoneWarnings(result.threshold_warnings);
     // The strip follows a save or removal at once, not only the next bootstrap.
     if (state.data) state.data.threshold_warnings = result.threshold_warnings ?? null;
@@ -697,22 +697,108 @@ function thresholdBox(sport) {
   const effort = thresholdEffortNote(sport);
   if (effort) grid.append(h("p", { className: "zone-note", dataset: { thresholdNote: "effort" } }, effort));
   const foot = h("p", "zone-source", zoneEditButton("Bearbeiten", { zoneEdit: "lt1" }));
-  const sources = lt2SourceRows(sport);
-  const list = sources.length ? h("div", "lt2-sources", h("h4", null, "Quellen der Schwelle"), h("ul", null, ...sources.map((row) => lt2SourceItem(sport, row)))) : null;
-  return h("section", { className: "zone-box", dataset: { zoneBox: "thresholds" } }, heading, grid, list, foot);
+  return h("section", { className: "zone-box", dataset: { zoneBox: "thresholds" } }, heading, grid, thresholdEstimateArea(sport), foot);
 }
 
-// LT2 from Garmin beside the local estimates (#3273): DFA-α1 at 0.5 and CS/CP. Each local value
-// is adopted on its own (F8); nothing changes without the athlete's tap.
-const LT2_METRICS = { run: { main: "run_threshold_pace_seconds_per_km", hr: "run_threshold_hr_bpm" }, ride: { main: "cycling_ftp_watts", hr: "bike_threshold_hr_bpm" } };
-const LT2_SOURCE_NAMES = { dfa_alpha1: "DFA-α1", critical_speed: "Kritische Geschwindigkeit (CS)", critical_power: "Kritische Leistung (CP)" };
+// "Aus Einheiten schätzen" (#4518): the LT1 and LT2 of the sport from the sessions of one window, each
+// method with its own "Übernehmen" (each LT2 value on its own, F8); nothing changes without the athlete's tap.
+const THRESHOLD_WINDOWS = [6, 8, 12];
+let thresholdWindowWeeks = 8;
+let thresholdEstimates = null;
+let thresholdEstimateRead = 0;
 
-// The provider's LT2 value and label: the winner when a provider gives it, else a provider
-// alternative beside a local value.
-function lt2ProviderValue(item) {
-  if (item?.source_provider) return { value: item.value ?? null, label: item.source };
-  const other = item?.alternatives?.find((candidate) => candidate.source_provider);
-  return { value: other?.value ?? null, label: other?.source ?? null };
+// The newest read wins; the rows follow it.
+async function loadThresholdEstimates() {
+  const read = ++thresholdEstimateRead;
+  try {
+    const result = await api(`/api/thresholds/estimates?weeks=${thresholdWindowWeeks}`);
+    if (read === thresholdEstimateRead) thresholdEstimates = result;
+  } catch (error) {
+    if (read === thresholdEstimateRead) {
+      thresholdEstimates = null;
+      toast(error.message, true);
+    }
+  }
+  if (read === thresholdEstimateRead) refreshThresholdBox();
+}
+
+function setThresholdWindow(weeks) {
+  if (!THRESHOLD_WINDOWS.includes(weeks) || weeks === thresholdWindowWeeks) return;
+  thresholdWindowWeeks = weeks;
+  refreshThresholdBox();
+  document.querySelector('#zoneOverview [data-threshold-weeks][aria-pressed="true"]')?.focus();
+  void loadThresholdEstimates();
+}
+
+const THRESHOLD_ROW_NAMES = {
+  lt1: { dfa_alpha1: "DFA-α1 0,75", step_test: "Stufentest" },
+  lt2: { dfa_alpha1: "DFA-α1 0,5", step_test: "Stufentest", garmin: "Garmin", critical_speed: "Kritische Geschwindigkeit (CS)", critical_power: "Kritische Leistung (CP)" },
+};
+const THRESHOLD_STEADY_NAMES = { run: "Lockere Läufe am LT1-Puls", ride: "Lockere Fahrten am LT1-Puls" };
+// What a row's sessions are called: [one, many].
+const THRESHOLD_SESSION_NOUNS = { dfa_alpha1: { lt1: ["Lauf", "Läufe"], lt2: ["harter Lauf", "harte Läufe"] }, step_test: ["Test", "Tests"], steady_sessions: { run: ["Lauf", "Läufe"], ride: ["Fahrt", "Fahrten"] } };
+
+// Pure: "10.10.–03.12." for a span of days, "21.11." for one day, "" without one.
+function thresholdSpan(from, to) {
+  const day = (iso) => {
+    const [, month, date] = /^\d{4}-(\d{2})-(\d{2})/.exec(String(iso || "")) || [];
+    return date ? `${date}.${month}.` : "";
+  };
+  const [start, end] = [day(from), day(to)];
+  return start && end && start !== end ? `${start}–${end}` : end || start;
+}
+
+// Pure: the sessions and days a row rests on, or why it has no value.
+function thresholdRowBasis(sport, threshold, row) {
+  if (row.status !== "ok") return String(row.reason || "");
+  const span = thresholdSpan(row.from, row.to);
+  if (row.method === "garmin") return span ? `vom ${span}` : "";
+  if (row.durations_s) return [`Bestwerte ${lt2Duration(row.durations_s)}`, span].filter(Boolean).join(" · ");
+  const nouns = THRESHOLD_SESSION_NOUNS[row.method];
+  const [one, many] = (nouns?.[threshold] || nouns?.[sport] || nouns || []);
+  return [row.sessions == null || !one ? "" : AppFormat.plural(row.sessions, one, many), span].filter(Boolean).join(" · ");
+}
+
+// Pure: the values of a row, heart rate first; the DFA-α1 heart rate carries its cited limits (#3920, C7).
+function thresholdRowValues(row) {
+  if (row.status !== "ok") return "unbekannt";
+  const { heart_rate_bpm: heartRate, pace_seconds_per_km: pace, power_w: power } = row.values;
+  return [heartRate == null ? null : `${heartRate} bpm${lt2RangeText({ value: "heart_rate" }, row)}`, pace == null ? null : thresholdMainText("pace", pace), power == null ? null : `${power} W`].filter(Boolean).join(" · ");
+}
+
+// Pure: one row of the estimates as the list shows it; `adopt` keeps the server's request bodies, the LT2
+// ones as the values to choose from.
+function thresholdEstimateRow(sport, threshold, row) {
+  const bodies = row.adopt || [];
+  return {
+    sport,
+    threshold,
+    source: row.method,
+    name: row.method === "steady_sessions" ? THRESHOLD_STEADY_NAMES[sport] : THRESHOLD_ROW_NAMES[threshold][row.method] || row.method,
+    quality: row.quality,
+    inEffect: row.in_effect === true,
+    unknown: row.status !== "ok",
+    values: thresholdRowValues(row),
+    basis: thresholdRowBasis(sport, threshold, row),
+    window_weeks: bodies[0]?.window_weeks ?? null,
+    activity_id: bodies[0]?.activity_id ?? null,
+    adopt: threshold === "lt2" ? bodies.map((body) => ({ value: body.value, shown: body.shown, label: LT2_VALUE_LABELS[body.value](body.shown) })) : bodies,
+  };
+}
+
+function thresholdEstimateArea(sport) {
+  if (!thresholdEstimates?.sports?.[sport]) return null;
+  const switcher = h("fieldset", "segmented-control", h("legend", "sr-only", "Zeitraum"), ...THRESHOLD_WINDOWS.map((weeks) => {
+    const button = h("button", { type: "button", "aria-pressed": String(weeks === thresholdWindowWeeks), dataset: { thresholdWeeks: String(weeks) } }, `${weeks} Wochen`);
+    button.addEventListener("click", () => setThresholdWindow(weeks));
+    return button;
+  }));
+  // The rows of another window wait for their own read.
+  const groups = thresholdEstimates.weeks !== thresholdWindowWeeks ? [] : [["lt1", "Aerob (LT1)"], ["lt2", "Anaerob (LT2)"]].flatMap(([threshold, title]) => {
+    const rows = thresholdEstimates.sports[sport][threshold] || [];
+    return rows.length ? [h("h5", null, title), h("ul", { dataset: { thresholdList: threshold } }, ...rows.map((row) => thresholdEstimateItem(thresholdEstimateRow(sport, threshold, row))))] : [];
+  });
+  return h("div", { className: "lt2-sources", dataset: { thresholdEstimates: sport } }, h("h4", null, "Aus Einheiten schätzen"), switcher, ...groups);
 }
 
 function lt2Duration(seconds) {
@@ -720,14 +806,14 @@ function lt2Duration(seconds) {
   return minutes.length > 1 ? `${minutes.slice(0, -1).join(", ")} und ${minutes.at(-1)} min` : `${minutes[0]} min`;
 }
 
+const LT2_VALUE_LABELS = { heart_rate: (number) => `Herzfrequenz ${number} bpm`, pace: (number) => `Pace ${thresholdMainText("pace", number)}`, power: (number) => `Leistung ${number} W` };
+
 // Pure: the adoptable values of one local estimate, each with its label (F8).
 function lt2AdoptValues(source, estimate) {
   if (estimate?.status !== "ok") return [];
-  const values = [];
-  if (estimate.heart_rate_bpm != null) values.push({ value: "heart_rate", shown: estimate.heart_rate_bpm, label: `Herzfrequenz ${estimate.heart_rate_bpm} bpm` });
-  if (estimate.pace_seconds_per_km != null) values.push({ value: "pace", shown: estimate.pace_seconds_per_km, label: `Pace ${thresholdMainText("pace", estimate.pace_seconds_per_km)}` });
-  if (estimate.power_w != null) values.push({ value: "power", shown: estimate.power_w, label: `Leistung ${estimate.power_w} W` });
-  return values;
+  return [["heart_rate", estimate.heart_rate_bpm], ["pace", estimate.pace_seconds_per_km], ["power", estimate.power_w]]
+    .filter(([, shown]) => shown != null)
+    .map(([value, shown]) => ({ value, shown, label: LT2_VALUE_LABELS[value](shown) }));
 }
 
 // The cited limits of agreement after the value they belong to (#3920, C7): "(−24/+16)" for the DFA-α1 heart rate.
@@ -737,58 +823,19 @@ function lt2RangeText(item, estimate) {
   return range ? ` (${signed(range[0])}/${signed(range[1])})` : "";
 }
 
-function lt2EstimateBasis(source, estimate) {
-  if (source === "dfa_alpha1") return `aus ${estimate.sessions} Läufen der letzten ${estimate.window_days} Tage`;
-  // CS/CP usually lie a few percent above the sustainable threshold (athlete decision B2, #3919).
-  return `Bestwerte ${lt2Duration(estimate.durations_s || [])} aus ${estimate.window_days} Tagen · meist einige Prozent über der Dauerschwelle`;
-}
-
-// Pure: one row per LT2 source of a sport; `inEffect` marks the source whose value applies.
-function lt2SourceRows(sport, metrics = state.data?.performance?.metrics || {}, estimates = state.data?.lt2_estimates?.[sport] || {}, effective = (metric) => zoneConfigurationFor(sport, metric)) {
-  const keys = LT2_METRICS[sport];
-  if (!keys) return [];
-  const mainMetric = sport === "ride" ? "power" : "pace";
-  const origins = new Set([effective(mainMetric)?.threshold_origin, effective("heart_rate")?.threshold_origin].filter(Boolean));
-  const provider = lt2ProviderRow(metrics[keys.main], metrics[keys.hr], mainMetric, origins);
-  // A fixed order whatever the server's key order: the provider, DFA-α1, then CS or CP.
-  const sources = Object.keys(LT2_SOURCE_NAMES).filter((source) => source in estimates);
-  return [...(provider ? [provider] : []), ...sources.map((source) => lt2EstimateRow(source, estimates[source], origins))];
-}
-
-function lt2ProviderRow(main, hr, mainMetric, origins) {
-  const [first, second] = [lt2ProviderValue(main), lt2ProviderValue(hr)];
-  if (first.value == null && second.value == null) return null;
-  const texts = [first.value == null ? null : thresholdMainText(mainMetric, first.value), second.value == null ? null : `${Math.round(second.value)} bpm`];
-  const observed = main?.source_provider ? main.observed_at : null;
-  return {
-    source: "provider",
-    name: first.label || second.label,
-    values: texts.filter(Boolean).join(" · "),
-    basis: observed ? `vom ${dateLabel(String(observed).slice(0, 10))}` : "",
-    inEffect: !origins.size && Boolean(main?.source_provider),
-    adopt: [],
-  };
-}
-
-function lt2EstimateRow(source, estimate, origins) {
-  const known = estimate?.status === "ok";
-  const adopt = lt2AdoptValues(source, estimate);
-  return {
-    source,
-    name: LT2_SOURCE_NAMES[source] || source,
-    quality: known ? estimate.quality : null,
-    values: known ? adopt.map((item) => item.label.replace(/^\S+ /, "") + lt2RangeText(item, estimate)).join(" · ") : "unbekannt",
-    unknown: !known,
-    basis: known ? lt2EstimateBasis(source, estimate) : String(estimate?.reason || ""),
-    inEffect: origins.has(source),
-    adopt,
-  };
-}
-
 // The quality of a local estimate; the method name says what it is (#3297: no qualifier word).
 const LT2_QUALITY_CHIPS = { good: ["Qualität gut", "status-chip success"], low: ["Qualität mittel", "status-chip warning"] };
 
-function lt2SourceItem(sport, row) {
+// "Übernehmen" of a row that is not the value in effect: the LT1 estimate and the step test's LT1 go
+// to the first threshold, every LT2 value through its adoption with the window (#4518).
+function adoptThresholdRow(row, button) {
+  if (row.threshold === "lt2") return adoptLt2(row.sport, row, button);
+  const [body] = row.adopt;
+  if (row.source === "step_test") return adoptStepTestValue(body.step_test, { key: "lt1", adopt: { heart_rate_bpm: body.heart_rate_bpm } }, button).then(loadZones);
+  return adoptFirstThresholdPercent(Number(body.percent_lthr), button, body.window_weeks);
+}
+
+function thresholdEstimateItem(row) {
   const chips = [];
   if (LT2_QUALITY_CHIPS[row.quality]) {
     const [text, className] = LT2_QUALITY_CHIPS[row.quality];
@@ -797,9 +844,9 @@ function lt2SourceItem(sport, row) {
   if (row.inEffect) chips.push(h("span", "status-chip success", "gilt"));
   const values = h("span", { className: "lt2-source-values", dataset: row.unknown ? { unknown: "" } : {} }, row.values);
   const item = h("li", { className: "lt2-source", dataset: { lt2Source: row.source } }, h("span", "lt2-source-name", row.name, ...chips), values, h("span", "lt2-source-basis", row.basis));
-  if (row.adopt.length) {
+  if (row.adopt.length && !row.inEffect) {
     const button = h("button", { type: "button", className: "push-button" }, "Übernehmen");
-    button.addEventListener("click", () => { void adoptLt2(sport, row, button); });
+    button.addEventListener("click", () => { void adoptThresholdRow(row, button); });
     item.append(button);
   }
   return item;
@@ -849,7 +896,7 @@ function mergedLt2Receipt(shown, receipt) {
 // One value; the server asks for the second step above 5 % (F9) or before replacing an entered value.
 async function adoptLt2Value(sport, row, item, flags, shown = null) {
   try {
-    const result = await api("/api/zones/lt2/adopt", { method: "POST", body: JSON.stringify({ sport, source: row.source, value: item.value, shown: item.shown, ...(row.activity_id ? { activity_id: row.activity_id } : {}), ...flags }) });
+    const result = await api("/api/zones/lt2/adopt", { method: "POST", body: JSON.stringify({ sport, source: row.source, value: item.value, shown: item.shown, ...(row.activity_id ? { activity_id: row.activity_id } : {}), ...(row.window_weeks ? { window_weeks: row.window_weeks } : {}), ...flags }) });
     const receipt = result.threshold_receipt;
     const merged = mergedLt2Receipt(shown || { texts: [], changes: [], hints: [], previews: [] }, receipt);
     if (merged.text) showZoneReceipt(`${row.name}: ${merged.text}`, merged.changes, merged);

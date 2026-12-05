@@ -254,18 +254,35 @@ LT1_MIN_SESSIONS: Final = 3
 
 
 def output_at_heart_rate(
-    records: Sequence[Mapping[str, Any]], sport: str, heart_rate: float, today: date
+    records: Sequence[Mapping[str, Any]],
+    sport: str,
+    heart_rate: float,
+    today: date,
+    days: int = LT1_DAYS,
 ) -> float | None:
     """Run pace (s/km) or ride power (W) at a heart rate from own steady sessions.
 
     The band is the 10 bpm band of the 5 bpm bins whose centre is nearest to
-    ``heart_rate``. Each session of the last ``LT1_DAYS`` days with at least 10
-    steady minutes in it gives its time-weighted pace or power; the value is the
-    median over at least ``LT1_MIN_SESSIONS`` sessions, outdoor sessions before
-    indoor ones. None without enough sessions (athlete decision 2026-11-12, #2427).
+    ``heart_rate``. Each session of the last ``days`` (``LT1_DAYS``) with at least
+    10 steady minutes in it gives its time-weighted pace or power; the value is
+    the median over at least ``LT1_MIN_SESSIONS`` sessions, outdoor sessions
+    before indoor ones. None without enough sessions (athlete decision
+    2026-11-12, #2427).
     """
+    found = steady_output(records, sport, heart_rate, today, days)
+    return None if found is None else found[0]
+
+
+def steady_output(
+    records: Sequence[Mapping[str, Any]],
+    sport: str,
+    heart_rate: float,
+    today: date,
+    days: int = LT1_DAYS,
+) -> tuple[float, int, str, str] | None:
+    """``output_at_heart_rate`` with its basis: value, sessions, first and last day."""
     low = BIN_BPM * round((heart_rate - (BAND_BINS * BIN_BPM - 1) / 2) / BIN_BPM)
-    first = (today - timedelta(days=LT1_DAYS - 1)).isoformat()
+    first = (today - timedelta(days=days - 1)).isoformat()
     profile_key, keys = (
         ("pace_at_hr_profile", _SPEED_KEYS)
         if sport == "run"
@@ -273,7 +290,7 @@ def output_at_heart_rate(
     )
     for environment in ("outdoor", "indoor"):
         values = [
-            totals[1] / totals[0]
+            (str(row["date"]), totals[1] / totals[0])
             for row in records
             if row.get("sport") == sport
             and row.get("environment") == environment
@@ -282,8 +299,14 @@ def output_at_heart_rate(
             and (totals := _band_totals(row[profile_key], low, keys))
         ]
         if len(values) >= LT1_MIN_SESSIONS:
-            median = statistics.median(values)
-            return 1000 / median if sport == "run" else median
+            median = statistics.median(value for _, value in values)
+            days_seen = [day for day, _ in values]
+            return (
+                1000 / median if sport == "run" else median,
+                len(values),
+                min(days_seen),
+                max(days_seen),
+            )
     return None
 
 

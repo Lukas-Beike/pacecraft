@@ -172,6 +172,21 @@ class AthleteEstimateTests(unittest.TestCase):
             )
         )
 
+    def test_the_window_in_days_decides_which_sessions_count(self) -> None:
+        sessions = [session(5, 150), session(10, 153), session(41, 156)]
+        # The session 41 days back is the last day of 42 days, and just outside 41.
+        found = first_threshold_estimate(sessions, lthr_of(170.0), TODAY, 42)
+        assert found is not None
+        self.assertEqual(found.sessions, 3)
+        self.assertIsNone(first_threshold_estimate(sessions, lthr_of(170.0), TODAY, 41))
+        # 70 days back needs a window of 12 weeks; the default is 60 days.
+        old = [session(5, 150), session(10, 153), session(70, 156)]
+        self.assertIsNone(first_threshold_estimate(old, lthr_of(170.0), TODAY))
+        self.assertIsNone(first_threshold_estimate(old, lthr_of(170.0), TODAY, 56))
+        wide = first_threshold_estimate(old, lthr_of(170.0), TODAY, 84)
+        assert wide is not None
+        self.assertEqual(wide.sessions, 3)
+
     def test_low_quality_and_implausible_sessions_do_not_qualify(self) -> None:
         sessions = [
             session(5, 150),
@@ -859,6 +874,43 @@ class AdoptFlowTests(unittest.TestCase):
             self.lt1_store.in_effect()["run"],
         )
         self.assertTrue(first_threshold_estimated(stored))
+
+    def test_an_adoption_checks_the_estimate_of_the_window_it_was_shown_for(
+        self,
+    ) -> None:
+        # Four runs inside every window; two more, 65 and 70 days back, only in 12 weeks.
+        seed(self)
+        add_run(self, 65, result(144.0))
+        add_run(self, 70, result(141.0))
+        view = self.service.estimate()
+        assert view is not None
+        self.assertEqual((view["percent_lthr"], view["sessions"]), (90.0, 4))
+        wide = self.service.estimate(84)
+        assert wide is not None
+        # 141, 144, 150, 153, 153 and 156 of 170 bpm: the two middle ones are 88.2 and 90.0.
+        self.assertEqual((wide["percent_lthr"], wide["sessions"]), (89.1, 6))
+        # Without a window the 60 days of the profile read apply: today's behaviour.
+        for payload in (
+            {"percent_lthr": 89.1},
+            {"percent_lthr": 90.0, "window_weeks": 12},
+        ):
+            with self.subTest(payload), self.assertRaises(AppError) as raised:
+                self.service.adopt(payload)
+            self.assertEqual(raised.exception.status, 409)
+        self.assertEqual(self.profile.get()[FIRST_THRESHOLD_FIELD], "")
+        with self.assertRaises(AppError) as raised:
+            self.service.adopt({"percent_lthr": 89.1, "window_weeks": 5})
+        self.assertEqual(raised.exception.status, 400)
+        # 89.1 percent of 170 bpm is 151 bpm; the estimate names its window and runs.
+        self.assertTrue(
+            self.service.adopt({"percent_lthr": 89.1, "window_weeks": 12})["adopted"]
+        )
+        self.assertEqual(self.profile.get()[FIRST_THRESHOLD_FIELD], "151")
+        (entry,) = history(self)
+        self.assertEqual(
+            {"method": "dfa_alpha1", "sessions": "6", "window_days": "84"},
+            entry["fields"]["estimate"]["after"],
+        )
 
     def test_adopting_the_value_already_stored_writes_nothing(self) -> None:
         seed(self)
