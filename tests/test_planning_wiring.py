@@ -356,6 +356,10 @@ class PlanGuardBuilderTests(unittest.TestCase):
                 self.estimator.return_value.output_share,
                 kwargs["thresholds"]().output_share,
             )
+            self.assertIs(
+                self.estimator.return_value.lt1_share,
+                kwargs["thresholds"]().lt1_share,
+            )
         self.assertIs(
             self.ctx.performance.stored_curve_records,
             self.estimator.call_args.kwargs["session_records"],
