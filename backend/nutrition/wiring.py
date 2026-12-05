@@ -38,6 +38,7 @@ from backend.nutrition.energy_inputs import (
     garmin_day_steps,
     own_resting,
     recent_fat_pct,
+    session_stream_key,
     session_streams,
 )
 from backend.nutrition.energy_view import (
@@ -242,6 +243,7 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
             ),
             sessions=sessions,
             streams=session_streams,
+            stream_key=session_stream_key,
             resting=resting,
             body_fat=body_fat,
             skinfolds=lambda db, day: skinfolds.measurements_on(db, day),
