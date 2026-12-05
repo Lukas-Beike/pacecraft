@@ -397,7 +397,8 @@ Response: 200 with `pace_at_heart_rate`, the run trend of the Coach's
 environment `outdoor` and `indoor`: `status`, `heart_rate_band_bpm`,
 `sources`, `sessions` with `date`, `activity_id`, `pace_s_per_km`,
 `earlier`, `later` and `change_s_per_km`; or only `status`
-`insufficient_data` or `outside_curve_window`), and `recurring`, the
+`insufficient_data` or `outside_curve_window`; a block without a value
+carries `not_covered` with a `code` and a short `label`), and `recurring`, the
 Coach's comparisons section with each observation cut to `date`,
 `activity_id`, `name`, `source`, `steps` (`target`, `unit`, `mean`,
 `status`) and `repeat_groups`. It changes no state and calls no provider.

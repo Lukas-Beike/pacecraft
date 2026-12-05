@@ -377,12 +377,184 @@ class WeeklyProgressTests(unittest.TestCase):
         service = self._service()
         service._curve_records = lambda: reads.append(1) or []
         self.assertEqual(
-            {"status": "insufficient_data"},
+            {
+                "status": "insufficient_data",
+                "not_covered": {
+                    "code": "fewer_than_two_started_weeks",
+                    "label": "Weniger als zwei begonnene Wochen",
+                },
+            },
             service.progress({"days": 7}, "UTC")["mean_max_power"],
         )
         old = service.progress({"days": 28, "start": "2026-05-04"}, "UTC")
-        self.assertEqual({"status": "outside_curve_window"}, old["mean_max_power"])
+        outside = {
+            "status": "outside_curve_window",
+            "not_covered": {
+                "code": "outside_curve_window",
+                "label": "Zeitraum außerhalb der gespeicherten Kurven",
+            },
+        }
+        for key in ("mean_max_power", "pace_at_heart_rate", "equal_effort"):
+            self.assertEqual(outside, old[key])
         self.assertEqual([], reads)
+
+    def test_a_comparison_block_without_a_value_names_why(self):
+        def ride(day, environment="outdoor", watts=None, profile=None):
+            curve = [{"duration_seconds": 300, "watts": watts}]
+            return {
+                "date": day,
+                "sport": "ride",
+                "environment": environment,
+                "power_profile": {"status": "ok", "duration_curve": curve}
+                if profile is None
+                else profile,
+            }
+
+        def run(day, environment="outdoor", profile=None):
+            return {
+                "date": day,
+                "sport": "run",
+                "environment": environment,
+                "running_profile": {} if profile is None else profile,
+            }
+
+        speed_ok = {
+            "status": "ok",
+            "speed": [{"duration_seconds": 300, "speed_mps": 3}],
+        }
+        no_value = {"status": "insufficient_data", "speed": []}
+        # 28 days from 2026-09-07: the earlier half ends on 09-20, the later starts 09-21.
+        cases = {
+            "no_outdoor_ride": [],
+            "no_outdoor_ride_later_half": [ride("2026-09-10", watts=250)],
+            "no_outdoor_ride_earlier_half": [ride("2026-09-30", watts=250)],
+            "no_power_curve": [ride("2026-09-10", profile={}), ride("2026-09-30")],
+            "no_power_value": [
+                ride("2026-09-10", profile={"status": "insufficient_data"}),
+                ride("2026-09-30", profile={"status": "insufficient_data"}),
+            ],
+            "no_best_value_later_half": [
+                ride("2026-09-10", watts=250),
+                ride("2026-09-30", profile={"status": "ok", "duration_curve": []}),
+            ],
+        }
+        for code, records in cases.items():
+            with self.subTest(code=code):
+                block = self._progress(
+                    {"days": 28, "start": "2026-09-07", "sport": "ride"},
+                    records=records,
+                )["mean_max_power"]["ride"]["outdoor"]
+                self.assertEqual(code, block["not_covered"]["code"])
+        labels = {
+            "Keine Outdoor-Fahrt im Zeitraum": [],
+            "Keine Outdoor-Fahrt in der zweiten Hälfte": [ride("2026-09-10", watts=1)],
+        }
+        for label, records in labels.items():
+            with self.subTest(label=label):
+                block = self._progress(
+                    {"days": 28, "start": "2026-09-07", "sport": "ride"},
+                    records=records,
+                )["mean_max_power"]["ride"]["outdoor"]
+                self.assertEqual(label, block["not_covered"]["label"])
+        # A run's speed curve: none stored, no flat window outdoors, a flat one found.
+        speed = {
+            "no_outdoor_run_later_half": [run("2026-09-10", profile=speed_ok)],
+            "no_speed_curve": [run("2026-09-10"), run("2026-09-30")],
+            "no_flat_speed_window": [
+                run("2026-09-10", profile=no_value),
+                run("2026-09-30", profile=no_value),
+            ],
+        }
+        for code, records in speed.items():
+            with self.subTest(code=code):
+                block = self._progress(
+                    {"days": 28, "start": "2026-09-07", "sport": "run"},
+                    records=records,
+                )["mean_max_power"]["run"]["outdoor"]
+                self.assertEqual(code, block["not_covered"]["code"])
+        indoor = self._progress(
+            {"days": 28, "start": "2026-09-07", "sport": "run"},
+            records=[
+                run("2026-09-10", "indoor", no_value),
+                run("2026-09-30", "indoor", no_value),
+            ],
+        )["mean_max_power"]["run"]["indoor"]
+        self.assertEqual("no_speed_value", indoor["not_covered"]["code"])
+        self.assertEqual(
+            "Keine Geschwindigkeitskurve gespeichert",
+            self._progress(
+                {"days": 28, "start": "2026-09-07", "sport": "run"},
+                records=[run("2026-09-10"), run("2026-09-30")],
+            )["mean_max_power"]["run"]["outdoor"]["not_covered"]["label"],
+        )
+        # Values in both halves at no shared duration give no change either.
+        apart = [
+            ride("2026-09-10", watts=250),
+            {
+                **ride("2026-09-30"),
+                "power_profile": {
+                    "status": "ok",
+                    "duration_curve": [{"duration_seconds": 60, "watts": 400}],
+                },
+            },
+        ]
+        block = self._progress(
+            {"days": 28, "start": "2026-09-07", "sport": "ride"}, records=apart
+        )["mean_max_power"]["ride"]["outdoor"]
+        self.assertEqual("no_common_duration", block["not_covered"]["code"])
+        # The reason leads its block, so a bounded read keeps it.
+        self.assertEqual(["unit", "not_covered"], list(block)[:2])
+        # A block with a change carries no reason.
+        both = [ride("2026-09-10", watts=250), ride("2026-09-30", watts=270)]
+        block = self._progress(
+            {"days": 28, "start": "2026-09-07", "sport": "ride"}, records=both
+        )["mean_max_power"]["ride"]["outdoor"]
+        self.assertNotIn("not_covered", block)
+
+    def test_the_pace_and_effort_blocks_name_why_they_are_not_covered(self):
+        def row(day, environment="outdoor", profile=None):
+            return {
+                "date": day,
+                "sport": "run",
+                "environment": environment,
+                "pace_at_hr_profile": profile or {},
+            }
+
+        values = {"days": 28, "start": "2026-09-07", "sport": "run"}
+        for records, pace, effort in (
+            ([], "no_outdoor_run", "no_outdoor_run"),
+            (
+                [row("2026-09-10")],
+                "no_outdoor_run_later_half",
+                "no_outdoor_run_later_half",
+            ),
+            (
+                [row("2026-09-10"), row("2026-09-30")],
+                "no_pace_curve",
+                "too_few_steady_sessions",
+            ),
+            (
+                [
+                    row("2026-09-10", profile={"status": "ok"}),
+                    row("2026-09-30", profile={"status": "ok"}),
+                ],
+                "no_pace_in_band_earlier_half",
+                "too_few_steady_sessions",
+            ),
+        ):
+            with self.subTest(pace=pace):
+                result = self._progress(values, records=records)
+                outdoor = result["pace_at_heart_rate"]["run"]["outdoor"]
+                self.assertEqual(pace, outdoor["not_covered"]["code"])
+                self.assertEqual("not_covered", next(iter(outdoor)))
+                self.assertEqual(
+                    effort,
+                    result["equal_effort"]["run"]["outdoor"]["not_covered"]["code"],
+                )
+        self.assertEqual(
+            {"code": "no_indoor_run", "label": "Kein Indoor-Lauf im Zeitraum"},
+            self._progress(values)["equal_effort"]["run"]["indoor"]["not_covered"],
+        )
 
     def test_curves_can_be_skipped_inside_their_window(self):
         reads = []
