@@ -1074,6 +1074,13 @@ output.planned-move-status { display: block; }
 .planned-week-sync .planned-sync-button { position: relative; display: inline-flex; min-height: 32px; padding: 2px 12px; border-radius: 10px; font-size: .72rem; line-height: 1.2; }
 .planned-week-sync .planned-sync-button::before { content: ""; position: absolute; inset: -7px 0; }
 .planned-description { margin: 0; color: var(--muted); font-size: .8rem; line-height: 1.6; white-space: pre-wrap; }
+.planned-exercises { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: .8rem; line-height: 1.45; }
+.planned-exercises li { display: grid; gap: 1px; }
+.planned-exercises strong { color: var(--ink); font-weight: 650; }
+.planned-exercises span { color: var(--muted); }
+/* The zone key under the opened unit's profile belongs to that card: no rule, no extra inset. */
+.planned-detail-profile + .planned-zone-legend { padding: 0; border-top: 0; }
+.planned-badge.is-cap { white-space: nowrap; }
 .planned-week-totals { margin: 0; padding: 12px 16px; border-top: 1px solid var(--line); color: var(--subtle); font-size: .72rem; line-height: 1.5; }
 .planned-week-metrics[data-columns="1"] { grid-template-columns: auto minmax(0, 1fr); }
 .planned-week-metrics small { display: block; color: var(--subtle); font-size: .72rem; font-weight: 400; }
@@ -1139,22 +1146,25 @@ output.planned-move-status { display: block; }
 .planned-month-marks { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; }
 .planned-month-mark { --session-color: var(--planned-session-default); --session-on-color: var(--planned-session-default-on); width: 6px; height: 6px; overflow: hidden; border-radius: 50%; color: var(--session-on-color); background: var(--session-color); font-size: 0; }
 .planned-month-mark:is(.is-planned, .is-today) { color: var(--ink); background: none; box-shadow: inset 0 0 0 1.5px var(--session-color); }
-.planned-month-totals { margin: 8px 0 0; font-size: .85rem; font-variant-numeric: tabular-nums; }
-.planned-month-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 0; color: var(--muted); font-size: .72rem; }
+.planned-month-totals { margin: 8px 0 0; padding-inline: 16px; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.planned-month-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 0; padding: 0 16px 12px; color: var(--muted); font-size: .72rem; }
 .planned-month-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .planned-month-legend .planned-month-mark { display: inline-block; flex: none; width: 8px; height: 8px; padding: 0; }
 .planned-month-blocked { display: inline-block; width: 12px; height: 0; border-bottom: 2px solid var(--danger); }
-.planned-month-mark.is-skipped { color: var(--muted); background: none; box-shadow: inset 0 0 0 1.5px var(--line-strong); }
+.planned-month-mark.is-skipped { color: var(--muted); background: none; box-shadow: inset 0 0 0 1.5px var(--muted); }
 .planned-month-mark.is-missed { color: var(--danger-ink); background: var(--danger); box-shadow: none; }
 @media (min-width: 1100px) {
   .planned-month-row { grid-template-columns: repeat(7, minmax(0, 1fr)) 64px; }
-  .planned-month-names span:last-child, .planned-month-kw { display: block; }
-  .planned-month-kw { align-self: center; color: var(--muted); font-size: .72rem; text-align: center; }
+  .planned-month-names span:last-child { display: block; }
+  .planned-month-kw { display: grid; align-self: center; justify-items: center; gap: 2px; color: var(--muted); font-size: .72rem; text-align: center; white-space: nowrap; }
+  .planned-month-kw b { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
   .planned-month-day { min-height: 76px; justify-items: stretch; padding: 4px; }
   .planned-month-number { justify-self: center; }
   .planned-month-marks { display: grid; gap: 2px; }
   .planned-month-mark.is-missed { background: var(--danger-surface); box-shadow: inset 0 0 0 1.5px var(--danger); }
-  .planned-month-mark { width: auto; height: auto; padding: 1px 2px; border-radius: 4px; font-size: .72rem; line-height: 1.3; text-align: center; white-space: nowrap; text-overflow: ellipsis; }
+  .planned-month-mark { display: grid; place-items: center; width: auto; height: auto; min-height: 24px; padding: 1px 2px; border-radius: 4px; font-size: .72rem; line-height: 1.3; text-align: center; white-space: nowrap; text-overflow: ellipsis; }
+  /* The legend shows the pill the days show: same shape, no text. */
+  .planned-month-legend .planned-month-mark { display: inline-block; width: 24px; height: 14px; min-height: 0; padding: 0; }
 }
 .planned-detail-head { display: none; }
 .planned-detail-profile { display: grid; gap: 4px; }
@@ -2297,6 +2307,9 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .plan-check > .loading-state { margin: 0 12px 12px; }
 .plan-check-notes { margin: 0; padding: 0 12px 12px; color: var(--muted); font-size: .8rem; }
 .plan-check-notes .message-plan-note { margin-top: 0; }
+.message-plan-note.is-compact { display: flex; flex-wrap: wrap; align-items: center; }
+.message-plan-note.is-compact .analysis-info-icon { margin: -12px -8px -12px 0; }
+.message-plan-note.is-compact .analysis-info-tooltip { flex-basis: 100%; }
 .plan-check-notes .message-plan-note + .message-plan-note { margin-top: 4px; }
 .week-review-head { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px; }
 .week-review > .planned-week-figures { padding: 0 12px 10px; }

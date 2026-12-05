@@ -315,7 +315,7 @@ test("a competition's pencil and source sit beside its details, not in the summa
 });
 
 test("a planning receipt shows the plan checks' notes the write returned (#4404 G4)", () => {
-  const notes = extractFunctions("shared.js", ["groupPlanNotes", "appendPlanNotes", "weekMonday"], { AppFormat: require("../public/format.js"), document: fakeDocument() });
+  const notes = extractFunctions("shared.js", ["groupPlanNotes", "appendPlanNotes", "weekMonday", "planNoteWhen"], { AppFormat: require("../public/format.js"), document: fakeDocument() });
   const { libraryReceiptLine } = extractFunctions("plan-views.js", ["libraryReceipts", "libraryReceiptLine"], { appendPlanNotes: notes.appendPlanNotes, document: fakeDocument() });
   const status = new FakeElement("p");
   // A planning route returns the findings as the guard made them: the severity sits in the evidence.
@@ -335,6 +335,21 @@ test("a planning receipt shows the plan checks' notes the write returned (#4404 
   const plain = new FakeElement("p");
   libraryReceiptLine(plain, "w1", { text: "Eingeplant: Do 4.12." });
   assert.equal(plain.children.filter((node) => node.className?.startsWith?.("message-plan-note")).length, 0);
+});
+
+test("the Plan-Prüfung card shows one line per finding: no prefix, short dates, the basis behind an info button", () => {
+  const bound = [];
+  const notes = extractFunctions("shared.js", ["groupPlanNotes", "appendPlanNotes", "weekMonday", "PLAN_NOTE_SHORT_DATE", "planNoteInfoId", "shortPlanNoteDay", "compactPlanNote", "planNoteWhen"], { AppFormat: require("../public/format.js"), document: fakeDocument(), bindAnalysisPopover: (button, info) => bound.push([button, info]) });
+  const node = new FakeElement("div");
+  notes.appendPlanNotes(node, [{ code: "run_spike", dates: ["2099-01-03"], severity: "warning" }, { code: "back_to_back_hard", dates: ["2099-01-04", "2099-01-05"], severity: "notice" }], { compact: true });
+  const lines = node.children.filter((child) => child.className?.startsWith?.("message-plan-note"));
+  assert.equal(lines.length, 2);
+  assert.equal(textOf(lines[0]).startsWith("Warnung: Laufsprung am 03.01.i"), true);
+  assert.equal(textOf(lines[1]).startsWith("Harte Tage in Folge am 04.01., 05.01.i"), true);
+  assert.doesNotMatch(textOf(lines[1]), /Hinweis|2099|Praxisbasiert\)/);
+  // The basis is the info text, not part of the line.
+  assert.equal(bound.length, 2);
+  assert.equal(textOf(bound[1][1]), "Praxisbasiert");
 });
 
 test("the week's plan check takes each finding with its days in that week (#4404 G5)", () => {

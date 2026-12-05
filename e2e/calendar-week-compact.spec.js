@@ -359,7 +359,7 @@ test("@responsive the week review sits under a past or running week and follows 
   const review = page.locator(".planned-week .week-review");
   const labels = review.locator(".week-review-tile > small:first-child");
   // The running week: "bis heute", no change against the week before, and no plan line under the week.
-  await expect(review.locator(".week-review-head")).toHaveText(/^WochenrückblickKW \d+ · bis heute$/);
+  await expect(review.locator(".week-review-head")).toHaveText(/^Wochenrückblickbis heute$/);
   await expect(labels).toHaveText(["Plan", "Einheiten", "Zeit", "Belastung"]);
   await expect(review.locator(".week-review-tile").first()).toHaveText("Plan1 von 54 noch offen");
   await expect(review.locator(".week-review-change")).toHaveCount(0);
@@ -381,7 +381,7 @@ test("@responsive the week review sits under a past or running week and follows 
   // The past week: every tile with data, the changes, sources and positions.
   hold = null;
   await page.getByRole("button", { name: "Vorherige Woche" }).click();
-  await expect(review.locator(".week-review-head span")).toHaveText(/^KW \d+$/);
+  await expect(review.locator(".week-review-head span")).toHaveCount(0);
   await expect(labels).toHaveText(["Plan", "Einheiten", "Zeit", "Belastung", "Schlaf Ø", "HRV Ø", "Check-ins", "Besondere Einheiten", "Beschwerden"]);
   await expect(review.locator(".week-review-tile").first()).toHaveText(/^Plan5 von 6verpasst: Mi Kraft$/);
   await expect(review.locator(".week-review-change")).toHaveText(["+12 % ggü. Vorwoche", "+8 % ggü. Vorwoche", "−10 min ggü. Vorwoche", "3 → 5"]);

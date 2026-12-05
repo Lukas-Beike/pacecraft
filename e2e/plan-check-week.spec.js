@@ -34,7 +34,7 @@ test("@responsive a coming week shows what the plan checks find in it, without t
   await expect(note).toHaveClass(/is-warning/);
   // A finding without days belongs to the running week, with or without a plan there (Gitar #4498).
   await showCalendarDay(page, todayIn("UTC"));
-  await expect(page.locator(".plan-check .message-plan-note").filter({ hasText: "Hinweis: Wiederkehrende Beschwerden" })).toBeVisible();
+  await expect(page.locator(".plan-check .message-plan-note").filter({ hasText: "Wiederkehrende Beschwerden" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });

@@ -67,9 +67,21 @@ function restorePlannedEntryFocus(root, focused) {
 }
 
 // The unit's description, or a placeholder when the card body would stay empty.
-function appendPlannedDescription(details, text) {
+// A strength unit's stored text is one "Name: amount" line per exercise (strength_structure.render): such a
+// line is a row with the name leading; any other line, or text that is not lines, stays as stored.
+function plannedExerciseRows(text) {
+  const lines = String(text || "").split("\n").map((line) => line.trim()).filter(Boolean);
+  if (lines.length < 2) return null;
+  return h("ul", "planned-exercises", lines.map((line) => {
+    const split = /^([^:]{1,60}):\s+(\S.*)$/.exec(line);
+    return split ? h("li", null, h("strong", null, split[1]), h("span", null, split[2])) : h("li", null, line);
+  }));
+}
+
+function appendPlannedDescription(details, text, strength = false) {
   if (!text && details.childElementCount) return;
-  details.append(h("p", "planned-description", text || "Keine weiteren Details hinterlegt."));
+  const rows = strength ? plannedExerciseRows(text) : null;
+  details.append(rows || h("p", "planned-description", text || "Keine weiteren Details hinterlegt."));
 }
 
 // The planned steps as a list (#2447, mockup B): zone mark, duration or distance, zone, and the target
@@ -813,14 +825,21 @@ function focusChipSpec(entry) {
 
 const HR_CAP_SOURCE_LABELS = { default: "Standard", measured: "gemessen", estimated: "DFA-α1" };
 
-function hrCapChipSpec(entry) {
+// The cap as the detail names it: percent of the lactate threshold heart rate and where it comes from.
+function hrCapDetailText(entry) {
   const percent = Number(entry?.hr_cap?.percent_lthr);
   const source = HR_CAP_SOURCE_LABELS[entry?.hr_cap?.source];
   if (!Number.isFinite(percent) || !source) return null;
+  return `Herzfrequenz-Obergrenze ≤ ${AppFormat.percent(percent)} LSHF · ${source}`;
+}
+
+// The chip names only the bound and its unit, so it stays on one line; percent and origin are in the detail.
+function hrCapChipSpec(entry) {
+  const detail = hrCapDetailText(entry);
+  if (!detail) return null;
   const high = entry?.hr_cap_bpm?.high;
-  const bpm = typeof high === "number" ? high : Number.NaN;
-  const parts = [`≤ ${percent} % LSHF`, Number.isFinite(bpm) ? `${bpm} bpm` : null, source];
-  return { kind: "focus", text: parts.filter(Boolean).join(" · "), derived: false };
+  const text = typeof high === "number" && Number.isFinite(high) ? `≤ ${high} bpm` : `≤ ${AppFormat.percent(entry.hr_cap.percent_lthr)} LSHF`;
+  return { kind: "cap", text, derived: false, title: detail };
 }
 
 function appendFocusChip(root, entry) {
@@ -929,8 +948,9 @@ function plannedEntryGroups(dayEntries) {
   return groups;
 }
 
-function appendWeekMetricCell(grid, cell) {
-  grid.append(h("strong", null, cell?.value ?? "–", cell?.note ? h("small", null, cell.note) : null));
+// A planned figure that is unknown stays empty: a "–" beside a filled done value reads as "nothing planned".
+function appendWeekMetricCell(grid, cell, column) {
+  grid.append(h("strong", null, cell?.value ?? (column === "planned" ? "" : "–"), cell?.note ? h("small", null, cell.note) : null));
 }
 
 function plannedZoneLegend(days) {
@@ -959,7 +979,7 @@ function plannedWeekMetrics(planned, actual) {
   for (const [label, cells] of rows) {
     if (!columns.some((column) => cells[column])) continue;
     totals.append(h("span", null, label));
-    for (const column of columns) appendWeekMetricCell(totals, cells[column]);
+    for (const column of columns) appendWeekMetricCell(totals, cells[column], column);
   }
   return totals.childElementCount > columns.length + 1 ? totals : null;
 }
@@ -1156,8 +1176,8 @@ function plannedWeatherLabel(weather) {
   if (!hasForecast) return "";
   const temperatures = [weather.temperature_min, weather.temperature_max]
     .filter((value) => value != null && value !== "" && Number.isFinite(Number(value)))
-    .map((value) => weatherNumber(value, "°"));
-  return [weatherIconFor(weather), temperatures.join(" / ")].filter(Boolean).join(" ");
+    .map((value) => weatherNumber(value));
+  return [weatherIconFor(weather), temperatures.length ? `${temperatures.join(" / ")} °C` : ""].filter(Boolean).join(" ");
 }
 
 // Rain, wind and air details stay out of the day card; they are the tooltip/accessible name of the small weather symbol.
@@ -1388,7 +1408,7 @@ function plannedDetailHead(entry, actual, title, dateKey, status, statusLabel, w
       plannedWeatherLabel(weather),
     ].filter(Boolean).join(" · ")),
     // The library template the unit comes from (#2379).
-    entry?.template_name ? h("span", "planned-detail-line planned-detail-template", `Vorlage: ${entry.template_name}`) : null,
+    entry?.template_name && entry.template_name !== title ? h("span", "planned-detail-line planned-detail-template", `Vorlage: ${entry.template_name}`) : null,
     h("span", `planned-detail-status is-${status}`, statusLabel));
 }
 
@@ -2234,6 +2254,8 @@ function plannedEquipmentReceipt(details, head, entry, actual, { change, message
 function appendPlannedUnitBody(details, entry, dateKey, todayKey) {
   const metrics = plannedSessionMetrics(entry);
   if (metrics) details.append(metrics);
+  const cap = hrCapDetailText(entry);
+  if (cap) details.append(h("span", "planned-session-metrics", cap));
   const stepTest = entry.test_protocol === STEP_TEST_PROTOCOL;
   if (stepTest) details.append(h("p", { className: "planned-day-context planned-day-health", dataset: { stepTestNote: "" } }, STEP_TEST_PRECONDITION));
   const steps = plannedStepList(entry.workout_profile, stepTest);
@@ -2283,7 +2305,7 @@ function renderPlannedEntry(entry, dateKey, todayKey, dayContext = {}, weekHasPl
   const focusForm = actual ? null : plannedFocusForm(entry, dateKey);
   if (focusForm) details.append(focusForm);
   // With the step list, the description keeps only its free text; the stored text is unchanged (#2447).
-  appendPlannedDescription(details, steps ? plannedDescriptionText(entry.description) : libraryDescriptionText(entry.description));
+  appendPlannedDescription(details, steps ? plannedDescriptionText(entry.description) : libraryDescriptionText(entry.description), !steps && !actual && card.dataset.sport === "Kraft");
   card.append(cardSummary, details);
   // The warning and its buttons sit beside the card's details, not in the summary (WCAG 4.1.2), so they stay shown while it is closed.
   const actions = [plannedConflict(entry, dateKey), plannedGarminBlocked(entry, dateKey, todayKey, actual)].filter(Boolean);
@@ -2809,7 +2831,8 @@ function plannedMonthRow(view, weekKey, monthKey) {
   // The week's time is what was done plus what is still planned, so past weeks show theirs too.
   const times = plannedTimes(view, Array.from({ length: 7 }, (_, offset) => addDateKey(weekKey, offset)));
   const seconds = times.done + times.planned;
-  row.append(h("span", "planned-month-kw", [`KW ${isoWeekNumber(weekKey)}`, seconds > 0 ? calendarHours(seconds) : ""].filter(Boolean).join(" · ")));
+  // The ISO week on the first line, its time as h:mm on the second, as the pills in the days beside it.
+  row.append(h("span", "planned-month-kw", h("span", null, `KW ${isoWeekNumber(weekKey)}`), seconds > 0 ? h("b", null, calendarClock(seconds)) : null));
   return row;
 }
 
@@ -2903,18 +2926,18 @@ function planCheckFindingsOfWeek(findings, weekKey, thisWeek) {
 // as a planning receipt names it; without findings it says so, and a week without a plan shows no card.
 function plannedWeekChecks(weekKey, todayKey, weekHasPlan) {
   const thisWeek = weekKey === planWeekStart(todayKey);
-  const head = h("header", "week-review-head", h("h5", { id: "planCheckTitle" }, "Plan-Prüfung"), h("span", null, `KW ${isoWeekNumber(weekKey)}`));
+  const head = h("header", "week-review-head", h("h5", { id: "planCheckTitle" }, "Plan-Prüfung"));
   const card = h("section", { className: "plan-check", dataset: { planCheck: weekKey }, "aria-labelledby": "planCheckTitle" }, head, createLoadingState("Plan-Prüfung wird geladen…"));
   const session = state.sessionGeneration;
   planCheckFindings().then((findings) => {
     if (session !== state.sessionGeneration) return;
-    const notes = h("p", "plan-check-notes");
-    appendPlanNotes(notes, planCheckFindingsOfWeek(findings, weekKey, thisWeek));
+    const notes = h("div", "plan-check-notes");
+    appendPlanNotes(notes, planCheckFindingsOfWeek(findings, weekKey, thisWeek), { compact: true });
     if (!weekHasPlan && !notes.childElementCount) card.remove();
-    else card.replaceChildren(head, notes.childElementCount ? notes : h("p", "plan-check-notes", "Keine Befunde"));
+    else card.replaceChildren(head, notes.childElementCount ? notes : h("div", "plan-check-notes", "Keine Befunde"));
   }, () => {
     if (session !== state.sessionGeneration) return;
-    if (weekHasPlan) card.replaceChildren(head, h("p", "plan-check-notes", "Plan-Prüfung gerade nicht verfügbar"));
+    if (weekHasPlan) card.replaceChildren(head, h("div", "plan-check-notes", "Plan-Prüfung gerade nicht verfügbar"));
     else card.remove();
   });
   return card;
@@ -3055,7 +3078,7 @@ const weekReviewKept = (card) => [...card.querySelectorAll(":scope > :is(.week-r
 function plannedWeekReview(weekKey, todayKey, extra, planLine, figures) {
   const thisWeek = weekKey === planWeekStart(todayKey);
   const card = h("section", { className: "week-review", dataset: { weekReview: weekKey, extra: String(extra), thisWeek: String(thisWeek) }, "aria-labelledby": "weekReviewTitle" },
-    h("header", "week-review-head", h("h5", { id: "weekReviewTitle" }, "Wochenrückblick"), h("span", null, [`KW ${isoWeekNumber(weekKey)}`, thisWeek ? "bis heute" : null].filter(Boolean).join(" · "))), figures,
+    h("header", "week-review-head", h("h5", { id: "weekReviewTitle" }, "Wochenrückblick"), thisWeek ? h("span", null, "bis heute") : null), figures,
     createLoadingState("Wochenrückblick wird geladen…"));
   weekReviewFallbacks.set(card, planLine);
   void fillWeekReview(card);
