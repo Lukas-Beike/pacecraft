@@ -847,11 +847,11 @@ function mergedLt2Receipt(shown, receipt) {
 }
 
 // One value; the server asks for the second step above 5 % (F9) or before replacing an entered value.
-async function adoptLt2Value(sport, row, item, flags, shown = { texts: [], changes: [], hints: [], previews: [] }) {
+async function adoptLt2Value(sport, row, item, flags, shown = null) {
   try {
     const result = await api("/api/zones/lt2/adopt", { method: "POST", body: JSON.stringify({ sport, source: row.source, value: item.value, shown: item.shown, ...(row.activity_id ? { activity_id: row.activity_id } : {}), ...flags }) });
     const receipt = result.threshold_receipt;
-    const merged = mergedLt2Receipt(shown, receipt);
+    const merged = mergedLt2Receipt(shown || { texts: [], changes: [], hints: [], previews: [] }, receipt);
     if (merged.text) showZoneReceipt(`${row.name}: ${merged.text}`, merged.changes, merged);
     // From the calendar's step test (#3833) the zone receipt is out of view; undo stays in the zones.
     if (row.activity_id || !receipt.text) toast(`${row.name}: ${item.label} ${receipt.text ? "übernommen" : "bereits übernommen"}`);
