@@ -89,9 +89,12 @@ function openThresholdEditor(box) {
   const editor = $("#firstThresholdEditor");
   const shown = thresholdEditorValues(zoneSport);
   $("#thresholdEditorLegend").textContent = `Schwellen ${zoneSport === "ride" ? "Radfahren" : "Laufen"}`;
-  for (const label of editor.querySelectorAll("[data-threshold-sport]")) label.hidden = label.dataset.thresholdSport !== zoneSport;
+  // The other sport's field is hidden and disabled, so the form never checks it.
+  for (const label of editor.querySelectorAll("[data-threshold-sport]")) {
+    label.hidden = label.dataset.thresholdSport !== zoneSport;
+    label.querySelector("input").disabled = label.hidden;
+  }
   for (const input of editor.querySelectorAll("[data-threshold-field]")) {
-    input.disabled = Boolean(input.closest("[hidden]"));
     input.value = thresholdEdits[zoneSport][input.dataset.thresholdField] ?? shown[input.dataset.thresholdField];
   }
   // The DFA-α1 estimate and the share of LSHF belong to the run LT1.
