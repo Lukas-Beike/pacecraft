@@ -73,9 +73,18 @@ The intake report of a performed session SHALL count every logged entry with a k
 - **WHEN** a ride ends at 12:25 and a run starts at 17:30
 - **THEN** an entry at 11:00 counts during the ride only, one at 14:00 is listed after the ride and before the run, marked `shared` in both.
 
+#### Scenario: Performed session card
+- **WHEN** the athlete opens the calendar card of a performed run or ride of at least an hour
+- **THEN** its "Verpflegung" block reads the advice and the intake of this session from `/api/nutrition/session-fuelling`, the same facts the Coach reads, and shows the recommended and the drunk litres per hour, the recommended and the eaten grams per hour, and the logged entries behind them (`items`, before, during, after), each with its grams and volume; an unknown value reads "–", never 0 (#4607).
+
 Evidence:
 - `backend/nutrition/session_fuelling.py:timed_intake`
 - `backend/nutrition/session_fuelling.py:session_intake`
+- `e2e/calendar-detail-pane.spec.js` (performed long ride)
+- `public/plan-views.js:performedFuellingBlock`
+- `tests/competition-overview.test.cjs` (performed long session)
+- `tests/test_nutrition_api_and_sync.py` (intake of a past session)
+- `tests/test_nutrition_session_fuelling.py::SessionIntakeTests::test_the_report_lists_the_entries_behind_its_sums`
 - `tests/test_nutrition_session_fuelling.py::SessionIntakeTests::test_a_snack_before_a_run_is_intake_before_it`
 - `tests/test_nutrition_session_fuelling.py::SessionIntakeTests::test_every_window_edge_belongs_to_exactly_one_side`
 - `tests/test_nutrition_session_fuelling.py::SessionIntakeTests::test_two_sessions_on_one_day_each_take_the_entries_around_them`
