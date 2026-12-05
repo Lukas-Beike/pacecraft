@@ -4,7 +4,11 @@ The rule lives in thread-model-rule.json next to this file: "allowed" maps a
 model name fragment (case-insensitive, e.g. "opus") to the highest effort
 allowed for it. Edit that file to change the rule; no code change is needed.
 Effort above "high" is never allowed without the athlete's explicit approval,
-whatever the file says. A launch that inherits the model or effort is checked
+whatever the file says; the effort is the option `effort` (Claude) or
+`thought_level` (Gemini). Gemini 4 Hydrogen lanes are allowed since the athlete's
+decision of 2026-12-05 (#4655); they run without this and the other Claude Code
+hooks, so only bounded tasks and PRs the orchestrator arms after reading the
+diff belong there. A launch that inherits the model or effort is checked
 only on the parts it sets. "runtimeMode" names the only mode a launch may set
 explicitly, so a lane can message the full-access orchestrator (#3753); an
 omitted or "inherit" mode passes. Exit code 2 blocks the call and returns the
@@ -17,6 +21,7 @@ from pathlib import Path
 
 RULE_FILE = Path(__file__).with_name("thread-model-rule.json")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+EFFORT_OPTIONS = ("effort", "thought_level")
 CAP = "high"
 
 
@@ -35,20 +40,22 @@ def load_rule(path=RULE_FILE):
 
 
 def _effort(options):
+    """The effort a launch asks for: the option named `effort` (Claude) or
+    `thought_level` (Gemini). The highest level named counts; a word outside
+    the scale is returned as it stands and refused."""
     if isinstance(options, dict):
-        value = options.get("effort")
+        values = [options.get(name) for name in EFFORT_OPTIONS]
     elif isinstance(options, list):
-        value = next(
-            (
-                item.get("value")
-                for item in options
-                if isinstance(item, dict) and item.get("id") == "effort"
-            ),
-            None,
-        )
+        values = [
+            item.get("value")
+            for item in options
+            if isinstance(item, dict) and item.get("id") in EFFORT_OPTIONS
+        ]
     else:
-        value = None
-    return str(value).lower() if value is not None else None
+        values = []
+    levels = [str(value).lower() for value in values if value is not None]
+    unknown = next((level for level in levels if level not in EFFORTS), None)
+    return unknown or max(levels, key=EFFORTS.index, default=None)
 
 
 def requested(tool_name, tool_input):
