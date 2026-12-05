@@ -109,6 +109,67 @@ class UncertainMealFlagTests(unittest.TestCase):
         with self.assertRaises(AppError):
             dispatch_route(routes, handler, path, method="POST")
 
+    def test_the_compose_dialog_logs_an_estimate_component_like_the_mcp_tool(
+        self,
+    ) -> None:
+        # "Schätzung hinzufügen" in "Mahlzeit zusammenstellen" (#4610): the UI posts the same
+        # component the MCP tool sends, with "Mengen nur geschätzt" as the entry's flag.
+        estimate = {
+            "kind": "estimate",
+            "name": "Tomatensoße (Restaurant)",
+            "amount": 1,
+            "unit": "portion",
+            "kcal": 180,
+            "carbs_g": 14,
+            "protein_g": None,
+            "fat_g": 11,
+        }
+        payload = {
+            "description": "Pasta Mittag",
+            "components": [
+                {
+                    "kind": "database",
+                    "food_id": "bls:C133000",
+                    "amount": 50,
+                    "unit": "g",
+                },
+                estimate,
+            ],
+            "meal_date": "2026-09-24",
+            "meal_type": "lunch",
+            "estimate_uncertain": True,
+        }
+        routes = NutritionPostRoutes(lambda: self.service, lambda: self.library)
+        handler = Mock()
+        handler.read_json.return_value = payload
+        dispatch_route(routes, handler, "/api/nutrition/entry", method="POST")
+        status, body = handler.send_json.call_args.args
+        entry = body["entry"]
+        self.assertEqual(200, status)
+        self.assertIs(entry["estimate_uncertain"], True)
+        self.assertIn("change", body)
+        stored = self.stored_basis(entry["id"])
+        self.assertIs(stored["uncertain"], True)
+        self.assertEqual(
+            ["database", "estimate"], [c["kind"] for c in stored["components"]]
+        )
+        self.assertEqual("Tomatensoße (Restaurant)", stored["components"][1]["name"])
+        self.assertIsNone(stored["components"][1]["protein_g"])
+        # The service call the MCP tool makes stores the same values.
+        mcp = self.service.log_meal({**payload, "description": "Pasta MCP"})
+        self.assertEqual(
+            (entry["kcal"], entry["carbs_g"], entry["fat_g"]),
+            (mcp["kcal"], mcp["carbs_g"], mcp["fat_g"]),
+        )
+        self.assertIs(mcp["estimate_uncertain"], True)
+        # The same validation refuses an estimate without a calorie value.
+        handler.read_json.return_value = {
+            **payload,
+            "components": [{**estimate, "kcal": None}],
+        }
+        with self.assertRaises(AppError):
+            dispatch_route(routes, handler, "/api/nutrition/entry", method="POST")
+
     def test_history_rows_from_before_the_flag_still_match(self) -> None:
         entry = self.service.log_meal(MEAL)
         current = audit_projection("nutrition_entry", entry)

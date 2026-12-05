@@ -89,11 +89,15 @@ The system SHALL let the athlete in Ernährung › Produkte list the saved meals
 - **WHEN** the athlete composes a meal from foods and amounts
 - **THEN** it is logged with `POST /api/nutrition/entry` (`components`) or kept with `POST /api/nutrition/templates` (`components`), calculated by the server
 
+#### Scenario: An estimate in a composed meal
+- **WHEN** the athlete presses "Schätzung hinzufügen" in "Mahlzeit zusammenstellen" and enters a name, kcal, carbohydrates, protein and fat (the macros may stay empty) with or without "Mengen nur geschätzt"
+- **THEN** the dialog lists it as one portion with the chip "Schätzung" and sends it as an `estimate` component (the only component whose nutrient values the client states, validated by the same server rule as the MCP tool `save_nutrition_entry`); with "Mengen nur geschätzt" the logged entry carries `estimate_uncertain`, and receipt and undo are those of any logged meal (#4610)
+
 #### Scenario: A meal added from the diary
 - **WHEN** the athlete presses "+ Mahlzeit" under a diary day that is not in the future
 - **THEN** a sheet offers the meal types Frühstück, Mittagessen, Abendessen and Snack, the product and food search and the saved meals; a picked product or food asks for its amount in its own unit and is logged on the shown day through the meal create path (a product also through its offline outbox), and a saved meal is logged with `POST /api/nutrition/templates/log` (#4304)
 
-Evidence: `backend/http_api/nutrition.py::NutritionPostRoutes._save_template`, `backend/nutrition/meal_library.py::NutritionMealLibraryService.save_template_from_meal`, `public/nutrition-templates.js`; `tests/test_nutrition_composition.py::NutritionCompositionTests::test_saved_meal_routes_keep_log_and_delete_with_the_server_values`.
+Evidence: `backend/http_api/nutrition.py::NutritionPostRoutes._save_template`, `backend/nutrition/meal_library.py::NutritionMealLibraryService.save_template_from_meal`, `public/nutrition-templates.js`; `tests/test_nutrition_composition.py::NutritionCompositionTests::test_saved_meal_routes_keep_log_and_delete_with_the_server_values`, `tests/test_nutrition_uncertain_flag.py::UncertainMealFlagTests::test_the_compose_dialog_logs_an_estimate_component_like_the_mcp_tool`, `tests/nutrition-session-slots.test.cjs`, `e2e/saved-meals.spec.js`.
 
 ### Requirement: A logged meal's components are edited directly
 The system SHALL let the athlete remove a component of a logged meal, change its amount, or swap it for another database food or saved product, addressed by position, or add one as a new component (#4270). The server SHALL scale the stored snapshot or calculate from the food or product ID and the amount; a client SHALL send no nutrient values. The meal keeps its name and source, becomes a composite, gets a change-history record and has its date marked pending; templates stay unchanged.
