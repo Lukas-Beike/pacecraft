@@ -2,8 +2,8 @@
 
 One read gives an MCP client the deterministic facts one coaching task needs,
 computed by the app's own read services: a session analysis, week planning,
-meals, the morning check-in, a progress review or the adjustment of the
-current week. A pack depends on no in-app Coach turn, no
+meals, the morning check-in, a progress review, the adjustment of the
+current week or a race. A pack depends on no in-app Coach turn, no
 request classification and no ``_request`` envelope; it is built from the
 same local reads the MCP read tools serve, kept under the MCP result budget,
 and names the tools that read more.
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import date, timedelta
+from functools import partial
 from typing import Any
 
 from backend.coach.activity_read_tools import NAMED_ACTIVITY_ID
@@ -23,6 +24,7 @@ from backend.coach.context import (
 from backend.coach.limits import COACH_TRAINING_CHANGE_LIMIT
 from backend.coach.read_tools import CoachReadToolService
 from backend.errors import AppError
+from backend.planning.race_readiness import race_readiness
 
 PACK_TOOL = "read_context_pack"
 PACK_VERSION = 1
@@ -33,6 +35,7 @@ TASKS = (
     "checkin",
     "progress_review",
     "adjust_week",
+    "race",
 )
 # The review's whole weeks; 28 is the playbook's default block.
 REVIEW_DAYS = (28, 42, 56, 84)
@@ -140,6 +143,8 @@ _CONTEXT = {
         "recovery",
         "local_feedback",
     ),
+    # The race's own facts come from race_readiness.
+    "race": ("durable_profile", "target_competitions", "recovery"),
 }
 _MORE = {
     "session_analysis": (
@@ -175,6 +180,12 @@ _MORE = {
         "list_workout_library for templates; a unit without description or "
         "strength_structure takes it from facts.templates[template_id]; "
         "daily_planning_sources names where the day rows' values come from"
+    ),
+    "race": (
+        "list_competitions for every competition and its id; get_training_report "
+        "with sections season or power_profiles for the preparation weeks and "
+        "the model fits; list_planned_workouts for the taper's units; "
+        "read_coach_context with current_performance for every Garmin value"
     ),
 }
 
@@ -316,7 +327,16 @@ def pack_schema() -> dict[str, Any]:
                     "week_planning: any day of the week (none: next Monday's "
                     "week), whose planned units it lists; its other context is as "
                     "of today; adjust_week: a day of the current week only; "
-                    "progress_review: none."
+                    "progress_review, race: none."
+                ),
+            },
+            "competition_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": (
+                    "race: the competition (list_competitions; none: the next "
+                    "A race, else the next event)."
                 ),
             },
             "days": {
@@ -346,7 +366,10 @@ PACK_DESCRIPTION = (
     "today's plan, recent feedback), progress_review (block review, records, "
     "threshold and power meter changes, body trend, energy, tests) or "
     "adjust_week (this week planned and done per day, recovery, check-ins, "
-    "illness, free days, leg strength). Read-only; start every task with it."
+    "illness, free days, leg strength) or race (a competition's race plan with "
+    "pacing and fuelling, weather, season phase, longest session against the "
+    "race, taper, last comparable result, predictions by source). Read-only; "
+    "start every task with it."
 )
 
 
@@ -471,9 +494,14 @@ class McpContextPacks:
         self,
         read_tools: Callable[[], CoachReadToolService],
         today: Callable[[], date],
+        race_plan: Callable[[str], dict[str, Any] | None] | None = None,
+        race_results: Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
+        | None = None,
     ) -> None:
         self._read_tools = read_tools
         self._today = today
+        self._race_plan = race_plan
+        self._race_results = race_results
 
     def build(self, arguments: dict[str, Any]) -> dict[str, Any]:
         task = arguments.get("task")
@@ -499,6 +527,8 @@ class McpContextPacks:
             facts = self._meals(reads, day or self._today())
         elif task == "week_planning":
             facts = {"week": self._week(reads, day)}
+        elif task == "race":
+            facts = self._race(reads, arguments.get("competition_id"))
         else:
             # A check-in is about today; its recovery and plan are today's.
             if day not in (None, self._today()):
@@ -625,6 +655,24 @@ class McpContextPacks:
                 reads, "get_training_report", {"sections": ["block_review"]}
             ).get("block_review"),
         }
+
+    def _race(self, reads: CoachReadToolService, competition_id: Any) -> dict[str, Any]:
+        """The readiness facts of one competition (planning.race_readiness)."""
+        if self._race_plan is None or self._race_results is None:
+            raise AppError(
+                503, "Der Wettkampfkontext ist nicht lesbar.", reason="pack_unavailable"
+            )
+        if competition_id is not None and not isinstance(competition_id, str):
+            raise AppError(
+                400, "Die Wettkampf-ID ist ungültig.", reason="invalid_pack_request"
+            )
+        return race_readiness(
+            partial(_read, reads),
+            self._race_plan,
+            self._race_results,
+            self._today(),
+            competition_id,
+        )
 
     def _progress_review(
         self, reads: CoachReadToolService, days: Any, context: dict[str, Any]

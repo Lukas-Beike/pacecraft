@@ -42,6 +42,7 @@ from backend.coach.tool_specs import (
 from backend.config import mcp_network_error
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
+from backend.http_api import wiring
 from backend.http_api.mcp import McpRoutes, default_gateways
 from backend.http_api.rate_limit import RateLimiter
 from backend.http_api.route_table import Access, Route
@@ -623,7 +624,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "9"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "10"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
@@ -638,12 +639,13 @@ class SurfaceTests(unittest.TestCase):
             "morning-checkin": MORNING_MESSAGE,
             "progress-review": playbook_for("progress_review"),
             "week-adjustment": playbook_for("adjust_week").split("- If an event")[0],
+            "race-week": playbook_for("adjust_week").split("- If an event")[0],
         }
         for name, source in sources.items():
             with self.subTest(skill=name):
                 text = mcp_surface.read_skill_file(f"skill://{name}/SKILL.md")["text"]
                 self.assertTrue(text.startswith(f"---\nname: {name}\ndescription: "))
-                self.assertIn('metadata:\n  version: "9"\n---', text)
+                self.assertIn('metadata:\n  version: "10"\n---', text)
                 self.assertIn("Start with read_context_pack and task ", text)
                 self.assertIn(source, text)
                 rules = mcp_surface.read_skill_file(f"skill://{name}/coach-rules.md")[
@@ -988,6 +990,7 @@ class EndpointTests(unittest.TestCase):
                 "morning-checkin",
                 "progress-review",
                 "week-adjustment",
+                "race-week",
             },
         )
         for name, entry in listed.items():
@@ -1574,6 +1577,188 @@ def _review_reads(bulk: int) -> Any:
     )
 
 
+_RACE_FACTS = (
+    "status",
+    "selection",
+    "competition",
+    "season",
+    "race_plan",
+    "race_weather",
+    "longest_session",
+    "taper",
+    "last_comparable_result",
+    "predictions",
+)
+
+
+def _race(race_id: str, day: str, priority: str, distance: str, sport: str = "run"):
+    return {
+        "id": race_id,
+        "name": f"Rennen {race_id}",
+        "event_date": day,
+        "sport": sport,
+        "priority": priority,
+        "distance": distance,
+        "target": "1:45:00",
+    }
+
+
+def _run(day: str, seconds: int, sport: str = "run") -> dict[str, Any]:
+    return {
+        "sport": sport,
+        "started_at_local": f"{day}T07:00:00",
+        "moving_duration_s": seconds,
+    }
+
+
+# An athlete 18 days before an A half marathon (2026-09-27), today Wednesday
+# 2026-09-09: two earlier halves, a 10 km and a ride.
+_RACES = [
+    _race("c-a", "2026-09-27", "A", "21097"),
+    _race("c-b", "2026-10-18", "B", "10000"),
+    _race("c-old", "2026-05-10", "A", "21100"),
+    _race("c-older", "2026-02-01", "B", "21097"),
+    _race("c-far", "2026-03-01", "B", "10000"),
+    _race("c-ride", "2026-06-01", "A", "21100", sport="ride"),
+]
+# Run and ride time done before today and planned from it.
+_RACE_COMPLETED = [
+    _run("2026-08-10", 5000),  # before the window
+    _run("2026-08-31", 7200),
+    _run("2026-09-02", 3600),
+    _run("2026-09-06", 9000),
+    _run("2026-09-05", 4000, sport="strength"),  # not run or ride
+]
+_RACE_UNITS = [
+    {"id": "u-1", "date": "2026-09-10", "type": "Run", "planned_duration_s": 3600},
+    {"id": "u-2", "date": "2026-09-14", "type": "Run", "planned_duration_s": 5400},
+    {"id": "u-3", "date": "2026-09-18", "type": "Run", "planned_duration_s": 3600},
+    {"id": "u-4", "date": "2026-09-20", "type": "Strength", "planned_duration_s": 3000},
+    {"id": "u-5", "date": "2026-09-23", "type": "Run", "planned_duration_s": 2700},
+]
+_RACE_PREPARATION = {
+    "window_start": "2026-07-13",
+    "window_end": "2026-09-09",
+    "sport": "run",
+    "target_context": {"distance_meters": 21097},
+    "long_session_evidence": {
+        "status": "observations",
+        "duration_seconds": 9000,
+        "distance_meters": 17000,
+        "source": "Garmin recorded activities",
+    },
+    "long_sessions": [{"activity_id": "a-long", "duration_seconds": 9000}],
+}
+_RACE_GARMIN = {
+    "run_5k_seconds": {"value": 1250, "unit": "s", "source": "Garmin Connect"},
+    "run_marathon_seconds": {"value": None, "unit": "s", "source": None},
+    "cycling_ftp_watts": {"value": 250, "unit": "W", "source": "Garmin Connect"},
+}
+_RACE_FITS = [
+    {"sport": "ride", "environment": "indoor", "status": "withheld"},
+    {
+        "sport": "run",
+        "environment": "outdoor",
+        "status": "ok",
+        "cs_mps": 3.9,
+        "efforts": [{"duration_seconds": 180}],
+        "sensitivity": {"inverse_time": {"cs_mps": 3.8}},
+    },
+]
+_RACE_RESULTS = {
+    "c-old": {"sport": "run", "duration_s": 6600, "source": "Garmin"},
+    "c-older": {"sport": "run", "duration_s": 6900, "source": "Garmin"},
+    "c-far": {"sport": "run", "duration_s": 2900, "source": "Garmin"},
+    "c-ride": {"sport": "ride", "duration_s": 3000, "source": "Garmin"},
+}
+
+
+def _race_reads(bulk: int = 0, races: list[dict[str, Any]] | None = None) -> Any:
+    """The race reads of that athlete; ``bulk`` notes of padding in every part
+    make the pack outgrow its budget. The taper is 390 min (done and planned)
+    before its 14 days of 195 min."""
+    pad: dict[str, Any] = _filler(bulk) if bulk else {}
+    calls: list[tuple[str, dict[str, Any]]] = []
+    reads: dict[str, Any] = {
+        "list_competitions": {"competitions": _RACES if races is None else races},
+        "list_planned_workouts": {"local": _RACE_UNITS},
+        "list_recent_activities": {"activities": _RACE_COMPLETED},
+        "read_coach_context": {
+            "context": {"current_performance": {"metrics": _RACE_GARMIN}}
+        },
+        "season": {
+            "season": {
+                "events": [
+                    {"id": "c-a", "preparation": _RACE_PREPARATION},
+                    {"id": "c-b"},
+                ]
+            }
+        },
+        "power_profiles": {
+            "power_profiles": {
+                "critical_power": {
+                    "method": "critical-power-speed",
+                    "method_version": 3,
+                    "window_days": 28,
+                    "fits": _RACE_FITS,
+                    "scope": "Experimentelle Modellschätzung",
+                }
+            }
+        },
+    }
+
+    def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        calls.append((name, arguments))
+        key = arguments["sections"][0] if name == "get_training_report" else name
+        return {"ok": True, **copy.deepcopy(reads[key])}
+
+    def context_sections(names: list[str]) -> tuple[list[str], dict[str, Any]]:
+        return names, {name: {"ok": True, **pad} for name in names}
+
+    plan = {
+        "competition_id": "c-a",
+        "method_version": 1,
+        "duration": {"seconds": 6300, "source": "target"},
+        "pacing": {
+            "status": "ready",
+            "sections": [{"from_km": 0.0, "to_km": 21.097, "pace_s_per_km": 298}],
+            **pad,
+        },
+        "carbohydrates": {"during": {"g_per_hour": 60}},
+        "weather": {"status": "ready", "day": {"temperature_max_c": 17}},
+    }
+
+    def race_plan(competition_id: str) -> dict[str, Any] | None:
+        return copy.deepcopy(plan) if competition_id == "c-a" else None
+
+    def race_results(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            {
+                **row,
+                **(
+                    {"result": _RACE_RESULTS[row["id"]]}
+                    if row["id"] in _RACE_RESULTS
+                    else {}
+                ),
+            }
+            for row in rows
+        ]
+
+    return SimpleNamespace(
+        execute=execute,
+        context_sections=context_sections,
+        calls=calls,
+        race_plan=race_plan,
+        race_results=race_results,
+    )
+
+
+def _race_packs(reads: Any) -> McpContextPacks:
+    return McpContextPacks(
+        lambda: reads, lambda: _REVIEW_TODAY, reads.race_plan, reads.race_results
+    )
+
+
 class ResultSizeTests(unittest.TestCase):
     """Every MCP read result stays under the client's output cap (#4401)."""
 
@@ -1702,7 +1887,10 @@ class ResultSizeTests(unittest.TestCase):
             lambda: server.APP.coach_dialogue_tools,
             lambda: reads(),
             packs=lambda: McpContextPacks(
-                lambda: reads(), lambda: datetime(2026, 9, 7, tzinfo=UTC).date()
+                lambda: reads(),
+                lambda: datetime(2026, 9, 7, tzinfo=UTC).date(),
+                wiring._race_plan_read(server.APP),
+                wiring._race_results_read(server.APP),
             ),
         )
         calls: dict[str, dict[str, Any]] = {
@@ -1762,6 +1950,7 @@ class ResultSizeTests(unittest.TestCase):
             "checkin": ("day", "context"),
             "progress_review": (*_REVIEW_FACTS["progress_review"], "context"),
             "adjust_week": (*_REVIEW_FACTS["adjust_week"], "context"),
+            "race": (*_RACE_FACTS, "context"),
         }
         for task, keys in required.items():
             with self.subTest(pack=task):
@@ -1810,6 +1999,20 @@ class ResultSizeTests(unittest.TestCase):
             self.assertIn(key, planning["context"])
         with self.assertRaises(AppError):
             surface.call("read", "read_context_pack", {"task": "nope"})
+        race = surface.call("read", "read_context_pack", {"task": "race"})["facts"]
+        self.assertEqual("next_target", race["selection"])
+        # The seeded A race: a ride 26 days out, without a distance.
+        self.assertEqual("Münsterland Giro", race["competition"]["name"])
+        self.assertEqual(3, race["season"]["weeks_to_go"])
+        self.assertEqual("unavailable", race["race_plan"]["pacing"]["status"])
+        self.assertEqual("not_for_sport", race["predictions"]["garmin"]["status"])
+        self.assertEqual(
+            {"ride"},
+            {
+                fit["sport"]
+                for fit in race["predictions"]["critical_power_model"]["fits"]
+            },
+        )
         names = {tool["name"] for tool in surface.tools("read")}
         self.assertIn("read_context_pack", names)
         self.assertNotIn(
@@ -2041,6 +2244,145 @@ class ResultSizeTests(unittest.TestCase):
         # Another week is not this week's context.
         with self.assertRaises(AppError):
             packs.build({"task": "adjust_week", "date": "2026-09-14"})
+
+    def test_the_race_pack_holds_every_fact_of_the_race(self) -> None:
+        # #4587: race plan, weather, season, long session, taper, result and
+        # predictions were eight reads over five screens.
+        reads = _race_reads()
+        pack = _race_packs(reads).build({"task": "race"})
+        facts = pack["facts"]
+        self.assertTrue(pack["projection"]["complete"])
+        self.assertLessEqual(_chars(pack), mcp_surface.RESULT_CHARS - 1_000)
+        for key in (*_RACE_FACTS, "context"):
+            self.assertIn(key, facts)
+        for section in _CONTEXT["race"]:
+            self.assertIn(section, facts["context"])
+        # No competition named: the next A race.
+        self.assertEqual("next_target", facts["selection"])
+        self.assertEqual("c-a", facts["competition"]["id"])
+        # 18 days out: peak phase (15 to 42 days), 2 whole weeks to go.
+        self.assertEqual(
+            (18, 2, "peak"),
+            tuple(facts["season"][k] for k in ("days_to_race", "weeks_to_go", "phase")),
+        )
+        self.assertEqual(
+            298, facts["race_plan"]["pacing"]["sections"][0]["pace_s_per_km"]
+        )
+        self.assertEqual(
+            {"g_per_hour": 60}, facts["race_plan"]["carbohydrates"]["during"]
+        )
+        self.assertNotIn("weather", facts["race_plan"])
+        self.assertEqual("ready", facts["race_weather"]["status"])
+        # The longest session: 9,000 s of a 6,300 s race, 17 km of 21.097 km.
+        longest = facts["longest_session"]
+        self.assertEqual(
+            (9000, 6300, 1.43),
+            tuple(
+                longest[k]
+                for k in ("longest_duration_s", "race_duration_s", "duration_share")
+            ),
+        )
+        self.assertEqual(0.81, longest["distance_share"])
+        self.assertEqual("a-long", longest["sessions"][0]["activity_id"])
+        # Taper by hand: 7,200 + 3,600 + 9,000 s done and 3,600 s planned in
+        # 08-30..09-12 = 390 min; 5,400 + 3,600 + 2,700 s in 09-13..09-26 = 195
+        # min (the strength unit and the session before the window excluded).
+        taper = facts["taper"]
+        self.assertEqual(
+            (390, 195, 50.0),
+            tuple(
+                taper[k] for k in ("previous_minutes", "final_minutes", "reduction_pct")
+            ),
+        )
+        self.assertEqual(
+            ("within", [40, 60], True, 4),
+            (
+                taper["position"],
+                taper["target_reduction_pct"],
+                taper["rule_applies"],
+                taper["units_planned_in_final_window"],
+            ),
+        )
+        self.assertIn(
+            ("list_recent_activities", {"days": 11, "limit": 500}), reads.calls
+        )
+        # Of the earlier halves the newest; not the 10 km, not the ride.
+        last = facts["last_comparable_result"]
+        self.assertEqual("c-old", last["competition"]["id"])
+        self.assertEqual(6600, last["result"]["duration_s"])
+        # Two sources with their own labels, never one number: Garmin's run
+        # values (not the ride's FTP) and the run fit without its efforts.
+        predictions = facts["predictions"]
+        self.assertEqual({"garmin", "critical_power_model"}, set(predictions))
+        self.assertEqual("Garmin Connect", predictions["garmin"]["source"])
+        self.assertEqual(
+            ["run_5k_seconds", "run_marathon_seconds"],
+            list(predictions["garmin"]["metrics"]),
+        )
+        self.assertEqual(
+            "Garmin Connect",
+            predictions["garmin"]["metrics"]["run_5k_seconds"]["source"],
+        )
+        model = predictions["critical_power_model"]
+        self.assertIn("experimental", model["source"])
+        self.assertEqual(
+            [{"sport": "run", "environment": "outdoor", "status": "ok", "cs_mps": 3.9}],
+            model["fits"],
+        )
+
+    def test_the_race_pack_chooses_the_competition_and_names_gaps(self) -> None:
+        packs = _race_packs(_race_reads())
+        named = packs.build({"task": "race", "competition_id": "c-b"})["facts"]
+        self.assertEqual(
+            ("requested", "c-b"), (named["selection"], named["competition"]["id"])
+        )
+        # A B race has no taper rule and no stored plan: both said so.
+        self.assertFalse(named["taper"]["rule_applies"])
+        self.assertEqual("unavailable", named["race_plan"]["status"])
+        self.assertEqual("unavailable", named["race_weather"]["status"])
+        # A race that is over has no taper to judge; its sport sets the predictions.
+        past = packs.build({"task": "race", "competition_id": "c-ride"})["facts"]
+        self.assertEqual("race_passed", past["taper"]["status"])
+        self.assertEqual("not_for_sport", past["predictions"]["garmin"]["status"])
+        self.assertEqual(
+            ["ride"],
+            [
+                fit["sport"]
+                for fit in past["predictions"]["critical_power_model"]["fits"]
+            ],
+        )
+        # Without an A race the next event; without any, an answer that says so.
+        only_b = [_race("c-b", "2026-10-18", "B", "10000")]
+        facts = _race_packs(_race_reads(races=only_b)).build({"task": "race"})["facts"]
+        self.assertEqual(
+            ("next_event", "c-b"), (facts["selection"], facts["competition"]["id"])
+        )
+        none = _race_packs(_race_reads(races=[])).build({"task": "race"})
+        self.assertEqual("no_competition", none["facts"]["status"])
+        self.assertTrue(none["projection"]["complete"])
+        with self.assertRaises(AppError) as unknown:
+            packs.build({"task": "race", "competition_id": "nope"})
+        self.assertEqual("unknown_competition", unknown.exception.reason)
+        with self.assertRaises(AppError):
+            packs.build({"task": "race", "competition_id": 7})
+        with self.assertRaises(AppError):
+            McpContextPacks(lambda: _race_reads(), lambda: _REVIEW_TODAY).build(
+                {"task": "race"}
+            )
+
+    def test_a_race_pack_over_its_budget_names_what_it_cut(self) -> None:
+        for bulk in (0, 300):
+            with self.subTest(bulk=bulk):
+                pack = _race_packs(_race_reads(bulk)).build({"task": "race"})
+                self.assertLessEqual(_chars(pack), mcp_surface.RESULT_CHARS - 1_000)
+                cut = pack["projection"]["omitted_sections"]
+                for key in (*_RACE_FACTS, "context"):
+                    self.assertTrue(key in pack["facts"] or key in cut, key)
+                self.assertIs(pack["projection"]["complete"], not bulk)
+                self.assertEqual(
+                    bool(bulk),
+                    bool(cut or pack["projection"]["truncated_sections"]),
+                )
 
 
 if __name__ == "__main__":
