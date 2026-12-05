@@ -129,10 +129,15 @@ function unitMarksControlRun(editor) {
   return editor.kind === "unit" && Boolean(editor.entry) && editor.sport === "Run";
 }
 
+// Whether the unit is a control run once saved: a unit changed to another sport is none.
+function unitIsControlRun(editor) {
+  return unitMarksControlRun(editor) && editor.control;
+}
+
 // The tags the update sends once the mark changed: the unit's other tags stay.
 function unitControlTags(editor) {
   const others = editor.tags.filter((tag) => tag !== CONTROL_RUN_TAG);
-  return editor.control ? [...others, CONTROL_RUN_TAG] : others;
+  return unitIsControlRun(editor) ? [...others, CONTROL_RUN_TAG] : others;
 }
 
 // The content a strength or an endurance unit sends: exercises, or the steps as text with their duration.
@@ -159,7 +164,7 @@ function unitEditorBody(editor) {
   const focus = FOCUS_OPTIONS[UNIT_EDITOR_SPORT_KEY[editor.sport]] ? editor.focus || null : null;
   const body = { name: editor.name.trim(), target: strength ? "AUTO" : editor.target, session_focus: focus, ...unitContentFields(editor) };
   if (!editor.entry || editor.sport !== editor.originalSport) body.sport = editor.sport;
-  if (unitMarksControlRun(editor) && editor.control !== editor.originalControl) body.tags = unitControlTags(editor);
+  if (editor.kind === "unit" && editor.entry && unitIsControlRun(editor) !== editor.originalControl) body.tags = unitControlTags(editor);
   return editor.kind === "unit" ? { ...body, ...unitPlacementFields(editor) } : body;
 }
 

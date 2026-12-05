@@ -7,8 +7,10 @@ from datetime import date
 from typing import Any
 
 from backend.athlete.local_date import LocalDate, iso_date_prefix
-from backend.canonical.planning_fields import HR_CAP, TAGS, TEMPLATE_ID
+from backend.canonical.planning_fields import CONTROL_RUN_TAG, HR_CAP, TAGS, TEMPLATE_ID
 from backend.canonical.planning_fields import SESSION_FOCUS_KEYS as FOCUS_KEYS
+from backend.canonical.stored_sports import workout_sport_from_record
+from backend.canonical.vocabulary import Sport
 from backend.errors import (
     INVALID_PLANNING_DATE_ERROR,
     INVALID_PLANNING_ID_ERROR,
@@ -282,6 +284,25 @@ def _apply_planned_workout_update(
         )
     if {"type", "sport", "environment"} & values.keys():
         apply_sport_update(candidate, values)
+    _refuse_control_run_off_run(candidate, values)
+
+
+def _refuse_control_run_off_run(
+    candidate: dict[str, Any], values: dict[str, Any]
+) -> None:
+    """A control run is a run: the tag is refused on another sport, and a change of
+    sport must take it off."""
+    if (
+        {TAGS, "type", "sport"} & values.keys()
+        and CONTROL_RUN_TAG in (candidate.get(TAGS) or [])
+        and workout_sport_from_record(candidate).sport is not Sport.RUN
+    ):
+        raise AppError(
+            400,
+            "Nur eine Laufeinheit kann ein Kontrolllauf sein; "
+            "der Tag control_run gehört nicht auf eine andere Sportart.",
+            reason="invalid_change",
+        )
 
 
 def prepare_planned_workout_date(

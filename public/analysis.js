@@ -1122,7 +1122,7 @@ function controlRunChart(group, title) {
   const x = (day) => (last === first ? (left + right) / 2 : left + ((day - first) / (last - first)) * (right - left));
   const [band, change] = [group.heart_rate_band_bpm, shown.length > 1 ? `, von ${AppFormat.clock(paces[0])} auf ${AppFormat.clock(paces.at(-1))} pro Kilometer` : `, ${AppFormat.clock(paces[0])} pro Kilometer`];
   const bandLabel = band ? " bei " + band[0] + " bis " + band[1] + " Schlägen pro Minute" : "";
-  const svg = svgNode("svg", { class: "control-run-chart", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `Pace der Kontrolläufe ${title}${bandLabel}${change}` });
+  const svg = svgNode("svg", { class: "control-run-chart", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `Pace der Kontrollläufe ${title}${bandLabel}${change}` });
   svg.append(svgNode("text", { class: "analysis-axis-unit control-run-y", x: left - 6, y: 4 }, "/km"));
   const step = [5, 10, 15, 30, 60].find((candidate) => span / candidate <= 3) ?? 120;
   for (let tick = Math.ceil(lo / step) * step; tick <= lo + span; tick += step) {
@@ -1148,17 +1148,20 @@ function controlRunChart(group, title) {
 }
 
 function controlRunGroup(group) {
-  const title = group.route_id ? group.label || "Strecke" : "Ohne Strecke";
+  const routed = Boolean(group.route_id);
+  const title = routed ? group.label || "Strecke" : "Ohne Strecke";
+  // Runs of no known route are not one route: they share no band and are listed, never charted.
+  const shown = routed ? group : { ...group, heart_rate_band_bpm: null, points: group.points.map((point) => ({ ...point, band_pace_s_per_km: null })) };
   return h("section", { className: "control-run-group", dataset: { controlRunRoute: group.route_id || "" } },
     h("h4", null, title, h("small", null, AppFormat.plural(group.points.length, "Lauf", "Läufe"))),
-    controlRunChart(group, title),
-    h("ul", "control-run-list", [...group.points].reverse().map((point) => controlRunRow(point, group.heart_rate_band_bpm))));
+    controlRunChart(shown, title),
+    h("ul", "control-run-list", [...shown.points].reverse().map((point) => controlRunRow(point, shown.heart_rate_band_bpm))));
 }
 
 function renderControlRuns(root, series) {
   const groups = (series?.routes || []).filter((group) => group.points?.length);
   root.dataset.analysisEmpty = String(!groups.length);
-  root.replaceChildren(...(groups.length ? [h("h3", null, "Kontrolläufe"), ...groups.map(controlRunGroup)] : []));
+  root.replaceChildren(...(groups.length ? [h("h3", null, "Kontrollläufe"), ...groups.map(controlRunGroup)] : []));
 }
 
 function renderPowerProfile(result) {

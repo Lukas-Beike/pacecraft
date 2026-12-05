@@ -54,7 +54,7 @@ test("an exercise switches between reps and seconds and a hold drops its warm-up
 
 // #4590: the control-run chip of a planned run sets or clears the local tag and keeps the unit's other tags.
 const RENDER_NAMES = [...NAMES, "CONTROL_RUN_TAG", "UNIT_SPORTS", "UNIT_TARGETS", "UNIT_LOADS", "UNIT_NEW_STEP", "UNIT_EDITOR_SPORT_KEY", "unitEditor", "unitSportOf", "unitEditorFrom",
-  "unitMarksControlRun", "unitControlTags", "unitContentFields", "unitPlacementFields", "unitEditorBody", "unitEditorTitle", "unitField", "unitChipField", "unitChips", "unitStepValue",
+  "unitMarksControlRun", "unitIsControlRun", "unitControlTags", "unitContentFields", "unitPlacementFields", "unitEditorBody", "unitEditorTitle", "unitField", "unitChipField", "unitChips", "unitStepValue",
   "unitStepRow", "unitRowsList", "unitExerciseList", "unitDurationLabel", "renderUnitEditor"];
 
 function openEditor({ kind = "unit", entry }) {
@@ -105,6 +105,18 @@ test("clearing the chip of a marked run removes only its own tag", () => {
   lone.chip.checked = false;
   lone.chip.fire("change");
   assert.deepEqual(lone.body().tags, [], "an empty list clears the tags on the server");
+});
+
+test("a marked run changed to another sport sends its tags without control_run, and back to a run sends none", () => {
+  const { context, body } = openEditor({ entry: { ...RUN, tags: ["control_run", "Strecke A"] } });
+  vm.runInContext('unitEditor.sport = "Ride";', context);
+  assert.deepEqual(body().tags, ["Strecke A"]);
+  vm.runInContext('unitEditor.sport = "Run";', context);
+  assert.equal("tags" in body(), false);
+
+  const unmarked = openEditor({ entry: { ...RUN, tags: ["Strecke A"] } });
+  vm.runInContext('unitEditor.sport = "Ride";', unmarked.context);
+  assert.equal("tags" in unmarked.body(), false, "an unmarked unit has nothing to drop");
 });
 
 test("only a planned run takes the chip: no ride, strength, library entry or new unit", () => {

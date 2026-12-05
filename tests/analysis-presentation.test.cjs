@@ -1381,7 +1381,7 @@ test("a route's control runs are dots with faster paces higher, and the list nam
   renderControlRuns(root, { routes: [{ route_id: "r1", label: "Mainufer-Runde", heart_rate_band_bpm: [140, 149], points }] });
   assert.equal(root.dataset.analysisEmpty, "false");
   const [chart] = byClass(root, "control-run-chart");
-  assert.equal(chart.attributes["aria-label"], "Pace der Kontrolläufe Mainufer-Runde bei 140 bis 149 Schlägen pro Minute, von 5:31 auf 5:12 pro Kilometer");
+  assert.equal(chart.attributes["aria-label"], "Pace der Kontrollläufe Mainufer-Runde bei 140 bis 149 Schlägen pro Minute, von 5:31 auf 5:12 pro Kilometer");
   const dots = byClass(chart, "control-run-dot");
   // The slowest run (5:31) is the lowest dot at the left edge, the fastest (5:12) the highest at the right edge.
   const heights = dots.map((dot) => Number(dot.attributes.cy));
@@ -1406,6 +1406,16 @@ test("runs without a known route are listed only, and a run keeps its own pace w
   assert.equal(textOf(group.children[0]), "Ohne Strecke2 Läufe");
   assert.equal(byClass(group, "control-run-chart").length, 0);
   assert.deepEqual(byClass(group, "control-run-list")[0].children.map(textOf), ["30.11.5:40 /km", "29.11.5:40 /km Ø 146 bpm3 °C"]);
+});
+
+test("a group without a route is never charted, whatever band values it carries", () => {
+  const { renderControlRuns } = controlRuns();
+  const root = new FakeElement("section");
+  const points = [controlPoint("2026-11-02", 330, 5), controlPoint("2026-11-09", 325, 4)];
+  renderControlRuns(root, { routes: [{ route_id: null, label: null, heart_rate_band_bpm: [140, 149], points }] });
+  const [group] = byClass(root, "control-run-group");
+  assert.equal(byClass(group, "control-run-chart").length, 0);
+  assert.deepEqual(byClass(group, "control-run-list")[0].children.map(textOf), ["09.11.5:29 /km Ø 146 bpm4 °C", "02.11.5:34 /km Ø 146 bpm5 °C"]);
 });
 
 test("dates and temperatures that would overlap a neighbour stay in the list only, and a single run sits in the middle", () => {

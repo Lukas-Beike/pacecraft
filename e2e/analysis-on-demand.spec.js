@@ -234,10 +234,10 @@ test("@responsive Analyse › Laufen shows the control runs as points per route 
   await waitForInitialState(page);
   await routeTo(page, "#analysis/running");
   const card = page.locator("#runningControlRuns");
-  await expect(card.getByRole("heading", { name: "Kontrolläufe" })).toBeVisible();
+  await expect(card.getByRole("heading", { name: "Kontrollläufe" })).toBeVisible();
   const route = card.locator("[data-control-run-route='r1']");
   await expect(route.getByRole("heading", { name: /Mainufer-Runde/ })).toContainText("3 Läufe");
-  await expect(route.getByRole("img", { name: /Pace der Kontrolläufe Mainufer-Runde bei 140 bis 149 Schlägen pro Minute, von 5:31 auf 5:12/ })).toBeVisible();
+  await expect(route.getByRole("img", { name: /Pace der Kontrollläufe Mainufer-Runde bei 140 bis 149 Schlägen pro Minute, von 5:31 auf 5:12/ })).toBeVisible();
   await expect(route.locator("circle")).toHaveCount(3);
   await expect(route.locator("path, polyline")).toHaveCount(0);
   await expect(route.locator("li").first()).toHaveText(/03\.12\.\s*5:12 \/km\s*bei 140–149 bpm\s*1 °C/);

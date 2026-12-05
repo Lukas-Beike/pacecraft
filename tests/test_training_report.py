@@ -11,7 +11,11 @@ from backend.canonical.vocabulary import ProviderId
 from backend.errors import AppError
 from backend.http_api.analysis import AnalysisRoutes
 from backend.performance.canonical_inputs import CanonicalPerformanceSource
-from backend.performance.control_runs import control_run_series, marked_runs
+from backend.performance.control_runs import (
+    control_run_series,
+    is_control_run,
+    marked_runs,
+)
 from backend.performance.report_service import (
     TrainingDerivedReadService,
     TrainingProfileSelectionService,
@@ -933,6 +937,29 @@ class ControlRunSeriesTests(unittest.TestCase):
             },
             set(known["points"][0]),
         )
+
+    def test_runs_of_no_known_route_share_no_band_even_with_steady_profiles(self):
+        days = ("2026-11-02", "2026-11-09")
+        runs = [
+            (_unit(f"u{n}", day, tags=["control_run"]), _run(day, day, hr=140))
+            for n, day in enumerate(days, 1)
+        ]
+        records = {day: {"pace_at_hr_profile": _profile(3.5)} for day in days}
+
+        result = control_run_series(runs, records, _index())
+
+        (group,) = result["routes"]
+        self.assertIsNone(group["route_id"])
+        self.assertEqual(2, len(group["points"]))
+        self.assertIsNone(group["heart_rate_band_bpm"])
+        self.assertEqual(
+            [None, None], [p["band_pace_s_per_km"] for p in group["points"]]
+        )
+
+    def test_only_a_planned_run_can_be_a_control_run(self):
+        ride = {**_unit("u1", "2026-11-02", tags=["control_run"]), "sport": "Ride"}
+        run = _unit("u2", "2026-11-09", tags=["control_run"])
+        self.assertEqual([False, True], [is_control_run(ride), is_control_run(run)])
 
     def test_without_marked_runs_the_answer_says_why(self):
         none = control_run_series([], {}, _index())

@@ -20,6 +20,8 @@ from backend.athlete.local_date import iso_date_prefix
 from backend.athlete.measurements import finite_float, number
 from backend.canonical.activity_summary import stored_activity_key
 from backend.canonical.planning_fields import CONTROL_RUN_TAG, TAGS
+from backend.canonical.stored_sports import workout_sport_from_record
+from backend.canonical.vocabulary import Sport
 from backend.performance.activity_read_service import calendar_pairs
 from backend.performance.pace_at_hr import band_paces
 
@@ -36,11 +38,12 @@ type Run = tuple[Mapping[str, Any], Mapping[str, Any]]
 
 
 def is_control_run(unit: Mapping[str, Any]) -> bool:
-    """Whether a planned unit carries the control-run tag and is still on the calendar."""
+    """Whether a planned run carries the control-run tag and is still on the calendar."""
     tags = unit.get(TAGS)
     return (
         isinstance(tags, list)
         and CONTROL_RUN_TAG in tags
+        and workout_sport_from_record(unit).sport is Sport.RUN
         and not unit.get("archived")
         and not unit.get("local_deleted")
     )
@@ -149,7 +152,12 @@ def control_run_series(
     series = []
     for route_id, items in groups.items():
         points = [point for point, _profile in items]
-        band = _with_band_paces(points, [profile for _point, profile in items])
+        # Runs of no known route are not one route: they get no shared band, no series.
+        band = (
+            None
+            if route_id is None
+            else _with_band_paces(points, [profile for _point, profile in items])
+        )
         series.append(
             {
                 "route_id": route_id,
