@@ -33,7 +33,6 @@ here once that tool's turn is undoable.
 
 To check the script (the athlete's Docker host only, #4539), run it against a disposable demo app started with
 `powershell -ExecutionPolicy Bypass -File scripts/demo-container.ps1 -Name fixture-actions -Port 8093`,
-write the script header's fixture password to a temp file,
+write the script header's fixture password to a file in the system temp directory,
 pipe it to the script run against `http://127.0.0.1:8093`, and remove it
-with the same command plus `-Stop`. The fixture answers exactly the
-script's question.
+with the same command plus `-Stop`.
