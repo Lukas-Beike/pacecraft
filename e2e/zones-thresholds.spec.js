@@ -33,14 +33,14 @@ async function openProfile(page) {
 test("@responsive the profile sections start closed in their new order, zones between goals and training", async ({ page }) => {
   await openProfile(page);
   const sections = page.locator("#profileForm details.profile-section");
-  await expect(sections.locator(":scope > summary .collapsible-summary-title")).toHaveText(["Person", "Ziele & Woche", "Zonen & Schwellen", "Training", "Quellen & Coach"]);
+  await expect(sections.locator(":scope > summary .collapsible-summary-title")).toHaveText(["Person", "Ziele & Woche", "Zonen & Schwellen", "Training"]);
   for (const section of await sections.all()) await expect(section).not.toHaveAttribute("open", "");
   // A stale threshold no longer opens the section; the summary names it.
   await page.evaluate(() => renderZoneWarnings({ items: [{ label: "FTP", value_text: "285 W", source_label: "Garmin", age_days: 70 }] }));
   await expect(page.locator("#zoneSettings")).not.toHaveAttribute("open", "");
   await expect(page.locator("#zoneSummary")).toHaveText("1 Wert veraltet");
-  // The first threshold left Quellen & Coach.
-  await expect(sections.nth(4).locator('[name="first_threshold_hr"]')).toHaveCount(0);
+  // No profile section holds the first threshold field any more.
+  await expect(sections.locator('[name="first_threshold_hr"]')).toHaveCount(0);
   // Opening the profile again closes what was open.
   await sections.first().locator(":scope > summary").click();
   await page.evaluate(() => { location.hash = "#plan/overview"; });
