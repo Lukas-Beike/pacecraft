@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -120,6 +121,8 @@ from backend.planning.compact_activities import ActivitySummarySource
 from backend.planning.planned_unit_edit_service import PlannedUnitEditService
 from backend.planning.race_plan import read_race_plan
 from backend.planning.race_results import with_race_results
+from backend.planning.training_plan_artifact_service import TrainingPlanArtifactService
+from backend.runtime import clock as runtime_clock
 from backend.runtime import events as runtime_events
 from backend.runtime import maintenance as runtime_maintenance
 from backend.sync import intervals_state
@@ -632,7 +635,18 @@ def _athlete_write_routes(
             _unit_edit_service(ctx),
         ),
         LibraryPostRoutes(ctx.planning.workout_library, _unit_edit_service(ctx)),
-        TrainingPlanPostRoutes(ctx.planning.training_plan, _unit_edit_service(ctx)),
+        TrainingPlanPostRoutes(
+            ctx.planning.training_plan,
+            _unit_edit_service(ctx),
+            lambda: TrainingPlanArtifactService(
+                ctx.database(),
+                ctx.planning_workflows.local_plan_creation_service(),
+                lambda: _local_today(ctx),
+                runtime_clock.utc_now,
+                uuid.uuid4,
+                ctx.plan_guard.plan_guard_service,
+            ),
+        ),
         CompetitionConflictPostRoutes(lambda: ctx.sync_commands.conflicts()),
         AdaptiveReplanPostRoutes(
             lambda: AdaptiveReplanActionService(

@@ -3625,6 +3625,72 @@ function planReceiptLine(status, id, receipt) {
   return status;
 }
 
+// The open plan drafts (#4645): whoever staged one, the Coach or an MCP client, it shows as an "Entwurf" card with the
+// findings the approval would raise; "Übernehmen" saves it as a plan with the receipt and "Rückgängig", "Verwerfen" closes
+// it. One read per loaded plan list; the server trial-commits each draft, so it is not repeated on every redraw.
+let planDrafts = { source: null, list: [] };
+
+function loadPlanDrafts() {
+  const source = state.data?.plans;
+  if (!source || planDrafts.source === source) return;
+  planDrafts = { source, list: planDrafts.list };
+  const session = state.sessionGeneration;
+  api("/api/training-plans/drafts").then((result) => {
+    if (session !== state.sessionGeneration || planDrafts.source !== source) return;
+    planDrafts.list = Array.isArray(result?.drafts) ? result.drafts : [];
+    renderPlans();
+  }, () => {
+    if (session === state.sessionGeneration && planDrafts.source === source) planDrafts.list = [];
+  });
+}
+
+function planDraftChecks(draft, index) {
+  const notes = h("p", "plan-check-notes");
+  appendPlanNotes(notes, draft.plan_check_notes);
+  if (draft.check_error) notes.append(h("span", "message-plan-note is-warning", draft.check_error));
+  if (!notes.childElementCount) return null;
+  const titleId = `planDraftCheckTitle${index}`;
+  return h("section", { className: "plan-check", "aria-labelledby": titleId }, h("header", "week-review-head", h("h5", { id: titleId }, "Plan-Prüfung")), notes);
+}
+
+function planDraftCard(draft, index) {
+  const id = String(draft.id);
+  const status = h("p", { className: "planned-move-status", role: "status" });
+  const apply = h("button", { type: "button", className: "push-button" }, "Übernehmen");
+  const discard = h("button", { type: "button", className: "secondary-button" }, "Verwerfen");
+  const settle = async (text, result) => {
+    planDrafts = { source: null, list: planDrafts.list.filter((item) => String(item.id) !== id) };
+    planReceipts.clear();
+    if (result.plan_id) planReceipts.set(String(result.plan_id), { text, changes: result.changes, notes: result.plan_check_notes });
+    await globalThis.load?.();
+    announcePlanChange(text);
+  };
+  const run = (button, action, text) => async () => {
+    for (const item of [apply, discard]) item.disabled = true;
+    setSaving(button, true);
+    status.textContent = "";
+    try {
+      const accept = action === "approve" && apply.dataset.accept ? { accept_plan_findings: ["illness_hard"] } : {};
+      const result = await api(`/api/training-plans/drafts/${encodeURIComponent(id)}/${action}`, { method: "POST", body: JSON.stringify(accept) });
+      await settle(text, result);
+    } catch (error) {
+      setSaving(button, false);
+      for (const item of [apply, discard]) item.disabled = false;
+      status.textContent = error.message;
+      if (error.reason === "illness_hard") { apply.textContent = "Trotzdem übernehmen"; apply.dataset.accept = "1"; }
+    }
+  };
+  apply.addEventListener("click", run(apply, "approve", `Übernommen: ${draft.name}`));
+  discard.addEventListener("click", run(discard, "discard", `Verworfen: ${draft.name}`));
+  const range = [draft.start_date, draft.end_date].filter(Boolean).map((day) => dateLabel(day)).join(" – ");
+  const units = `${draft.unit_count} ${draft.unit_count === 1 ? "Einheit" : "Einheiten"}`;
+  return h("article", { className: "library-card", dataset: { planStatus: "draft" } },
+    h("div", null, h("h4", null, draft.name), h("span", null, PLAN_STATUS_LABELS.draft)),
+    h("p", null, [range, units].filter(Boolean).join("\n")),
+    planDraftChecks(draft, index),
+    h("div", "planned-activity-actions", apply, discard), status);
+}
+
 function planCard(plan) {
   const id = String(plan.id);
   const status = h("p", { className: "planned-move-status", role: "status" });
@@ -3685,7 +3751,10 @@ function renderPlans() {
   const shown = new Set(plans.map((plan) => String(plan.id)));
   // A deleted plan's card is gone, so its receipt leads the plans.
   const lost = [...planReceipts].filter(([id]) => !shown.has(id)).map(([id, receipt]) => planReceiptLine(h("p", { className: "planned-move-status", role: "status" }), id, receipt));
-  root.replaceChildren(plansToolbar(), ...lost, ...(plans.length ? plans.map(planCard) : [h("p", "context-empty", archivedView ? "Keine archivierten Pläne." : "Noch kein Plan.")]));
+  loadPlanDrafts();
+  const drafts = archivedView ? [] : planDrafts.list;
+  const empty = plans.length || drafts.length ? [] : [h("p", "context-empty", archivedView ? "Keine archivierten Pläne." : "Noch kein Plan.")];
+  root.replaceChildren(plansToolbar(), ...lost, ...drafts.map(planDraftCard), ...plans.map(planCard), ...empty);
 }
 
 function libraryToolbar() {

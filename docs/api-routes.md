@@ -193,6 +193,9 @@ handler's docstring. Regenerate it with
 | GET | `/api/sync/status` | Session | no | Synchronization status. |
 | POST | `/api/thresholds/zones` | Session + CSRF | after access | Take the previewed heart-rate zones of a threshold change over (#4524). |
 | POST | `/api/training-plans` | Session + CSRF | after access | Save a new local plan without units. |
+| GET | `/api/training-plans/drafts` | Session | no | The open plan drafts, whoever staged them (the Coach or an MCP client). A read for the shown checks. |
+| POST | `/api/training-plans/drafts/{id}/approve` | Session + CSRF | after access | Save a staged plan draft as the athlete's plan; the tool's commit under the same plan checks. |
+| POST | `/api/training-plans/drafts/{id}/discard` | Session + CSRF | after access | Close a staged plan draft without saving a plan. |
 | POST | `/api/training-plans/{id}/delete` | Session + CSRF | after access | Delete a plan after the athlete confirmed it; its units stay without the plan. |
 | POST | `/api/training-plans/{id}/replace` | Session + CSRF | after access | Swap the plan's units of a period for new ones, as the Coach's plan replacement (#4024). |
 | POST | `/api/training-plans/{id}/update` | Session + CSRF | after access | Change a plan's name, goal, dates or status; its units stay as they are. |
@@ -2890,6 +2893,44 @@ Response: 200 `{"status": "created", "plan_id", "plan", "change"}`;
 
 Errors: 400 for an unknown field, a missing name, a date that is no
 JJJJ-MM-TT date or a start after the end, or an invalid status.
+
+### `GET /api/training-plans/drafts`
+
+Request: no parameters.
+
+Response: 200 `{"drafts": [{"id", "name", "goal", "start_date", "end_date",
+"unit_count", "stale", "created_at", "plan_check_notes", "check_error"?}]}`,
+newest first, at most 20. `plan_check_notes` are the findings the approval
+would raise, shaped like the notes of a planning write; `check_error` names
+a refusal the approval would give. A draft staged on an older plan is
+`stale` and has no notes. Nothing is written.
+
+Errors: none beyond the common ones.
+
+### `POST /api/training-plans/drafts/{id}/approve`
+
+Request: path `{id}`, the draft id; JSON body `{"accept_plan_findings": [...]}`
+(only `illness_hard` is accepted, as a second tap) and no other field.
+
+Response: 200 `{"ok", "status": "committed", "artifact_id", "plan_id",
+"library_entry_ids", "plan_check_notes", "changes"}`; `changes` is one undo
+batch of the plan and its units. An already saved draft answers
+`already_applied`. Nothing is written remotely.
+
+Errors: 404 `artifact_not_found`; 409 `artifact_not_available` for a
+discarded draft; 409 `planning_revision_conflict` "Der lokale Plan wurde
+inzwischen geändert." for a draft staged on an older plan; 409
+`illness_hard` for a unit the health rule blocks; 409 `plan_check_failed`
+or `plan_date_conflict` as the tool gives them.
+
+### `POST /api/training-plans/drafts/{id}/discard`
+
+Request: path `{id}`; JSON body `{}`.
+
+Response: 200 `{"ok", "status": "discarded", "artifact_id"}`.
+
+Errors: 404 `artifact_not_found`; 409 `artifact_not_available` for a draft
+already saved or closed.
 
 ### `POST /api/training-plans/{id}/delete`
 
