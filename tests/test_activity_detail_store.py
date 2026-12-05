@@ -56,6 +56,7 @@ from backend.db.activity_detail_store import (
     save_analysis,
     stream_channels_for_session,
     stream_export_rows,
+    stream_set_keys,
 )
 from backend.db.canonical_store import WriteOutcome
 from backend.db.schema import initialize_schema
@@ -921,6 +922,32 @@ class ActivityDetailStoreTests(unittest.TestCase):
             "UPDATE activity_sessions SET state = 'deleted' WHERE activity_id = 'act_1'"
         )
         self.assertEqual(stream_channels_for_session(self.db, "act_1", wanted), {})
+
+    def test_stream_set_keys_follow_the_stored_streams_and_nothing_else(self):
+        # Headers only; ordered like the stream read; a changed set changes its hash (#4623).
+        self.add_session("act_2", state="duplicate", merged_into="act_1")
+        self.add_record(GARMIN, "g1", "act_2")
+        self.assertEqual(stream_set_keys(self.db, "act_1"), ())
+        self.store(lap_set())
+        self.assertEqual(stream_set_keys(self.db, "act_1"), ())
+        self.store(stream_set())
+        self.store(stream_set("g1", GARMIN))
+        first = stream_set_keys(self.db, "act_1")
+        self.assertEqual(
+            [key[:2] for key in first], [("garmin", "g1"), ("intervals", "i1")]
+        )
+        self.assertTrue(all(len(key[2]) == 64 for key in first))
+        self.assertEqual(stream_set_keys(self.db, "act_1"), first)
+        # Another content for the same record: its hash moves, the other's does not.
+        self.store(stream_set(power=(101.0, None, 125.0)))
+        second = stream_set_keys(self.db, "act_1")
+        self.assertEqual(second[0], first[0])
+        self.assertNotEqual(second[1][2], first[1][2])
+        # A hidden session has no keys.
+        self.db.execute(
+            "UPDATE activity_sessions SET state = 'deleted' WHERE activity_id = 'act_1'"
+        )
+        self.assertEqual(stream_set_keys(self.db, "act_1"), ())
 
     def test_stream_channels_for_session_rebuild_a_set_without_a_wanted_channel_in_full(
         self,

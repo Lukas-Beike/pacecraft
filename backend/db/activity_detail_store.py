@@ -388,6 +388,36 @@ def _session_scope(activity_id: str) -> tuple[str, tuple[object, ...]]:
     )
 
 
+def stream_set_keys(db: Any, activity_id: str) -> tuple[tuple[str, str, str], ...]:
+    """The identity and content hash of every stream set of one session, in the
+    order ``stream_channels_for_session`` takes them (headers only, #4623).
+
+    What is derived from a session's streams stays valid while this is
+    unchanged, whatever else was committed meanwhile: a stored set that changes
+    changes its hash, and a new or removed set changes the tuple.
+    """
+    where, params = _session_scope(activity_id)
+    rows = db.execute(
+        "SELECT d.provider, d.provider_activity_id, d.content_sha256 "
+        "FROM activity_detail_sets AS d "
+        "JOIN activity_records AS r ON r.provider = d.provider "
+        "AND r.provider_activity_id = d.provider_activity_id "
+        "JOIN activity_sessions AS s ON s.activity_id = r.activity_id "
+        f"WHERE r.state = ? AND s.state <> ? AND d.detail_kind = ? AND {where} "
+        "ORDER BY d.provider, d.provider_activity_id, d.detail_kind",
+        (
+            ActivityRecordState.ACTIVE.value,
+            ActivitySessionState.DELETED.value,
+            ActivityDetailKind.STREAMS.value,
+            *params,
+        ),
+    ).fetchall()
+    return tuple(
+        (row["provider"], row["provider_activity_id"], row["content_sha256"])
+        for row in rows
+    )
+
+
 def stream_channels_for_session(
     db: Any, activity_id: str, wanted: Collection[StreamChannel]
 ) -> dict[StreamChannel, tuple[float | None, ...]]:

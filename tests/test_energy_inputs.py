@@ -776,6 +776,54 @@ class StoreAdapterTests(unittest.TestCase):
             energy_inputs.underlog_counts(steady, energy_windows(steady, end, weeks=8)),
         )  # fmt: skip
 
+    def test_grade_segments_are_kept_by_the_streams_identity_not_the_commit(
+        self,
+    ) -> None:
+        reads: list[str] = []
+        identity = {"a1": ("garmin", "g1", "h1")}
+
+        def streams(_db: Any, activity_id: str) -> dict[Any, Any]:
+            reads.append(activity_id)
+            return {
+                StreamChannel.DISTANCE_M: [0.0, 100.0, 200.0],
+                StreamChannel.ALTITUDE_M: [0.0, 5.0, 10.0],
+            }
+
+        kept = replace(
+            sources(),
+            streams=streams,
+            stream_key=lambda _db, activity_id: ("grade-test", identity[activity_id]),
+        )
+        energy_inputs.GRADE_SEGMENTS.put(("grade-test", ("stale",)), [(1.0, 0.0)])
+        first = energy_inputs._graded(kept, None, {"id": "a1"})
+        # Any number of calls with the same identity read the streams once.
+        self.assertEqual(energy_inputs._graded(kept, None, {"id": "a1"}), first)
+        self.assertEqual(energy_inputs._graded(kept, None, {"id": "a1"}), first)
+        self.assertEqual(reads, ["a1"])
+        self.assertTrue(first)
+        # A changed stream set (another content hash) is read again.
+        identity["a1"] = ("garmin", "g1", "h2")
+        energy_inputs._graded(kept, None, {"id": "a1"})
+        self.assertEqual(reads, ["a1", "a1"])
+        # Without a key nothing is kept; the caller gets its own list.
+        plain = replace(kept, stream_key=lambda _db, _id: None)
+        energy_inputs._graded(plain, None, {"id": "a1"})
+        energy_inputs._graded(plain, None, {"id": "a1"})
+        self.assertEqual(len(reads), 4)
+        mutated = energy_inputs._graded(kept, None, {"id": "a1"})
+        mutated.clear()
+        self.assertTrue(energy_inputs._graded(kept, None, {"id": "a1"}))
+
+    def test_the_grade_cache_is_bounded_and_drops_the_least_recently_used(self) -> None:
+        cache = energy_inputs.GradeSegmentCache()
+        for index in range(cache.SIZE):
+            cache.put(index, [(float(index), 0.0)])
+        self.assertEqual(cache.get(0), ((0.0, 0.0),))  # 0 is now the newest
+        cache.put("new", [])
+        self.assertIsNone(cache.get(1))
+        self.assertEqual(cache.get(0), ((0.0, 0.0),))
+        self.assertEqual(cache.get("new"), ())
+
     def test_session_streams_read_only_the_distance_and_altitude(self) -> None:
         with patch.object(
             energy_inputs,
