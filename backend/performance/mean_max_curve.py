@@ -142,8 +142,14 @@ class SessionCurveReader:
         with self._lock:
             self._capacity = max(self._capacity, sessions)
 
-    def curves(self, db: Any, activity_ids: Iterable[str]) -> dict[str, SessionCurve]:
-        """Return the curve of each session that has current full-resolution streams."""
+    def curves(
+        self, db: Any, activity_ids: Iterable[str], *, stored_only: bool = False
+    ) -> dict[str, SessionCurve]:
+        """Return the curve of each session that has current full-resolution streams.
+
+        ``stored_only`` computes none (#4526): only a memoized or current stored
+        curve is returned, and a loaded one is not memoized.
+        """
         wanted = list(activity_ids)
         keys_by_session = activity_detail_store.full_stream_keys(db, wanted)
         laps_by_session = activity_detail_store.lap_set_keys(db, wanted)
@@ -162,6 +168,11 @@ class SessionCurveReader:
         stored = activity_detail_store.session_curves(db, missing) if missing else {}
         curves: dict[str, SessionCurve] = {}
         for activity_id, fingerprint, records, current, laps in inputs:
+            if stored_only:
+                found = self._stored(fingerprint, stored.get(activity_id))
+                if found is not None:
+                    curves[activity_id] = found
+                continue
             compute = partial(
                 _session_curve, db, activity_id, records, current, laps, fingerprint
             )
@@ -226,6 +237,16 @@ class SessionCurveReader:
         if counted and done:
             with self._lock:
                 self._curve_counts[counted] += 1
+
+    def _stored(
+        self, fingerprint: str, stored: tuple[str, Mapping[str, Any]] | None
+    ) -> SessionCurve | None:
+        """The memoized curve of ``fingerprint``, else its current stored one."""
+        with self._lock:
+            cached = self._memo.get(fingerprint)
+        if cached is not None or stored is None or stored[0] != fingerprint:
+            return cached
+        return curve_from_payload(fingerprint, stored[1])
 
     def _loaded_or_computed(
         self,

@@ -38,6 +38,15 @@ or the threshold speed in effect (40 to 100 %, else the fixed share);
 `backend/planning/planned_unit_load.py:own_output_share`. The planned
 distribution names the basis (`lt1_basis_seconds`). Recorded sessions keep
 their stored power bands at the fixed share, so nothing is recomputed.
+Only the plan checks, the planning brief and the planned distribution read
+it, from one estimator, so the load checks (hard and tempo-hard units) split
+at the same share as the distribution. They read only stored session
+curves, never computing one (a session without a stored curve counts as
+none), and a unit more than 30 days back (a read window past 90 days) keeps
+the fixed share. The activity details, the effective cap, the Coach's
+session report, the session focus backfill, and the hard-session rule
+outside a plan check (`session_focus.py:is_hard` without computed values, as
+in the adaptive replan and calendar checks) keep the fixed share.
 
 ## Formula and units
 

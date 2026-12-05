@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Any
 
@@ -78,6 +78,8 @@ class LoadThresholds:
     # resting HR of the last 7 days and the profile sex.
     resting_hr: float | None = None
     sex: str | None = None
+    # The plan guard's own LT1 pace or power share of a sport on a day (#4526).
+    output_share: Callable[[Sport, date | None], float | None] | None = None
 
     def heart_rate_load(
         self, settings: ZoneSettings
@@ -99,10 +101,16 @@ class LoadThresholds:
         environment: Environment = Environment.UNKNOWN,
         day: date | None = None,
     ) -> ZoneSettings:
-        """Thresholds of a sport; indoor and virtual rides use the indoor FTP."""
+        """Thresholds of a sport; indoor and virtual rides use the indoor FTP.
+
+        With ``output_share`` the own LT1 pace or power of the day splits the
+        power and pace bands, as in the planned distribution (#4526).
+        """
         if self.resolver is None:
             return ZoneSettings()
-        return self.resolver(sport, environment, day)
+        settings = self.resolver(sport, environment, day)
+        share = None if self.output_share is None else self.output_share(sport, day)
+        return settings if share is None else replace(settings, lt1_output_share=share)
 
 
 @dataclass(frozen=True)

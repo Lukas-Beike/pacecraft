@@ -1,10 +1,11 @@
 """Intensity, 3-zone time and load of a planned unit, derived at read time."""
 
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date
 from functools import partial
-from typing import Any
+from typing import Any, Final
 
 from backend.activities.hr_cap import effective_cap
 from backend.activities.workout_load import WorkoutEstimate, estimate_workout
@@ -22,7 +23,6 @@ from backend.canonical.vocabulary import (
     Environment,
     Sport,
 )
-from backend.errors import DatabaseBusyError
 from backend.performance.canonical_current import read_zone_thresholds
 from backend.performance.canonical_inputs import resolve_reader
 from backend.performance.context import lt1_inputs
@@ -159,6 +159,10 @@ def own_output_share(
 
 # The unit sport names whose threshold HR an LT1 share is taken of.
 _SPORT_NAMES = {Sport.RUN: "Run", Sport.RIDE: "Ride"}
+# The longest session window the own LT1 output reads, the longest curve
+# window: an older planned unit keeps the fixed share (#4526).
+OWN_OUTPUT_MAX_DAYS: Final = 90
+_LOGGER = logging.getLogger("intervals_coach")
 
 
 class PlannedUnitEstimator:
@@ -184,6 +188,7 @@ class PlannedUnitEstimator:
         # pace and power move the power and pace band split (#4526).
         self._session_records = session_records
         self._records: tuple[int, Sequence[Mapping[str, Any]]] | None = None
+        self._shares: dict[tuple[Sport, date], float | None] = {}
         # The LT1 of the unit's day and sport moves the heart-rate band split
         # (#3915, #4522); read once with the thresholds.
         self._first_thresholds = first_thresholds
@@ -210,6 +215,9 @@ class PlannedUnitEstimator:
 
     def __call__(self, unit: Mapping[str, Any]) -> WorkoutEstimate:
         settings = self.thresholds(unit)
+        output = self.output_share(planned_sport_environment(unit)[0], _unit_day(unit))
+        if output is not None:
+            settings = replace(settings, lt1_output_share=output)
         if self._read_references is None:
             return estimate_planned_unit(unit, settings)
         if self._references is None:
@@ -227,47 +235,86 @@ class PlannedUnitEstimator:
         """The current thresholds of the unit's sport, as its estimate uses.
 
         The LT1 of the unit's day over that day's threshold HR is the LT1 share
-        of the heart-rate bands (``lt1_share_on``, #3915, #4522); the own LT1
-        pace or power of that day, a future day's of today, is the share of
-        the pace or power bands (``own_output_share``, #4526).
+        of the heart-rate bands (``lt1_share_on``, #3915, #4522). The own LT1
+        pace or power is no part of it: only the estimate reads sessions.
         """
+        inputs = self._read_once()
+        settings = unit_thresholds(unit, *inputs)
+        if self._lt1 is None:
+            return settings
+        share = lt1_share_on(
+            self._lt1,
+            planned_sport_environment(unit)[0],
+            _unit_day(unit) or self._today(),
+            lambda sport: (
+                unit_thresholds({**unit, "sport": _SPORT_NAMES[sport]}, *inputs).lthr
+            ),
+        )
+        return settings if share is None else replace(settings, lt1_share=share)
+
+    def _read_once(
+        self,
+    ) -> tuple[Sequence[Observation], Sequence[ZoneConfiguration]]:
         if self._inputs is None:
             self._inputs = self._read_inputs()
             self._lt1 = self._first_thresholds()
-        settings = unit_thresholds(unit, *self._inputs)
-        inputs = self._inputs
-        sport = planned_sport_environment(unit)[0]
-        day = _unit_day(unit) or self._today()
+        return self._inputs
 
-        def zones(of: Sport) -> ZoneSettings:
-            return unit_thresholds({**unit, "sport": _SPORT_NAMES[of]}, *inputs)
+    def output_share(self, sport: Sport, day: date | None) -> float | None:
+        """The own LT1 pace or power share of a planned unit on ``day`` (#4526).
 
-        if self._lt1 is not None:
-            share = lt1_share_on(self._lt1, sport, day, lambda of: zones(of).lthr)
-            if share is not None:
-                settings = replace(settings, lt1_share=share)
+        Only with ``session_records`` (the plan checks, brief and distribution):
+        the sessions dated up to that day, a future day's up to today, against
+        the outdoor thresholds of ``day``, since an indoor unit's percent is of
+        the indoor FTP but the own watts are outdoor ones. A unit more than
+        ``OWN_OUTPUT_MAX_DAYS`` back, a failed read or no own value: None,
+        the fixed share.
+        """
         if self._session_records is None or sport not in _SPORT_NAMES:
-            return settings
-        dated = min(day, self._today())
-        output = own_output_share(
-            sport,
-            dated,
-            self._lt1 or DatedFirstThresholds(),
-            {of: zones(of) for of in _SPORT_NAMES},
-            self._records_since(dated),
-        )
-        return (
-            settings if output is None else replace(settings, lt1_output_share=output)
-        )
+            return None
+        today = self._today()
+        day = day or today
+        dated = min(day, today)
+        days = LT1_DAYS + (today - dated).days
+        if days > OWN_OUTPUT_MAX_DAYS:
+            return None
+        key = (sport, day)
+        if key not in self._shares:
+            inputs = self._read_once()
+            zones = {
+                of: unit_thresholds(
+                    {
+                        "sport": name,
+                        "environment": "outdoor",
+                        "date": day.isoformat(),
+                    },
+                    *inputs,
+                )
+                for of, name in _SPORT_NAMES.items()
+            }
+            self._shares[key] = own_output_share(
+                sport,
+                dated,
+                self._lt1 or DatedFirstThresholds(),
+                zones,
+                self._records_since(days),
+            )
+        return self._shares[key]
 
-    def _records_since(self, day: date) -> Sequence[Mapping[str, Any]]:
-        """The session records ``output_at_heart_rate`` reads for ``day``, read
-        again only for an earlier day; a busy database reads as none."""
-        days = LT1_DAYS + (self._today() - day).days
+    def _records_since(self, days: int) -> Sequence[Mapping[str, Any]]:
+        """The session records of the last ``days``, read again only for more
+        days; a failed read reads as none (the fixed share), logged by class."""
         if self._records is None or self._records[0] < days:
             try:
                 rows = self._session_records(days) if self._session_records else ()
-            except DatabaseBusyError, RuntimeError:
+            except Exception as exc:  # noqa: BLE001 - the fixed share applies
+                _LOGGER.warning(
+                    "Own LT1 sessions not read",
+                    extra={
+                        "event": "own_lt1_sessions_unread",
+                        "context": {"error_class": type(exc).__name__},
+                    },
+                )
                 rows = ()
             self._records = (days, rows)
         return self._records[1]

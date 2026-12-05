@@ -190,7 +190,11 @@ class TrainingProfileSelectionService:
 
     @overload
     def curve_records(
-        self, days: int = ..., *, shared: Literal[False] = False
+        self,
+        days: int = ...,
+        *,
+        shared: Literal[False] = False,
+        stored_only: bool = False,
     ) -> list[dict[str, Any]]: ...
 
     @overload
@@ -199,7 +203,11 @@ class TrainingProfileSelectionService:
     ) -> tuple[Mapping[str, Any], ...]: ...
 
     def curve_records(
-        self, days: int = PROFILE_WINDOW_DAYS[-1], *, shared: bool = False
+        self,
+        days: int = PROFILE_WINDOW_DAYS[-1],
+        *,
+        shared: bool = False,
+        stored_only: bool = False,
     ) -> list[dict[str, Any]] | tuple[Mapping[str, Any], ...]:
         """Ride and run sessions of the last ``days`` (default the longest window) with their session curves.
 
@@ -210,7 +218,9 @@ class TrainingProfileSelectionService:
         show of the sessions and the stored inputs of their curves are unchanged:
         one tuple of read-only mappings for every such caller.
         Sessions without full-resolution streams stay in the list with empty
-        profiles, so the coverage counts them as unknown.
+        profiles, so the coverage counts them as unknown. ``stored_only`` (never
+        shared) computes no curve: a session without a current memoized or
+        stored one reads like one without streams (#4526).
         """
         canonical, curve_reader = self._sources()
         today = self._today()
@@ -221,14 +231,14 @@ class TrainingProfileSelectionService:
             temperatures = session_temperatures(db, session_ids)
 
             def build() -> list[dict[str, Any]]:
-                curves = curve_reader.curves(db, session_ids)
+                curves = curve_reader.curves(db, session_ids, stored_only=stored_only)
                 records = [
                     _curve_record(summary, curves, temperatures) for summary in sessions
                 ]
                 records.sort(key=lambda row: row["date"], reverse=True)
                 return records
 
-            if not shared:
+            if not shared or stored_only:
                 return build()
             # What the records show of a session is its curve-less record.
             shown = [_curve_record(summary, {}, temperatures) for summary in sessions]

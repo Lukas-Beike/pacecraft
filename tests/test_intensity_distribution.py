@@ -19,12 +19,14 @@ from backend.canonical.vocabulary import Sport
 from backend.performance.session_zones import zone_settings_part
 from backend.planning import intensity_distribution as dist
 from backend.planning import plan_checks
+from backend.planning.load_checks import LoadThresholds, plan_sessions
 from backend.planning.plan_guard_service import PlanGuardService, build_planning_brief
 from backend.planning.planned_unit_load import (
     PlannedUnitEstimator,
     estimate_planned_unit,
     own_output_share,
 )
+from backend.planning.session_focus import tempo_hard
 
 THRESHOLDS = ZoneSettings(ftp=250, lthr=170, max_hr=190)
 TODAY = date(2026, 11, 2)
@@ -251,6 +253,7 @@ class EstimatorTests(unittest.TestCase):
             planned_intensity=0.78,
             duration_minutes=60,
         )
+        indoor = unit("i", "2026-11-20", "VirtualRide", "- 60m 78%\n")
         with (
             patch(
                 "backend.planning.planned_unit_load.read_zone_thresholds",
@@ -262,14 +265,52 @@ class EstimatorTests(unittest.TestCase):
                 side_effect=lambda row, *_: (
                     OWN_RUN if row["sport"] == "Run" else OWN_RIDE
                 ),
-            ),
+            ) as zones,
         ):
-            self.assertEqual(0.8, estimator.thresholds(own).lt1_output_share)
+            self.assertEqual(
+                0.8, estimator.output_share(Sport.RIDE, date(2026, 11, 20))
+            )
             records.assert_called_once_with(60)
+            # The thresholds the Details and the cap read carry no own output
+            # and read no sessions (#4526 review).
+            self.assertIsNone(estimator.thresholds(own).lt1_output_share)
+            estimator.hr_cap(own)
+            records.assert_called_once_with(60)
+            # The own watts are outdoor ones: an indoor unit's share is taken
+            # of the outdoor thresholds of its day.
+            self.assertEqual(0.8, estimator(indoor).lt1_output_share)
+            self.assertEqual(
+                {"outdoor"},
+                {
+                    call.args[0]["environment"]
+                    for call in zones.call_args_list
+                    if "environment" in call.args[0]
+                },
+            )
             # The past unit's day lies 9 days back: the window reaches further.
-            self.assertIsNone(estimator.thresholds(past).lt1_output_share)
+            self.assertIsNone(estimator.output_share(Sport.RIDE, date(2026, 11, 1)))
+            records.assert_called_with(69)
+            # Beyond the 90-day window the fixed share applies, unread.
+            self.assertIsNone(estimator.output_share(Sport.RIDE, date(2026, 10, 10)))
             records.assert_called_with(69)
             weeks = dist.planned_weeks([own, stepless], estimator, date(2026, 11, 10))
+            # One split per plan check: 2 x 20 min tempo at 78 % of the FTP is
+            # low for the distribution and no hard tempo for the load checks.
+            tempo = unit("t", "2026-11-20", "Ride", "- 20m 78%\n- 5m 50%\n- 20m 78%\n")
+            own_load = LoadThresholds(
+                resolver=lambda *_: OWN_RIDE, output_share=estimator.output_share
+            )
+            ((session,), (fixed_session,)) = (
+                plan_sessions([tempo], thresholds)
+                for thresholds in (
+                    own_load,
+                    LoadThresholds(resolver=lambda *_: OWN_RIDE),
+                )
+            )
+            tempo_week = dist.planned_weeks([tempo], estimator, date(2026, 11, 10))
+        self.assertEqual(0, tempo_week[0]["seconds"]["moderate"])
+        self.assertFalse(tempo_hard(session.estimate))
+        self.assertTrue(tempo_hard(fixed_session.estimate))
         # 78 % of the FTP is low below the own 80 %, for steps and intensity.
         self.assertEqual(
             {"low": 2 * 3600, "moderate": 0, "high": 0}, weeks[0]["seconds"]
@@ -283,6 +324,27 @@ class EstimatorTests(unittest.TestCase):
             zone_settings_part(OWN_RIDE),
             zone_settings_part(replace(OWN_RIDE, lt1_output_share=0.8)),
         )
+
+    def test_a_failed_session_read_keeps_the_fixed_share(self) -> None:
+        estimator = PlannedUnitEstimator(
+            MagicMock,
+            lambda: "reader",
+            lambda: (),
+            today=lambda: date(2026, 11, 10),
+            session_records=MagicMock(side_effect=ValueError("fake detail")),
+        )
+        with (
+            patch(
+                "backend.planning.planned_unit_load.read_zone_thresholds",
+                return_value=(),
+            ),
+            patch("backend.planning.planned_unit_load.resolve_reader"),
+            self.assertLogs("intervals_coach", "WARNING") as logs,
+        ):
+            self.assertIsNone(estimator.output_share(Sport.RUN, date(2026, 11, 20)))
+        (record,) = logs.records
+        self.assertEqual({"error_class": "ValueError"}, record.__dict__["context"])
+        self.assertNotIn("fake detail", logs.output[0])
 
 
 class GuardIntegrationTests(unittest.TestCase):
@@ -305,6 +367,10 @@ class GuardIntegrationTests(unittest.TestCase):
             plan_checks.EVIDENCE["intensity_distribution"],
             notes[0]["evidence_strength"],
         )
+        # The 260 ride minutes are power bands split at the fixed share (#4526).
+        self.assertEqual(
+            {"fixed_share": 260 * 60}, notes[0]["evidence"]["lt1_basis_seconds"]
+        )
 
     def test_no_note_in_range_and_none_twice(self) -> None:
         self.assertEqual([], self.guard("pyramidal", week(300, 60, 20)).verify([], []))
@@ -316,6 +382,9 @@ class GuardIntegrationTests(unittest.TestCase):
         planned = brief["planned_distribution"]
         self.assertEqual(dist.MODEL_RANGES["polarized"], planned["reference_ranges"])
         self.assertEqual("2026-11-02", planned["weeks"][0]["week_start"])
+        self.assertEqual(
+            {"fixed_share": 260 * 60}, planned["weeks"][0]["lt1_basis_seconds"]
+        )
         self.assertIsNone(
             build_planning_brief(
                 progress={},
