@@ -12,14 +12,17 @@ when that script text writes a file: `write_text(`, `open(..., 'w')`, `.write(`,
 `writeFile(`, `Set-Content`, `Out-File` and the like. Read-only scripts such as
 `python -c "print(...)"`, a script run by path and a commit-message heredoc
 pass; so do `cat > file <<EOF` and `tee`, which the issue leaves out (the
-interpreter scripts are what it names). Commit and PR text mentioning these
+interpreter scripts are what it names). It also blocks an in-place edit,
+`sed -i` or `perl -i` in any form (#4699). Commit and PR text mentioning these
 words belongs in `-F` or `--body-file`. Like the other guards it is a text
 safety net, not a parser. Exit 2 blocks.
 """
 
 import json
 import re
+import shlex
 import sys
+from pathlib import Path
 
 from guard_shell_backslashes import (
     INLINE,
@@ -52,6 +55,14 @@ WRITES = tuple(
     )
 )
 INLINE_FLAGS = INLINE | {"-p", "-pe", "-ne", "--print"}
+# In-place edits (#4699): `sed -i`, `sed -Ei`, `sed --in-place`, `perl -pi -e`,
+# `perl -0777pi`. The cluster before the `i` holds only switches without an
+# argument, so `perl -Mwarnings` and `sed -n` are not read as in-place flags.
+IN_PLACE = {
+    "sed": re.compile(r"-[nEersuzb]*i|--in-place(?:=|$)"),
+    "gsed": re.compile(r"-[nEersuzb]*i|--in-place(?:=|$)"),
+    "perl": re.compile(r"-[0-9lnpaswWtTuUc]*i"),
+}
 
 
 def _writes(text: str) -> bool:
@@ -71,6 +82,24 @@ def _inline_write(segment: str) -> bool:
     )
 
 
+def _in_place(segment: str) -> bool:
+    """`sed -i` or `perl -i` in a shell segment, also behind `xargs`, `find -exec`
+    or `sudo`; a quoted script that holds ` -i ` stays one word and passes."""
+    if "sed" not in segment and "perl" not in segment:
+        return False
+    try:
+        words = shlex.split(segment)
+    except ValueError:
+        words = segment.split()
+    pattern = None  # the flags of the last sed or perl word, one pass
+    for word in words:
+        if (tool := IN_PLACE.get(Path(word).name)) is not None:
+            pattern = tool
+        elif pattern is not None and pattern.match(word):
+            return True
+    return False
+
+
 def _feeds_interpreter(line: str) -> bool:
     """The command that opens the heredoc, or the one it is piped into
     (`cat <<EOF | python -`), runs an interpreter; other commands on the same
@@ -87,9 +116,15 @@ def _feeds_interpreter(line: str) -> bool:
 
 def blocked(command: str) -> bool:
     heredocs, shell = split_heredocs(command)
-    if any(_feeds_interpreter(line) and _writes(body) for line, body in heredocs):
+    if any(
+        _feeds_interpreter(line)
+        and (_writes(body) or any(_in_place(s) for s in _segments(body)))
+        for line, body in heredocs
+    ):
         return True
-    return any(_inline_write(segment) for segment in _segments(shell))
+    return any(
+        _inline_write(segment) or _in_place(segment) for segment in _segments(shell)
+    )
 
 
 def main() -> int:
@@ -106,7 +141,7 @@ def main() -> int:
         return 0
     if blocked(str((payload.get("tool_input") or {}).get("command") or "")):
         print(
-            "Blocked: this heredoc or inline script writes a file (#2723, #4568): "
+            "Blocked: this heredoc, inline script or in-place edit writes a file (#2723, #4568, #4699): "
             "the shell tool can change its encoding, line endings and backslashes. "
             "Write the file with the Write or Edit tool, or put the logic in a "
             "script written with Write and run it by path; commit and PR text "
