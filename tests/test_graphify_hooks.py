@@ -33,12 +33,21 @@ class GraphifyHookTests(unittest.TestCase):
             hook = entries[0]["hooks"][0]
             self.assertEqual(hook["type"], "command")
             self.assertEqual(hook["timeout"], 240)
-            self.assertIn("graphify-session-start", hook["command"])
             self.assertTrue(
                 "matcher" not in entries[0] or entries[0]["matcher"] in ("", "*")
             )
+        self.assertIn(
+            "graphify-session-start",
+            codex["hooks"]["SessionStart"][0]["hooks"][0]["command"],
+        )
+        # Claude runs the worker directly, with no shell, so Linux needs no PowerShell (#4574).
         self.assertEqual(
-            claude["hooks"]["SessionStart"][0]["hooks"][0]["shell"], "powershell"
+            claude["hooks"]["SessionStart"][0]["hooks"][0]["args"],
+            [
+                "${CLAUDE_PROJECT_DIR}/scripts/graphify_local.py",
+                "update",
+                "--session-start",
+            ],
         )
         for event, entries in claude["hooks"].items():
             if event != "SessionStart":
@@ -94,64 +103,34 @@ class GraphifyHookTests(unittest.TestCase):
             env = os.environ.copy()
             env["PATH"] = str(bin_dir) + os.pathsep + env["PATH"]
             env["GRAPHIFY_TEST_ARGS"] = str(args_file)
-            configs = (
-                json.loads((ROOT / ".codex/hooks.json").read_text(encoding="utf-8")),
-                json.loads(
-                    (ROOT / ".claude/settings.json").read_text(encoding="utf-8")
-                ),
-            )
+            codex = json.loads((ROOT / ".codex/hooks.json").read_text(encoding="utf-8"))
             expected = f"{root / 'scripts/graphify_local.py'}|update|--session-start"
-            commands = (
-                (
-                    [
-                        "powershell",
-                        "-NoProfile",
-                        "-ExecutionPolicy",
-                        "Bypass",
-                        "-Command",
-                    ],
-                    configs[0]["hooks"]["SessionStart"][0]["hooks"][0][
-                        "commandWindows"
-                    ],
-                ),
-                (
-                    [
-                        "powershell",
-                        "-NoProfile",
-                        "-ExecutionPolicy",
-                        "Bypass",
-                        "-Command",
-                    ],
-                    configs[1]["hooks"]["SessionStart"][0]["hooks"][0]["command"],
-                ),
+            result = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    codex["hooks"]["SessionStart"][0]["hooks"][0]["commandWindows"],
+                ],
+                check=False,
+                cwd=nested,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
             )
-            for index, (shell, command) in enumerate(commands):
-                result = subprocess.run(
-                    [*shell, command],
-                    check=False,
-                    cwd=nested,
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    timeout=10,
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                lines = (
-                    [
-                        line.rstrip()
-                        for line in args_file.read_text(encoding="utf-8").splitlines()
-                    ]
-                    if args_file.exists()
-                    else []
-                )
-                self.assertEqual(lines, [expected] * (index + 1), result.stderr)
-            self.assertEqual(
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = (
                 [
                     line.rstrip()
                     for line in args_file.read_text(encoding="utf-8").splitlines()
-                ],
-                [expected, expected],
+                ]
+                if args_file.exists()
+                else []
             )
+            self.assertEqual(lines, [expected], result.stderr)
 
     @unittest.skipUnless(
         os.name == "nt", "PowerShell launcher behavior is Windows-specific"

@@ -45,6 +45,10 @@ PACE_ZONE_LIMITS = (77.5, 87.7, 94.3, 100, 103.4, 111.5)
 LT1_HR_SHARE: Final = 0.85
 LT1_POWER_SHARE: Final = 0.75
 LT1_RUN_SPEED_SHARE: Final = 0.88
+# Where an LT1 pace or power comes from: the athlete's own steady sessions at the
+# LT1 heart rate, or a fixed share of LT2 (the shown "Standardwert").
+LT1_OWN_SESSIONS: Final = "own_sessions"
+LT1_FIXED_SHARE: Final = "fixed_share"
 # Heart-rate steps are usually written as percent of max HR; threshold HR is
 # about 90 % of it.
 LTHR_SHARE_OF_MAX_HR = 0.9
@@ -73,31 +77,35 @@ def zone_source_name(configuration: ZoneConfiguration | None) -> str:
     return LOCAL_ZONE_SOURCE if provider is None else _PROVIDER_ZONE_SOURCES[provider]
 
 
-def own_lt1_share(bpm: float | None, lthr: float | None) -> float | None:
-    """The stored first threshold as a share of a threshold HR, if plausible.
+def own_lt1_share(lt1: float | None, threshold: float | None) -> float | None:
+    """An own first threshold (bpm, W or m/s) as a share of its threshold, if plausible.
 
     Outside 40 to 100 % (an old session's lower threshold HR, a typo) the
     stand-in applies, so the moderate band never vanishes (#3915).
     """
-    if not bpm or not lthr or lthr <= 0:
+    if not lt1 or not threshold or threshold <= 0:
         return None
-    share = bpm / lthr
+    share = lt1 / threshold
     return share if 0.4 <= share < 1.0 else None
 
 
 def intensity_band(kind: str, intensity: float, lt1_share: float | None = None) -> str:
     """The 3-zone band of an intensity (fraction of the threshold) of one sensor.
 
-    Low up to LT1: for heart rate the athlete's own first threshold as a share
-    of the threshold HR (``lt1_share``) when stored, else the fixed shares
-    above; high above the threshold itself, moderate between, for every sensor
-    alike (#3915). ``kind`` is ``hr``, ``power`` or ``pace``.
+    Low up to LT1: the athlete's own LT1 of that sensor as a share of its
+    threshold (``lt1_share``) when known, else the fixed shares above; high
+    above the threshold itself, moderate between, for every sensor alike
+    (#3915, #4526). ``kind`` is ``hr``, ``power`` or ``pace``.
     """
-    lt1 = {
-        "hr": lt1_share if lt1_share is not None else LT1_HR_SHARE,
-        "power": LT1_POWER_SHARE,
-        "pace": LT1_RUN_SPEED_SHARE,
-    }[kind]
+    lt1 = (
+        lt1_share
+        if lt1_share is not None
+        else {
+            "hr": LT1_HR_SHARE,
+            "power": LT1_POWER_SHARE,
+            "pace": LT1_RUN_SPEED_SHARE,
+        }[kind]
+    )
     if intensity <= lt1:
         return "low"
     return "moderate" if intensity <= 1.0 else "high"
@@ -130,6 +138,10 @@ class ZoneSettings:
     # (the stored bpm over the run threshold HR of the day, #3915); None for the
     # ``LT1_HR_SHARE`` stand-in. It moves the low/moderate band split.
     lt1_share: float | None = None
+    # Planned units only (#4526): the own LT1 pace (run, share of the threshold
+    # speed) or power (ride, share of the FTP) from the athlete's steady
+    # sessions; None for ``LT1_RUN_SPEED_SHARE`` / ``LT1_POWER_SHARE``.
+    lt1_output_share: float | None = None
     # Where the limits come from: names for texts, not part of the zones' identity.
     power_source: str = field(default=DEFAULT_ZONE_SOURCE, compare=False)
     hr_source: str = field(default=DEFAULT_ZONE_SOURCE, compare=False)

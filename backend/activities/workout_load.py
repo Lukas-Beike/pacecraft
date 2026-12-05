@@ -18,7 +18,10 @@ Definitions (intensity = fraction of the threshold, 1.0 = threshold):
   (TSS style; for pace/HR steps an rTSS/hrTSS-style analogue, not a provider TSS).
 - Bands (``zone_settings.intensity_band``, #3915): low up to LT1 (85 % of
   LTHR, 75 % of FTP, 88 % of the threshold speed), high above the threshold,
-  moderate between, as in the recorded progress report.
+  moderate between, as in the recorded progress report. The athlete's own LT1
+  moves the split: heart rate by ``lt1_share``, run pace and ride power steps
+  by ``lt1_output_share`` (#4526); each power or pace step names its
+  ``lt1_basis``.
 """
 
 from __future__ import annotations
@@ -31,6 +34,8 @@ from typing import Any
 
 from backend.activities.workout_text import WorkoutTextError, structured_steps
 from backend.activities.zone_settings import (
+    LT1_FIXED_SHARE,
+    LT1_OWN_SESSIONS,
     LTHR_SHARE_OF_MAX_HR,
     ZoneSettings,
     intensity_band,
@@ -48,6 +53,10 @@ _PERCENT = re.compile(rf"({_NUMBER})%?(?:-({_NUMBER})%?)?")
 _ABSOLUTE = re.compile(rf"({_NUMBER})(?:-({_NUMBER}))?(W|BPM)")
 _PACE = re.compile(r"\b(\d{1,3}):([0-5]\d)")
 _PACE_UNIT = re.compile(r"/(KM|MI)\b")
+# The step kind an own LT1 output (``lt1_output_share``) applies to, per sport.
+_OUTPUT_KIND = {Sport.RUN: "pace", Sport.RIDE: "power"}
+# A power or pace step's LT1 basis by whether its split is the fixed share.
+_LT1_BASIS = {True: LT1_FIXED_SHARE, False: LT1_OWN_SESSIONS}
 
 
 @dataclass(frozen=True)
@@ -61,6 +70,8 @@ class StepEstimate:
     band: str | None
     basis: str | None
     unknown: str | None
+    # Where the LT1 of a power or pace step's band comes from (#4526).
+    lt1_basis: str | None = None
 
 
 @dataclass(frozen=True)
@@ -76,6 +87,8 @@ class WorkoutEstimate:
     unknown: tuple[str, ...]
     source: str = SOURCE
     method: str = METHOD
+    # The thresholds' ``lt1_output_share``, for a unit band without steps.
+    lt1_output_share: float | None = None
 
 
 @dataclass(frozen=True)
@@ -227,17 +240,21 @@ def _estimate_step(
         distance = duration * speed
     if duration is None:
         unknown = unknown or "missing_pace_for_distance_step"
+    kind = str(step["kind"])
     zone = target.zone
     if zone is None and target.intensity is not None:
-        limits = _limits(str(step["kind"]), thresholds)
-        zone = percent_zone(target.intensity * 100, limits)
+        zone = percent_zone(target.intensity * 100, _limits(kind, thresholds))
+    own = {
+        "hr": thresholds.lt1_share,
+        _OUTPUT_KIND.get(sport, ""): thresholds.lt1_output_share,
+    }.get(kind)
     band = (
         None
         if target.intensity is None
-        else intensity_band(str(step["kind"]), target.intensity, thresholds.lt1_share)
+        else intensity_band(kind, target.intensity, own)
     )
     return StepEstimate(
-        kind=str(step["kind"]),
+        kind=kind,
         target=str(step["target"]),
         duration_s=duration,
         distance_m=distance,
@@ -246,6 +263,7 @@ def _estimate_step(
         band=band,
         basis=target.basis,
         unknown=unknown,
+        lt1_basis=None if band is None or kind == "hr" else _LT1_BASIS[own is None],
     )
 
 
@@ -293,7 +311,12 @@ def _reasons(steps: tuple[StepEstimate, ...]) -> tuple[str, ...]:
     return tuple(sorted({step.unknown for step in steps if step.unknown}))
 
 
-def _empty(sport: str, reason: str, duration_s: float | None = None) -> WorkoutEstimate:
+def _empty(
+    sport: str,
+    reason: str,
+    duration_s: float | None = None,
+    lt1_output_share: float | None = None,
+) -> WorkoutEstimate:
     return WorkoutEstimate(
         sport=sport,
         steps=(),
@@ -304,6 +327,7 @@ def _empty(sport: str, reason: str, duration_s: float | None = None) -> WorkoutE
         load=None,
         load_basis=None,
         unknown=(reason,),
+        lt1_output_share=lt1_output_share,
     )
 
 
@@ -328,7 +352,12 @@ def estimate_workout(
     try:
         parsed = structured_steps(description)
     except WorkoutTextError as error:
-        return _empty(sport.value, error.reason, fallback_duration_s)
+        return _empty(
+            sport.value,
+            error.reason,
+            fallback_duration_s,
+            thresholds.lt1_output_share,
+        )
     steps = tuple(_estimate_step(step, thresholds, sport) for step in parsed)
     load = factor = basis = None
     reasons = _reasons(steps)
@@ -349,6 +378,7 @@ def estimate_workout(
         load=load,
         load_basis=basis,
         unknown=reasons,
+        lt1_output_share=thresholds.lt1_output_share,
     )
 
 

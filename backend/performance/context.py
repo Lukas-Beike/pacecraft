@@ -273,7 +273,7 @@ def first_threshold_history(
     result: dict[str, list[dict[str, Any]]] = {"run": [], "ride": []}
     for day in ends:
         metrics = _dated_metrics(garmin_history, day)
-        bpm, origin, ride = _lt1_inputs(lt1, day)
+        bpm, origin, ride = lt1_inputs(lt1, day)
         values = performance_current_metrics.first_thresholds(
             metrics,
             bpm,
@@ -301,7 +301,7 @@ def profile_first_thresholds(profile: Mapping[str, Any]) -> DatedFirstThresholds
     )
 
 
-def _lt1_inputs(
+def lt1_inputs(
     lt1: DatedFirstThresholds, day: date
 ) -> tuple[float | None, str, tuple[float | None, str]]:
     """The run LT1 (bpm, origin) of ``day`` and the ride's own (None bpm without one)."""
@@ -453,7 +453,7 @@ def current_performance_context(
     )
     # Today's run LT1 drives the caps; each sport shows its own LT1 (#4522).
     lt1 = first_thresholds or profile_first_thresholds(profile)
-    lt1_bpm, lt1_origin, ride_lt1 = _lt1_inputs(lt1, today)
+    lt1_bpm, lt1_origin, ride_lt1 = lt1_inputs(lt1, today)
     return {
         "available": True,
         "personal_recovery": personal_recovery(

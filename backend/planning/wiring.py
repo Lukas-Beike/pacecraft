@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from functools import partial
 from typing import Any
@@ -325,7 +325,8 @@ def build_plan_guard(ctx: AppContext) -> PlanGuardServices:
             sex=str(ctx.athlete.profile().get().get("sex") or "") or None,
         )
 
-    def planned_unit_estimator() -> PlannedUnitEstimator:
+    def planned_unit_estimator(own_output: bool = False) -> PlannedUnitEstimator:
+        """The estimator; ``own_output`` only for the plan guard (#4526)."""
         return PlannedUnitEstimator(
             database_manager=ctx.database,
             observation_reader=lambda: ctx.canonical_read,
@@ -333,6 +334,9 @@ def build_plan_guard(ctx: AppContext) -> PlanGuardServices:
             today=local_date,
             first_thresholds=lambda: ctx.athlete.first_thresholds().dated(),
             heart_rate_references=thresholds,
+            session_records=(
+                ctx.performance.stored_curve_records if own_output else None
+            ),
         )
 
     def block_lessons() -> list[dict[str, object]]:
@@ -360,8 +364,11 @@ def build_plan_guard(ctx: AppContext) -> PlanGuardServices:
         }
 
     def plan_guard_service() -> PlanGuardService:
+        # One estimator: the distribution and the load checks split the power
+        # and pace bands at the same own LT1 (#4526).
+        estimator = planned_unit_estimator(own_output=True)
         guard = PlanGuardService(
-            estimate_unit=planned_unit_estimator(),
+            estimate_unit=estimator,
             planned_units=lambda: ctx.planning.planned_unit().list(
                 1000, future_only=True
             ),
@@ -378,7 +385,9 @@ def build_plan_guard(ctx: AppContext) -> PlanGuardServices:
             ),
             profile=lambda: ctx.athlete.profile().get(),
             today=local_date,
-            thresholds=thresholds,
+            thresholds=lambda: replace(
+                thresholds(), output_share=estimator.output_share
+            ),
             expects_strength=lambda: strength_expected(
                 str(
                     ctx.athlete.profile().get().get("training_preferences_strength")

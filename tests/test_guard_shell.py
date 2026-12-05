@@ -2,8 +2,10 @@
 
 import io
 import json
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr
@@ -17,14 +19,36 @@ sys.path.insert(0, str(HOOK.parent))
 import guard_shell
 
 
-def run_hook(command: str) -> subprocess.CompletedProcess[bytes]:
+def project_hooks() -> list[dict]:
+    settings = json.loads(
+        (ROOT / ".claude/settings.json").read_text(encoding="utf-8-sig")
+    )
+    return [
+        hook
+        for groups in settings["hooks"].values()
+        for group in groups
+        for hook in group["hooks"]
+    ]
+
+
+def hook_argv(script: str) -> list[str]:
+    """The argument vector Claude Code spawns for the hook that runs `script`:
+    exec form, the placeholder replaced, `python` read as this interpreter (#4574)."""
+    (hook,) = [h for h in project_hooks() if h["args"][0].endswith(script)]
+    return [
+        sys.executable,
+        *(arg.replace("${CLAUDE_PROJECT_DIR}", str(ROOT)) for arg in hook["args"]),
+    ]
+
+
+def run_hook(command: str, tool: str = "Bash") -> subprocess.CompletedProcess[bytes]:
     payload = {
-        "tool_name": "Bash",
+        "tool_name": tool,
         "tool_input": {"command": command},
         "cwd": str(ROOT),
     }
     return subprocess.run(
-        [sys.executable, str(HOOK)],
+        hook_argv("guard_shell.py"),
         input=json.dumps(payload).encode(),
         capture_output=True,
         check=False,
@@ -112,16 +136,7 @@ class GuardShellTests(unittest.TestCase):
         self.assertIn("guard_missing failed (ModuleNotFoundError)", stderr.getvalue())
 
     def test_a_powershell_call_runs_through_the_guards(self) -> None:
-        payload = {
-            "tool_name": "PowerShell",
-            "tool_input": {"command": "Get-Content .env"},
-        }
-        result = subprocess.run(
-            [sys.executable, str(HOOK)],
-            input=json.dumps(payload).encode(),
-            capture_output=True,
-            check=False,
-        )
+        result = run_hook("Get-Content .env", tool="PowerShell")
         self.assertEqual(result.returncode, 2, result.stderr)
 
     def test_settings_run_every_guard_in_one_blocking_hook(self) -> None:
@@ -135,7 +150,9 @@ class GuardShellTests(unittest.TestCase):
             if entry["matcher"] == "Bash|PowerShell"
         )
         (hook,) = shell["hooks"]
-        self.assertIn("scripts/hooks/guard_shell.py", hook["command"])
+        self.assertEqual(
+            hook["args"], ["${CLAUDE_PROJECT_DIR}/scripts/hooks/guard_shell.py"]
+        )
         self.assertEqual(hook["onFailure"], "block")
         self.assertEqual(
             set(guard_shell.GUARDS),
@@ -147,6 +164,69 @@ class GuardShellTests(unittest.TestCase):
                 "guard_empty_body",
             },
         )
+
+    def test_every_project_hook_starts_without_a_shell_on_any_platform(self) -> None:
+        # #4574: the hooks were PowerShell commands, so a host without PowerShell
+        # blocked every shell call. Exec form spawns `python` directly: no shell
+        # syntax, and the script is found from the project directory, not the cwd.
+        smoke = {  # one input per hook script and the exit code it must answer with
+            "guard_shell.py": (
+                {"tool_name": "Bash", "tool_input": {"command": "git reset --hard"}},
+                2,
+            ),
+            "thread_model_rule.py": (
+                {
+                    "tool_name": "mcp__t3-code__t3_thread_launch",
+                    "tool_input": {"modelSelection": {"options": {"effort": "max"}}},
+                },
+                2,
+            ),
+            "orchestrator_question_flag.py": ({"tool_name": "x"}, 0),
+        }
+        hooks = project_hooks()
+        pre_tool_use = json.loads(
+            (ROOT / ".claude/settings.json").read_text(encoding="utf-8-sig")
+        )["hooks"]["PreToolUse"]
+        self.assertEqual(
+            [group["matcher"] for group in pre_tool_use],
+            [
+                "Bash|PowerShell",
+                "mcp__t3-code__t3_thread_launch|mcp__t3-code__create_threads",
+            ],
+        )
+        for hook in hooks:
+            with self.subTest(hook=hook["args"][0]):
+                self.assertEqual(hook["command"], "python")
+                self.assertNotIn("shell", hook)
+                script = hook["args"][0].replace("${CLAUDE_PROJECT_DIR}", str(ROOT))
+                self.assertTrue(Path(script).is_file(), script)
+                if hook["args"][0].endswith(("guard_shell.py", "thread_model_rule.py")):
+                    # Fail closed: a hook that cannot start or times out blocks the call.
+                    self.assertEqual(hook["onFailure"], "block")
+                    self.assertEqual(hook["timeout"], 10)
+        scripts = {Path(h["args"][0]).name for h in hooks} - {"graphify_local.py"}
+        self.assertEqual(scripts, set(smoke))
+        # The prerequisite the hooks start from; the argv above runs this interpreter.
+        self.assertIsNotNone(shutil.which("python"), "python must be on PATH")
+        with tempfile.TemporaryDirectory() as elsewhere:
+            # The Graphify SessionStart worker starts from a foreign directory too.
+            worker = hook_argv("graphify_local.py") + ["update", "--help"]
+            result = subprocess.run(
+                worker, capture_output=True, check=False, cwd=elsewhere
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for script, (payload, code) in smoke.items():
+                with self.subTest(script=script):
+                    result = subprocess.run(
+                        hook_argv(script),
+                        input=json.dumps(payload).encode(),
+                        capture_output=True,
+                        check=False,
+                        cwd=elsewhere,
+                    )
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    if code:
+                        self.assertIn(b"Blocked", result.stderr)
 
 
 if __name__ == "__main__":

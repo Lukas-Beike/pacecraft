@@ -629,10 +629,20 @@ class ProfileSelectionTests(unittest.TestCase):
         self.add_ride(summaries, "act_recent", day="2026-10-10")
         self.add_ride(summaries, "act_old", day="2025-03-14")
         service = self.service(summaries, pause=lambda _seconds: None)
+        # A stored-only read (the plan checks' own LT1, #4526) computes none.
+        with patch.object(mean_max_curve, "_session_curve") as computed:
+            (unstored,) = service.curve_records(90, stored_only=True)
+        computed.assert_not_called()
+        self.assertIsNone(unstored["fingerprint"])
         # A request computes the recent curve but never writes it.
         service.curve_records(90)
         self.assertEqual({}, self.stored())
         current = self.built(summaries).curve_records(90)[0]["fingerprint"]
+        with patch.object(mean_max_curve, "_session_curve") as computed:
+            fresh = self.service(summaries, pause=lambda _seconds: None)
+            (loaded,) = fresh.curve_records(90, stored_only=True)
+        computed.assert_not_called()
+        self.assertEqual(current, loaded["fingerprint"])
         self.db.execute(
             "UPDATE session_curves SET fingerprint = ? WHERE activity_id = 'act_recent'",
             ("0" * 64,),
