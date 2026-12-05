@@ -65,7 +65,9 @@ Label everywhere: derived value, not measured.
   gives the last three weeks, this one and the next, without the table. The
   brief reads the planned units of the last 120 days through the future; where
   no unit before today is known, earlier weeks have `planned: null` and the
-  running week `planned_partial: true`.
+  running week `planned_partial: true`. Analyse › Kraft marks its running week
+  `planned_partial` too (its days are still to come); the UI does not mark a
+  `planned_partial` week as missed.
 - Worked example: a session with 3 squat sets, 2 warm-up sets of the category
   `warm_up`, 4 row sets and 3 sets of an unrecognized exercise `ABC_EXERCISE`:
   `legs` 3, `pull` 4, `other` 3 (`unmapped`: `ABC_EXERCISE`), `warmup_sets` 2.

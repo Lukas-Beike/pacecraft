@@ -955,9 +955,9 @@ const HARD_SET_REGIONS = Object.freeze({ legs: "Beine", push: "Drücken", pull: 
 const HARD_SET_WEEKS = 4;
 const HARD_SETS_INFO = "Abgeleiteter Wert, nicht gemessen: jeder ausgeführte Arbeitssatz zählt, Aufwärmsätze nicht (auch die geplanten Aufwärmsätze der Einheit des Tages); geplant sind die Sätze der geplanten Einheiten. Methode M15.";
 
-// Only a region with a plan can be missed; Sonstige has none. A week with a session without a stored set list is unknown, not missed.
+// Only a region with a plan can be missed; Sonstige has none. A week with a session without a stored set list or the running week is not judged.
 function hardSetMissed(week, region) {
-  return region !== "other" && !week.sessions_without_sets && week.planned?.[region] > week.done?.[region];
+  return region !== "other" && !week.sessions_without_sets && !week.planned_partial && week.planned?.[region] > week.done?.[region];
 }
 
 function hardSetRows(hardSets) {
@@ -971,8 +971,10 @@ function hardSetsMappingTable(hardSets, weeks) {
   const labelOf = (category) => AppFormat.strengthCategory(category) || category;
   const mapping = hardSets.mapping || {};
   const rows = Object.keys(HARD_SET_REGIONS).flatMap((region) => (mapping[region] || []).map((category) => [labelOf(category), HARD_SET_REGIONS[region]]));
-  rows.push(...(mapping.warmup_excluded || []).map((category) => [labelOf(category), "nicht gezählt"]));
-  rows.push(...[...new Set(weeks.flatMap((week) => week.unmapped || []))].map((name) => [labelOf(name), HARD_SET_REGIONS.other]));
+  rows.push(
+    ...(mapping.warmup_excluded || []).map((category) => [labelOf(category), "nicht gezählt"]),
+    ...[...new Set(weeks.flatMap((week) => week.unmapped || []))].map((name) => [labelOf(name), HARD_SET_REGIONS.other]),
+  );
   if (!rows.length) return null;
   const scroll = makeScrollRegionFocusable(h("div", "analysis-chart-table analysis-series-table"), "Zuordnung Garmin-Kategorie zu Region");
   scroll.append(table(["Garmin-Kategorie", "Region"], rows));

@@ -58,9 +58,9 @@ test("the last four weeks stand beside the row, the current one bold and missed 
 
 test("a week with a session without a stored set list is not shown as missed", () => {
   const { hardSetsCard } = load();
-  const weeks = [week("2026-11-16", { legs: 4 }, { legs: 12 }, [], { sessions_without_sets: 1 }), week("2026-11-23", { legs: 4 }, { legs: 12 }), week("2026-11-30", { legs: 4 }, { legs: 12 }, [], { planned: null })];
+  const weeks = [week("2026-11-09", { legs: 4 }, { legs: 12 }, [], { sessions_without_sets: 1 }), week("2026-11-16", { legs: 4 }, { legs: 12 }), week("2026-11-23", { legs: 4 }, { legs: 12 }, [], { planned: null }), week("2026-11-30", { legs: 4 }, { legs: 12 }, [], { planned_partial: true })];
   const [legs] = all(hardSetsCard({ mapping: MAPPING, weeks }), (node) => node.dataset?.region);
-  assert.deepEqual(all(legs, (node) => hasClass(node, "hs-t")).map((cell) => hasClass(cell, "hs-miss")), [false, true, false], "unknown and unplanned weeks are not missed");
+  assert.deepEqual(all(legs, (node) => hasClass(node, "hs-t")).map((cell) => hasClass(cell, "hs-miss")), [false, true, false, false], "unknown, unplanned and running weeks are not missed");
 });
 
 test("a plan without sessions still shows the card, the side charts need sessions", () => {

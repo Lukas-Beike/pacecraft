@@ -824,6 +824,12 @@ class StrengthAnalysisTests(unittest.TestCase):
             [week["week_start"] for week in result["weeks"]],
         )
         self.assertIn("mapping", result["hard_sets"])
+        # Only the running week is not judged; earlier weeks keep their plan.
+        self.assertEqual(
+            [week.get("planned_partial") for week in result["hard_sets"]["weeks"]][-2:],
+            [None, True],
+        )
+        self.assertEqual(result["hard_sets"]["weeks"][-1]["week_start"], "2026-11-16")
 
     def test_the_period_is_one_of_the_shared_selector(self) -> None:
         for weeks in (4, 13, 26, 52):

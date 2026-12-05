@@ -868,6 +868,16 @@ class TrainingReportReadService:
             count["upper"] += upper is True
             count["legs"] += legs is True
             count["unknown"] += upper is not True and legs is not True
+        # Hard sets per region against the plan (M15, #4589), same weeks. The
+        # calendar holds past units, so only the running week (the last) is not
+        # judged yet: its days are still to come.
+        sets = hard_sets(
+            rows,
+            ((self._read_calendar() or {}).get("training_calendar") or []),
+            list(counts),
+            mapping=True,
+        )
+        sets["weeks"][-1]["planned_partial"] = True
         return {
             "start": start.isoformat(),
             "end": today.isoformat(),
@@ -875,13 +885,7 @@ class TrainingReportReadService:
                 {"week_start": week.isoformat(), **count}
                 for week, count in counts.items()
             ],
-            # Hard sets per region against the plan (M15, #4589), same weeks.
-            "hard_sets": hard_sets(
-                rows,
-                ((self._read_calendar() or {}).get("training_calendar") or []),
-                list(counts),
-                mapping=True,
-            ),
+            "hard_sets": sets,
         }
 
     def read(self, values: dict[str, Any], timezone: str = "UTC") -> dict[str, Any]:
