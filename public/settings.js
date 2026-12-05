@@ -80,12 +80,15 @@ function thresholdChanges(edits = thresholdEdits, shown = thresholdEditorValues)
   return Object.keys(result).length ? result : null;
 }
 
-const THRESHOLD_FIELDS = new Set(["lt1_hr", "lt2_hr", "lt2_pace", "ftp"]);
+const THRESHOLD_FIELDS = ["lt1_hr", "lt2_hr", "lt2_pace", "ftp"];
 
 function recordThresholdEdit(event) {
-  const field = event.target.dataset?.thresholdField;
-  // Only the editor's own field names are kept; no other key reaches the edits.
-  if (THRESHOLD_FIELDS.has(field) && Object.hasOwn(thresholdEdits, zoneSport)) thresholdEdits[zoneSport][field] = event.target.value;
+  // Only the editor's own sport and field names are kept; no other key reaches the edits.
+  const field = THRESHOLD_FIELDS.find((name) => name === event.target.dataset?.thresholdField);
+  let edits = null;
+  if (zoneSport === "run") edits = thresholdEdits.run;
+  else if (zoneSport === "ride") edits = thresholdEdits.ride;
+  if (field && edits) edits[field] = event.target.value;
 }
 
 // Opens the editor under the thresholds with the sport's fields, prefilled with its edits or the values in effect.
