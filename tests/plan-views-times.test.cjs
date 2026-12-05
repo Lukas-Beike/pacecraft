@@ -92,7 +92,7 @@ test("a past week shows every tile with its change and source, in the approved o
     "Zeit|7 h 40 min|+12 % ggü. Vorwoche",
     "Belastung|412|+8 % ggü. Vorwoche",
     "Schlaf Ø|7 h 5 min|−10 min ggü. Vorwoche|Garmin",
-    "Ruhepuls Ø|46 bpm|unter Normalbereich · Wahoo",
+    "Ruheherzfrequenz Ø|46 bpm|unter Normalbereich · Wahoo",
     "HRV Ø|62 ms|im Normalbereich · Garmin",
     "Check-ins|6 von 7|Ø Motivation 7 · Stress 3",
     "Besondere Einheiten|So Langer Lauf · höchste Belastung (120)Sa 10 km · Wettkampf",
