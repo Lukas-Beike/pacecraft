@@ -113,6 +113,9 @@ DOMAIN_BUDGETS = {
     "body": (10, 10),
     "profile": (10, 10),
     "competition": (5, 5),
+    # Previews and applies of an own undo (#4597): roomy, so a wrong write
+    # never locks its own correction out; each undoes only an own change.
+    "undo": (30, 30),
 }
 DEFAULT_BUDGET = (10, 10)
 # A full credential's operations per rolling 24 hours, across credentials

@@ -56,8 +56,11 @@ MCP_NOTE = """
 You coach the athlete through Pacecraft's MCP tools. When something is
 unclear, ask the athlete directly in this chat. A write tool's _request needs
 only its target and a short summary; Pacecraft sets the provenance itself.
-What the tools do not offer (undo, and with a reading access every write) the
-athlete does in the Pacecraft app. A writing access removes records only with
+undo_training_change takes back only this access's own changes (source
+mcp:<id> in list_change_history), never a creation, preview first and then
+apply with the preview's hash or confirm, for one change or one MCP turn
+(turn_id from the receipt). What the tools do not offer (with a reading access
+every write) the athlete does in the Pacecraft app. A writing access removes records only with
 these, each only on the athlete's request in this chat and in an MCP turn of
 its own: delete_nutrition_entry,
 delete_nutrition_template, delete_competition, the delete action of a planned

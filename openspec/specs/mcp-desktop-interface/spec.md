@@ -434,6 +434,22 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_calendar_event_is_classified_but_its_decision_is_never_cleared`
 - `tests/test_mcp_writes.py:McpWriteTests.test_sessions_are_split_merged_and_a_route_renamed_without_a_delete`
 
+### Requirement: MD25 Own undo over MCP
+The system SHALL offer `undo_training_change` to `full` credentials only (athlete 2026-12-05, #4597) for the credential's own changes: one change (history source `mcp:<id>`, never a creation) or one own MCP turn whose writes are all tracked, each as a preview without a Coach proposal and then an apply that returns the preview's digest (`expected_current_hash`, `confirm`).
+
+#### Scenario: Preview then apply
+- **WHEN** a `full` credential previews the undo of its own change or turn and applies it with the preview's digest
+- **THEN** the records are restored with a receipt of its own turn, and an apply without the digest, with another one, of a creation, of another credential's change or turn, of a turn with an untracked write, or of what is undone already is refused and writes nothing
+
+#### Scenario: Budget and history
+- **WHEN** a client previews and applies undos
+- **THEN** they spend the `undo` domain's own daily budget (30 writes), no other domain's, and `list_change_history` entries carry their readable `line`
+
+Evidence:
+- `backend/coach/mcp_undo.py:McpUndoService`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_credential_undoes_its_own_change_with_a_bound_preview`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_credential_undoes_its_own_tracked_turn_with_a_bound_preview`
+
 ### Requirement: MD13 MCP results under the client's output cap
 The system SHALL keep every MCP read result under 60,000 characters (about 20,000 tokens at 3 characters each, below Claude Code's default `MAX_MCP_OUTPUT_TOKENS` of 25,000), so a locked-down client that may not read spill files gets the whole answer; per-sample streams SHALL be omitted by default, every omitted part SHALL name the section and page that read it, and the in-app Coach's results SHALL stay unchanged (#4401).
 

@@ -94,6 +94,8 @@ _FULL = {
     "replace_training_plan",
     # Profile, thresholds and zones; delete_zones stays off (#4525).
     "save_zones",
+    # An own change or MCP turn, never a creation (#4597).
+    "undo_training_change",
     "update_profile",
     "stage_training_plan",
     "start_intervals_plan_sync",
