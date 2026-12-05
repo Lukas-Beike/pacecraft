@@ -31,13 +31,11 @@ const FIXTURE_SKIPS = {
 // expects every step to pass, a named one to skip for its reason, and with the Coach off its steps to skip as
 // "coach off", as the real walk does (#4404). `only` limits the walk to the steps it accepts.
 async function expectFixtureWalk(page, request, { coachOn, only = () => true }) {
-  // Every step of every view runs in one test; with the step test steps (#3833) it took 52 to 61 s in
-  // six local desktop and mobile runs, so 60 s no longer fits: 90 s is the slowest run plus half again.
-  test.setTimeout(90_000);
   const { VIEWS, STEPS, runStep, walkViews, coachSkip } = await import(pathToFileURL(path.join(__dirname, "..", "..", "scripts", "ui_walk.mjs")).href);
-  // One test walks every step, so its time grows with STEPS: the 35 steps at #3866 took 55-59 s
-  // of the default 60 s on a Windows Docker host. A budget per step keeps the margin as steps are added.
-  test.setTimeout(Math.max(60_000, STEPS.length * 6_000));
+  // Every step of every view runs in one test, so its time grows with STEPS: with the step test steps
+  // (#3833) it took 52 to 61 s in six local runs, so at least 90 s (the slowest plus half again), and
+  // a budget per step keeps the margin as steps are added (#3866).
+  test.setTimeout(Math.max(90_000, STEPS.length * 6_000));
   expect((await request.get("/api/fixture/demo")).ok()).toBeTruthy();
   // The app's own today: the profile's zone, else the browser's (the same process as this runner).
   const timeZone = (await (await request.get("/api/bootstrap")).json()).profile?.timezone || undefined;
