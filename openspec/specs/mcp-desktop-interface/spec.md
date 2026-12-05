@@ -404,7 +404,7 @@ Evidence:
 - `tests/test_energy_view.py:EnergyViewTests.test_a_window_without_an_estimate_has_no_error`
 
 ### Requirement: MD16 Task-keyed context packs
-The system SHALL offer every MCP credential the read tool `read_context_pack` with the tasks `session_analysis`, `week_planning`, `meals`, `checkin`, `progress_review` and `adjust_week` (#4401, #4586, epic #4403): one deterministic pack per task from the app's local reads, with `pack_version`, the facts that task needs, and the tools that read more, at most 20,000 estimated tokens (60,000 characters at 3 per token) for a typical day, without an in-app Coach turn, request classification or `_request` envelope.
+The system SHALL offer every MCP credential the read tool `read_context_pack` with the tasks `session_analysis`, `week_planning`, `meals`, `checkin`, `progress_review` and `adjust_week` (#4401, #4586): one deterministic pack per task from the local reads, with `pack_version`, the task's facts and the tools that read more, at most 60,000 characters for a typical day, without an in-app Coach turn, request classification or `_request` envelope.
 
 #### Scenario: Session analysis pack
 - **WHEN** a client reads the `session_analysis` pack of a session, or of the newest one without a reference
