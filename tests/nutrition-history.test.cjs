@@ -6,6 +6,22 @@ const { extractFunctions, fakeDocument, textOf } = require("./frontend-harness.c
 const WEEK = ["nutritionWeekStart", "nutritionChartDays", "nutritionChartRows", "nutritionRunLabel", "nutritionEmptyRunRow", "nutritionWeekValue"];
 const context = extractFunctions("nutrition.js", WEEK);
 
+test("the diary's Heute button is disabled while today is shown and enabled on another day (#4604)", () => {
+  const nodes = {
+    "#nutritionDate": { value: "" }, "#nutritionDateName": { textContent: "" }, "#nutritionToday": { disabled: false },
+  };
+  const ctx = extractFunctions("nutrition.js", ["syncNutritionDateName", "nutritionDayName"], { document: { querySelector: (selector) => nodes[selector] }, todayIso: () => "2026-11-16" });
+  ctx.syncNutritionDateName();
+  assert.equal(nodes["#nutritionToday"].disabled, true, "an empty field is today");
+  assert.match(nodes["#nutritionDateName"].textContent, /^Heute · /);
+  nodes["#nutritionDate"].value = "2026-11-15";
+  ctx.syncNutritionDateName();
+  assert.equal(nodes["#nutritionToday"].disabled, false);
+  nodes["#nutritionDate"].value = "2026-11-16";
+  ctx.syncNutritionDateName();
+  assert.equal(nodes["#nutritionToday"].disabled, true);
+});
+
 // Gitar #3269: the energy table lives in the diary since #3252.
 test("logout clears the diary's energy table and a diary refresh reads it again", () => {
   const cleared = [];
