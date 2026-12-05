@@ -94,6 +94,7 @@ _CHANGED = {
     "competitions": "Der Wettkampf wurde",
     "nutrition_logs": "Die Mahlzeit wurde",
     "nutrition_templates": "Die Mahlzeitvorlage wurde",
+    "nutrition_products": "Ein Produkt wurde",
 }
 # The sync jobs that write a table's rows: an undo waits until none is queued
 # or running, so it never races a sync's removal (#4432).
@@ -117,7 +118,18 @@ _REMOVED_KINDS = {
 
 def capture(db: Any, name: str, arguments: dict[str, Any]) -> Rows:
     """The rows a full call of ``name`` may change, read in its transaction:
-    a named delete's own row by id, not its whole table."""
+    a named delete's own row by id, not its whole table; a product gap fill's
+    products by their ids (#4595)."""
+    if name == "fill_nutrition_product_gaps":
+        items = arguments.get("products")
+        ids = (
+            {str(item.get("id") or "") for item in items if isinstance(item, dict)}
+            if isinstance(items, list)
+            else set()
+        )
+        return rows_store.snapshot_rows(
+            db, ("nutrition_products",), {"nutrition_products": tuple(sorted(ids))}
+        )
     if name not in _TOOL_TABLES:
         return rows_store.snapshot_rows(db, rows_store.PLANNING_TABLES)
     tables, table, argument = _TOOL_TABLES[name]
@@ -300,11 +312,12 @@ class McpSnapshotStore:
         stored = entry.get("rows") or {}
         tables = tuple(table for table in stored if table in rows_store.KNOWN_TABLES)
         _require_no_sync(db, tables)
-        # A table with one changed row is read for that row alone.
+        # A table with one changed row is read for that row alone, the products
+        # of a gap fill for their rows.
         only = {
-            table: next(iter(stored[table]))
+            table: tuple(stored[table])
             for table in tables
-            if len(stored[table]) == 1
+            if len(stored[table]) == 1 or table == "nutrition_products"
         }
         current = rows_store.snapshot_rows(db, tables, only)
         rows = [

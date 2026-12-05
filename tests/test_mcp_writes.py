@@ -840,6 +840,127 @@ class McpWriteTests(unittest.TestCase):
             )
             self.assertFalse(rule["ok"], action)
 
+    def test_product_gaps_fill_as_one_capped_bulk_that_undoes_from_its_snapshot(
+        self,
+    ) -> None:
+        # #4595: two or more products are one bulk of the shared cap; only empty
+        # fields change, and the whole-turn undo restores the rows it read.
+        ids = []
+        for name, kcal in (("Synthetic skyr", 60), ("Synthetic oats", 350)):
+            saved = self.call(
+                "save_nutrition_product",
+                {
+                    "payload": {
+                        "name": name,
+                        "basis_amount": 100,
+                        "basis_unit": "g",
+                        "kcal": kcal,
+                    },
+                    "_request": _request(["local_nutrition_product"]),
+                },
+            )
+            self.assertTrue(saved["ok"], saved)
+            ids.append(saved["product"]["id"])
+
+        def fill(products: list[dict[str, Any]]) -> dict[str, Any]:
+            return self.call(
+                "fill_nutrition_product_gaps",
+                {"products": products, "_request": _request(["local_nutrition_gaps"])},
+            )
+
+        def rows() -> dict[str, dict[str, Any]]:
+            with server.database_manager().reader() as db:
+                return {
+                    row["id"]: dict(row)
+                    for row in db.execute("SELECT * FROM nutrition_products")
+                }
+
+        before = rows()
+        filled = fill(
+            [
+                {
+                    "id": ids[0],
+                    "values": {"kcal": 999, "protein_g": 10},
+                    "origin": "manual",
+                },
+                {"id": ids[1], "values": {"carbs_g": 60}, "origin": "manual"},
+            ]
+        )
+        self.assertTrue(filled["ok"], filled)
+        self.assertTrue(filled["receipt"]["undoable"])
+        after = rows()
+        # The known kcal stays; only the empty fields are written.
+        self.assertEqual(60, after[ids[0]]["kcal"])
+        self.assertEqual(
+            (10, 60), (after[ids[0]]["protein_g"], after[ids[1]]["carbs_g"])
+        )
+        # One bulk: one write and no counted records of the nutrition budget.
+        domains = _state()["daily"]["domains"]["nutrition"]
+        self.assertEqual({"writes": 3, "records": 2}, domains)
+        # A bulk keeps a turn of its own with its snapshot.
+        self.assertTrue(self.service.recent_turns()["turns"][0]["undoable"])
+        self.assertEqual("undone", _undo(filled["receipt"]["mcp_turn_id"])["status"])
+        self.assertEqual(before, rows())
+        # The rolling cap of bulk calls is shared; the fourth is denied.
+        for index in range(2):
+            again = fill(
+                [
+                    {"id": ids[0], "values": {"fat_g": index + 1}, "origin": "manual"},
+                    {"id": ids[1], "values": {"fat_g": 1}, "origin": "manual"},
+                ]
+            )
+            self.assertTrue(again["ok"], again)
+            _undo(again["receipt"]["mcp_turn_id"])
+        self.assertEqual(
+            "cap_exceeded",
+            fill(
+                [
+                    {"id": ids[0], "values": {"fat_g": 3}, "origin": "manual"},
+                    {"id": ids[1], "values": {"fat_g": 2}, "origin": "manual"},
+                ]
+            )["gate_reason"],
+        )
+
+    def test_only_the_favorite_action_of_the_product_tool_is_offered(self) -> None:
+        saved = self.call(
+            "save_nutrition_product",
+            {
+                "payload": {
+                    "name": "Synthetic skyr",
+                    "basis_amount": 100,
+                    "basis_unit": "g",
+                    "kcal": 60,
+                },
+                "_request": _request(["local_nutrition_product"]),
+            },
+        )
+        product = saved["product"]["id"]
+        favorite = self.call(
+            "manage_nutrition_products",
+            {
+                "payload": {"action": "favorite", "id": product, "favorite": True},
+                "_request": _request(["local_nutrition"]),
+            },
+        )
+        self.assertTrue(favorite["ok"], favorite)
+        self.assertTrue(favorite["receipt"]["labels"])
+        for action in ("archive", "forget", "cleanup_preview", "cleanup", "Favorite2"):
+            with self.subTest(action=action):
+                denied = self.call(
+                    "manage_nutrition_products",
+                    {
+                        "payload": {"action": action, "id": product, "days": 30},
+                        "_request": _request(["local_nutrition"]),
+                    },
+                )
+                self.assertEqual("impact_not_confirmed", denied["gate_reason"])
+        with server.database_manager().reader() as db:
+            row = db.execute(
+                "SELECT status, favorite FROM nutrition_products WHERE id=?",
+                (product,),
+            ).fetchone()
+        self.assertEqual(("active", 1), (row["status"], row["favorite"]))
+
     def test_an_illness_finding_is_never_overridden_over_mcp(self) -> None:
         seen = []
         execution = self.service._execution
