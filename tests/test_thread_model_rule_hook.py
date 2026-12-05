@@ -151,6 +151,14 @@ class ThreadModelRuleHookTests(unittest.TestCase):
         }
         self.assertEqual(run_hook(payload, OPUS_LOW).returncode, 2)
 
+    def test_an_off_scale_level_is_named_as_unknown_not_as_above_the_cap(self):
+        rule = RULE.read_text(encoding="utf-8")
+        empty = run_hook(gemini(""), rule)
+        self.assertEqual(empty.returncode, 2)
+        self.assertIn("not a known level", empty.stderr)
+        high = run_hook(gemini("xhigh"), rule)
+        self.assertIn("above the high cap", high.stderr)
+
     def test_create_threads_checks_the_gemini_thought_level_of_every_target(self):
         def threads(*levels):
             return {

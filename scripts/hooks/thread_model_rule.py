@@ -43,9 +43,10 @@ def load_rule(path=RULE_FILE):
 def _effort(options):
     """The effort a launch asks for: the option named `effort` (Claude) or
     `thought_level` (Gemini). The highest level named counts; a word outside
-    the scale is returned as it stands and refused. A level above the cap in
-    any other option, whatever its id, counts too: the cap holds for every
-    model, so a spelling this hook does not know cannot get past it."""
+    the scale is returned as it stands and refused. The level words above the
+    cap (`xhigh`, `max`) in any other option count too, whatever its id, so a
+    spelling of the option this hook does not know cannot carry them past the
+    cap; other values under unknown ids are not read as levels."""
     if isinstance(options, dict):
         pairs = list(options.items())
     elif isinstance(options, list):
@@ -90,9 +91,11 @@ def requested(tool_name, tool_input):
 def violation(model, effort, rule, mode=None, allowed_mode=None):
     if mode not in (None, "inherit", allowed_mode):
         return f"runtime mode {mode} is not allowed (use {allowed_mode} or inherit)"
-    if effort is not None and (
-        effort not in EFFORTS or EFFORTS.index(effort) > EFFORTS.index(CAP)
-    ):
+    if effort is not None and effort not in EFFORTS:
+        return (
+            f"effort {effort!r} is not a known level (use one of {', '.join(EFFORTS)})"
+        )
+    if effort is not None and EFFORTS.index(effort) > EFFORTS.index(CAP):
         return f"effort {effort} is above the {CAP} cap"
     if model is None:
         # The inherited model is unknown: the effort must fit every allowed

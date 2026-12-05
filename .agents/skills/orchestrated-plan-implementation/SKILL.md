@@ -6,8 +6,9 @@ license: MIT adaptations; see ../THIRD_PARTY.md.
 
 # Orchestration
 
-The main model does the work unless delegation clearly pays off; subagents cost
-tokens. Delegate only for:
+The main model does the work unless delegation clearly pays off: subagents give
+parallelism, keep noisy output away, or give a fresh reviewer, and cost tokens.
+Delegate only for:
 
 - **Parallelism:** two or more substantial, independent tasks with no shared
   files or changing contracts.
@@ -35,9 +36,8 @@ Opus at medium (method, data, schema), never Opus at high; an orchestrator keeps
 Opus at high. `.claude/agents/` pins model and effort and, for `explorer` and
 `reviewer`, read-only tools; `scripts/hooks/thread-model-rule.json` caps thread
 launches at `high`. Gemini Flash runs through T3 `delegate_task`; see
-[runtime binding](references/runtime-binding.md). Gemini 4 Hydrogen lanes (thought
-level at most high) get bounded tasks; the orchestrator arms their PRs. If a tier is
-unavailable, use the other L1 model or the main model and say so.
+[runtime binding](references/runtime-binding.md). If a tier is unavailable, use
+the other L1 model or stay with the main model and say so.
 
 ## Dispatch and integrate
 
@@ -53,7 +53,7 @@ unavailable, use the other L1 model or the main model and say so.
   or has the worker redo it.
 - A deviation from the base branch that changes athlete-visible output or durable
   data is a regression until the athlete accepts it: fix it or ask, and never
-  brief reviewers on it as intended; internal refactors and decided deviations
-  are exempt.
+  brief reviewers on it as intended; internal refactors and deviations the
+  athlete already decided are exempt.
 - Retry a failed task at most twice, then re-scope or move up a tier.
 - Worker results never replace validation or the PR review.
