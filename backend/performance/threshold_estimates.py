@@ -238,7 +238,7 @@ class ThresholdEstimates:
         weeks: object,
     ) -> list[dict[str, Any]]:
         """The LT2 rows of one sport in the order of ``_LT2_METHODS``."""
-        applied = self._second.in_effect_sources(sport)
+        applied = self._second.applied_values(sport)
         rows = []
         for method in _LT2_METHODS[sport]:
             if method == GARMIN_SOURCE:
@@ -248,9 +248,7 @@ class ThresholdEstimates:
             else:
                 row = _estimate_lt2(sport, method, estimates[method], weeks)
             if row is not None:
-                rows.append(
-                    {**row, "in_effect": row["status"] == "ok" and method in applied}
-                )
+                rows.append(_with_effect(row, applied))
         return rows
 
     def _garmin(self, sport: str, weeks: object) -> dict[str, Any] | None:
@@ -333,6 +331,29 @@ def _lt2_adopt(
         for value, field in _FIELDS.items()
         if field in values
     ]
+
+
+def _with_effect(
+    row: dict[str, Any],
+    applied: Mapping[str, tuple[str | None, str | None, int | None]],
+) -> dict[str, Any]:
+    """The row with only the values not in effect left to adopt (#4518 review).
+
+    A value is in effect when the value in effect today comes from this
+    method (a step test: this session) with the same shown number; the row is
+    in effect when all its values are.
+    """
+
+    def in_effect(body: Mapping[str, Any]) -> bool:
+        source, session, number = applied.get(str(body["value"]), (None, None, None))
+        return (
+            source == row["method"]
+            and number == body["shown"]
+            and session == body.get("activity_id")
+        )
+
+    left = [body for body in row["adopt"] if not in_effect(body)]
+    return {**row, "adopt": left, "in_effect": bool(row["adopt"]) and not left}
 
 
 def _step_lt2(tests: Sequence[Mapping[str, Any]], weeks: object) -> dict[str, Any]:

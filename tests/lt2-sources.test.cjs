@@ -22,6 +22,8 @@ function estimates(globals = {}) {
     state: { data: {} },
     formatPace: (seconds) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")} /km`,
     AppFormat: require("../public/format.js"),
+    // shared.js's day with its year, as the page shows it.
+    dateLabel: (iso) => iso.split("-").reverse().join("."),
     ...globals,
   });
 }
@@ -51,7 +53,7 @@ test("a run's LT2 rows read as method, quality, value in effect, values and basi
   const critical = plain(thresholdEstimateRow("run", "lt2", CRITICAL_SPEED));
   assert.deepEqual([critical.name, critical.quality, critical.values, critical.basis], ["Kritische Geschwindigkeit (CS)", "low", "4:09 /km", "Bestwerte 3, 6 und 12 min · 12.10.–01.12. · meist einige Prozent über der Dauerschwelle"]);
   const garmin = plain(thresholdEstimateRow("run", "lt2", GARMIN));
-  assert.deepEqual([garmin.name, garmin.values, garmin.basis, garmin.adopt], ["Garmin", "171 bpm · 4:18 /km", "vom 28.11.", []]);
+  assert.deepEqual([garmin.name, garmin.values, garmin.basis, garmin.adopt], ["Garmin", "171 bpm · 4:18 /km", "vom 28.11.2026", []]);
 });
 
 test("LT1 rows: the DFA-α1 row keeps its request body, the step test names its test, the steady sessions adopt nothing (#4518)", () => {

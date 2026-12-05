@@ -752,7 +752,8 @@ function thresholdSpan(from, to) {
 function thresholdRowBasis(sport, threshold, row) {
   if (row.status !== "ok") return String(row.reason || "");
   const span = thresholdSpan(row.from, row.to);
-  if (row.method === "garmin") return span ? `vom ${span}` : "";
+  // Garmin's day is not bound to the window: it keeps its year.
+  if (row.method === "garmin") return row.to ? `vom ${dateLabel(String(row.to).slice(0, 10))}` : "";
   // CS/CP usually lie a few percent above the sustainable threshold (athlete decision B2, #3919).
   if (row.durations_s) return [`Bestwerte ${lt2Duration(row.durations_s)}`, span, "meist einige Prozent über der Dauerschwelle"].filter(Boolean).join(" · ");
   const nouns = THRESHOLD_SESSION_NOUNS[row.method];

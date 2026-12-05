@@ -1745,10 +1745,18 @@ GARMIN_VALUES = {
 }
 
 
+LT1_SHOWN = {
+    "run": {"hr_bpm": 128, "pace_seconds_per_km": 333, "pace_origin": "own_sessions"},
+    "ride": {"hr_bpm": 131, "watts": 190, "power_origin": "fixed_share"},
+}
+
+
 class ThresholdEstimatesTests(unittest.TestCase):
     """One window, side by side (#4518); today is Monday 2026-11-16."""
 
-    def estimates(self, *, zones=(), stored=None, tests=STEP_TESTS, view=DFA_LT1_VIEW):
+    def estimates(
+        self, *, zones=(), stored=None, tests=STEP_TESTS, view=DFA_LT1_VIEW, lt1=None
+    ):
         from backend.athlete.first_threshold_store import (
             DatedFirstThresholds,
             FirstThreshold,
@@ -1789,16 +1797,21 @@ class ThresholdEstimatesTests(unittest.TestCase):
             lambda days: self.seen.setdefault("records", days) and records,
             lambda start, end: self.seen.setdefault("tests", (start, end)) and tests,
             lambda: DatedFirstThresholds(rows),
-            lambda: {
-                "run": {
-                    "hr_bpm": 128,
-                    "pace_seconds_per_km": 333,
-                    "pace_origin": "own_sessions",
-                },
-                "ride": {"hr_bpm": 131, "watts": 190, "power_origin": "fixed_share"},
-            },
+            lambda: LT1_SHOWN if lt1 is None else lt1,
             lambda: TODAY,
         )
+
+    def test_a_pending_performance_state_leaves_only_the_steady_rows_unknown(
+        self,
+    ) -> None:
+        # Before the first backfill the state has no thresholds (#4518 review).
+        result = self.estimates(lt1={}).read(8)
+        run = self.rows(result, "run", "lt1")
+        self.assertEqual(
+            (run["steady_sessions"]["status"], run["steady_sessions"]["reason"]),
+            ("unknown", "keine erste Schwelle bekannt"),
+        )
+        self.assertEqual("ok", run["dfa_alpha1"]["status"])
 
     @staticmethod
     def rows(result, sport, threshold):
@@ -1935,7 +1948,16 @@ class ThresholdEstimatesTests(unittest.TestCase):
         self.assertEqual(lt2["adopt"], [])
 
     def test_the_run_lt2_rows_carry_one_adoption_body_per_value(self) -> None:
-        rows = self.rows(self.estimates().read(8), "run", "lt2")
+        # Garmin's values apply: nothing of them is left to adopt.
+        applies = self.rows(self.estimates().read(8), "run", "lt2")["garmin"]
+        self.assertEqual((applies["in_effect"], applies["adopt"]), (True, []))
+        # With values the athlete entered, Garmin's can be adopted.
+        percent = [80, 89, 94, 100, 103, 110]
+        entered = (
+            zone("heart_rate", 160, local=True, percent=percent),
+            zone("pace", 4.0, local=True, percent=percent),
+        )
+        rows = self.rows(self.estimates(zones=entered).read(8), "run", "lt2")
         garmin = rows["garmin"]
         self.assertEqual(
             (garmin["values"], garmin["from"], garmin["to"], garmin["sessions"]),
@@ -2044,22 +2066,49 @@ class ThresholdEstimatesTests(unittest.TestCase):
         self.assertEqual(
             effect(zone("heart_rate", 158, local=True, percent=percent)), []
         )
-        # An adopted estimate names its origin.
+        # An adopted estimate names its origin: the row applies when all its
+        # values do (#4518 review); the pulse alone leaves its pace to adopt.
         adopted = zone(
             "heart_rate", 169, local=True, origin="dfa_alpha1", percent=percent
         )
-        self.assertEqual(effect(adopted), ["dfa_alpha1"])
-        # Pulse and pace of one adoption are one row; an origin without a known estimate is none.
+        self.assertEqual(effect(adopted), [])
+        dfa = self.rows(self.estimates(zones=(adopted,)).read(8), "run", "lt2")[
+            "dfa_alpha1"
+        ]
+        self.assertEqual(
+            [("pace", 256)], [(b["value"], b["shown"]) for b in dfa["adopt"]]
+        )
+        # Pulse and pace of one adoption (1000 / 3.9 m/s = 256 s/km) are one row.
         pace = zone("pace", 3.9, local=True, origin="dfa_alpha1", percent=percent)
         self.assertEqual(effect(adopted, pace), ["dfa_alpha1"])
+        # An earlier DFA-a1 value (167 bpm) is not the one this row shows.
+        earlier = replace(adopted, threshold=167.0)
+        self.assertEqual(effect(earlier, pace), [])
+        dfa = self.rows(self.estimates(zones=(earlier, pace)).read(8), "run", "lt2")[
+            "dfa_alpha1"
+        ]
+        self.assertEqual(
+            [("heart_rate", 169)], [(b["value"], b["shown"]) for b in dfa["adopt"]]
+        )
+        # An origin without a known estimate is none.
         unknown = zone(
             "pace", 3.9, local=True, origin="critical_speed", percent=percent
         )
         self.assertEqual(effect(unknown), [])
-        # A step test is stored with the DFA-a1 origin and its own method.
-        tested = replace(adopted, threshold_estimate=(("method", "step_test"),))
+        # A step test is stored with the DFA-a1 origin, its method and session.
+        marks = (("activity_id", "act_1"), ("method", "step_test"))
+        tested = (
+            replace(adopted, threshold=170.0, threshold_estimate=marks),
+            replace(pace, threshold=1000 / 260, threshold_estimate=marks),
+        )
         tests = [{**STEP_TESTS[0], "lt2": good}]
-        self.assertEqual(effect(tested, tests=tests), ["step_test"])
+        self.assertEqual(effect(*tested, tests=tests), ["step_test"])
+        # Another session's test with the same values is not this one.
+        other = tuple(
+            replace(item, threshold_estimate=(("activity_id", "act_0"), marks[1]))
+            for item in tested
+        )
+        self.assertEqual(effect(*other, tests=tests), [])
         step = self.rows(self.estimates(tests=tests).read(8), "run", "lt2")["step_test"]
         self.assertEqual(
             (step["values"], step["quality"], step["adopt"][1]),

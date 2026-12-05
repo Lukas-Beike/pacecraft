@@ -562,9 +562,17 @@ def _read_routes(
                 lambda first, last: activity_read().step_tests_between(
                     first, last, _local_today(ctx)
                 ),
-                lambda: public.performance_state_service().performance_state()[
-                    "performance"
-                ]["thresholds"]["first_thresholds"],
+                # A pending or unavailable state has no thresholds yet: none.
+                lambda: (
+                    (
+                        public.performance_state_service()
+                        .performance_state()
+                        .get("performance", {})
+                        .get("thresholds")
+                        or {}
+                    ).get("first_thresholds")
+                    or {}
+                ),
             )
         ),
         HistoryGetRoutes(ctx.history.change_history_service),

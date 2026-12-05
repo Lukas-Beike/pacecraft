@@ -174,47 +174,46 @@ class SecondThresholdService:
         """Garmin's LT2 values of a sport as shown: ``{value: {"value", "date"}}``."""
         return (self._values().get(GARMIN_SOURCE) or {}).get(sport) or {}
 
-    def in_effect_sources(self, sport: str) -> frozenset[str]:
-        """The LT2 sources whose value applies today (#4518).
+    def applied_values(
+        self, sport: str
+    ) -> dict[str, tuple[str | None, str | None, int | None]]:
+        """Per LT2 value in effect today: its source, step test and shown number (#4518).
 
-        A local configuration names its adopted estimate's method, else its
-        origin; ``garmin`` is in when Garmin's configuration or, with no local
-        value, Garmin's own value applies. A value the athlete entered names none.
+        A local configuration names its adopted estimate's method (and a step
+        test's session), else its origin; one the athlete entered names none.
+        Garmin's configuration, or with no configuration Garmin's own value
+        that applies, is ``garmin``. Numbers as shown: bpm, s/km or W.
         """
         if self._zones is None:
-            return frozenset()
+            return {}
         configurations = self._zones().configurations()
-        sources: set[str] = set()
-        entered = False
-        for metric in (
-            ZoneConfigurationMetric.HEART_RATE,
-            ZoneConfigurationMetric.POWER
-            if sport == "ride"
-            else ZoneConfigurationMetric.PACE,
-        ):
+        known = self.garmin_values(sport)
+        applied = (self._values().get("in_effect") or {}).get(sport) or {}
+        result: dict[str, tuple[str | None, str | None, int | None]] = {}
+        main = "power" if sport == "ride" else "pace"
+        for value in ("heart_rate", main):
+            metric = _VALUES[value][1]
             current = effective_zone_configuration(
                 configurations, metric, Sport(sport), day=self._today()
             )
             if current is None:
+                garmin = known.get(value)
+                if garmin and applied.get(value) == garmin["value"]:
+                    result[value] = (GARMIN_SOURCE, None, garmin["value"])
                 continue
-            if current.provenance.provider is ProviderId.GARMIN:
-                sources.add(GARMIN_SOURCE)
-            elif current.threshold_origin is None:
-                entered = True
-            else:
-                method = dict(current.threshold_estimate or ()).get("method")
-                sources.add(method or current.threshold_origin)
-        known = self.garmin_values(sport)
-        applied = (self._values().get("in_effect") or {}).get(sport) or {}
-        if (
-            not sources
-            and not entered
-            and any(
-                applied.get(value) == item["value"] for value, item in known.items()
+            threshold = current.threshold
+            number = (
+                None
+                if not threshold
+                else round(1000 / threshold if value == "pace" else threshold)
             )
-        ):
-            sources.add(GARMIN_SOURCE)
-        return frozenset(sources)
+            if current.provenance.provider is ProviderId.GARMIN:
+                result[value] = (GARMIN_SOURCE, None, number)
+                continue
+            marks = dict(current.threshold_estimate or ())
+            source = marks.get("method") or current.threshold_origin
+            result[value] = (source, marks.get("activity_id"), number)
+        return result
 
     def _values(self) -> Mapping[str, Any]:
         """The LT2 values in effect and Garmin's (``threshold_values``), or none."""
