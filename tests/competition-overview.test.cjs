@@ -179,6 +179,22 @@ test("a planned unit's fuelling is read once per query and only after the view's
   await tick();
   assert.equal(calls.length, 3, "the retry reads again");
 
+  // #4607: a failed intake read keeps the advice of a performed session; the intake is read again next time.
+  const advice = "sport=ride&environment=outdoor&date=2026-11-19&duration_s=7200";
+  const intakeQuery = "session_id=act_9&date=2026-11-19";
+  replies.push(Promise.resolve({ status: "ready", drinking: {}, carbohydrates: {} }), Promise.reject(new Error("offline")));
+  const performed = views.h("section");
+  views.loadPlannedFuelling(performed, advice, intakeQuery);
+  await tick();
+  await tick();
+  assert.equal(performed.dataset.state, "ready");
+  assert.match(textOf(performed), /Verpflegung/);
+  assert.match(textOf(performed), /Getrunken–/);
+  views.loadPlannedFuelling(views.h("section"), advice, intakeQuery);
+  await tick();
+  assert.equal(calls.filter((path) => path.includes(intakeQuery)).length, 2, "the failed intake is read again");
+  calls.length = 3;
+
   // A read that waited across a logout is dropped unsent.
   state.loadPromise = Promise.resolve();
   let release;

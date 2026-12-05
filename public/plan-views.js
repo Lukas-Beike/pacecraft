@@ -2115,7 +2115,12 @@ function loadPlannedFuelling(section, query, intakeQuery = null) {
   // A performed session reads its logged intake beside the advice (#4607).
   const keys = intakeQuery ? [query, intakeQuery] : [query];
   const reads = keys.map(plannedFuellingRead);
-  Promise.all(reads).then(([plan, intake]) => {
+  // A failed intake read keeps the advice: the intake rows show "–" and the next opening reads it again.
+  const intakeRead = intakeQuery ? reads[1].catch(() => {
+    if (plannedFuellingReads.get(intakeQuery) === reads[1]) plannedFuellingReads.delete(intakeQuery);
+    return {};
+  }) : null;
+  Promise.all([reads[0], intakeRead]).then(([plan, intake]) => {
     section.dataset.state = "ready";
     if (plan?.status === "ready") section.replaceChildren(...(intake ? performedFuellingBlock(plan, intake) : plannedFuellingBlock(plan)));
     // Keep the empty section marked ready, so reopening does not read again.
