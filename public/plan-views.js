@@ -3505,7 +3505,7 @@ async function loadArchivedLibrary() {
 }
 
 // The training plans of the Pläne tab (#3950, #4133): "+ Plan", "Bearbeiten", "Zeitraum ersetzen", "Archivieren",
-// "Löschen" (the plan only; its units stay) and, among the archived, "Wiederherstellen". Receipts offer "Rückgängig".
+// "Löschen" (its units stay without the plan; one undo restores both) and, among the archived, "Wiederherstellen". Receipts offer "Rückgängig".
 const planReceipts = new Map();
 const PLAN_STATUS_LABELS = { draft: "Entwurf", planned: "Geplant", active: "Aktiv", paused: "Pausiert", completed: "Beendet", cancelled: "Abgebrochen", archived: "Archiviert" };
 

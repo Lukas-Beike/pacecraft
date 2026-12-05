@@ -159,11 +159,12 @@ class TrainingPlanPostRoutes:
         )
 
     def _delete(self, handler: Any, request: RouteRequest) -> None:
-        """Delete a plan's metadata after the athlete confirmed it; its units stay.
+        """Delete a plan after the athlete confirmed it; its units stay without the plan.
 
         Request: path `{id}`; JSON body `{"confirmed": true}` and no other field.
 
-        Response: 200 `{"status": "deleted", "plan_id", "change"}`.
+        Response: 200 `{"status": "deleted", "plan_id", "changes"}`; `changes` is
+        one undo batch of the plan and the units that named it.
 
         Errors: 409 `confirmation_required` "Das Löschen muss bestätigt werden."
         without `confirmed: true`; 400 for an id that is no UUID; 404
@@ -181,6 +182,7 @@ class TrainingPlanPostRoutes:
             lambda: self._training_plan_service().update(
                 request.params["id"], {"action": "delete"}
             ),
+            batch=True,
         )
 
     @staticmethod
@@ -191,7 +193,7 @@ class TrainingPlanPostRoutes:
             result = apply()
         body = {key: value for key, value in result.items() if key != "plan" or value}
         if batch:
-            # A replacement changes many records: `changes` is one undo batch.
+            # A replacement or a delete changes many records: `changes` is one undo batch.
             body["changes"] = [
                 {"id": item["id"], "after_hash": item["after_hash"]} for item in changes
             ]

@@ -80,6 +80,16 @@ def active_planned_unit_rows(db: Any, plan_id: str | None = None) -> list[Any]:
     ).fetchall()
 
 
+def planned_unit_rows_of_plan(db: Any, plan_id: str) -> list[Any]:
+    """Every unit naming the plan, archived and deleted ones included."""
+    return db.execute(
+        "SELECT local_id, payload, sync_state FROM planned_units "
+        "WHERE json_valid(payload) AND json_extract(payload, '$.plan_id') = ? "
+        "ORDER BY local_id",
+        (plan_id,),
+    ).fetchall()
+
+
 def replaceable_planned_unit_rows(
     db: Any, plan_id: str, start: str, end: str
 ) -> list[Any]:

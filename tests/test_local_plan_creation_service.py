@@ -13,6 +13,7 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import Mock
 
+from backend import change_history
 from backend.db import row_factory
 from backend.db.repositories import (
     KeyValueRepository,
@@ -41,6 +42,10 @@ class SQLiteUnitOfWork:
     def __init__(self, db: sqlite3.Connection) -> None:
         self.db = db
         self.calls = 0
+
+    @contextmanager
+    def reader(self):
+        yield self.db
 
     @contextmanager
     def unit_of_work(self):
@@ -378,6 +383,123 @@ class LocalPlanCreationServiceTests(unittest.TestCase):
         self.assertEqual(
             [], self.db.execute("SELECT local_id FROM planned_units").fetchall()
         )
+
+    def _plan_services(self) -> tuple[TrainingPlanService, PlannedUnitService]:
+        plans = TrainingPlanService(
+            self.database_manager,
+            TrainingPlanRepository(),
+            KeyValueRepository(lambda: NOW),
+            self.revisions,
+            Mock(),
+            lambda: NOW,
+        )
+        units = PlannedUnitService(
+            self.database_manager,
+            self.revisions,
+            lambda: NOW,
+            lambda: TODAY,
+            self._next_unit_id,
+            lambda text: text,
+            self.calendar_conflicts,
+            Mock(),
+            follow_plans=plans.update_bounds,
+        )
+        return plans, units
+
+    def _unit_rows(self) -> list[sqlite3.Row]:
+        return self.db.execute(
+            "SELECT local_id, sync_state, payload FROM planned_units ORDER BY local_id"
+        ).fetchall()
+
+    def test_a_unit_naming_a_deleted_plan_reads_as_planless(self) -> None:
+        # #4584: an earlier delete left the reference on the unit; reads resolve it against the plan rows.
+        _plans, units = self._plan_services()
+        self.service.save(
+            [self.workout("2026-09-22"), self.workout("2026-09-23", name="Second")],
+            "Aufbau",
+        )
+        self.assertEqual(
+            {PLAN_ID}, {unit["plan_id"] for unit in units.list(future_only=True)}
+        )
+
+        self.db.execute("DELETE FROM training_plans WHERE id=?", (PLAN_ID,))
+
+        stored = [json.loads(row["payload"]) for row in self._unit_rows()]
+        self.assertEqual([PLAN_ID] * 2, [payload["plan_id"] for payload in stored])
+        reads = (
+            units.list(future_only=True),
+            units.list_between(date(2026, 9, 22), date(2026, 9, 24)),
+            units.list_for_coach()["local"],
+        )
+        for read in reads:
+            self.assertEqual(2, len(read))
+            for unit in read:
+                self.assertNotIn("plan_id", unit)
+                self.assertNotIn("plan_name", unit)
+
+    def test_deleting_a_plan_clears_its_units_and_one_undo_restores_both(self) -> None:
+        plans, units = self._plan_services()
+        undo = HistoryUndoService(
+            self.database_manager,
+            ChangeHistoryService(self.database_manager, None),
+            None,
+            self.library_service,
+            None,
+            units,
+            plans,
+            self.revisions,
+            profile_mutation_coordinator=threading.RLock(),
+        )
+        self.service.save(
+            [self.workout("2026-09-22"), self.workout("2026-09-24", name="Second")],
+            "Aufbau",
+        )
+        first, second = (row["local_id"] for row in self._unit_rows())
+        # One unit is synced, the other archived: both lose the reference, neither changes its sync state.
+        self.db.execute(
+            "UPDATE planned_units SET sync_state='synced' WHERE local_id=?", (first,)
+        )
+        self.db.execute(
+            "UPDATE planned_units SET payload=json_set(payload, '$.archived', 1) WHERE local_id=?",
+            (second,),
+        )
+        self.db.commit()
+        before = {row["local_id"]: row["sync_state"] for row in self._unit_rows()}
+
+        with change_history.collect_changes() as changes:
+            result = plans.update(PLAN_ID, {"action": "delete"})
+
+        self.assertEqual("deleted", result["status"])
+        self.assertEqual(3, len(changes))
+        self.assertEqual("training_plan", changes[-1]["entity_type"])
+        self.assertEqual(
+            [], self.db.execute("SELECT id FROM training_plans").fetchall()
+        )
+        for row in self._unit_rows():
+            payload = json.loads(row["payload"])
+            self.assertNotIn("plan_id", payload)
+            self.assertNotIn("plan_name", payload)
+            self.assertEqual(before[row["local_id"]], row["sync_state"])
+        self.assertTrue(json.loads(self._unit_rows()[1]["payload"])["archived"])
+
+        with self.database_manager.unit_of_work() as db:
+            undo.apply_many(
+                db,
+                [
+                    {"id": item["id"], "after_hash": item["after_hash"]}
+                    for item in changes
+                ],
+            )
+
+        self.assertEqual(
+            [PLAN_ID],
+            [r["id"] for r in self.db.execute("SELECT id FROM training_plans")],
+        )
+        for row in self._unit_rows():
+            payload = json.loads(row["payload"])
+            self.assertEqual(PLAN_ID, payload["plan_id"])
+            self.assertEqual("Aufbau", payload["plan_name"])
+            self.assertEqual(before[row["local_id"]], row["sync_state"])
 
     def test_caller_owned_connection_is_not_committed_or_wrapped(self) -> None:
         self.db.execute("BEGIN")

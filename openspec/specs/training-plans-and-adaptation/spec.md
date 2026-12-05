@@ -90,7 +90,7 @@ The system SHALL expose saved plan constraints and validated metadata, preserve 
 
 #### Scenario: Metadata removal
 - **WHEN** the athlete authorizes deleting plan metadata
-- **THEN** only the metadata row is removed; existing scheduled local units remain, and archived/missing or ambiguous memberships are not silently chosen as the current plan.
+- **THEN** the plan row is removed and every unit that named it loses its plan reference in the same transaction, each recorded in the change history so one undo restores plan and units; the units remain scheduled without the plan, a unit naming a plan whose row is missing reads as planless, and archived/missing or ambiguous memberships are not silently chosen as the current plan.
 
 #### Scenario: Plan fields and status vocabulary
 - **WHEN** plan metadata is saved
@@ -98,7 +98,7 @@ The system SHALL expose saved plan constraints and validated metadata, preserve 
 
 #### Scenario: Update and delete actions
 - **WHEN** the `action` is `update` (default) or `delete`
-- **THEN** an update keeps omitted fields, a delete removes only the metadata row, both record change history, bump the planning revision and publish a Coach state event; another action is 400, an unknown plan 404 and an id that is no UUID 400.
+- **THEN** an update keeps omitted fields, a delete removes the plan row and the plan reference of its units, both record change history, bump the planning revision and publish a Coach state event; another action is 400, an unknown plan 404 and an id that is no UUID 400.
 
 #### Scenario: Bounds follow the active units
 - **WHEN** units of a plan are moved (by a change batch or the calendar's move), archived, deleted, added, restored by an undo, or archived by an applied adaptive replan

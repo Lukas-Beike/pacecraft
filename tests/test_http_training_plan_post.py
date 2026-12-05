@@ -77,11 +77,16 @@ class TrainingPlanPostRoutesTests(unittest.TestCase):
 
     def test_delete_needs_the_confirmation(self) -> None:
         path = f"/api/training-plans/{PLAN_ID}/delete"
-        self.service.update.return_value = {
-            "status": "deleted",
-            "plan_id": PLAN_ID,
-            "plan": None,
-        }
+        changes = [
+            {"id": "c1", "entity_type": "planned_unit", "after_hash": "h1"},
+            {"id": "c2", "entity_type": "training_plan", "after_hash": "h2"},
+        ]
+
+        def deleted(*_args):
+            change_history._collected_changes.get().extend(changes)
+            return {"status": "deleted", "plan_id": PLAN_ID, "plan": None}
+
+        self.service.update.side_effect = deleted
 
         for payload in ({}, {"confirmed": "true"}):
             with self.assertRaises(AppError) as raised:
@@ -94,6 +99,11 @@ class TrainingPlanPostRoutesTests(unittest.TestCase):
         self.service.update.assert_called_once_with(PLAN_ID, {"action": "delete"})
         self.assertEqual((200, "deleted"), (status, body["status"]))
         self.assertNotIn("plan", body)
+        # One undo batch restores the plan and the units that named it.
+        self.assertEqual(
+            [{"id": "c1", "after_hash": "h1"}, {"id": "c2", "after_hash": "h2"}],
+            body["changes"],
+        )
 
     def test_replace_needs_the_confirmation_and_passes_the_period(self) -> None:
         edit = Mock()

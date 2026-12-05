@@ -193,7 +193,7 @@ handler's docstring. Regenerate it with
 | GET | `/api/sync/status` | Session | no | Synchronization status. |
 | POST | `/api/thresholds/zones` | Session + CSRF | after access | Take the previewed heart-rate zones of a threshold change over (#4524). |
 | POST | `/api/training-plans` | Session + CSRF | after access | Save a new local plan without units. |
-| POST | `/api/training-plans/{id}/delete` | Session + CSRF | after access | Delete a plan's metadata after the athlete confirmed it; its units stay. |
+| POST | `/api/training-plans/{id}/delete` | Session + CSRF | after access | Delete a plan after the athlete confirmed it; its units stay without the plan. |
 | POST | `/api/training-plans/{id}/replace` | Session + CSRF | after access | Swap the plan's units of a period for new ones, as the Coach's plan replacement (#4024). |
 | POST | `/api/training-plans/{id}/update` | Session + CSRF | after access | Change a plan's name, goal, dates or status; its units stay as they are. |
 | GET | `/api/wahoo/callback` | Public | no | Wahoo OAuth redirect target; answers 302 to the app. |
@@ -2866,7 +2866,8 @@ JJJJ-MM-TT date or a start after the end, or an invalid status.
 
 Request: path `{id}`; JSON body `{"confirmed": true}` and no other field.
 
-Response: 200 `{"status": "deleted", "plan_id", "change"}`.
+Response: 200 `{"status": "deleted", "plan_id", "changes"}`; `changes` is
+one undo batch of the plan and the units that named it.
 
 Errors: 409 `confirmation_required` "Das Löschen muss bestätigt werden."
 without `confirmed: true`; 400 for an id that is no UUID; 404
