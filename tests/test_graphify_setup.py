@@ -379,7 +379,10 @@ class GraphifySetupTests(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()),
                     contextlib.redirect_stderr(io.StringIO()),
                 ):
-                    self.assertEqual(graph.main(command), 0 if available else 2)
+                    # A SessionStart hook shows stdout only on exit 0 (#4574): that
+                    # command reports its unavailable status line and exits 0.
+                    expected = 0 if available or "--session-start" in command else 2
+                    self.assertEqual(graph.main(command), expected)
                     for call in run.call_args_list:
                         args = call.args[0]
                         self.assertFalse(

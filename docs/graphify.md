@@ -63,9 +63,12 @@ exec form, with no shell, so it works on Windows and POSIX hosts alike (#4574).
 The Codex hook calls the launchers `scripts/graphify-session-start.sh` (POSIX)
 and `scripts/graphify-session-start.ps1` (Windows).
 
-The worker resolves the repository root itself. If it or Python is unavailable,
-the session continues without an update and the failure is shown; nothing is
-installed. The Codex launchers print a short status message in that case.
+The worker updates the checkout it lives in, which for the Claude hook is the
+directory the session started in. A failed update still exits 0 under
+`--session-start` after printing its status line, so the session continues
+with that line shown; nothing is installed. If Python or the worker is missing,
+Claude Code reports the failed hook. The Codex launchers print a short status
+message in that case.
 
 On 2026-10-24, T3 Code delivered the Claude SessionStart hook in a task worktree.
 This observation does not establish delivery by every host/provider; run the

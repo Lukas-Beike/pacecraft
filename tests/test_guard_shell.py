@@ -183,12 +183,26 @@ class GuardShellTests(unittest.TestCase):
             "orchestrator_question_flag.py": ({"tool_name": "x"}, 0),
         }
         hooks = project_hooks()
+        pre_tool_use = json.loads(
+            (ROOT / ".claude/settings.json").read_text(encoding="utf-8-sig")
+        )["hooks"]["PreToolUse"]
+        self.assertEqual(
+            [group["matcher"] for group in pre_tool_use],
+            [
+                "Bash|PowerShell",
+                "mcp__t3-code__t3_thread_launch|mcp__t3-code__create_threads",
+            ],
+        )
         for hook in hooks:
             with self.subTest(hook=hook["args"][0]):
                 self.assertEqual(hook["command"], "python")
                 self.assertNotIn("shell", hook)
                 script = hook["args"][0].replace("${CLAUDE_PROJECT_DIR}", str(ROOT))
                 self.assertTrue(Path(script).is_file(), script)
+                if hook["args"][0].endswith(("guard_shell.py", "thread_model_rule.py")):
+                    # Fail closed: a hook that cannot start or times out blocks the call.
+                    self.assertEqual(hook["onFailure"], "block")
+                    self.assertEqual(hook["timeout"], 10)
         scripts = {Path(h["args"][0]).name for h in hooks} - {"graphify_local.py"}
         self.assertEqual(scripts, set(smoke))
         with tempfile.TemporaryDirectory() as elsewhere:
@@ -202,6 +216,8 @@ class GuardShellTests(unittest.TestCase):
                         cwd=elsewhere,
                     )
                     self.assertEqual(result.returncode, code, result.stderr)
+                    if code:
+                        self.assertIn(b"Blocked", result.stderr)
 
 
 if __name__ == "__main__":

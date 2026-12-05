@@ -75,4 +75,4 @@ explicitly local model and is out of scope. Never claim semantic coverage.
 
 The documented POSIX SessionStart command is `sh
 scripts/graphify-session-start.sh`; Claude runs the worker directly, Codex
-has Windows commands. Run updates manually if the host skips the hook.
+has own commands. Run updates manually if the host skips the hook.

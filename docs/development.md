@@ -51,9 +51,13 @@ refused whatever the file says. After each `t3_thread_read`,
 `scripts/hooks/orchestrator_question_flag.py` notes a lane item that was cut
 off or an `ORCHESTRATOR:` question no later message answers.
 The hooks in `.claude/settings.json` run in exec form (`python` with
-`${CLAUDE_PROJECT_DIR}/scripts/...` as argument, no shell), so Linux, macOS and
-Windows need only `python` on `PATH`; the blocking hooks keep
+`${CLAUDE_PROJECT_DIR}/scripts/...` as argument, no shell), so no host needs
+PowerShell. They need Claude Code 2.1.295 or newer (exec form since 2.1.139,
+`onFailure` since 2.1.295; an older client ignores `args` and `onFailure` and
+would let every call through) and a `python` 3.14 or newer on `PATH`, on Windows
+a real `python.exe`, not a `.cmd` or `.bat` shim. The blocking hooks keep
 `"onFailure": "block"`, so a missing `python` blocks the call (#4574).
+`${CLAUDE_PROJECT_DIR}` is the directory the session started in.
 
 Sessions default to `medium` effort (`effortLevel` in `.claude/settings.json`);
 raise it with `/effort high` for tricky work. Agents may not go above `high`
