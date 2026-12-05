@@ -981,6 +981,7 @@ effect `local_write`; gate domain `profile`; receipt „Zonen gespeichert“; pr
 - `value` (string; one of `"heart_rate"`, `"pace"`, `"power"`)
 - `shown` (number)
 - `activity_id` (string; ≥1 chars)
+- `window_weeks` (integer; one of `6`, `8`, `12`)
 - `confirm_deviation` (boolean)
 - `replace` (boolean)
 - `_request`* (the envelope above)
