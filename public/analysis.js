@@ -1041,6 +1041,80 @@ async function renderStrengthAnalysis() {
   renderAnalysisSegmentsIfActive();
 }
 
+// Analyse › Belastung › Rückblick (#4608): the block review of the Coach tool `get_training_report`, over
+// the last 4, 8 or 12 whole weeks or since the last test; a fact the review does not know shows "–".
+let blockReviewGeneration = 0;
+let blockReviewWindow = "8";
+const BLOCK_REVIEW_WINDOWS = [["4", "4 Wochen"], ["8", "8 Wochen"], ["12", "12 Wochen"], ["test", "Seit Test"]];
+
+// Best ride power and run speed per duration: how many of the compared durations improved from the
+// block's earlier to its later half, outdoor and indoor each.
+function blockReviewBests(power) {
+  let compared = 0;
+  let better = 0;
+  for (const sport of ["ride", "run"]) {
+    for (const environment of ["outdoor", "indoor"]) {
+      for (const item of power?.[sport]?.[environment]?.durations || []) {
+        const change = Object.entries(item).find(([key]) => key.startsWith("change_"))?.[1];
+        if (change == null) continue;
+        compared += 1;
+        if (change > 0) better += 1;
+      }
+    }
+  }
+  return { compared, better };
+}
+
+function blockReviewTiles(review) {
+  const volumes = Object.values(review.volume || {});
+  const seconds = volumes.map((entry) => entry.completed_duration_s).filter((value) => value != null);
+  const sessions = volumes.reduce((total, entry) => total + (entry.completed_sessions || 0), 0);
+  const load = review.load || {};
+  const compliance = review.compliance || {};
+  const bests = blockReviewBests(review.performance?.mean_max_power);
+  const planKnown = review.plan_available && compliance.planned > 0;
+  return [
+    ["Umfang", seconds.length ? AppFormat.duration(seconds.reduce((a, b) => a + b, 0)) : null, sessions ? AppFormat.plural(sessions, "Einheit", "Einheiten") : null],
+    ["Last", load.value == null ? null : AppFormat.number(load.value, { digits: 0 }), load.value != null && load.measured_sessions < load.total_sessions ? `${load.measured_sessions} von ${load.total_sessions} Einheiten mit Last` : null],
+    ["Plan", planKnown ? `${compliance.completed} von ${compliance.planned}` : null, planKnown ? AppFormat.percent((compliance.completed / compliance.planned) * 100, { digits: 0 }) : null],
+    ["Bestwerte", bests.compared ? `${bests.better} von ${bests.compared} besser` : null, bests.compared ? "zweite gegen erste Hälfte" : null],
+    ["Letzter Test", review.last_test ? AppFormat.date(review.last_test) : null, null],
+  ];
+}
+
+function blockReviewCard(review) {
+  const controls = h("div", { className: "analysis-period-controls", "aria-label": "Zeitraum für Rückblick" });
+  controls.setAttribute("role", "group");
+  for (const [key, label] of BLOCK_REVIEW_WINDOWS) {
+    const button = h("button", { className: "secondary-button", type: "button", "aria-pressed": String(key === blockReviewWindow) }, label);
+    button.addEventListener("click", () => { blockReviewWindow = key; void renderBlockReview(); });
+    controls.append(button);
+  }
+  const tiles = blockReviewTiles(review).map(([label, value, detail]) => h("div", null, h("dt", null, label), h("dd", null, value ?? "–"), detail ? h("dd", "analysis-metric-change", detail) : null));
+  const span = `${AppFormat.date(review.start)} – ${AppFormat.date(review.effective_end)}`;
+  return [h("h3", null, "Rückblick"), h("div", "analysis-trend-controls", controls, h("span", "analysis-metric-change", span)), h("dl", "activity-analysis-stats", tiles)];
+}
+
+async function renderBlockReview() {
+  if (state.route !== "analysis/load" || !state.data) return;
+  const root = document.getElementById("blockReview");
+  const generation = ++blockReviewGeneration;
+  if (!root.childElementCount) {
+    root.replaceChildren(createLoadingState("Rückblick wird geladen…"));
+    // The section shows once it has content, so the loading state is visible during the first read.
+    renderAnalysisSegmentsIfActive();
+  }
+  try {
+    const review = await requestAnalysisReport(`/api/analysis/block-review?window=${blockReviewWindow}`);
+    if (generation !== blockReviewGeneration) return;
+    root.replaceChildren(...blockReviewCard(review));
+  } catch (error) {
+    if (generation !== blockReviewGeneration) return;
+    root.replaceChildren(createErrorState(error.message, () => void renderBlockReview()));
+  }
+  renderAnalysisSegmentsIfActive();
+}
+
 async function renderCyclingPowerProfile() {
   if (!ANALYSIS_PERFORMANCE_ROUTES.has(state.route) || !state.data?.performance) return;
   const generation = ++cyclingPowerProfileGeneration;
@@ -3425,6 +3499,9 @@ function renderAnalysisSegments(route = state.route) {
   document.getElementById("sessionPerformance").hidden = !load;
   document.getElementById("trainingZoneCharts").hidden = !load;
   document.getElementById("analysisLoadCharts").hidden = !load;
+  // The Rückblick stays on Belastung even when the segment is empty: its window buttons may find sessions,
+  // and a failed read keeps its retry in view.
+  document.getElementById("blockReview").hidden = segment !== "load" || !document.getElementById("blockReview").childElementCount;
   document.getElementById("personalRecovery").hidden = segment !== "recovery";
   document.getElementById("strengthPeriod").hidden = segment !== "strength" || analysisPeriodIdle(empty);
   document.getElementById("strengthAnalysis").hidden = segment !== "strength" || empty;
@@ -3452,6 +3529,7 @@ const analysisRefresh = AppViewRefresh.create({
     state.data.performance = result.performance || result;
     const performance = state.data.performance;
     clearAnalysisReportCache();
+    if (route === "analysis/load") void renderBlockReview();
     if (route === "analysis/recovery") renderPersonalRecovery(performance.personal_recovery);
     else if (route === "analysis/strength") void renderStrengthAnalysis();
     else {

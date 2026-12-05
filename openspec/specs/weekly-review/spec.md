@@ -70,3 +70,24 @@ Evidence:
 - `e2e/calendar-week-compact.spec.js`
 - `public/plan-views.js::plannedWeekReview`
 - `tests/plan-views-times.test.cjs`
+
+### Requirement: Block review card in Analyse
+Analyse › Belastung SHALL show a card "Rückblick" with the segmented control "4 Wochen", "8 Wochen" (default), "12 Wochen" and "Seit Test" (#4608). It SHALL read `GET /api/analysis/block-review?window=4|8|12|test`, which serves the `block_review` of the report service behind `get_training_report`: no second computation, no model, no provider request.
+
+#### Scenario: The tiles
+- **WHEN** the card shows a review
+- **THEN** it names the block's dates and shows Umfang (completed time and sessions), Last (the block's training load, with the sessions that have none), Plan (completed of planned units), Bestwerte (compared durations that improved from the earlier to the later half) and Letzter Test.
+
+#### Scenario: Choosing a period
+- **WHEN** the athlete opens Analyse › Belastung and picks "12 Wochen" or "Seit Test"
+- **THEN** the card reads the review of that window (since the last completed test unit, else the last 8 whole weeks) and marks the choice as pressed, and another `window` is refused with 400.
+
+#### Scenario: A block without data
+- **WHEN** the block has no plan, no load or no comparable best values
+- **THEN** the matching tiles show "–" and the others stay unchanged.
+
+Evidence:
+- `backend/http_api/analysis.py::AnalysisRoutes._block_review`
+- `tests/test_week_review.py::WeekReviewHttpTests.test_the_block_review_route_serves_the_report_service_windows`
+- `tests/test_block_review.py`
+- `e2e/analysis-block-review.spec.js`

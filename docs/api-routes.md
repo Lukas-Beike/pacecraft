@@ -36,6 +36,7 @@ handler's docstring. Regenerate it with
 | GET | `/api/activities/{id}` | Session | no | The `activity_detail.v1` document of one session (local or provider id). |
 | POST | `/api/activities/{id}/feedback` | Session + CSRF | after access | Save, edit or clear the athlete's feedback of one activity. |
 | POST | `/api/activities/{id}/session` | Session + CSRF | after access | Confirm, split, merge or delete one session bundle, with a change receipt. |
+| GET | `/api/analysis/block-review` | Session | no | Analyse › Belastung › Rückblick: the block review `get_training_report` serves. |
 | GET | `/api/analysis/power-profiles` | Session | no | Analysis projection: power profiles or training records. |
 | POST | `/api/analysis/refresh` | Session + CSRF | after access | Run a targeted refresh of one analysis area. |
 | GET | `/api/analysis/running-dynamics` | Session | no | Running dynamics against the athlete's own runs at the same pace (#2829). |
@@ -322,6 +323,20 @@ Aktivität besteht nur aus einer Aufzeichnung." for a single copy. Merge:
 "Beide Aktivitäten enthalten eine Aufzeichnung derselben Quelle und können
 nicht zusammengeführt werden." Any action: 409 "Diese Aktivität ist zu
 groß für eine rücknehmbare Korrektur." beyond 16 touched sessions.
+
+### `GET /api/analysis/block-review`
+
+Request: query `window` (optional): `4`, `8` (default), `12` whole weeks up
+to today or `test` (since the last completed test unit, else the last 8
+weeks); no body.
+
+Response: 200 with the report's `block_review` (`start`, `end`,
+`effective_end`, `weeks`, `plan_available`, `compliance`, `volume`, `load`,
+`performance`, `last_test`, ...); the same computation as the Coach tool,
+stored values only, no provider request.
+
+Errors: 400 "Ungültiger Rückblickzeitraum." for another `window`;
+503 "Die Blockauswertung ist nicht verfügbar.".
 
 ### `GET /api/analysis/power-profiles`, `GET /api/analysis/training-records`
 

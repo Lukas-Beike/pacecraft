@@ -40,9 +40,11 @@ class Access(StrEnum):
 # page (at most 250 sessions) and does not wait behind them (#3125). The energy
 # view prices 13 weeks of sessions from their streams (#3099). Kraft reads
 # the session summaries like the week review (#3764). A longer trend period
-# reads up to two years of recovery values (#3765).
+# reads up to two years of recovery values (#3765). The Rückblick reads up to
+# twelve weeks of sessions with the plan, as the Coach's block review (#4608).
 HEAVY_READ_ROUTES = frozenset(
     {
+        "/api/analysis/block-review",
         "/api/analysis/power-profiles",
         "/api/analysis/strength",
         "/api/analysis/training-records",

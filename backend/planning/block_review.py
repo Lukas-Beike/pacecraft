@@ -152,6 +152,24 @@ def _volume(
     return {**result, "other": _other_volume(result, rows, weeks)}
 
 
+def _load(progress: Mapping[str, Any]) -> dict[str, Any]:
+    """The block's training load: the weeks' loads of all sports, with its coverage."""
+    loads = [
+        _week_sport(week, "all").get("training_load") or {}
+        for week in progress.get("week_list", [])
+    ]
+    values = [
+        value for load in loads if (value := number(load.get("value"))) is not None
+    ]
+    return {
+        "value": round(sum(values), 2) if values else None,
+        "measured_sessions": sum(
+            int(load.get("measured_sessions") or 0) for load in loads
+        ),
+        "total_sessions": sum(int(load.get("total_sessions") or 0) for load in loads),
+    }
+
+
 def _band_seconds(progress: Mapping[str, Any]) -> tuple[dict[str, float], int, int]:
     seconds = {"low": 0.0, "moderate": 0.0, "high": 0.0}
     measured = total = 0
@@ -469,6 +487,7 @@ def block_review(
         "plan_available": plan is not None,
         "compliance": _counts(rows),
         "volume": _volume(progress, rows),
+        "load": _load(progress),
         "intensity": _intensity(progress, training_model),
         "key_sessions": _key_sessions(rows),
         "performance": _performance(progress),

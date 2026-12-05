@@ -2331,6 +2331,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .activity-analysis-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px; }
 .activity-analysis-stats dt, .activity-report-facts dt { color: var(--muted); font-size: .72rem; }
 .activity-analysis-stats dd, .activity-report-facts dd { margin: 0; color: var(--ink); font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.activity-analysis-stats dd.analysis-metric-change { color: var(--muted); font-size: .72rem; font-weight: 400; }
 .activity-analysis-chart { --series: var(--accent-bright); display: grid; gap: 6px; min-width: 0; }
 .activity-analysis-chart.is-heart { --series: var(--danger); }
 .activity-analysis-chart.is-speed { --series: var(--blue); }
