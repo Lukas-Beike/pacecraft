@@ -11,6 +11,7 @@ from backend.canonical.vocabulary import ProviderId
 from backend.errors import AppError
 from backend.http_api.analysis import AnalysisRoutes
 from backend.performance.canonical_inputs import CanonicalPerformanceSource
+from backend.performance.control_runs import control_run_series, marked_runs
 from backend.performance.report_service import (
     TrainingDerivedReadService,
     TrainingProfileSelectionService,
@@ -791,3 +792,196 @@ class TrainingReportTests(unittest.TestCase):
         ride = training_report(**arguments, sport="ride")
         self.assertIsNone(ride["smoothed_session_load"])
         self.assertIsNone(ride["local_fitness_fatigue"])
+
+
+def _unit(unit_id, day, *, tags=None, minutes=45):
+    unit = {
+        "id": unit_id,
+        "category": "WORKOUT",
+        "sport": "Run",
+        "name": "Locker",
+        "date": day,
+        "starts_at_local": f"{day}T00:00:00",
+        "duration_minutes": minutes,
+        "planned_duration_s": minutes * 60,
+    }
+    return {**unit, "tags": tags} if tags is not None else unit
+
+
+def _run(key, day, *, hr=None, speed=None, **values):
+    run = _summary(key, f"{day}T08:00:00", sport="run", moving_duration_s=2700)
+    run.update(values)
+    for name, value in (("avg_hr", hr), ("avg_speed_mps", speed)):
+        if value is not None:
+            run[name] = value
+    return run
+
+
+def _profile(speed):
+    """Two 5 bpm bins of a steady run at ``speed``, 15 minutes each."""
+    bin_values = {
+        "seconds": 900,
+        "distance_m": 900 * speed,
+        "speed_sq": 900 * speed * speed,
+    }
+    return {
+        "status": "ok",
+        "grade_adjusted": False,
+        "bins": {"140": dict(bin_values), "145": dict(bin_values)},
+    }
+
+
+def _index(**placed):
+    """A route index: ``placed`` maps a route name to its session ids."""
+    index = {"next": 1, "routes": {}, "sessions": {}}
+    for name, keys in placed.items():
+        index["routes"][name] = {"name": name}
+        for key in keys:
+            index["sessions"][key] = {"route": name, "at": f"{key}T08:00:00"}
+    return index
+
+
+class ControlRunSeriesTests(unittest.TestCase):
+    TODAY = date(2026, 12, 5)
+
+    def test_only_tagged_units_pair_with_their_run_and_unpaired_past_ones_count(self):
+        units = [
+            _unit("u1", "2026-11-02", tags=["control_run"]),
+            _unit("u2", "2026-11-03"),
+            _unit("u3", "2026-11-04", tags=["control_run", "x"]),
+            _unit("u4", "2026-11-05", tags=["other"]),
+            {**_unit("u5", "2026-11-06", tags=["control_run"]), "archived": True},
+            _unit("u6", "2026-12-20", tags=["control_run"]),
+        ]
+        runs = [
+            _run("r1", "2026-11-02"),
+            _run("r2", "2026-11-03"),
+            _run("r4", "2026-11-05"),
+            _run("r5", "2026-11-06"),
+        ]
+
+        pairs, unpaired = marked_runs(units, runs, self.TODAY)
+
+        self.assertEqual([("u1", "r1")], [(u["id"], r["id"]) for u, r in pairs])
+        # u3 is past and has no run; u6 lies ahead and is not yet missing.
+        self.assertEqual(1, unpaired)
+
+    def test_points_group_by_route_with_unknown_route_apart_and_no_trend(self):
+        units = [
+            _unit(f"u{n}", day, tags=["control_run"])
+            for n, day in enumerate(
+                ("2026-10-05", "2026-10-19", "2026-11-02", "2026-11-16"), 1
+            )
+        ]
+        runs = [
+            _run("2026-10-05", "2026-10-05", hr=141, speed=3.2),
+            _run("2026-10-19", "2026-10-19", hr=143, speed=3.4),
+            _run("2026-11-02", "2026-11-02", hr=140, speed=3.5),
+            _run("2026-11-16", "2026-11-16", speed=3.6),
+        ]
+        runs_by_unit = [(unit, run) for unit, run in zip(units, runs, strict=True)]
+        records = {
+            "2026-10-05": {"weather_temp_c": -2.5, "pace_at_hr_profile": _profile(3.2)},
+            "2026-10-19": {"weather_temp_c": 4, "pace_at_hr_profile": _profile(4.0)},
+            "2026-11-02": {"pace_at_hr_profile": {"status": "insufficient_data"}},
+        }
+        index = _index(Elbrunde=["2026-10-05", "2026-10-19", "2026-11-02"])
+
+        result = control_run_series(runs_by_unit, records, index, unpaired=2)
+
+        self.assertEqual(["Elbrunde", None], [g["route_id"] for g in result["routes"]])
+        known, unknown = result["routes"]
+        self.assertEqual(
+            ["2026-10-05", "2026-10-19", "2026-11-02"],
+            [p["date"] for p in known["points"]],
+        )
+        # 1000 / 3.2 m/s and 1000 / 3.4 m/s as written out, not recomputed by the code.
+        self.assertEqual(
+            [312.5, 294.1, 285.7], [p["avg_pace_s_per_km"] for p in known["points"]]
+        )
+        self.assertEqual([141, 143, 140], [p["avg_hr_bpm"] for p in known["points"]])
+        # A temperature below zero stays; a run without weather has none.
+        self.assertEqual(
+            [-2.5, 4.0, None], [p["temperature_c"] for p in known["points"]]
+        )
+        # The band is the one the latest steady run shares; a run without a profile has no pace in it.
+        self.assertEqual([140, 149], known["heart_rate_band_bpm"])
+        self.assertEqual(
+            [312.5, 250.0, None], [p["band_pace_s_per_km"] for p in known["points"]]
+        )
+        # A run without a heart rate keeps None and sits in the group without a route.
+        self.assertEqual("2026-11-16", unknown["points"][0]["date"])
+        self.assertIsNone(unknown["points"][0]["avg_hr_bpm"])
+        self.assertIsNone(unknown["label"])
+        self.assertIsNone(unknown["heart_rate_band_bpm"])
+        self.assertEqual(2, result["marked_units_without_run"])
+        self.assertIsNone(result["reason"])
+        # Points only: a group holds its route, band and points, a point only its own values.
+        self.assertEqual(
+            {"route_id", "label", "heart_rate_band_bpm", "points"}, set(known)
+        )
+        self.assertEqual(
+            {
+                "date",
+                "activity_id",
+                "planned_unit_id",
+                "distance_m",
+                "avg_hr_bpm",
+                "avg_pace_s_per_km",
+                "band_pace_s_per_km",
+                "temperature_c",
+            },
+            set(known["points"][0]),
+        )
+
+    def test_without_marked_runs_the_answer_says_why(self):
+        none = control_run_series([], {}, _index())
+        self.assertEqual([], none["routes"])
+        self.assertEqual("Keine Einheit ist als Kontrolllauf markiert.", none["reason"])
+        waiting = control_run_series([], {}, _index(), unpaired=1)
+        self.assertIn("noch keinen", waiting["reason"])
+
+    def test_the_service_reads_only_the_curves_of_the_paired_runs(self):
+        units = [
+            _unit("u1", "2026-11-02", tags=["control_run"]),
+            _unit("u2", "2026-11-09"),
+        ]
+        sessions = [
+            _run("r1", "2026-11-02", hr=140, speed=3.5),
+            _run("r2", "2026-11-09", speed=3.5),
+        ]
+        reader = Mock()
+        reader.curves.return_value = {}
+        canonical = MagicMock()
+        service = TrainingProfileSelectionService(
+            lambda: self.TODAY,
+            canonical=canonical,
+            curves=reader,
+            planned_units=lambda start, end: units,
+        )
+        with (
+            patch(
+                "backend.performance.report_service._curve_sessions",
+                return_value=sessions,
+            ),
+            patch(
+                "backend.performance.report_service.session_temperatures",
+                return_value={"r1": 3.0},
+            ),
+            patch(
+                "backend.performance.report_service.route_store.load_index",
+                return_value=_index(),
+            ),
+        ):
+            result = service.control_runs()
+
+        self.assertEqual(["r1"], reader.curves.call_args.args[1])
+        (group,) = result["routes"]
+        self.assertEqual(
+            [("r1", 3.0)],
+            [(p["activity_id"], p["temperature_c"]) for p in group["points"]],
+        )
+        with self.assertRaises(AppError):
+            TrainingProfileSelectionService(
+                lambda: self.TODAY, canonical=canonical, curves=reader
+            ).control_runs()

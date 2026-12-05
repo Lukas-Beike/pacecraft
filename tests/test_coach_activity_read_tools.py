@@ -86,7 +86,10 @@ class CoachActivityReadToolServiceTests(unittest.TestCase):
             derived=SimpleNamespace(
                 impact=Mock(), body_history=Mock(), sleep_timing_variability=Mock()
             ),
-            profiles=SimpleNamespace(power_profiles=Mock()),
+            profiles=SimpleNamespace(
+                power_profiles=Mock(),
+                control_runs=Mock(return_value={"routes": [], "reason": "leer"}),
+            ),
             season=SimpleNamespace(season=Mock()),
             timezone=lambda: "UTC",
         )
@@ -96,6 +99,10 @@ class CoachActivityReadToolServiceTests(unittest.TestCase):
         result = service.execute("get_training_report", {"sections": ["comparisons"]})
         self.assertEqual(result["comparisons"]["status"], "insufficient_data")
         report.read.assert_not_called()
+        reports.profiles.control_runs.assert_not_called()
+        # The control-run series is a report section like the others (#4590).
+        series = service.execute("get_training_report", {"sections": ["control_runs"]})
+        self.assertEqual({"routes": [], "reason": "leer"}, series["control_runs"])
         with self.assertRaises(AppError):
             service.execute("get_training_report", {"sections": ["unknown"]})
 

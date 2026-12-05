@@ -130,7 +130,12 @@ def build_performance(
             canonical=canonical,
         )
         profiles = TrainingProfileSelectionService(
-            local_today, canonical=canonical, curves=power_curves
+            local_today,
+            canonical=canonical,
+            curves=power_curves,
+            planned_units=lambda start, end: ctx.planning.planned_unit().list_between(
+                start, end
+            ),
         )
         return TrainingReportServices(
             records=records,

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, overload
 
+from backend.activities import route_store
 from backend.activities.activity_summary import (
     ActivitySummary,
     stored_activity_key,
@@ -34,6 +35,11 @@ from backend.performance.canonical_inputs import (
 )
 from backend.performance.canonical_recovery import read_recovery_inputs
 from backend.performance.comparisons import recurring_training_comparisons
+from backend.performance.control_runs import (
+    SERIES_DAYS,
+    control_run_series,
+    marked_runs,
+)
 from backend.performance.critical_power import WINDOW_DAYS as CP_WINDOW_DAYS
 from backend.performance.critical_power import critical_power_speed
 from backend.performance.mean_max_curve import (
@@ -181,7 +187,9 @@ class TrainingProfileSelectionService:
         curves: SessionCurveReader | None = None,
         pause: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.thread_time,
+        planned_units: Callable[[date, date], list[dict[str, Any]]] | None = None,
     ) -> None:
+        self._planned_units = planned_units
         self._today = today
         self._canonical = canonical
         self._curves = curves
@@ -299,6 +307,38 @@ class TrainingProfileSelectionService:
             # The session list decides the records; a new day alone builds nothing.
             return curve_reader.background_records(
                 db, session_ids, (None, shown), build
+            )
+
+    def control_runs(self) -> dict[str, Any]:
+        """The runs of the units tagged control_run, points per route (#4590).
+
+        Only the paired runs' curves are read, never the whole window's.
+        """
+        if self._planned_units is None:
+            raise AppError(503, "Die Kontrolllauf-Serie ist nicht verfügbar.")
+        canonical, curve_reader = self._sources()
+        today = self._today()
+        start = today - timedelta(days=SERIES_DAYS - 1)
+        with canonical.database_manager().read_snapshot() as db:
+            sessions = [
+                summary
+                for summary in _curve_sessions(canonical, db, start, today)
+                if summary.get("sport") == "run"
+            ]
+            runs, unpaired = marked_runs(
+                self._planned_units(start, today), sessions, today
+            )
+            ids = [stored_activity_key(summary) for _unit, summary in runs]
+            temperatures = session_temperatures(db, ids)
+            curves = curve_reader.curves(db, ids)
+            records = {
+                stored_activity_key(summary): _curve_record(
+                    summary, curves, temperatures
+                )
+                for _unit, summary in runs
+            }
+            return control_run_series(
+                runs, records, route_store.load_index(db), unpaired=unpaired
             )
 
     def _sources(self) -> tuple[CanonicalPerformanceSource, SessionCurveReader]:
