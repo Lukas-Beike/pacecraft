@@ -73,7 +73,7 @@ that added a row conflicted on it (#4092).
 | Activities | Save or edit activity feedback and purpose | Session details `POST /api/activities/{id}/feedback` | `save_activity_feedback` | receipt, undo | both | |
 | Activities | Clear activity feedback | Session details `POST /api/activities/{id}/feedback` | `delete_activity_feedback` | receipt, undo | UI only | |
 | Activities | Confirm a session bundle | Session details `POST /api/activities/{id}/session` | `confirm_activity_session` | receipt, undo | both | |
-| Activities | Split or merge a session bundle | Session details `POST /api/activities/{id}/session` | `split_activity_session`, `merge_activity_sessions` | receipt, undo | UI only | |
+| Activities | Split or merge a session bundle | Session details `POST /api/activities/{id}/session` | `split_activity_session`, `merge_activity_sessions` | receipt, undo | both | |
 | Activities | Delete a session bundle | Session details `POST /api/activities/{id}/session` (`delete`) | `delete_activity_session` | delete confirmation, undo | UI only | |
 | Activities | Rename a recognised route | Session details `POST /api/routes/rename` | `rename_activity_route` | receipt (no undo: the route index is no history record) | both | |
 | Equipment | Create, edit or retire equipment | Mehr › Ausrüstung `POST /api/equipment` | `save_equipment` | receipt, undo; retiring needs a confirmed request (over MCP it stays in the UI) | both | |
