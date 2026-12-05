@@ -8,6 +8,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from backend.runtime import request_wait
+
 # The longest a heavy read waits for the gate before it runs anyway (#3029).
 HEAVY_READ_WAIT_S = 5.0
 
@@ -42,6 +44,7 @@ class HeavyReadGate:
             started = self._clock()
             acquired = self._slot.acquire(timeout=self._wait_s)
             waited = self._clock() - started
+            request_wait.add(waited)
             with self._state:
                 self._waits += 1
                 self._longest_wait_s = max(self._longest_wait_s, waited)
