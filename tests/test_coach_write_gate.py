@@ -1221,6 +1221,32 @@ class McpFullTierTests(unittest.TestCase):
             gate.check_write("classify_calendar_event", _authority("Ordne ein")).allowed
         )
 
+    def test_an_own_undo_counts_no_record_only_for_the_full_credential(self):
+        # #4597: a full credential's undo is no bulk and no record, whatever the
+        # turn holds; the in-app Coach's undo keeps counting.
+        full = gate.TurnGateState(
+            writes_count=gate.WRITE_CAP, records_count=gate.BULK_THRESHOLD
+        )
+        decision = gate.check_write(
+            "undo_training_change", gate.MCP_FULL_AUTHORITY, state=full
+        )
+        self.assertTrue(decision.allowed)
+        self.assertEqual(gate.WRITE_CAP + 1, full.writes_count)
+        self.assertEqual(gate.BULK_THRESHOLD, full.records_count)
+        # Any other full call is still capped at the turn's writes.
+        self.assertEqual(
+            "cap_exceeded",
+            gate.check_write(
+                "save_nutrition_entry", gate.MCP_FULL_AUTHORITY, state=full
+            ).reason,
+        )
+        self.assertEqual(
+            {"bulk"},
+            gate.call_impact(
+                "undo_training_change", {}, records_so_far=gate.BULK_THRESHOLD
+            ),
+        )
+
     def test_whole_plans_and_bulk_pass_only_for_the_full_credential(self):
         changes = {
             "changes": [{"local_id": f"u{index}"} for index in range(8)],

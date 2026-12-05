@@ -211,6 +211,12 @@ def _flags(full: bool, kind: str | None, removing: bool = False) -> dict[str, bo
     return marks
 
 
+def _counted(step: dict[str, Any], name: str) -> dict[str, Any]:
+    """The step with the records a resumed MCP turn counts for it: none for an
+    undo (#4597)."""
+    return {**step, "record_count": 0} if name == UNDO_TOOL else step
+
+
 def _in_one_transaction(name: str, action: dict[str, Any]) -> bool:
     """Whether a call and its receipt commit in one transaction. A refresh or
     a food lookup calls out in its own; an approval that writes its illness
@@ -1031,7 +1037,10 @@ class McpWriteService:
             turn_id = None
         turn_id = turn_id or MCP_TURN_PREFIX + self._new_id()
         # When the step ran, for the replay window; a full credential's mark.
-        step = {**steps[-1], **(flags or {}), "at": now, "credential": credential_id}
+        step = _counted(
+            {**steps[-1], **(flags or {}), "at": now, "credential": credential_id},
+            metadata["name"],
+        )
         if snapshot:
             # Only the reference: the rows stay under their own key (#4402).
             step["snapshot"] = self._snapshots.store(

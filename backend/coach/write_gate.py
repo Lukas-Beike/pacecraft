@@ -1183,12 +1183,40 @@ def check_write(
     return decision
 
 
-def _at_write_cap(state: TurnGateState, domain: str, authority: TurnAuthority) -> bool:
-    """The turn's write cap; a full MCP credential's own undo stays possible in a
-    full turn, bounded by the undo domain's daily budget (#4597)."""
-    return state.writes_count >= WRITE_CAP and not (
-        domain == UNDO and authority.mcp_full
+def _own_undo(domain: str, authority: TurnAuthority) -> bool:
+    """A full MCP credential's undo: it counts no record of the turn and stays
+    possible in a full turn, bounded by the undo domain's daily budget (#4597);
+    the in-app Coach's undo keeps counting."""
+    return domain == UNDO and authority.mcp_full
+
+
+def _records_and_impact(
+    tool_name: str,
+    arguments: Mapping[str, Any] | None,
+    state: TurnGateState,
+    domain: str,
+    authority: TurnAuthority,
+) -> tuple[int, frozenset[str]]:
+    """The records a call adds and its high-impact kinds; a full MCP
+    credential's own undo has neither (#4597)."""
+    if _own_undo(domain, authority):
+        return 0, frozenset()
+    seen = state.tool_record_ids.get(tool_name, frozenset())
+    records = _new_records(tool_name, arguments, seen)
+    if domain == REMOTE_INTERVALS:
+        return records, frozenset()
+    return records, call_impact(
+        tool_name,
+        arguments,
+        state.records_count,
+        state.tool_records.get(tool_name, 0),
+        seen,
     )
+
+
+def _at_write_cap(state: TurnGateState, domain: str, authority: TurnAuthority) -> bool:
+    """The turn's write cap."""
+    return state.writes_count >= WRITE_CAP and not _own_undo(domain, authority)
 
 
 def _check(
@@ -1217,18 +1245,8 @@ def _check(
         return GateDecision(
             False, domain, REMOTE_INTERVALS_DENIAL, state.classifier_used
         )
-    seen = state.tool_record_ids.get(tool_name, frozenset())
-    records = _new_records(tool_name, arguments, seen)
-    impact = (
-        frozenset()
-        if domain == REMOTE_INTERVALS
-        else call_impact(
-            tool_name,
-            arguments,
-            state.records_count,
-            state.tool_records.get(tool_name, 0),
-            seen,
-        )
+    records, impact = _records_and_impact(
+        tool_name, arguments, state, domain, authority
     )
     denied = (
         _mcp_full_denial(tool_name, impact, arguments)
