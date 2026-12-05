@@ -949,9 +949,64 @@ function strengthSideChart(title, key, color, report) {
   return analysisChart(title, series, "Mal", report.start, report.end, "Einheiten pro Woche; Ganzkörper zählt für Oberkörper und Beine.", { calendarWeeks: true, showLegend: false });
 }
 
+// Harte Sätze pro Woche (#4589, M15): per region the current week done against planned with the last four weeks
+// beside it; a derived count. The category table opens on request; nothing shows without sets and without a plan.
+const HARD_SET_REGIONS = Object.freeze({ legs: "Beine", push: "Drücken", pull: "Ziehen", core: "Rumpf", other: "Sonstige" });
+const HARD_SET_WEEKS = 4;
+const HARD_SETS_INFO = "Abgeleiteter Wert, nicht gemessen: jeder ausgeführte Arbeitssatz zählt, Aufwärmsätze nicht; geplant sind die Sätze der geplanten Einheiten. Methode M15.";
+
+// Only a region with a plan can be missed; Sonstige has none.
+function hardSetMissed(week, region) {
+  return region !== "other" && week.planned?.[region] > week.done?.[region];
+}
+
+function hardSetRows(hardSets) {
+  const weeks = (hardSets?.weeks || []).slice(-HARD_SET_WEEKS);
+  const regions = Object.keys(HARD_SET_REGIONS);
+  const used = weeks.some((week) => regions.some((region) => week.done?.[region] || (region !== "other" && week.planned?.[region])));
+  return used ? weeks : [];
+}
+
+function hardSetsMappingTable(hardSets, weeks) {
+  const labelOf = (category) => AppFormat.strengthCategory(category) || category;
+  const mapping = hardSets.mapping || {};
+  const rows = Object.keys(HARD_SET_REGIONS).flatMap((region) => (mapping[region] || []).map((category) => [labelOf(category), HARD_SET_REGIONS[region]]));
+  rows.push(...(mapping.warmup_excluded || []).map((category) => [labelOf(category), "nicht gezählt"]));
+  rows.push(...[...new Set(weeks.flatMap((week) => week.unmapped || []))].map((name) => [labelOf(name), HARD_SET_REGIONS.other]));
+  if (!rows.length) return null;
+  const scroll = makeScrollRegionFocusable(h("div", "analysis-chart-table analysis-series-table"), "Zuordnung Garmin-Kategorie zu Region");
+  scroll.append(table(["Garmin-Kategorie", "Region"], rows));
+  return h("details", "hs-map", h("summary", null, "Zuordnung"), scroll);
+}
+
+function hardSetsCard(hardSets) {
+  const weeks = hardSetRows(hardSets);
+  if (!weeks.length) return null;
+  const current = weeks.at(-1);
+  const help = h("button", { className: "analysis-legend-info analysis-info-icon", type: "button", "aria-label": "Harte Sätze pro Woche: Informationen" }, "i");
+  const tooltip = h("div", { className: "analysis-info-tooltip", id: `analysis-info-${++analysisInfoId}` }, HARD_SETS_INFO);
+  tooltip.setAttribute("popover", "auto"); tooltip.setAttribute("role", "tooltip");
+  help.setAttribute("popovertarget", tooltip.id);
+  const head = h("li", "hs-head", h("span", null, "KW"), h("span"), h("span", "hs-trend", ...weeks.map((week) => h("span", "hs-t", String(isoWeekNumber(week.week_start))))));
+  const list = h("ul", "hs-list", head);
+  for (const [region, label] of Object.entries(HARD_SET_REGIONS)) {
+    const done = current.done?.[region] || 0;
+    const planned = region === "other" ? 0 : current.planned?.[region] || 0;
+    const trend = weeks.map((week, index) => h("span", { className: ["hs-t", index === weeks.length - 1 ? "hs-cur" : "", hardSetMissed(week, region) ? "hs-miss" : ""].filter(Boolean).join(" ") }, String(week.done?.[region] || 0)));
+    const row = h("li", { dataset: { region } }, h("span", "hs-name", label), h("span", "hs-val", h("b", null, String(done)), planned ? ` / ${planned}` : ""), h("span", "hs-trend", ...trend));
+    if (planned) {
+      const bar = h("progress", { max: planned, value: Math.min(done, planned), "aria-label": `${label} ${done} von ${planned}` });
+      row.append(h("div", { className: "training-focus-row hs-bar", style: { "--zone-color": done >= planned ? "var(--accent)" : "var(--orange)" } }, bar));
+    }
+    list.append(row);
+  }
+  return h("section", { className: "analysis-chart-card", dataset: { hardSets: "true" } }, h("h3", null, "Harte Sätze pro Woche", help), tooltip, list, hardSetsMappingTable(hardSets, weeks));
+}
+
 function strengthAnalysisCards(report) {
   const unknown = (report.weeks || []).reduce((total, week) => total + (week.unknown || 0), 0);
   return [
+    hardSetsCard(report.hard_sets),
     strengthSideChart("Oberkörper", "upper", 2, report),
     strengthSideChart("Beine", "legs", 3, report),
     unknown ? h("p", "analysis-reference-note", `${AppFormat.plural(unknown, "Einheit", "Einheiten")} ohne Oberkörper- oder Beinschwerpunkt, nicht zugeordnet.`) : null,
