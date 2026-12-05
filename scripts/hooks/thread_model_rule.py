@@ -10,7 +10,9 @@ decision of 2026-12-05 (#4655); they run without this and the other Claude Code
 hooks, so only bounded tasks and PRs the orchestrator arms after reading the
 diff belong there. `delegate_task` and `t3_thread_configure` are checked against
 the effort cap only (#4666): no model list, no runtime mode, so the helper models
-of the orchestration skill keep working. Residual: a thread launched with an
+of the orchestration skill keep working; so are `t3_project_create`,
+`t3_project_update` (the project's default selection) and the native `Agent`
+tool's `effort` (#4695). Residual: a thread launched with an
 allowed model can be reconfigured to another model up to the cap. A launch that inherits the model or effort is checked
 only on the parts it sets. "runtimeMode" names the only mode a launch may set
 explicitly, so a lane can message the full-access orchestrator (#3753); an
@@ -24,10 +26,19 @@ from pathlib import Path
 
 RULE_FILE = Path(__file__).with_name("thread-model-rule.json")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-EFFORT_OPTIONS = ("effort", "thought_level")
+# The option ids that carry a level, compared lowercase without `_` and `-`:
+# `effort` (Claude), `thought_level` (Gemini), `reasoningEffort`, `thinking_level`.
+EFFORT_OPTIONS = ("effort", "thoughtlevel", "reasoningeffort", "thinkinglevel")
 CAP = "high"
-# Level words refused under any option id: above the cap, or Claude's `ultrathink`.
-ABOVE_CAP = (*EFFORTS[EFFORTS.index(CAP) + 1 :], "ultrathink")
+# Level words refused under any option id: above the cap, Claude's `ultrathink`,
+# and the `ultracode` option switched on.
+ABOVE_CAP = (
+    *EFFORTS[EFFORTS.index(CAP) + 1 :],
+    "ultrathink",
+    "ultracode",
+    "nested-too-deeply",
+)
+MAX_DEPTH = 8
 
 
 def load_rule(path=RULE_FILE):
@@ -44,29 +55,43 @@ def load_rule(path=RULE_FILE):
     return {model.lower(): effort for model, effort in rule.items()}, mode
 
 
-def _effort(options):
-    """The effort a launch asks for: the option named `effort` (Claude) or
-    `thought_level` (Gemini). The highest level named counts; a word outside
-    the scale is returned as it stands and refused. The level words above the
-    cap (`xhigh`, `max`) in any other option count too, whatever its id, so a
-    spelling of the option this hook does not know cannot carry them past the
-    cap; other values under unknown ids are not read as levels."""
-    if isinstance(options, dict):
-        pairs = list(options.items())
+def _pairs(options, name=None, depth=0):
+    """(option id, value) of every leaf, through mappings, lists, `{id, value}`
+    items and nesting, so a malformed container cannot hide a level word. Past
+    MAX_DEPTH the whole option is refused as it stands."""
+    if depth > MAX_DEPTH:
+        yield name, "nested-too-deeply"
+    elif isinstance(options, dict):
+        for key, value in options.items():
+            yield from _pairs(value, key, depth + 1)
     elif isinstance(options, list):
-        pairs = [
-            (item.get("id"), item.get("value"))
-            for item in options
-            if isinstance(item, dict)
-        ]
+        for item in options:
+            if isinstance(item, dict) and "id" in item and "value" in item:
+                yield from _pairs(item["value"], item["id"], depth + 1)
+            else:
+                yield from _pairs(item, name, depth + 1)
     else:
-        pairs = [(None, options)]
-    levels = [
-        str(value).strip().lower()
-        for name, value in pairs
-        if value is not None
-        and (name in EFFORT_OPTIONS or str(value).strip().lower() in ABOVE_CAP)
-    ]
+        yield name, options
+
+
+def _effort(options):
+    """The effort a call asks for: the option `effort` (Claude), `thought_level`
+    (Gemini), `reasoningEffort` or `thinking_level`. The highest level named
+    counts; a word outside the scale is returned as it stands and refused. The
+    level words above the cap (`xhigh`, `max`, `ultrathink`) and the `ultracode`
+    option switched on count under any other id too, so a spelling this hook does
+    not know cannot carry them past the cap; other values under unknown ids are
+    not read as levels."""
+    levels = []
+    for name, value in _pairs(options):
+        if value is None:
+            continue
+        word = str(value).strip().lower()
+        key = str(name).lower().replace("_", "").replace("-", "")
+        if key == "ultracode" and word == "true":
+            word = "ultracode"
+        if key in EFFORT_OPTIONS or word in ABOVE_CAP:
+            levels.append(word)
     unknown = next((level for level in levels if level not in EFFORTS), None)
     return (
         unknown if unknown is not None else max(levels, key=EFFORTS.index, default=None)
@@ -101,6 +126,13 @@ def requested(tool_name, tool_input):
     elif tool_name.endswith("delegate_task"):
         target = tool_input.get("target") or {}
         yield None, _effort(target.get("options")), None, True
+    elif tool_name.endswith(("t3_project_create", "t3_project_update")):
+        # The default model selection every new thread of the project inherits.
+        selection = tool_input.get("defaultModelSelection") or {}
+        yield None, _effort(selection.get("options")), None, True
+    elif tool_name == "Agent":
+        # The native subagent tool: its own `effort` parameter (#4695).
+        yield None, _effort({"effort": tool_input.get("effort")}), None, True
 
 
 def cap_violation(effort):
@@ -156,7 +188,7 @@ def main(rule_file=RULE_FILE):
                 str(payload.get("tool_name") or ""), payload.get("tool_input") or {}
             )
         )
-    except AttributeError, TypeError:
+    except AttributeError, TypeError, RecursionError:
         print("Blocked: unreadable thread input.", file=sys.stderr)
         return 2
     for model, effort, mode, cap_only in threads:

@@ -234,6 +234,72 @@ class ThreadModelRuleHookTests(unittest.TestCase):
             0,
         )
 
+    def test_project_defaults_the_agent_tool_and_malformed_options_hold_the_cap(self):
+        # #4695: the project default every new thread inherits, the native
+        # subagent tool's own `effort`, `ultracode`, and option shapes that hid a level.
+        def project(tool, options):
+            selection = {"model": "claude-sonnet-5-5", "options": options}
+            return {
+                "tool_name": f"mcp__t3-code__{tool}",
+                "tool_input": {"title": "t", "defaultModelSelection": selection},
+            }
+
+        def agent(**parameters):
+            return {"tool_name": "Agent", "tool_input": {"prompt": "p", **parameters}}
+
+        rule = RULE.read_text(encoding="utf-8")
+        cases = [
+            (agent(), 0),
+            (agent(effort="low"), 0),
+            (agent(effort="high", model="haiku"), 0),
+            (agent(effort="xhigh"), 2),
+            (agent(effort="max"), 2),
+            (agent(effort=""), 2),
+            (agent(effort=" Max "), 2),
+        ]
+        for tool in ("t3_project_create", "t3_project_update"):
+            cases += [
+                (project(tool, [{"id": "effort", "value": "high"}]), 0),
+                (project(tool, {"fastMode": True, "ultracode": False}), 0),
+                (project(tool, [{"id": "effort", "value": "xhigh"}]), 2),
+                (project(tool, {"thought_level": "max"}), 2),
+                (project(tool, {"ultracode": True}), 2),
+                (project(tool, [{"id": "ultracode", "value": "true"}]), 2),
+            ]
+        cases += [
+            # Spellings of the level option, nesting and bare items are read too.
+            (project("t3_project_update", {"reasoningEffort": "xhigh"}), 2),
+            (project("t3_project_update", {"Thinking-Level": "ultrathink"}), 2),
+            (project("t3_project_update", {"reasoningEffort": "high"}), 0),
+            (project("t3_project_update", ["xhigh"]), 2),
+            (project("t3_project_update", {"x": {"effort": "max"}}), 2),
+            (
+                project("t3_project_update", [{"x": [{"id": "mode", "value": "MAX"}]}]),
+                2,
+            ),
+            (
+                project(
+                    "t3_project_update",
+                    {
+                        "a": {
+                            "b": {
+                                "c": {
+                                    "d": {"e": {"f": {"g": {"h": {"i": {"j": "low"}}}}}}
+                                }
+                            }
+                        }
+                    },
+                ),
+                2,
+            ),
+        ]
+        for payload, code in cases:
+            with self.subTest(payload=payload):
+                self.assertEqual(run_hook(payload, rule).returncode, code)
+        # A project call without a default selection passes: nothing to cap.
+        plain = {"tool_name": "mcp__t3-code__t3_project_update", "tool_input": {}}
+        self.assertEqual(run_hook(plain, rule).returncode, 0)
+
     def test_create_threads_checks_the_gemini_thought_level_of_every_target(self):
         def threads(*levels):
             return {

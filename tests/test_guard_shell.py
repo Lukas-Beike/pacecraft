@@ -190,13 +190,20 @@ class GuardShellTests(unittest.TestCase):
             (ROOT / ".claude/settings.json").read_text(encoding="utf-8-sig")
         )["hooks"]["PreToolUse"]
         threads = "|".join(
-            f"mcp__t3-code__{tool}"
-            for tool in (
-                "t3_thread_launch",
-                "create_threads",
-                "delegate_task",
-                "t3_thread_configure",
-            )
+            [
+                *(
+                    f"mcp__t3-code__{tool}"
+                    for tool in (
+                        "t3_thread_launch",
+                        "create_threads",
+                        "delegate_task",
+                        "t3_thread_configure",
+                        "t3_project_create",
+                        "t3_project_update",
+                    )
+                ),
+                "Agent",
+            ]
         )
         self.assertEqual(
             [group["matcher"] for group in pre_tool_use], ["Bash|PowerShell", threads]
