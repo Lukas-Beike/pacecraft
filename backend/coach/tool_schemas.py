@@ -19,7 +19,7 @@ from backend.athlete.checkins import (
 )
 from backend.athlete.equipment import RULE_KINDS
 from backend.athlete.profile import BODY_FIELDS, COACH_READ_ONLY_FIELDS
-from backend.canonical.planning_fields import FOCUS_LABELS_DE
+from backend.canonical.planning_fields import CONTROL_RUN_TAG, FOCUS_LABELS_DE
 from backend.canonical.vocabulary import ProviderId, Sport
 from backend.db.repositories import NUTRIENT_COLUMNS
 from backend.nutrition.catalog import (
@@ -124,6 +124,16 @@ SESSION_FOCUS_SCHEMA: dict[str, Any] = {
     "type": ["string", "null"],
     "enum": [*ALL_FOCI, None],
     "description": _FOCUS_DESCRIPTION,
+}
+TAGS_SCHEMA: dict[str, Any] = {
+    "type": "array",
+    "maxItems": 10,
+    "items": {"type": "string", "minLength": 1, "maxLength": 40},
+    "description": (
+        "Update only: local labels of the unit, replacing the list; [] clears. "
+        f"The tag {CONTROL_RUN_TAG} marks a control run (an easy run at a fixed "
+        "heart rate on one route)."
+    ),
 }
 _EXERCISE_PROPERTIES: dict[str, Any] = {
     "name": {"type": "string", "minLength": 1, "maxLength": 80},
@@ -812,6 +822,7 @@ def build_structured_tool_schemas(
                             "hr_cap": HR_CAP_SCHEMA,
                             "key_session": KEY_SESSION_SCHEMA,
                             "template_id": TEMPLATE_ID_SCHEMA,
+                            "tags": TAGS_SCHEMA,
                         },
                         "additionalProperties": False,
                     },

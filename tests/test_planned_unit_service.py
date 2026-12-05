@@ -761,6 +761,53 @@ class PlannedUnitServiceTests(unittest.TestCase):
         planned, _history, _revision = self.state()
         self.assertEqual(planned[0]["sync_state"], "local")
 
+    def test_tags_are_set_cleared_undone_and_stay_local(self):
+        self.service.create(self.workout())
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "UPDATE planned_units SET sync_state='synced', sync_dirty=0 "
+                "WHERE local_id=?",
+                (str(self.id),),
+            )
+        before_hash = planned_units.planned_unit_payload_hash(
+            json.loads(self.state()[0][0]["payload"])
+        )
+
+        self.service.update(str(self.id), {"tags": [" control_run ", "control_run"]})
+
+        planned, _history, _revision = self.state()
+        payload = json.loads(planned[0]["payload"])
+        self.assertEqual(["control_run"], payload["tags"])
+        # A tag is local: the sync state and the exported hash stay.
+        self.assertEqual(
+            (planned[0]["sync_state"], planned[0]["sync_dirty"]), ("synced", 0)
+        )
+        self.assertEqual(before_hash, planned_units.planned_unit_payload_hash(payload))
+        with self.manager.reader() as db:
+            current = db.execute(
+                "SELECT * FROM planned_units WHERE local_id=?", (str(self.id),)
+            ).fetchone()
+            row = db.execute(
+                "SELECT * FROM change_history ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+        target, _ = ChangeHistoryService.target(dict(row))
+        self.assertEqual({"tags": None}, target)
+        with self.manager.unit_of_work() as db:
+            self.service.restore_in_transaction(
+                db, str(self.id), dict(current), target, "undo"
+            )
+        self.assertNotIn("tags", json.loads(self.state()[0][0]["payload"]))
+
+        self.service.update(str(self.id), {"tags": ["control_run"]})
+        self.service.update(str(self.id), {"tags": []})
+        self.assertNotIn("tags", json.loads(self.state()[0][0]["payload"]))
+        self.service.update(str(self.id), {"tags": ["control_run"]})
+        self.service.update(str(self.id), {"tags": None})
+        self.assertNotIn("tags", json.loads(self.state()[0][0]["payload"]))
+        for invalid in ("control_run", [1], [""], ["x" * 41], ["a"] * 11):
+            with self.subTest(invalid=invalid), self.assertRaises(AppError):
+                self.service.update(str(self.id), {"tags": invalid})
+
     def test_an_edited_adaptive_replacement_is_coach_content_again(self):
         # Only the untouched generic replacement is exempt from the template
         # rule; once the Coach changes it, the rule applies (#2379).

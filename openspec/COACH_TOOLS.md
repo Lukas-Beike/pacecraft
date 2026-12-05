@@ -179,6 +179,7 @@ effect `local_write`; gate domain `planning`; plan checked; records counted from
 - `changes[].hr_cap.source`* (string; one of `"default"`, `"measured"`, `"estimated"`)
 - `changes[].key_session` (boolean/null)
 - `changes[].template_id` (string/null)
+- `changes[].tags` (array of string; ≤10 items; each ≥1 chars; each ≤40 chars)
 - `expected_revision` (integer)
 
 ### `apply_training_patch`
@@ -226,6 +227,7 @@ effect `local_write`; gate domain `planning`; plan checked; records counted from
 - `changes[].hr_cap.source`* (string; one of `"default"`, `"measured"`, `"estimated"`)
 - `changes[].key_session` (boolean/null)
 - `changes[].template_id` (string/null)
+- `changes[].tags` (array of string; ≤10 items; each ≥1 chars; each ≤40 chars)
 - `workouts` (array; ≥0 items; ≤366 items)
 - `workouts[].date`* (string)
 - `workouts[].starts_at_local`* (string/null)

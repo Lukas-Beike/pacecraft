@@ -37,6 +37,7 @@ UNIT_FIELDS = frozenset(
         "hr_cap",
         "key_session",
         "template_id",
+        "tags",
     }
 )
 _CREATE_RATIONALE = "Vom Athleten angelegt"

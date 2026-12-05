@@ -260,6 +260,20 @@ class PlannedUnitEditServiceTests(unittest.TestCase):
         )
         self.assertEqual(1, stored()["sync_dirty"])
 
+    def test_the_athlete_marks_and_unmarks_a_control_run(self) -> None:
+        self.unit(dict(STEADY))
+        local_id, _, raw = self.rows("planned_units")[0]
+
+        self.service.update(
+            local_id, {"tags": ["control_run"]}, library_payload_hash(raw)
+        )
+        _, unit, raw = self.rows("planned_units")[0]
+        self.assertEqual(["control_run"], unit["tags"])
+
+        # The tag is local, so the hash of the read the form came from still holds.
+        self.service.update(local_id, {"tags": []}, library_payload_hash(raw))
+        self.assertNotIn("tags", self.rows("planned_units")[0][1])
+
     def test_update_under_a_blocking_check_needs_the_second_tap(self) -> None:
         self.unit(dict(STEADY))
         local_id, _, raw = self.rows("planned_units")[0]

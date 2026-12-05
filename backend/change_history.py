@@ -14,7 +14,7 @@ from typing import Any
 
 from backend.canonical.change_detail import change_detail
 from backend.canonical.planning_fields import SESSION_FOCUS_KEYS as FOCUS_KEYS
-from backend.canonical.planning_fields import TEMPLATE_ID
+from backend.canonical.planning_fields import TAGS, TEMPLATE_ID
 from backend.errors import AppError
 
 RETENTION_DAYS = 180
@@ -186,6 +186,7 @@ PLANNED_UNIT_FIELDS = {
     "remote_event_category",
     "local_deleted",
     TEMPLATE_ID,
+    TAGS,
     *FOCUS_KEYS,
 }
 COMPETITION_FIELDS = {
@@ -512,7 +513,8 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
         # #3915: the first threshold in bpm.
         ("first_threshold_hr",),
     ),
-    "planned_unit": (("starts_at_local",), FOCUS_KEYS, (TEMPLATE_ID,)),
+    # #4590: the tags of a planned unit.
+    "planned_unit": (("starts_at_local",), FOCUS_KEYS, (TEMPLATE_ID,), (TAGS,)),
     "workout_library": (FOCUS_KEYS,),
     # #3766: structured complaints beside the check-in.
     "checkin": (("complaints",), ("symptoms",)),

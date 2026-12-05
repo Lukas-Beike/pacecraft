@@ -1,4 +1,5 @@
 import io
+import json
 import tokenize
 import unittest
 from pathlib import Path
@@ -262,6 +263,16 @@ class CoachToolSchemaTests(unittest.TestCase):
         ]["items"]
         self.assertIs(items["additionalProperties"], False)
         self.assertLessEqual(EXECUTOR_CHANGE_FIELDS, set(items["properties"]))
+
+    def test_training_change_items_take_unit_tags_but_staged_plans_do_not(self):
+        tools = _tools()
+        items = tools["apply_training_changes"]["parameters"]["properties"]["changes"][
+            "items"
+        ]
+        self.assertEqual("array", items["properties"]["tags"]["type"])
+        self.assertIn("control_run", items["properties"]["tags"]["description"])
+        for name in ("stage_training_plan", "replace_training_plan"):
+            self.assertNotIn("tags", json.dumps(tools[name]["parameters"]))
 
     def test_read_limits_declare_server_clamp_bounds(self):
         tools = _tools()
