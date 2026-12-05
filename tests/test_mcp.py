@@ -1399,7 +1399,7 @@ class ResultSizeTests(unittest.TestCase):
         # #4558: a range's entries filled the pages one day each; its day
         # totals come in one result and each day's entries by its section.
         entry = {"id": "e", "name": "Haferflocken mit Skyr " * 10, "kcal": 400}
-        result = {
+        result: dict[str, Any] = {
             "ok": True,
             "templates": [],
             "summaries": [
