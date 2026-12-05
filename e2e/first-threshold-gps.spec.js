@@ -61,31 +61,36 @@ test("saving a measured first threshold stores the bpm, shows its percent and le
 
 test("an LT2 change takes kept zones over on request and one undo takes all back", async ({ page }) => {
   await openMore(page, "profile");
-  await page.locator("#zoneSettings > summary").click();
-  await page.locator('#zoneSportTabs [data-zone-sport="run"]').click();
-  const zonesBefore = await (await page.request.get("/api/zones")).json();
-  await page.locator('#zoneOverview [data-zone-box="thresholds"]').getByRole("button", { name: "Bearbeiten" }).click();
-  const editor = page.locator("#firstThresholdEditor");
-  const lt2 = editor.getByLabel("LT2 Herzfrequenz (bpm)");
-  const shown = Number(await lt2.inputValue());
-  test.skip(!shown, "the fixture has no run LT2 HR (#4524)");
-  await lt2.fill(String(shown + 4));
-  const saved = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/profile" && response.request().method() === "PUT");
-  await page.locator("#profileForm").getByRole("button", { name: "Profil speichern" }).click();
-  const body = await (await saved).json();
-  const receipt = page.locator("#zoneReceipt");
-  await expect(receipt).toContainText(`LT2 ${shown + 4} bpm`);
-  // Kept zones offer Übernehmen; the batch then holds the zones too.
-  const previews = body.threshold_receipt.previews;
-  for (const preview of previews) {
-    await receipt.locator(`[data-zone-preview="${preview.environment || "general"}"]`).getByRole("button", { name: "Übernehmen" }).click();
-    await expect(receipt).toContainText("angepasst.");
+  const runHeartRate = (zones) => zones.configurations.filter((item) => item.source === "local" && item.sport === "run" && item.metric === "heart_rate");
+  // #4524: own bpm zones of the run, LT2 168 bpm and a 190 bpm maximum, stay with a preview.
+  await page.evaluate(() => api("/api/zones", { method: "PUT", body: JSON.stringify({ sport: "run", metric: "heart_rate", environment: null, threshold: 168, maximum: 190, limits: [130, 145, 155, 165, 185], from_beginning: true }) }));
+  const seeded = runHeartRate(await (await page.request.get("/api/zones")).json());
+  expect(seeded).toHaveLength(1);
+  try {
+    await page.evaluate(() => reloadZonesAndThresholds());
+    await page.locator("#zoneSettings > summary").click();
+    await page.locator('#zoneSportTabs [data-zone-sport="run"]').click();
+    await page.locator('#zoneOverview [data-zone-box="thresholds"]').getByRole("button", { name: "Bearbeiten" }).click();
+    const lt2 = page.locator("#firstThresholdEditor").getByLabel("LT2 Herzfrequenz (bpm)");
+    await expect(lt2).toHaveValue("168");
+    await lt2.fill("172");
+    await page.locator("#profileForm").getByRole("button", { name: "Profil speichern" }).click();
+    const receipt = page.locator("#zoneReceipt");
+    await expect(receipt).toContainText("LT2 172 bpm");
+    // 172 / 168 scales 130 to 133.1, so 133; the top bound becomes the 190 bpm maximum.
+    const preview = receipt.locator('[data-zone-preview="general"]');
+    await expect(preview).toContainText("HF-Zonen bleiben: Z1 ≤ 130 → 133, Z2 ≤ 145 → 148, Z3 ≤ 155 → 159, Z4 ≤ 165 → 169, Z5 ≤ 185 → 190");
+    await preview.getByRole("button", { name: "Übernehmen" }).click();
+    await expect(preview).toHaveText("HF-Zonen angepasst.");
+    const taken = runHeartRate(await (await page.request.get("/api/zones")).json()).find((item) => item.valid_from);
+    expect([taken.threshold, taken.limits]).toEqual([172, [133, 148, 159, 169, 190]]);
+    // One Rückgängig takes the LT2 and the taken-over zones back.
+    await receipt.getByRole("button", { name: "Rückgängig" }).click();
+    await expect(receipt).toHaveText("Zurückgenommen.");
+    expect(runHeartRate(await (await page.request.get("/api/zones")).json())).toEqual(seeded);
+  } finally {
+    await page.evaluate((key) => api("/api/zones/remove", { method: "PUT", body: JSON.stringify({ key, confirmed: true }) }), seeded[0].key);
   }
-  await receipt.getByRole("button", { name: "Rückgängig" }).click();
-  await expect(receipt).toHaveText("Zurückgenommen.");
-  const zonesAfter = await (await page.request.get("/api/zones")).json();
-  const local = (zones) => zones.configurations.filter((item) => item.source === "local");
-  expect(local(zonesAfter)).toEqual(local(zonesBefore));
 });
 
 async function openPrivacy(page) {

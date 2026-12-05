@@ -427,7 +427,7 @@ class ZoneConfigurationService:
         self, db: Any, configuration: ZoneConfiguration
     ) -> dict[str, Any] | None:
         """Store one checked local configuration in the caller's transaction and
-        record it; the caller runs ``changed`` after the commit."""
+        record it; the caller runs the zone owner's ``on_change`` after the commit."""
         if configuration.valid_from and configuration.valid_from > self._today():
             raise AppError(400, "Das Datum „Gilt ab“ darf nicht in der Zukunft liegen.")
         key = canonical_domain_store.zone_configuration_key(configuration)
@@ -457,17 +457,9 @@ class ZoneConfigurationService:
             _audit_value(configuration),
         )
 
-    def export_fields(self, db: Any) -> frozenset[str]:
-        """The consented export fields in ``db``, empty without a configured export."""
-        return self._export_fields(db)
-
     def exported(self, db: Any, key: str) -> bool:
         """Whether a change of the configuration ``key`` reaches Intervals.icu."""
         return bool(export_keys(key) & self._export_fields(db))
-
-    def changed(self) -> None:
-        """What follows a committed zone change: the local load and the export."""
-        self._on_change()
 
     def effective_on(
         self, db: Any, metric: ZoneConfigurationMetric, sport: Sport, *, indoor: bool

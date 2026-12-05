@@ -734,6 +734,8 @@ def profile_service(case: Any, run_lthr_on: Any = None) -> ProfileService:
             today=lambda: case.today,
             easy_cap_bpm=lambda *_args: None,
             stale_runs=lambda _db: set(),
+            export_fields=lambda _db: frozenset(),
+            on_change=lambda: None,
         ),
     )
     case.lt1_store = FirstThresholdStore(

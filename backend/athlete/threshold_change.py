@@ -30,6 +30,7 @@ from backend.athlete.first_threshold_store import (
     FirstThreshold,
     FirstThresholdStore,
     estimate_pairs,
+    share_hint,
 )
 from backend.athlete.zones import ZoneConfigurationService, local_configuration
 from backend.canonical.domain_records import THRESHOLD_ORIGINS, ZoneConfiguration
@@ -307,6 +308,25 @@ def _changed(
     return {field: value for field, value in values.items() if differs(field, value)}
 
 
+def _own_indoor(
+    zones: ZoneConfigurationService, db: Any, sport: Sport
+) -> ZoneConfiguration | None:
+    """The sport's own local indoor HR configuration in effect, else None."""
+    current = zones.effective_on(db, HR, sport, indoor=True)
+    if (
+        current is None
+        or current.environment is not Environment.INDOOR
+        or current.provenance.provider is not None
+    ):
+        return None
+    return current
+
+
+def _scaled_threshold(own: float, old: float | None, new: float) -> float:
+    """An own indoor LT2 moved along, keeping its relation to the general one."""
+    return float(round(own * new / old)) if old else new
+
+
 def _preview_text(
     environment: Environment | None, limits: list[float], scaled: list[float]
 ) -> str:
@@ -347,7 +367,9 @@ class ThresholdChange:
     (``lthr``, ``max_hr``, ``ftp``, ``threshold_pace`` in m/s);
     ``easy_cap_bpm(lthr, lt1, estimated)`` the run easy cap in bpm the LT1 rule
     gives; ``stale_runs(db)`` the run units at Garmin whose pushed steps resolve
-    differently now.
+    differently now; ``export_fields(db)`` the consented Intervals.icu export
+    fields, empty when the export is not configured; ``on_change`` the zone
+    owner's follow-up (local load and export request), run once after a commit.
     """
 
     def __init__(
@@ -361,7 +383,11 @@ class ThresholdChange:
         today: Callable[[], date],
         easy_cap_bpm: Callable[[float | None, float | None, bool], int | None],
         stale_runs: Callable[[Any], set[str]],
+        export_fields: Callable[[Any], frozenset[str]],
+        on_change: Callable[[], None],
     ) -> None:
+        self._export_fields = export_fields
+        self._on_change = on_change
         self._database_manager = database_manager
         self._key_values = key_values
         self._zones = zones
@@ -410,9 +436,9 @@ class ThresholdChange:
         if changes:
             # One run of the zone owner's follow-up after the commit: the local
             # load and the export request.
-            self._database_manager.after_commit(zones.changed)
+            self._database_manager.after_commit(self._on_change)
         return self._receipt(
-            changes, results, stale, zones.export_fields(db), len(requested) > 1
+            changes, results, stale, self._export_fields(db), len(requested) > 1
         )
 
     @staticmethod
@@ -469,8 +495,14 @@ class ThresholdChange:
         if not changed:
             return None
         maximum = getattr(resolved, "max_hr", None)
-        if LT1 in changed and LT2_HR in changed:
-            _check_pair(changed[LT1], changed[LT2_HR], maximum)
+        if LT2_HR in changed:
+            self._check_final(
+                db,
+                zones,
+                sport,
+                (changed.get(LT1, current[LT1]), LT1 in changed),
+                (current[LT2_HR], changed[LT2_HR], maximum),
+            )
         parts, hint, previews = self._write_heart_rate_thresholds(
             db, (zones, store, sport), (current, changed, maximum), lt1_origin, marks
         )
@@ -523,9 +555,39 @@ class ThresholdChange:
                 hint = lt1_hint(current[LT1], lthr, new_lthr)
         if LT1 in changed and not lt1_first:
             hint = self._write_lt1(db, store, sport, new_lt1, lt1_origin, marks[1])
+        if LT1 in changed and new_lthr is not None:
+            # Both moved: the hint belongs to the final pair, not to the LT2
+            # in effect while the first of them was written.
+            hint = "" if new_lt1 is None else share_hint(new_lt1, new_lthr)
         if LT1 in changed:
             parts.insert(0, f"LT1 {_bpm(new_lt1)} bpm" if new_lt1 else "LT1 entfernt")
         return parts, hint, previews
+
+    def _check_final(
+        self,
+        db: Any,
+        zones: ZoneConfigurationService,
+        sport: Sport,
+        lt1: tuple[float | None, bool],
+        lt2: tuple[float | None, float | None, float | None],
+    ) -> None:
+        """Check the final values once before any write: LT2 below the maximum
+        HR, LT1 below LT2 when both change, and LT1 below every threshold HR
+        about to be written, an own indoor one scaled along included."""
+        final_lt1, lt1_changed = lt1
+        old, new, maximum = lt2
+        if new is None:
+            return
+        _check_pair(final_lt1 if lt1_changed else None, new, maximum)
+        indoor = _own_indoor(zones, db, sport)
+        written = [new]
+        if indoor is not None and indoor.threshold:
+            written.append(_scaled_threshold(indoor.threshold, old, new))
+        if final_lt1 is not None and final_lt1 >= min(written):
+            raise AppError(
+                400,
+                f"Die LSHF muss über der ersten Schwelle ({final_lt1:.0f} bpm) liegen.",
+            )
 
     def _write_lt1(
         self,
@@ -613,15 +675,12 @@ class ThresholdChange:
         rescaled: list[Environment | None] = []
         previews: list[dict[str, Any]] = []
         for environment in (None, Environment.INDOOR):
-            current = zones.effective_on(
-                db, HR, sport, indoor=environment is Environment.INDOOR
+            current = (
+                zones.effective_on(db, HR, sport, indoor=False)
+                if environment is None
+                else _own_indoor(zones, db, sport)
             )
-            own_indoor = (
-                current is not None
-                and current.environment is environment
-                and current.provenance.provider is None
-            )
-            if environment is not None and not own_indoor:
+            if environment is not None and current is None:
                 continue
             kept, preview = self._write_zones(
                 db, zones, sport, (environment, current), lt2, marks
@@ -649,7 +708,7 @@ class ThresholdChange:
         if environment is not None and current is not None and current.threshold:
             # An own indoor LT2 keeps its relation to the general one.
             reference = current.threshold
-            threshold = float(round(current.threshold * new / old)) if old else new
+            threshold = _scaled_threshold(current.threshold, old, new)
             top = current.maximum or maximum
         base = _base(sport, HR, environment, threshold, self._today(), marks)
         standard = zones.default_limits(HR)
@@ -710,7 +769,7 @@ class ThresholdChange:
                 db, local_configuration({**base, **own, "limits": limits})
             )
         self._key_values.delete(db, key)
-        self._database_manager.after_commit(zones.changed)
+        self._database_manager.after_commit(self._on_change)
         return {
             "changes": [*earlier, *changes],
             "text": f"{_HR_ZONES[current.environment]} angepasst",

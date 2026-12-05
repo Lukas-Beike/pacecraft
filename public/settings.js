@@ -42,8 +42,9 @@ function paceInputText(seconds) {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
+// "4:28" or, from a phone's number pad without a colon, "428".
 function paceInputSeconds(text) {
-  const match = /^(\d{1,2}):([0-5]\d)$/.exec(String(text).trim());
+  const match = /^(\d{1,2}):?([0-5]\d)$/.exec(String(text).trim());
   return match ? Number(match[1]) * 60 + Number(match[2]) : Number.NaN;
 }
 

@@ -135,3 +135,9 @@ test("the Schwellen editor shows the values in effect and sends only changed one
   assert.deepEqual(plain(editor.thresholdChanges(edits, shown)), { run: { lt1_hr: null, lt2_hr: 174, lt2_pace: 260 } });
   assert.equal(editor.thresholdChanges({ run: { lt2_hr: "170" }, ride: {} }, shown), null);
 });
+
+test("the LT2 pace takes m:ss and the digits a phone's number pad types (#4524)", () => {
+  const { paceInputSeconds } = extractFunctions("settings.js", ["paceInputSeconds"]);
+  assert.deepEqual(["4:28", "428", "1015", "10:15", " 4:28 "].map(paceInputSeconds), [268, 268, 615, 615, 268]);
+  for (const text of ["4:60", "460", "28", "4.28", "12345", ""]) assert.ok(Number.isNaN(paceInputSeconds(text)), text);
+});

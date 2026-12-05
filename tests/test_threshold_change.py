@@ -105,6 +105,8 @@ def open_change(case: Any) -> None:
             "easy", lthr, lt1, estimated
         ),
         stale_runs=stale_runs,
+        export_fields=lambda _db: case.consent,
+        on_change=lambda: case.zone_changes.append(1),
     )
 
 
@@ -441,6 +443,30 @@ class ThresholdChangeTests(unittest.TestCase):
             (local(self).threshold, local(self, Environment.INDOOR).threshold),
         )
         self.assertEqual(155.0, self.lt1_store.dated().bpm_on(Sport.RUN, TODAY))
+        # LT2 first (172 >= 170): the indoor 163 * 176 / 170 = 169 bpm would lie
+        # under the new LT1 of 172 bpm, so the final pair is refused up front.
+        with self.assertRaises(AppError) as raised:
+            run(self, {"run": {"lt1_hr": 172, "lt2_hr": 176}})
+        self.assertEqual(
+            "Die LSHF muss über der ersten Schwelle (172 bpm) liegen.",
+            str(raised.exception),
+        )
+        self.assertEqual(
+            (170.0, 163.0, 155.0),
+            (
+                local(self).threshold,
+                local(self, Environment.INDOOR).threshold,
+                self.lt1_store.dated().bpm_on(Sport.RUN, TODAY),
+            ),
+        )
+
+    def test_a_combined_save_hints_from_the_final_pair(self) -> None:
+        # LT1 135 of the old 170 bpm is 79 %, but of the new 140 bpm 96 %.
+        receipt = run(self, {"run": {"lt1_hr": 135, "lt2_hr": 140}})
+        self.assertEqual(
+            ["Die erste Schwelle liegt bei 96 % der LSHF; üblich sind 75 bis 95 %."],
+            receipt["hints"],
+        )
 
     def test_lt1_and_lt2_together_are_written_in_the_order_that_passes(self) -> None:
         local_hr(self, maximum=190, percent_limits=[80, 90, 100, 105, 111.7])
@@ -463,12 +489,15 @@ class ThresholdChangeTests(unittest.TestCase):
             "Die erste Schwelle muss unter der LSHF (174 bpm) liegen.",
             str(raised.exception),
         )
-        with self.assertRaises(AppError) as raised:
-            run(self, {"run": {"lt1_hr": 150, "lt2_hr": 190}})
-        self.assertEqual(
-            "Die LSHF muss unter der maximalen Herzfrequenz (186 bpm) liegen.",
-            str(raised.exception),
-        )
+        for values in ({"lt1_hr": 150, "lt2_hr": 190}, {"lt2_hr": 188}):
+            # An LT2-only save above the 186 bpm maximum is refused too.
+            with self.subTest(values), self.assertRaises(AppError) as raised:
+                run(self, {"run": values})
+            self.assertEqual(
+                "Die LSHF muss unter der maximalen Herzfrequenz (186 bpm) liegen.",
+                str(raised.exception),
+            )
+        self.assertEqual(180.0, local(self).threshold)
 
     def test_the_cap_line_names_a_moved_cap(self) -> None:
         # LT1 151 of 170 bpm caps at 151 bpm; LT1 140 caps at 140 bpm.

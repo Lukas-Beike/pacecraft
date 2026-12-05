@@ -315,7 +315,12 @@ def build_athlete_data(
                 "easy", lthr, lt1, estimated
             ),
             stale_runs=lambda db: run_lthr().stale_runs(db),
+            export_fields=consented,
+            on_change=zones_changed,
         )
+
+    def consented(db: Any) -> frozenset[str]:
+        return frozenset(metric_export().consented(db))
 
     def profile() -> ProfileService:
         return profile_for(database_manager())
@@ -361,7 +366,7 @@ def build_athlete_data(
             first_threshold_check=lambda *args: first_thresholds().check_threshold(
                 *args
             ),
-            export_fields=lambda db: metric_export().consented(db),
+            export_fields=consented,
         )
 
     return AthleteDataServices(

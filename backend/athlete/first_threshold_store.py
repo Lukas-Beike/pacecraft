@@ -124,6 +124,17 @@ class DatedFirstThresholds:
         return found.bpm, found.origin == ORIGIN_ESTIMATED
 
 
+def share_hint(bpm: float, lthr: float | None) -> str:
+    """Why an LT1 outside the usual share of the threshold HR is unusual, or empty."""
+    low, high = HINT_SHARE
+    if lthr and not low <= bpm / lthr <= high:
+        return (
+            f"Die erste Schwelle liegt bei {bpm / lthr * 100:.0f} % der LSHF; "
+            f"üblich sind {low * 100:.0f} bis {high * 100:.0f} %."
+        )
+    return ""
+
+
 def legacy_value(bpm: float | None, origin: str) -> FirstThreshold | None:
     """The profile's legacy run LT1, None when it holds none."""
     return None if not bpm else FirstThreshold(bpm, origin, None)
@@ -422,13 +433,7 @@ class FirstThresholdStore:
                 "Die erste Schwelle muss unter der maximalen Herzfrequenz "
                 f"({maximum:.0f} bpm) liegen.",
             )
-        low, high = HINT_SHARE
-        if lthr and not low <= bpm / lthr <= high:
-            return (
-                f"Die erste Schwelle liegt bei {bpm / lthr * 100:.0f} % der LSHF; "
-                f"üblich sind {low * 100:.0f} bis {high * 100:.0f} %."
-            )
-        return ""
+        return share_hint(bpm, lthr)
 
     def check_threshold(
         self,
