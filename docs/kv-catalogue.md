@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-118 keys and 26 key patterns; `<value>` stands for a value the code computes.
+119 keys and 26 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -33,6 +33,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `calendar_weather_history` | backend/weather/service.py:WeatherCacheStore.store_refresh | - | yes | - | - |
 | `canonical_backfill_state` | backend/sync/canonical_backfill.py:CanonicalBackfill._save | - | yes | - | - |
 | `canonical_coverage:<value>` | backend/sync/canonical_coverage_store.py:CanonicalCoverageStore.persist | - | yes | - | - |
+| `cap_origin_backfill_state` | backend/sync/cap_origin_backfill.py:CapOriginBackfill._save | - | yes | - | - |
 | `chat_generation` | backend/coach/conversation.py:CoachConversationResetService._reset_local | - | yes | - | - |
 | `checkin_complaints:<value>` | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | yes | - | - |
 | `checkin_day_status:<value>` | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | yes | - | - |

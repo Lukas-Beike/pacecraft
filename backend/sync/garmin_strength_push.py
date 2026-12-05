@@ -46,6 +46,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from backend.activities.hr_cap import stored_cap
 from backend.activities.zone_settings import ZoneSettings
 from backend.canonical.vocabulary import (
     ProviderId,
@@ -119,7 +120,10 @@ _AUTO_ATTEMPTS = 2
 _RECONCILE_READS = 3
 _DESCRIPTION_LIMIT = 1000
 
-_ZonesFor = Callable[[Mapping[str, Any]], ZoneSettings | None]
+# A unit's run zones and effective heart-rate cap on its date (#4523).
+_ZonesFor = Callable[
+    [Mapping[str, Any]], tuple[ZoneSettings | None, Mapping[str, Any] | None]
+]
 
 
 class _StopRun(Exception):
@@ -823,7 +827,7 @@ class GarminStrengthPushService:
                 f"Garmin bekommt nur die nächsten {GARMIN_HORIZON_DAYS} Tage."
             )
         if sport is Sport.RUN:
-            return plan_date, run_document(unit, zones_for(unit))
+            return plan_date, run_document(unit, *zones_for(unit))
         exercises = strength_structure.normalize_structure(
             unit.get("strength_structure"), stored=True
         )
@@ -1107,8 +1111,10 @@ def _call(method: Callable[..., Any], *args: Any) -> Any:
         raise _remote_failure(exc) from exc
 
 
-def _no_zones(_unit: Mapping[str, Any]) -> ZoneSettings | None:
-    return None
+def _no_zones(
+    unit: Mapping[str, Any],
+) -> tuple[ZoneSettings | None, Mapping[str, Any] | None]:
+    return None, stored_cap(unit)
 
 
 def _workout_id(saved: Any) -> str:

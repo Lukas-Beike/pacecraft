@@ -82,14 +82,14 @@ class PlannedCalendarBuilderTests(unittest.TestCase):
         ctx = self.ctx
         with patch.object(flow_wiring, "PlannedCalendarSyncService") as sync_type:
             self.services.sync_service()
-        run_lthr_for = sync_type.call_args.kwargs["run_lthr_for"]
-        ctx.run_lthr.resolver.assert_not_called()
+        run_cap_for = sync_type.call_args.kwargs["run_cap_for"]
+        ctx.run_lthr.cap_resolver.assert_not_called()
 
         unit = {"id": "unit"}
         self.assertIs(
-            run_lthr_for(unit), ctx.run_lthr.resolver.return_value.return_value
+            run_cap_for(unit), ctx.run_lthr.cap_resolver.return_value.return_value
         )
-        ctx.run_lthr.resolver.return_value.assert_called_once_with(unit)
+        ctx.run_lthr.cap_resolver.return_value.assert_called_once_with(unit)
 
 
 class WorkoutLibraryBuilderTests(unittest.TestCase):

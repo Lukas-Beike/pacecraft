@@ -256,6 +256,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "session_analysis",
                 "session_focus_backfill",
                 "garmin_threshold_store",
+                "first_threshold",
                 "profile_weekly_plan_removal",
                 "session_rebundle",
                 "logs",
@@ -427,8 +428,8 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # one-time Garmin store counts its history rows (#4135); the app's own
         # Garmin workouts read their links, and the orphans their links and the
         # remembered exercises, and the automatic send its state and the units
-        # removed on purpose (#4456).
-        self.assertEqual(len(self.db.queries), 58)
+        # removed on purpose (#4456); the dated LT1 reads its rows (#4523).
+        self.assertEqual(len(self.db.queries), 59)
         self.assertEqual(
             [query.rsplit("FROM ", 1)[1] for query in count_queries],
             [
@@ -474,8 +475,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # The sleep key names read their state, one more (#4017), and the one-time
         # Garmin store its state, one more (#4135). The automatic Coach turns
         # read their counts, one more (#4274). The MCP credentials per level
-        # (#4519), one more.
-        self.assertEqual(self.key_values.get.call_count, 28)
+        # (#4519), one more. The LT1 copy and the cap origin backfill states,
+        # two more (#4523).
+        self.assertEqual(self.key_values.get.call_count, 30)
 
     def test_storage_and_recovery_copies_are_sizes_and_ages_only(self):
         # Stat only: sizes, free space and the newest copy's age; no name or path.

@@ -113,6 +113,14 @@ class DatedFirstThresholds:
         found = self.on(sport, day)
         return None if found is None else found.bpm
 
+    def cap_basis(self, day: date) -> tuple[float | None, bool]:
+        """The run LT1 of ``day`` as a heart-rate cap reads it (#4523): bpm and
+        whether it is an adopted estimate."""
+        found = self.on(Sport.RUN, day)
+        if found is None:
+            return None, False
+        return found.bpm, found.origin == ORIGIN_ESTIMATED
+
 
 def legacy_value(bpm: float | None, origin: str) -> FirstThreshold | None:
     """The profile's legacy run LT1, None when it holds none."""

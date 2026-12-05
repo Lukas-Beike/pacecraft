@@ -20,6 +20,7 @@ from backend.activities.hr_cap import (
     SOURCE_DEFAULT,
     SOURCE_KEY,
     resolved_range,
+    stored_cap,
 )
 from backend.activities.zone_settings import ZoneSettings
 from backend.canonical.vocabulary import RemoteEntityKind, RemoteLinkState
@@ -744,7 +745,7 @@ class PushHarness(unittest.TestCase):
             today=lambda: TODAY,
             now=lambda: NOW,
             redactor=lambda text: text.replace("SECRET", "[redacted]"),
-            run_zones=lambda: lambda _unit: self.zones,
+            run_zones=lambda: lambda unit: (self.zones, stored_cap(unit)),
         )
 
     def insert(self, local_id: str, payload: dict, *, tombstone: int = 0) -> str:

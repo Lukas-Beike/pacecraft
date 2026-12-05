@@ -494,6 +494,9 @@ every named number the code fixes. A test fails when it is out of date.
 | `PERCENT_KEY` | `'percent_lthr'` | `backend/activities/hr_cap.py` |  |
 | `LOW_PERCENT_KEY` | `'low_percent_lthr'` | `backend/activities/hr_cap.py` |  |
 | `SOURCE_KEY` | `'source'` | `backend/activities/hr_cap.py` |  |
+| `ORIGIN_KEY` | `'origin'` | `backend/activities/hr_cap.py` |  |
+| `ORIGIN_LT1` | `'lt1'` | `backend/activities/hr_cap.py` |  |
+| `ORIGIN_MANUAL` | `'manual'` | `backend/activities/hr_cap.py` |  |
 | `LTHR_LABEL` | `'LSHF'` | `backend/activities/hr_cap.py` |  |
 | `ALL_DAYS` | `-1` | `backend/activities/read_service.py` |  |
 | `MAX_PAGE_DAYS` | `3650` | `backend/activities/read_service.py` | Upper bound of the days filter; larger values are clamped, never an overflow. |

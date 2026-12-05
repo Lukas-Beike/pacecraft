@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import date
 from typing import Any
 
+from backend.activities.hr_cap import effective_cap
 from backend.activities.workout_load import WorkoutEstimate, estimate_workout
 from backend.activities.zone_settings import ZoneSettings
 from backend.athlete.first_threshold_store import DatedFirstThresholds
@@ -92,6 +93,20 @@ def _unit_day(unit: Mapping[str, Any]) -> date | None:
         return None
 
 
+def unit_cap(
+    unit: Mapping[str, Any],
+    lthr: float | None,
+    first_thresholds: DatedFirstThresholds | None,
+    today: date,
+) -> dict[str, Any] | None:
+    """The unit's ``effective_cap`` with ``lthr`` and the run LT1 of its day (#4523)."""
+    day = _unit_day(unit) or today
+    basis = (
+        (None, False) if first_thresholds is None else first_thresholds.cap_basis(day)
+    )
+    return effective_cap(unit, lthr, *basis)
+
+
 # The unit sport names whose threshold HR an LT1 share is taken of.
 _SPORT_NAMES = {Sport.RUN: "Run", Sport.RIDE: "Ride"}
 
@@ -147,6 +162,11 @@ class PlannedUnitEstimator:
         return estimate_planned_unit(
             unit, settings, self._references.heart_rate_load(settings)
         )
+
+    def hr_cap(self, unit: Mapping[str, Any]) -> dict[str, Any] | None:
+        """The unit's effective cap on its day (``unit_cap``)."""
+        lthr = self.thresholds(unit).lthr
+        return unit_cap(unit, lthr, self._lt1, self._today())
 
     def thresholds(self, unit: Mapping[str, Any]) -> ZoneSettings:
         """The current thresholds of the unit's sport, as its estimate uses.

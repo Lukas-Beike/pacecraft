@@ -618,7 +618,7 @@ def _build_service() -> CoachTrainingContextService:
             previews,
             lambda: TODAY,
             # The easy runs' caps resolve to bpm, as in production (#4286).
-            lthr_for=lambda: lambda unit: 168.0,
+            cap_for=lambda: lambda unit: (unit["hr_cap"], 168.0),
         ),
         _ProviderPerformanceReader(
             profile,

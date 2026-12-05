@@ -19,12 +19,17 @@ from unittest.mock import MagicMock, Mock
 from backend.activities.hr_cap import (
     HR_CAP_PERCENT,
     LOW_PERCENT_KEY,
+    ORIGIN_KEY,
+    ORIGIN_LT1,
     PERCENT_KEY,
     SOURCE_DEFAULT,
     SOURCE_KEY,
+    SOURCE_MEASURED,
+    effective_cap,
     effective_caps,
     hr_cap,
     resolved_range,
+    stored_cap,
 )
 from backend.activities.hr_cap_export import capped_description
 from backend.activities.workout_text import structured_steps
@@ -69,19 +74,34 @@ def every_type():
 
 class GarminBpmExportTests(unittest.TestCase):
     def test_worked_example_of_the_exported_range(self) -> None:
-        text = capped_description(
-            "- 10m Z1 HR\n- 40m Z2 HR", unit(hr_cap=WORKED_CAP), lthr=150.0
-        )
+        text = capped_description("- 10m Z1 HR\n- 40m Z2 HR", WORKED_CAP, lthr=150.0)
         self.assertEqual("- 10m 98-120bpm\n- 40m 98-120bpm", text)  # 97.5 rounds up
+
+    def test_the_clamp_lowers_only_a_manual_cap_above_the_lt1(self) -> None:
+        # #4523: LT1 136 bpm of an LTHR of 160 is 85 %. A manual 90 % (144 bpm)
+        # is sent as 136 bpm, a manual 82 % as its own 131 bpm, an lt1 cap
+        # stored at 84 % as the LT1's 136 bpm.
+        cases = (
+            (hr_cap(90.0, SOURCE_MEASURED), "104-136bpm"),
+            (hr_cap(82.0, SOURCE_MEASURED), "104-131bpm"),
+            ({**hr_cap(84.0), ORIGIN_KEY: ORIGIN_LT1}, "104-136bpm"),
+        )
+        for cap, expected in cases:
+            with self.subTest(cap=cap):
+                effective = effective_cap(
+                    unit(session_focus="easy", hr_cap=cap), 160.0, 136.0
+                )
+                self.assertEqual(
+                    f"- 40m {expected}",
+                    capped_description("- 40m Z2 HR", effective, lthr=160.0),
+                )
 
     def test_every_type_exports_a_wide_range_up_to_the_cap_in_bpm(self) -> None:
         for first, focus, cap in every_type():
             with self.subTest(focus=focus, measured=first is not None):
                 low, high = resolved_range(cap, LTHR) or (0, 0)
                 text = capped_description(
-                    "- 10m Z1 HR\n- 40m Z2 HR\n- 10m 60-70% LTHR",
-                    unit(session_focus=focus, hr_cap=cap),
-                    lthr=LTHR,
+                    "- 10m Z1 HR\n- 40m Z2 HR\n- 10m 60-70% LTHR", cap, lthr=LTHR
                 )
                 self.assertEqual(
                     [
@@ -98,13 +118,13 @@ class GarminBpmExportTests(unittest.TestCase):
                 self.assertEqual({"hr"}, {step["kind"] for step in steps})
 
     def test_pace_and_power_steps_keep_their_targets(self) -> None:
-        text = capped_description(TEXT, unit(), lthr=LTHR)
+        text = capped_description(TEXT, unit()["hr_cap"], lthr=LTHR)
         self.assertTrue(text.endswith("- 2m Z2 Pace"))
 
     def test_the_exported_bpm_follows_the_lthr_with_the_percent_unchanged(self) -> None:
         item = unit()
-        before = capped_description(TEXT, item, lthr=LTHR)
-        after = capped_description(TEXT, item, lthr=NEW_LTHR)
+        before = capped_description(TEXT, item["hr_cap"], lthr=LTHR)
+        after = capped_description(TEXT, item["hr_cap"], lthr=NEW_LTHR)
         self.assertNotEqual(before, after)
         self.assertEqual(hr_cap(HR_CAP_PERCENT[FOCI[0]]), item["hr_cap"])
         low, high = resolved_range(item["hr_cap"], NEW_LTHR) or (0, 0)
@@ -112,7 +132,9 @@ class GarminBpmExportTests(unittest.TestCase):
 
     def test_without_a_known_threshold_the_text_is_sent_as_written(self) -> None:
         for lthr in (None, 0.0):
-            self.assertEqual(TEXT, capped_description(TEXT, unit(), lthr=lthr))
+            self.assertEqual(
+                TEXT, capped_description(TEXT, unit()["hr_cap"], lthr=lthr)
+            )
 
     def test_a_unit_without_a_valid_cap_is_sent_as_written(self) -> None:
         for item in (
@@ -120,12 +142,14 @@ class GarminBpmExportTests(unittest.TestCase):
             unit(hr_cap={"bpm": 120}),
             {"description": TEXT},
         ):
-            self.assertEqual(TEXT, capped_description(TEXT, item, lthr=LTHR))
+            self.assertEqual(
+                TEXT, capped_description(TEXT, stored_cap(item), lthr=LTHR)
+            )
 
     def test_ramps_repeats_and_absolute_targets_are_handled(self) -> None:
         text = "- 5m ramp 60-70% LTHR\n\n3x\n- 2m 160-170bpm HR\n- 1m Z1 Pace"
         low, high = resolved_range(unit()["hr_cap"], LTHR) or (0, 0)
-        capped = capped_description(text, unit(), lthr=LTHR)
+        capped = capped_description(text, unit()["hr_cap"], lthr=LTHR)
         self.assertEqual(
             f"- 5m ramp {low}-{high}bpm\n\n3x\n- 2m {low}-{high}bpm\n- 1m Z1 Pace",
             capped,
@@ -137,15 +161,23 @@ class GarminBpmExportTests(unittest.TestCase):
             with self.subTest(focus=focus, measured=first is not None):
                 low, high = resolved_range(cap, LTHR) or (0, 0)
                 model = build_planned_workout_export(
-                    unit(session_focus=focus, hr_cap=cap), today=TODAY, run_lthr=LTHR
+                    unit(session_focus=focus, hr_cap=cap),
+                    today=TODAY,
+                    hr_cap=cap,
+                    run_lthr=LTHR,
                 )
                 event = intervals_event_payload("u1", model)
                 self.assertIn(f"{low}-{high}bpm", event["description"])
                 self.assertNotIn("hr_cap", event)
 
     def test_the_intervals_event_follows_a_moved_threshold(self) -> None:
-        old = build_planned_workout_export(unit(), today=TODAY, run_lthr=LTHR)
-        new = build_planned_workout_export(unit(), today=TODAY, run_lthr=NEW_LTHR)
+        cap = unit()["hr_cap"]
+        old = build_planned_workout_export(
+            unit(), today=TODAY, hr_cap=cap, run_lthr=LTHR
+        )
+        new = build_planned_workout_export(
+            unit(), today=TODAY, hr_cap=cap, run_lthr=NEW_LTHR
+        )
         self.assertNotEqual(old.description, new.description)
 
     def test_a_unit_without_a_cap_exports_unchanged(self) -> None:
@@ -292,13 +324,15 @@ class CalendarSyncTests(unittest.TestCase):
             MagicMock(),
             lambda: "2026-11-09T08:00:00+00:00",
             lambda: TODAY,
-            run_lthr_for=lambda _unit: lthr,
+            run_cap_for=lambda item: (stored_cap(item), lthr),
         )
 
     def test_the_event_carries_the_range_resolved_for_the_unit_day(self) -> None:
         item = unit()
         for lthr in (LTHR, NEW_LTHR):
-            payload = self.service(lthr)._event_payload("u1", item, lthr)
+            payload = self.service(lthr)._event_payload(
+                "u1", item, (item["hr_cap"], lthr)
+            )
             low, high = resolved_range(item["hr_cap"], lthr) or (0, 0)
             self.assertIn(f"{low}-{high}bpm", payload["description"])
 
@@ -306,7 +340,7 @@ class CalendarSyncTests(unittest.TestCase):
         item = unit()
         export = MagicMock()
         service = self.service(LTHR, export)
-        payload = service._event_payload("u1", item, LTHR)
+        payload = service._event_payload("u1", item, (item["hr_cap"], LTHR))
         export.upsert.return_value = [{"id": "e1"}]
         export.event_identity.return_value = "e1"
         service._remote_event("u1", item, payload, "{}")

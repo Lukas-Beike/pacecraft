@@ -7,6 +7,7 @@ from collections.abc import Callable
 from contextlib import nullcontext
 from typing import Any
 
+from backend.activities.hr_cap import without_cap_origins
 from backend.coach.activity_read_tools import NAMED_ACTIVITY_ID, named_activity_id
 from backend.coach.adaptive_apply import (
     MCP_ILLNESS_ACTION,
@@ -118,7 +119,8 @@ class CoachStructuredToolExecutionService:
         cancel_event: threading.Event | None,
     ) -> dict[str, Any]:
         name = metadata["name"]
-        arguments = metadata["arguments"]
+        # The server derives a cap's origin; a Coach or MCP claim is dropped (#4523).
+        arguments = without_cap_origins(metadata["arguments"])
         # What the athlete's own request names decides, never a model argument
         # (#3080): a food provider asked for, the session to analyse.
         if name == "lookup_food":

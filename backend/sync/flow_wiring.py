@@ -116,8 +116,10 @@ def build_planned_calendar_sync(
     def export_port() -> WorkoutExportPort:
         return IntervalsWorkoutExport(intervals_client)
 
-    def run_lthr_for(unit: Mapping[str, Any]) -> float | None:
-        return ctx.run_lthr.resolver()(unit)
+    def run_cap_for(
+        unit: Mapping[str, Any],
+    ) -> tuple[dict[str, Any] | None, float | None]:
+        return ctx.run_lthr.cap_resolver()(unit)
 
     def today() -> date:
         return ctx.clock.now().date()
@@ -130,7 +132,7 @@ def build_planned_calendar_sync(
             state_writer(),
             runtime_clock.utc_now,
             today,
-            run_lthr_for=run_lthr_for,
+            run_cap_for=run_cap_for,
         )
 
     def repair_service() -> PlannedCalendarRepairService:
@@ -141,7 +143,7 @@ def build_planned_calendar_sync(
             runtime_clock.utc_now,
             today,
             future_days,
-            run_lthr_for=run_lthr_for,
+            run_cap_for=run_cap_for,
         )
 
     return PlannedCalendarSyncServices(sync_service, repair_service)

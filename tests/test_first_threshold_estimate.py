@@ -24,6 +24,7 @@ from backend.activities.hr_cap import (
     effective_caps,
     hr_cap,
     normalize_hr_cap,
+    without_origin,
 )
 from backend.activities.zone_settings import (
     ZoneSettings,
@@ -238,7 +239,9 @@ class CapSourceTests(unittest.TestCase):
         mismatch = run_hr_cap.cap_problem(unit, 90.0)
         assert mismatch is not None
         self.assertEqual(mismatch["reason"], run_hr_cap.SOURCE_MISMATCH)
-        adopted = {**unit, "hr_cap": effective_caps(90.0, True)["easy"]}
+        # As the Coach writes it: without an origin (#4523).
+        written = without_origin(effective_caps(90.0, True)["easy"])
+        adopted = {**unit, "hr_cap": written}
         self.assertIsNone(run_hr_cap.cap_problem(adopted, 90.0, True))
         self.assertEqual(len(run_hr_cap.problems([adopted], 90.0, False)), 1)
 

@@ -3,7 +3,8 @@
 A run unit whose set ``session_focus`` has a cap (``HR_CAP_PERCENT``) needs
 ``hr_cap``: a percent not above the effective cap (the default table, or the
 athlete's measured first threshold), the exported lower bound that belongs to it
-and the source of the cap. Only percentages are stored and checked: the bpm is
+and the source of the cap; a cap whose origin is ``lt1`` follows the rule and is
+right by construction (#4523). Only percentages are stored and checked: the bpm is
 resolved from the threshold HR in effect on the unit's date wherever it is read
 or exported, so a threshold change never makes a stored unit wrong. Each problem
 names the value to write. Pure, no I/O.
@@ -18,6 +19,8 @@ from backend.activities.hr_cap import (
     HR_CAP_KEY,
     HR_CAP_PERCENT,
     LOW_PERCENT_KEY,
+    ORIGIN_KEY,
+    ORIGIN_LT1,
     PERCENT_KEY,
     SOURCE_DEFAULT,
     SOURCE_KEY,
@@ -29,6 +32,7 @@ from backend.activities.hr_cap import (
     percent_text,
     resolve_bpm,
     stored_cap,
+    without_origin,
 )
 from backend.canonical.first_threshold import (
     first_threshold_estimated,
@@ -42,6 +46,8 @@ MALFORMED: Final = "malformed"
 TOO_HIGH: Final = "too_high"
 SOURCE_MISMATCH: Final = "source_mismatch"
 LOW_MISMATCH: Final = "low_mismatch"
+# A Coach or MCP row's bpm of its effective cap on the unit's date (#4286).
+RESOLVED_BPM_KEY: Final = "hr_cap_resolved_bpm"
 
 
 OUTDATED_CAPS_NOTE: Final = (
@@ -73,7 +79,8 @@ def outdated_caps(
     for unit in units:
         focus = capped_focus(unit)
         cap = None if focus is None else stored_cap(unit)
-        if focus is None or cap is None:
+        # A cap that follows the LT1 rule is never outdated (#4523).
+        if focus is None or cap is None or cap.get(ORIGIN_KEY) == ORIGIN_LT1:
             continue
         if cap[SOURCE_KEY] == SOURCE_DEFAULT:
             current = HR_CAP_PERCENT[focus]
@@ -105,6 +112,28 @@ def outdated_caps(
             }
         )
     return found
+
+
+def with_resolved_caps(
+    units: Iterable[Any],
+    cap_for: Callable[[Mapping[str, Any]], tuple[Any, float | None]],
+) -> list[Any]:
+    """Units whose run cap is the effective cap of their date (``cap_for``),
+    without the server-only origin, with the bpm it resolves to as
+    ``RESOLVED_BPM_KEY`` when a threshold HR is known (#4286, #4523)."""
+    resolved = []
+    for unit in units:
+        capped = isinstance(unit, Mapping) and capped_focus(unit) is not None
+        if not capped or stored_cap(unit) is None:
+            resolved.append(unit)
+            continue
+        cap, lthr = cap_for(unit)
+        bpm = None if cap is None else resolve_bpm(cap[PERCENT_KEY], lthr)
+        resolved.append(
+            {**unit, HR_CAP_KEY: without_origin(cap)}
+            | ({} if bpm is None else {RESOLVED_BPM_KEY: bpm})
+        )
+    return resolved
 
 
 def capped_focus(unit: Mapping[str, Any]) -> str | None:
@@ -139,6 +168,9 @@ def cap_problem(
         cap = normalize_hr_cap(raw)
     except ValueError:
         return {**base, "reason": MALFORMED}
+    if cap.get(ORIGIN_KEY) == ORIGIN_LT1:
+        # It resolves to the rule of its date wherever it is read (#4523).
+        return None
     if cap[PERCENT_KEY] > limit:
         return {**base, "reason": TOO_HIGH, "stored": cap}
     if cap[SOURCE_KEY] != source:

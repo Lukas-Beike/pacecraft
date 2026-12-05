@@ -30,6 +30,8 @@ from backend.planning.workout_export import build_planned_workout_export
 from backend.sync.reconcile import PlannedUnitSyncStateWriter
 from backend.sync.workout_export import WorkoutExportPort
 
+# A unit's effective heart-rate cap and the run threshold HR of its date.
+_ResolvedCap = tuple[dict[str, Any] | None, float | None]
 _PLANNED_UNIT_SYNCS: set[str] = set()
 _PLANNED_UNIT_SYNC_LOCK = threading.Lock()
 
@@ -64,7 +66,10 @@ class PlannedCalendarSyncService:
         now: Callable[[], str],
         today: Callable[[], date],
         *,
-        run_lthr_for: Callable[[Mapping[str, Any]], float | None] = lambda _unit: None,
+        run_cap_for: Callable[[Mapping[str, Any]], _ResolvedCap] = lambda _unit: (
+            None,
+            None,
+        ),
     ) -> None:
         self._config = config
         self._database_manager = database_manager
@@ -72,7 +77,7 @@ class PlannedCalendarSyncService:
         self._state_writer = state_writer
         self._now = now
         self._today = today
-        self._run_lthr_for = run_lthr_for
+        self._run_cap_for = run_cap_for
 
     def sync_entry(self, local_id: str) -> dict[str, Any] | None:
         with planned_unit_sync_guard(local_id):
@@ -230,14 +235,15 @@ class PlannedCalendarSyncService:
         self,
         normalized_id: str,
         workout: dict[str, Any],
-        run_lthr: float | None = None,
+        resolved: _ResolvedCap = (None, None),
     ) -> dict[str, Any]:
         event_payload = self._export.serialize(
             normalized_id,
             build_planned_workout_export(
                 workout,
                 today=self._today(),
-                run_lthr=run_lthr,
+                hr_cap=resolved[0],
+                run_lthr=resolved[1],
             ),
         )
         remote_external_id = str(workout.get("remote_event_external_id") or "").strip()
@@ -307,8 +313,8 @@ class PlannedCalendarSyncService:
             self._remove_event(normalized_id, row, workout)
             return None
         self._require_open_linked_event(workout)
-        run_lthr = self._run_lthr_for(workout) if stored_cap(workout) else None
-        event_payload = self._event_payload(normalized_id, workout, run_lthr)
+        resolved = self._run_cap_for(workout) if stored_cap(workout) else (None, None)
+        event_payload = self._event_payload(normalized_id, workout, resolved)
         if intervals_event_outdated(workout) and self._replace_outdated_event(
             normalized_id, row["payload"], workout
         ):
@@ -436,7 +442,10 @@ class PlannedCalendarRepairService:
         today: Callable[[], date],
         future_days: int,
         *,
-        run_lthr_for: Callable[[Mapping[str, Any]], float | None] = lambda _unit: None,
+        run_cap_for: Callable[[Mapping[str, Any]], _ResolvedCap] = lambda _unit: (
+            None,
+            None,
+        ),
     ) -> None:
         self._database_manager = database_manager
         self._export = export
@@ -444,7 +453,7 @@ class PlannedCalendarRepairService:
         self._now = now
         self._today = today
         self._future_days = int(future_days)
-        self._run_lthr_for = run_lthr_for
+        self._run_cap_for = run_cap_for
 
     def create_batch(
         self, requested: list[dict[str, Any]]
@@ -677,13 +686,15 @@ class PlannedCalendarRepairService:
         context: _PlannedCalendarRepairContext,
         keeper: dict[str, Any] | None,
     ) -> None:
-        run_lthr = (
-            self._run_lthr_for(context.workout) if stored_cap(context.workout) else None
+        cap, run_lthr = (
+            self._run_cap_for(context.workout)
+            if stored_cap(context.workout)
+            else (None, None)
         )
         payload = context.export.serialize(
             context.local_id,
             build_planned_workout_export(
-                context.workout, today=context.today, run_lthr=run_lthr
+                context.workout, today=context.today, hr_cap=cap, run_lthr=run_lthr
             ),
         )
         if keeper:

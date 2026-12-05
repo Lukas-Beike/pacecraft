@@ -909,7 +909,12 @@ class CoachActivityReadToolService:
             by_id = {str(unit.get("id")): unit for unit in units}
             for unit_id, keys in calendar_pairs(units, summaries or []).items():
                 if keys and unit_id in by_id:
-                    plans[keys[0]] = _unit_plan(by_id[unit_id])
+                    plans[keys[0]] = _unit_plan(
+                        by_id[unit_id],
+                        None
+                        if self._unit_thresholds is None
+                        else self._unit_thresholds.hr_cap(by_id[unit_id]),
+                    )
         return session_types(records, plans, self._easy_bpm(session, None, day))
 
     def _step_adherence(
@@ -1030,16 +1035,16 @@ class CoachActivityReadToolService:
         focus: Any,
         around: list[dict[str, Any]] | None,
     ) -> dict[str, Any] | None:
-        """The run's heart rate against the matched unit's stored cap, if it has one.
+        """The run's heart rate against the matched unit's cap, if it has one.
 
-        The cap is stored in percent; the threshold HR in effect on the unit's
-        date resolves it to bpm. The target band runs from the plan's own
-        heart-rate floor up to it.
+        The cap is the unit's effective one on its date (#4523); the threshold
+        HR in effect on that date resolves it to bpm. The target band runs from
+        the plan's own heart-rate floor up to it.
         """
         if session.get("sport") != "run" or self._unit_thresholds is None:
             return None
         unit = _matched_unit(session, focus, around)
-        cap = None if unit is None else stored_cap(unit)
+        cap = None if unit is None else self._unit_thresholds.hr_cap(unit)
         if unit is None or cap is None:
             return None
         thresholds = self._unit_thresholds.thresholds(unit)
@@ -1161,9 +1166,10 @@ def _erg_like(detail: Mapping[str, Any]) -> bool:
     return isinstance(execution, Mapping) and execution.get("erg_like") is True
 
 
-def _unit_plan(unit: Mapping[str, Any]) -> dict[str, Any]:
-    """A paired unit's focus and its heart-rate cap as the plan target (#4136)."""
-    cap = stored_cap(unit)
+def _unit_plan(unit: Mapping[str, Any], effective: Any = None) -> dict[str, Any]:
+    """A paired unit's focus and its heart-rate cap as the plan target (#4136);
+    ``effective`` is its cap on its date (#4523), else the stored one counts."""
+    cap = effective or stored_cap(unit)
     return {
         "focus": unit.get("session_focus"),
         "target": None if cap is None else cap.get("percent_lthr"),

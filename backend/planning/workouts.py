@@ -10,6 +10,7 @@ callers stable.
 from datetime import date, datetime
 from typing import Any
 
+from backend.activities.hr_cap import stored_cap
 from backend.activities.hr_cap_export import capped_description
 from backend.activities.workout_text import (
     WorkoutTextError,
@@ -70,7 +71,9 @@ def library_sent_workout(workout: dict[str, Any]) -> dict[str, Any]:
     return {
         **workout,
         "description": capped_description(
-            str(workout.get("description") or ""), workout, percent_basis=True
+            str(workout.get("description") or ""),
+            stored_cap(workout),
+            percent_basis=True,
         ),
     }
 

@@ -23,6 +23,9 @@ from backend.activities.hr_cap import (
     EXPORT_FLOOR_PERCENT,
     HR_CAP_PERCENT,
     LOW_PERCENT_KEY,
+    ORIGIN_KEY,
+    ORIGIN_LT1,
+    ORIGIN_MANUAL,
     PERCENT_KEY,
     RECOVERY_BELOW_EASY_PCT,
     SOURCE_DEFAULT,
@@ -32,6 +35,7 @@ from backend.activities.hr_cap import (
     cap_label,
     cap_percents,
     cap_table_text,
+    effective_cap,
     effective_caps,
     export_floor_percent,
     hr_cap,
@@ -40,8 +44,11 @@ from backend.activities.hr_cap import (
     resolve_bpm,
     resolved_range,
     stored_cap,
+    with_origin,
+    without_origin,
 )
 from backend.activities.zone_settings import ZoneSettings
+from backend.athlete.first_threshold_store import DatedFirstThresholds, FirstThreshold
 from backend.athlete.profile import (
     COACH_READ_ONLY_FIELDS,
     FIRST_THRESHOLD_FIELD,
@@ -92,7 +99,8 @@ def unit(focus: str = FOCI[0], **overrides: Any) -> dict[str, Any]:
 def with_cap(
     focus: str, first: float | None = None, **overrides: Any
 ) -> dict[str, Any]:
-    return unit(focus, hr_cap=effective_caps(first)[focus], **overrides)
+    """A unit with the rule's cap as the Coach writes it: without an origin."""
+    return unit(focus, hr_cap=without_origin(effective_caps(first)[focus]), **overrides)
 
 
 def garmin_set(lthr: float, fetched_on: str, record: str) -> Any:
@@ -232,7 +240,11 @@ class CapTableTests(unittest.TestCase):
         self.assertEqual(set(FOCI), set(caps))
         for focus, cap in effective_caps(None).items():
             low, high = resolved_range(cap, LTHR) or (0, 0)
-            self.assertEqual({**cap, "low_bpm": low, "bpm": high}, caps[focus])
+            # What the Coach copies carries no origin; the server derives it.
+            self.assertEqual(
+                {**(without_origin(cap) or {}), "low_bpm": low, "bpm": high},
+                caps[focus],
+            )
         # The stored first threshold is bpm (#3915): FIRST_PCT of the LTHR.
         measured = coach_thresholds(metrics, FIRST_PCT * LTHR / 100)["run_hr_caps"]
         self.assertEqual(
@@ -244,7 +256,10 @@ class CapTableTests(unittest.TestCase):
         )
         metrics["run_threshold_hr_bpm"]["value"] = None
         unknown = coach_thresholds(metrics)["run_hr_caps"]
-        self.assertEqual(effective_caps(None), unknown)  # percent only, no bpm
+        self.assertEqual(  # percent only, no bpm
+            {focus: without_origin(cap) for focus, cap in effective_caps(None).items()},
+            unknown,
+        )
 
 
 class LthrChangeTests(unittest.TestCase):
@@ -279,11 +294,13 @@ class LthrChangeTests(unittest.TestCase):
 
     def test_the_card_reads_the_bpm_of_the_unit_day_without_an_edit(self) -> None:
         row = with_cap(FOCI[1], date="2026-11-21")
-        entry = _resolved_hr_cap(row, [], self.configurations())
+        entry = _resolved_hr_cap(row, [], self.configurations(), None, TODAY)
         low, high = resolved_range(row["hr_cap"], NEW_LTHR) or (0, 0)
-        self.assertEqual({"hr_cap_bpm": {"low": low, "high": high}}, entry)
+        self.assertEqual(
+            {"hr_cap": row["hr_cap"], "hr_cap_bpm": {"low": low, "high": high}}, entry
+        )
         earlier = _resolved_hr_cap(
-            {**row, "date": "2026-11-10"}, [], self.configurations()
+            {**row, "date": "2026-11-10"}, [], self.configurations(), None, TODAY
         )
         self.assertEqual(
             (resolved_range(row["hr_cap"], LTHR) or (0, 0))[1],
@@ -291,7 +308,33 @@ class LthrChangeTests(unittest.TestCase):
         )
 
     def test_without_a_threshold_the_card_shows_percent_only(self) -> None:
-        self.assertEqual({}, _resolved_hr_cap(with_cap(FOCI[0]), [], []))
+        row = with_cap(FOCI[0])
+        self.assertEqual(
+            {"hr_cap": row["hr_cap"]}, _resolved_hr_cap(row, [], [], None, TODAY)
+        )
+
+    def test_the_card_shows_an_lt1_cap_on_the_lt1_of_the_unit_day(self) -> None:
+        # #4523: LT1 144 bpm of the 163 bpm LTHR (88.3 %) until 2026-11-15, then
+        # 150 bpm (92.0 %); the card follows without an edit of the unit.
+        dated = DatedFirstThresholds(
+            [
+                (Sport.RUN, FirstThreshold(144.0, "measured", date(2026, 11, 1))),
+                (Sport.RUN, FirstThreshold(150.0, "measured", date(2026, 11, 15))),
+            ]
+        )
+        row = unit("easy", hr_cap={**hr_cap(84.0), ORIGIN_KEY: ORIGIN_LT1})
+        configurations = garmin_set(LTHR, "2026-11-01", "heart_rate_zones/a")
+        early = _resolved_hr_cap(row, [], configurations, dated, TODAY)
+        late = _resolved_hr_cap(
+            {**row, "date": "2026-11-16"}, [], configurations, dated, TODAY
+        )
+        self.assertEqual(
+            (88.3, 144), (early["hr_cap"][PERCENT_KEY], early["hr_cap_bpm"]["high"])
+        )
+        self.assertEqual(
+            (92.0, 150), (late["hr_cap"][PERCENT_KEY], late["hr_cap_bpm"]["high"])
+        )
+        self.assertEqual(hr_cap(84.0), without_origin(row["hr_cap"]))  # not rewritten
 
 
 class MeasuredFirstThresholdTests(unittest.TestCase):
@@ -347,7 +390,9 @@ class MeasuredFirstThresholdTests(unittest.TestCase):
             problem["reason"], {run_hr_cap.TOO_HIGH, run_hr_cap.SOURCE_MISMATCH}
         )
         self.assertEqual(SOURCE_MEASURED, problem["cap_source"])
-        self.assertEqual(effective_caps(FIRST_PCT)["easy"], problem["expected"])
+        self.assertEqual(
+            without_origin(effective_caps(FIRST_PCT)["easy"]), problem["expected"]
+        )
 
     def test_a_measured_cap_without_a_measured_threshold_is_a_source_mismatch(
         self,
@@ -357,6 +402,134 @@ class MeasuredFirstThresholdTests(unittest.TestCase):
         problem = run_hr_cap.cap_problem(unit("easy", hr_cap=lower), None)
         assert problem is not None
         self.assertEqual(run_hr_cap.SOURCE_MISMATCH, problem["reason"])
+
+
+def lt1_cap(percent: float, source: str = SOURCE_DEFAULT) -> dict[str, Any]:
+    return {**hr_cap(percent, source), ORIGIN_KEY: ORIGIN_LT1}
+
+
+class EffectiveCapTests(unittest.TestCase):
+    """The one reader of a stored cap (#4523); worked values at an LTHR of 160 bpm."""
+
+    def bpm(self, cap: dict[str, Any] | None, lthr: float = 160.0) -> Any:
+        return None if cap is None else resolved_range(cap, lthr)
+
+    def test_an_lt1_cap_is_the_lt1_and_recovery_follows_easy(self) -> None:
+        # LT1 144 bpm is 90.0 %: easy 90 % = 144 bpm from 65 % = 104 bpm;
+        # recovery min(80, 90 - 7) = 80 % = 128 bpm.
+        stale = lt1_cap(84.0)
+        for focus, expected in (("easy", (104, 144)), ("long", (104, 144))):
+            cap = effective_cap(unit(focus, hr_cap=stale), 160.0, 144.0)
+            self.assertEqual(expected, self.bpm(cap))
+            assert cap is not None
+            self.assertEqual(
+                (90.0, SOURCE_MEASURED), (cap[PERCENT_KEY], cap[SOURCE_KEY])
+            )
+        recovery = effective_cap(unit("recovery", hr_cap=stale), 160.0, 144.0)
+        self.assertEqual((104, 128), self.bpm(recovery))
+        # LT1 136 bpm is 85.0 %: recovery 78 % = 124.8, low 63 % = 100.8 bpm.
+        recovery = effective_cap(unit("recovery", hr_cap=stale), 160.0, 136.0, True)
+        self.assertEqual((101, 125), self.bpm(recovery))
+        assert recovery is not None
+        self.assertEqual(SOURCE_ESTIMATED, recovery[SOURCE_KEY])
+
+    def test_an_lt1_cap_without_an_lt1_or_with_an_implausible_one_is_the_default(
+        self,
+    ) -> None:
+        # 84 % of 160 = 134.4; LT1 60 bpm is 37.5 %, 170 bpm above the LTHR.
+        for lt1 in (None, 60.0, 170.0):
+            with self.subTest(lt1=lt1):
+                cap = effective_cap(unit("easy", hr_cap=lt1_cap(90.0)), 160.0, lt1)
+                self.assertEqual((104, 134), self.bpm(cap))
+                assert cap is not None
+                self.assertEqual(SOURCE_DEFAULT, cap[SOURCE_KEY])
+
+    def test_an_lt1_or_lthr_change_moves_the_bpm_without_a_unit_write(self) -> None:
+        item = unit("easy", hr_cap=lt1_cap(84.0))
+        before = dict(item["hr_cap"])
+        self.assertEqual(144, self.bpm(effective_cap(item, 160.0, 144.0))[1])
+        self.assertEqual(148, self.bpm(effective_cap(item, 160.0, 148.0))[1])
+        # LTHR 170: 144 bpm is 84.7 %, 143.99 bpm: the cap stays at the LT1.
+        self.assertEqual(144, self.bpm(effective_cap(item, 170.0, 144.0), 170.0)[1])
+        self.assertEqual(before, item["hr_cap"])
+
+    def test_a_manual_cap_is_clamped_to_the_lt1_with_its_lower_bound_below(
+        self,
+    ) -> None:
+        # LT1 136 bpm is 85 %: 90 % becomes 85 % = 136 bpm; a lower bound of
+        # 80 % becomes the export floor of 85 %, 65 % = 104 bpm, and one of
+        # 60 % = 96 bpm stays; 82 % = 131.2 bpm stays.
+        high = unit("easy", hr_cap=hr_cap(90.0, SOURCE_MEASURED))
+        self.assertEqual((104, 136), self.bpm(effective_cap(high, 160.0, 136.0)))
+        for low_pct, expected in ((80.0, (104, 136)), (60.0, (96, 136))):
+            wide = unit(
+                "easy",
+                hr_cap={**hr_cap(95.0, SOURCE_MEASURED), LOW_PERCENT_KEY: low_pct},
+            )
+            self.assertEqual(expected, self.bpm(effective_cap(wide, 160.0, 136.0)))
+        low = unit("easy", hr_cap=hr_cap(82.0, SOURCE_MEASURED))
+        self.assertEqual(stored_cap(low), effective_cap(low, 160.0, 136.0))
+        self.assertEqual((104, 131), self.bpm(effective_cap(low, 160.0, 136.0)))
+        # Without an LT1 (or an implausible one) nothing is clamped: an older
+        # default of 87 % stays 87 % = 139 bpm for the athlete to update.
+        old = unit("easy", hr_cap=hr_cap(87.0))
+        for lt1 in (None, 40.0):
+            self.assertEqual(stored_cap(old), effective_cap(old, 160.0, lt1))
+
+    def test_a_cap_without_an_origin_is_manual(self) -> None:
+        # The default 84 % below the 85 % rule stays 84 % = 134 bpm; as lt1 it
+        # would be 136 bpm.
+        plain = unit("easy", hr_cap=hr_cap(84.0))
+        self.assertEqual((104, 134), self.bpm(effective_cap(plain, 160.0, 136.0)))
+        marked = unit("easy", hr_cap={**hr_cap(84.0), ORIGIN_KEY: ORIGIN_MANUAL})
+        self.assertEqual(stored_cap(marked), effective_cap(marked, 160.0, 136.0))
+
+    def test_without_a_threshold_hr_the_stored_cap_stays(self) -> None:
+        item = unit("easy", hr_cap=lt1_cap(84.0))
+        for lthr in (None, 0.0):
+            self.assertEqual(stored_cap(item), effective_cap(item, lthr, 144.0))
+
+    def test_the_origin_is_derived_from_an_exact_rule_match(self) -> None:
+        # LT1 144 of 160 gives easy 90 % measured; 87 % is the old LT1 - 3 rule.
+        def origin(cap: Any, lt1: float | None = 144.0) -> Any:
+            found = with_origin(unit("easy", hr_cap=cap), 160.0, lt1)
+            return None if found is None else found[ORIGIN_KEY]
+
+        self.assertEqual(ORIGIN_LT1, origin(hr_cap(90.0, SOURCE_MEASURED)))
+        self.assertEqual(ORIGIN_MANUAL, origin(hr_cap(87.0, SOURCE_MEASURED)))
+        self.assertEqual(ORIGIN_MANUAL, origin(hr_cap(90.0, SOURCE_ESTIMATED)))
+        self.assertEqual(ORIGIN_LT1, origin(hr_cap(84.0), None))
+        self.assertEqual(ORIGIN_MANUAL, origin(hr_cap(80.0), None))
+        self.assertEqual(ORIGIN_LT1, origin(lt1_cap(70.0)))  # a stored one stays
+        self.assertIsNone(origin(None))
+
+    def test_the_origin_is_lt1_or_manual_and_optional(self) -> None:
+        for origin in (ORIGIN_LT1, ORIGIN_MANUAL):
+            cap = {**hr_cap(84.0), ORIGIN_KEY: origin}
+            self.assertEqual(cap, normalize_hr_cap(cap))
+        self.assertNotIn(ORIGIN_KEY, normalize_hr_cap(hr_cap(84.0)))
+        with self.assertRaises(ValueError):
+            normalize_hr_cap({**hr_cap(84.0), ORIGIN_KEY: "auto"})
+        # The Coach never sends it: the server derives it.
+        self.assertNotIn(ORIGIN_KEY, HR_CAP_SCHEMA["properties"])
+
+    def test_an_lt1_cap_is_right_by_construction_and_never_outdated(self) -> None:
+        stale = unit("easy", hr_cap=lt1_cap(84.0))
+        self.assertIsNone(run_hr_cap.cap_problem(stale, FIRST_PCT))
+        manual = unit("easy", hr_cap=hr_cap(84.0))
+        problem = run_hr_cap.cap_problem(manual, FIRST_PCT)
+        assert problem is not None
+        self.assertEqual(run_hr_cap.SOURCE_MISMATCH, problem["reason"])
+        old = unit("easy", hr_cap={**hr_cap(87.0), ORIGIN_KEY: ORIGIN_MANUAL})
+        self.assertEqual(
+            [87.0],
+            [
+                item["stored_percent_lthr"]
+                for item in run_hr_cap.outdated_caps(
+                    [old, unit("long", hr_cap=lt1_cap(87.0))]
+                )
+            ],
+        )
 
 
 class FirstThresholdStorageTests(unittest.TestCase):
@@ -792,6 +965,40 @@ class RunLthrTests(unittest.TestCase):
             [(Sport.RUN, date(2026, 11, 12)), (Sport.RUN, date(2026, 11, 9))], days
         )
         self.assertEqual(170.0, run_lthr.resolver()({"date": "2026-11-12"}))
+
+    def test_the_cap_resolver_follows_the_dated_lt1_and_lthr(self) -> None:
+        # #4523: an lt1 cap is the run LT1 of the unit's day in bpm, whatever
+        # moved since it was written; the unit itself is never rewritten.
+        state: dict[str, Any] = {"lthr": 160.0, "lt1": 144.0}
+        thresholds: Any = SimpleNamespace(
+            unavailable=False,
+            for_sport=lambda *_args: ZoneSettings(lthr=state["lthr"], max_hr=190.0),
+        )
+        run_lthr = RunLthr(
+            lambda: thresholds,
+            lambda: TODAY,
+            None,
+            lambda: DatedFirstThresholds(
+                [(Sport.RUN, FirstThreshold(state["lt1"], "measured", TODAY))]
+            ),
+        )
+        item = unit("easy", hr_cap=lt1_cap(84.0))
+
+        def high() -> Any:
+            cap, lthr = run_lthr.cap_resolver()(item)
+            assert cap is not None
+            return resolve_bpm(cap[PERCENT_KEY], lthr)
+
+        self.assertEqual(144, high())
+        state["lt1"] = 148.0
+        self.assertEqual(148, high())
+        state["lthr"] = 170.0  # 148 bpm is 87.1 %, 148.07 bpm
+        self.assertEqual(148, high())
+        self.assertEqual(lt1_cap(84.0), item["hr_cap"])
+        written = unit("easy", hr_cap=hr_cap(87.1, SOURCE_MEASURED))
+        self.assertEqual(
+            ORIGIN_LT1, (run_lthr.origin_resolver()(written) or {})[ORIGIN_KEY]
+        )
 
     def test_unavailable_thresholds_give_no_zones(self) -> None:
         for thresholds in (None, SimpleNamespace(unavailable=True)):

@@ -177,6 +177,18 @@ class StructuredToolExecutionTests(unittest.TestCase):
         )
         self.assertEqual(self.database_manager.uow_count, 0)
 
+    def test_a_client_sent_cap_origin_never_reaches_the_owner(self) -> None:
+        # #4523: the server derives a cap's origin; a Coach or MCP "lt1" claim
+        # would let a cap above LT1 pass the plan check.
+        cap = {"percent_lthr": 95.0, "low_percent_lthr": 65.0, "source": "measured"}
+        self.tool_dispatch.execute.return_value = {"ok": True}
+        self.execute(
+            "apply_training_changes",
+            {"changes": [{"action": "update", "hr_cap": {**cap, "origin": "lt1"}}]},
+        )
+        sent = self.tool_dispatch.execute.call_args.args[1]
+        self.assertEqual({"changes": [{"action": "update", "hr_cap": cap}]}, sent)
+
     def test_adaptive_apply_is_also_outside_local_database_transaction(self) -> None:
         self.tool_dispatch.execute.return_value = {"ok": True}
 

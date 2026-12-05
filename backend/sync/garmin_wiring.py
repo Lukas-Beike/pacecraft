@@ -133,7 +133,10 @@ def build_garmin(
     lock_wait_seconds: int,
     metric_export: Callable[[], dict[str, Any] | None],
     tokens: Any,
-    run_zones: Callable[[], Callable[[Mapping[str, Any]], ZoneSettings | None]],
+    # A unit's run zones and effective heart-rate cap (``RunLthr.run_resolver``).
+    run_zones: Callable[
+        [], Callable[[Mapping[str, Any]], tuple[ZoneSettings | None, Any]]
+    ],
     illness_unit_ids: Callable[[], set[str]] = set,
 ) -> GarminServices:
     """Garmin services over the live context.
