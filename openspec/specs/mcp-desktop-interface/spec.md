@@ -435,7 +435,7 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_sessions_are_split_merged_and_a_route_renamed_without_a_delete`
 
 ### Requirement: MD25 Own undo over MCP
-The system SHALL offer `undo_training_change` to `full` credentials only (athlete 2026-12-05, #4597) for the credential's own changes: one change (history source `mcp:<id>`, never a creation) or one own MCP turn whose writes are all tracked, each as a preview without a Coach proposal and then an apply that returns the preview's digest (`expected_current_hash`, `confirm`).
+The system SHALL offer `undo_training_change` to `full` credentials only (athlete 2026-12-05, #4597) for the credential's own changes: one change (history source `mcp:<id>`, never a creation) or one own MCP turn whose writes are all tracked and that created no record, each as a preview without a Coach proposal and then an apply that returns the preview's `confirm` digest.
 
 #### Scenario: Preview then apply
 - **WHEN** a `full` credential previews the undo of its own change or turn and applies it with the preview's digest
@@ -443,7 +443,7 @@ The system SHALL offer `undo_training_change` to `full` credentials only (athlet
 
 #### Scenario: Budget and history
 - **WHEN** a client previews and applies undos
-- **THEN** they spend the `undo` domain's own daily budget (30 writes), no other domain's, and `list_change_history` entries carry their readable `line`
+- **THEN** they count no record of the turn and spend the `undo` domain's own daily budget (20 writes), no other domain's, an undo that would end a reported illness is refused, and `list_change_history` entries carry their readable `line`
 
 Evidence:
 - `backend/coach/mcp_undo.py:McpUndoService`

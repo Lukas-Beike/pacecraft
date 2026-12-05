@@ -1092,12 +1092,11 @@ effect `remote_write`; gate domain `remote_intervals`; receipt „Wettkampfsynch
 
 ### `undo_training_change`
 
-effect `local_write`; gate domain `undo`; receipt „Rückgängig-Vorschau vorbereitet“; proposal card „Rückgängig-Vorschau erstellen“; not fully tracked (no turn undo).
+effect `local_write`; gate domain `undo`; counts no records toward the bulk check; receipt „Rückgängig-Vorschau vorbereitet“; proposal card „Rückgängig-Vorschau erstellen“; not fully tracked (no turn undo).
 
 - `change_id` (string)
 - `turn_id` (string; ≤120 chars)
 - `apply` (boolean)
-- `expected_current_hash` (string; ≤128 chars)
 - `confirm` (string; ≤128 chars)
 - `_request`* (the envelope above)
 

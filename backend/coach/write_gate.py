@@ -1183,6 +1183,14 @@ def check_write(
     return decision
 
 
+def _at_write_cap(state: TurnGateState, domain: str, authority: TurnAuthority) -> bool:
+    """The turn's write cap; a full MCP credential's own undo stays possible in a
+    full turn, bounded by the undo domain's daily budget (#4597)."""
+    return state.writes_count >= WRITE_CAP and not (
+        domain == UNDO and authority.mcp_full
+    )
+
+
 def _check(
     tool_name: str,
     classified: tuple[TurnGateState, ImpactClassifier | None, TurnAuthority, str, str],
@@ -1194,7 +1202,7 @@ def _check(
     domain = TOOL_DOMAIN.get(tool_name)
     if domain is None:
         return GateDecision(False, None, "unknown_tool")
-    if state.writes_count >= WRITE_CAP:
+    if _at_write_cap(state, domain, authority):
         return GateDecision(False, domain, "cap_exceeded", state.classifier_used)
     if not (authority.athlete_started or authority.mcp_origin):
         return GateDecision(False, domain, "no_athlete_message", state.classifier_used)

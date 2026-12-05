@@ -1159,12 +1159,14 @@ class McpFullTierTests(unittest.TestCase):
                 self.assertEqual(state.writes_count, 0, spec.name)
         # Allowed by name with its kinds, plus the full scope's preview that
         # has none; any other spec, a new one included, is denied.
+        # An own undo (#4597) counts no record, so it is no bulk of a full turn.
         self.assertEqual(
-            allowed, set(gate.MCP_FULL_ALLOWED) | {"preview_adaptive_replan"}
+            allowed,
+            set(gate.MCP_FULL_ALLOWED)
+            | {"preview_adaptive_replan", "undo_training_change"},
         )
         for name in (
             "resolve_training_sync_conflict",
-            "undo_training_change",
             "check_provider_connection",
             *_DELETE_TOOLS,
         ):

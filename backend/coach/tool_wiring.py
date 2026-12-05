@@ -252,6 +252,7 @@ def build_coach_tool_dispatch(
                         history.undo_service,
                         snapshots=McpSnapshotStore(ctx.key_values),
                     ),
+                    McpSnapshotStore(ctx.key_values),
                 ),
             ),
         )
