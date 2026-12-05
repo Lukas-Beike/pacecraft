@@ -74,8 +74,11 @@ test("@responsive Rückblick names a failed read and tries again", async ({ page
   await openBlockReview(page, () => (failing ? { status: 503, json: { error: "Die Blockauswertung ist nicht verfügbar." } } : { json: review(8) }));
   const card = page.locator("#blockReview");
   await expect(card).toContainText("Die Blockauswertung ist nicht verfügbar.");
+  // A background re-read while the read still fails keeps the error; only the retry itself may succeed.
+  const retry = card.getByRole("button", { name: /Erneut/ });
+  await expect(retry).toBeVisible();
   failing = false;
-  await card.getByRole("button", { name: /Erneut/ }).click();
+  await retry.click();
   await expect(card.locator("dl")).toBeVisible();
 });
 
