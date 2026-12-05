@@ -391,7 +391,7 @@ EXISTING_RECORD_REASONS = (
     "competition_exists",
 )
 # A dotted version number, the only free-form string `--section` prints (#4571).
-VERSION = re.compile(r"[0-9]{1,5}(?:\.[0-9]{1,5}){1,3}")
+VERSION = re.compile(r"\d{1,5}(?:\.\d{1,5}){1,3}")
 STATES = {
     "ready",
     "building",

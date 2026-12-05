@@ -173,7 +173,7 @@ class DiagnosticReportDependencies:
 # Large kv values whose stored size the report shows: the Garmin state, the
 # retired Garmin snapshot a migrated database keeps, and the diagnostic capture.
 _PAYLOAD_KEYS = (STATE_KEY, RETIRED_SNAPSHOT_KEY, DIAGNOSTIC_CAPTURE_ENTRIES_KEY)
-_VERSION = re.compile(r"[0-9]{1,5}(?:\.[0-9]{1,5}){1,3}")
+_VERSION = re.compile(r"\d{1,5}(?:\.\d{1,5}){1,3}")
 
 
 def _mcp_summary(deps: DiagnosticReportDependencies, db: Any) -> dict[str, Any]:
