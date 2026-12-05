@@ -181,7 +181,7 @@ function analysisChart(title, series, unit, start, end, note, {
   const weekTicks = calendarWeeks && series.length > 0 && series.every((item) => item.cadenceDays === 7);
   // A week's mark sits on its week start; half a week of room keeps the first mark off the value axis.
   const scales = analysisPlotScales(shown, weekTicks ? addDateKey(start, -3) : start, end, { unit, zeroCentered, domain, wide });
-  const svg = svgNode("svg", { viewBox: `0 0 ${scales.chartWidth} 200`, ...(wide ? { class: "analysis-wide-plot" } : {}), role: "group", "aria-label": `${title}: datierter Verlauf. Tageswerte auswählen oder Werte ansehen öffnen.` });
+  const svg = svgNode("svg", { viewBox: `0 0 ${scales.chartWidth} 200`, ...(wide ? { "data-wide-plot": "true" } : {}), role: "group", "aria-label": `${title}: datierter Verlauf. Tageswerte auswählen oder Werte ansehen öffnen.` });
   svg.append(svgNode("title", {}, `${title} · ${dateLabel(start)} bis ${dateLabel(end)}`));
   svg.append(svgNode("desc", {}, `Eigene Skala: ${caption}. Fehlende Messungen bleiben unbekannt.`));
   appendAnalysisAxes(svg, unit, scales, caption);
