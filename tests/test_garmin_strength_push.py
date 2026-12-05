@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import unittest
+import uuid
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
@@ -2568,10 +2569,17 @@ class PastWorkoutRemovalTests(unittest.TestCase):
         self.assertEqual(
             (202, "checking", ["r"]), (sent[-1][0], sent[-1][1]["status"], queued)
         )
-        cleanup.run(self.garmin)
+        # #4550: a check id that contains the workout id must not fail the test;
+        # the card's other fields name no workout, the id is only the check's.
+        with patch(
+            "backend.sync.garmin_own_cleanup.uuid.uuid4",
+            return_value=uuid.UUID(int=0x902),
+        ):
+            cleanup.run(self.garmin)
         dispatch_route(routes, Handler(), OWN_WORKOUTS_PATH, method="GET")
         self.assertEqual((1, 1), (sent[-1][1]["surplus"], sent[-1][1]["planned"]))
-        self.assertNotIn("902", json.dumps(sent[-1][1]))
+        card = {k: v for k, v in sent[-1][1].items() if k != "check_id"}
+        self.assertNotIn("902", json.dumps(card))
         body["check_id"] = sent[-1][1]["check_id"]
         dispatch_route(routes, Handler(), OWN_WORKOUTS_CLEANUP_PATH, method="POST")
         self.assertEqual((202, "running"), (sent[-1][0], sent[-1][1]["status"]))
