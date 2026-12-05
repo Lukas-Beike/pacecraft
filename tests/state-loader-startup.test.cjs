@@ -27,8 +27,6 @@ function loader({ asset = "/state-loader.js?v=1", storage = new Map() } = {}) {
   const state = {
     data: null,
     sessionGeneration: 0,
-    chatGeneration: 0,
-    chatContentVersion: 0,
     loadSequence: 0,
     loadPromise: null,
     pendingLoads: new Map(),
@@ -50,8 +48,7 @@ function loader({ asset = "/state-loader.js?v=1", storage = new Map() } = {}) {
     },
     $: () => shell,
     providerIds: () => ({ garmin: "garmin" }),
-    currentPlanLoadAreas: () => ["chat"],
-    applyChatResult() {},
+    currentPlanLoadAreas: () => ["plan"],
     renderCompetitionReadStatus() {},
     updateStatusSources() {},
     finishAppShellLoading() {},
@@ -89,58 +86,16 @@ test("area reads start before the bootstrap response arrives", async () => {
   await loading;
 });
 
-test("a load without arguments reads the full bootstrap and the areas of the open route", async () => {
-  // A cold start does not know yet whether the in-app Coach is on (#4404): the bootstrap brings the messages.
-  const cold = loader();
-  let loading = cold.context.load();
-  await Promise.resolve();
-  assert.deepEqual(plain(cold.calls), ["/api/bootstrap"]);
-  cold.respond("/api/bootstrap", { state_versions: {}, coach: { in_app: false } });
-  await loading;
-  // A cold start whose bootstrap says the Coach is on reads the chat right after it.
-  const warm = loader();
-  loading = warm.context.load();
-  await Promise.resolve();
-  assert.deepEqual(plain(warm.calls), ["/api/bootstrap"]);
-  warm.respond("/api/bootstrap", { state_versions: {}, coach: { in_app: true } });
-  for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
-  assert.deepEqual(plain(warm.calls), ["/api/bootstrap", "/api/chat/history?limit=100"]);
-  warm.respond("/api/chat/history?limit=100", {});
-  await loading;
-  // With the Coach on, the open route's chat is read beside the bootstrap.
-  const on = loader();
-  on.state.data = { coach: { in_app: true } };
-  loading = on.context.load();
-  await Promise.resolve();
-  assert.deepEqual(plain(on.calls), ["/api/chat/history?limit=100", "/api/bootstrap"]);
-  on.respond("/api/chat/history?limit=100", {});
-  on.respond("/api/bootstrap", { state_versions: {} });
-  await loading;
-});
-
-test("a cold start that does not read the chat still settles and sets the Stand time", async () => {
-  // Gitar on #4435: an unread chat area is no pending area, so the load settles without a failed area.
+test("a load without arguments reads the bootstrap and the areas of the open route", async () => {
   const { context, state, calls, respond } = loader();
-  const loading = context.load("/api/bootstrap", ["chat", "plan"]);
+  const loading = context.load();
   await Promise.resolve();
   assert.deepEqual(plain(calls), ["/api/plan", "/api/bootstrap"]);
   respond("/api/plan", {});
-  respond("/api/bootstrap", { state_versions: {}, coach: { in_app: false } });
+  respond("/api/bootstrap", { state_versions: {} });
   await loading;
   assert.equal(typeof state.dataStandAt, "number");
   assert.deepEqual(plain(vm.runInContext("stateSnapshotFailedAreas", context)), []);
-});
-
-test("a chat read refused because the Coach was switched off loads without a failure", async () => {
-  // #4404: a shown state from before the switch-off still says the Coach is on, so the chat is read once.
-  const { context, state, renders, respond, refuse } = loader();
-  state.data = { coach: { in_app: true } };
-  const loading = context.load();
-  await Promise.resolve();
-  refuse("/api/chat/history?limit=100", Object.assign(new Error("Der In-App-Coach ist ausgeschaltet."), { status: 409, reason: "coach_off" }));
-  respond("/api/bootstrap", { state_versions: {}, coach: { in_app: false } });
-  await loading;
-  assert.equal(renders.at(-1).coach.in_app, false);
 });
 
 test("the bootstrap read may take 90 seconds, an area read uses the standard timeout", async () => {
@@ -417,44 +372,6 @@ test("loaded state renders as real data, not as a placeholder", async () => {
   assert.deepEqual(flags, [false]);
 });
 
-test("shown messages are cached at once as the latest page and replace older snapshot messages", () => {
-  const first = loader();
-  first.state.initialStateLoaded = true;
-  first.state.data = { messages: [{ id: 1, content: "alt" }], messages_generation: "g1" };
-  first.context.saveStateSnapshot();
-  const messages = Array.from({ length: 25 }, (_, index) => ({ id: index + 1, role: "user", content: `m${index + 1}` }));
-  first.context.rememberChatCache({ messages: [...messages, { client_turn_id: "pending", role: "user" }], messages_generation: "g1", messages_next_cursor: null });
-  const snapshot = loader({ storage: first.storage }).context.readStateSnapshot();
-  assert.equal(snapshot.data.messages.length, vm.runInContext("CHAT_CACHE_LIMIT", first.context));
-  assert.deepEqual([snapshot.data.messages[0].id, snapshot.data.messages.at(-1).id], [6, 25]);
-  // The server cursor for "before message 6": base64url of the JSON id.
-  assert.equal(snapshot.data.messages_next_cursor, Buffer.from("6").toString("base64url"));
-  assert.equal(snapshot.data.messages_generation, "g1");
-  // A complete page keeps the server cursor; placeholder data is never cached.
-  first.context.rememberChatCache({ messages: messages.slice(0, 3), messages_generation: "g1", messages_next_cursor: "older" });
-  first.state.replaceDataOnLoad = true;
-  first.context.rememberChatCache({ messages: [{ id: 99 }], messages_generation: "g1" });
-  const cached = first.context.readChatCache();
-  assert.deepEqual([cached.messages.length, cached.next_cursor], [3, "older"]);
-  first.context.clearStateSnapshot();
-  assert.equal(first.storage.size, 0);
-});
-
-test("a full storage drops the view cache before the message cache", () => {
-  class FullStorage extends Map {
-    set(key, value) {
-      if (key === "coach-chat-cache" && this.has("coach-view-cache")) throw new Error("QuotaExceededError");
-      return super.set(key, value);
-    }
-  }
-  const { context, state, storage } = loader({ storage: new FullStorage() });
-  state.data = {};
-  context.rememberViewCache("/api/nutrition/week", { days: [1] }, 0);
-  context.rememberChatCache({ messages: [{ id: 1 }] });
-  assert.equal(storage.has("coach-view-cache"), false);
-  assert.deepEqual(plain(context.readChatCache().messages), [{ id: 1 }]);
-});
-
 const saveDelay = (context) => vm.runInContext("STATE_SNAPSHOT_SAVE_DELAY_MS", context) + 50;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -542,67 +459,21 @@ test("a load replaced by a newer one does not render or store its late areas", a
   assert.equal(storage.size, 0);
 });
 
-// The Coach shows device-cached messages with a sync note until the fresh load ends.
-function syncingLoader() {
-  const loaded = loader();
-  loaded.state.chatCacheSyncing = true;
-  // Cached messages are shown only while the in-app Coach is on (#4404).
-  loaded.state.data = { coach: { in_app: true } };
-  loaded.syncCalls = [];
-  loaded.context.setChatCacheSyncing = (value) => { loaded.state.chatCacheSyncing = value; loaded.syncCalls.push(value); };
-  loaded.context.showStateLoadFailure = () => {};
-  return loaded;
-}
-
-test("the cached-message sync note stays until the fresh chat load completes", async () => {
-  const { context, state, syncCalls, respond } = syncingLoader();
-  const loading = context.load("/api/bootstrap?local=1", ["chat"]);
-  respond("/api/bootstrap?local=1", {});
-  await Promise.resolve();
-  assert.equal(state.chatCacheSyncing, true);
-  respond("/api/chat/history?limit=100", { messages: [] });
-  await loading;
-  assert.deepEqual(syncCalls, [false]);
-});
-
-test("the sync note ends with the fresh messages, not with a slower area", async () => {
-  const { context, state, syncCalls, respond } = syncingLoader();
-  const loading = context.load("/api/bootstrap?local=1", ["chat", "library"]);
-  respond("/api/bootstrap?local=1", {});
-  respond("/api/chat/history?limit=100", { messages: [] });
-  for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
-  assert.equal(state.chatCacheSyncing, false);
-  respond("/api/library?limit=100", { workouts: [] });
-  await loading;
-  assert.deepEqual(syncCalls, [false]);
-});
-
-test("a failed start load ends the cached-message sync note", async () => {
-  const { context, state, syncCalls } = syncingLoader();
+test("a failed start load still ends the loading screen", async () => {
+  const { context, shell } = loader();
+  shell.loading = true;
+  let finished = 0;
+  context.finishAppShellLoading = () => { finished += 1; };
+  context.showStateLoadFailure = () => {};
   context.api = () => Promise.reject(new Error("offline"));
-  await context.load("/api/bootstrap?local=1", ["chat"]);
-  assert.equal(state.chatCacheSyncing, false);
-  assert.deepEqual(syncCalls, [false]);
+  await context.load("/api/bootstrap?local=1", ["plan"]);
+  assert.equal(finished, 1);
 });
 
-test("a live area refresh leaves the cached-message sync note alone", async () => {
-  const { context, state, syncCalls, respond } = syncingLoader();
-  state.data = { profile: {}, state_versions: {} };
-  const loading = context.load(vm.runInContext("LIVE_AREA_REFRESH", context), ["weather"]);
-  respond("/api/weather", { days: [] });
-  await loading;
-  assert.equal(state.chatCacheSyncing, true);
-  assert.deepEqual(syncCalls, []);
-});
-
-test("a load without the chat area leaves the cached-message sync note alone", async () => {
-  const { context, state, syncCalls, respond } = syncingLoader();
-  const loading = context.load("/api/bootstrap?local=1", ["library"]);
-  respond("/api/bootstrap?local=1", {});
-  respond("/api/library?limit=100", { workouts: [] });
-  await loading;
-  assert.equal(state.chatCacheSyncing, true);
-  assert.deepEqual(syncCalls, []);
+test("the Coach messages an earlier version stored on the device are removed at the start", () => {
+  const storage = new Map([["coach-chat-cache", "{\"messages\":[{\"id\":1}]}"], ["coach-state-snapshot", "{}"]]);
+  loader({ storage });
+  assert.deepEqual([...storage.keys()], ["coach-state-snapshot"]);
 });
 
 // Starts the next app version from a snapshot stored by the previous one, as the
@@ -695,10 +566,10 @@ function deviceSession(request) {
     sessionStorage: { getItem: () => null, setItem: (key) => sessionWrites.push(key), removeItem() {} },
     $: (selector) => (selector === "#appShell" ? harness.shell : (elements[selector] ??= element())),
     AppState: { setPlanSegment() {} },
-    cancelBootstrapRetry() {}, cancelDeferredLoads() {}, rememberChatTurn() {}, rememberUnsentDraft() {},
-    disconnectStateEvents() {}, resetNutritionView() {}, clearAnalysisReportCache() {}, cancelScheduledChatStreamRender() {},
-    renderChatAttachments() {}, showAccessibleDialog() {}, renderConnectivityStatus() {}, renderMaintenanceStatus() {},
-    setChatCacheSyncing() {}, retryBootstrapAuth() {}, showAppShellLoading() {}, notePwaActivity() {},
+    cancelBootstrapRetry() {},
+    disconnectStateEvents() {}, resetNutritionView() {}, clearAnalysisReportCache() {},
+    showAccessibleDialog() {}, renderConnectivityStatus() {}, renderMaintenanceStatus() {},
+    retryBootstrapAuth() {}, showAppShellLoading() {},
     confirmDiscardChanges: async () => true, requestConfirmation: async () => true,
     outboxLossNote: () => "", clearOutbox: async () => {},
     toast() {}, setLoginError(message) { harness.loginErrors.push(message); },
@@ -708,14 +579,13 @@ function deviceSession(request) {
   return { ...harness, elements, sessionWrites };
 }
 
-const DEVICE_KEYS = ["coach-chat-cache", "coach-state-snapshot", "coach-view-cache"];
+const DEVICE_KEYS = ["coach-state-snapshot", "coach-view-cache"];
 
-// Fills the device with a snapshot, the latest messages and a view read, as a running session does.
+// Fills the device with a snapshot and a view read, as a running session does.
 function storeDeviceData({ context, state, storage }) {
   state.initialStateLoaded = true;
-  state.data = { messages: [{ id: 1, content: "Hallo" }], planned: [{ id: "p1" }] };
+  state.data = { planned: [{ id: "p1" }] };
   context.saveStateSnapshot();
-  context.rememberChatCache(state.data);
   context.rememberViewCache("/api/nutrition/week", { days: [1] }, 0);
   state.data = null;
   state.initialStateLoaded = false;
@@ -763,7 +633,7 @@ test("the typed password, the session and the CSRF token never reach device stor
   const device = deviceSession(async (path, options) => {
     sent.push(path);
     if (path === "/api/login") assert.equal(JSON.parse(options.body).password, typedLogin);
-    return { "/api/bootstrap": { state_versions: {}, messages: [{ id: 1 }] }, "/api/performance": { performance: { ctl: 40 } } }[path] || {};
+    return { "/api/bootstrap": { state_versions: {} }, "/api/performance": { performance: { ctl: 40 } } }[path] || {};
   });
   const { context, state, storage, elements, sessionWrites } = device;
   context.document.cookie = "ic_session=session-secret; ic_csrf=csrf-secret";

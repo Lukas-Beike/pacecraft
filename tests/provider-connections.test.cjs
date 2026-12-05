@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const { test } = require("node:test");
-const { loadPublicScript } = require("./frontend-harness.cjs");
+const { extractFunctions, fakeDocument, FakeElement, loadPublicScript } = require("./frontend-harness.cjs");
 
 const {
   CREDENTIAL_FORMS,
@@ -29,7 +29,6 @@ function loadProviderConnections() {
   const calls = [];
   const confirmations = [];
   const toasts = [];
-  let invalidated = 0;
   const providerCheckCalls = [];
   let apiHandler = async () => ({});
   let loadedData = {};
@@ -51,7 +50,6 @@ function loadProviderConnections() {
       return context.confirmAnswer;
     },
     confirmAnswer: true,
-    invalidateContextPreview: () => { invalidated += 1; },
     invalidateProviderChecks: () => { providerCheckCalls.push("invalidate"); },
     loadProviderChecks: async () => { providerCheckCalls.push("load"); },
   };
@@ -65,7 +63,6 @@ function loadProviderConnections() {
     element,
     elements,
     fn,
-    invalidatedCount: () => invalidated,
     providerCheckCalls,
     setApi(handler) { apiHandler = handler; },
     setData(data) {
@@ -148,7 +145,6 @@ test("saving sends only non-blank values and leaves no secret in the DOM", async
     assert.ok(!String(el.textContent).includes(secret), `text of ${el.id} holds the secret`);
   }
   assert.equal(harness.toasts.at(-1).message, "Zugangsdaten gespeichert");
-  assert.equal(harness.invalidatedCount(), 1);
 });
 
 test("only the model provider base URLs and the Wahoo client settings need the app password", () => {
@@ -630,4 +626,95 @@ test("the Garmin card shows its own workouts by state, counts only (#4456)", () 
   assert.equal(partial.line, "Nicht alles gelesen · erneut prüfen");
   assert.equal(partial.check, true);
   assert.ok(clean.intervals.startsWith("4 sehen nach Intervals.icu-Uploads aus"));
+});
+
+// The receipt line of an MCP operation and its whole-operation undo.
+function undoHarness({ confirmed = true, apiResult = {}, apiError } = {}) {
+  const calls = { api: [], confirm: [], toasts: [], loads: [] };
+  const context = extractFunctions("provider-connections.js", ["changesLine", "undoMcpTurn"], {
+    document: fakeDocument(),
+    async requestConfirmation(message, options) { calls.confirm.push({ message, options }); return confirmed; },
+    async api(url, options) {
+      calls.api.push({ url, body: JSON.parse(options.body), method: options.method });
+      if (apiError) throw apiError;
+      return apiResult;
+    },
+    toast(message, isError) { calls.toasts.push({ message, isError: Boolean(isError) }); },
+    async load(url, areas) { calls.loads.push({ url, areas: [...areas] }); },
+  });
+  return { context, calls };
+}
+
+const turnLabels = ["Profil aktualisiert", "Trainingsvorlagen bearbeitet (2)"];
+
+test("an undoable MCP operation lists its changes with one undo button", () => {
+  const { context } = undoHarness();
+  const line = context.changesLine({ client_turn_id: "mcp:1" }, { undoable: true, undone_at: null }, turnLabels);
+  assert.equal(line.className, "message-changes");
+  assert.equal(line.children[0].className, "message-changes-icon");
+  assert.equal(line.children[1].textContent, "Profil aktualisiert · Trainingsvorlagen bearbeitet (2)");
+  assert.equal(line.children[2].className, "message-undo");
+  assert.equal(line.children[2].type, "button");
+  assert.equal(line.children[2].textContent, "Rückgängig");
+});
+
+test("undone, untracked and turn-less operations show no undo button", () => {
+  const { context } = undoHarness();
+  const cases = [
+    [{ client_turn_id: "mcp:1" }, { undoable: true, undone_at: "2026-10-14T10:00:00Z" }, "Zurückgenommen: "],
+    [{ client_turn_id: "mcp:1" }, { undoable: false, undone_at: null }, "Profil aktualisiert"],
+    [{}, { undoable: true, undone_at: null }, "Profil aktualisiert"],
+  ];
+  for (const [turn, changes, prefix] of cases) {
+    const line = context.changesLine(turn, changes, turnLabels);
+    assert.equal(line.children.length, 2);
+    assert.ok(line.children[1].textContent.startsWith(prefix));
+  }
+});
+
+test("a cancelled confirmation sends nothing and re-enables the button", async () => {
+  const { context, calls } = undoHarness({ confirmed: false });
+  const button = new FakeElement("button");
+  await context.undoMcpTurn("mcp:1", button);
+  assert.equal(calls.confirm.length, 1);
+  assert.match(calls.confirm[0].message, /Intervals\.icu bleibt unverändert/);
+  assert.deepEqual(calls.api, []);
+  assert.equal(button.disabled, false);
+});
+
+test("a confirmed undo reloads the local areas and refreshes the list", async () => {
+  const { context, calls } = undoHarness({ apiResult: { status: "undone" } });
+  let refreshed = 0;
+  await context.undoMcpTurn("mcp:1", new FakeElement("button"), () => { refreshed += 1; });
+  assert.deepEqual(calls.api, [{ url: "/api/change-history/undo-turn", method: "POST", body: { client_turn_id: "mcp:1" } }]);
+  assert.deepEqual(calls.toasts, [{ message: "Änderungen zurückgenommen", isError: false }]);
+  assert.deepEqual(calls.loads, [{ url: "/api/bootstrap?local=1", areas: ["plan", "library", "profile"] }]);
+  assert.equal(refreshed, 1);
+});
+
+test("an undo of removals a sync already carried says they come back unsynced (#4438)", async () => {
+  const note = "1 Eintrag war schon bei Intervals.icu oder Garmin gelöscht; er ist wieder lokal und noch nicht synchronisiert, die nächste Synchronisierung legt ihn dort neu an.";
+  const { context, calls } = undoHarness({ apiResult: { status: "undone", sync_note: note } });
+  await context.undoMcpTurn("mcp:1", new FakeElement("button"));
+  assert.deepEqual(calls.toasts, [{ message: note, isError: false }]);
+});
+
+test("a refused undo shows the reason, refreshes the list and lets the athlete retry", async () => {
+  const { context, calls } = undoHarness({ apiError: new Error("Diese Änderungen wurden bereits zurückgenommen.") });
+  const button = new FakeElement("button");
+  let refreshed = 0;
+  await context.undoMcpTurn("mcp:1", button, () => { refreshed += 1; });
+  assert.deepEqual(calls.loads, []);
+  assert.deepEqual(calls.toasts, [{ message: "Diese Änderungen wurden bereits zurückgenommen.", isError: true }]);
+  assert.equal(refreshed, 1);
+  assert.equal(button.disabled, false);
+});
+
+test("a second click while the undo runs is ignored", async () => {
+  const { context, calls } = undoHarness();
+  const button = new FakeElement("button");
+  button.disabled = true;
+  await context.undoMcpTurn("mcp:1", button);
+  assert.deepEqual(calls.confirm, []);
+  assert.deepEqual(calls.api, []);
 });

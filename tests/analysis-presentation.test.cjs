@@ -12,25 +12,6 @@ test("h() applies a style object to the element's own style instead of replacing
   assert.equal(h("span", { style: "color: red" }).style, "color: red");
 });
 
-test("analysis popovers stay inside the viewport on narrow screens and flip above when needed", () => {
-  const { analysisPopoverPosition } = extractFunctions("analysis.js", ["analysisPopoverPosition"]);
-  const viewport = { width: 360, height: 640 };
-  const popover = { width: 340, height: 200 };
-  const below = analysisPopoverPosition({ left: 300, top: 80, bottom: 100 }, popover, viewport);
-  assert.equal(below.left, 12, "left edge is clamped to the 12px margin");
-  assert.equal(below.top, 108, "popover opens below the anchor when it fits");
-
-  const flipped = analysisPopoverPosition({ left: 20, top: 600, bottom: 620 }, popover, viewport);
-  assert.equal(flipped.top, 392, "popover opens above the anchor near the bottom edge");
-
-  const short = analysisPopoverPosition({ left: 20, top: 100, bottom: 120 }, { width: 200, height: 280 }, { width: 360, height: 300 });
-  assert.ok(short.top >= 12 && short.top + 280 <= 300, "popover that fits neither side is clamped vertically");
-
-  const right = analysisPopoverPosition({ left: 350, top: 80, bottom: 100 }, { width: 200, height: 100 }, viewport);
-  assert.equal(right.left, 148, "anchor near the right edge pulls the popover back inside");
-});
-
-
 test("an explanation opens in place under its button and closes again (A-08)", () => {
   const { bindAnalysisPopover } = extractFunctions("analysis.js", ["bindAnalysisPopover"]);
   const listeners = { button: {}, info: {} };

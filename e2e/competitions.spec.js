@@ -38,7 +38,7 @@ async function overview(page) {
     } } });
   });
   // Use the athlete-local day supplied by the disposable fixture.
-  await page.goto("/#coach");
+  await page.goto("/#plan/overview");
   await expect.poll(() => page.evaluate(() => !state.loadPromise && Boolean(state.data?.profile))).toBe(true);
   const today = await page.evaluate(() => todayIso());
   events = [

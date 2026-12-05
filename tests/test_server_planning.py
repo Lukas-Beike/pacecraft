@@ -1306,12 +1306,11 @@ class ServerPlanningTests(ServerTestCase):
         self.assertEqual(server.PLANNING_DATA.competition().list(), [])
         self.assertNotEqual(local_id, "")
 
-    def test_adaptive_planning_is_only_actionable_through_the_coach(self):
+    def test_adaptive_planning_is_only_actionable_through_the_calendar_card(self):
         markup = (server.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
         app_source = (server.PUBLIC_DIR / "app.js").read_text(encoding="utf-8")
         self.assertNotIn('id="plannedPlanningSection"', markup)
-        self.assertIn('id="coachAdaptivePlanningNotice"', markup)
-        self.assertIn('id="coachAdaptivePlanningButton"', markup)
+        self.assertNotIn("coachAdaptivePlanning", markup)
         self.assertNotIn('id="adaptivePlanningNotice"', markup)
         self.assertNotIn('id="adaptivePlanningDialog"', markup)
         self.assertNotIn("function applyReplan(", app_source)

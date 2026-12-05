@@ -77,8 +77,6 @@ test("@responsive a closed profile section opens when it holds the invalid value
   await expect(person).toHaveAttribute("open", "");
 });
 
-// With the in-app Coach off (the fixture's default) the Coach & Modell segment is hidden; coach-navigation.spec.js
-// checks the six items with it.
 test("@responsive Mehr keeps its title and shows the active area and fits all five items without scrolling", async ({ page }) => {
   await expectMoreSegmentsFit(page, 5);
 });

@@ -3,7 +3,6 @@ const { test } = require("node:test");
 const { extractFunctions } = require("./frontend-harness.cjs");
 
 const PROFILE_SAVE = ["profileSaveInFlight", "profileFormValues", "profileSaveConfirmed", "profileFieldText", "applyAdoptedFirstThreshold","determineChangedProfileFields", "saveProfile"];
-const COACH_PROPOSALS = ["isHttpClientRejection", "reconcileCoachActionProposal", "executeCoachActionProposal", "showCoachReceiptArea", "lockUnknownCoachActionOutcome", "rejectCoachActionProposal"];
 const SYNC_POLL = ["changedSyncAreas", "renderSyncStatus", "renderMaintenanceStatus", "handleSyncStatus", "scheduleSyncPoll", "pollSyncStatus"];
 
 // Objects created inside a vm context have their own prototypes; compare plain copies.
@@ -147,122 +146,6 @@ test("profile save refuses to write before the rendered baseline is known", asyn
   const { event } = submitEvent([["name", "Anna M."]]);
   await context.saveProfile(event);
   assert.equal(calls.filter((call) => call.method === "PUT").length, 0);
-  assert.equal(toasts.at(-1).isError, true);
-});
-
-function coachContext(apiImpl) {
-  const state = { coachActionUnknownIds: new Set(), coachActionProposals: [], route: "plan" };
-  const receipts = [];
-  const toasts = [];
-  const apiCalls = [];
-  const loads = [];
-  let renders = 0;
-  const context = extractFunctions("coach.js", COACH_PROPOSALS, {
-    state,
-    api: async (path, options = {}) => {
-      apiCalls.push(path);
-      return apiImpl(path, options);
-    },
-    addCoachReceipt: (receipt) => receipts.push(receipt),
-    renderCoachActionReview: () => { renders += 1; },
-    toast: (message, isError) => toasts.push({ message, isError: Boolean(isError) }),
-    AppRouter: { navigate: async () => {} },
-    isSessionEndedError: () => false,
-    load: async (path, areas) => { loads.push({ path, areas }); },
-  });
-  return { context, state, receipts, toasts, apiCalls, loads, renders: () => renders };
-}
-
-function confirmThen(executeError) {
-  return async (path) => {
-    if (path === "/api/coach/actions/confirm") return { action_token: "tok", proposed_action: { payload_hash: "hash" } };
-    throw executeError;
-  };
-}
-
-test("a lost execute response keeps the action locked and is not reported as a failed confirmation", async () => {
-  const { context, state, receipts, apiCalls } = coachContext(confirmThen(new Error("Der Server antwortet nicht innerhalb von 55 Sekunden.")));
-  const proposal = { id: "p1", status: "ready", action_type: "local_coach_write" };
-  state.coachActionProposals = [proposal];
-  const button = { disabled: false };
-  await context.executeCoachActionProposal(proposal, button);
-  assert.equal(state.coachActionUnknownIds.has("p1"), true);
-  assert.equal(button.disabled, true);
-  assert.equal(receipts.at(-1).title, "Ausführung unklar");
-  assert.equal(receipts.some((receipt) => receipt.title === "Aktion nicht bestätigt"), false);
-
-  await context.executeCoachActionProposal(proposal, { disabled: false });
-  assert.equal(apiCalls.filter((path) => path === "/api/coach/actions/execute").length, 1, "a locked proposal must not be executed again");
-});
-
-test("a server error after execute was sent also counts as an unknown outcome", async () => {
-  const error = Object.assign(new Error("Interner Fehler."), { status: 500 });
-  const { context, state } = coachContext(confirmThen(error));
-  const proposal = { id: "p2", status: "ready", action_type: "local_coach_write" };
-  await context.executeCoachActionProposal(proposal, { disabled: false });
-  assert.equal(state.coachActionUnknownIds.has("p2"), true);
-});
-
-test("a 409 rejection after execute was sent is a known failure and unlocks the proposal", async () => {
-  const error = Object.assign(new Error("Diese Freigabe wurde bereits verwendet."), { status: 409, reason: "proposal_used" });
-  const { context, state, receipts } = coachContext(confirmThen(error));
-  const proposal = { id: "p3", status: "ready", action_type: "local_coach_write" };
-  const button = { disabled: false };
-  await context.executeCoachActionProposal(proposal, button);
-  assert.equal(state.coachActionUnknownIds.has("p3"), false);
-  assert.equal(button.disabled, false);
-  assert.equal(proposal.status, "used");
-  assert.equal(receipts.at(-1).title, "Aktion nicht bestätigt");
-});
-
-test("reconcile reports a proposal the server already consumed and keeps it locked", async () => {
-  const { context, state, receipts, loads } = coachContext(async (path) => {
-    if (path === "/api/chat/history?limit=1") return { proposed_actions: [{ id: "p1", status: "used" }] };
-    throw new Error("unexpected call");
-  });
-  state.coachActionUnknownIds.add("p1");
-  await context.reconcileCoachActionProposal("p1");
-  assert.equal(state.coachActionUnknownIds.has("p1"), false);
-  assert.deepEqual(plain(state.coachActionProposals), [{ id: "p1", status: "used" }]);
-  assert.equal(receipts.at(-1).title, "Ausführung prüfen");
-  assert.deepEqual(plain(loads), [{ path: "/api/bootstrap?local=1", areas: ["plan", "library", "profile", "feedback", "performance"] }]);
-});
-
-test("reconcile re-enables a proposal the server still reports as confirmable", async () => {
-  const { context, state, receipts, loads } = coachContext(async () => ({ proposed_actions: [{ id: "p1", status: "ready" }] }));
-  state.coachActionUnknownIds.add("p1");
-  await context.reconcileCoachActionProposal("p1");
-  assert.equal(state.coachActionUnknownIds.has("p1"), false);
-  assert.equal(receipts.at(-1).title, "Nicht ausgeführt");
-  assert.equal(loads.length, 0);
-});
-
-test("a failed reconcile keeps the unknown-outcome lock", async () => {
-  const { context, state, toasts } = coachContext(async () => {
-    throw new Error("Keine Verbindung zum Coach-Server.");
-  });
-  state.coachActionUnknownIds.add("p1");
-  await context.reconcileCoachActionProposal("p1");
-  assert.equal(state.coachActionUnknownIds.has("p1"), true);
-  assert.equal(toasts.at(-1).isError, true);
-});
-
-test("resetting the coach chat waits while queued messages have not been sent", async () => {
-  const state = { chatQueue: [{ id: 1 }] };
-  const toasts = [];
-  const apiCalls = [];
-  let confirmations = 0;
-  const context = extractFunctions("coach.js", ["resetCoachChat"], {
-    state,
-    $: () => ({ disabled: false, textContent: "" }),
-    requestConfirmation: async () => { confirmations += 1; return true; },
-    api: async (path) => { apiCalls.push(path); return {}; },
-    toast: (message, isError) => toasts.push({ message, isError: Boolean(isError) }),
-  });
-  await context.resetCoachChat();
-  assert.equal(confirmations, 0);
-  assert.equal(apiCalls.length, 0);
-  assert.equal(state.chatQueue.length, 1);
   assert.equal(toasts.at(-1).isError, true);
 });
 

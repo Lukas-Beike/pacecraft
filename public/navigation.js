@@ -1,5 +1,4 @@
 const NAV_ROUTES = Object.freeze({
-  coach: "chatPanel",
   plan: "workoutsPanel",
   "plan/overview": "workoutsPanel",
   "plan/library": "workoutsPanel",
@@ -18,7 +17,6 @@ const NAV_ROUTES = Object.freeze({
   "analysis/recovery": "dataPanel",
   more: "profilePanel",
   "more/connections": "settingsPanel",
-  "more/coach": "settingsPanel",
   "more/operations": "settingsPanel",
   "more/app": "settingsPanel",
   "more/profile": "profilePanel",
@@ -28,7 +26,7 @@ const NAV_ROUTES = Object.freeze({
 // the start load), the main controls as rendered and the states the view can show; tests check them.
 const NAV_VIEWS = (() => {
   const view = (loads, actions, states) => Object.freeze({ loads: Object.freeze(loads), actions: Object.freeze(actions), states: Object.freeze(states) });
-  const MORE_READS = ["/api/context-preview", "/api/logs?limit=250"];
+  const MORE_READS = ["/api/logs?limit=250"];
   const PLAN_READS = ["/api/plan", "/api/library?limit=100"];
   const PLAN_ACTIONS = ["Kalender aktualisieren"];
   const ANALYSIS_ACTIONS = ["Analyse aktualisieren", "Jetzt abgleichen", "Anbindung einrichten"];
@@ -37,12 +35,11 @@ const NAV_VIEWS = (() => {
   const ENTRIES = ["loading", "empty", "error", "offline"];
   const sport = view(["/api/performance", "/api/analysis/power-profiles"], ANALYSIS_ACTIONS, ALL_STATES);
   const period = view(["/api/performance"], [...ANALYSIS_ACTIONS, ...PERIODS, "3 Monate anzeigen"], ALL_STATES);
-  const overview = view([...PLAN_READS, "/api/activities?limit=100", "/api/analysis/week-review"], [...PLAN_ACTIONS, "Woche", "Monat", "Woche synchronisieren", "Verschieben", "Feedback", "Mit Coach besprechen", "Mit Coach besprechen"], ALL_STATES);
+  const overview = view([...PLAN_READS, "/api/activities?limit=100", "/api/analysis/week-review"], [...PLAN_ACTIONS, "Woche", "Monat", "Woche synchronisieren", "Verschieben", "Feedback"], ALL_STATES);
   const diary = view(["/api/nutrition/day", "/api/body/energy"], ["Ernährung aktualisieren", "Vorheriger Tag", "Nächster Tag", "Heute", "Mahlzeit bearbeiten", "Mahlzeit löschen", "Als geschätzt markieren", "Markierung entfernen", "Als Mahlzeit speichern", "Rückgängig", "Erneut laden"], ENTRIES);
   const profile = view([...MORE_READS, "/api/profile", "/api/zones"], ["Profil speichern", "Lokal speichern", "Übernehmen"], ["empty", "offline"]);
   const connections = view([...MORE_READS, "/api/providers/connections", "/api/nutrition/yazio/status"], ["Verbindung prüfen", "Mit Garmin anmelden", "Garmin trennen", "Wahoo verbinden", "Synchronisieren", "Speichern", "Entfernen"], ["loading", "error", "notConfigured", "offline"]);
   return Object.freeze({
-    coach: view(["/api/chat/history?limit=100"], ["Senden", "Morgen-Check-in", "Analyse & Plan", "Antwort stoppen", "Weitere Nachrichten laden", "Coach fragen"], ALL_STATES),
     plan: overview,
     "plan/overview": overview,
     "plan/library": view(PLAN_READS, [...PLAN_ACTIONS, "Weitere Bibliothekseinheiten laden", "Erneut senden"], ENTRIES),
@@ -51,7 +48,7 @@ const NAV_VIEWS = (() => {
     nutrition: diary,
     "nutrition/diary": diary,
     "nutrition/week": view(["/api/nutrition/week"], ["Ernährung aktualisieren", ...PERIODS, "Tageswerte anzeigen"], ENTRIES),
-    "nutrition/products": view(["/api/nutrition/products?scope=all", "/api/nutrition/products/refresh-all"], ["Barcode scannen", "Nährwerttabelle fotografieren", "Produkt manuell erfassen", "Suchen", "Alle aktualisieren", "Aufräumen"], ENTRIES),
+    "nutrition/products": view(["/api/nutrition/products?scope=all", "/api/nutrition/products/refresh-all"], ["Barcode scannen", "Produkt manuell erfassen", "Suchen", "Alle aktualisieren", "Aufräumen"], ENTRIES),
     analysis: sport,
     "analysis/running": sport,
     "analysis/cycling": sport,
@@ -61,7 +58,6 @@ const NAV_VIEWS = (() => {
     "analysis/recovery": period,
     more: profile,
     "more/connections": connections,
-    "more/coach": view(MORE_READS, ["Chat zurücksetzen", "Kontext laden"], ["loading", "error", "offline"]),
     "more/operations": view([...MORE_READS, "/api/privacy/gps"], ["Logs herunterladen", "Daten exportieren", "Lokale Daten löschen", "Backup herunterladen", "Backup wiederherstellen", "Diagnose herunterladen", "Diagnose löschen", "Abmelden"], ENTRIES),
     "more/app": view([...MORE_READS, "/api/push"], ["System", "Hell", "Dunkel", "Benachrichtigungen aktivieren"], ["loading", "offline"]),
     "more/profile": profile,
@@ -69,15 +65,14 @@ const NAV_VIEWS = (() => {
   });
 })();
 const NAV_LINK_ROUTES = Object.freeze({
-  coach: "coach",
   plan: "plan",
   nutrition: "nutrition",
   analysis: "analysis",
   more: "more",
 });
-const DEFAULT_NAV_ROUTE = "coach";
+const DEFAULT_NAV_ROUTE = "plan/overview";
 const PLAN_SEGMENTS = Object.freeze(["overview", "library", "plans", "season"]);
-const MORE_SEGMENTS = Object.freeze(["profile", "connections", "equipment", "coach", "app", "operations"]);
+const MORE_SEGMENTS = Object.freeze(["profile", "connections", "equipment", "app", "operations"]);
 
 globalThis.AppNavigation = Object.freeze({
   routes: NAV_ROUTES,
@@ -90,13 +85,7 @@ globalThis.AppNavigation = Object.freeze({
 
 globalThis.AppRouter = (() => {
   const { routes, linkRoutes, planSegments, moreSegments } = AppNavigation;
-  // While the in-app Coach is off (`coach-off` on the root once the state says so, #4404) its
-  // routes open the Kalender and the connections instead. Before the state arrives the root
-  // class only hides the Coach; the route waits for the state (shared.js applyCoachSwitch).
-  const COACH_OFF_ROUTES = Object.freeze({ coach: "plan/overview", "more/coach": "more/connections" });
-  const coachOff = () => Boolean(AppState.state.data) && document.documentElement?.classList?.contains("coach-off") === true;
-  const available = (route) => (coachOff() && COACH_OFF_ROUTES[route]) || route;
-  const defaultRoute = () => available(AppNavigation.defaultRoute);
+  const defaultRoute = () => AppNavigation.defaultRoute;
   let handlers = {};
   let configured = false;
   // How long a toast counts as belonging to the route change that follows it.
@@ -107,18 +96,18 @@ globalThis.AppRouter = (() => {
   // the former Leistung segment is split by sport and its links open Laufen (#2265), the week review
   // sits under the calendar week (#3298), and Darstellung became App (#3914). The check-in reminder links "plan/checkin" (#3953): the calendar opens, checkin-form.js opens the form.
   // The new-threshold notification links "more/profile/<sport>" (#4135): Profil opens, shared.js shows that sport's zones.
-  const ROUTE_ALIASES = Object.freeze({ "analysis/sessions": "plan/overview", "analysis/performance": "analysis/running", "analysis/week": "plan/overview", "more/appearance": "more/app", "analysis/records": "analysis/running", "plan/checkin": "plan/overview", "more/profile/run": "more/profile", "more/profile/ride": "more/profile" });
+  const ROUTE_ALIASES = Object.freeze({ "analysis/sessions": "plan/overview", "analysis/performance": "analysis/running", "analysis/week": "plan/overview", "more/appearance": "more/app", "analysis/records": "analysis/running", "plan/checkin": "plan/overview", "more/profile/run": "more/profile", "more/profile/ride": "more/profile", "more/coach": "more/connections" });
 
   function routeFromHash(hash = globalThis.location.hash) {
     const rawRoute = String(hash || "").replace(/^#/, "").toLowerCase();
     const route = ROUTE_ALIASES[rawRoute] || rawRoute;
-    return available(Object.hasOwn(routes, route) ? route : defaultRoute());
+    return Object.hasOwn(routes, route) ? route : defaultRoute();
   }
 
   function hashContainsKnownRoute(hash = globalThis.location.hash) {
     // An old link is replaced by its new route, so it counts as unknown here.
     const rawRoute = String(hash || "").replace(/^#/, "").toLowerCase();
-    return Object.hasOwn(routes, rawRoute) && available(rawRoute) === rawRoute;
+    return Object.hasOwn(routes, rawRoute);
   }
 
   function planSegmentFromRoute(route = AppState.state.route) {
@@ -156,29 +145,19 @@ globalThis.AppRouter = (() => {
     else if (historyMode === "replace") globalThis.history.replaceState({ route: panelRoute }, "", targetHash);
   }
 
-  function rememberLeavingChat(state, currentPanel, mainRoute, historyMode) {
-    if (currentPanel !== "chatPanel" || mainRoute === "coach") return;
-    if (state.data && !state.chatInitialScrollPending && historyMode === "push") {
-      state.chatScrollY = globalThis.scrollY;
-    }
-    if (state.chatRequest || state.chatServerOperationId) state.chatResponseScrollPending = true;
-  }
-
   async function navigate(route, { historyMode = "none", focus = true } = {}) {
     if (!configured) throw new Error("AppRouter is not configured");
     const state = AppState.state;
-    const panelRoute = available(routes[route] ? route : defaultRoute());
+    const panelRoute = routes[route] ? route : defaultRoute();
     const mainRoute = baseRoute(panelRoute);
     const shouldFocusPlannedToday = mainRoute === "plan" && planSegmentFromRoute(panelRoute) === "overview";
     const navigationRoute = linkRoutes[mainRoute] || mainRoute;
     // "Mehr" is one nav item for several panels, so the current route names the panel.
-    const currentPanel = routes[state.route] || document.querySelector(".nav-item.active")?.dataset.panel || "chatPanel";
-    if (currentPanel !== routes[panelRoute] && handlers.hasUnsavedChanges({ includeChatDraft: false })) {
+    const currentPanel = routes[state.route] || document.querySelector(".nav-item.active")?.dataset.panel || "workoutsPanel";
+    if (currentPanel !== routes[panelRoute] && handlers.hasUnsavedChanges()) {
       if (!(await handlers.confirmDiscardChanges())) return false;
       handlers.discardUnsavedChanges();
     }
-    const returningToChat = currentPanel !== "chatPanel" && mainRoute === "coach";
-    rememberLeavingChat(state, currentPanel, mainRoute, historyMode);
     const panel = activatePanel(panelRoute, navigationRoute);
     if (!panel) return false;
     state.plannedTodayFocusPending = shouldFocusPlannedToday;
@@ -189,7 +168,7 @@ globalThis.AppRouter = (() => {
     handlers.renderActiveRoute(mainRoute, panelRoute);
     updateHistory(panelRoute, historyMode);
     if (state.data) handlers.renderStatus(state.data);
-    handlers.restoreRouteScroll(mainRoute, returningToChat, shouldFocusPlannedToday);
+    handlers.restoreRouteScroll(shouldFocusPlannedToday);
     handlers.ensureRouteData(panelRoute);
     if (focus && !document.querySelector("#appShell")?.hidden) {
       panel.setAttribute("tabindex", "-1");

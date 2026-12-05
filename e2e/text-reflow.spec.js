@@ -11,7 +11,7 @@ const routes = [
 ];
 
 test("@responsive navigation and banners keep their text inside at 200 % text size", async ({ page }) => {
-  await page.goto("/#coach");
+  await page.goto("/#plan/overview");
   await page.waitForFunction(() => state.initialStateLoaded);
   // Banner content and measurement share one evaluate so a sync poll cannot hide a banner in between.
   const measure = () => page.evaluate(() => {
@@ -19,7 +19,7 @@ test("@responsive navigation and banners keep their text inside at 200 % text si
     const action = { href: "#more/connections", label: "Anbindungen öffnen" };
     updateStatusSources({
       offline: { level: "warning", title: "Offline", detail: "Änderungen können gerade nicht gespeichert werden.", stand: true },
-      coach_error: { level: "critical", title: "Coach benötigt Aufmerksamkeit", detail: "Das OpenAI-Guthaben ist aufgebraucht. Lade es im OpenAI-Konto auf." },
+      sync_error: { level: "critical", title: "Synchronisierung benötigt Aufmerksamkeit", detail: "Die Synchronisierung ist fehlgeschlagen. Prüfe die Anbindungen." },
       provider: { level: "critical", title: "Anbindung benötigt Aufmerksamkeit", detail: "2 Anbindungen benötigen manuelles Eingreifen.", action },
       intervals_key: { level: "info", title: "Intervals.icu-API-Schlüssel fehlt", action, dismiss() {} },
     });
@@ -55,7 +55,7 @@ test("@responsive pages do not scroll horizontally at 200 % text size", async ({
   test.setTimeout(180_000);
   expect((await request.get("/api/fixture/demo")).ok()).toBeTruthy();
   expect((await request.get("/api/fixture/features")).ok()).toBeTruthy();
-  await page.goto("/#coach");
+  await page.goto("/#plan/overview");
   await page.waitForFunction(() => state.initialStateLoaded);
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   for (const [route, ready] of routes) {
@@ -69,7 +69,7 @@ test("@responsive pages do not scroll horizontally at 200 % text size", async ({
 // #3935 X-01: at 200 % text on the phone no control is cut off, runs past the edge or breaks inside a word
 // that would fit on its own line. The check reads boxes, not pixels, so a hidden clip is found too.
 const WHOLE_SCREENS = [
-  "more/app", "more/profile", "more/equipment", "more/connections", "more/coach", "more/operations",
+  "more/app", "more/profile", "more/equipment", "more/connections", "more/operations",
   "plan/overview", "analysis/running", "plan/season", "nutrition/products", "nutrition/diary",
 ];
 
@@ -158,7 +158,7 @@ test("@responsive whole screens keep their controls and words intact at 200 % te
   test.setTimeout(240_000);
   expect((await request.get("/api/fixture/demo")).ok()).toBeTruthy();
   expect((await request.get("/api/fixture/features")).ok()).toBeTruthy();
-  await page.goto("/#coach");
+  await page.goto("/#plan/overview");
   await page.waitForFunction(() => state.initialStateLoaded);
   await page.evaluate(() => document.documentElement.style.setProperty("font-size", "200%", "important"));
   const found = {};
