@@ -1043,14 +1043,25 @@ class ProdChecksTests(unittest.TestCase):
             },
             # #4639: state words, versions and counts; a planted count or text never prints.
             "session_focus_backfill": {
-                "status": "incomplete", "version": 1, "truncated": False,
-                "undone": False, "note": "text never printed",
-                "counts": {"focus": 4, "intensity": 1, "undecided": 2,
-                           "skipped": 3, "planted": 9},
+                "status": "incomplete",
+                "version": 1,
+                "truncated": False,
+                "undone": False,
+                "note": "text never printed",
+                "counts": {
+                    "focus": 4,
+                    "intensity": 1,
+                    "undecided": 2,
+                    "skipped": 3,
+                    "planted": 9,
+                },
             },
             "profile_weekly_plan_removal": {
-                "status": "complete", "version": 1, "removed": True,
-                "planted": "text never printed", "planted_count": 7,
+                "status": "complete",
+                "version": 1,
+                "removed": True,
+                "planted": "text never printed",
+                "planted_count": 7,
             },
             "curve_build": {
                 "status": "building",
