@@ -31,7 +31,7 @@ docker run -d --name pacecraft --restart unless-stopped \
   ghcr.io/lukas-beike/pacecraft:latest
 ```
 
-Open `http://localhost:8090`, log in with `APP_PASSWORD`, and add the OpenAI key and providers in their cards under **Mehr > Anbindungen**. Browsers need HTTPS for installation. Compose, Unraid and reverse-proxy examples: [docs/setup.md](docs/setup.md). Never run `docker rm -v`: `/data` holds the encrypted database.
+Open `http://localhost:8090`, log in with `APP_PASSWORD`, and add the providers in their cards under **Mehr > Anbindungen**. Browsers need HTTPS for installation. Compose, Unraid and reverse-proxy examples: [docs/setup.md](docs/setup.md). Never run `docker rm -v`: `/data` holds the encrypted database.
 
 ## Configuration
 
@@ -74,10 +74,10 @@ Set variables in the container environment or a root `.env`; `DATA_DIR` and `TZ`
 | Garmin | Input: activities, details, sleep, HRV, daily health, thresholds. Personal API key plus optional login for the rest; planned strength and run workouts can be sent to the watch. | [Garmin](docs/setup.md#garmin-authentication--mfa-setup) |
 | Wahoo | Input: activities and FIT files, cycling FTP, weight; plan export on request. | [Wahoo](docs/setup.md#wahoo-connection) |
 | Intervals.icu | Output target only, on explicit synchronization. | [Credentials](docs/setup.md#provider-credentials-in-the-app) |
-| OpenAI | Coach (Responses API). | [Configuration](docs/configuration.md) |
-| Claude (Anthropic) | Coach as the selected alternative (Messages API). | [Configuration](docs/configuration.md) |
+| OpenAI | In-app Coach (Responses API), only with `IN_APP_COACH=on`. | [Configuration](docs/configuration.md) |
+| Claude (Anthropic) | In-app Coach as the selected alternative (Messages API), only with `IN_APP_COACH=on`. | [Configuration](docs/configuration.md) |
 | Open-Meteo, DWD, ICS feeds | Weather, air quality, pollen, calendar constraints. | [Synchronization](docs/synchronization.md) |
-| MCP clients | The Coach's read and local write tools, playbooks and skills for Claude Desktop, Claude Code or any MCP client on the private network; deletes and syncs stay in the app. | [MCP clients](docs/setup.md#mcp-clients) |
+| MCP clients | The Coach's read and local write tools, playbooks and skills for Claude Desktop, Claude Code or any MCP client on the private network. "Lesend" reads; "Schreibend" also writes, with bounded syncs and named deletes; other deletes stay in the app. | [MCP clients](docs/setup.md#mcp-clients) |
 
 Text and records from providers are untrusted data, never instructions.
 

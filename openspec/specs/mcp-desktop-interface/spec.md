@@ -488,7 +488,7 @@ Evidence:
 - `tests/test_mcp.py:EndpointTests.test_initialize_lists_and_calls_read_tools`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_daily_budget_holds_across_turns`
 
-### Requirement: MD20 Two MCP access levels
+### Requirement: MD23 Two MCP access levels
 The system SHALL offer exactly two MCP credential scopes (athlete decision 2026-12-04, #4519): `read` ("Lesend") and the writing scope `full` ("Schreibend", the former "Vollzugriff" of #4402); a stored credential of the former middle scope `read_write` SHALL only read and never be widened, and the diagnostics SHALL count the stored credentials per scope.
 
 #### Scenario: A former middle-level credential reads only
