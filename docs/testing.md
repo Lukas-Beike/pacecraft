@@ -1,6 +1,6 @@
 # Testing and quality assurance
 
-The [Coach dialogue evaluation rubric](coach-dialogue-evaluation.md) and [executable tool coverage matrix](coach-tool-coverage.md) describe the current conversation and tool checks.
+The [Coach dialogue evaluation rubric](coach-dialogue-evaluation.md) and [executable tool coverage matrix](coach-tool-coverage.md) describe the in-app Coach's conversation and tool checks; the MCP surface is tested in `tests/test_mcp*.py`.
 
 The current HTTP route inventory is in [docs/api-routes.md](api-routes.md).
 

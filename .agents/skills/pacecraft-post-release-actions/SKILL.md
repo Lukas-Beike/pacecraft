@@ -31,7 +31,7 @@ planning a local test unit and moving a future unit. Both are
 no "Rückgängig" and a check would leave its change in production. Add them back
 here once that tool's turn is undoable.
 
-To check the script, run it against a disposable demo app: start it with
+To check the script, on the athlete's own host with a Docker engine (agents run no container, #4539) run it against a disposable demo app: start it with
 `powershell -ExecutionPolicy Bypass -File scripts/demo-container.ps1 -Name fixture-actions -Port 8093`,
 write the fixture password from the script header to a file in the system temp
 directory, pipe it to the script run against `http://127.0.0.1:8093`, and remove the

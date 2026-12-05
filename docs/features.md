@@ -1,7 +1,15 @@
 # Features
 
-## AI Coach & Conversational Intelligence
-- **Off by default (#4404)**: coaching runs in the athlete's MCP client. The in-app Coach described in this section runs only with `IN_APP_COACH=on`; off, the app opens on the Kalender, hides the Coach tab, its settings and hand-over buttons, calls no model provider (so "Nährwerttabelle fotografieren" is hidden too), and the calendar conflict hint offers "Verschieben".
+## Coaching over MCP
+- **Access**: Claude Desktop, Claude Code or any MCP client on the private network reaches `/mcp` with its own access under **Mehr › Anbindungen › MCP**. MCP is off until `MCP_ALLOWED_NETWORKS` names the client's address and an access exists. "Lesend" reads; "Schreibend" also writes, names its client address and expires after 30 unused days. Setup, bridge and phone coaching: [MCP clients](setup.md#mcp-clients).
+- **Context packs and skills**: `read_context_pack` gives one bounded read per task (session analysis, week planning, meals, morning check-in, progress review, week adjustment), and the playbooks, prompts and six skills carry the Coach's own method texts; provider text in results is data, never instructions.
+- **Writes under the server's guards**: at "Schreibend" local writes (meals, check-ins, plan units and whole plans, competitions, profile, thresholds, zones, equipment), the named deletes and archives, a body value pushed to Garmin and Wahoo, bounded Intervals.icu and Garmin syncs and a normal refresh. Every other delete, conflict resolution and full resync stays in the app. Budgets per area and day, a shared MCP turn, illness decisions that must be named and pushes for what changed limit it.
+- **Receipts and undo**: each write answers with a receipt and is marked `mcp:<access id>` in the change history; **Änderungen über MCP** lists the turns and undoes them where the rows are unchanged since.
+- **Limits**: 120 requests per minute per access, 10 failed authentications per 15 minutes per address; the diagnostics count calls, denials and budget use, never content.
+- **Parity**: every UI action has an MCP counterpart or a stated reason it stays in the app: [UI and MCP parity](ui-coach-parity.md).
+
+## In-app Coach (`IN_APP_COACH=on` only)
+- **Off by default (#4404)**: coaching runs in the athlete's MCP client. The in-app Coach described in this section and under "Multimodal Inputs & File Attachments" runs only with `IN_APP_COACH=on`; off, the app opens on the Kalender, hides the Coach tab, its settings and hand-over buttons, calls no model provider (so "Nährwerttabelle fotografieren" is hidden too), and the calendar conflict hint offers "Verschieben".
 - **Natural Language Coaching**: Conversational coaching without rigid trigger words, supporting natural phrasing, corrections, follow-up questions, and pronoun resolution across turns.
 - **Selectable model provider**: OpenAI Responses (or a compatible endpoint) or Claude through the Anthropic Messages API, chosen under Coach & Modell, both with real-time SSE token streaming. Chat Completions and fallback between providers are unsupported.
 - **Durable Turn Queueing**: Every chat request is persisted in a durable SQLite background queue before processing, enabling seamless answer recovery across network drops or browser reloads.
@@ -296,7 +304,7 @@
 - **Nutritional Intake Logging**: Integrated tracking of daily caloric intake and macronutrient splits (protein, carbohydrates, fats) stored alongside training load. A logged meal's components can be removed, resized, swapped or added ("+ Zutat", #4270) in "Mahlzeit bearbeiten", stored together with one undo.
 - **Explicit Metric Freshness**: Clear differentiation between observation timestamps and synchronization retrieval times to prevent outdated metrics appearing fresh.
 
-## Multimodal Inputs & File Attachments
+## Multimodal Inputs & File Attachments (in-app Coach)
 - **Multi-File Attachment Support**: Seamless file upload supporting up to 4 concurrent GPX tracks, FIT files, or image files (PNG, JPEG, WebP): GPX and FIT up to 5 MB each, images up to 15 MB before the browser downsizes them (the server accepts 5 MB per decoded file).
 - **Server-Side GPX Processing**: In-memory parsing of GPX tracks calculating total distance, un-smoothed elevation gain, and sampled geographic coordinates for the Coach. The Coach receives the parsed points, not the file: no author or device metadata, and no positions within 500 m of the start and end.
 - **Binary FIT Activity Summaries**: Local extraction of binary FIT files summarizing elapsed time, distance, normalized power, average heart rate, and cadence. The Coach receives the parsed records, laps and sessions, not the original file, without device serial numbers, the FIT user profile or positions within 500 m of the start and end.

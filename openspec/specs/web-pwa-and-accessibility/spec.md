@@ -7,7 +7,7 @@ Describe the private athlete-facing PWA shell, navigation, accessible controls, 
 ## Requirements
 
 ### Requirement: Hash navigation selects one semantic active view
-The client SHALL provide Coach, plan, nutrition, analysis, and more navigation with supported subroutes, an active-page indication, browser history, and focus transfer. Unknown hashes SHALL resolve to the Coach route.
+The client SHALL provide Coach, plan, nutrition, analysis, and more navigation with supported subroutes, an active-page indication, browser history, and focus transfer. Unknown hashes SHALL resolve to the Coach route with `IN_APP_COACH=on`, else to the Kalender, where `#coach` and `#more/coach` also open the Kalender and the connections (coach-conversation CC16).
 
 #### Scenario: Direct or back navigation
 - **WHEN** the athlete selects or returns to a recognized hash
@@ -15,7 +15,7 @@ The client SHALL provide Coach, plan, nutrition, analysis, and more navigation w
 
 #### Scenario: Keyboard shortcuts for the main views
 - **WHEN** the athlete presses Alt+1 to Alt+5 while no text field has focus and no dialog or popover menu is open
-- **THEN** Coach, Kalender, Analyse, Ernährung or Mehr opens as if its navigation item were selected; with Ctrl or AltGr, while typing or behind a dialog or menu nothing changes; the navigation items name their key in `aria-keyshortcuts`, and Mehr › App lists the keys in a collapsed "Tastenkürzel" section on screens at least 768 px wide.
+- **THEN** Coach (only with `IN_APP_COACH=on`; off, Alt+1 does nothing), Kalender, Analyse, Ernährung or Mehr opens as if its navigation item were selected; with Ctrl or AltGr, while typing or behind a dialog or menu nothing changes; the navigation items name their key in `aria-keyshortcuts`, and Mehr › App lists the keys in a collapsed "Tastenkürzel" section on screens at least 768 px wide.
 
 #### Scenario: Unsaved profile form
 - **WHEN** navigation would leave a dirty profile panel

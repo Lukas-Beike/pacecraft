@@ -81,8 +81,10 @@ step passes there or is named in its `FIXTURE_SKIPS` with the reason (#3067).
 Look at every screenshot yourself; a view can render an error state without a
 console error. Screenshots stay in the scratchpad and are never committed.
 
-To check a change to the walk before a release, walk a disposable demo app
-instead (#2689): start it with
+To check a change to the walk before a release, the athlete's own host with a
+Docker engine walks a disposable demo app instead (#2689); agents build no image and
+run no container (#4539), so elsewhere the walk runs only in CI's `Browser checks`
+(`e2e/ui-walk-fixture.spec.js`). On that host start it with
 `powershell -ExecutionPolicy Bypass -File scripts/demo-container.ps1 -Name fixture-walk -Port 8092`,
 write the fixture password from the script header to a scratchpad file, walk
 `http://127.0.0.1:8092`, and remove it with the same command plus `-Stop`. It

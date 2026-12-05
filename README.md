@@ -13,7 +13,7 @@ It is standalone software for a trusted LAN or private VPN (WireGuard, Tailscale
 5. Structured strength and run workouts, sent to the Garmin watch on request.
 6. Local performance methods M1-M14 (load, fitness/fatigue/form, critical power/speed, HRV, sleep, energy, early infection hint, running step test) with evidence cards.
 7. Analysis of running, cycling (each with its all-time records), strength, load and recovery over one period selector, with the history of each recurring route.
-8. Weather, air quality, pollen and external calendars shape what the Coach plans; the weather during each outdoor session adds a heat note to its analysis.
+8. Weather, air quality, pollen and external calendars enter adaptive replanning, plan notes and the context your MCP client reads; the weather during each outdoor session adds a heat note to its analysis.
 9. Nutrition diary with local food databases, saved meals and products with default times by meal type, direct editing of a meal's components, and Garmin energy use; weight and body fat are entered under Ernährung › Körper, not in the profile.
 10. Private by design: SQLCipher encryption, one athlete, installable and offline-capable PWA with an outbox for your own entries, privacy export and automatic verified backups.
 
@@ -31,7 +31,7 @@ docker run -d --name pacecraft --restart unless-stopped \
   ghcr.io/lukas-beike/pacecraft:latest
 ```
 
-Open `http://localhost:8090`, log in with `APP_PASSWORD`, and add the providers in their cards under **Mehr > Anbindungen**. Browsers need HTTPS for installation. Compose, Unraid and reverse-proxy examples: [docs/setup.md](docs/setup.md). Never run `docker rm -v`: `/data` holds the encrypted database.
+Open `http://localhost:8090`, log in with `APP_PASSWORD`, and add the providers in their cards under **Mehr > Anbindungen**. To coach, set `MCP_ALLOWED_NETWORKS` to your MCP client's address, restart, and create an access under **Mehr > Anbindungen > MCP** ([MCP clients](docs/setup.md#mcp-clients)); the OpenAI and Claude cards and the Coach tab appear only with `IN_APP_COACH=on`. Browsers need HTTPS for installation. Compose, Unraid and reverse-proxy examples: [docs/setup.md](docs/setup.md). Never run `docker rm -v`: `/data` holds the encrypted database.
 
 ## Configuration
 
@@ -77,7 +77,7 @@ Set variables in the container environment or a root `.env`; `DATA_DIR` and `TZ`
 | OpenAI | In-app Coach (Responses API), only with `IN_APP_COACH=on`. | [Configuration](docs/configuration.md) |
 | Claude (Anthropic) | In-app Coach as the selected alternative (Messages API), only with `IN_APP_COACH=on`. | [Configuration](docs/configuration.md) |
 | Open-Meteo, DWD, ICS feeds | Weather, air quality, pollen, calendar constraints. | [Synchronization](docs/synchronization.md) |
-| MCP clients | The Coach's read and local write tools, playbooks and skills for Claude Desktop, Claude Code or any MCP client on the private network. "Lesend" reads; "Schreibend" also writes, with bounded syncs and named deletes; other deletes stay in the app. | [MCP clients](docs/setup.md#mcp-clients) |
+| MCP clients | The Coach's read and local write tools, playbooks and skills for Claude Desktop, Claude Code or any MCP client on the private network. "Lesend" reads; "Schreibend" adds local writes, the named deletes and archives and bounded syncs; every other delete, conflict resolution and full resync stay in the app. | [MCP clients](docs/setup.md#mcp-clients) |
 
 Text and records from providers are untrusted data, never instructions.
 
@@ -102,7 +102,7 @@ Releases keep the athlete's encrypted database. Schema v26 (release 2.0.5, the f
 
 ## Medical disclaimer
 
-Pacecraft is a personal planning assistant, not a medical device. Recommendations and analytics come from AI models and heuristics. Stop at sharp pain, dizziness or signs of overtraining, and consult a physician before high-intensity training or when recovering from illness or injury.
+Pacecraft is a personal planning assistant, not a medical device. The app's own analytics are local methods; recommendations come from the AI model of your MCP client, or of the in-app Coach when it is on. Stop at sharp pain, dizziness or signs of overtraining, and consult a physician before high-intensity training or when recovering from illness or injury.
 
 ## License
 

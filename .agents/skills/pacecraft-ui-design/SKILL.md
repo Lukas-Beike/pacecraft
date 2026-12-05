@@ -29,7 +29,8 @@ plain JavaScript, athlete data, and local-action contracts; see
   ask through AskUserQuestion with the recommendation first. Each question asks
   one decision with its own mockup set, and every option answers only that
   decision (layout and density are separate questions, at most four per call).
-  For an app-style mockup, start the demo fixture (`scripts/demo-container.ps1`)
+  For an app-style mockup, start the demo fixture (`scripts/demo-container.ps1`,
+  only on the athlete's own host with a Docker engine: agents run no container, #4539)
   and run `node scripts/mockup_capture.mjs --url <demo> --route <view> --out
   <png in the scratchpad>`. A script piped in with `--inject - < part.js` draws the new part with the
   app's own helpers (`h`, `analysisChart`, `analysisChartGroup`) into a holder prepended to
