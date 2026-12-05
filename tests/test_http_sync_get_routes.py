@@ -241,6 +241,43 @@ class SyncGetRoutesTests(unittest.TestCase):
                 )
                 self.assertEqual(self.activities.step_test.call_count, step_tests)
 
+    def test_the_session_report_is_the_tools_and_never_fails_the_details(self) -> None:
+        # #4606: the details carry the report the Coach tool builds, only for a session.
+        tool = Mock()
+        tool.session_report.return_value = {"method": "session-report-v1", "checks": []}
+        routes = SyncGetRoutes(
+            self.queue_factory,
+            self.sync_state_factory,
+            self.activity_factory,
+            self.today,
+            -1,
+            session_report=lambda: tool,
+        )
+        self.activities.detail.side_effect = lambda *_a, **_k: {
+            "session": {"activity_id": "a1"}
+        }
+        handler = FakeHandler()
+        dispatch_route(routes, handler, "/api/activities/a1")
+        tool.session_report.assert_called_once_with("a1")
+        self.assertEqual(
+            {"method": "session-report-v1", "checks": []},
+            handler.responses[0][1]["session_report"],
+        )
+        tool.session_report.return_value = None
+        handler = FakeHandler()
+        dispatch_route(routes, handler, "/api/activities/a1")
+        self.assertNotIn("session_report", handler.responses[0][1])
+        tool.session_report.side_effect = RuntimeError("read")
+        handler = FakeHandler()
+        with self.assertLogs("intervals_coach", "WARNING") as logs:
+            dispatch_route(routes, handler, "/api/activities/a1")
+        self.assertEqual(200, handler.responses[0][0])
+        self.assertNotIn("session_report", handler.responses[0][1])
+        self.assertEqual(
+            ["WARNING:intervals_coach:session report unavailable: RuntimeError"],
+            logs.output,
+        )
+
 
 class _Snapshots:
     def latest_snapshot(self, _db: object) -> dict:

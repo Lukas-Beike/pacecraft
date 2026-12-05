@@ -98,6 +98,7 @@ class CoachContextServices:
 @dataclass(frozen=True)
 class CoachReadToolServices:
     read_service: Callable[[], CoachReadToolService]
+    activity_read_service: Callable[[], CoachActivityReadToolService]
 
 
 @dataclass(frozen=True)
@@ -421,7 +422,7 @@ def build_coach_read_tools(
             energy_view=ctx.nutrition.energy_view,
         )
 
-    return CoachReadToolServices(read_service)
+    return CoachReadToolServices(read_service, activity_read_service)
 
 
 def build_coach_proposals(

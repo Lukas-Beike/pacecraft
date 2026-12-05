@@ -260,6 +260,23 @@ The system SHALL serve, with the detail document of a run or ride that the calen
 
 Evidence: `backend/performance/planned_targets.py:planned_step_adherence`, `backend/performance/activity_read_service.py:ActivityAnalysisReadService.planned_adherence`, `backend/http_api/sync_get.py`, `public/activity-analysis.js`; `tests/test_planned_targets.py:PlannedStepAdherenceTests`, `tests/chart-golden.test.cjs`, `e2e/calendar-detail-pane.spec.js`.
 
+### Requirement: Session report findings in the session details
+The system SHALL serve the session report of `get_activity_details` (`session_report`) with the detail document, built by the same code as the tool's, and the session details SHALL show it as "Befunde" without the Coach; the report carries no streams, and a failing report never fails the details (#4606).
+
+#### Scenario: Notable checks lead
+- **WHEN** the report has notable checks
+- **THEN** the details list them first in the report's severity order, each with its German label, its value and unit, the threshold of its rule and its basis (`persönlich`, `Plan` or `fest`), with the rule in words behind an info button.
+
+#### Scenario: Ok and unknown checks
+- **WHEN** the report has ok, unknown or not applicable checks
+- **THEN** the ok checks are folded under "N Prüfungen ok", and every unknown or not applicable check shows its reason; facts without a verdict (such as the energy balance of the days before) show as rows.
+
+#### Scenario: Every id has a label
+- **WHEN** the report can emit a check or fact id
+- **THEN** the session details carry a German label for it, and a test compares the label set with the backend's registry of ids.
+
+Evidence: `backend/coach/activity_read_tools.py:CoachActivityReadToolService.session_report`, `backend/http_api/sync_get.py`, `backend/performance/session_report.py:FACT_IDS`, `public/activity-analysis.js`; `tests/test_coach_session_checks.py:SessionReportParityTests`, `tests/test_http_sync_get_routes.py`, `tests/test_session_report.py:FindingLabelTests`, `tests/activity-findings.test.cjs`, `e2e/activity-details.spec.js`.
+
 ### Requirement: Comparable earlier sessions
 The system SHALL set a run's or ride's execution against comparable earlier sessions of the last 84 days, read from each session's execution in the curve window, and report this session, the peers' median and the difference with peer count and temperatures; nothing is scored.
 

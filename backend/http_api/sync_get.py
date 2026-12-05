@@ -32,7 +32,10 @@ class SyncGetRoutes:
         session_corrections: Callable[[], Any] | None = None,
         full_resync: Callable[[], Any] | None = None,
         full_resync_providers: Mapping[str, str] | None = None,
+        session_report: Callable[[], Any] | None = None,
     ) -> None:
+        # The Coach tool's own activity read, which builds the session report (#4606).
+        self._session_report = session_report
         self._sync_job_queue_service = sync_job_queue_service
         self._sync_public_state_service = sync_public_state_service
         self._activity_read_service = activity_read_service
@@ -91,6 +94,12 @@ class SyncGetRoutes:
         and `quality`, or `not_reached`/`unknown` with `reason`; `stages`,
         `analysable_stages`, `artifact_share_pct`, `source`, `method`; `status` `no_rr`
         without a stored DFA-α1 window series),
+        `session_report` for a run or ride the report covers (#4606: the
+        report `get_activity_details` returns, built by the same code: `checks`
+        each with `id`, `title`, `value`, `unit`, `rule`, `threshold`, `basis`
+        `personal`, `plan` or `fixed`, `verdict` `ok`, `notable`, `unknown` or
+        `not_applicable`, `reason` and `severity`; `lead`, `notable`, `unknown`
+        and `facts`; no streams),
         and `session_bundle` (the session's provider copies and merge
         candidates; null when the session is not live).
 
@@ -133,11 +142,24 @@ class SyncGetRoutes:
         # Performance validation belongs to the Coach's complete context.
         payload.pop("activity_validation", None)
         session_id = (payload.get("session") or {}).get("activity_id")
+        report = self._report(session_id)
+        if report is not None:
+            payload["session_report"] = report
         if self._session_corrections is not None and session_id:
             payload["session_bundle"] = self._session_corrections().bundle(
                 str(session_id)
             )
         handler.send_json(200, payload)
+
+    def _report(self, session_id: Any) -> dict[str, Any] | None:
+        """The session report `get_activity_details` returns, never failing the details."""
+        if self._session_report is None or not session_id:
+            return None
+        try:
+            return self._session_report().session_report(str(session_id))
+        except Exception as exc:  # noqa: BLE001 - the report is optional; never fail the details
+            _LOGGER.warning("session report unavailable: %s", type(exc).__name__)
+            return None
 
     def _job(self, handler: Any, request: RouteRequest) -> None:
         """Result of one sync job.

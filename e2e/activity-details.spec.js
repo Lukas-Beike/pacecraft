@@ -318,6 +318,51 @@ test("@responsive calendar details chart running dynamics per second and retry a
   await expect(details.locator(".error-state")).toHaveCount(0);
 });
 
+test("@responsive the session details show the Befunde of the session report without the Coach (#4606)", async ({ page }) => {
+  const check = (id, verdict, extra) => ({ id, title: id, value: null, unit: null, verdict, basis: "fixed", severity: 0, ...extra });
+  const report = {
+    method: "session-report-v1",
+    checks: [
+      check("decoupling", "notable", { value: { decoupling_pct: 7.8 }, unit: "%", rule: "Zweite gegen erste Hälfte, pro Herzschlag", threshold: 5, basis: "personal", severity: 38 }),
+      check("heart_rate_cap", "ok", { value: { time_above_cap_pct: 4 }, unit: "%", threshold: 10, basis: "plan" }),
+      check("steadiness", "ok", { value: { gap_cv_pct: 2.1 }, unit: "%", threshold: 4, basis: "personal" }),
+      check("wind", "unknown", { reason: "Kein Gegenwindwert (kein eigener Track)." }),
+    ],
+    notable: ["decoupling"],
+    lead: ["decoupling"],
+    unknown: ["wind"],
+    facts: [{ id: "energy_before", value: { mean_balance_kcal: -120, reason: null } }],
+  };
+  await page.route(/\/api\/activities\//, (route) => route.fulfill({ json: {
+    session: { activity_id: "act_report", sport: "run" },
+    metrics: {},
+    streams: { time_s: [0, 1, 2], channels: { heart_rate_bpm: { values: [140, 141, 142] } } },
+    session_report: report,
+    detail_data: { providers: [] },
+  } }));
+  await page.goto("/#plan/overview");
+  await expect(page.locator("#appShell")).toBeVisible();
+  await page.waitForFunction(() => state.initialStateLoaded);
+  await renderCalendarSessions(page, [{ id: "act_report", name: "Synthetic report run", sport: "run", started_at_local: "2026-10-17T07:00:00", moving_duration_s: 300 }]);
+  const details = await openSessionDetails(page, "Synthetic report run");
+  const section = details.getByRole("region", { name: "Befunde" });
+  await expect(section.locator("li[data-band=poor]")).toContainText("Aerobe Entkopplung · 7,8 % · Regel ≤ 5 %");
+  await expect(section.locator("li[data-band=poor] .source-chip")).toHaveText("persönlich");
+  await expect(section.locator("li[data-band=poor] .activity-adherence-share")).toHaveText("auffällig");
+  // The rule in words opens in place behind its button.
+  await section.getByRole("button", { name: "Aerobe Entkopplung: Regel" }).click();
+  await expect(section.getByText("Zweite gegen erste Hälfte, pro Herzschlag")).toBeVisible();
+  // The ok checks stay folded until opened.
+  const folded = section.locator("details.training-focus-details");
+  await expect(folded.locator("summary")).toHaveText("2 Prüfungen ok");
+  await expect(folded.locator("li[data-band=good]").first()).toBeHidden();
+  await folded.locator("summary").click();
+  await expect(folded.locator("li[data-band=good]")).toHaveCount(2);
+  await expect(section.locator("li[data-band=none]")).toContainText("Wind (geschätzt) · Kein Gegenwindwert (kein eigener Track).");
+  await expect(section.locator("dl > div").filter({ hasText: "Energie vorher" })).toContainText("Ø −120 kcal Bilanz");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+});
+
 test("@responsive calendar details chart the breathing rate and show Garmin's lap GAP beside the pace", async ({ page }) => {
   const times = Array.from({ length: 20 }, (_, index) => index * 15);
   const lap = (index, gap) => ({ index, start_offset_s: index * 150, end_offset_s: index * 150 + 150, distance_m: 500, avg_speed_mps: 3.2, avg_grade_adjusted_speed_mps: gap });

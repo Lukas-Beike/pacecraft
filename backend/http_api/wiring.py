@@ -518,6 +518,7 @@ def _read_routes(
             athlete.session_corrections,
             ctx.provider_resync.full_resync_service,
             dict(DEFAULT_PROVIDER_REGISTRY.full_resync_routes()),
+            lambda: ctx.coach_read_tools.activity_read_service(),
         ),
         StateEventsGetRoutes(
             session_auth_service,
