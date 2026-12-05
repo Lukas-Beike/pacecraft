@@ -1100,7 +1100,9 @@ function controlRunTemperature(point) {
 function controlRunRow(point, band) {
   const banded = point.band_pace_s_per_km != null && band;
   const pace = point.band_pace_s_per_km ?? point.avg_pace_s_per_km;
-  const context = banded ? `bei ${band[0]}–${band[1]} bpm` : (point.avg_hr_bpm == null ? "" : `Ø ${Math.round(point.avg_hr_bpm)} bpm`);
+  let context = "";
+  if (banded) context = `bei ${band[0]}–${band[1]} bpm`;
+  else if (point.avg_hr_bpm != null) context = `Ø ${Math.round(point.avg_hr_bpm)} bpm`;
   return h("li", null, h("time", { dateTime: point.date || null }, controlRunDay(point.date)),
     h("span", null, pace == null ? "–" : [h("b", null, AppFormat.clock(pace)), " /km"], context && " ", h("span", "control-run-hr", context)),
     h("span", "control-run-t", controlRunTemperature(point)));
@@ -1119,7 +1121,8 @@ function controlRunChart(group, title) {
   const [first, last] = [Math.min(...days), Math.max(...days)];
   const x = (day) => (last === first ? (left + right) / 2 : left + ((day - first) / (last - first)) * (right - left));
   const [band, change] = [group.heart_rate_band_bpm, shown.length > 1 ? `, von ${AppFormat.clock(paces[0])} auf ${AppFormat.clock(paces.at(-1))} pro Kilometer` : `, ${AppFormat.clock(paces[0])} pro Kilometer`];
-  const svg = svgNode("svg", { class: "control-run-chart", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `Pace der Kontrolläufe ${title}${band ? ` bei ${band[0]} bis ${band[1]} Schlägen pro Minute` : ""}${change}` });
+  const bandLabel = band ? " bei " + band[0] + " bis " + band[1] + " Schlägen pro Minute" : "";
+  const svg = svgNode("svg", { class: "control-run-chart", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `Pace der Kontrolläufe ${title}${bandLabel}${change}` });
   svg.append(svgNode("text", { class: "analysis-axis-unit control-run-y", x: left - 6, y: 4 }, "/km"));
   const step = [5, 10, 15, 30, 60].find((candidate) => span / candidate <= 3) ?? 120;
   for (let tick = Math.ceil(lo / step) * step; tick <= lo + span; tick += step) {
