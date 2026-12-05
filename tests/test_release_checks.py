@@ -133,7 +133,7 @@ class ReleaseDispatchTests(unittest.TestCase):
         self.assertIn(f"ok release {V} published", out)
         self.assertIn("ok publish run 9 success", out)
         self.assertIn(f"next: release {V} is published", out)
-        self.assertNotIn("note:", out)  # the version was named
+        self.assertNotIn("newest version PR", out)  # the version was named
         for call in calls:
             self.assertNotIn("merge", call[1:3])
 
@@ -149,6 +149,9 @@ class ReleaseDispatchTests(unittest.TestCase):
             "`dispatch`",
             out,
         )
+        # Nothing exists yet: a dispatch that never ran is told apart by the run list.
+        code, out, _ = follow("--version", V, prs=[])
+        self.assertIn("shows no active run, nothing was dispatched", out)
         open_version = dict(VERSION_PR, state="OPEN")
         code, out, _ = follow("--version", V, prs=[open_version])
         self.assertIn("next: waiting for version PR #1 OPEN; resume with `python", out)
@@ -157,7 +160,7 @@ class ReleaseDispatchTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("failed promotion PR #2 CLOSED", out)
         self.assertIn("next: fix promotion PR #2 CLOSED, then rerun", out)
-        self.assertIn("never dispatch again", out)
+        self.assertIn(f"do not dispatch {V} again", out)
         failed_run = {"databaseId": 9, "status": "completed", "conclusion": "failure", "headBranch": V, "url": "u"}  # fmt: skip
         code, out, _ = follow("--version", V, prs=[VERSION_PR], publish=[failed_run])
         self.assertEqual(code, 1)
@@ -229,10 +232,17 @@ class ReleaseDispatchTests(unittest.TestCase):
         self.assertEqual((code, out, len(calls)), (2, "", 1))
 
     def test_follow_finds_the_version_from_the_newest_version_pr(self):
-        code, out, _ = follow("--since", "2026-11-11T09:00:00Z", prs=[VERSION_PR])
+        published = {
+            "prs": [VERSION_PR, PROMOTION_PR],
+            "release": {"tagName": V, "isDraft": False, "targetCommitish": "abc123"},
+            "publish": [{"databaseId": 9, "status": "completed", "conclusion": "success", "headBranch": V, "url": "u"}],
+        }  # fmt: skip
+        code, out, _ = follow("--since", "2026-11-11T09:00:00Z", **published)
         self.assertIn("ok version PR #1 MERGED", out)
-        # Without --version the newest version PR is followed, and says so (#4572).
-        self.assertIn(f"note: {V} is the newest version PR", out)
+        # Without --version the newest version PR is followed; a published one is
+        # not read as "done" for a newer release without a version PR yet (#4572).
+        self.assertIn(f"next: {V} is the newest version PR and it is published", out)
+        self.assertNotIn("nothing more to do", out)
         code, out, _ = follow("--since", "2026-11-12T00:00:00Z", prs=[VERSION_PR])
         self.assertEqual(code, 3)
         self.assertIn("none found yet", out)

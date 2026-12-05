@@ -26,13 +26,12 @@ and not quiet within it exits 3.
 picks the next patch; a taken `--version` exits 1 at once, naming the next free one, #4369)
 and prints the run. `follow` prints one line per link: version PR, promotion PR to `main`, the
 GitHub Release, and the `Test and publish container image` run, then a `next:` line. It reads
-only GitHub: after a host restart rerun `follow --version <X> --wait` alone, never
-`dispatch` (a release in flight cannot be dispatched twice, #4572). Once the version PR merged,
-`contains #a #b` lists the PRs merged after the previous version PR, so a late merge that
-missed the release shows. Exit 0 published, 1 a link failed (a PR closed unmerged, or the
+only GitHub: note the version or the printed `--since`, and after a host restart rerun
+`follow` with it, never `dispatch` (a release in flight cannot be dispatched twice, #4572). Once the version PR merged,
+`contains #a #b` lists the PRs merged after the previous version PR, so a late merge shows. Exit 0 published, 1 a link failed (a PR closed unmerged, or the
 promotion merged and its Daily release run failed: the line names the run and `gh run
 rerun <id> --failed`, #4264), 3 still in progress, 2 bad input or a failed `gh` call. A
-transient GitHub error (HTTP 5xx, a timeout) is retried, then `pending GitHub unavailable`, exit 3 (#3345).
+transient GitHub error (5xx, timeout) is retried, then `pending GitHub unavailable`, exit 3 (#3345).
 
 A release that must ship alone (a schema release) runs under a merge freeze: the
 orchestrator sets it with `gh variable set MERGE_FREEZE --body "<reason>, only #<release PR>"`
