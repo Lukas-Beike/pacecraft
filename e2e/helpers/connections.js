@@ -2,9 +2,11 @@
 
 const { expect } = require("@playwright/test");
 
-const CONNECTIONS = Object.freeze(["garmin", "wahoo", "intervals", "openai", "yazio", "calendar", "weather"]);
+// The OpenAI card belongs to the in-app Coach and is hidden while it is off, as in production (#4598);
+// a Coach spec names it: expandConnections(page, ["openai"]).
+const CONNECTIONS = Object.freeze(["garmin", "wahoo", "intervals", "yazio", "calendar", "weather"]);
 
-// Opens the named provider cards in Mehr › Anbindungen (all of them by default).
+// Opens the named provider cards in Mehr › Anbindungen (all but the Coach's by default).
 async function expandConnections(page, providers = CONNECTIONS) {
   await expect(page.locator('[data-more-segment-panel="connections"]')).toBeVisible();
   for (const provider of providers) {
@@ -14,4 +16,12 @@ async function expandConnections(page, providers = CONNECTIONS) {
   }
 }
 
-module.exports = { expandConnections };
+// Opens Mehr › Anbindungen with one provider card expanded and its credential form shown.
+async function openCredentials(page, provider) {
+  await page.goto("/#more/connections");
+  await expect(page.locator("#appShell")).toBeVisible();
+  await expandConnections(page, [provider]);
+  await expect(page.locator(`#cred-form-${provider}`)).toBeVisible();
+}
+
+module.exports = { expandConnections, openCredentials };

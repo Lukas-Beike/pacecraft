@@ -42,27 +42,11 @@ test("@responsive compact calendar week shows one week, groups repeats and keeps
   await expect(page.locator(".planned-badge.is-conflict, .planned-badge.is-marker")).toHaveCount(0);
   const conflict = planned.locator("xpath=..").locator(".planned-conflict");
   await expect(conflict).toContainText("Ein Termin an diesem Tag erlaubt kein Training");
-  await expect(conflict.getByRole("button")).toHaveCount(1);
-  await expect(conflict.getByRole("button")).toHaveText("Mit Coach besprechen");
-  const result = await conflict.evaluate((element) => {
-    let sent = null;
-    const original = globalThis.askCoach;
-    const wasOpen = element.closest(".planned-card").querySelector("details").open;
-    globalThis.askCoach = (text) => { sent = text; };
-    element.querySelector("button").click();
-    globalThis.askCoach = original;
-    return { sent, toggled: element.closest(".planned-card").querySelector("details").open !== wasOpen };
-  });
-  // The message names the session by date, sport and duration only; the stored name never becomes Coach input.
-  expect(result.sent).toMatch(/^Die geplante Einheit am .+ \(Laufen, 40 min\) kollidiert mit: Kein Training\. Schlage eine Anpassung vor\.$/);
-  expect(result.sent).not.toContain("Ignoriere");
-  expect(result.toggled).toBe(false);
-  // #4404: with the in-app Coach off the hint keeps its text and moves the unit: it opens the card's day strip.
+  // #4404: with the in-app Coach off (the fixture's default) the hint keeps its text and moves the unit: it opens the card's day strip.
+  // The Coach-on hint, "Mit Coach besprechen", is checked in coach-handoff.spec.js.
   await page.evaluate(() => {
-    state.data.coach = { in_app: false };
     // A stored local unit carries its version; only such a unit has the day strip.
     for (const entry of state.data.training_calendar) if (entry.conflicts?.length) Object.assign(entry, { local_id: entry.local_id || entry.id, payload_hash: entry.payload_hash || "synthetic-hash" });
-    applyCoachSwitch(state.data);
     renderPlanned(state.data.training_calendar);
   });
   const moved = page.locator(`.planned-day[data-date="${days.next}"] .planned-card`).filter({ has: page.locator(".planned-conflict") });
@@ -73,7 +57,6 @@ test("@responsive compact calendar week shows one week, groups repeats and keeps
   const strip = page.locator('.planned-move-group > button[aria-expanded="true"]').filter({ visible: true });
   await expect(strip).toHaveCount(1);
   await expect(strip).toBeFocused();
-  await page.evaluate(() => { state.data.coach = { in_app: true }; applyCoachSwitch(state.data); renderPlanned(state.data.training_calendar); });
   const note = page.locator(`.planned-day[data-date="${days.next}"] .planned-day-calendar`);
   await expect(note).toHaveText("📅 Kalender: Arzt · 09:00 · Kein Training");
   const colours = await note.evaluate((element) => [getComputedStyle(element).color, getComputedStyle(document.querySelector(".planned-week-summary")).color]);
@@ -267,7 +250,7 @@ test("@responsive the Monat switch shows the month grid and the calendar returns
   // Entering the calendar again always opens the week view.
   await page.locator(".planned-view-switch [data-view='month']").click();
   await page.evaluate(async () => {
-    await AppRouter.navigate("coach", { historyMode: "replace" });
+    await AppRouter.navigate("nutrition", { historyMode: "replace" });
     await AppRouter.navigate("plan/overview", { historyMode: "push" });
   });
   await expect(page.locator(".planned-month")).toHaveCount(0);
@@ -490,9 +473,10 @@ test("@responsive an opened session shows its zone key, one accent action and on
   await setEntryOpen(card, true);
   await expect(card.locator(".planned-detail-profile + .planned-zone-legend")).toHaveText("Z1Z4");
   const actions = card.locator(".planned-activity-actions").last();
-  await expect(actions.getByRole("button", { name: "Mit Coach besprechen" })).toHaveClass(/push-button/);
+  // The fixture runs with the in-app Coach off: its hand-over button, the accent action, is hidden then and is
+  // checked in coach-handoff.spec.js.
   await expect(actions.getByRole("button", { name: "Feedback" })).not.toHaveClass(/push-button/);
-  await expect(actions.getByRole("button")).toHaveText(["Mit Coach besprechen", "Alle Details", "Feedback"]);
+  await expect(actions.getByRole("button")).toHaveText(["Alle Details", "Feedback"]);
   await expect(card.locator(".planned-activity-more")).toHaveCount(0);
   await expect(card.getByRole("button", { name: "Einheit schließen" })).toHaveCount(0);
   await expect(card.getByLabel("Art der Einheit")).toHaveCount(0);

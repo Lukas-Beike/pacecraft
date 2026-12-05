@@ -43,8 +43,8 @@ test("@responsive the profile sections start closed in their new order, zones be
   await expect(sections.nth(4).locator('[name="first_threshold_hr"]')).toHaveCount(0);
   // Opening the profile again closes what was open.
   await sections.first().locator(":scope > summary").click();
-  await page.evaluate(() => { location.hash = "#coach"; });
-  await expect(page.locator("#chatPanel")).toHaveClass(/active/);
+  await page.evaluate(() => { location.hash = "#plan/overview"; });
+  await expect(page.locator("#workoutsPanel")).toHaveClass(/active/);
   await page.evaluate(() => { location.hash = "#more/profile"; });
   await expect(sections.first()).not.toHaveAttribute("open", "");
 });

@@ -65,4 +65,17 @@ test("attachments stay with their own queued message", async ({ page }) => {
     ["First route", "first.gpx"], ["Second route", "second.gpx"],
   ]);
 });
+
+test("@responsive a small undecodable image falls back to attachment and allows a valid image afterwards", async ({ page }) => {
+  const validPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  await page.goto("/");
+  await expect(page.locator("#appShell")).toBeVisible();
+  await page.evaluate(() => jumpToLatestMessages());
+  await page.locator("#attachmentInput").setInputFiles({ name: "broken.png", mimeType: "image/png", buffer: Buffer.from("not an image") });
+  await expect(page.locator("#chatAttachments")).toContainText("broken.png");
+  await expect(page.locator("#sendButton")).toBeEnabled();
+  await page.locator("#attachmentInput").setInputFiles({ name: "label.png", mimeType: "image/png", buffer: validPng });
+  await expect(page.locator("#chatAttachments")).toContainText("label.png");
+  await expect(page.locator("#sendButton")).toBeEnabled();
+});
 });

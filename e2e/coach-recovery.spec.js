@@ -1,0 +1,115 @@
+// Fixture: in-app Coach on (#4598).
+const { test, expect } = require("@playwright/test");
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#loginDialog")).toBeHidden();
+  await page.waitForFunction(() => state.initialStateLoaded);
+});
+
+test("queued unsent text protects reload without browser persistence", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    queueChatMessage("Synthetic queued draft", "queue");
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return { guarded: hasUnsavedChanges(), prevented: event.defaultPrevented,
+      stored: JSON.stringify({ ...localStorage, ...sessionStorage }).includes("Synthetic queued draft") };
+  });
+  expect(result).toEqual({ guarded: true, prevented: true, stored: false });
+});
+
+test("cancel before stream identity is retained for the matching operation", async ({ page }) => {
+  await page.evaluate(() => {
+    window.cancelCalls = [];
+    const original = window.fetch.bind(window);
+    window.fetch = (url, options) => {
+      if (url === "/api/chat/stream") return Promise.resolve(new Response(new ReadableStream({ start(controller) { window.chatController = controller; } })));
+      if (url === "/api/chat/cancel") { window.cancelCalls.push(JSON.parse(options.body)); return Promise.resolve(new Response('{"status":"cancelling"}')); }
+      return original(url, options);
+    };
+    state.busy = true;
+    void requestCoachResponse("Synthetic delayed acceptance");
+  });
+  await page.evaluate(() => cancelChat());
+  expect(await page.evaluate(() => state.chatRequest.cancelRequested)).toBe(true);
+  await page.evaluate(() => {
+    window.chatController.enqueue(new TextEncoder().encode('event: started\ndata: {"operation_id":"synthetic-delayed"}\n\n'));
+  });
+  await expect.poll(() => page.evaluate(() => window.cancelCalls)).toEqual([{ operation_id: "synthetic-delayed" }]);
+  await page.evaluate(() => window.chatController.close());
+});
+
+test("a missing acceptance receipt leaves a recoverable failed message", async ({ page }) => {
+  await page.evaluate(async () => {
+    const original = window.fetch.bind(window);
+    window.fetch = (url, options) => {
+      if (String(url).startsWith("/api/chat/receipt")) return Promise.resolve(new Response('{"error":"Missing"}', { status: 404 }));
+      if (url === "/api/chat/status") return Promise.resolve(new Response('{"status":"idle"}'));
+      return original(url, options);
+    };
+    state.chatRequest = { phase: "recovering", clientTurnId: "never-accepted", message: "Synthetic offline draft" };
+    state.chatStream = null;
+    state.busy = true;
+    state.chatStatusPollInFlight = null;
+    await pollChatStatus();
+  });
+  await expect(page.locator(".message-error").filter({ hasText: "nicht angenommen" })).toBeVisible();
+  expect(await page.evaluate(() => state.busy)).toBe(false);
+});
+
+test("cross-tab reset removes the old authoritative history", async ({ page }) => {
+  await page.evaluate(async () => {
+    const original = window.fetch.bind(window);
+    window.fetch = (url, options) => String(url).startsWith("/api/chat/history")
+      ? Promise.resolve(new Response('{"messages":[],"generation":"synthetic-new-chat","next_cursor":null}')) : original(url, options);
+    state.data.messages_generation = "synthetic-old-chat";
+    state.data.messages = [{ id: 123456, role: "assistant", content: "Deleted synthetic message" }];
+    await loadChatHistoryFresh();
+  });
+  expect(await page.evaluate(() => state.data.messages)).toEqual([]);
+});
+
+test("chat reset clears a recovered busy state", async ({ page }) => {
+  await page.evaluate(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = (url, options) => url === "/api/chat/reset"
+      ? Promise.resolve(new Response('{"status":"ok","generation":"synthetic-reset"}')) : original(url, options);
+    state.busy = true;
+    state.chatRequest = { phase: "recovering" };
+    void resetCoachChat();
+  });
+  await page.locator("#confirmationDialogAccept").click();
+  await expect.poll(() => page.evaluate(() => ({ busy: state.busy, request: state.chatRequest }))).toEqual({ busy: false, request: null });
+});
+
+test("cross-tab reset retains a new turn already accepted in the new history", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const original = window.fetch.bind(window);
+    window.fetch = (url, options) => String(url).startsWith("/api/chat/history")
+      ? Promise.resolve(new Response(JSON.stringify({ messages: [{ id: 200, role: "user", content: "New request", client_turn_id: "new-turn" }], generation: "new-generation", next_cursor: null })))
+      : original(url, options);
+    state.data.messages_generation = "old-generation";
+    state.data.messages = [{ id: 100, role: "assistant", content: "Deleted old reply" }, { role: "user", content: "New request", client_turn_id: "new-turn", optimistic: true }];
+    state.chatRequest = { phase: "recovering", clientTurnId: "new-turn", message: "New request" };
+    await loadChatHistoryFresh();
+    return { ids: state.data.messages.map((message) => message.id), turn: state.chatRequest?.clientTurnId };
+  });
+  expect(result).toEqual({ ids: [200], turn: "new-turn" });
+});
+
+test("cross-tab reset retains a rejected unsent draft and its recovery action", async ({ page }) => {
+  await page.evaluate(async () => {
+    const original = window.fetch.bind(window);
+    window.fetch = (url, options) => String(url).startsWith("/api/chat/history")
+      ? Promise.resolve(new Response('{"messages":[],"generation":"new-generation","next_cursor":null}'))
+      : original(url, options);
+    state.data.messages_generation = "old-generation";
+    state.data.messages = [{ id: 100, role: "assistant", content: "Deleted old reply" }];
+    state.rejectedMessages = [{ role: "user", content: "Unsent rejected draft", client_turn_id: "rejected-turn", error: "Synthetic rejection" }];
+    await loadChatHistoryFresh();
+  });
+  await expect(page.locator("#messages")).not.toContainText("Deleted old reply");
+  await expect(page.locator("#messages")).toContainText("Unsent rejected draft");
+  await page.getByRole("button", { name: "Als Entwurf übernehmen" }).click();
+  await expect(page.locator("#messageInput")).toHaveValue("Unsent rejected draft");
+});

@@ -2,6 +2,7 @@
 const { test, expect } = require("./helpers/today");
 const AxeBuilder = require("@axe-core/playwright").default;
 const { waitForSettledState } = require("./helpers/settled-state");
+const { showPauseDays } = require("./helpers/calendar");
 
 // Routes miss requests that pass through the service worker's fetch listener; this spec
 // does not test the worker, so it is blocked and every route applies (#3842).
@@ -160,17 +161,9 @@ test("@responsive the shared calendar without an address says what to do and ref
   await expect(page.locator("#externalCalendarSyncButton")).toBeDisabled();
 });
 
-test("@responsive a pause day names its end and hands the way back to the Coach (#3932 K-03)", async ({ page }) => {
-  await page.goto("/#plan/overview");
-  await expect(page.locator("#appShell")).toBeVisible();
-  await waitForSettledState(page);
-  await page.evaluate(() => {
-    const today = timezoneDateKey(AppState.state.data?.profile?.timezone, new Date());
-    AppState.state.data.garmin = { ...AppState.state.data.garmin, configured: true };
-    AppState.state.data.daily_planning_context = [today, addDateKey(today, 1), addDateKey(today, 2)].map((date) => ({ date, day_status: "pause", checkin: { illness: "Schnupfen" } }));
-    renderPlanned([]);
-  });
-  const day = page.locator(".planned-day.is-today");
-  await expect(day.locator(".planned-day-day-status")).toContainText(/Trainingspause bis /);
-  await expect(day.getByRole("button", { name: "Mit Coach besprechen" })).toBeVisible();
+// With the in-app Coach off (the fixture's default) the way back to the Coach is not offered; coach-handoff.spec.js
+// checks it with the Coach on.
+test("@responsive a pause day names its end and offers no way back to the Coach (#3932 K-03)", async ({ page }) => {
+  const day = await showPauseDays(page);
+  await expect(day.getByRole("button", { name: "Mit Coach besprechen" })).toHaveCount(0);
 });
