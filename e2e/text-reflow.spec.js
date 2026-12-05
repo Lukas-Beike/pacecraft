@@ -69,7 +69,7 @@ test("@responsive pages do not scroll horizontally at 200 % text size", async ({
 // #3935 X-01: at 200 % text on the phone no control is cut off, runs past the edge or breaks inside a word
 // that would fit on its own line. The check reads boxes, not pixels, so a hidden clip is found too.
 const WHOLE_SCREENS = [
-  "more/appearance", "more/profile", "more/equipment", "more/connections", "more/coach", "more/operations",
+  "more/app", "more/profile", "more/equipment", "more/connections", "more/coach", "more/operations",
   "plan/season", "nutrition/products", "nutrition/diary", "analysis/records",
 ];
 
