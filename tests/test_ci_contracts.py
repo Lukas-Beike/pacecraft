@@ -890,36 +890,60 @@ class WorkflowSourceTests(unittest.TestCase):
 
 
 class CodexReviewWorkflowTests(unittest.TestCase):
-    def test_dependabot_automerge_is_limited_to_develop(self):
+    def test_dependabot_automerge_is_armed_from_trusted_develop_code(self):
+        # #4577: GitHub blocks pull_request_target on public repositories by
+        # default (2026-12-02), so no workflow may use it; the auto-rebase job
+        # arms Dependabot PRs instead, from develop's copy.
         root = Path(__file__).resolve().parents[1]
-        workflow = (root / ".github/workflows/dependabot-automerge.yml").read_text(
-            encoding="utf-8"
+        workflows = root / ".github/workflows"
+        self.assertFalse((workflows / "dependabot-automerge.yml").exists())
+        for path in [*workflows.glob("*.yml"), *workflows.glob("*.yaml")]:
+            code = "\n".join(
+                line
+                for line in path.read_text(encoding="utf-8").splitlines()
+                if not line.lstrip().startswith("#")
+            )
+            with self.subTest(workflow=path.name):
+                self.assertNotIn("pull_request_target", code)
+        workflow = (workflows / "auto-rebase-squash.yml").read_text(encoding="utf-8")
+        arm = workflow.split("- name: Arm squash auto-merge for Dependabot", 1)[
+            1
+        ].split("- name: Rebase eligible pull requests", 1)[0]
+        # The whole selection, so a widened filter or an `or` fails: Dependabot
+        # author, this repository, base develop, no draft, no `hold` label.
+        self.assertEqual(1, arm.count("gh pr list"))
+        selection = (
+            "              --base develop \\\n"
+            "              --state open \\\n"
+            "              --author app/dependabot \\\n"
         )
+        self.assertIn(selection, arm)
         self.assertIn(
-            "github.event.pull_request.user.login == 'dependabot[bot]'", workflow
+            "                .[]\n"
+            "                | select(.isCrossRepository == false)\n"
+            '                | select(.headRefName | startswith("dependabot/"))\n'
+            '                | (.isDraft or (([.labels[].name] | index("hold")) != null)) as $held\n'
+            "                | if .autoMergeRequest == null and ($held | not) then\n"
+            '                    [.number, .headRefOid, "arm"]\n'
+            "                  elif .autoMergeRequest != null and $held then\n"
+            '                    [.number, .headRefOid, "disarm"]\n'
+            "                  else empty end\n"
+            "                | @tsv\n",
+            arm,
         )
-        self.assertIn("github.event.pull_request.base.ref == 'develop'", workflow)
-        self.assertIn(
-            "github.event.pull_request.head.repo.full_name == github.repository",
-            workflow,
-        )
-
-    def test_dependabot_automerge_security_and_major_updates(self):
-        root = Path(__file__).resolve().parents[1]
-        workflow = (root / ".github/workflows/dependabot-automerge.yml").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("permissions: {}", workflow)
-        # Stays on pull_request_target (#3277): under pull_request a Dependabot run
-        # gets no Actions secrets, so the release app token could not be created;
-        # the job checks out nothing and runs no pull-request code.
-        self.assertIn("pull_request_target:", workflow)
-        self.assertIn("--auto --squash", workflow)
-        self.assertNotIn("actions/checkout", workflow)
+        # `--auto --squash` guarded by the head that was read; the release app
+        # is exempt from the Gitar ruleset, as it was; no admin merge, no PR code.
+        self.assertIn('command=(--auto --squash --match-head-commit "$head_sha")', arm)
+        # The one other merge command only turns auto-merge off for a held PR.
+        self.assertIn("command=(--disable-auto)", arm)
+        self.assertEqual(1, workflow.count("gh pr merge"))
+        self.assertEqual(1, workflow.count("--auto --squash"))
         self.assertNotIn("--admin", workflow)
-        self.assertNotIn("update-type", workflow)
-        self.assertIn("steps.release-app-token.outputs.token", workflow)
-        self.assertNotIn("secrets.GITHUB_TOKEN", workflow)
+        for fetch in ("actions/checkout@", "gh pr checkout", "git fetch"):
+            self.assertNotIn(fetch, arm)
+        self.assertIn("steps.branch-app-token.outputs.token", arm)
+        # A scheduled run only warns when arming fails; a push run fails.
+        self.assertIn('[[ "$SCHEDULED" != "true" ]]', arm)
 
     def test_dependabot_tool_bumps_align_the_baseline_without_running_pr_code(self):
         root = Path(__file__).resolve().parents[1]
@@ -927,7 +951,7 @@ class CodexReviewWorkflowTests(unittest.TestCase):
             encoding="utf-8"
         )
         align = workflow.split("- name: Align quality baseline", 1)[1].split(
-            "- name: Rebase eligible pull requests", 1
+            "- name: Arm squash auto-merge for Dependabot", 1
         )[0]
         self.assertIn("branches:\n      - develop", workflow)
         self.assertIn("schedule:\n    - cron: '*/10 * * * *'", workflow)
