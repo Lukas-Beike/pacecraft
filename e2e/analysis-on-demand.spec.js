@@ -210,7 +210,8 @@ test("@responsive Analyse shows the pace at heart rate and recurring sessions af
   await expect(pace.locator("svg circle[data-series='0']")).toHaveCount(RUN_DAYS.length);
   await expect(pace.locator("svg .analysis-axis-unit")).toHaveText("min/km · schneller oben");
   await pace.getByRole("button", { name: "Erklärung zu Pace bei 145 bpm" }).click();
-  await expect(pace.locator(".analysis-info-tooltip")).toContainText("Quelle: Garmin");
+  // The card's own info note; each point has its own tooltip beside it.
+  await expect(pace.locator(".analysis-info-tooltip[role='note']")).toContainText("Quelle: Garmin");
   await expect(running.getByRole("heading", { name: /5 × 1000 m @ 4:10 \/km/ })).toContainText("Garmin");
   await expect(running.locator("tbody tr").first()).toHaveText(/14\.11\.2026\s*4:06 \/km · Abfall 1,1 %/);
   await expect(page.locator("#cyclingRecurringSessions")).toBeHidden();
