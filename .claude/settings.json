@@ -52,8 +52,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "& (Join-Path (git rev-parse --show-toplevel) 'scripts/graphify-session-start.ps1')",
-            "shell": "powershell",
+            "command": "python",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/scripts/graphify_local.py",
+              "update",
+              "--session-start"
+            ],
             "timeout": 240
           }
         ]
@@ -65,8 +69,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$env:CLAUDE_PROJECT_DIR/scripts/hooks/guard_shell.py\"",
-            "shell": "powershell",
+            "command": "python",
+            "args": ["${CLAUDE_PROJECT_DIR}/scripts/hooks/guard_shell.py"],
             "timeout": 10,
             "onFailure": "block"
           }
@@ -77,8 +81,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$env:CLAUDE_PROJECT_DIR/scripts/hooks/thread_model_rule.py\"",
-            "shell": "powershell",
+            "command": "python",
+            "args": ["${CLAUDE_PROJECT_DIR}/scripts/hooks/thread_model_rule.py"],
             "timeout": 10,
             "onFailure": "block"
           }
@@ -91,8 +95,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$env:CLAUDE_PROJECT_DIR/scripts/hooks/orchestrator_question_flag.py\"",
-            "shell": "powershell",
+            "command": "python",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/scripts/hooks/orchestrator_question_flag.py"
+            ],
             "timeout": 10
           }
         ]

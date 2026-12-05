@@ -1086,7 +1086,9 @@ def _dispatch(root: Path, args: argparse.Namespace) -> int:
         _prune()
         return 0
     if args.command == "update":
-        return update(root, preparation=args.preparation)
+        code = update(root, preparation=args.preparation)
+        # A SessionStart hook shows stdout only on exit 0: the status line must reach Claude (#4574).
+        return 0 if args.session_start else code
     with environment_lease(shared_environment(), time.monotonic() + TIMEOUT):
         if args.command == "status":
             return _status(root)

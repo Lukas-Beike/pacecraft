@@ -58,22 +58,17 @@ The Codex hook is configured in `.codex/hooks.json` and refreshes Graphify witho
 scanning incoming prompts. Codex requires accepting the repository hook in its
 `/hooks` trust UI. Claude Code uses `.claude/settings.json` and requires its
 normal repository trust. Do not bypass either trust prompt. The checked-in
-Claude hook uses the documented PowerShell shell on Windows. For POSIX Claude
-installations, use the included `scripts/graphify-session-start.sh` and this
-SessionStart command configuration:
+Claude hook runs `python scripts/graphify_local.py update --session-start` in
+exec form, with no shell, so it works on Windows and POSIX hosts alike (#4574).
+The Codex hook calls the launchers `scripts/graphify-session-start.sh` (POSIX)
+and `scripts/graphify-session-start.ps1` (Windows).
 
-```json
-{
-  "type": "command",
-  "command": "sh \"$(git rev-parse --show-toplevel)/scripts/graphify-session-start.sh\"",
-  "shell": "bash",
-  "timeout": 240
-}
-```
-
-Both launchers resolve the repository root, including when the session starts
-in a nested directory. If the worker or Python is unavailable, they print a
-short status message, do not install anything, and let the session continue.
+The worker updates the checkout it lives in, which for the Claude hook is the
+directory the session started in. A failed update still exits 0 under
+`--session-start` after printing its status line, so the session continues
+with that line shown; nothing is installed. If Python or the worker is missing,
+Claude Code reports the failed hook. The Codex launchers print a short status
+message in that case.
 
 On 2026-10-24, T3 Code delivered the Claude SessionStart hook in a task worktree.
 This observation does not establish delivery by every host/provider; run the

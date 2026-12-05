@@ -213,7 +213,7 @@ class GuardDestructiveGitTests(unittest.TestCase):
             if entry["matcher"] == "Bash|PowerShell"
         )
         # One hook process runs every shell guard in turn (#2982).
-        commands = [hook["command"] for hook in shell["hooks"]]
+        commands = [" ".join(hook["args"]) for hook in shell["hooks"]]
         self.assertTrue(any("guard_shell.py" in c for c in commands))
         guards = (ROOT / "scripts/hooks/guard_shell.py").read_text(encoding="utf-8")
         for name in (
