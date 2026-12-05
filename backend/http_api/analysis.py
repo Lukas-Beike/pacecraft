@@ -10,6 +10,9 @@ from backend.http_api.route_table import Access, Route, RouteRequest
 from backend.performance.comparisons import recurring_view
 from backend.sync.analysis_refresh import validate_refresh_request
 
+# Rückblick: the weeks the segmented control offers, as the report's window in days.
+BLOCK_REVIEW_DAYS = {"4": 28, "8": 56, "12": 84}
+
 
 class AnalysisRoutes:
     def __init__(
@@ -69,6 +72,13 @@ class AnalysisRoutes:
                 heavy=True,
             ),
             Route(
+                "GET",
+                "/api/analysis/block-review",
+                Access.SESSION,
+                self._block_review,
+                heavy=True,
+            ),
+            Route(
                 "POST", "/api/analysis/refresh", Access.SESSION_CSRF, self._refresh_area
             ),
         ]
@@ -123,6 +133,32 @@ class AnalysisRoutes:
         week = given[0] if given else "current"
         reports = self._reports()
         handler.send_json(200, reports.report.week_review(week, reports.timezone()))
+
+    def _block_review(self, handler: Any, request: RouteRequest) -> None:
+        """Analyse › Belastung › Rückblick: the block review `get_training_report` serves.
+
+        Request: query `window` (optional): `4`, `8` (default), `12` whole weeks up
+        to today or `test` (since the last completed test unit, else the last 8
+        weeks); no body.
+
+        Response: 200 with the report's `block_review` (`start`, `end`,
+        `effective_end`, `weeks`, `plan_available`, `compliance`, `volume`, `load`,
+        `performance`, `last_test`, ...); the same computation as the Coach tool,
+        stored values only, no provider request.
+
+        Errors: 400 "Ungültiger Rückblickzeitraum." for another `window`;
+        503 "Die Blockauswertung ist nicht verfügbar.".
+        """
+        given = request.query.get("window")
+        window = given[0] if given else "8"
+        if window == "test":
+            values: dict[str, Any] = {"since_last_test": True}
+        elif window in BLOCK_REVIEW_DAYS:
+            values = {"days": BLOCK_REVIEW_DAYS[window]}
+        else:
+            raise AppError(400, "Ungültiger Rückblickzeitraum.")
+        reports = self._reports()
+        handler.send_json(200, reports.report.block_review(values, reports.timezone()))
 
     def _strength(self, handler: Any, request: RouteRequest) -> None:
         """Analyse › Kraft: how often per week the upper body and the legs were trained.

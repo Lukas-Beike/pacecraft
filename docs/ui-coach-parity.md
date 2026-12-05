@@ -60,6 +60,7 @@ that added a row conflicted on it (#4092).
 | Planning | Preview and apply an adaptive replan | Kalender card "Plananpassung" shows the stored preview, "Plan prüfen" or "Neu prüfen" `POST /api/planning/replan/preview`, "Übernehmen" `POST /api/planning/replan/apply` | `preview_adaptive_replan`, `apply_adaptive_replan` | approved preview, undo | both | |
 | Planning | Send an illness pause to Intervals.icu with the replan | Kalender card "Plananpassung" of an illness pause, switch "Auch an Intervals.icu senden" (off by default) before "Übernehmen" `POST /api/planning/replan/apply` with `sync_illness_to_intervals` | `apply_adaptive_replan` (`sync_illness_to_intervals`) | the named sync after the local apply committed, receipt names the days sent | both | |
 | Planning | Read the week review and training report | Analyse `GET /api/analysis/week-review` | `get_training_report` | — | both | |
+| Planning | Read the block review (4, 8, 12 weeks or since the last test) | Analyse › Belastung "Rückblick" `GET /api/analysis/block-review` | `get_training_report` (`block_review`) | — | both | |
 | History | Undo a change | receipt "Rückgängig" `POST /api/change-history/undo`, `POST /api/change-history/undo-turn`, `POST /api/change-history/undo-batch` | `undo_training_change` | bound preview, confirmation | UI only | |
 | History | Read the change history | Mehr › Betrieb "Verlauf der Änderungen" `GET /api/change-history` | `list_change_history` | — | both | |
 | Library | List library workouts | Bibliothek `GET /api/library` | `list_workout_library` | — | both | |

@@ -1507,3 +1507,22 @@ test("route text is shown as text, and no run leaves the card empty", () => {
     assert.deepEqual([root.dataset.analysisEmpty, root.children.length], ["true", 0]);
   }
 });
+
+test("the Rückblick tiles read the block review and show a dash for what it does not know (#4608)", () => {
+  const { blockReviewTiles } = extractFunctions("analysis.js", ["blockReviewBests", "blockReviewTiles"], { AppFormat: require("../public/format.js") });
+  const power = { ride: { outdoor: { durations: [{ change_watts: 10 }, { change_watts: -5 }, { change_watts: null }] } }, run: { indoor: { durations: [{ change_speed_mps: 0.1 }] } } };
+  const known = blockReviewTiles({
+    plan_available: true, last_test: "2026-10-12", compliance: { planned: 12, completed: 9 },
+    volume: { run: { completed_sessions: 2, completed_duration_s: 7200 }, ride: { completed_sessions: 1, completed_duration_s: 1800 }, other: { completed_sessions: 0, completed_duration_s: null } },
+    load: { value: 1240, measured_sessions: 2, total_sessions: 3 }, performance: { mean_max_power: power },
+  });
+  assert.equal(JSON.stringify(known), JSON.stringify([
+    ["Umfang", "2 h 30 min", "3 Einheiten"],
+    ["Last", "1.240", "2 von 3 Einheiten mit Last"],
+    ["Plan", "9 von 12", "75 %"],
+    ["Bestwerte", "2 von 3 besser", "zweite gegen erste Hälfte"],
+    ["Letzter Test", "12.10.2026", null],
+  ]));
+  const unknown = blockReviewTiles({ plan_available: false, last_test: null, compliance: { planned: 0 }, volume: {}, load: { value: null }, performance: { not_covered: ["pace_at_heart_rate"] } });
+  assert.equal(JSON.stringify(unknown.map(([label, value]) => [label, value])), JSON.stringify([["Umfang", null], ["Last", null], ["Plan", null], ["Bestwerte", null], ["Letzter Test", null]]));
+});

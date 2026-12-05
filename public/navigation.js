@@ -56,7 +56,7 @@ const NAV_VIEWS = (() => {
     "analysis/running": sport,
     "analysis/cycling": sport,
     "analysis/strength": view(["/api/performance", "/api/analysis/strength"], ANALYSIS_ACTIONS, ALL_STATES),
-    "analysis/load": period,
+    "analysis/load": view(["/api/performance", "/api/analysis/block-review"], [...ANALYSIS_ACTIONS, ...PERIODS, "3 Monate anzeigen", "8 Wochen", "12 Wochen", "Seit Test"], ALL_STATES),
     "nutrition/body": view(["/api/performance", "/api/body/skinfolds", "/api/body/energy"], ["Ernährung aktualisieren", ...PERIODS, "Gewicht eintragen", "Körperfett eintragen", "Prozent", "Hautfalten", "Speichern", "Löschen", "Abbrechen"], ENTRIES),
     "analysis/recovery": period,
     more: profile,

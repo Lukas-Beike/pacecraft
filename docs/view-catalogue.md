@@ -26,7 +26,7 @@ Default route: `#coach`. Navigation items: `#coach`, `#plan`, `#nutrition`, `#an
 | --- | --- | --- | --- | --- | --- |
 | `#analysis` | `dataPanel` | `analysis` | `/api/performance`, `/api/analysis/power-profiles` | Analyse aktualisieren, Jetzt abgleichen, Anbindung einrichten | loading, empty, error, notConfigured, offline |
 | `#analysis/cycling` | `dataPanel` | `analysis` | `/api/performance`, `/api/analysis/power-profiles` | Analyse aktualisieren, Jetzt abgleichen, Anbindung einrichten | loading, empty, error, notConfigured, offline |
-| `#analysis/load` | `dataPanel` | `analysis` | `/api/performance` | Analyse aktualisieren, Jetzt abgleichen, Anbindung einrichten, 4 Wochen, 3 Monate, 6 Monate, 12 Monate, 3 Monate anzeigen | loading, empty, error, notConfigured, offline |
+| `#analysis/load` | `dataPanel` | `analysis` | `/api/performance`, `/api/analysis/block-review` | Analyse aktualisieren, Jetzt abgleichen, Anbindung einrichten, 4 Wochen, 3 Monate, 6 Monate, 12 Monate, 3 Monate anzeigen, 8 Wochen, 12 Wochen, Seit Test | loading, empty, error, notConfigured, offline |
 | `#analysis/recovery` | `dataPanel` | `analysis` | `/api/performance` | Analyse aktualisieren, Jetzt abgleichen, Anbindung einrichten, 4 Wochen, 3 Monate, 6 Monate, 12 Monate, 3 Monate anzeigen | loading, empty, error, notConfigured, offline |
 | `#analysis/running` | `dataPanel` | `analysis` | `/api/performance`, `/api/analysis/power-profiles` | Analyse aktualisieren, Jetzt abgleichen, Anbindung einrichten | loading, empty, error, notConfigured, offline |
 | `#analysis/strength` | `dataPanel` | `analysis` | `/api/performance`, `/api/analysis/strength` | Analyse aktualisieren, Jetzt abgleichen, Anbindung einrichten | loading, empty, error, notConfigured, offline |
@@ -97,6 +97,8 @@ expression. Other inline status lines are not listed.
 | `showProfileCardsState` | `createLoadingState` | (computed) `` `${title} wird geladen…` `` |  |
 | `renderStrengthAnalysis` | `createLoadingState` | Kraftdaten werden geladen… |  |
 | `renderStrengthAnalysis` | `createErrorState` | (computed) ` error.message ` |  |
+| `renderBlockReview` | `createLoadingState` | Rückblick wird geladen… |  |
+| `renderBlockReview` | `createErrorState` | (computed) ` error.message ` |  |
 | `renderAnalysisTrends` | `createErrorState` | (computed) ` error.message ` |  |
 | `renderActivityRecords` | `markValueMissing` | – |  |
 | `renderRunningBestEfforts` | `markValueMissing` | – |  |
