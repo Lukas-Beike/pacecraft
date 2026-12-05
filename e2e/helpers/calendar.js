@@ -45,4 +45,62 @@ async function renderSyntheticCalendar(page) {
   });
 }
 
-module.exports = { openCalendar, renderSyntheticCalendar, waitForOlderSessions };
+// Today and the two days after it are pause days of an illness (#3932 K-03).
+async function showPauseDays(page) {
+  await page.goto("/#plan/overview");
+  await expect(page.locator("#appShell")).toBeVisible();
+  await waitForSettledState(page);
+  await page.evaluate(() => {
+    const today = timezoneDateKey(AppState.state.data?.profile?.timezone, new Date());
+    AppState.state.data.garmin = { ...AppState.state.data.garmin, configured: true };
+    AppState.state.data.daily_planning_context = [today, addDateKey(today, 1), addDateKey(today, 2)].map((date) => ({ date, day_status: "pause", checkin: { illness: "Schnupfen" } }));
+    renderPlanned([]);
+  });
+  const day = page.locator(".planned-day.is-today");
+  await expect(day.locator(".planned-day-day-status")).toContainText(/Trainingspause bis /);
+  return day;
+}
+
+// The demo has no future strength unit; marks the first future one as a free-text and the second as an unmatched
+// strength unit in the response, opens the calendar and returns the units' dates and the Garmin-exercise posts.
+async function openBlockedStrengthUnits(page, request) {
+  expect((await request.get("/api/fixture/demo")).ok()).toBeTruthy();
+  let marked = [];
+  let markedDates = [];
+  const changes = [
+    { sport: "strength", push_blocked: { garmin: "no_structure" }, push_unmapped: [] },
+    { sport: "strength", push_blocked: { garmin: "unmapped" }, push_unmapped: [{ index: 0, name: "Kabelrudern eng", suggestions: ["V-grip Cable Row", "Seated Cable Row"] }] },
+  ];
+  const mark = (node, ids) => {
+    if (Array.isArray(node)) node.forEach((item) => mark(item, ids));
+    else if (node && typeof node === "object") {
+      const index = ids.indexOf(node.local_id);
+      if (index >= 0 && "push_pending" in node) Object.assign(node, changes[index]);
+      Object.values(node).forEach((value) => mark(value, ids));
+    }
+  };
+  // Bootstrap and the calendar reload both carry the planned units.
+  await page.route(/\/api\/(bootstrap|plan)(\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (!marked.length) {
+      const today = new Date().toISOString().slice(0, 10);
+      const units = (body.planned || []).filter((unit) => unit.local_id && unit.push_pending && String(unit.date || "") > today).slice(0, 2);
+      marked = units.map((unit) => unit.local_id);
+      markedDates = units.map((unit) => String(unit.date).slice(0, 10));
+    }
+    mark(body, marked);
+    await route.fulfill({ status: response.status(), contentType: "application/json", body: JSON.stringify(body) });
+  });
+  const posted = [];
+  await page.route("**/api/planned-units/*/garmin-exercise", async (route) => {
+    posted.push(JSON.parse(route.request().postData() || "{}"));
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify({ status: "local" }) });
+  });
+  await page.goto("/#plan/overview");
+  await page.waitForFunction(() => state.initialStateLoaded);
+  expect(marked).toHaveLength(2);
+  return { markedDates, posted };
+}
+
+module.exports = { openBlockedStrengthUnits, openCalendar, renderSyntheticCalendar, showPauseDays, waitForOlderSessions };

@@ -285,6 +285,11 @@ is no required check; a failure opens or updates the issue labelled
 `calendar-edges` (#4291). To reproduce a day: `python scripts/run_browser_tests.py
 --project desktop --today YYYY-MM-DD --clock-pinned`.
 
+The browser fixture runs with the in-app Coach off, as production does until
+2.3.0. A spec of the Coach itself starts with the line `// Fixture: in-app Coach
+on (#4598).`, and the runner starts its fixture with the Coach on; those specs
+go with the Coach (#4404).
+
 CI builds and shares the current application image once, then starts browser
 jobs beside the native suite. Its prepared browser image is pinned by exact
 version and digest in `scripts/browser_environment.json`; ordinary matrix jobs

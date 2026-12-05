@@ -227,10 +227,11 @@ const CASES = [
     async open(page) {
       await page.goto("/#more/connections");
       await expect(page.locator("#appShell")).toBeVisible();
-      await expandConnections(page, ["openai"]);
-      const field = page.locator("#cred-openai_api_key");
-      await field.fill("sk-fixture-key");
-      return { field, button: page.locator("#cred-submit-openai") };
+      // The OpenAI card is the Coach's and hidden with the Coach off; Intervals.icu has the same form without the app password.
+      await expandConnections(page, ["intervals"]);
+      const field = page.locator("#cred-intervals_api_key");
+      await field.fill("fixture-key");
+      return { field, button: page.locator("#cred-submit-intervals") };
     },
   },
   {

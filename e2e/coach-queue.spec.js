@@ -1,3 +1,4 @@
+// Fixture: in-app Coach on (#4598).
 const { test, expect } = require("@playwright/test");
 
 test("queued coach follow-ups keep order, can be edited or removed without browser persistence @responsive", async ({ page }) => {

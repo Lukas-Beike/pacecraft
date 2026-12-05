@@ -44,7 +44,7 @@ async function mockReports(page, { pending = 0 } = {}) {
 }
 
 async function waitForInitialState(page) {
-  await page.goto("/#coach");
+  await page.goto("/#plan/overview");
   await expect(page.locator("#appShell")).toBeVisible();
   await page.waitForFunction(() => AppState.state.initialStateLoaded);
 }
@@ -143,8 +143,8 @@ test("@responsive cycling power profile stays cached across navigation and chart
   await page.evaluate(() => renderAnalysisHistory(state.data.performance.history));
   await expect(page.locator("#cyclingPowerProfile tbody tr")).toHaveCount(13);
 
-  await routeTo(page, "#coach");
-  await expect(page.locator("#chatPanel")).toHaveClass(/active/);
+  await routeTo(page, "#plan/overview");
+  await expect(page.locator("#workoutsPanel")).toHaveClass(/active/);
   await routeTo(page, "#analysis/cycling");
   await expect(page.locator("#dataPanel")).toHaveClass(/active/);
   await expect(page.locator("#cyclingPowerProfile")).toBeVisible();
@@ -262,8 +262,8 @@ test("@responsive equipment records load only on the equipment route and stay ca
     expect(Math.abs(layout.panel.top - layout.nav.top)).toBeLessThan(2);
   }
 
-  await routeTo(page, "#coach");
-  await expect(page.locator("#chatPanel")).toHaveClass(/active/);
+  await routeTo(page, "#plan/overview");
+  await expect(page.locator("#workoutsPanel")).toHaveClass(/active/);
   await routeTo(page, "#more/equipment");
   await expect(page.locator("#equipmentItems").getByRole("heading", { name: "Ausrüstung und Wartung" })).toBeVisible();
   expect(reportCounts()[TRAINING_RECORDS]).toBe(1);

@@ -5,8 +5,8 @@ const result = (page, provider) => page.locator(`[data-check-result="${provider}
 const button = (page, provider) => page.locator(`[data-check-button="${provider}"]`);
 
 test("@responsive provider cards run an explicit check and keep it separate from sync labels", async ({ page }, testInfo) => {
+  // The OpenAI card is the Coach's: coach-connections.spec.js checks it.
   const providers = {
-    openai: { status: "unchecked", checked_at: null },
     intervals: { status: "unchecked", checked_at: null },
     garmin: { status: "not_configured", checked_at: null },
     wahoo: { status: "not_configured", checked_at: null },
@@ -25,17 +25,15 @@ test("@responsive provider cards run an explicit check and keep it separate from
   await page.goto("/#more/connections");
   await expect(page.locator("#appShell")).toBeVisible();
   await expandConnections(page);
-  await expect(result(page, "openai")).toHaveText("Verbindung: nicht geprüft");
+  await expect(result(page, "intervals")).toHaveText("Verbindung: nicht geprüft");
   await expect(button(page, "garmin")).toBeDisabled();
-  await button(page, "openai").click();
-  await expect(result(page, "openai")).toContainText("Verbindung erfolgreich");
   await button(page, "intervals").click();
   await expect(result(page, "intervals")).toContainText("Anmeldung abgelehnt");
-  expect(checks).toEqual(["openai", "intervals"]);
-  await result(page, "openai").locator("xpath=ancestor::details[1]").screenshot({ path: testInfo.outputPath("provider-check.png") });
-  providers.openai = { status: "unchecked", checked_at: null };
+  expect(checks).toEqual(["intervals"]);
+  await result(page, "intervals").locator("xpath=ancestor::details[1]").screenshot({ path: testInfo.outputPath("provider-check.png") });
+  providers.intervals = { status: "unchecked", checked_at: null };
   await page.evaluate(() => loadProviderChecks());
-  await expect(result(page, "openai")).toHaveText("Verbindung: nicht geprüft");
+  await expect(result(page, "intervals")).toHaveText("Verbindung: nicht geprüft");
 });
 
 test("@responsive Intervals.icu shows the server's last export after a reload and checks nothing", async ({ page }) => {

@@ -1,22 +1,10 @@
 const { test, expect } = require("@playwright/test");
-const { waitForSettledState } = require("./helpers/settled-state");
+const { productSection, openProductSection, saveManualProduct } = require("./helpers/nutrition");
 
-const productSection = (page, key) => page.locator(`#nutritionProducts details[data-section="${key}"]`);
+// The Coach-driven checks of the diary and the product use, the label photo and the Coach receipt run with the
+// in-app Coach on, in coach-nutrition.spec.js and coach-label.spec.js; this fixture runs with it off (#4598).
 
-// Opens a product section and returns its cards.
-async function openProductSection(page, key) {
-  const section = productSection(page, key);
-  await expect(section).toBeAttached();
-  if (!await section.evaluate((node) => node.open)) await section.locator("summary").click();
-  await expect(section).toHaveAttribute("open", "");
-  return section.locator(".nutrition-product-card");
-}
-
-test("@responsive nutrition diary keeps saved meals in Produkte and preserves confirmed consumption", async ({ page }) => {
-  const showNutrition = async (route) => {
-    await page.evaluate((nextRoute) => AppRouter.navigate(nextRoute, { historyMode: "push" }), route);
-    await expect(page.locator("#nutritionStatus")).not.toContainText("wird geladen");
-  };
+test("@responsive an empty nutrition diary reads its sentence below the energy cards and keeps saved meals in Produkte", async ({ page }) => {
   await page.goto("/#nutrition/diary");
   await expect(page.locator("#appShell")).toBeVisible();
   await expect(page.locator("#nutritionStatus")).not.toContainText("wird geladen");
@@ -42,75 +30,15 @@ test("@responsive nutrition diary keeps saved meals in Produkte and preserves co
   await expect(page.locator('[data-nutrition-segment="meals"], #nutritionMeals')).toHaveCount(0);
   await expect(page.locator("#nutritionTemplates")).toBeHidden();
   await expect(page.locator("#nutritionDefine, #nutritionLog, #trainingFueling")).toHaveCount(0);
-  const send = async (text) => {
-    await page.locator('a[href="#coach"]:visible').first().click();
-    await page.locator("#messageInput").fill(text);
-    await page.locator("#sendButton").click();
-    await expect.poll(() => page.evaluate(() => !state.busy && !state.chatServerOperationId && !state.chatRequest)).toBe(true);
-  };
-  await send("E2E nutrition: confirm meal");
-  // Saved directly with a receipt, no approval card (#2339).
-  await expect(page.locator("#coachActionReview")).toBeHidden();
-  await expect(page.locator("#messages .message.assistant .message-changes").last()).toContainText("Mahlzeitvorlage gespeichert");
-  await showNutrition("nutrition/diary");
-  await expect(page.locator('[data-nutrition-segment="diary"]')).toHaveAttribute("aria-current", "page");
-  await page.locator('[data-nutrition-segment="diary"]').click();
-  await expect(page.locator("#nutritionEntries .nutrition-card")).toHaveCount(0);
-  await send("E2E nutrition: half portion");
-  await showNutrition("nutrition/diary");
-  await expect(page.locator("#nutritionEntries .nutrition-card")).toHaveCount(1);
-  await expect(page.locator("#nutritionTotals")).toContainText("200 kcal");
-  await send("E2E nutrition: update meal");
-  // Saved directly with a receipt, no approval card (#2339).
-  await expect(page.locator("#coachActionReview")).toBeHidden();
-  await expect(page.locator("#messages .message.assistant .message-changes").last()).toContainText("Mahlzeitvorlage gespeichert");
-  await send("E2E nutrition: delete meal");
-  await showNutrition("nutrition/diary");
-  await expect(page.locator("#nutritionTotals")).toContainText("200 kcal");
-  await page.locator("#nutritionPrevious").click();
-  await expect(page.locator("#nutritionEntries .nutrition-card")).toHaveCount(0);
-  await page.locator("#nutritionToday").click();
-  await expect(page.locator("#nutritionEntries .nutrition-card")).toHaveCount(1);
-  await page.evaluate(() => { document.querySelector("#messageInput").value = "Existing draft"; });
-  await expect(page.locator("#messageInput")).toHaveValue("Existing draft");
-  await page.evaluate(() => { document.querySelector("#messageInput").value = ""; });
-  await page.goto("/#nutrition/diary");
-  await expect(page.locator("#nutritionTotals")).toContainText("200 kcal");
-  await send("E2E nutrition: database oats");
-  await showNutrition("nutrition/diary");
-  const databaseCard = page.locator("#nutritionEntries .nutrition-card").filter({ hasText: "50 g Haferflocken" });
-  await expect(databaseCard).toContainText("174 kcal");
-  await expect(databaseCard).toContainText("Datenbankberechnung");
-  // #4037: the card names the source short; the full citation stays in the stored basis.
-  await expect(databaseCard).toContainText("BLS: Hafer Flocken");
-  await expect(databaseCard).not.toContainText("Max Rubner-Institut");
-  await expect(databaseCard).toContainText("50 g (Basis 100 g)");
-  await page.reload();
-  await expect(databaseCard).toContainText("174 kcal");
-  await expect(databaseCard).toContainText("Datenbankberechnung");
-  await send("E2E nutrition: confirm database meal");
-  // Saved directly with a receipt, no approval card (#2339).
-  await expect(page.locator("#coachActionReview")).toBeHidden();
-  await expect(page.locator("#messages .message.assistant .message-changes").last()).toContainText("Mahlzeitvorlage gespeichert");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test("@responsive nutrition product library supports review, local save, favorites, and extending an existing Coach draft", async ({ page }) => {
+test("@responsive nutrition product library supports review, local save and favorites", async ({ page }) => {
   const productName = `Fixture Whey ${Date.now()}`;
   const barcode = String(Date.now()).slice(-13);
   await page.goto("/#nutrition/products");
   await expect(page.locator("#appShell")).toBeVisible();
-  await page.locator("#nutritionProductManual").click();
-  const editor = page.locator("#nutritionExtraction");
-  await expect(editor).toBeVisible();
-  await editor.locator('[name="name"]').fill(productName);
-  await editor.locator('[name="brand"]').fill("Fixture");
-  await editor.locator('[name="barcode"]').fill(barcode);
-  await editor.locator('[name="kcal"]').fill("380");
-  await editor.locator('[name="protein_g"]').fill("72");
-  await editor.locator('[name="basis_amount"]').fill("100");
-  await editor.locator('[name="basis_unit"]').selectOption("g");
-  await editor.getByRole("button", { name: "Produkt lokal speichern" }).click();
+  const editor = await saveManualProduct(page, { name: productName, brand: "Fixture", barcode, kcal: "380", protein_g: "72", basis_amount: "100", basis_unit: "g" });
   await expect(page.locator("#nutritionProductStatus")).toContainText("lokal gespeichert");
   await page.reload();
   await expect(productSection(page, "favorites")).not.toHaveAttribute("open", "");
@@ -126,18 +54,11 @@ test("@responsive nutrition product library supports review, local save, favorit
   await editor.getByRole("button", { name: "Produkt lokal speichern" }).click();
   await expect(card).toContainText("73,0 g");
 
-  await page.evaluate(() => {
-    const input = document.querySelector("#messageInput");
-    input.value = "Bestehender Entwurf";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
   await card.getByRole("button", { name: "Verwenden" }).click();
   await page.locator("#nutritionProductUseAmount").fill("25");
-  // Each action names where the product goes (#4037).
-  await expect(page.locator("#nutritionProductUseDialog").getByRole("button")).toHaveText(["Abbrechen", "In Coach-Nachricht einfügen", "Ins Tagebuch eintragen"]);
+  // Each action names where the product goes (#4037); the Coach message is not offered with the Coach off.
+  await expect(page.locator("#nutritionProductUseDialog").getByRole("button")).toHaveText(["Abbrechen", "Ins Tagebuch eintragen"]);
   await expect(page.locator("#nutritionProductUseDialog").getByLabel("Eintragen in")).toBeVisible();
-  await page.locator("#nutritionProductUseCoach").click();
-  await expect.poll(() => page.locator("#messageInput").evaluate((input) => input.value)).toMatch(/^Bestehender Entwurf\nDazu 25 g \(Produkt-ID: /);
   await page.goto("/#nutrition/products");
   await page.reload();
   await openProductSection(page, "all");
@@ -435,43 +356,6 @@ test("@responsive the product list has sections, markers and the same four actio
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test("@responsive packaging extraction requires editable basis values before explicit local save", async ({ page }) => {
-  const onePixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
-  let savedPayload;
-  let extractionPayload;
-  await page.route("**/api/nutrition/products**", async (route) => {
-    const request = route.request();
-    if (request.method() === "GET") return route.fulfill({ json: { ok: true, products: [] } });
-    savedPayload = request.postDataJSON();
-    return route.fulfill({ json: { ok: true, product: { ...savedPayload, id: "product-photo-1", local: true } } });
-  });
-  await page.route("**/api/nutrition/products/extract", async (route) => {
-    extractionPayload = route.request().postDataJSON();
-    return route.fulfill({ json: {
-      ok: true,
-      candidate: { name: "Foto Protein", kcal: 180, protein_g: 30, carbs_g: null, fat_g: null },
-      provenance: { kind: "packaging_label", requires_confirmation: true },
-    } });
-  });
-  await page.goto("/#nutrition/products");
-  const chooser = page.waitForEvent("filechooser");
-  await page.locator("#nutritionLabelButton").click();
-  await (await chooser).setFiles({ name: "label.jpg", mimeType: "image/jpg", buffer: onePixel });
-  await expect.poll(() => extractionPayload?.image_data_url).toMatch(/^data:image\/jpeg;base64,/);
-  const editor = page.locator("#nutritionExtraction");
-  await expect(editor).toBeVisible();
-  await expect(editor.locator('[name="basis_amount"]')).toHaveValue("");
-  await expect(editor.locator('[name="basis_unit"]')).toHaveValue("");
-  await editor.getByRole("button", { name: "Produkt lokal speichern" }).click();
-  await expect.poll(() => savedPayload).toBeUndefined();
-  await editor.locator('[name="basis_amount"]').fill("100");
-  await editor.locator('[name="basis_unit"]').selectOption("g");
-  await editor.getByRole("button", { name: "Produkt lokal speichern" }).click();
-  await expect.poll(() => savedPayload?.name).toBe("Foto Protein");
-  expect(savedPayload.source).toBe("packaging_label");
-  expect(savedPayload.provenance.kind).toBe("packaging_label");
-});
-
 test("@responsive closing the barcode dialog stops a late Android Chromium camera stream", async ({ page }) => {
   await page.addInitScript(() => {
     window.__nutritionCamera = { resolve: null, stopped: 0 };
@@ -543,64 +427,6 @@ test("@responsive Open Food Facts lookup can be explicitly saved into the local 
   await page.locator("#nutritionBarcodeLookup").click();
   await expect(page.locator("#nutritionProductStatus")).toContainText("Lokales Produkt gefunden");
   expect(lookupCount).toBe(2);
-});
-
-test("@responsive a small undecodable image falls back to attachment and allows a valid image afterwards", async ({ page }) => {
-  const validPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
-  await page.goto("/");
-  await expect(page.locator("#appShell")).toBeVisible();
-  await page.evaluate(() => jumpToLatestMessages());
-  await page.locator("#attachmentInput").setInputFiles({ name: "broken.png", mimeType: "image/png", buffer: Buffer.from("not an image") });
-  await expect(page.locator("#chatAttachments")).toContainText("broken.png");
-  await expect(page.locator("#sendButton")).toBeEnabled();
-  await page.locator("#attachmentInput").setInputFiles({ name: "label.png", mimeType: "image/png", buffer: validPng });
-  await expect(page.locator("#chatAttachments")).toContainText("label.png");
-  await expect(page.locator("#sendButton")).toBeEnabled();
-});
-
-test("@responsive composite meal shows immutable ingredient snapshots and provenance", async ({ page }) => {
-  await page.goto("/#nutrition/diary");
-  const initialEntries = await page.evaluate(async () => (await api("/api/nutrition/day")).entry_count);
-  await page.goto("/#coach");
-  await page.locator("#messageInput").fill("E2E nutrition: mixed meal");
-  await page.locator("#sendButton").click();
-  await expect.poll(() => page.evaluate(() => !state.busy && !state.chatServerOperationId && !state.chatRequest)).toBe(true);
-  await expect.poll(() => page.evaluate(async () => (await api("/api/nutrition/day")).entry_count)).toBe(initialEntries + 1);
-  await page.goto("/#nutrition/diary");
-  const card = page.locator("#nutritionEntries .nutrition-card").filter({ hasText: "Mixed meal" });
-  await expect(card).toHaveCount(1);
-  await expect(card).toContainText("kcal");
-  await expect(card).not.toContainText("Zusammengesetztes Essen");
-  await expect(card).not.toContainText("Herkunft je Zutat");
-  await expect(card).not.toContainText("\u00b7 Lokal");
-  await card.locator("summary").click();
-  await expect(card).toContainText("Synthetic whey");
-  await expect(card).toContainText("Max Rubner-Institut");
-  await expect(card).toContainText("Hafer Flocken");
-  await expect(card).toContainText("Verpackungsangabe");
-  await expect(card).toContainText("Creatine");
-  await expect(card.locator("img")).toHaveCount(0);
-  await page.reload();
-  await expect(page.locator("#nutritionEntries .nutrition-card").filter({ hasText: "Mixed meal" })).toHaveCount(1);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  // The Coach receipt undoes the logged meal directly.
-  await page.goto("/#coach");
-  const receipt = page.locator("#messages .message.assistant .message-changes").last();
-  await expect(receipt).toContainText("Ernährungseintrag");
-  const undoButton = receipt.getByRole("button", { name: "Rückgängig" });
-  await expect(undoButton).toBeVisible();
-  // A startup load that began before the undo would redraw the receipt from older messages.
-  await waitForSettledState(page);
-  await undoButton.click();
-  const [undo] = await Promise.all([
-    page.waitForResponse((response) => response.url().includes("/api/change-history/undo-turn")),
-    page.locator("#confirmationDialogAccept").click(),
-  ]);
-  expect(undo.status(), await undo.text()).toBe(200);
-  // The HTTP answer only starts the update; the receipt itself shows the undone state.
-  await expect(receipt).toContainText("Zurückgenommen");
-  await expect(receipt.getByRole("button", { name: "Rückgängig" })).toHaveCount(0);
-  await expect.poll(() => page.evaluate(async () => (await api("/api/nutrition/day")).entry_count)).toBe(initialEntries);
 });
 
 test.describe("diary failure interception", () => {

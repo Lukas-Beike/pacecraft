@@ -1,31 +1,14 @@
 const { test, expect } = require("@playwright/test");
+const { expectEachRouteRenderedOnce, expectFittingNavigation, expectNavigationLinks } = require("./helpers/navigation");
 
 // Routes miss requests that pass through the service worker's fetch listener; this spec
 // does not test the worker, so it is blocked and every route applies (#3842).
 test.use({ serviceWorkers: "block" });
 
+// The fixture runs with the in-app Coach off, as in production (#4598): the checks of the Coach's own
+// tab, its shortcut and its removed-route fallback are in coach-navigation.spec.js.
 test("@responsive each hash navigation renders its target once", async ({ page }) => {
-  await page.route("**/api/state/events*", (route) => route.abort());
-  await page.goto("/");
-  await expect(page.locator("#appShell")).toBeVisible();
-  await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
-  await page.evaluate(() => {
-    globalThis.__routeRenderCounts = {};
-    document.addEventListener("app:route-rendered", (event) => {
-      const route = event.detail?.route;
-      if (route) globalThis.__routeRenderCounts[route] = (globalThis.__routeRenderCounts[route] || 0) + 1;
-    });
-  });
-  for (const route of ["plan", "nutrition", "analysis", "more", "coach"]) {
-    await page.evaluate(async (nextRoute) => {
-      const changed = new Promise((resolve) => globalThis.addEventListener("hashchange", resolve, { once: true }));
-      const rendered = new Promise((resolve) => document.addEventListener("app:route-rendered", resolve, { once: true }));
-      globalThis.location.hash = nextRoute;
-      await changed;
-      await rendered;
-    }, route);
-    expect(await page.evaluate((name) => globalThis.__routeRenderCounts[name] || 0, route)).toBe(1);
-  }
+  await expectEachRouteRenderedOnce(page, ["plan", "nutrition", "analysis", "more"]);
 });
 
 test("@responsive with the in-app Coach off the app opens on the Kalender and shows no Coach surface", async ({ page }) => {
@@ -91,7 +74,8 @@ test("@responsive the logout button only appears in Betrieb & Diagnose", async (
   await page.goto("/");
   await expect(page.locator("#appShell")).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
-  for (const segment of ["app", "equipment", "connections", "coach"]) {
+  // The Coach & Modell segment is hidden with the Coach off; coach-navigation.spec.js checks it.
+  for (const segment of ["app", "equipment", "connections"]) {
     await page.goto(`/#more/${segment}`);
     await expect(page.locator(`#settingsPanel [data-more-segment-panel="${segment}"]`).first()).toBeVisible();
     await expect(page.locator("#logoutButton"), segment).toBeHidden();
@@ -107,76 +91,34 @@ test("@responsive the logout button only appears in Betrieb & Diagnose", async (
 });
 
 test("@responsive the navigation shows fitting labels and no panel outline after reload", async ({ page }) => {
-  await page.route("**/api/state/events*", (route) => route.abort());
-  await page.goto("/");
-  await page.reload();
-  await expect(page.locator("#appShell")).toBeVisible();
-  await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
-  const panel = page.locator(".panel.active");
-  await expect(panel).toBeFocused();
-  const outline = await panel.evaluate((element) => {
-    const { outlineStyle, outlineWidth } = getComputedStyle(element);
-    return { outlineStyle, outlineWidth };
-  });
-  expect(outline.outlineStyle === "none" || Number.parseFloat(outline.outlineWidth) === 0).toBe(true);
-  const items = page.locator(".desktop-nav:visible .nav-item, .bottom-nav:visible .nav-item");
-  await expect(items).toHaveCount(5);
-  for (const item of await items.all()) {
-    const label = item.locator("span:visible");
-    await expect(label).toBeVisible();
-    const fit = await item.evaluate((element) => {
-      const text = element.querySelector("span:not([hidden])");
-      const box = element.getBoundingClientRect();
-      const textBox = text.getBoundingClientRect();
-      return { height: box.height, width: box.width, textFits: text.scrollWidth <= text.clientWidth + 1 && textBox.left >= box.left - 1 && textBox.right <= box.right + 1 };
-    });
-    expect(fit.height).toBeGreaterThanOrEqual(44);
-    expect(fit.width).toBeGreaterThanOrEqual(44);
-    expect(fit.textFits).toBe(true);
-  }
+  await expectFittingNavigation(page, 4);
 });
 
 test("@responsive each navigation item is a stable hash link that opens and focuses its panel", async ({ page }) => {
-  await page.route("**/api/state/events*", (route) => route.abort());
-  await page.goto("/");
-  await expect(page.locator("#appShell")).toBeVisible();
-  await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
-  await expect(page.locator("html")).toHaveAttribute("lang", "de");
-  await expect(page.locator("svg.icon-sprite")).toHaveCount(1);
-  for (const [name, hash, panel] of [["Kalender", "#plan/overview", "workoutsPanel"], ["Analyse", "#analysis/running", "dataPanel"], ["Mehr", "#more", "profilePanel"], ["Coach", "#coach", "chatPanel"]]) {
-    const item = page.locator(`.desktop-nav:visible .nav-item[aria-label="${name}"], .bottom-nav:visible .nav-item[aria-label="${name}"]`);
-    await expect(item, name).toHaveAttribute("href", hash);
-    await item.click();
-    await expect(page).toHaveURL(new RegExp(`${hash}$`));
-    await expect(page.locator(`#${panel}`)).toHaveClass(/active/);
-    await expect(page.locator(`#${panel}`)).toBeFocused();
-    await expect(item).toHaveAttribute("aria-current", "page");
-  }
-  // A hash of a removed route opens the Coach and replaces the address.
-  for (const removed of ["#today", "#activities", "#planned", "#analysis/history"]) {
-    await page.goto(`/${removed}`);
-    await expect(page).toHaveURL(/#coach$/);
-    await expect(page.locator("#chatPanel")).toHaveClass(/active/);
-  }
+  // A hash of a removed route opens the Kalender, the start view with the Coach off, and replaces the address.
+  await expectNavigationLinks(page, [["Analyse", "#analysis/running", "dataPanel"], ["Mehr", "#more", "profilePanel"], ["Kalender", "#plan/overview", "workoutsPanel"]], [/#plan\/overview$/, "workoutsPanel"]);
 });
 
-test("@responsive Alt+1 to Alt+5 switch the main views outside text fields and are listed in App", async ({ page }) => {
+// With the Coach off the first tab is the Kalender, on Alt+2: the Coach's Alt+1 is checked in coach-navigation.spec.js.
+test("@responsive Alt+2 to Alt+5 switch the main views outside text fields and are listed in App", async ({ page }) => {
   await page.route("**/api/state/events*", (route) => route.abort());
   await page.goto("/");
   await expect(page.locator("#appShell")).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
   const current = page.locator(".bottom-nav .nav-item[aria-current='page'], .desktop-nav .nav-item[aria-current='page']").first();
   // Navigation order, as the nav lists them (#2812).
-  for (const [digit, name, hash] of [[2, "Kalender", /#plan/], [3, "Analyse", /#analysis/], [4, "Ernährung", /#nutrition/], [5, "Mehr", /#more/], [1, "Coach", /#coach/]]) {
+  for (const [digit, name, hash] of [[5, "Mehr", /#more/], [3, "Analyse", /#analysis/], [2, "Kalender", /#plan/], [4, "Ernährung", /#nutrition/]]) {
     await page.keyboard.press(`Alt+Digit${digit}`);
     await expect(page).toHaveURL(hash);
     await expect(current).toHaveAttribute("aria-label", name);
     await expect(page.locator(`.desktop-nav .nav-item[aria-label='${name}']`)).toHaveAttribute("aria-keyshortcuts", `Alt+${digit}`);
   }
   // Typing keeps the view; Ctrl+Alt (AltGr) types characters and switches nothing.
-  await page.locator("#messageInput").focus();
+  await page.evaluate(async () => { await AppRouter.navigate("nutrition/products", { historyMode: "replace" }); });
+  const search = page.locator("#nutritionProductQuery");
+  await search.focus();
   await page.keyboard.press("Alt+Digit2");
-  await page.locator("#messageInput").blur();
+  await search.blur();
   await page.keyboard.press("Control+Alt+Digit2");
   // An open dialog or popover menu keeps the view behind it; an open tooltip does not.
   const probe = (role) => page.evaluate((kind) => {
@@ -192,7 +134,7 @@ test("@responsive Alt+1 to Alt+5 switch the main views outside text fields and a
     await page.keyboard.press("Alt+Digit2");
     await page.evaluate(() => document.getElementById("shortcutProbe").remove());
   }
-  await expect(page).toHaveURL(/#coach/);
+  await expect(page).toHaveURL(/#nutrition/);
   await probe("tooltip");
   await page.keyboard.press("Alt+Digit3");
   await expect(page).toHaveURL(/#analysis/);
@@ -203,8 +145,8 @@ test("@responsive Alt+1 to Alt+5 switch the main views outside text fields and a
     return;
   }
   await help.locator("summary").click();
-  await expect(help.locator("dt")).toHaveText(["Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5"]);
-  await expect(help.locator("dd")).toHaveText(["Coach", "Kalender", "Analyse", "Ernährung", "Mehr"]);
+  await expect(help.locator("dt:visible")).toHaveText(["Alt+2", "Alt+3", "Alt+4", "Alt+5"]);
+  await expect(help.locator("dd:visible")).toHaveText(["Kalender", "Analyse", "Ernährung", "Mehr"]);
 });
 
 test("@responsive Betrieb & Diagnose lists the release changes from the image as plain text, a build without them keeps the version line", async ({ page }) => {
