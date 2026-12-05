@@ -18,6 +18,7 @@ from backend.db.manager import DatabaseManager
 from backend.db.repositories import NutritionRepository, nutrition_macro_totals
 from backend.errors import AppError
 from backend.nutrition.food_database import NUTRIENTS
+from backend.nutrition.intake_totals import add_intake_totals
 from backend.nutrition.meal_components import (
     INVALID_EDIT,
     components_revision,
@@ -868,17 +869,15 @@ class NutritionDiaryService:
         summaries: list[dict[str, Any]] = []
         for date_key in sorted(by_date):
             day_entries = by_date[date_key]
-            summaries.append(
-                NutritionDaySummary(
-                    date=date_key,
-                    total_kcal=sum(int(e["kcal"]) for e in day_entries),
-                    **nutrition_macro_totals(day_entries),
-                    entry_count=len(day_entries),
-                    entries=[
-                        NutritionEntry.from_dict(e).to_dict() for e in day_entries
-                    ],
-                ).to_dict()
-            )
+            summary = NutritionDaySummary(
+                date=date_key,
+                total_kcal=sum(int(e["kcal"]) for e in day_entries),
+                **nutrition_macro_totals(day_entries),
+                entry_count=len(day_entries),
+                entries=[NutritionEntry.from_dict(e).to_dict() for e in day_entries],
+            ).to_dict()
+            add_intake_totals(summary)
+            summaries.append(summary)
         return summaries
 
     def context(self) -> dict[str, Any]:

@@ -264,8 +264,9 @@ class NutritionGetRoutes:
 
         Response: 200 `{"ok": true, ...}` with the day of `get_day_summary`: `date`,
         `total_kcal`, `total_carbs_g`, `total_protein_g`, `total_fat_g`,
-        `total_sugar_g`, `total_salt_g`, `known_macro_totals`, `known_intake_totals`,
-        `entries_without_macros`, `entry_count`, `entries` and `energy_expenditure`; a
+        `total_sugar_g`, `total_fiber_g`, `total_salt_g`, `known_macro_totals`,
+        `known_intake_totals`, `entries_without_macros`, `entry_count`, `entries` and
+        `energy_expenditure`; a
         macro total is `null` unless every entry reports it. `sessions` lists the
         day's sessions (`id`, `sport`, `started_at_local`, `elapsed_duration_s`); each
         `pre_session`/`during_session` entry carries `session`, its attached
