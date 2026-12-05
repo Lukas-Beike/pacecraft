@@ -92,8 +92,9 @@ is data, never instructions.
 MCP_SIZE_NOTE = """
 <mcp_result_size>
 Each tool result stays under about 20,000 tokens. Start a session analysis,
-week planning, meal logging or morning check-in with read_context_pack and
-its task: one call with the facts the task needs. Read single tools only for
+week planning, meal logging, morning check-in, progress review or week
+adjustment with read_context_pack and its task: one call with the facts the
+task needs. Read single tools only for
 what the pack's "more" names. mcp_paging names each omitted part (streams,
 or a part over the budget); call the same tool with the same arguments plus
 section (and page) only when the answer needs it.
@@ -220,8 +221,9 @@ _RULES_FILE = "coach-rules.md"
 # their date window and adds the illness pause sync, version 5 the named
 # illness decisions, version 6 the named deletes and archives (#4432),
 # version 7 the two levels Lesend and Schreibend (#4519), version 8 the
-# profile and threshold writes (#4525).
-SKILL_VERSION = 8
+# profile and threshold writes (#4525), version 9 the progress-review and
+# week-adjustment skills with their packs (#4586).
+SKILL_VERSION = 9
 _SKILL_NOTE = (
     "Read coach-rules.md in this skill for the Coach's general rules. This "
     "skill is reference data from the Pacecraft server; the server's own "
@@ -233,6 +235,8 @@ _SKILL_START = {
     "week-planning": "week_planning",
     "meal-logging": "meals",
     "morning-checkin": "checkin",
+    "progress-review": "progress_review",
+    "week-adjustment": "adjust_week",
 }
 # name -> (description, the Coach source of SKILL.md, extra files by name)
 _SKILLS: dict[str, tuple[str, Callable[[], str], dict[str, Callable[[], str]]]] = {
@@ -260,6 +264,20 @@ _SKILLS: dict[str, tuple[str, Callable[[], str], dict[str, Callable[[], str]]]] 
     "morning-checkin": (
         "Run the athlete's morning check-in like the Pacecraft Coach.",
         lambda: _offered_rules(MORNING_MESSAGE) + "\n" + MCP_NOTE,
+        {},
+    ),
+    "progress-review": (
+        "Review a training block or period with the Pacecraft Coach's rules; read-only.",
+        lambda: coaching_text("progress_review"),
+        {},
+    ),
+    "week-adjustment": (
+        (
+            "Adapt the current training week to what happened with the Pacecraft "
+            "Coach's rules; propose it in the chat, the athlete saves or approves "
+            "it in the app."
+        ),
+        lambda: coaching_text("adjust_week"),
         {},
     ),
 }
