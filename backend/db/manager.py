@@ -247,7 +247,9 @@ def kept_until_change[T](
                 done.set()
         if manager.may_wait_for_read(leader_leased):
             _count_kept("waits")
+            started = time.monotonic()
             done.wait(wait_s)
+            request_wait.add(time.monotonic() - started)
         with lock:
             if served(manager, revision):
                 return kept[2]

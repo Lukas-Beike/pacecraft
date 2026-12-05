@@ -86,6 +86,38 @@ class RouteTimingsWaitTests(unittest.TestCase):
 
 
 class KeptReadCountsTests(unittest.TestCase):
+    def test_a_caller_waiting_for_another_callers_read_counts_it_as_queueing(
+        self,
+    ) -> None:
+        manager = _Manager()
+        started, release = threading.Event(), threading.Event()
+
+        def slow() -> object:
+            started.set()
+            release.wait(5)
+            return object()
+
+        kept = kept_until_change(lambda: cast(Any, manager), slow, wait_s=5.0)
+        leader = threading.Thread(target=kept)
+        leader.start()
+        started.wait(5)
+        waited: list[float] = []
+
+        def follower() -> None:
+            request_wait.start()
+            kept()
+            waited.append(request_wait.take_ms())
+
+        follow = threading.Thread(target=follower)
+        follow.start()
+        # The follower has found the leader's read running and blocks on it.
+        threading.Event().wait(0.1)
+        release.set()
+        leader.join(5)
+        follow.join(5)
+        self.assertEqual(len(waited), 1)
+        self.assertGreaterEqual(waited[0], 80.0)
+
     def test_a_kept_read_counts_its_fill_then_its_hits_and_a_new_revision_fills_again(
         self,
     ) -> None:
