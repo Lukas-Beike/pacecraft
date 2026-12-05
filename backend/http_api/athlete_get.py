@@ -293,7 +293,7 @@ class AthleteGetRoutes:
         `complete_days`, `flagged_days`, `weighins`, `adaptive_tdee_kcal` with
         its band or `insufficient`, `stable`, the stores' `deficit_kcal` with
         its band, and per source `total_kcal` and the signed `error_kcal`,
-        #4558), and `split` (`resting_kcal`, `neat_kcal`, `sport_kcal`, `tef_kcal`, and
+        whose absolute values `errors_kcal` holds, #4558), and `split` (`resting_kcal`, `neat_kcal`, `sport_kcal`, `tef_kcal`, and
         `shared` with `neat`, `sport`, `tef` true for each part every row
         computes alike; null until
         known); null without a basis; `own` also has `resting_implausible`, true

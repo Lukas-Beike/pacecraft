@@ -1213,6 +1213,20 @@ class DeficitCardTests(unittest.TestCase):
                 card = self.view(MEASURED._replace(edge_weighins=edges))
                 self.assertEqual(band, card["band_kcal"])
 
+    def test_the_window_basis_carries_the_cards_deficit(self) -> None:
+        # #4558: the latest window's basis is the card's deficit and band.
+        latest = replace(window(END, 3800.0), store=MEASURED)
+        view = energy_view(inputs(), [*windows()[:-1], latest], garmin())
+        basis = view["window_basis"][-1]
+        self.assertEqual(
+            (565, 252),
+            (basis["deficit_kcal"], basis["deficit_band_kcal"]),
+        )
+        self.assertEqual(
+            (view["deficit"]["deficit_kcal"], view["deficit"]["band_kcal"]),
+            (basis["deficit_kcal"], basis["deficit_band_kcal"]),
+        )
+
     def test_the_card_shows_the_stores_terms_and_the_real_expenditure(self) -> None:
         # #4037: the readings are the period's own (from 18.10.); the window ends
         # on its last weigh-in.

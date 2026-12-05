@@ -1422,10 +1422,14 @@ class ResultSizeTests(unittest.TestCase):
             "read_nutrition", result, "summaries.29.entries", 1
         )
         self.assertEqual([entry] * 40, page["items"])
-        # One day's read keeps its entries.
+        # One day's read and a range that fits keep their entries (Fable).
         day = {"ok": True, "entries": [entry] * 40}
         self.assertIs(
             day, mcp_surface.bounded_result("read_nutrition", day, None, None)
+        )
+        weekend = {**result, "summaries": result["summaries"][:2]}
+        self.assertIs(
+            weekend, mcp_surface.bounded_result("read_nutrition", weekend, None, None)
         )
 
     def test_a_session_analysis_reads_every_fact_under_the_cap(self) -> None:
