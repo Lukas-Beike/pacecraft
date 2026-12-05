@@ -270,10 +270,8 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "activity_weather",
                 "activity_routes",
                 "session_analysis",
-                "session_focus_backfill",
                 "garmin_threshold_store",
                 "first_threshold",
-                "profile_weekly_plan_removal",
                 "session_rebundle",
                 "logs",
                 "debug_capture",
@@ -487,7 +485,6 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # the disconnect marker inside the same snapshot (see transactions above).
         # One more reads the local load state (card M6).
         # The stream backfill reads its state once (the read stops at the fake db).
-        # The session focus backfill state and the weekly plan removal state are one more read each.
         # The Wahoo block reads the token record and the last sync time and error.
         # The session rebundle state is one more read, the FIT inventory one more (#2220).
         # The newest app backup is one more (#2996), the Garmin detail fallback
@@ -499,7 +496,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # read their counts, one more (#4274). The MCP credentials per level
         # (#4519), one more. The LT1 copy and the cap origin backfill states,
         # two more (#4523).
-        self.assertEqual(self.key_values.get.call_count, 30)
+        self.assertEqual(self.key_values.get.call_count, 28)
 
     def test_storage_and_recovery_copies_are_sizes_and_ages_only(self):
         # Stat only: sizes, free space and the newest copy's age; no name or path.

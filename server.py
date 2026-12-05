@@ -197,13 +197,11 @@ from backend.sync.gates import (
 from backend.sync.local_load import refresh_after_job
 from backend.sync.metric_export import MetricExportService
 from backend.sync.metric_export_runner import MetricExportRunner
-from backend.sync.profile_weekly_plan_removal import ProfileWeeklyPlanRemoval
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
 from backend.sync.rating_backfill_removal import RatingBackfillRemoval
 from backend.sync.resync_wiring import build_provider_resync
 from backend.sync.retry_hold import ProviderRetryHold
 from backend.sync.scheduler_wiring import SyncSchedulerServices, build_sync_schedulers
-from backend.sync.session_focus_backfill import SessionFocusBackfill
 from backend.sync.session_rebundle import SessionRebundle
 from backend.sync.state import (
     SyncStateRepository,
@@ -893,27 +891,6 @@ THRESHOLD_WARNINGS = ThresholdStalenessService(
 )
 
 
-SESSION_FOCUS_BACKFILL = SessionFocusBackfill(
-    key_values=KEY_VALUE_REPOSITORY,
-    clock=runtime_clock.utc_now,
-    future_units=lambda limit: PLANNING_DATA.planned_unit().list(
-        limit, future_only=True
-    ),
-    estimator=PLAN_GUARD.planned_unit_estimator,
-    update_unit=lambda *args, **kwargs: PLANNING_DATA.planned_unit().update(
-        *args, **kwargs
-    ),
-    bump_planning_revision=PLANNING_REVISION_SERVICE.bump,
-    database_manager=database_manager,
-    publish_change=lambda: runtime_events.STATE_EVENT_BUFFER.publish(
-        "coach", {"status": "changed"}
-    ),
-)
-
-PROFILE_WEEKLY_PLAN_REMOVAL = ProfileWeeklyPlanRemoval(
-    key_values=KEY_VALUE_REPOSITORY, clock=runtime_clock.utc_now
-)
-
 RATING_BACKFILL_REMOVAL = RatingBackfillRemoval(
     key_values=KEY_VALUE_REPOSITORY, clock=runtime_clock.utc_now
 )
@@ -969,12 +946,10 @@ CANONICAL_BACKFILL = build_canonical_backfill(
     athlete_sex=lambda db: ATHLETE_DATA.profile().get_from_db(db).get("sex"),
     # The LT1 of each session's day and sport moves its 3-zone band split (#4522).
     first_thresholds=lambda db: ATHLETE_DATA.first_thresholds().dated(db),
-    # The one-time focus backfill of future units (#1849) runs after all stages.
+    # The one-time upgrade stages run after all other stages (docs/schema-history.md).
     extra_followups=(
-        PROFILE_WEEKLY_PLAN_REMOVAL,
         RATING_BACKFILL_REMOVAL,
         SESSION_REBUNDLE,
-        SESSION_FOCUS_BACKFILL,
         GARMIN_THRESHOLD_STORE,
         FIRST_THRESHOLD_SEED,
         CAP_ORIGIN_BACKFILL,

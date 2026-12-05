@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-120 keys and 27 key patterns; `<value>` stands for a value the code computes.
+118 keys and 27 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -123,7 +123,6 @@ read. A new key needs no entry: it appears here when its write is added.
 | `openai_status` | backend/providers/state.py:ProviderStateService._record_status_unlocked | - | no | - | - |
 | `openai_usage` | backend/providers/state.py:ProviderStateService.record_usage | - | yes | - | - |
 | `profile` | backend/db/bootstrap.py:apply_startup_invariants<br>backend/db/repositories.py:ProfileRepository.set<br>backend/privacy.py:PrivacyDeleteService.delete | - | no | yes | rewritten |
-| `profile_weekly_plan_removal_state` | backend/sync/profile_weekly_plan_removal.py:ProfileWeeklyPlanRemoval._save | - | yes | - | - |
 | `provider_credentials` | backend/provider_credentials.py:ProviderCredentialService.update | backend/provider_credentials.py:ProviderCredentialService.update | no | - | - |
 | `push_counts` | backend/push/service.py:PushService.settle | - | yes | - | - |
 | `push_preferences` | backend/push/service.py:PushService.set_preferences | - | yes | - | - |
@@ -140,7 +139,6 @@ read. A new key needs no entry: it appears here when its write is added.
 | `selected_thinking_level_nutrition` | backend/settings.py:SettingsService.save_thinking_level | - | yes | - | - |
 | `selected_thinking_level_planning` | backend/settings.py:SettingsService.save_thinking_level | - | yes | - | - |
 | `session_analysis_state` | backend/sync/session_analysis_stage.py:SessionAnalysisStage._save | - | yes | - | - |
-| `session_focus_backfill_state` | backend/sync/session_focus_backfill.py:SessionFocusBackfill._save | - | yes | - | - |
 | `session_metrics_state` | backend/sync/session_metrics.py:SessionMetricsStage._save | - | yes | - | - |
 | `session_rebundle_state` | backend/sync/session_rebundle.py:SessionRebundle._save | - | yes | - | - |
 | `stream_backfill_state:garmin` | backend/sync/stream_backfill.py:StreamBackfillService._write<br>backend/sync/stream_backfill.py:StreamBackfillService.rearm | - | yes | - | - |

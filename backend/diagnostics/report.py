@@ -92,12 +92,8 @@ from backend.sync.garmin_wellness_history import summarize_daily_calories
 from backend.sync.jobs import utc_timestamp
 from backend.sync.library import WorkoutLibrarySyncStateService
 from backend.sync.local_load import summarize_local_load
-from backend.sync.profile_weekly_plan_removal import (
-    summarize_profile_weekly_plan_removal,
-)
 from backend.sync.provider_table import CALENDAR_ID
 from backend.sync.session_analysis_stage import summarize_session_analysis
-from backend.sync.session_focus_backfill import summarize_session_focus_backfill
 from backend.sync.session_metrics import summarize_session_metrics
 from backend.sync.session_rebundle import summarize_session_rebundle
 from backend.sync.state import last_error_key, last_sync_key
@@ -657,10 +653,6 @@ class DiagnosticReportService:
                     "session_analysis",
                     lambda: summarize_session_analysis(key_values, db),
                 ),
-                "session_focus_backfill": section(
-                    "session_focus_backfill",
-                    lambda: summarize_session_focus_backfill(key_values, db),
-                ),
                 # The one-time Garmin LT2 store, counts only (#4135).
                 "garmin_threshold_store": section(
                     "garmin_threshold_store",
@@ -675,10 +667,6 @@ class DiagnosticReportService:
                         db,
                         date.fromisoformat(self._local_today(athlete_profile())),
                     ),
-                ),
-                "profile_weekly_plan_removal": section(
-                    "profile_weekly_plan_removal",
-                    lambda: summarize_profile_weekly_plan_removal(key_values, db),
                 ),
                 "session_rebundle": section(
                     "session_rebundle",
