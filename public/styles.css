@@ -2448,6 +2448,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
   .analysis-chart-card svg.analysis-wide-plot { max-width: 800px; }
   :is(div, section).analysis-history-charts > :not(.analysis-chart-card), :is(div, section).analysis-history-charts > .analysis-chart-stack { flex-basis: 100%; }
   .analysis-chart-card.analysis-chart-stack { grid-template-columns: repeat(auto-fit, minmax(min(100%, 406px), 1fr)); }
+  /* Wide plots take a row each: two of them side by side would run into one another. */
+  .analysis-chart-card.analysis-chart-stack:has(.analysis-wide-plot) { grid-template-columns: minmax(0, 1fr); }
   .analysis-chart-card.analysis-chart-stack > :not(.analysis-subchart), .analysis-chart-card.analysis-chart-stack > .analysis-subchart:nth-child(odd of .analysis-subchart):nth-last-child(1 of .analysis-subchart) { grid-column: 1 / -1; }
   .profile-form .profile-section > :not(summary) { max-width: 720px; }
   /* #3981 G-11: forms and tool blocks keep a reading width; card lists use two columns. */
