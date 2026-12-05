@@ -20,20 +20,20 @@ Use this skill only when the user explicitly asks to start or carry out a Pacecr
    and GitHub access works. When the secret is readable, run prod-guards once
    against the app before dispatch; with a new secret still on its way,
    dispatch and run it as soon as the secret arrives, before the Unraid update.
-   Any failure other than the secret line stops the release. Run it again right before the Unraid update and
-   before the post-release check, and request a new secret on that line. A
-   secret that vanished overnight held the 2.1.33 deploy for about 7 hours
-   (#3354).
+   Any failure other than the secret line stops the release. Run it again before the Unraid update and
+   the post-release check, and request a new secret on that line (a
+   secret that vanished held the 2.1.33 deploy 7 hours, #3354).
 2. Start the release with [release-dispatch](../pacecraft-release-dispatch/SKILL.md)
    `dispatch`, passing `--version` only when the user named one. Never dispatch
    `publish-container.yml` directly to publish around the release chain.
-3. Follow the chain with `release-dispatch follow` until it exits 0, 1, or blocks.
+3. Follow the chain with `release-dispatch follow` until it exits 0, 1, or blocks;
+   after a restart rerun only `follow`.
    A successful dispatch run alone does not mean a release or image exists; a
    no-op run or a chain that never forms stops the release. Let the workflow's
    own checks and PR flow proceed: never bypass branch protections or merge a
    blocked PR manually. A required review, check, or external action that
    blocks progress is reported, and the release stops. Never cancel develop
-   push runs by hand: a newer develop push cancels the superseded run itself,
+   runs by hand: a newer develop push cancels the superseded run itself,
    and the version commit's run has its own group (#3353).
 4. The release must be the one this chain produced: its tag equals the chain's
    version and its target is the promotion PR's merge commit on `main`; never

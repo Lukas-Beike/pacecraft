@@ -145,6 +145,7 @@ class TrainingPlanService:
             if not current:
                 raise AppError(404, "Trainingsplan nicht gefunden.")
             if action == "delete":
+                self._release_units(db, normalized_id)
                 self._repository.delete(db, normalized_id)
                 change_history.record_change(
                     db, "training_plan", normalized_id, "delete", current, None
@@ -161,6 +162,30 @@ class TrainingPlanService:
                 raise AppError(400, "Unbekannte Aktion für den Trainingsplan.")
         self._event_buffer.publish("coach", {"status": "changed"})
         return result
+
+    def _release_units(self, db: Any, plan_id: str) -> None:
+        """Units of a deleted plan stay scheduled without it (#4584).
+
+        Each unit's change is recorded, so one undo restores plan and units. The
+        plan reference is local only: the sync state stays.
+        """
+        now = self._now()
+        for row in planning_store.planned_unit_rows_of_plan(db, plan_id):
+            if (payload := parse_payload(row["payload"])) is None:
+                continue
+            state = row["sync_state"] or payload.get("sync_status")
+            before = {**payload, "sync_status": state}
+            after = {
+                key: value
+                for key, value in before.items()
+                if key not in {"plan_id", "plan_name"}
+            }
+            planning_store.update_planned_unit(
+                db, row["local_id"], after, now, mark_local=False
+            )
+            change_history.record_change(
+                db, "planned_unit", row["local_id"], "update", before, after
+            )
 
     def restore_in_transaction(
         self,

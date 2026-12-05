@@ -185,7 +185,7 @@ The system SHALL expose the Coach's static coaching knowledge over MCP as prompt
 
 #### Scenario: Skills extension
 - **WHEN** a client calls `skills/list`, `skills/get` or `resources/read` for a `skill://` URI
-- **THEN** it gets the skills `session-analysis`, `week-planning`, `meal-logging` and `morning-checkin`, each a SKILL.md with `name` and `description` frontmatter plus `coach-rules.md`, every file listed with its `sha256:` digest and byte size and built from the Coach's own texts; an unknown URI answers `-32602`, and no skill changes a guard
+- **THEN** it gets the skills `session-analysis`, `week-planning`, `meal-logging`, `morning-checkin`, `progress-review` and `week-adjustment`, each a SKILL.md with `name` and `description` frontmatter plus `coach-rules.md`, every file listed with its `sha256:` digest and byte size and built from the Coach's own texts; an unknown URI answers `-32602`, and no skill changes a guard
 
 #### Scenario: No athlete data
 - **WHEN** the coaching texts are built for a seeded athlete
@@ -348,6 +348,22 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_kept_zone_preview_waits_in_zonen_und_schwellen_until_taken_over`
 - `tests/test_coach_profile_update.py:CoachProfileUpdateTests.test_thresholds_come_only_from_a_schreibend_mcp_call`
 
+### Requirement: MD22 Further local writes over MCP
+The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4594), each as one budgeted write of its tool's domain with receipt and undo and never a delete: `save_equipment` (create and edit), `assign_activity_equipment` and `log_equipment_maintenance`. Retiring equipment (`status` archived, `action` delete) is a delete no MCP credential confirms, and `set_equipment_rule` stays in the app.
+
+#### Scenario: Equipment over MCP
+- **WHEN** a `full` credential creates or edits equipment, assigns it to a session or planned unit, or logs maintenance
+- **THEN** each call is one profile-domain write with a receipt, a change-history row sourced `mcp:<credential id>` and an undoable turn; a `read` credential's call is denied and writes nothing
+
+#### Scenario: Retiring equipment
+- **WHEN** a `full` credential archives or deletes equipment, in any spelling the app reads the same way
+- **THEN** it is denied with `impact_not_confirmed` and nothing is written
+
+Evidence:
+- `backend/coach/tool_specs.py:MCP_SCOPES`
+- `tests/test_mcp_writes.py:McpWriteTests.test_equipment_is_kept_over_mcp_and_retiring_it_stays_in_the_app`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_a_tool_without_the_scope_is_denied_inside_the_gate`
+
 ### Requirement: MD12 MCP write surface and its limits
 The system SHALL offer to `full` credentials ("Schreibend", #4519) the local write tools whose spec names the `full` MCP scope, `lookup_food` and `calculate_food_nutrition` within 30 calls per hour across all credentials, and a provider refresh only as MD15 caps it; `read` credentials SHALL keep the read surface only, and a write SHALL re-check its credential under the process-wide write lock.
 
@@ -404,7 +420,7 @@ Evidence:
 - `tests/test_energy_view.py:EnergyViewTests.test_a_window_without_an_estimate_has_no_error`
 
 ### Requirement: MD16 Task-keyed context packs
-The system SHALL offer every MCP credential the read tool `read_context_pack` with the tasks `session_analysis`, `week_planning`, `meals` and `checkin` (#4401, epic #4403): one deterministic pack per task from the app's local reads, with `pack_version`, the facts that task needs, and the tools that read more, at most 20,000 estimated tokens (60,000 characters at 3 per token) for a typical day, without an in-app Coach turn, request classification or `_request` envelope.
+The system SHALL offer every MCP credential the read tool `read_context_pack` with the tasks `session_analysis`, `week_planning`, `meals`, `checkin`, `progress_review` and `adjust_week` (#4401, #4586): one deterministic pack per task from the local reads, with `pack_version`, the task's facts and the tools that read more, at most 60,000 characters for a typical day, without an in-app Coach turn, request classification or `_request` envelope.
 
 #### Scenario: Session analysis pack
 - **WHEN** a client reads the `session_analysis` pack of a session, or of the newest one without a reference
@@ -428,15 +444,19 @@ Evidence:
 - `tests/test_mcp.py:ResultSizeTests.test_a_session_analysis_reads_every_fact_under_the_cap`
 
 ### Requirement: MD17 MCP-native skills and coaching texts
-The system SHALL serve the four skills as version 2 (`metadata.version` in the frontmatter, each file with its sha256 digest), each starting with its context pack, and SHALL keep the skills, prompts and playbooks free of tools MCP does not offer and of the in-app envelope: a Coach rule naming such a tool is left out, or reworded where it still holds over MCP (#4401).
+The system SHALL serve the skills as version 9 (`metadata.version` in the frontmatter, each file with its sha256 digest), each starting with its context pack, and SHALL keep the skills, prompts and playbooks free of tools MCP does not offer and of the in-app envelope: a Coach rule naming such a tool is left out, or reworded where it still holds over MCP (#4401).
 
 #### Scenario: Offered tools only
 - **WHEN** any skill file, prompt or playbook text is read over MCP
 - **THEN** every Coach tool it names is offered over MCP (or is `get_coaching_playbook` or `read_context_pack`), and it never names `clarify_coach_request`, `cancel_coach_request` or `source_message_ids`
 
+#### Scenario: Review and week adjustment packs
+- **WHEN** a client reads the `progress_review` pack (`days` 28, 42, 56 or 84, default 28) or the `adjust_week` pack (a day of the current week or none; another week answers an error)
+- **THEN** the review pack holds the block review, the records set in the period, the threshold, zone and power meter changes with their dates, the body history, the energy view and the last tests, and the week pack holds the week's planned units and free days, the week's report (done per day, check-ins with illness), the plan progress, the leg-strength counts, recovery and daily planning context; each part is present or named in `projection`
+
 #### Scenario: Pack first
 - **WHEN** a client reads a skill's SKILL.md
-- **THEN** it starts with `read_context_pack` and that skill's task, and the frontmatter carries version 2
+- **THEN** it starts with `read_context_pack` and that skill's task, and the frontmatter carries the current skill version (9)
 
 #### Scenario: Rule kept in MCP wording
 - **WHEN** a playbook rule asks the athlete via the in-app clarification tool

@@ -1,3 +1,4 @@
+// Fixture: in-app Coach on (#4598).
 const { test, expect } = require("@playwright/test");
 
 // Routes miss requests that pass through the service worker's fetch listener; this spec

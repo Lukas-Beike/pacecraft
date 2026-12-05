@@ -114,19 +114,36 @@ class FieldNames(frozenset[str]):
         return path in self
 
 
+class Either(tuple[Any, ...]):
+    """Allow-lists that answer ``fullmatch`` when any member does, so each member
+    stays a small regular expression (#4571)."""
+
+    def fullmatch(self, path: str) -> bool:
+        return any(member.fullmatch(path) for member in self)
+
+
 # What `--section` prints of a section: dotted paths of numbers and flags, and
 # state words from STATES; nothing else of the section is printed (#2779, #2781).
-SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames] = {
+# The leaves that hold a dotted version number, printed only as one (#4571).
+VERSION_PATHS = FieldNames(("python", "libraries.sqlite", "libraries.sqlcipher"))
+
+SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     # Storage and runtime health for the post-release check (#2848).
     "database": re.compile(
         "|".join(("schema_version", *COUNTS, *STORAGE))
         + r"|(workout_library_state|workout_library_archive|stored_payload_bytes)\.[a-z_]+"
     ),
-    "runtime": re.compile(
-        r"uptime_s|malloc_arena_max|process_memory\.[a-z_]+|reader_slots\.[a-z_0-9]+"
-        r"|heavy_read_gate\.[a-z_0-9]+"
-        # Session reports, checks by verdict and resolutions: counts only (#3084).
-        r"|session_reports\.(reports|(checks_by_verdict|resolutions)\.[a-z_]+)"
+    "runtime": Either(
+        (
+            FieldNames(("uptime_s", "malloc_arena_max")),
+            VERSION_PATHS,
+            re.compile(r"process_memory\.[a-z_]+"),
+            re.compile(r"(reader_slots|heavy_read_gate)\.[a-z_0-9]+"),
+            # Session reports, checks by verdict and resolutions: counts only (#3084).
+            re.compile(
+                r"session_reports\.(reports|(checks_by_verdict|resolutions)\.[a-z_]+)"
+            ),
+        )
     ),
     "recovery_copies": re.compile(
         r"status|available|count|newest_age_hours|total_bytes"
@@ -373,6 +390,8 @@ EXISTING_RECORD_REASONS = (
     "template_exists_in_call",
     "competition_exists",
 )
+# A dotted version number, the only free-form string `--section` prints (#4571).
+VERSION = re.compile(r"\d{1,5}(?:\.\d{1,5}){1,3}")
 STATES = {
     "ready",
     "building",
@@ -623,6 +642,15 @@ def printable(value: Any) -> bool:
     return value is None or isinstance(value, int | float)
 
 
+def version_text(path: str, value: Any) -> bool:
+    """A dotted version number on one of the VERSION_PATHS leaves."""
+    return (
+        VERSION_PATHS.fullmatch(path)
+        and isinstance(value, str)
+        and VERSION.fullmatch(value) is not None
+    )
+
+
 def aged(leaf: tuple[str, Any], now: datetime) -> tuple[str, Any]:
     """A `*_at` time as its age `*_hours` (none yet: null); every other leaf unchanged."""
     path, value = leaf
@@ -643,7 +671,7 @@ def section_lines(
     lines = []
     for leaf in leaves(section):
         path, value = aged(leaf, now or datetime.now(UTC))
-        if allowed.fullmatch(path) and printable(value):
+        if allowed.fullmatch(path) and (printable(value) or version_text(path, value)):
             state = "FAIL" if value in FAIL_STATES else "info"
             lines.append((state, f"{name}.{path} {json.dumps(value)}"))
     return lines or [("info", f"section {name} empty")]

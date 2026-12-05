@@ -1556,12 +1556,6 @@
     },
     {
       "tool": "eslint",
-      "path": "e2e/ui-walk-fixture.spec.js",
-      "code": "sonarjs/no-nested-template-literals",
-      "message_sha256": "97c9d913a81eae95a369b395aaae2aff303a4cfa89fdcd11cee7d0ee40a3bcaa"
-    },
-    {
-      "tool": "eslint",
       "path": "tests/chart-golden.test.cjs",
       "code": "sonarjs/no-nested-template-literals",
       "message_sha256": "97c9d913a81eae95a369b395aaae2aff303a4cfa89fdcd11cee7d0ee40a3bcaa"
@@ -1595,12 +1589,6 @@
       "path": "tests/provider_coupling.py",
       "code": "sonarjs/regex-complexity",
       "message_sha256": "3bb8b51af075215f9c6bdb77cafd65a863428eb850401e88c31e65ae82dbe360"
-    },
-    {
-      "tool": "eslint",
-      "path": "scripts/prod_diagnostics.py",
-      "code": "sonarjs/regex-complexity",
-      "message_sha256": "6b0a99e5566f1cd2c37a43df02710a4b76efdade403951a85ccc4c00f8bc517a"
     },
     {
       "tool": "eslint",
@@ -2114,6 +2102,7 @@
     }
   ],
   "coverage_evidence": {
+    "note": "Basis of fail_under in pyproject.toml, refreshed on demand when the floor is raised, from the totals line of the CI quality job's merged coverage report; the figures below are of the Python 3.14 image and lag the 3.15 runtime until then (#4603).",
     "platform": "Linux",
     "python": "3.14.7",
     "coverage": "7.16.2",
@@ -2165,7 +2154,7 @@
     ".agents/skills/pacecraft-line-balance/SKILL.md": 183,
     ".agents/skills/pacecraft-modern-web/SKILL.md": 252,
     ".agents/skills/pacecraft-navigator/SKILL.md": 215,
-    ".agents/skills/pacecraft-orchestrator/SKILL.md": 1926,
+    ".agents/skills/pacecraft-orchestrator/SKILL.md": 1921,
     ".agents/skills/pacecraft-ponytail/SKILL.md": 416,
     ".agents/skills/pacecraft-post-release-actions/SKILL.md": 390,
     ".agents/skills/pacecraft-post-release-check/SKILL.md": 1215,
@@ -2177,7 +2166,7 @@
     ".agents/skills/pacecraft-provider-sync/SKILL.md": 310,
     ".agents/skills/pacecraft-pwa-e2e/SKILL.md": 394,
     ".agents/skills/pacecraft-release-contains/SKILL.md": 158,
-    ".agents/skills/pacecraft-release-dispatch/SKILL.md": 508,
+    ".agents/skills/pacecraft-release-dispatch/SKILL.md": 507,
     ".agents/skills/pacecraft-release-unraid/SKILL.md": 1032,
     ".agents/skills/pacecraft-resolve-thread/SKILL.md": 256,
     ".agents/skills/pacecraft-retro/SKILL.md": 1687,

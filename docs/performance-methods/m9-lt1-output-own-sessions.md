@@ -48,6 +48,12 @@ session report, the session focus backfill, and the hard-session rule
 outside a plan check (`session_focus.py:is_hard` without computed values, as
 in the adaptive replan and calendar checks) keep the fixed share.
 
+The heart-rate LT1 share (#4578) is one source too: the plan guard's load
+checks read `PlannedUnitEstimator.lt1_share`, the share the distribution
+applies to the same unit, through `LoadThresholds.lt1_share`. A
+`LoadThresholds` without it (the plain thresholds of the run threshold HR, the
+heart-rate references) keeps the fixed share.
+
 ## Formula and units
 
 1. **Run profile** (`pace-at-heart-rate-v3`, numbers unchanged since v2): seconds, distance and

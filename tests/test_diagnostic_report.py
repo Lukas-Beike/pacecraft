@@ -48,6 +48,8 @@ class _Zeros(dict):
 class _Database:
     def __init__(self):
         self.queries = []
+        # What the connection answers to PRAGMA cipher_version; none without SQLCipher.
+        self.cipher_row = {"cipher_version": "4.9.0 community"}
         self.values = {
             "messages": 3,
             "workout_library": 4,
@@ -62,6 +64,10 @@ class _Database:
         self.queries.append((query, parameters))
         if query == "PRAGMA user_version":
             return SimpleNamespace(fetchone=lambda: {"user_version": 25})
+        if query == "SELECT sqlite_version() AS version":
+            return SimpleNamespace(fetchone=lambda: {"version": "3.50.4"})
+        if query == "PRAGMA cipher_version":
+            return SimpleNamespace(fetchone=lambda: self.cipher_row)
         if any(table in query for table in _OTHER_TABLES):
             return SimpleNamespace(fetchall=list, fetchone=lambda: _Zeros(count=0))
         table = query.rsplit("FROM ", 1)[1]
@@ -183,6 +189,11 @@ class DiagnosticReportServiceTests(unittest.TestCase):
             )
         )
 
+    def test_a_plain_sqlite_build_reports_no_sqlcipher_version(self):
+        self.db.cipher_row = None  # PRAGMA cipher_version answers nothing there
+        libraries = self.service.report()["runtime"]["libraries"]
+        self.assertEqual({"sqlite": "3.50.4", "sqlcipher": None}, libraries)
+
     def test_report_shape_counts_redaction_and_privacy(self):
         report = self.service.report()
 
@@ -195,6 +206,11 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # The heavy view reads' gate, counts only (#3029).
         self.assertEqual(
             {"waits_over_1s": 1, "timeouts": 0}, report["runtime"]["heavy_read_gate"]
+        )
+        # The interpreter and the open connection's library versions (#4571).
+        self.assertRegex(report["runtime"]["python"], r"^\d+\.\d+\.\d+$")
+        self.assertEqual(
+            {"sqlite": "3.50.4", "sqlcipher": "4.9.0"}, report["runtime"]["libraries"]
         )
         self.assertEqual(report["app"], {"name": "Test Coach", "version": "1.2.3"})
         # The adaptive expenditure basis, counts only (#3100).
@@ -402,7 +418,12 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         count_queries = [
             query
             for query, _parameters in self.db.queries
-            if query != "PRAGMA user_version"
+            if query
+            not in (
+                "PRAGMA user_version",
+                "PRAGMA cipher_version",
+                "SELECT sqlite_version() AS version",
+            )
             and not any(table in query for table in _OTHER_TABLES)
         ]
         # The provider composition adds five reads (sessions, observations and
@@ -428,8 +449,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # one-time Garmin store counts its history rows (#4135); the app's own
         # Garmin workouts read their links, and the orphans their links and the
         # remembered exercises, and the automatic send its state and the units
-        # removed on purpose (#4456); the dated LT1 reads its rows (#4523).
-        self.assertEqual(len(self.db.queries), 59)
+        # removed on purpose (#4456); the dated LT1 reads its rows (#4523); the
+        # SQLite and SQLCipher versions add two (#4571).
+        self.assertEqual(len(self.db.queries), 61)
         self.assertEqual(
             [query.rsplit("FROM ", 1)[1] for query in count_queries],
             [

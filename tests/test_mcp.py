@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import inspect
 import ipaddress
@@ -11,7 +12,7 @@ import re
 import tempfile
 import unittest
 from contextlib import nullcontext
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -23,12 +24,13 @@ from backend.backup import restore_validation
 from backend.backup.export import application_state
 from backend.coach import mcp_surface
 from backend.coach.auto_turns import MORNING_MESSAGE
+from backend.coach.context import bounded_coach_context_sections_by_priority
 from backend.coach.mcp_credentials import (
     McpCredentialStore,
     McpWrongPeer,
     stored_scope_counts,
 )
-from backend.coach.mcp_packs import McpContextPacks
+from backend.coach.mcp_packs import _CONTEXT, McpContextPacks
 from backend.coach.playbooks import nutrition_playbook, playbook_for
 from backend.coach.tool_specs import (
     MCP_SCOPES,
@@ -51,9 +53,11 @@ PASSWORD = "fake-app-password-1234"
 _LOCAL_WRITES = {
     "apply_training_patch",
     "apply_workout_library_plan",
+    "assign_activity_equipment",
     "calculate_food_nutrition",
     "confirm_activity_session",
     "get_sync_job",
+    "log_equipment_maintenance",
     "log_nutrition_template",
     "lookup_food",
     "manage_training_templates",
@@ -61,6 +65,7 @@ _LOCAL_WRITES = {
     "save_body_entry",
     "save_checkin",
     "save_competition",
+    "save_equipment",
     "save_nutrition_entry",
     "save_nutrition_product",
     "save_nutrition_template",
@@ -616,7 +621,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "8"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "9"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
@@ -629,12 +634,14 @@ class SurfaceTests(unittest.TestCase):
             "week-planning": playbook_for("plan_week").split("- If an event")[0],
             "meal-logging": nutrition_playbook(True),
             "morning-checkin": MORNING_MESSAGE,
+            "progress-review": playbook_for("progress_review"),
+            "week-adjustment": playbook_for("adjust_week").split("- If an event")[0],
         }
         for name, source in sources.items():
             with self.subTest(skill=name):
                 text = mcp_surface.read_skill_file(f"skill://{name}/SKILL.md")["text"]
                 self.assertTrue(text.startswith(f"---\nname: {name}\ndescription: "))
-                self.assertIn('metadata:\n  version: "8"\n---', text)
+                self.assertIn('metadata:\n  version: "9"\n---', text)
                 self.assertIn("Start with read_context_pack and task ", text)
                 self.assertIn(source, text)
                 rules = mcp_surface.read_skill_file(f"skill://{name}/coach-rules.md")[
@@ -972,7 +979,14 @@ class EndpointTests(unittest.TestCase):
         }
         self.assertEqual(
             set(listed),
-            {"session-analysis", "week-planning", "meal-logging", "morning-checkin"},
+            {
+                "session-analysis",
+                "week-planning",
+                "meal-logging",
+                "morning-checkin",
+                "progress-review",
+                "week-adjustment",
+            },
         )
         for name, entry in listed.items():
             self.assertEqual(entry["uri"], f"skill://{name}/SKILL.md")
@@ -1341,6 +1355,223 @@ class RestoreTests(unittest.TestCase):
         self.assertLess(credentials, commit)
 
 
+_PACK_TODAY = date(2026, 9, 7)
+_DAY_METRICS = ("sleep_hours", "sleep_score", "hrv", "readiness", "resting_hr")
+
+
+def _filler(count: int) -> dict[str, Any]:
+    return {"notes": [f"note {n} " + "y" * 190 for n in range(count)]}
+
+
+def _day_row(day: date) -> dict[str, Any]:
+    return {
+        "date": day.isoformat(),
+        "weekday": "Mo",
+        "planned": [
+            {"id": f"u-{day}", "name": "Lauf", "starts_at_local": f"{day}T07:00"}
+        ],
+        "recovery": {
+            **dict.fromkeys(_DAY_METRICS, 60),
+            "ctl": 41.2,
+            "sources": {
+                **dict.fromkeys(_DAY_METRICS, "Garmin Connect"),
+                "ctl": "Lokal",
+            },
+        },
+        "health": {"steps": 9000, "floors": 12, "source": "Garmin Connect"},
+        "weather": {"date": day.isoformat(), "condition": "Regen " + "w" * 400},
+        "checkin": {"notes": "n" * 200},
+    }
+
+
+def _pack_reads(task: str) -> Any:
+    """Services of a long-trained athlete: 60 units of 4 templates with a long
+    description and strength structure, 70 day rows, much other context."""
+    units = [
+        {
+            "id": f"unit-{n}",
+            "date": (_PACK_TODAY + timedelta(days=n)).isoformat(),
+            "name": f"Einheit {n}",
+            "template_id": f"tpl-{n % 4}",
+            "description": f"MARK-DESC-{n % 4} " + "- 10m Z2 HR; " * 30,
+            "strength_structure": {
+                "exercises": [
+                    {"name": f"MARK-STRUCT-{n % 4}-{k}", "sets": 3, "reps": 8}
+                    for k in range(8)
+                ]
+            },
+        }
+        for n in range(60)
+    ]
+    context = {
+        **{name: _filler(60) for name in _CONTEXT[task]},
+        "local_planned_workouts": units,
+        "daily_planning_context": [
+            _day_row(_PACK_TODAY + timedelta(days=n)) for n in range(-42, 28)
+        ],
+        "recovery": {"sleep_hours": 7.4},
+        "current_performance": _filler(100),
+    }
+
+    def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if name == "read_coach_context":  # the direct tool: one 40,000 budget
+            sections = {key: context[key] for key in arguments["sections"]}
+            return {
+                "ok": True,
+                "context": bounded_coach_context_sections_by_priority(sections, 40_000),
+            }
+        if name == "list_planned_workouts":
+            return {"ok": True, "local": copy.deepcopy(units)}
+        return {"ok": True, "block_review": {"compliance": {"planned": 4}}}
+
+    def context_sections(sections: list[str]) -> tuple[list[str], dict[str, Any]]:
+        return sections, {key: copy.deepcopy(context[key]) for key in sections}
+
+    return SimpleNamespace(execute=execute, context_sections=context_sections)
+
+
+def _built_pack(reads: Any, task: str) -> dict[str, Any]:
+    return McpContextPacks(lambda: reads, lambda: _PACK_TODAY).build({"task": task})
+
+
+_REVIEW_TODAY = date(2026, 9, 9)  # a Wednesday
+# What each of the two packs promises beside its context sections.
+_REVIEW_FACTS = {
+    "progress_review": (
+        "period",
+        "block_review",
+        "records_set",
+        "threshold_changes",
+        "power_meter_changes",
+        "body",
+        "energy",
+        "tests",
+    ),
+    "adjust_week": ("week", "week_report", "plan_progress", "leg_strength"),
+}
+
+
+def _change(day: str, entity: str, entity_id: str, fields: list[str]) -> dict[str, Any]:
+    return {
+        "created_at": f"{day}T08:00:00+00:00",
+        "entity_type": entity,
+        "entity_id": entity_id,
+        "action": "update",
+        "source": "mcp:1",
+        "diff": {"fields": {name: {"changed": True} for name in fields}},
+    }
+
+
+def _review_reads(bulk: int) -> Any:
+    """Services of an athlete in the third week of a block; ``bulk`` notes of
+    padding in every part make the pack outgrow its budget."""
+    pad: dict[str, Any] = _filler(bulk) if bulk else {}
+    calls: list[dict[str, Any]] = []
+    starts = {28: "2026-08-10", 56: "2026-07-13"}
+    day_rows: dict[str, dict[str, Any]] = {
+        "2026-08-30": {"planned": [{"id": "u-old"}]},
+        "2026-09-02": {"planned": []},
+        "2026-09-07": {"planned": [{"id": "u-mon"}]},
+        "2026-09-08": {"planned": [{"id": "u-tue"}]},
+        "2026-09-09": {"planned": [{"id": "u-wed"}]},
+        "2026-09-10": {"planned": []},
+        "2026-09-11": {"planned": [], "no_training": True},
+        "2026-09-12": {"planned": [], "short_only": True},
+        "2026-09-14": {"planned": [{"id": "u-next"}]},
+    }
+    report_days = [
+        {"date": f"2026-09-{n:02d}", "activities": [{"activity_id": "a1"}] * (n == 7)}
+        for n in range(7, 14)
+    ]
+    sections: dict[str, Any] = {
+        "records": {
+            "all_time": {
+                "status": "ok",
+                "stale": False,
+                "power": [
+                    {"status": "ok", "date": "2025-05-01", "watts": 700},
+                    {"status": "ok", "date": "2026-08-25", "watts": 330},
+                    {"status": "unknown"},
+                ],
+                "running": {
+                    "speed": [{"status": "ok", "date": "2026-09-01", "speed_mps": 4.1}],
+                    "distance": [{"status": "unknown"}],
+                },
+                "activity_records": [
+                    {"status": "ok", "date": "2026-07-01", "field": "distance_m"}
+                ],
+                **pad,
+            }
+        },
+        "body_history": {"weight": {"latest_kg": 81.2}, **pad},
+        "power_profiles": {
+            "power_meter_changes": [
+                {"sport": "ride", "date": "2026-08-30"},
+                {"sport": "ride", "date": "2026-02-01"},
+            ]
+        },
+        "report": {
+            "start": "2026-09-07",
+            "daily": report_days,
+            "planning": {"sessions": 3, "completed": 1, "missed": 1},
+            "checkins": [{"date": "2026-09-08", "illness": "Grippe"}],
+            "zones": [{"pad": "z"}],
+        },
+        "progress": {"sports": {"ride": {"completed": 1}}, **pad},
+    }
+    changes = [
+        _change("2026-09-05", "profile", "p", ["goals"]),
+        _change("2026-08-22", "planned_unit", "u", ["name"]),
+        _change("2026-08-21", "profile", "p", ["first_threshold_hr"]),
+        _change(
+            "2026-08-18", "first_threshold", "ride:2026-08-18", ["value", "origin"]
+        ),
+        _change("2026-07-20", "zone_configuration", "run:2026-07-20", ["threshold"]),
+        _change("2026-06-01", "first_threshold", "run:2026-06-01", ["value"]),
+    ]
+    brief = {
+        "last_tests": {"run": "2026-08-20", "ride": None},
+        "strength": {"weeks": [{"week_start": "2026-09-07", "legs": 0}]},
+        "lessons": [{"code": "x"}],
+        **pad,
+    }
+
+    def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        calls.append(arguments)
+        if name == "get_training_report":
+            section = arguments["sections"][0]
+            if section == "block_review":
+                block = {"compliance": {"planned": 12, "completed": 9}, **pad}
+                return {
+                    "ok": True,
+                    "block_review": {**block, "start": starts[arguments["days"]]},
+                }
+            return {"ok": True, section: copy.deepcopy(sections[section])}
+        if name == "list_change_history":
+            return {"ok": True, "changes": copy.deepcopy(changes)}
+        if name == "list_planned_workouts":
+            local = [
+                {"id": "u-wed", "date": "2026-09-09"},
+                {"id": "u-next", "date": "2026-09-14"},
+            ]
+            return {"ok": True, "local": local}
+        energy = {"deficit_kcal": 310, "availability_kcal_per_kg_ffm": 38}
+        return {"ok": True, "energy": {**energy, "window_basis": [{"pad": "w"}] * 12}}
+
+    def context_sections(names: list[str]) -> tuple[list[str], dict[str, Any]]:
+        context: dict[str, Any] = {name: {"ok": True, **pad} for name in names}
+        context["planning_brief"] = copy.deepcopy(brief)
+        context["local_planned_workouts"] = []
+        context["daily_planning_context"] = [
+            {"date": day, **row} for day, row in day_rows.items()
+        ]
+        return names, {name: context[name] for name in names}
+
+    return SimpleNamespace(
+        execute=execute, context_sections=context_sections, calls=calls
+    )
+
+
 class ResultSizeTests(unittest.TestCase):
     """Every MCP read result stays under the client's output cap (#4401)."""
 
@@ -1527,6 +1758,8 @@ class ResultSizeTests(unittest.TestCase):
             "week_planning": ("week", "context"),
             "meals": ("diary", "energy", "last_7_days", "context"),
             "checkin": ("day", "context"),
+            "progress_review": (*_REVIEW_FACTS["progress_review"], "context"),
+            "adjust_week": (*_REVIEW_FACTS["adjust_week"], "context"),
         }
         for task, keys in required.items():
             with self.subTest(pack=task):
@@ -1580,6 +1813,232 @@ class ResultSizeTests(unittest.TestCase):
         self.assertNotIn(
             "read_context_pack", {tool["name"] for tool in surface.tools("admin")}
         )
+
+    def test_a_pack_has_every_section_or_names_what_it_left_out(self) -> None:
+        # #4583: one 40,000-character read kept 4 of 11 sections unannounced.
+        windows = {
+            "checkin": (_PACK_TODAY - timedelta(days=7), _PACK_TODAY),
+            "week_planning": (
+                _PACK_TODAY - timedelta(days=14),
+                _PACK_TODAY + timedelta(days=28),
+            ),
+        }
+        for task, (first, last) in windows.items():
+            with self.subTest(task=task):
+                pack = _built_pack(_pack_reads(task), task)
+                self.assertLessEqual(_chars(pack), mcp_surface.RESULT_CHARS - 1_000)
+                context = pack["facts"]["context"]
+                projection = pack["projection"]
+                for section in _CONTEXT[task]:
+                    self.assertTrue(
+                        section in context or section in projection["omitted_sections"],
+                        section,
+                    )
+                # Far more than the budget: cut, and said so.
+                self.assertIs(projection["complete"], False)
+                self.assertTrue(projection["truncated_sections"])
+                self.assertNotIn("templates", projection["truncated_sections"])
+                text = json.dumps(pack)
+                for template in range(4):
+                    self.assertEqual(1, text.count(f"MARK-DESC-{template} "))
+                    self.assertEqual(1, text.count(f"MARK-STRUCT-{template}-0"))
+                self.assertEqual(
+                    {"description", "strength_structure"},
+                    set(pack["facts"]["templates"]["tpl-0"]),
+                )
+                days = context["daily_planning_context"]
+                self.assertTrue(days)
+                self.assertTrue(
+                    all(
+                        first.isoformat() <= d["date"] <= last.isoformat() for d in days
+                    )
+                )
+                self.assertNotIn("sources", days[0]["recovery"])
+                self.assertNotIn("source", days[0]["health"])
+                shared = pack["facts"]["daily_planning_sources"]
+                self.assertEqual("Garmin Connect", shared["recovery"]["hrv"])
+                self.assertEqual("Garmin Connect", shared["health"])
+        # Context that fits comes complete, nothing named.
+        reads = _pack_reads("checkin")
+        small: dict[str, Any] = {
+            key: {"ok": True}
+            for key in _CONTEXT["checkin"]
+            if key not in {"daily_planning_context", "local_planned_workouts"}
+        }
+        small["daily_planning_context"] = [_day_row(_PACK_TODAY)]
+        small["local_planned_workouts"] = []
+        reads.context_sections = lambda sections: (sections, copy.deepcopy(small))
+        pack = _built_pack(reads, "checkin")
+        self.assertEqual(
+            {"complete": True, "omitted_sections": [], "truncated_sections": []},
+            pack["projection"],
+        )
+
+    def test_the_meals_pack_leaves_out_what_the_diary_repeats(self) -> None:
+        product = {"id": "p1", "name": "Haferflocken", "kcal": 372, "notes": "z" * 300}
+        component = {
+            "kind": "local_product",
+            "name": "Haferflocken",
+            "nutrition_basis": {"kind": "local_product", "product": product},
+        }
+        entry = {
+            "id": "e1",
+            "kcal": 400,
+            "nutrition_basis": {"kind": "composite", "components": [component] * 4},
+        }
+        diary = {
+            "ok": True,
+            "entries": [entry] * 6,
+            "products": [{**product, "id": f"p{n}"} for n in range(40)],
+        }
+        energy = {
+            "own": {"total_kcal": 2600},
+            "window_basis": [{"end": "2026-09-06", "pad": "w" * 500}] * 12,
+        }
+
+        def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+            if arguments.get("energy"):
+                return {"ok": True, "energy": copy.deepcopy(energy)}
+            if "start" in arguments:
+                day = {"entries": diary["entries"]}
+                return {"ok": True, "summaries": [copy.deepcopy(day)] * 7}
+            return copy.deepcopy(diary)
+
+        reads: Any = SimpleNamespace(
+            execute=execute,
+            context_sections=lambda sections: (sections, {k: {} for k in sections}),
+        )
+        pack = _built_pack(reads, "meals")
+        facts = pack["facts"]
+        self.assertLessEqual(_chars(pack), mcp_surface.RESULT_CHARS - 1_000)
+        kept = facts["diary"]["entries"][0]["nutrition_basis"]["components"][0]
+        self.assertEqual(
+            {"id": "p1", "name": "Haferflocken"}, kept["nutrition_basis"]["product"]
+        )
+        self.assertEqual({"own": {"total_kcal": 2600}}, facts["energy"]["energy"])
+        self.assertIn("window_basis", pack["more"])
+        # The product list itself keeps its records.
+        self.assertEqual(300, len(facts["diary"]["products"][0]["notes"]))
+        self.assertNotIn("z" * 300, json.dumps(facts["last_7_days"]))
+
+    def test_the_review_and_week_packs_have_every_fact_and_name_a_cut(self) -> None:
+        # #4586: a client that composed these reads missed a threshold change in
+        # the middle of a block; one pack holds them all, in the budget.
+        for task, fact_keys in _REVIEW_FACTS.items():
+            for bulk in (0, 300):
+                with self.subTest(task=task, bulk=bulk):
+                    reads = _review_reads(bulk)
+                    packs = McpContextPacks(
+                        Mock(return_value=reads), lambda: _REVIEW_TODAY
+                    )
+                    pack = packs.build({"task": task})
+                    self.assertLessEqual(_chars(pack), mcp_surface.RESULT_CHARS - 1_000)
+                    cut = pack["projection"]["omitted_sections"]
+                    for key in fact_keys:
+                        self.assertTrue(key in pack["facts"] or key in cut, key)
+                    for section in _CONTEXT[task]:
+                        self.assertTrue(
+                            section in pack["facts"]["context"] or section in cut,
+                            section,
+                        )
+                    # Padded far beyond the budget: cut, and said so; else whole.
+                    self.assertIs(pack["projection"]["complete"], not bulk)
+                    self.assertEqual(
+                        bool(bulk),
+                        bool(cut or pack["projection"]["truncated_sections"]),
+                    )
+
+    def test_the_review_pack_holds_the_facts_of_its_period(self) -> None:
+        reads = _review_reads(0)
+        pack = McpContextPacks(lambda: reads, lambda: _REVIEW_TODAY).build(
+            {"task": "progress_review", "days": 56}
+        )
+        facts = pack["facts"]
+        self.assertTrue(pack["projection"]["complete"])
+        # The 56 days ask the block review; its Monday is eight weeks back.
+        self.assertIn({"sections": ["block_review"], "days": 56}, reads.calls)
+        self.assertEqual({"start": "2026-07-13", "days": 56}, facts["period"])
+        self.assertEqual(9, facts["block_review"]["compliance"]["completed"])
+        # Only the records set from the period's start on.
+        self.assertEqual(
+            ["2026-08-25", "2026-09-01"],
+            [e["date"] for e in facts["records_set"]["set_in_period"]],
+        )
+        # Thresholds and zones, with the profile's threshold fields; not the
+        # goals, not a unit, not a change before the period.
+        self.assertEqual(
+            [
+                ("2026-08-21", "profile", ["first_threshold_hr"]),
+                ("2026-08-18", "first_threshold", ["origin", "value"]),
+                ("2026-07-20", "zone_configuration", ["threshold"]),
+            ],
+            [
+                (c["date"], c["entity_type"], c["fields"])
+                for c in facts["threshold_changes"]
+            ],
+        )
+        self.assertEqual("ride:2026-08-18", facts["threshold_changes"][1]["entity_id"])
+        self.assertEqual(
+            [{"sport": "ride", "date": "2026-08-30"}], facts["power_meter_changes"]
+        )
+        self.assertEqual(81.2, facts["body"]["weight"]["latest_kg"])
+        energy = facts["energy"]["energy"]
+        self.assertEqual(
+            {"deficit_kcal": 310, "availability_kcal_per_kg_ffm": 38}, energy
+        )
+        self.assertIn({"energy": True, "date": "2026-09-08"}, reads.calls)
+        # The tests come out of the planning brief, which keeps the rest.
+        self.assertEqual({"run": "2026-08-20", "ride": None}, facts["tests"])
+        self.assertNotIn("last_tests", facts["context"]["planning_brief"])
+        self.assertIn("lessons", facts["context"]["planning_brief"])
+        with self.assertRaises(AppError):
+            McpContextPacks(lambda: reads, lambda: _REVIEW_TODAY).build(
+                {"task": "progress_review", "days": 30}
+            )
+
+    def test_the_week_pack_holds_the_current_week_planned_and_done(self) -> None:
+        reads = _review_reads(0)
+        packs = McpContextPacks(lambda: reads, lambda: _REVIEW_TODAY)
+        pack = packs.build({"task": "adjust_week", "date": "2026-09-13"})
+        facts = pack["facts"]
+        self.assertTrue(pack["projection"]["complete"])
+        week = facts["week"]
+        self.assertEqual(("2026-09-07", "2026-09-13"), (week["start"], week["end"]))
+        # Of the future units, the one of this week.
+        self.assertEqual(["u-wed"], [u["id"] for u in week["planned_units"]])
+        # Thursday is free, Saturday limited, Sunday has no row at all; today
+        # (Wednesday) is planned and Friday is blocked.
+        self.assertEqual(
+            [
+                {"date": "2026-09-10", "markers": []},
+                {"date": "2026-09-12", "markers": ["short_only"]},
+                {"date": "2026-09-13", "markers": []},
+            ],
+            week["free_days"],
+        )
+        report = facts["week_report"]
+        self.assertNotIn("zones", report)
+        self.assertEqual(
+            ["2026-09-07"],
+            [d["date"] for d in report["daily"] if d["activities"]],
+        )
+        self.assertEqual(
+            {"sessions": 3, "completed": 1, "missed": 1}, report["planning"]
+        )
+        self.assertEqual("Grippe", report["checkins"][0]["illness"])
+        self.assertEqual({"ride": {"completed": 1}}, facts["plan_progress"]["sports"])
+        self.assertIn({"sections": ["progress"], "days": 7}, reads.calls)
+        # The leg-strength counts leave the brief for the facts.
+        self.assertEqual(
+            {"weeks": [{"week_start": "2026-09-07", "legs": 0}]}, facts["leg_strength"]
+        )
+        self.assertNotIn("strength", facts["context"]["planning_brief"])
+        days = facts["context"]["daily_planning_context"]
+        self.assertEqual("2026-09-02", days[0]["date"])
+        self.assertEqual("2026-09-12", days[-1]["date"])
+        # Another week is not this week's context.
+        with self.assertRaises(AppError):
+            packs.build({"task": "adjust_week", "date": "2026-09-14"})
 
 
 if __name__ == "__main__":

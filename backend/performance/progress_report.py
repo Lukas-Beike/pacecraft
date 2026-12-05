@@ -22,7 +22,7 @@ from backend.activities.session_purpose import summary_is_commute
 from backend.athlete.local_date import iso_date_prefix
 from backend.athlete.measurements import number
 from backend.canonical.activity_summary import summary_leading_duration_s
-from backend.performance.comparable_sessions import equal_effort_trend
+from backend.performance.comparable_sessions import MIN_PEERS, equal_effort_trend
 from backend.performance.fitness_fatigue import SOURCE_LABEL, local_fitness_window
 from backend.performance.pace_at_hr import pace_at_heart_rate_trend
 from backend.performance.session_rpe_load import period_load, session_load
@@ -187,6 +187,67 @@ _CURVES = {
 }
 
 
+_HALF_WORDS = {"earlier": "ersten", "later": "zweiten"}
+_SESSION_WORDS = {"ride": ("Keine", "Fahrt"), "run": ("Kein", "Lauf")}
+_ENVIRONMENT_WORDS = {"outdoor": "Outdoor", "indoor": "Indoor"}
+_WINDOW_GAPS = {
+    "insufficient_data": (
+        "fewer_than_two_started_weeks",
+        "Weniger als zwei begonnene Wochen",
+    ),
+    "outside_curve_window": (
+        "outside_curve_window",
+        "Zeitraum außerhalb der gespeicherten Kurven",
+    ),
+}
+
+
+def _gap(code: str, label: str) -> dict[str, str]:
+    """The machine code and short label of a block without a value (#4592)."""
+    return {"code": code, "label": label}
+
+
+def _window_status(status: str) -> dict[str, Any]:
+    return {"status": status, "not_covered": _gap(*_WINDOW_GAPS[status])}
+
+
+def _half_rows(
+    records: Sequence[Mapping[str, Any]],
+    halves: Mapping[str, tuple[date, date]],
+    sport: str,
+    environment: str,
+) -> dict[str, list[Mapping[str, Any]]]:
+    """The sessions of one sport and environment in each half."""
+    return {
+        name: [
+            row
+            for row in records
+            if row.get("sport") == sport
+            and row.get("environment") == environment
+            and first.isoformat() <= str(row.get("date") or "") <= last.isoformat()
+        ]
+        for name, (first, last) in halves.items()
+    }
+
+
+def _no_session(
+    sport: str, environment: str, rows: Mapping[str, Sequence[Any]]
+) -> dict[str, str] | None:
+    """Why a comparison has no session: none in the period or none in one half."""
+    missing = [name for name, found in rows.items() if not found]
+    if not missing:
+        return None
+    article, noun = _SESSION_WORDS[sport]
+    what = f"{article} {_ENVIRONMENT_WORDS[environment]}-{noun}"
+    code = f"no_{environment}_{sport}"
+    if len(missing) == len(rows):
+        return _gap(code, f"{what} im Zeitraum")
+    return _gap(
+        f"{code}_{missing[0]}_half",
+        f"{what} in der {_HALF_WORDS[missing[0]]} Hälfte",
+    )
+
+
 def _mean_max_change(
     records: Sequence[Mapping[str, Any]], start: date, middle: date, end: date
 ) -> dict[str, Any]:
@@ -202,14 +263,11 @@ def _mean_max_change(
     for sport, (profile_key, curve_key, field, unit) in _CURVES.items():
         result[sport] = {
             environment: _environment_change(
-                [
-                    row
-                    for row in records
-                    if row.get("sport") == sport
-                    and row.get("environment") == environment
-                ],
+                records,
                 halves,
                 (profile_key, curve_key, field, unit),
+                sport,
+                environment,
             )
             for environment in ("outdoor", "indoor")
         }
@@ -243,17 +301,16 @@ def _environment_change(
     records: Sequence[Mapping[str, Any]],
     halves: Mapping[str, tuple[date, date]],
     curve: tuple[str, str, str, str],
+    sport: str,
+    environment: str,
 ) -> dict[str, Any]:
     profile_key, _curve_key, _field, unit = curve
     best: dict[str, dict[int, float]] = {}
     sources: set[str] = set()
     periods = {}
+    found = _half_rows(records, halves, sport, environment)
     for name, (first, last) in halves.items():
-        rows = [
-            row
-            for row in records
-            if first.isoformat() <= str(row.get("date") or "") <= last.isoformat()
-        ]
+        rows = found[name]
         usable = [
             row for row in rows if (row.get(profile_key) or {}).get("status") == "ok"
         ]
@@ -277,12 +334,59 @@ def _environment_change(
                 else round(late - early, 3),
             }
         )
+    # The reason comes first: a bounded read keeps the leading keys of a block.
+    covered = any(item[f"change_{unit}"] is not None for item in durations)
     return {
         "unit": unit,
+        **(
+            {}
+            if covered
+            else {
+                "not_covered": _no_session(sport, environment, found)
+                or _curve_gap(profile_key, sport, environment, found, periods, best)
+            }
+        ),
         "source": ", ".join(sorted(sources)),
         "periods": periods,
         "durations": durations,
     }
+
+
+def _curve_gap(
+    profile_key: str,
+    sport: str,
+    environment: str,
+    found: Mapping[str, Sequence[Mapping[str, Any]]],
+    periods: Mapping[str, Mapping[str, Any]],
+    best: Mapping[str, Mapping[int, float]],
+) -> dict[str, str]:
+    """Why sessions exist in both halves but give no change of the best value."""
+    kind, noun = (
+        ("power", "Leistung") if sport == "ride" else ("speed", "Geschwindigkeit")
+    )
+    unusable = next(
+        (rows for name, rows in found.items() if not periods[name]["usable_records"]),
+        None,
+    )
+    if unusable is not None:
+        profiles = [row.get(profile_key) or {} for row in unusable]
+        if not any(profiles):
+            return _gap(f"no_{kind}_curve", f"Keine {noun}skurve gespeichert")
+        # Outdoor runs count only flat windows, which need an altitude stream.
+        no_reason = not any(profile.get("reason") for profile in profiles)
+        if sport == "run" and environment == "outdoor" and no_reason:
+            return _gap(
+                "no_flat_speed_window",
+                "Keine ebene Strecke mit Höhenprofil für einen Bestwert",
+            )
+        return _gap(f"no_{kind}_value", f"Kein {noun}swert in den gespeicherten Kurven")
+    empty = next((name for name in found if not best[name]), None)
+    if empty is not None:
+        return _gap(
+            f"no_best_value_{empty}_half",
+            f"Kein Bestwert in der {_HALF_WORDS[empty]} Hälfte",
+        )
+    return _gap("no_common_duration", "Kein gemeinsamer Bestwert beider Hälften")
 
 
 def _mean_max_window(
@@ -294,9 +398,9 @@ def _mean_max_window(
     sport: str,
 ) -> dict[str, Any]:
     if weeks < 2:
-        return {"status": "insufficient_data"}
+        return _window_status("insufficient_data")
     if records is None:
-        return {"status": "outside_curve_window"}
+        return _window_status("outside_curve_window")
     result = _mean_max_change(records, start, middle, end)
     if sport != "all":
         result = {
@@ -331,12 +435,43 @@ def run_pace_trend(
     effective_end = min(start + timedelta(days=7 * weeks - 1), today)
     middle, started_weeks = _halves(start, weeks, effective_end)
     return _curve_trend_window(
-        pace_at_heart_rate_trend, records, start, middle, effective_end, started_weeks
+        pace_at_heart_rate_trend,
+        _pace_gap,
+        records,
+        start,
+        middle,
+        effective_end,
+        started_weeks,
+    )
+
+
+def _pace_gap(
+    block: Mapping[str, Any], rows: Mapping[str, Sequence[Mapping[str, Any]]]
+) -> dict[str, str]:
+    """Why a run environment has no pace trend although it has sessions in both halves."""
+    if not any(
+        (row.get("pace_at_hr_profile") or {}).get("status") == "ok"
+        for found in rows.values()
+        for row in found
+    ):
+        return _gap("no_pace_curve", "Keine Pace-Kurve mit Herzfrequenz gespeichert")
+    name = next((half for half in rows if not block[half]["sessions"]), "later")
+    return _gap(
+        f"no_pace_in_band_{name}_half",
+        f"Keine gleichmäßige Pace im gemeinsamen Pulsbereich in der {_HALF_WORDS[name]} Hälfte",
+    )
+
+
+def _effort_gap(*_: object) -> dict[str, str]:
+    return _gap(
+        "too_few_steady_sessions",
+        f"Weniger als {MIN_PEERS} gleichmäßige Einheiten pro Hälfte",
     )
 
 
 def _curve_trend_window(
     trend: Callable[..., dict[str, Any]],
+    gap: Callable[..., dict[str, str]],
     records: Sequence[Mapping[str, Any]] | None,
     start: date,
     middle: date,
@@ -344,12 +479,30 @@ def _curve_trend_window(
     weeks: int,
     **options: Any,
 ) -> dict[str, Any]:
-    """A session-curve trend of the window, or why there is none."""
+    """A session-curve trend of the window, or why there is none.
+
+    Every environment block that has no value names why (#4592): no session in
+    the period or a half, else the ``gap`` of the trend itself.
+    """
     if weeks < 2:
-        return {"status": "insufficient_data"}
+        return _window_status("insufficient_data")
     if records is None:
-        return {"status": "outside_curve_window"}
-    return trend(records, start, middle, end, **options)
+        return _window_status("outside_curve_window")
+    result = trend(records, start, middle, end, **options)
+    halves = {"earlier": (start, middle - timedelta(days=1)), "later": (middle, end)}
+    for sport, blocks in result.items():
+        if sport not in _CURVES:
+            continue
+        for environment, block in blocks.items():
+            if block.get("status") != "ok":
+                rows = _half_rows(records, halves, sport, environment)
+                # First key, so a bounded read keeps it.
+                blocks[environment] = {
+                    "not_covered": _no_session(sport, environment, rows)
+                    or gap(block, rows),
+                    **block,
+                }
+    return result
 
 
 def _week_row(
@@ -493,6 +646,7 @@ def weekly_progress(
             {
                 "equal_effort": _curve_trend_window(
                     equal_effort_trend,
+                    _effort_gap,
                     curve_records,
                     start,
                     middle,

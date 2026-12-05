@@ -1,19 +1,13 @@
 const { test, expect } = require("@playwright/test");
 const AxeBuilder = require("@axe-core/playwright").default;
-const { contrastRatio } = require("./helpers/ui");
 const { expandConnections } = require("./helpers/connections");
+const { expectMoreSegmentsFit, openMore } = require("./helpers/navigation");
 
 // Routes miss requests that pass through the service worker's fetch listener; this spec
 // does not test the worker, so it is blocked and every route applies (#3842).
 test.use({ serviceWorkers: "block" });
 
 // #1788: touch-friendly sports chips, text status per connection, structured profile.
-
-async function openMore(page, segment) {
-  await page.goto(`/#more/${segment}`);
-  await expect(page.locator("#appShell")).toBeVisible();
-  await page.waitForFunction(() => state.initialStateLoaded);
-}
 
 test("@responsive sports are toggle chips of at least 44 px and need no hint", async ({ page }) => {
   await openMore(page, "profile");
@@ -80,33 +74,10 @@ test("@responsive a closed profile section opens when it holds the invalid value
   await expect(sources).toHaveAttribute("open", "");
 });
 
-test("@responsive Mehr keeps its title and shows the active area and fits all six items without scrolling", async ({ page }) => {
-  for (const segment of ["profile", "connections", "operations"]) {
-    await openMore(page, segment);
-    const area = page.locator(".more-area");
-    await expect(area.getByRole("heading", { level: 2 })).toHaveText("Mehr");
-    const nav = area.locator(":scope > .more-segment-nav");
-    const active = nav.locator("a.active");
-    await expect(active).toHaveCount(1);
-    const colors = await active.evaluate((node) => ({ color: getComputedStyle(node).color, background: getComputedStyle(node).backgroundColor }));
-    expect(contrastRatio(colors.color, colors.background)).toBeGreaterThanOrEqual(4.5);
-    const navBox = await nav.boundingBox();
-    const activeBox = await active.boundingBox();
-    expect(activeBox.x).toBeGreaterThanOrEqual(navBox.x - 1);
-    expect(activeBox.x + activeBox.width).toBeLessThanOrEqual(navBox.x + navBox.width + 1);
-    if (page.viewportSize().width < 1100) {
-      expect(await nav.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-      const links = nav.locator("a");
-      await expect(links).toHaveCount(6);
-      for (const link of await links.all()) {
-        await expect(link).toBeInViewport();
-        const box = await link.boundingBox();
-        expect(box.x).toBeGreaterThanOrEqual(navBox.x - 1);
-        expect(box.x + box.width).toBeLessThanOrEqual(navBox.x + navBox.width + 1);
-        expect(box.height).toBeGreaterThanOrEqual(44);
-      }
-    }
-  }
+// With the in-app Coach off (the fixture's default) the Coach & Modell segment is hidden; coach-navigation.spec.js
+// checks the six items with it.
+test("@responsive Mehr keeps its title and shows the active area and fits all five items without scrolling", async ({ page }) => {
+  await expectMoreSegmentsFit(page, 5);
 });
 
 test("@responsive the nine connections start collapsed and name their status in words", async ({ page }) => {
@@ -209,60 +180,4 @@ test("@responsive a stored equipment text shows read-only under Ausrüstung und 
   await expect(page.locator("#profileEquipmentText")).toHaveText("Rad, Smarttrainer, Gym");
   await page.evaluate(() => renderProfileEquipmentNote(""));
   await expect(note).toBeHidden();
-});
-
-test("@responsive the automatic morning check-in is an opt-in switch under App that the server keeps (#4274)", async ({ page }) => {
-  await openMore(page, "app");
-  const toggle = page.getByRole("checkbox", { name: "Morgen-Check-in automatisch" });
-  await expect(toggle).toBeVisible();
-  await expect(toggle).not.toBeChecked();
-  const saved = page.waitForResponse((response) => response.url().endsWith("/api/settings/automatic-turns") && response.request().method() === "PUT");
-  await toggle.check();
-  expect((await (await saved).json()).morning).toBe(true);
-  await page.reload();
-  await page.waitForFunction(() => state.initialStateLoaded);
-  await expect(toggle).toBeChecked();
-  // A refused save puts the switch back.
-  await page.route("**/api/settings/automatic-turns", (route) => route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ error: "Unbekannte automatische Coach-Einstellung." }) }));
-  await toggle.click();
-  await expect(toggle).toBeChecked();
-  await expect(toggle).toBeEnabled();
-  await page.unroute("**/api/settings/automatic-turns");
-  // The fixture is shared: switch it off again.
-  const reset = page.waitForResponse((response) => response.url().endsWith("/api/settings/automatic-turns") && response.request().method() === "PUT");
-  await toggle.uncheck();
-  expect((await (await reset).json()).morning).toBe(false);
-  await expect(toggle).not.toBeChecked();
-});
-
-test("@responsive the session analysis switch shows its sports with running and cycling preselected (#4275)", async ({ page }) => {
-  await openMore(page, "app");
-  const toggle = page.getByRole("checkbox", { name: "Einheiten automatisch analysieren" });
-  const sports = page.locator("#coachAutomaticSports");
-  await expect(toggle).not.toBeChecked();
-  await expect(sports).toBeHidden();
-  const saves = () => page.waitForResponse((response) => response.url().endsWith("/api/settings/automatic-turns") && response.request().method() === "PUT");
-  let saved = saves();
-  await toggle.check();
-  await saved;
-  await expect(sports).toBeVisible();
-  for (const [name, checked] of [["Laufen", true], ["Radfahren", true], ["Kraft", false], ["Sonstiges", false]]) {
-    const box = sports.getByRole("checkbox", { name });
-    if (checked) await expect(box).toBeChecked();
-    else await expect(box).not.toBeChecked();
-  }
-  saved = saves();
-  await sports.getByRole("checkbox", { name: "Radfahren" }).uncheck();
-  expect((await (await saved).json()).sports).toEqual({ run: true, ride: false, strength: false, other: false });
-  await page.reload();
-  await page.waitForFunction(() => state.initialStateLoaded);
-  await expect(sports.getByRole("checkbox", { name: "Radfahren" })).not.toBeChecked();
-  // The fixture is shared: restore the defaults.
-  saved = saves();
-  await sports.getByRole("checkbox", { name: "Radfahren" }).check();
-  await saved;
-  saved = saves();
-  await toggle.uncheck();
-  expect(await (await saved).json()).toEqual({ morning: false, sessions: false, sports: { run: true, ride: true, strength: false, other: false } });
-  await expect(sports).toBeHidden();
 });

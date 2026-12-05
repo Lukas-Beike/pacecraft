@@ -700,6 +700,30 @@ class StoredEstimateTests(unittest.TestCase):
         )
 
 
+def threshold_change(case: Any) -> ThresholdChange:
+    """The threshold change use case over ``case``'s database and LT1 store."""
+    return ThresholdChange(
+        case.manager,
+        case.kv,
+        zones=lambda: ZoneConfigurationService(
+            case.manager,
+            CanonicalTableReader(),
+            lambda: STAMP,
+            today=lambda: case.today,
+            effective_zone=effective_zone_configuration,
+        ),
+        first_thresholds=lambda: case.lt1_store,
+        thresholds_on=lambda _sport, _day: ZoneSettings(
+            lthr=case.lthr, max_hr=case.max_hr
+        ),
+        today=lambda: case.today,
+        easy_cap_bpm=lambda *_args: None,
+        stale_runs=lambda _db: set(),
+        export_fields=lambda _db: frozenset(),
+        on_change=lambda: None,
+    )
+
+
 def profile_service(case: Any, run_lthr_on: Any = None) -> ProfileService:
     """A profile service over ``case``'s database whose LT1 edits go to
     ``case.lt1_store``, the dated LT1 store of today ``case.today`` (#4522); the
@@ -717,26 +741,7 @@ def profile_service(case: Any, run_lthr_on: Any = None) -> ProfileService:
         **({} if run_lthr_on is None else {"run_lthr_on": run_lthr_on}),
         first_thresholds=lambda: case.lt1_store,
         # An LT1 edit goes through the threshold change use case (#4524).
-        threshold_change=lambda: ThresholdChange(
-            case.manager,
-            case.kv,
-            zones=lambda: ZoneConfigurationService(
-                case.manager,
-                CanonicalTableReader(),
-                lambda: STAMP,
-                today=lambda: case.today,
-                effective_zone=effective_zone_configuration,
-            ),
-            first_thresholds=lambda: case.lt1_store,
-            thresholds_on=lambda _sport, _day: ZoneSettings(
-                lthr=case.lthr, max_hr=case.max_hr
-            ),
-            today=lambda: case.today,
-            easy_cap_bpm=lambda *_args: None,
-            stale_runs=lambda _db: set(),
-            export_fields=lambda _db: frozenset(),
-            on_change=lambda: None,
-        ),
+        threshold_change=lambda: threshold_change(case),
     )
     case.lt1_store = FirstThresholdStore(
         case.manager,
@@ -752,7 +757,11 @@ def open_service(case: Any) -> None:
     """Give ``case`` a profile service and a first threshold service over its database."""
     case.profile = profile_service(case, lambda _day: case.lthr)
     case.service = FirstThresholdService(
-        case.manager, case.profile, lambda: lambda _day: case.lthr, lambda: TODAY
+        case.manager,
+        case.profile,
+        lambda: lambda _day: case.lthr,
+        lambda: TODAY,
+        lambda: threshold_change(case),
     )
 
 
@@ -814,7 +823,8 @@ class AdoptFlowTests(unittest.TestCase):
         self.assertEqual(stored[FIRST_THRESHOLD_FIELD], "153")
         self.assertEqual(stored[FIRST_THRESHOLD_ORIGIN_FIELD], ORIGIN_ESTIMATED)
         self.assertEqual(outcome["profile"][FIRST_THRESHOLD_ORIGIN_FIELD], "estimated")
-        # #4522: the run LT1 valid from today in the dated store, not the profile.
+        # #4522: the run LT1 valid from today in the dated store, not the profile;
+        # #4518: with the estimate's method and window (4 sessions in 60 days).
         (entry,) = history(self)
         self.assertEqual(
             {
@@ -822,9 +832,27 @@ class AdoptFlowTests(unittest.TestCase):
                 "sport": "run",
                 "value": 153.0,
                 "origin": "estimated",
+                "estimate": {
+                    "method": "dfa_alpha1",
+                    "sessions": "4",
+                    "window_days": "60",
+                },
             },
             {field: change["after"] for field, change in entry["fields"].items()},
         )
+        # The threshold change's receipt, with one undo batch of that entry (#4518).
+        receipt = outcome["threshold_receipt"]
+        self.assertEqual(
+            ("LT1 153 bpm", [], []),
+            (receipt["text"], receipt["hints"], receipt["previews"]),
+        )
+        (change,) = receipt["changes"]
+        self.assertEqual("first_threshold", change["entity_type"])
+        with self.manager.reader() as db:
+            (row,) = db.execute(
+                "SELECT id FROM change_history WHERE entity_type = 'first_threshold'"
+            ).fetchall()
+        self.assertEqual(row["id"], change["id"])
         self.assertEqual([], history(self, "profile"))
         self.assertEqual(
             {"bpm": 153, "origin": "estimated", "valid_from": "2026-11-09"},
@@ -839,6 +867,7 @@ class AdoptFlowTests(unittest.TestCase):
         entries = len(history(self))
         again = self.service.adopt({"percent_lthr": 90.0})
         self.assertFalse(again["adopted"])
+        self.assertNotIn("threshold_receipt", again)
         self.assertEqual(again["profile"][FIRST_THRESHOLD_FIELD], "153")
         self.assertEqual(again["profile"][FIRST_THRESHOLD_ORIGIN_FIELD], "estimated")
         self.assertEqual(again["first_threshold_estimate"]["percent_lthr"], 90.0)
@@ -907,7 +936,18 @@ class AdoptFlowTests(unittest.TestCase):
         stored = self.profile.get()
         self.assertEqual(stored[FIRST_THRESHOLD_FIELD], "153")
         self.assertEqual(stored[FIRST_THRESHOLD_ORIGIN_FIELD], ORIGIN_ESTIMATED)
-        self.assertEqual(len(history(self)), 1)
+        (entry,) = history(self)
+        self.assertEqual(
+            {"method": "step_test", "activity_id": "good"},
+            entry["fields"]["estimate"]["after"],
+        )
+        self.assertEqual(
+            ("LT1 153 bpm", 1),
+            (
+                outcome["threshold_receipt"]["text"],
+                len(outcome["threshold_receipt"]["changes"]),
+            ),
+        )
 
     def test_a_manual_entry_or_edit_resets_the_origin_to_measured(self) -> None:
         seed(self)

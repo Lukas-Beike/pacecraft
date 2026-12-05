@@ -1,5 +1,6 @@
 """Schema gate: the frozen baseline and released schemas reach the live one; all else stays put."""
 
+import ast
 import hashlib
 import json
 import sqlite3
@@ -1086,6 +1087,55 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             ),
             listed,
         )
+
+    def test_schema_history_lists_each_one_time_stage_with_its_retirement_status(self):
+        # #4603: one row per stage registered as an extra follow-up in server.py,
+        # `due` exactly when the baseline release is newer than the stage's.
+        history = SCHEMA_REFERENCE.with_name("schema-history.md").read_text("utf-8")
+
+        def rows(marker: str) -> list[list[str]]:
+            table = history.split(marker, 1)[1].split("\n\n", 1)[0]
+            return [
+                [cell.strip(" `") for cell in row.split("|")[1:-1]]
+                for row in table.splitlines()[3:]
+            ]
+
+        def release(text: str) -> tuple[int, ...]:
+            return tuple(int(part) for part in text.split("."))
+
+        baseline = next(
+            release(releases.split()[0])
+            for schema, releases in rows("<!-- schema-releases -->")
+            if int(schema) == migrations.OLDEST_SUPPORTED_SCHEMA_VERSION
+        )
+        tree = ast.parse(
+            SCHEMA_REFERENCE.parents[1].joinpath("server.py").read_text("utf-8")
+        )
+        classes = {
+            node.targets[0].id: node.value.func.id
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+        }
+        registered = {
+            classes[name.id]
+            for call in ast.walk(tree)
+            if isinstance(call, ast.Call)
+            for keyword in call.keywords
+            if keyword.arg == "extra_followups"
+            for name in keyword.value.elts
+        }
+        listed = {
+            stage: (introduced, status)
+            for stage, introduced, status in rows("<!-- one-time-stages -->")
+        }
+        self.assertEqual(set(listed), registered)
+        for stage, (introduced, status) in listed.items():
+            with self.subTest(stage=stage):
+                due = release(introduced) < baseline
+                self.assertEqual(status, "due" if due else "kept")
 
     def test_frozen_v29_shape_is_v28_after_its_location_step(self):
         db = self.connect()

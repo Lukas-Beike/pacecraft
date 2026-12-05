@@ -806,6 +806,11 @@ test("current performance shows the status lines below its heading", () => {
   const label = (key) => textOf(rows.find((row) => row.dataset.metric === key).children[0]);
   assert.deepEqual([label("run_lt1_pace_seconds_per_km"), label("run_lt1_hr_bpm"), label("cycling_lt1_hr_bpm"), label("cycling_lt1_watts")], ["Aerobe Schwelle (LT1) · Pace", "Aerobe Schwelle (LT1) · Herzfrequenz", "Aerobe Schwelle (LT1) · Herzfrequenz", "Aerobe Schwelle (LT1) · Leistung"]);
   assert.equal(root.dataset.analysisEmptyRunning, "false");
+  // A threshold is named once by a group heading; its rows are short and keep the full name for assistive technology.
+  const headings = [];
+  const collect = (node) => { if (node?.className === "current-performance-group") headings.push(textOf(node)); (node?.children || []).forEach(collect); };
+  root.children.forEach(collect);
+  assert.deepEqual(headings, ["Aerobe Schwelle (LT1)", "Aerobe Schwelle (LT1)"]);
 });
 
 test("weekly daily-activity mean averages known days and keeps empty weeks as gaps", () => {

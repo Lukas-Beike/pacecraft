@@ -4,7 +4,7 @@ const { extractFunctions, fakeDocument, FakeElement } = require("./frontend-harn
 
 const TURN_RENDERERS = ["appendMessageChanges", "changesLine", "appendChangeLines", "undoCoachTurn", "FAILURE_NEEDS_CONNECTIONS", "appendFailedTurnActions", "resendChatText", "profileSetupButton"];
 // The plan notes render on every planning receipt, so they live in shared.js (#4404 G4).
-const NOTE_RENDERERS = ["groupPlanNotes", "appendPlanNotes", "weekMonday"];
+const NOTE_RENDERERS = ["groupPlanNotes", "appendPlanNotes", "weekMonday", "planNoteWhen"];
 
 function harness({ confirmed = true, apiResult, apiError } = {}) {
   const calls = { api: [], confirm: [], toasts: [], loads: [], renders: 0 };

@@ -3,9 +3,10 @@
 The estimate is derived from the stored per-session results of chest-strap RR
 intervals; it is never stored on its own. The athlete adopts it with an
 explicit action, which stores it in bpm (#3915) with the origin ``estimated``
-as the run LT1 valid from today in the dated store (#4522; change history, undo).
-A measured value is replaced only when that request says so. The Coach adopts it
-on the athlete's own request through the same path (#3956).
+and its method and window as the run LT1 valid from today, through the threshold
+change use case (#4518): the same receipt and one undo batch as the Schwellen
+editor. A measured value is replaced only when that request says so. The Coach
+adopts it on the athlete's own request through the same path (#3956).
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from collections.abc import Callable, Mapping
 from datetime import date, timedelta
 from typing import Any
 
+from backend.athlete.threshold_change import ThresholdChange
 from backend.canonical.first_threshold import (
     ORIGIN_ESTIMATED,
     ORIGIN_MEASURED,
@@ -45,7 +47,9 @@ class FirstThresholdService:
         profile_service: Any,
         lthr_resolver: Callable[[], LthrResolver],
         today: Callable[[], date],
+        threshold_change: Callable[[], ThresholdChange],
     ) -> None:
+        self._threshold_change = threshold_change
         self._manager = manager
         self._profile_service = profile_service
         self._lthr_resolver = lthr_resolver
@@ -91,16 +95,20 @@ class FirstThresholdService:
         # The shown value is checked and stored under one profile lease.
         with (
             self._profile_service.mutation_coordinator,
-            self._manager.unit_of_work(),
+            self._manager.unit_of_work() as db,
         ):
-            return self._adopt(payload, step_test)
+            return self._adopt(db, payload, step_test)
 
     def _adopt(
-        self, payload: dict[str, Any], step_test: Mapping[str, Any] | None
+        self, db: Any, payload: dict[str, Any], step_test: Mapping[str, Any] | None
     ) -> dict[str, Any]:
         estimate, resolver = self._estimate()
         if payload.get("step_test") is not None:
             bpm = _step_test_bpm(payload, step_test)
+            method: dict[str, Any] = {
+                "method": "step_test",
+                "activity_id": str(payload["step_test"]),
+            }
         elif estimate is None:
             raise AppError(409, "Es liegt keine Schätzung der ersten Schwelle vor.")
         elif (
@@ -112,7 +120,12 @@ class FirstThresholdService:
             )
         else:
             bpm = _estimate_bpm(estimate.percent_lthr, resolver(None))
-        profile = self._profile_service.get()
+            method = {
+                "method": "dfa_alpha1",
+                "window_days": ESTIMATE_DAYS,
+                "sessions": estimate.sessions,
+            }
+        profile = self._profile_service.get_from_db(db)
         origin = first_threshold_origin(profile)
         view = estimate_view(estimate, resolver(None))
         if origin == ORIGIN_ESTIMATED and stored_bpm(profile) == bpm:
@@ -127,8 +140,18 @@ class FirstThresholdService:
                 409,
                 "Ein gemessener Wert ist gespeichert. Zum Ersetzen bitte bestätigen.",
             )
-        saved = self._profile_service.set_first_threshold(f"{bpm:g}", ORIGIN_ESTIMATED)
-        return {"profile": saved, "first_threshold_estimate": view, "adopted": True}
+        receipt = self._threshold_change().change(
+            db,
+            {Sport.RUN.value: {"lt1_hr": bpm}},
+            lt1_origin=ORIGIN_ESTIMATED,
+            estimate=method,
+        )
+        return {
+            "profile": self._profile_service.get_from_db(db),
+            "first_threshold_estimate": view,
+            "adopted": True,
+            "threshold_receipt": receipt,
+        }
 
 
 def _estimate_bpm(percent: float, run_lthr: float | None) -> float:

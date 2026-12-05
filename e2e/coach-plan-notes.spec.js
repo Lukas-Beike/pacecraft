@@ -1,3 +1,4 @@
+// Fixture: in-app Coach on (#4598).
 const { test, expect } = require("@playwright/test");
 
 test("plan notes remain readable in the Coach receipt @responsive", async ({ page }) => {

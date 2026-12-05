@@ -15,6 +15,7 @@ GUARDS = (
     "guard_private_paths",
     "guard_destructive_git",
     "guard_shell_backslashes",
+    "guard_inline_writes",
     "guard_resolve_thread",
     "guard_empty_body",
 )

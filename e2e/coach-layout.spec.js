@@ -1,4 +1,7 @@
+// Fixture: in-app Coach on (#4598).
 const { test, expect } = require("@playwright/test");
+const AxeBuilder = require("@axe-core/playwright").default;
+const { THRESHOLDS, openStart, showNotices } = require("./helpers/status-strip");
 
 async function openCoachWithScrollableChat(page) {
   await page.goto("/#coach");
@@ -139,4 +142,58 @@ test("@responsive the desktop Coach view reads the fuelling of the open unit onc
   await page.waitForTimeout(1500);
   expect(reads).toBe(1);
   await expect(page.locator(".planned-entry[open]")).toContainText("Lange Ausfahrt");
+});
+
+test("@responsive coach planning notice meets AA contrast at rest and on hover in both themes", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  expect((await request.get("/api/fixture/demo")).ok()).toBeTruthy();
+  await page.goto("/#coach");
+  await page.waitForFunction(() => state.initialStateLoaded);
+  await page.evaluate(async () => { await AppRouter.navigate("coach", { historyMode: "replace" }); });
+  const notice = page.locator("#coachAdaptivePlanningNotice");
+  // The notice is shown only when the fixture needs a replan; reveal it with its real caption for the contrast check.
+  await page.evaluate(() => {
+    const element = document.querySelector("#coachAdaptivePlanningNotice");
+    element.hidden = false;
+    const detail = element.querySelector("small");
+    if (detail && !detail.textContent) detail.textContent = "Ein zukünftiger Entwurf braucht eine Anpassung. Bitte den Coach um die Anpassung.";
+  });
+  await expect(notice).toBeVisible();
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((selected) => { document.documentElement.dataset.theme = selected; }, theme);
+    await page.mouse.move(0, 0);
+    // Theme changes and leaving hover also transition the button background.
+    // Measure the resting colour only after these transitions have finished.
+    await notice.locator("button").evaluate(async (button) => {
+      await Promise.allSettled(button.getAnimations().map((animation) => animation.finished));
+    });
+    // Axe reports the coach button as "incomplete" because the chat background behind the notice is a gradient;
+    // only violations are asserted here, and the colour pairs are enforced by tests/test_css_design_tokens.py.
+    const rest = await new AxeBuilder({ page }).include("#coachAdaptivePlanningNotice").withRules(["color-contrast"]).analyze();
+    expect(rest.violations).toEqual([]);
+    await notice.locator("button").hover();
+    // Wait for the button's background transition (.16s) to finish before axe reads colours.
+    await notice.locator("button").evaluate(async (button) => {
+      await Promise.allSettled(button.getAnimations().map((animation) => animation.finished));
+    });
+    const hovered = await new AxeBuilder({ page }).include("#coachAdaptivePlanningNotice").withRules(["color-contrast"]).analyze();
+    expect(hovered.violations).toEqual([]);
+  }
+});
+
+test("@responsive a low screen keeps the composer to one row beside a critical notice", async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await openStart(page, 390);
+  const strip = page.locator("#statusStrip");
+  // A critical notice stays readable on one line.
+  await showNotices(page, { thresholds: THRESHOLDS });
+  const text = strip.locator(".status-strip-main .status-strip-text");
+  await expect(text).toBeVisible();
+  await expect(text).toContainText("Coach benötigt Aufmerksamkeit");
+  expect((await strip.boundingBox()).height).toBeLessThanOrEqual(56);
+  const [input, send] = await Promise.all([page.locator("#messageInput").boundingBox(), page.locator("#sendButton").boundingBox()]);
+  expect(send.y).toBeLessThan(input.y + input.height);
+  expect(send.x).toBeGreaterThan(input.x + input.width - 1);
+  const messages = await page.locator("#messages").boundingBox();
+  expect(messages.height).toBeGreaterThanOrEqual(100);
 });

@@ -1,3 +1,4 @@
+// Fixture: in-app Coach on (#4598).
 const { test, expect } = require("@playwright/test");
 
 function historyMessage(id, index, day) {

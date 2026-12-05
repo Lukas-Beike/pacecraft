@@ -7,7 +7,6 @@ from backend.runtime.maintenance import MaintenanceGate
 from backend.sync.observation import (
     OPERATION_CONTEXT,
     SyncOperationObserver,
-    observed_sync,
     operation_context,
     operation_error_code,
     operation_result_count,
@@ -211,22 +210,6 @@ class SyncOperationObserverTests(unittest.TestCase):
 
         self.assertEqual(logger.records[-1][2]["event"], "operation_failed")
         self.assertIsNone(operation_context())
-
-    def test_transitional_decorator_extracts_reason_and_records_result(self):
-        observer, tracker, _ = self.make_observer()
-
-        @observed_sync(lambda: observer, "garmin", "data")
-        def synchronize(reason, *, operation_id=None):
-            self.assertEqual(operation_context()["operation_id"], operation_id)
-            return {"status": "ok", "records": 2, "reason": reason}
-
-        result = synchronize("manual", operation_id="explicit-operation")
-
-        self.assertEqual(result["records"], 2)
-        tracker.start.assert_called_once_with(
-            "garmin", "data", "explicit-operation", "manual"
-        )
-        tracker.finish.assert_called_once_with("refresh-1", "success", "complete")
 
 
 if __name__ == "__main__":

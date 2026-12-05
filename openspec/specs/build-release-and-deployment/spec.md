@@ -347,7 +347,7 @@ Privileged PR automation SHALL execute trusted workflow/branch code, treat PR da
 - **WHEN** automation aligns a dependency PR's quality baseline
 - **THEN** trusted develop code reads proposed files as data and head-identity protection rejects a moved-head write
 
-Evidence: `.github/workflows/validate-conventions.yml`; `.github/workflows/dependabot-automerge.yml`; `.github/workflows/auto-rebase-squash.yml`; `.github/AGENTS.md`. Tests: `tests/test_ci_contracts.py::test_dependabot_tool_bumps_align_the_baseline_without_running_pr_code`; `tests/test_validate_conventions_workflow.py::test_failing_gh_api_fails_the_step`; `tests/test_validate_conventions_workflow.py::test_empty_commit_listing_fails_the_step`; `tests/test_validate_conventions_workflow.py::test_invalid_commit_subject_fails_the_step`.
+Evidence: `.github/workflows/validate-conventions.yml`; `.github/workflows/auto-rebase-squash.yml`; `.github/AGENTS.md`. Tests: `tests/test_ci_contracts.py::test_dependabot_tool_bumps_align_the_baseline_without_running_pr_code`; `tests/test_validate_conventions_workflow.py::test_failing_gh_api_fails_the_step`; `tests/test_validate_conventions_workflow.py::test_empty_commit_listing_fails_the_step`; `tests/test_validate_conventions_workflow.py::test_invalid_commit_subject_fails_the_step`.
 
 ### Requirement: Issue link and workflow lint checks
 
@@ -380,8 +380,8 @@ Dependabot SHALL propose npm, pip, Docker and GitHub Actions updates against `de
 - **THEN** npm, pip and Docker are checked daily and GitHub Actions weekly, commit prefixes are `build` (`ci` for Actions), and at most 10 pip pull requests are open; the only ignored dependencies are `graphifyy` and `pywin32`, the direct Graphify requirements, bumped by hand on Windows because a Linux lock drops their Windows-only pins, and the npm agent tool `modern-web-guidance`, whose pin and hash are raised by hand
 
 #### Scenario: Auto-merge scope
-- **WHEN** a pull request is opened, reopened or updated
-- **THEN** squash auto-merge is enabled only if the author is `dependabot[bot]`, the base is `develop` and the head is in this repository; the workflow never checks out pull-request code
+- **WHEN** the auto-rebase workflow runs (a push to `develop`, every 10 minutes, or after a container CI run)
+- **THEN** squash auto-merge is armed, guarded by the head it read, only on open pull requests whose author is Dependabot, whose head branch starts with `dependabot/` in this repository and whose base is `develop`, that are not drafts and carry no `hold` label (the way to keep one back: a draft or `hold` pull request that is already armed has its auto-merge turned off); the release app arms it, as before, and is exempt from the Gitar ruleset, the Default ruleset's required checks, up-to-date rule and thread resolution still gate the merge, and a head GitHub already calls mergeable merges at once; there is no administrator merge, and the step checks out and runs no pull-request code; no workflow uses the `pull_request_target` event, which GitHub blocks by default on public repositories since 2026-12-02 (#4577)
 
 #### Scenario: Rebase after a develop push
 - **WHEN** `develop` receives a push
@@ -389,9 +389,9 @@ Dependabot SHALL propose npm, pip, Docker and GitHub Actions updates against `de
 
 #### Scenario: Scheduled run
 - **WHEN** the schedule fires (every 10 minutes) or a container CI run finishes
-- **THEN** the Dependabot quality-baseline alignment runs (not after a CI run, which checks out nothing), and the same one-at-a-time rebase runs, such as for a pull request whose auto-merge was enabled after the last push (#3854) or after the up-to-date one's checks failed; a failed rebase only warns; a finished run of the container CI workflow starts the same run from `develop`'s copy, reading nothing from that run; the workflow has no pull-request trigger
+- **THEN** the Dependabot quality-baseline alignment runs (not after a CI run, which checks out nothing), Dependabot pull requests without auto-merge are armed (also after a CI run), and the same one-at-a-time rebase runs, such as for a pull request whose auto-merge was enabled after the last push (#3854) or after the up-to-date one's checks failed; a failed rebase only warns; a finished run of the container CI workflow starts the same run from `develop`'s copy, reading nothing from that run; the workflow has no pull-request trigger
 
-Evidence: `.github/dependabot.yml`; `.github/workflows/dependabot-automerge.yml`; `.github/workflows/auto-rebase-squash.yml`. Tests: `tests/test_ci_contracts.py::test_dependabot_covers_all_manifests_on_develop`; `tests/test_ci_contracts.py::test_dependabot_updates_wait_three_days`; `tests/test_ci_contracts.py::test_dependabot_automerge_is_limited_to_develop`; `tests/test_ci_contracts.py::test_dependabot_automerge_security_and_major_updates`. `tests/test_ci_contracts.py::test_dependabot_tool_bumps_align_the_baseline_without_running_pr_code` pins the schedule and the trigger set; `tests/test_ci_contracts.py::test_auto_rebase_rebases_one_armed_pr_once_its_checks_are_green` runs the one-at-a-time rebase.
+Evidence: `.github/dependabot.yml`; `.github/workflows/auto-rebase-squash.yml`. Tests: `tests/test_ci_contracts.py::test_dependabot_covers_all_manifests_on_develop`; `tests/test_ci_contracts.py::test_dependabot_updates_wait_three_days`; `tests/test_ci_contracts.py::test_dependabot_automerge_is_armed_from_trusted_develop_code`. `tests/test_ci_contracts.py::test_dependabot_tool_bumps_align_the_baseline_without_running_pr_code` pins the schedule and the trigger set; `tests/test_ci_contracts.py::test_auto_rebase_rebases_one_armed_pr_once_its_checks_are_green` runs the one-at-a-time rebase.
 
 ### Requirement: Generated OpenSpec skills are refreshed without privileged generation
 

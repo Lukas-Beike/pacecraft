@@ -10,7 +10,6 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from functools import wraps
 from typing import Any
 
 from backend.errors import AppError
@@ -244,28 +243,3 @@ class SyncOperationObserver:
             error_code=error_code,
             monotonic=self._monotonic,
         )
-
-
-def observed_sync(
-    observer_factory: Callable[[], SyncOperationObserver],
-    provider: str,
-    area: str = "default",
-) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-    """Decorate a transitional composition-root sync with backend observation."""
-
-    def decorator(function: Callable[..., Any]) -> Callable[..., Any]:
-        @wraps(function)
-        def wrapped(*args: Any, **kwargs: Any) -> Any:
-            reason = kwargs.get("reason")
-            if reason is None and args:
-                reason = args[0]
-            with observer_factory().observe(
-                provider, area, reason, kwargs.get("operation_id")
-            ) as scope:
-                result = function(*args, **kwargs)
-                scope.result = result
-                return result
-
-        return wrapped
-
-    return decorator

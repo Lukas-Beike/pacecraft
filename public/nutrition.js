@@ -641,7 +641,10 @@ function nutritionDayName(date, today) {
 // The caption follows the field wherever the field changes; an empty field is today.
 function syncNutritionDateName() {
   const today = todayIso();
-  document.querySelector("#nutritionDateName").textContent = nutritionDayName(document.querySelector("#nutritionDate").value || today, today);
+  const shown = document.querySelector("#nutritionDate").value || today;
+  document.querySelector("#nutritionDateName").textContent = nutritionDayName(shown, today);
+  // "Heute" has nothing to do while today is shown; the caption already says "Heute".
+  document.querySelector("#nutritionToday").disabled = shown === today;
 }
 
 function renderNutritionDay(day) {

@@ -438,7 +438,11 @@ function groupPlanNotes(planNotes, labels) {
   return groups.values();
 }
 
-function appendPlanNotes(node, planNotes) {
+const PLAN_NOTE_SHORT_DATE = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", timeZone: "UTC" });
+let planNoteInfoId = 0;
+
+// `compact` is the Plan-Prüfung card: one line per finding, short dates, the basis behind an info button.
+function appendPlanNotes(node, planNotes, { compact = false } = {}) {
   const planNoteLabels = {
     run_spike: ["Laufsprung", "Beobachtungsstudie, mittlere Evidenz"],
     load_spike: ["Lastsprung", "Aus Distanzstudien übertragen, nicht direkt validiert"],
@@ -461,12 +465,27 @@ function appendPlanNotes(node, planNotes) {
     const label = planNoteLabels[code];
     // A distribution note covers a week, named by its Monday like every week in the app.
     const isos = [...new Set(days.map((day) => (code === "intensity_distribution" ? weekMonday(day) : day)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    const dates = isos.map((day) => AppFormat.date(day)).filter(Boolean);
-    const weeks = dates.length > 1 ? "den Wochen" : "der Woche";
-    let when = "";
-    if (dates.length) when = code === "intensity_distribution" ? ` in ${weeks} ab ${dates.join(", ")}` : ` am ${dates.join(", ")}`;
-    node.append(h("span", `message-plan-note${severity === "warning" ? " is-warning" : ""}`, `${severity === "warning" ? "Warnung" : "Hinweis"}: ${label[0]}${when} (${label[1]}).`));
+    const dates = isos.map(compact ? shortPlanNoteDay : (day) => AppFormat.date(day)).filter(Boolean);
+    const when = planNoteWhen(code, dates);
+    const className = `message-plan-note${severity === "warning" ? " is-warning" : ""}`;
+    if (compact) node.append(compactPlanNote(className, severity === "warning", label, when));
+    else node.append(h("span", className, `${severity === "warning" ? "Warnung" : "Hinweis"}: ${label[0]}${when} (${label[1]}).`));
   }
+}
+
+function planNoteWhen(code, dates) {
+  if (!dates.length) return "";
+  if (code !== "intensity_distribution") return ` am ${dates.join(", ")}`;
+  return ` in ${dates.length > 1 ? "den Wochen" : "der Woche"} ab ${dates.join(", ")}`;
+}
+
+const shortPlanNoteDay =(day) => PLAN_NOTE_SHORT_DATE.format(new Date(`${day}T00:00:00Z`));
+
+function compactPlanNote(className, warning, label, when) {
+  const button = h("button", { className: "analysis-legend-info analysis-info-icon", type: "button", "aria-label": `${label[0]}: Grundlage` }, "i");
+  const info = h("div", { className: "analysis-info-tooltip", id: `plan-note-info-${++planNoteInfoId}` }, label[1]);
+  bindAnalysisPopover(button, info);
+  return h("span", `${className} is-compact`, warning ? "Warnung: " : "", `${label[0]}${when}`, button, info);
 }
 
 // The Monday of an ISO day's week, as an ISO day (empty for an unreadable day).

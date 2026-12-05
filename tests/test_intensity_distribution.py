@@ -334,6 +334,54 @@ class EstimatorTests(unittest.TestCase):
             zone_settings_part(replace(OWN_RIDE, lt1_output_share=0.8)),
         )
 
+    def test_the_load_checks_and_the_distribution_share_the_own_heart_rate_lt1(
+        self,
+    ) -> None:
+        # #4578: an own run LT1 of 128 bpm over 160 bpm is 80 %; 70 % of the
+        # max HR (133 bpm) is 83 % of it: moderate against the own share, low
+        # against the fixed 85 %.
+        lt1 = DatedFirstThresholds(
+            [(Sport.RUN, FirstThreshold(128.0, "measured", date(2026, 10, 1)))]
+        )
+        run = ZoneSettings(lthr=160, max_hr=190)
+        estimator = PlannedUnitEstimator(
+            MagicMock,
+            lambda: "reader",
+            lambda: (),
+            today=lambda: date(2026, 11, 10),
+            first_thresholds=lambda: lt1,
+        )
+        hr_unit = unit("h", "2026-11-20", "Run", "- 60m 70% HR\n")
+        with (
+            patch(
+                "backend.planning.planned_unit_load.read_zone_thresholds",
+                return_value=(),
+            ),
+            patch("backend.planning.planned_unit_load.resolve_reader"),
+            patch(
+                "backend.planning.planned_unit_load.resolve_thresholds",
+                return_value=run,
+            ),
+            patch(
+                "backend.planning.planned_unit_load.unit_thresholds", return_value=run
+            ),
+        ):
+            week = dist.planned_weeks([hr_unit], estimator, date(2026, 11, 10))
+            ((own,), (fixed,)) = (
+                plan_sessions([hr_unit], thresholds)
+                for thresholds in (
+                    LoadThresholds(
+                        resolver=lambda *_: run, lt1_share=estimator.lt1_share
+                    ),
+                    LoadThresholds(resolver=lambda *_: run),
+                )
+            )
+        self.assertEqual(3600, week[0]["seconds"]["moderate"])
+        self.assertEqual(3600, (own.estimate.band_seconds or {})["moderate"])
+        self.assertTrue(tempo_hard(own.estimate))
+        # Outside check_plan the fixed share applies.
+        self.assertFalse(tempo_hard(fixed.estimate))
+
     def test_a_failed_session_read_keeps_the_fixed_share(self) -> None:
         estimator = PlannedUnitEstimator(
             MagicMock,

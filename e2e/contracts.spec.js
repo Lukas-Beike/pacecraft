@@ -1,4 +1,5 @@
-const { test, expect } = require("@playwright/test");
+// Fixture: in-app Coach on (#4598).
+const { test, expect } = require("./helpers/today");
 const { captureReadFixture, installReadFixture } = require("./read-fixture");
 const { contrastRatio, showCalendarDay } = require("./helpers/ui");
 
@@ -612,7 +613,7 @@ test("planned agenda prioritizes dates and sessions with compact weather and exp
   const day = page.locator(`.planned-day[data-date="${today}"]`);
   await expect(day.locator("time")).toHaveAttribute("datetime", today);
   await expect(day.locator(".planned-today-label")).toHaveText("Heute");
-  await expect(day.locator(".planned-day-weather")).toContainText("12° / 21°");
+  await expect(day.locator(".planned-day-weather")).toContainText("12 / 21 °C");
   await expect(day.locator(".planned-day-health")).toBeVisible();
   await expect(day.locator(".planned-day-calendar")).toBeVisible();
   await expect(day.locator(".planned-entry")).toHaveCount(2);
