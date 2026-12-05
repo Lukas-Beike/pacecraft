@@ -8,6 +8,7 @@ const UNIT_STEP = /^-\s*(\d+)m\s+(\d+(?:[.,]\d+)?%|Z[1-7]\s+(?:HR|Pace))$/;
 const UNIT_REPEAT = /^(?:(.*\S)\s+)?(\d+)x$/;
 const UNIT_NEW_STEP = { POWER: "60%", AUTO: "60%", HR: "Z2 HR", PACE: "Z2 Pace" };
 const UNIT_EDITOR_SPORT_KEY = { Run: "run", Ride: "ride", VirtualRide: "ride", WeightTraining: "strength" };
+const CONTROL_RUN_TAG = "control_run";
 let unitEditor = null;
 
 function unitSportOf(entry) {
@@ -105,6 +106,7 @@ function unitEditorFrom({ kind, entry, dateKey }) {
   const sport = entry ? unitSportOf(entry) : "Ride";
   const parsed = entry && sport !== "WeightTraining" ? unitStepRows(entry.description) : [];
   const start = String(entry?.starts_at_local || "");
+  const marked = Array.isArray(entry?.tags) && entry.tags.includes(CONTROL_RUN_TAG);
   // Midnight is the stored form of a unit without a time.
   const time = /T(\d\d:\d\d)/.exec(start)?.[1].replace("00:00", "") || "";
   return {
@@ -117,7 +119,20 @@ function unitEditorFrom({ kind, entry, dateKey }) {
     exercises: (entry?.strength_structure || []).map(unitExerciseRow),
     duration: entry ? String(Math.round(Number(entry.duration_minutes) || (entry.planned_duration_s || 0) / 60) || "") : "45",
     accept: false, templateId: "",
+    // The unit's own tags stay as they are; only the control-run mark is the athlete's choice here (#4590).
+    tags: Array.isArray(entry?.tags) ? [...entry.tags] : [], control: marked, originalControl: marked,
   };
+}
+
+// The chip belongs to a planned run being edited; a new unit, a library entry and a unit of a plan replacement take no tags.
+function unitMarksControlRun(editor) {
+  return editor.kind === "unit" && Boolean(editor.entry) && editor.sport === "Run";
+}
+
+// The tags the update sends once the mark changed: the unit's other tags stay.
+function unitControlTags(editor) {
+  const others = editor.tags.filter((tag) => tag !== CONTROL_RUN_TAG);
+  return editor.control ? [...others, CONTROL_RUN_TAG] : others;
 }
 
 // The content a strength or an endurance unit sends: exercises, or the steps as text with their duration.
@@ -144,6 +159,7 @@ function unitEditorBody(editor) {
   const focus = FOCUS_OPTIONS[UNIT_EDITOR_SPORT_KEY[editor.sport]] ? editor.focus || null : null;
   const body = { name: editor.name.trim(), target: strength ? "AUTO" : editor.target, session_focus: focus, ...unitContentFields(editor) };
   if (!editor.entry || editor.sport !== editor.originalSport) body.sport = editor.sport;
+  if (unitMarksControlRun(editor) && editor.control !== editor.originalControl) body.tags = unitControlTags(editor);
   return editor.kind === "unit" ? { ...body, ...unitPlacementFields(editor) } : body;
 }
 
@@ -319,6 +335,11 @@ function renderUnitEditor(form, onSaved) {
     const focus = h("select", null, h("option", { value: "" }, "Offen"), FOCUS_OPTIONS[sportKey].map((value) => h("option", { value, selected: value === editor.focus }, FOCUS_LABELS[value])));
     focus.addEventListener("change", () => { editor.focus = focus.value; });
     parts.push(unitField("Art der Einheit", focus));
+  }
+  if (unitMarksControlRun(editor)) {
+    const control = h("input", { type: "checkbox", checked: editor.control });
+    control.addEventListener("change", () => { editor.control = control.checked; });
+    parts.push(unitChipField("Kennzeichnung", h("div", "chip-group", h("label", "chip", control, h("span", null, "Kontrolllauf")))));
   }
   if (strength) {
     parts.push(unitChipField("Intensität", unitChips("Intensität", Object.entries(STRENGTH_INTENSITY_LABELS), editor.intensity, (value) => { editor.intensity = value; })));

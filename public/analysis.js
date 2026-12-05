@@ -1035,6 +1035,7 @@ async function renderAnalysisTrends() {
       root.replaceChildren(createErrorState(error.message, () => void renderAnalysisTrends()));
       root.dataset.analysisEmpty = "failed";
     }
+    renderControlRuns(document.getElementById("runningControlRuns"), null);
     renderAnalysisSegmentsIfActive();
     return;
   }
@@ -1042,6 +1043,7 @@ async function renderAnalysisTrends() {
   if (generation !== analysisTrendsGeneration || session !== state.sessionGeneration || result === renderedAnalysisTrends) return;
   renderedAnalysisTrends = result;
   for (const [id, sport] of RECURRING_CARDS) renderRecurringSessions(document.getElementById(id), result?.recurring, sport);
+  renderControlRuns(document.getElementById("runningControlRuns"), result?.control_runs);
   renderAnalysisSegmentsIfActive();
 }
 
@@ -1079,6 +1081,81 @@ function recurringValue(row) {
   const unit = steps[0].unit;
   const value = unit === "m/s" ? analysisValue(1000 / mean, "s/km") : analysisValue(mean, unit);
   return repeat ? `${value} · Abfall ${AppFormat.number(repeat.fade_percent, { digits: 1 })} %` : value;
+}
+
+// Control runs (#4590): the marked runs of one route as single points, newest first in the list below; no line,
+// no trend. The pace is the one in the heart-rate band the route's runs share, faster up, the air temperature under
+// each dot. Dates and temperatures that would overlap their neighbour stay in the list only.
+const CONTROL_RUN_PLOT = { width: 340, height: 142, left: 36, right: 316, top: 14, bottom: 92, gap: 34 };
+
+function controlRunDay(date) {
+  const [, month, day] = /^\d{4}-(\d\d)-(\d\d)/.exec(String(date || "")) || [];
+  return day ? `${day}.${month}.` : "–";
+}
+
+function controlRunTemperature(point) {
+  return point.temperature_c == null ? "" : `${Math.round(Number(point.temperature_c)) || 0} °C`;
+}
+
+function controlRunRow(point, band) {
+  const banded = point.band_pace_s_per_km != null && band;
+  const pace = point.band_pace_s_per_km ?? point.avg_pace_s_per_km;
+  const context = banded ? `bei ${band[0]}–${band[1]} bpm` : (point.avg_hr_bpm == null ? "" : `Ø ${Math.round(point.avg_hr_bpm)} bpm`);
+  return h("li", null, h("time", { dateTime: point.date || null }, controlRunDay(point.date)),
+    h("span", null, pace == null ? "–" : [h("b", null, AppFormat.clock(pace)), " /km"], context && " ", h("span", "control-run-hr", context)),
+    h("span", "control-run-t", controlRunTemperature(point)));
+}
+
+function controlRunChart(group, title) {
+  const shown = group.points.filter((point) => point.band_pace_s_per_km != null && point.date);
+  if (!shown.length) return null;
+  const { width, height, left, right, top, bottom, gap } = CONTROL_RUN_PLOT;
+  const paces = shown.map((point) => point.band_pace_s_per_km);
+  const [fast, slow] = [Math.min(...paces), Math.max(...paces)];
+  const span = Math.max(slow - fast, 10);
+  const lo = fast - (span - (slow - fast)) / 2;
+  const y = (pace) => top + ((pace - lo) / span) * (bottom - top);
+  const days = shown.map((point) => Date.parse(`${point.date}T00:00:00Z`));
+  const [first, last] = [Math.min(...days), Math.max(...days)];
+  const x = (day) => (last === first ? (left + right) / 2 : left + ((day - first) / (last - first)) * (right - left));
+  const [band, change] = [group.heart_rate_band_bpm, shown.length > 1 ? `, von ${AppFormat.clock(paces[0])} auf ${AppFormat.clock(paces.at(-1))} pro Kilometer` : `, ${AppFormat.clock(paces[0])} pro Kilometer`];
+  const svg = svgNode("svg", { class: "control-run-chart", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `Pace der Kontrolläufe ${title}${band ? ` bei ${band[0]} bis ${band[1]} Schlägen pro Minute` : ""}${change}` });
+  svg.append(svgNode("text", { class: "analysis-axis-unit control-run-y", x: left - 6, y: 4 }, "/km"));
+  const step = [5, 10, 15, 30, 60].find((candidate) => span / candidate <= 3) ?? 120;
+  for (let tick = Math.ceil(lo / step) * step; tick <= lo + span; tick += step) {
+    svg.append(svgNode("line", { class: "control-run-grid", x1: left, x2: right + 16, y1: y(tick), y2: y(tick) }),
+      svgNode("text", { class: "control-run-y", x: left - 6, y: y(tick) + 4 }, AppFormat.clock(tick)));
+  }
+  let [temperatureAt, dayAt] = [-Infinity, -Infinity];
+  shown.forEach((point, index) => {
+    const [cx, cy] = [x(days[index]), y(point.band_pace_s_per_km)];
+    const dot = svgNode("circle", { class: "control-run-dot", cx, cy, r: 6 });
+    dot.append(svgNode("title", {}, `${controlRunDay(point.date)}: ${AppFormat.pace(point.band_pace_s_per_km)}`));
+    svg.append(dot);
+    if (point.temperature_c != null && cx - temperatureAt >= gap) {
+      svg.append(svgNode("text", { class: "control-run-temp", x: cx, y: cy + 19 }, controlRunTemperature(point)));
+      temperatureAt = cx;
+    }
+    if (cx - dayAt >= gap) {
+      svg.append(svgNode("text", { class: "control-run-x", x: cx, y: height - 8 }, controlRunDay(point.date)));
+      dayAt = cx;
+    }
+  });
+  return svg;
+}
+
+function controlRunGroup(group) {
+  const title = group.route_id ? group.label || "Strecke" : "Ohne Strecke";
+  return h("section", { className: "control-run-group", dataset: { controlRunRoute: group.route_id || "" } },
+    h("h4", null, title, h("small", null, AppFormat.plural(group.points.length, "Lauf", "Läufe"))),
+    controlRunChart(group, title),
+    h("ul", "control-run-list", [...group.points].reverse().map((point) => controlRunRow(point, group.heart_rate_band_bpm))));
+}
+
+function renderControlRuns(root, series) {
+  const groups = (series?.routes || []).filter((group) => group.points?.length);
+  root.dataset.analysisEmpty = String(!groups.length);
+  root.replaceChildren(...(groups.length ? [h("h3", null, "Kontrolläufe"), ...groups.map(controlRunGroup)] : []));
 }
 
 function renderPowerProfile(result) {
@@ -3089,7 +3166,7 @@ async function renderTrainingRecords({ background = false } = {}) { // NOSONAR
 // without a marker, still loading or failed counts as not empty; period controls stay visible.
 // A container shared by both sports names the marker of the sport's part (#2265).
 const ANALYSIS_SEGMENT_CONTENT = {
-  running: [["currentPerformance", "analysisEmptyRunning"], ["analysisHistoryCharts", "analysisEmptyRunning"], ["performancePredictions"], ["runningCriticalSpeed"], ["runningRecurringSessions"], ["runActivityRecords"], ["runningBestEfforts"]],
+  running: [["currentPerformance", "analysisEmptyRunning"], ["analysisHistoryCharts", "analysisEmptyRunning"], ["performancePredictions"], ["runningCriticalSpeed"], ["runningRecurringSessions"], ["runningControlRuns"], ["runActivityRecords"], ["runningBestEfforts"]],
   cycling: [["currentPerformance", "analysisEmptyCycling"], ["analysisHistoryCharts", "analysisEmptyCycling"], ["cyclingCriticalPower"], ["cyclingRecurringSessions"], ["rideActivityRecords"], ["cyclingPowerProfile"]],
   load: [["sessionPerformance"], ["analysisLoadCharts"], ["trainingZoneCharts"], ["performanceEnduranceCharts"]],
   recovery: [["personalRecovery"]],

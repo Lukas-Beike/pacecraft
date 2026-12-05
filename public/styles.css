@@ -364,6 +364,20 @@ h2 {
 .analysis-chart-card { min-width: 0; padding: 16px; }
 .recurring-group h4 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 14px 0 4px; }
 .analysis-chart-card h3 { margin: 0; color: var(--ink); font-size: 1rem; }
+.control-run-group + .control-run-group { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.control-run-group h4 { margin: 0 0 6px; font-size: .9rem; }
+.control-run-group h4 small { margin-left: 6px; color: var(--muted); font-size: .75rem; font-weight: 500; }
+.analysis-chart-card svg.control-run-chart { margin-top: 12px; }
+.analysis-chart-card svg .control-run-dot { fill: var(--chart-series-1); stroke: var(--surface); stroke-width: 2; }
+.analysis-chart-card svg .control-run-grid { stroke: var(--line); stroke-width: 1; }
+.analysis-chart-card svg .control-run-temp { fill: var(--ink); font-size: 11px; text-anchor: middle; }
+.analysis-chart-card svg .control-run-x { font-size: 10.5px; text-anchor: middle; }
+.analysis-chart-card svg .control-run-y { text-anchor: end; }
+.control-run-list { margin: 8px 0 0; padding: 0; list-style: none; font-size: .8rem; }
+.control-run-list li { display: grid; grid-template-columns: 3rem minmax(0, 1fr) auto; align-items: baseline; column-gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.control-run-list time, .control-run-hr { color: var(--muted); }
+.control-run-list b { font-size: .95rem; }
+.control-run-t { color: var(--muted); text-align: right; white-space: nowrap; }
 .analysis-chart-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .analysis-subchart { min-width: 0; padding-top: 12px; border-top: 1px solid var(--line); }
 .analysis-subchart h4 { margin: 0; color: var(--ink); font-size: .9rem; }

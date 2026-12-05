@@ -1367,3 +1367,73 @@ test("the fitness curve names the strength sessions without a load and warns abo
   assert.equal(loadCoverageNodes(undefined).length, 0);
   assert.equal(loadCoverageNodes({ strength_load_coverage: { sessions: 3, with_load: 3, missing: [] } }).length, 0);
 });
+
+// #4590: the control runs are points per route, faster up, with the air temperature under each dot; no line.
+const CONTROL_RUN_NAMES = ["CONTROL_RUN_PLOT", "controlRunDay", "controlRunTemperature", "controlRunRow", "controlRunChart", "controlRunGroup", "renderControlRuns"];
+const controlRuns = () => extractFunctions("analysis.js", CONTROL_RUN_NAMES, { document: fakeDocument() });
+const controlPoint = (date, band, temperature) => ({ date, band_pace_s_per_km: band, avg_pace_s_per_km: band + 4, avg_hr_bpm: 146.2, temperature_c: temperature });
+const byClass = (node, name) => node.descendants().filter((child) => String(child.className || child.attributes.class).split(" ").includes(name));
+
+test("a route's control runs are dots with faster paces higher, and the list names every run newest first", () => {
+  const { renderControlRuns } = controlRuns();
+  const root = new FakeElement("section");
+  const points = [["2026-10-12", 331, 14], ["2026-10-26", 326, 11], ["2026-11-16", 320, 6], ["2026-11-23", 316, 4], ["2026-12-03", 312, 1]].map((point) => controlPoint(...point));
+  renderControlRuns(root, { routes: [{ route_id: "r1", label: "Mainufer-Runde", heart_rate_band_bpm: [140, 149], points }] });
+  assert.equal(root.dataset.analysisEmpty, "false");
+  const [chart] = byClass(root, "control-run-chart");
+  assert.equal(chart.attributes["aria-label"], "Pace der Kontrolläufe Mainufer-Runde bei 140 bis 149 Schlägen pro Minute, von 5:31 auf 5:12 pro Kilometer");
+  const dots = byClass(chart, "control-run-dot");
+  // The slowest run (5:31) is the lowest dot at the left edge, the fastest (5:12) the highest at the right edge.
+  const heights = dots.map((dot) => Number(dot.attributes.cy));
+  assert.deepEqual([heights[0], heights.at(-1)], [92, 14]);
+  assert.ok(heights.every((height, index) => index === 0 || height < heights[index - 1]), "each later, faster run sits higher");
+  assert.deepEqual([dots[0].attributes.cx, dots.at(-1).attributes.cx], ["36", "316"]);
+  assert.deepEqual(byClass(chart, "control-run-temp").map(textOf), ["14 °C", "11 °C", "6 °C", "4 °C", "1 °C"]);
+  assert.deepEqual(byClass(chart, "control-run-x").map(textOf), ["12.10.", "26.10.", "16.11.", "23.11.", "03.12."]);
+  assert.deepEqual(chart.descendants().filter((node) => node.tag === "text" && /^\d:\d\d$/.test(textOf(node))).map(textOf), ["5:20", "5:30"]);
+  assert.equal(chart.descendants().filter((node) => ["path", "polyline"].includes(node.tag)).length, 0, "points only, no line");
+  const [list] = byClass(root, "control-run-list");
+  assert.equal(textOf(list.children[0]), "03.12.5:12 /km bei 140–149 bpm1 °C");
+  assert.equal(textOf(list.children.at(-1)), "12.10.5:31 /km bei 140–149 bpm14 °C");
+});
+
+test("runs without a known route are listed only, and a run keeps its own pace when no band is shared", () => {
+  const { renderControlRuns } = controlRuns();
+  const root = new FakeElement("section");
+  const point = { ...controlPoint("2026-11-29", null, 3), avg_pace_s_per_km: 340 };
+  renderControlRuns(root, { routes: [{ route_id: null, label: null, heart_rate_band_bpm: null, points: [point, { ...point, date: "2026-11-30", temperature_c: null, avg_hr_bpm: null }] }] });
+  const [group] = byClass(root, "control-run-group");
+  assert.equal(textOf(group.children[0]), "Ohne Strecke2 Läufe");
+  assert.equal(byClass(group, "control-run-chart").length, 0);
+  assert.deepEqual(byClass(group, "control-run-list")[0].children.map(textOf), ["30.11.5:40 /km", "29.11.5:40 /km Ø 146 bpm3 °C"]);
+});
+
+test("dates and temperatures that would overlap a neighbour stay in the list only, and a single run sits in the middle", () => {
+  const { renderControlRuns } = controlRuns();
+  const root = new FakeElement("section");
+  const group = (points) => ({ routes: [{ route_id: "r1", label: "A", heart_rate_band_bpm: [140, 149], points }] });
+  renderControlRuns(root, group([controlPoint("2026-10-12", 330, 10), controlPoint("2026-10-13", 325, 11), controlPoint("2026-12-03", 320, 12)]));
+  const [chart] = byClass(root, "control-run-chart");
+  assert.equal(byClass(chart, "control-run-dot").length, 3);
+  assert.deepEqual(byClass(chart, "control-run-temp").map(textOf), ["10 °C", "12 °C"]);
+  assert.deepEqual(byClass(chart, "control-run-x").map(textOf), ["12.10.", "03.12."]);
+  assert.equal(byClass(root, "control-run-list")[0].children.length, 3);
+
+  renderControlRuns(root, group([controlPoint("2026-10-12", 330, 10)]));
+  const [dot] = byClass(root, "control-run-dot");
+  assert.deepEqual([dot.attributes.cx, dot.attributes.cy], ["176", "53"]);
+  assert.match(byClass(root, "control-run-chart")[0].attributes["aria-label"], /, 5:30 pro Kilometer$/);
+});
+
+test("route text is shown as text, and no run leaves the card empty", () => {
+  const { renderControlRuns } = controlRuns();
+  const root = new FakeElement("section");
+  const label = "<img src=x onerror=alert(1)>";
+  renderControlRuns(root, { routes: [{ route_id: "r1", label, heart_rate_band_bpm: [140, 149], points: [controlPoint("2026-12-03", 312, 1)] }] });
+  assert.equal(root.descendants().some((node) => node.tag === "img"), false);
+  assert.ok(textOf(root).includes(label));
+  for (const answer of [{ routes: [], reason: "Keine Einheit ist als Kontrolllauf markiert." }, { routes: [{ route_id: null, points: [] }] }, null, undefined]) {
+    renderControlRuns(root, answer);
+    assert.deepEqual([root.dataset.analysisEmpty, root.children.length], ["true", 0]);
+  }
+});
