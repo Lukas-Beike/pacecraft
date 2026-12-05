@@ -49,7 +49,7 @@ test("a run's LT2 rows read as method, quality, value in effect, values and basi
   assert.deepEqual(dfa.adopt.map((item) => [item.value, item.shown, item.label]), [["heart_rate", 169, "Herzfrequenz 169 bpm"], ["pace", 256, "Pace 4:16 /km"]]);
   assert.deepEqual([dfa.window_weeks, dfa.activity_id, dfa.source], [8, null, "dfa_alpha1"]);
   const critical = plain(thresholdEstimateRow("run", "lt2", CRITICAL_SPEED));
-  assert.deepEqual([critical.name, critical.quality, critical.values, critical.basis], ["Kritische Geschwindigkeit (CS)", "low", "4:09 /km", "Bestwerte 3, 6 und 12 min · 12.10.–01.12."]);
+  assert.deepEqual([critical.name, critical.quality, critical.values, critical.basis], ["Kritische Geschwindigkeit (CS)", "low", "4:09 /km", "Bestwerte 3, 6 und 12 min · 12.10.–01.12. · meist einige Prozent über der Dauerschwelle"]);
   const garmin = plain(thresholdEstimateRow("run", "lt2", GARMIN));
   assert.deepEqual([garmin.name, garmin.values, garmin.basis, garmin.adopt], ["Garmin", "171 bpm · 4:18 /km", "vom 28.11.", []]);
 });

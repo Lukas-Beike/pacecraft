@@ -64,7 +64,15 @@ _ZONE_FIELDS = (
     "valid_from",
     "from_beginning",
 )
-_LT2_FIELDS = ("sport", "source", "value", "shown", "confirm_deviation", "activity_id")
+_LT2_FIELDS = (
+    "sport",
+    "source",
+    "value",
+    "shown",
+    "confirm_deviation",
+    "activity_id",
+    "window_weeks",
+)
 _UNCHANGED = {"status": "unchanged"}
 
 
@@ -623,7 +631,15 @@ class CoachAthleteRecordToolService:
         shown = (
             {"step_test": activity_id, "heart_rate_bpm": arguments.get("shown")}
             if activity_id
-            else {"percent_lthr": arguments.get("shown")}
+            else {
+                "percent_lthr": arguments.get("shown"),
+                # The window of the estimates row it was read from (#4518).
+                **(
+                    {"window_weeks": arguments["window_weeks"]}
+                    if arguments.get("window_weeks") is not None
+                    else {}
+                ),
+            }
         )
         result = service.adopt({**shown, "replace_measured": replace}, tested)
         return {
