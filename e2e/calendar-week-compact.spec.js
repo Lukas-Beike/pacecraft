@@ -327,7 +327,9 @@ test("@responsive the sport filter hides other sports and their figures, keeps a
     return state.data.training_calendar.filter((item) => plannedEventDate(item) >= start && plannedEventDate(item) <= addDateKey(start, 6)).length;
   }));
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  // The month view filters its marks with the same chips.
+  // The month view filters its marks with the same chips. It shows the month of the shown week, so the
+  // running week comes first: a Monday early in a month has its past days in the month before (#4775).
+  await showCalendarDay(page, days.today);
   await page.locator(".planned-view-switch [data-view='month']").click();
   await waitForOlderSessions(page);
   const month = page.locator(".planned-month");
