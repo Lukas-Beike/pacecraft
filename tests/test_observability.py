@@ -942,6 +942,13 @@ class RouteTimingTests(unittest.TestCase):
             ("GET /api/activities/{id}", 1, 1),
         )
         self.assertGreaterEqual(row["p95_ms"], 250)
+        # The read that builds the session report is timed apart from the plain one (#4623).
+        handler.path = "/api/activities/act_private_marker?include=session_report&x=1"
+        self.assertEqual(
+            handler._route_key(), "GET /api/activities/{id}?include=session_report"
+        )
+        handler.path = "/api/activities/act_private_marker?include=other"
+        self.assertEqual(handler._route_key(), "GET /api/activities/{id}")
         # Diagnostics name the route pattern only: no id, no query.
         self.assertNotIn("act_private_marker", json.dumps(timings.summary()))
         self.assertNotIn("probe", json.dumps(timings.summary()))

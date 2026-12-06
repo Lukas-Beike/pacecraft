@@ -141,6 +141,12 @@ def _changed_text(detail: dict[str, Any]) -> str:
 _ACTION_TEXT = {"create": "neu", "delete": "gelöscht", "undo": "zurückgenommen"}
 
 
+def kind_line(entity_type: str, action: str) -> str:
+    """ "Wettkampf: geändert": what kind of record changed and how, with no value."""
+    name = _ENTITY_NAMES.get(entity_type) or entity_type.replace("_", " ")
+    return f"{name}: {_ACTION_TEXT.get(action, 'geändert')}"
+
+
 def detail_line(entity_type: str, action: str, detail: Any) -> str:
     """ "Langer Lauf, So 22.11.: Dauer 80 → 85 min" for a change, or an empty text."""
     if not isinstance(detail, dict):

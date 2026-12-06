@@ -623,6 +623,7 @@ class CoachToolDispatchBuilderTests(unittest.TestCase):
             history.undo_service,
             ctx.coach_proposals.creation_service,
             calendar_decisions=ANY,
+            mcp_undo=ANY,
         )
         # #3959: the decision service is built only when the Coach classifies.
         decisions = built["CoachPlanningActionToolService"].call_args.kwargs[

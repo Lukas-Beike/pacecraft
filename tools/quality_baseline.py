@@ -101,10 +101,11 @@ NON_SOURCE_DIRECTORIES = {
 # file to keep cross-module analysis.
 COMMAND_LINE_PATH_BUDGET = 30000
 # Sonar's JavaScript rules S3776 (cognitive complexity) and S3358 (nested
-# ternary) through eslint-plugin-sonarjs. CI's quality job installs no Node
-# packages, so there the step reports that it was skipped; the pre-push hook
-# points PACECRAFT_NODE_MODULES at the clone because its HEAD export has none,
-# and there a missing ESLint (node_modules older than the pin) is fatal.
+# ternary) through eslint-plugin-sonarjs. CI's quality job runs `npm ci` first
+# (#4718); where no node_modules exist the step reports that it was skipped. The
+# pre-push hook points PACECRAFT_NODE_MODULES at the clone because its HEAD
+# export has none, and there a missing ESLint (node_modules older than the pin)
+# is fatal.
 ESLINT_CONFIG = ROOT / "tools/eslint.sonar.config.mjs"
 # Every JavaScript file SonarCloud analyzes (#3058): the page scripts, and the
 # Node scripts, browser specs and unit tests.
@@ -620,8 +621,8 @@ def python_regex_diagnostics(root: Path, files: list[str]) -> list[dict] | None:
             # A parse or plugin error is no finding; it must not become debt.
             raise RuntimeError(f"ESLint regex check failed: {code or 'no rule'}")
         message = f"{REGEX_RULES[code]} {text}"
-        # ESLint's finding, so the step is skipped like ESLint where Node is not
-        # installed (CI's quality job), and so are its baseline entries.
+        # ESLint's finding, so the step is skipped like ESLint where node_modules
+        # are missing (a clone without `npm ci`), and so are its baseline entries.
         diagnostics.append(
             {
                 "tool": "eslint",

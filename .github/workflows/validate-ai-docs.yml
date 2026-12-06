@@ -30,7 +30,7 @@ jobs:
       - name: Validate guidance, discovery, and local references
         run: python -m unittest discover -s tests -p test_ai_docs_contract.py -v
       # A strict OpenSpec warning fails the PR that introduces it, not later lanes (#3173).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6.0.0
         with:
           node-version: '22'
           package-manager-cache: false

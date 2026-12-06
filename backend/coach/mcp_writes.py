@@ -98,6 +98,7 @@ from backend.push.service import Notification, mcp_action, removed_label
 
 _LOGGER = logging.getLogger("intervals_coach")
 MCP_TURN_INTENT = "mcp_turn"
+UNDO_TOOL = "undo_training_change"
 TURN_IDLE_SECONDS = 30 * 60
 # An identical call within this window is a client retry and is replayed; a
 # later identical call (a second coffee) is a new entry (#4397 review).
@@ -113,6 +114,9 @@ DOMAIN_BUDGETS = {
     "body": (10, 10),
     "profile": (10, 10),
     "competition": (5, 5),
+    # Previews and applies of an own undo (#4597): roomy, so a wrong write
+    # never locks its own correction out; each undoes only an own change.
+    "undo": (20, 20),
 }
 DEFAULT_BUDGET = (10, 10)
 # A full credential's operations per rolling 24 hours, across credentials
@@ -205,6 +209,12 @@ def _flags(full: bool, kind: str | None, removing: bool = False) -> dict[str, bo
     if kind == "bulk" or removing:
         marks["mcp_snapshot"] = True
     return marks
+
+
+def _counted(step: dict[str, Any], name: str) -> dict[str, Any]:
+    """The step with the records a resumed MCP turn counts for it: none for an
+    undo (#4597)."""
+    return {**step, "record_count": 0} if name == UNDO_TOOL else step
 
 
 def _in_one_transaction(name: str, action: dict[str, Any]) -> bool:
@@ -678,7 +688,7 @@ class McpWriteService:
             if now - float(step.get("at") or 0) < REPLAY_SECONDS
             and step.get("credential") == credential_id
         ]
-        cached = self._replay.lookup(metadata, recent)
+        cached = self._replayed(name, arguments, metadata, recent)
         if cached:
             return cached["result"] | {"replayed": True, "notice": _REPLAYED_NOTICE}
         context = {
@@ -757,6 +767,19 @@ class McpWriteService:
             return result
         self._announce(kind, name, metadata["call_id"], result)
         return result
+
+    def _replayed(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        metadata: dict[str, Any],
+        recent: list[Any],
+    ) -> dict[str, Any] | None:
+        """The stored result of an identical earlier call; an undo preview is
+        read again, as its digest must follow the state (#4597)."""
+        if name == UNDO_TOOL and arguments.get("apply") is not True:
+            return None
+        return self._replay.lookup(metadata, recent)
 
     def _turn_for(
         self,
@@ -885,7 +908,11 @@ class McpWriteService:
                 if flags.get("mcp_snapshot")
                 else None
             )
-            reading = self._limits.illness() if named or name == "save_checkin" else {}
+            reading = (
+                self._limits.illness()
+                if named or name in {"save_checkin", UNDO_TOOL}
+                else {}
+            )
             result = self._execution.execute(
                 metadata,
                 action=action,
@@ -945,6 +972,12 @@ class McpWriteService:
         today = self._local_day()
         if name == "save_checkin":
             return self._checkin_decision(named, reading, arguments, today)
+        if name == UNDO_TOOL:
+            # Undoing a check-in must not end a reported illness (#4597).
+            after = self._limits.illness().get("until")
+            if _checkin_effect(reading.get("until"), after, today) is not None:
+                raise AppError(409, MCP_GUIDANCE, reason="illness_clear_denied")
+            return None
         if named == "override":
             if not asked:
                 # No blocking illness finding: nothing to override.
@@ -1004,7 +1037,10 @@ class McpWriteService:
             turn_id = None
         turn_id = turn_id or MCP_TURN_PREFIX + self._new_id()
         # When the step ran, for the replay window; a full credential's mark.
-        step = {**steps[-1], **(flags or {}), "at": now, "credential": credential_id}
+        step = _counted(
+            {**steps[-1], **(flags or {}), "at": now, "credential": credential_id},
+            metadata["name"],
+        )
         if snapshot:
             # Only the reference: the rows stay under their own key (#4402).
             step["snapshot"] = self._snapshots.store(

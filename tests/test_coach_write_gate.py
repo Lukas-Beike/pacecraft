@@ -1159,12 +1159,14 @@ class McpFullTierTests(unittest.TestCase):
                 self.assertEqual(state.writes_count, 0, spec.name)
         # Allowed by name with its kinds, plus the full scope's preview that
         # has none; any other spec, a new one included, is denied.
+        # An own undo (#4597) counts no record, so it is no bulk of a full turn.
         self.assertEqual(
-            allowed, set(gate.MCP_FULL_ALLOWED) | {"preview_adaptive_replan"}
+            allowed,
+            set(gate.MCP_FULL_ALLOWED)
+            | {"preview_adaptive_replan", "undo_training_change"},
         )
         for name in (
             "resolve_training_sync_conflict",
-            "undo_training_change",
             "check_provider_connection",
             *_DELETE_TOOLS,
         ):
@@ -1196,6 +1198,8 @@ class McpFullTierTests(unittest.TestCase):
             # Product upkeep is Schreibend's too (#4595).
             ("fill_nutrition_product_gaps", gate.MCP_AUTHORITY),
             ("manage_nutrition_products", gate.MCP_AUTHORITY),
+            # An own undo is Schreibend's too (#4597).
+            ("undo_training_change", gate.MCP_AUTHORITY),
         ):
             with self.subTest(tool=tool):
                 decision = gate.check_write(tool, authority, state=state)
@@ -1215,6 +1219,32 @@ class McpFullTierTests(unittest.TestCase):
         # The in-app Coach is not limited by MCP scopes.
         self.assertTrue(
             gate.check_write("classify_calendar_event", _authority("Ordne ein")).allowed
+        )
+
+    def test_an_own_undo_counts_no_record_only_for_the_full_credential(self):
+        # #4597: a full credential's undo is no bulk and no record, whatever the
+        # turn holds; the in-app Coach's undo keeps counting.
+        full = gate.TurnGateState(
+            writes_count=gate.WRITE_CAP, records_count=gate.BULK_THRESHOLD
+        )
+        decision = gate.check_write(
+            "undo_training_change", gate.MCP_FULL_AUTHORITY, state=full
+        )
+        self.assertTrue(decision.allowed)
+        self.assertEqual(gate.WRITE_CAP + 1, full.writes_count)
+        self.assertEqual(gate.BULK_THRESHOLD, full.records_count)
+        # Any other full call is still capped at the turn's writes.
+        self.assertEqual(
+            "cap_exceeded",
+            gate.check_write(
+                "save_nutrition_entry", gate.MCP_FULL_AUTHORITY, state=full
+            ).reason,
+        )
+        self.assertEqual(
+            {"bulk"},
+            gate.call_impact(
+                "undo_training_change", {}, records_so_far=gate.BULK_THRESHOLD
+            ),
         )
 
     def test_whole_plans_and_bulk_pass_only_for_the_full_credential(self):

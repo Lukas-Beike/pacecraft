@@ -241,7 +241,7 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DB_PATH = DATA_DIR / "intervals-coach.db"
 LOG_PATH = DATA_DIR / "intervals-coach.log"
 APP_NAME = "Pacecraft"
-APP_VERSION = "2.2.68"
+APP_VERSION = "2.2.69"
 MAX_BODY_BYTES = 1_000_000
 COACH_CONVERSATION_GATE = CoachConversationGate()
 
@@ -278,9 +278,6 @@ KEY_VALUE_REPOSITORY = KeyValueRepository(runtime_clock.utc_now)
 ATHLETE_SESSION_SERVICE = AthleteSessionService()
 TRAINING_PLAN_REPOSITORY = TrainingPlanRepository()
 PLANNING_STATE_REPOSITORY = PlanningStateRepository()
-PLANNING_REVISION_SERVICE = PlanningRevisionService(
-    PLANNING_STATE_REPOSITORY, runtime_clock.utc_now
-)
 PLAN_ADJUSTMENT_REPOSITORY = PlanAdjustmentRepository()
 CHAT_REPOSITORY = ChatRepository(runtime_clock.utc_now)
 ACTIVITY_FEEDBACK_REPOSITORY = ActivityFeedbackRepository(runtime_clock.utc_now)
@@ -298,6 +295,10 @@ database_manager = DatabaseHolder(
     plain_backend=sqlite3,
     configure=configure_cipher,
     row_factory=database_row_factory,
+)
+# The post-purge revision reset is used up only when its first write commits (#4686).
+PLANNING_REVISION_SERVICE = PlanningRevisionService(
+    PLANNING_STATE_REPOSITORY, runtime_clock.utc_now, database_manager.after_commit
 )
 
 

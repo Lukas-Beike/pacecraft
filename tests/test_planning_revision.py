@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlite3
 import unittest
 
+from support import temp_database
+
 from backend.db import row_factory
 from backend.db.repositories import PlanningStateRepository
 from backend.errors import AppError
@@ -66,6 +68,62 @@ class PlanningRevisionServiceTests(unittest.TestCase):
         self.db.execute("DELETE FROM planning_state")
         with self.assertRaises(AppError):
             self.service.bump(self.db)
+
+        # #4686: with the unit of work's commit hook the reset is used up only when
+        # the first write commits; a rolled-back first write leaves it armed.
+        pending: list = []
+        service = PlanningRevisionService(
+            PlanningStateRepository(), lambda: self.now, pending.append
+        )
+        service.mark_reset_pending()
+        service.bump(self.db)
+        self.assertEqual(self.state()["revision"], 1)
+        pending.clear()  # rollback: the commit callbacks are dropped
+        self.db.execute("DELETE FROM planning_state")
+        service.bump(self.db, 2)
+        self.assertEqual(self.state()["revision"], 2)
+        for callback in pending:  # commit
+            callback()
+        self.db.execute("DELETE FROM planning_state")
+        with self.assertRaises(AppError) as error:
+            service.bump(self.db)
+        self.assertEqual(error.exception.reason, "database_corrupt")
+
+        # Outside a unit of work the hook runs at once, inside bump, without hanging.
+        immediate = PlanningRevisionService(
+            PlanningStateRepository(), lambda: self.now, lambda callback: callback()
+        )
+        immediate.mark_reset_pending()
+        immediate.bump(self.db)
+        self.db.execute("DELETE FROM planning_state")
+        with self.assertRaises(AppError):
+            immediate.bump(self.db)
+
+
+class PlanningRevisionResetCommitTests(unittest.TestCase):
+    def test_a_refused_first_write_after_a_purge_leaves_the_next_write_working(self):
+        # #4686: the first plan write after the purge is refused and rolls back; the
+        # next one still recreates the revision row instead of failing as corrupt.
+        manager = temp_database(self, schema=True)
+        with manager.unit_of_work() as db:
+            db.execute("DELETE FROM planning_state")
+        service = PlanningRevisionService(
+            PlanningStateRepository(), lambda: "now", manager.after_commit
+        )
+        service.mark_reset_pending()
+
+        with self.assertRaises(AppError), manager.unit_of_work() as db:
+            service.bump(db)
+            raise AppError(409, "Plan-Prüfung", reason="plan_check_blocked")
+        with manager.unit_of_work() as db:
+            service.bump(db)
+        with manager.reader() as db:
+            self.assertEqual(service.read(db), 1)
+        with manager.unit_of_work() as db:
+            db.execute("DELETE FROM planning_state")
+            with self.assertRaises(AppError) as error:
+                service.bump(db)
+        self.assertEqual(error.exception.reason, "database_corrupt")
 
 
 if __name__ == "__main__":

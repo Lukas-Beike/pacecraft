@@ -91,6 +91,23 @@ class SessionReportParityTests(unittest.TestCase):
                 self.assertEqual(_result(service)["session_report"], report)
                 self.assertEqual("session-report-v1", report["method"])
 
+    def test_the_report_read_skips_the_validation_block_the_tool_keeps(self):
+        # The report reads no `activity_validation`, whose performance inputs took most of a detail read
+        # (#3017, #4623); the tool's own read keeps it.
+        service = _service("run", [_unit("2026-11-03", "run")])
+        service.session_report("act_1")
+        self.assertIs(
+            service._activity_read.detail.call_args.kwargs["validation"], False
+        )
+        self.assertIs(
+            service._activity_read.detail.call_args.kwargs["with_recovery"], True
+        )
+        service._activity_read.detail.reset_mock()
+        _result(service)
+        self.assertIs(
+            service._activity_read.detail.call_args.kwargs["validation"], True
+        )
+
     def test_a_session_without_a_day_has_no_report(self):
         service = _service("run", started=None)
         self.assertIsNone(service.session_report("act_1"))

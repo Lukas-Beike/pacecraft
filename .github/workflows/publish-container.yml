@@ -250,7 +250,7 @@ jobs:
         run: python tests/run_tests.py --changed --base HEAD^1 --with-heavy --hang-timeout 1800
       - name: Set up Node.js
         if: env.MODE == 'docs'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.0.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6.0.0
         with:
           node-version: '22'
           package-manager-cache: false
@@ -395,6 +395,18 @@ jobs:
           cache-dependency-path: requirements*.txt
       - name: Install application and quality dependencies
         run: python -m pip install "--only-binary=:all:" --require-hashes -r requirements-dev.txt
+      # The ratchet's ESLint part (sonarjs regex rules) runs only with node_modules;
+      # without it the job printed "skipped JavaScript" and such findings reached
+      # develop (#4718). Node 24, not the 22 of the test jobs: the rules read the
+      # Python patterns as JavaScript, and Node 22 cannot parse inline modifier
+      # groups such as `(?i:...)`, so it skipped a pattern the baseline records.
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6.0.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install quality ratchet Node dependencies
+        run: bash .github/scripts/npm_ci_retry.sh
       - name: Download shard coverage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -455,7 +467,7 @@ jobs:
         with:
           python-version: '3.15'
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.0.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6.0.0
         with:
           node-version: '22'
           package-manager-cache: false
@@ -561,7 +573,7 @@ jobs:
           python-version: '3.15'
       - name: Set up Node.js
         if: steps.day.outputs.skip != 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6.0.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6.0.0
         with:
           node-version: '22'
           package-manager-cache: false

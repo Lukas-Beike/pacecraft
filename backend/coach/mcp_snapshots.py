@@ -259,6 +259,26 @@ class McpSnapshotStore:
             ) from exc
         return {"key": key, "call": len(calls), "sha256": _digest(entry)}
 
+    def creates(self, db: Any, references: list[Any]) -> bool:
+        """Whether restoring these calls would remove a row they created (#4597)."""
+        for reference in references:
+            ref = reference if isinstance(reference, dict) else {}
+            calls = self._calls(db, str(ref.get("key") or ""))
+            index = ref.get("call")
+            entry = (
+                calls[index] if type(index) is int and 0 <= index < len(calls) else {}
+            )
+            rows = entry.get("rows") if isinstance(entry, dict) else None
+            # A deletion's tombstone and label are no record of the athlete.
+            if any(
+                isinstance(item, dict) and item.get("before") is None
+                for name, table in (rows or {}).items()
+                if name not in _TOMBSTONE_TABLES
+                for item in table.values()
+            ):
+                return True
+        return False
+
     def forget_removed(self, db: Any, turn_id: str) -> None:
         """An undone turn's removals leave the day's evening digest (#4432)."""
         try:

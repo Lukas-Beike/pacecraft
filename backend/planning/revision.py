@@ -12,11 +12,23 @@ from backend.errors import AppError
 class PlanningRevisionService:
     """Own revision increments and the explicit post-privacy reset state."""
 
-    def __init__(self, repository: Any, now: Callable[[], str]):
+    def __init__(
+        self,
+        repository: Any,
+        now: Callable[[], str],
+        after_commit: Callable[[Callable[[], None]], None] | None = None,
+    ):
         self._repository = repository
         self._now = now
-        self._reset_lock = threading.Lock()
+        # Runs a callback once the writing unit of work commits; a rollback drops it.
+        self._after_commit = after_commit
+        # Re-entrant: outside a unit of work the commit hook disarms at once, inside bump.
+        self._reset_lock = threading.RLock()
         self._reset_pending = False
+
+    def _disarm_reset(self) -> None:
+        with self._reset_lock:
+            self._reset_pending = False
 
     def mark_reset_pending(self) -> None:
         with self._reset_lock:
@@ -37,7 +49,12 @@ class PlanningRevisionService:
                     reason="database_corrupt",
                 )
             self._repository.initialize(db, self._now())
-            self._reset_pending = False
+            # The reset is used up only when this first write commits: a rolled-back
+            # first write leaves it armed, so the next write recreates the row (#4686).
+            if self._after_commit is None:
+                self._reset_pending = False
+            else:
+                self._after_commit(self._disarm_reset)
             if not self._repository.bump(db, int(amount), self._now()):
                 raise AppError(
                     500,

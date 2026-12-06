@@ -185,7 +185,7 @@ The system SHALL expose the Coach's static coaching knowledge over MCP as prompt
 
 #### Scenario: Skills extension
 - **WHEN** a client calls `skills/list`, `skills/get` or `resources/read` for a `skill://` URI
-- **THEN** it gets the skills `session-analysis`, `week-planning`, `meal-logging`, `morning-checkin`, `progress-review`, `week-adjustment` and `threshold-estimates` ("Schwellen aus Einheiten"), each a SKILL.md with `name` and `description` frontmatter plus `coach-rules.md`, every file listed with its `sha256:` digest and byte size and built from the Coach's own texts; an unknown URI answers `-32602`, and no skill changes a guard
+- **THEN** it gets the skills `session-analysis`, `week-planning`, `meal-logging`, `morning-checkin`, `progress-review`, `week-adjustment`, `race-week` and `threshold-estimates` ("Schwellen aus Einheiten"), each a SKILL.md with `name` and `description` frontmatter plus `coach-rules.md`, every file listed with its `sha256:` digest and byte size and built from the Coach's own texts; an unknown URI answers `-32602`, and no skill changes a guard
 
 #### Scenario: No athlete data
 - **WHEN** the coaching texts are built for a seeded athlete
@@ -434,6 +434,22 @@ Evidence:
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_calendar_event_is_classified_but_its_decision_is_never_cleared`
 - `tests/test_mcp_writes.py:McpWriteTests.test_sessions_are_split_merged_and_a_route_renamed_without_a_delete`
 
+### Requirement: MD25 Own undo over MCP
+The system SHALL offer `undo_training_change` to `full` credentials only (athlete 2026-12-05, #4597) for the credential's own changes: one change (history source `mcp:<id>`, never a creation) or one own MCP turn whose writes are all tracked and that created no record, each as a preview without a Coach proposal and then an apply that returns the preview's `confirm` digest.
+
+#### Scenario: Preview then apply
+- **WHEN** a `full` credential previews the undo of its own change or turn and applies it with the preview's digest
+- **THEN** the records are restored with a receipt of its own turn, and an apply without the digest, with another one, of a creation, of another credential's change or turn, of a turn with an untracked write, or of what is undone already is refused and writes nothing
+
+#### Scenario: Budget and history
+- **WHEN** a client previews and applies undos
+- **THEN** they count no record of the turn and spend the `undo` domain's own daily budget (20 writes), no other domain's, an undo that would end a reported illness is refused, and `list_change_history` entries carry a value-free `line` (kind and action)
+
+Evidence:
+- `backend/coach/mcp_undo.py:McpUndoService`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_credential_undoes_its_own_change_with_a_bound_preview`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_credential_undoes_its_own_tracked_turn_with_a_bound_preview`
+
 ### Requirement: MD13 MCP results under the client's output cap
 The system SHALL keep every MCP read result under 60,000 characters (about 20,000 tokens at 3 characters each, below Claude Code's default `MAX_MCP_OUTPUT_TOKENS` of 25,000), so a locked-down client that may not read spill files gets the whole answer; per-sample streams SHALL be omitted by default, every omitted part SHALL name the section and page that read it, and the in-app Coach's results SHALL stay unchanged (#4401).
 
@@ -466,7 +482,7 @@ Evidence:
 - `tests/test_energy_view.py:EnergyViewTests.test_a_window_without_an_estimate_has_no_error`
 
 ### Requirement: MD16 Task-keyed context packs
-The system SHALL offer every MCP credential the read tool `read_context_pack` with the tasks `session_analysis`, `week_planning`, `meals`, `checkin`, `progress_review` and `adjust_week` (#4401, #4586): one deterministic pack per task from the local reads, with `pack_version`, the task's facts and the tools that read more, at most 60,000 characters for a typical day, without an in-app Coach turn, request classification or `_request` envelope.
+The system SHALL offer every MCP credential the read tool `read_context_pack` with the tasks `session_analysis`, `week_planning`, `meals`, `checkin`, `progress_review`, `adjust_week` and `race` (#4401, #4586, #4587): one deterministic pack per task from the local reads, with `pack_version`, the task's facts and the tools that read more, at most 60,000 characters for a typical day, without an in-app Coach turn, request classification or `_request` envelope.
 
 #### Scenario: Session analysis pack
 - **WHEN** a client reads the `session_analysis` pack of a session, or of the newest one without a reference
@@ -486,11 +502,14 @@ The system SHALL offer every MCP credential the read tool `read_context_pack` wi
 
 Evidence:
 - `backend/coach/mcp_packs.py:McpContextPacks`
+- `backend/planning/race_readiness.py:race_readiness`
+- `tests/test_mcp.py:ResultSizeTests.test_the_race_pack_holds_every_fact_of_the_race`
+- `tests/test_mcp.py:ResultSizeTests.test_the_race_pack_chooses_the_competition_and_names_gaps`
 - `backend/coach/mcp_surface.py:McpCoachSurface.call`
 - `tests/test_mcp.py:ResultSizeTests.test_a_session_analysis_reads_every_fact_under_the_cap`
 
 ### Requirement: MD17 MCP-native skills and coaching texts
-The system SHALL serve the skills as version 10 (`metadata.version` in the frontmatter, each file with its sha256 digest), each starting with its context pack (`threshold-estimates`: its read tool), and SHALL keep the skills, prompts and playbooks free of tools MCP does not offer and of the in-app envelope: a Coach rule naming such a tool is left out, or reworded where it still holds over MCP (#4401).
+The system SHALL serve the skills as version 11 (`metadata.version` in the frontmatter, each file with its sha256 digest), each starting with its context pack (`threshold-estimates`: its read tool), and SHALL keep the skills, prompts and playbooks free of tools MCP does not offer and of the in-app envelope: a Coach rule naming such a tool is left out, or reworded where it still holds over MCP (#4401).
 
 #### Scenario: Offered tools only
 - **WHEN** any skill file, prompt or playbook text is read over MCP
@@ -500,9 +519,13 @@ The system SHALL serve the skills as version 10 (`metadata.version` in the front
 - **WHEN** a client reads the `progress_review` pack (`days` 28, 42, 56 or 84, default 28) or the `adjust_week` pack (a day of the current week or none; another week answers an error)
 - **THEN** the review pack holds the block review, the records set in the period, the threshold, zone and power meter changes with their dates, the body history, the energy view and the last tests, and the week pack holds the week's planned units and free days, the week's report (done per day, check-ins with illness), the plan progress, the leg-strength counts, recovery and daily planning context; each part is present or named in `projection`
 
+#### Scenario: Race pack
+- **WHEN** a client reads the `race` pack of a `competition_id`, or none for the next A race (else the next event)
+- **THEN** it holds the race plan with pacing per section and fuelling, the stored race-day weather, season phase and weeks to go, the longest recent session against the race, the taper volume against the 40 to 60 % rule, the last result on a comparable distance, and the Garmin predictions and the experimental critical power fits as separate labelled sources, each present or named unavailable; an unknown id answers an error
+
 #### Scenario: Pack first
 - **WHEN** a client reads a skill's SKILL.md
-- **THEN** it starts with `read_context_pack` and that skill's task (`threshold-estimates`: with its method, whose first step is `read_threshold_estimates`), and the frontmatter carries the current skill version (10)
+- **THEN** it starts with `read_context_pack` and that skill's task (`threshold-estimates`: with its method, whose first step is `read_threshold_estimates`), and the frontmatter carries the current skill version (11)
 
 #### Scenario: Rule kept in MCP wording
 - **WHEN** a playbook rule asks the athlete via the in-app clarification tool
