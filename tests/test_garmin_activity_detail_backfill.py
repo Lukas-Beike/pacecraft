@@ -7,6 +7,8 @@ import json
 import tempfile
 import threading
 import unittest
+from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import date, datetime, timedelta
 from typing import Any
 from unittest.mock import Mock, patch
@@ -37,6 +39,8 @@ from backend.sync.garmin_activity_details import (
     DETAIL_FALLBACK_KEY,
     GarminActivityDetailService,
     _parse_backfill_state,
+    detail_completeness,
+    detail_pending_counts,
     detail_replay_size,
     replay_budget_counts,
 )
@@ -209,6 +213,7 @@ class _Base(unittest.TestCase):
         configured: bool = True,
         allowed: Any = None,
         last_rate_limit: datetime | None = None,
+        ladder: datetime | Callable[[], datetime | None] | None = None,
     ) -> GarminActivityDetailService:
         return GarminActivityDetailService(
             database_manager=self.manager,
@@ -219,12 +224,111 @@ class _Base(unittest.TestCase):
             key_values=self.key_values,
             capability_allowed=allowed or (lambda _capability: True),
             last_rate_limit=lambda: last_rate_limit,
+            # The end of the rate-limit ladder step, while it holds (#4755).
+            rate_limit_until=ladder if callable(ladder) else (lambda: ladder),
         )
 
 
 def _stored_state(key_values: Any) -> dict[str, Any]:
     raw = key_values.values.get(BACKFILL_STATE_KEY)
     return json.loads(raw) if raw else {}
+
+
+class DetailCompletenessTests(_Base):
+    """What the Details view and the diagnostics say about new activities (#4755)."""
+
+    def completeness(self, activity_id: str) -> dict[str, Any]:
+        with self.manager.reader() as db:
+            return detail_completeness(
+                db, self.key_values, activity_id, now=datetime.fromisoformat(self.now)
+            )
+
+    def pending(self) -> dict[str, Any]:
+        with self.manager.reader() as db:
+            return detail_pending_counts(
+                db, self.key_values, datetime.fromisoformat(self.now)
+            )
+
+    def test_a_new_activity_is_incomplete_until_its_details_are_stored(self) -> None:
+        _seed(self.manager, [("1001", "2026-10-18 07:00:00")])
+        before = self.completeness("1001")
+        self.assertEqual(before["complete"], False)
+        self.assertEqual(before["missing"], ["streams", "laps"])
+        self.assertIsNone(before["next_try_at"])
+        counts = self.pending()
+        self.assertEqual(counts["incomplete"], 1)
+        # The seed's 07:00 is local time of a UTC+2 day: 05:00 UTC, three hours before NOW.
+        self.assertEqual(counts["oldest_hours"], 3.0)
+
+        self.service(_Details({"1001": _payload("1001")})).backfill()
+
+        self.assertEqual(
+            self.completeness("1001"),
+            {"complete": True, "missing": [], "next_try_at": None},
+        )
+        self.assertEqual(self.pending()["incomplete"], 0)
+        self.assertIsNone(self.pending()["oldest_hours"])
+
+    def test_a_rate_limit_names_the_next_automatic_try(self) -> None:
+        _seed(self.manager, [("1001", "2026-10-18 07:00:00")])
+        ends = NOW_AT + timedelta(hours=1)
+        self.key_values.values["garmin_capability__rate_limited_until"] = (
+            ends.isoformat()
+        )
+
+        self.assertEqual(self.completeness("1001")["next_try_at"], ends.isoformat())
+        self.assertEqual(self.pending()["retry_in_hours"], None)
+        # A step that is over names nothing.
+        self.now = (ends + timedelta(minutes=1)).isoformat()
+        self.assertIsNone(self.completeness("1001")["next_try_at"])
+
+    def test_an_activity_passed_over_or_marked_empty_is_not_waiting(self) -> None:
+        _seed(self.manager, [("1001", "2026-10-18 07:00:00")])
+        self.service(_Details({"1001": _payload("1001")})).backfill()
+        _set_summary_hash(self.manager, "1001")
+        summary = _summary_hash(self.manager, "1001")
+        self.key_values.values[BACKFILL_STATE_KEY] = json.dumps(
+            {"empty": {"1001": summary}, "mapper_version": MAPPER_VERSION}
+        )
+        self.assertTrue(self.completeness("1001")["complete"])
+        self.key_values.values[BACKFILL_STATE_KEY] = json.dumps(
+            {
+                "retry": {"1001": [summary, BACKFILL_RETRY_ATTEMPTS]},
+                "mapper_version": MAPPER_VERSION,
+            }
+        )
+        self.assertTrue(self.completeness("1001")["complete"])
+        self.assertEqual(self.pending()["incomplete"], 0)
+
+    def test_a_complete_on_demand_fetch_settles_the_retry_a_partial_one_left(
+        self,
+    ) -> None:
+        # #4755: a Schreibend read loads the rest; the session then reads as complete.
+        _seed(self.manager, [("1001", "2026-10-18 07:00:00")])
+        partial = _payload("1001", rate_limited=True)
+        self.service(_Details({"1001": partial})).backfill()
+        state = _stored_state(self.key_values)
+        self.assertIn("1001", state["retry"])
+        self.assertFalse(self.completeness("1001")["complete"])
+
+        class _OneActivity:
+            def fetch_activity_detail(self, provider_activity_id, **_kwargs):
+                return _payload(provider_activity_id)
+
+        self.now = (NOW_AT + timedelta(hours=1)).isoformat()
+        service = self.service(_OneActivity())
+        service._guard = nullcontext
+        result = service.refresh("1001")
+
+        self.assertEqual(result["status"], "completed")
+        self.assertNotIn("1001", _stored_state(self.key_values).get("retry", {}))
+        self.assertTrue(self.completeness("1001")["complete"])
+
+    def test_a_replay_is_never_counted_as_missing_details(self) -> None:
+        _seed_outdated(self, [("1001", "2026-10-17 07:00:00")])
+
+        self.assertTrue(self.completeness("1001")["complete"])
+        self.assertEqual(self.pending()["incomplete"], 0)
 
 
 class BackfillCandidateTests(_Base):
@@ -629,9 +733,10 @@ class BackfillBatchTests(_Base):
         self.assertEqual(
             (after["streams"], after["laps"]), (before["streams"], before["laps"])
         )
-        # The attempt counts as incomplete, so a later sync fetches it again.
+        # A rate limit is no attempt of a new activity (the ladder bounds the calls, #4755),
+        # but it stays a candidate, so a later sync fetches it again.
         self.assertEqual(
-            _stored_state(self.key_values)["retry"], {"1001": [summary, 1]}
+            _stored_state(self.key_values)["retry"], {"1001": [summary, 0]}
         )
         self.assertEqual(
             json.loads(self.key_values.values[DETAIL_FALLBACK_KEY]),
@@ -803,30 +908,178 @@ class BackfillBatchTests(_Base):
             NOW_AT + BACKFILL_RATE_LIMIT_PAUSE,
         )
 
-    def test_pause_blocks_remote_calls_until_it_expires(self) -> None:
+    def test_the_24_hour_pause_holds_the_replays_back_but_not_new_activities(
+        self,
+    ) -> None:
+        # #4755: after a 429 a new activity is read at once; only a replay waits the day.
+        _seed_outdated(self, [("2002", "2026-10-02 07:00:00")])
         _seed(self.manager, [("1001", "2026-10-01 07:00:00")])
         paused_until = NOW_AT + timedelta(hours=1)
         self.key_values.values[BACKFILL_STATE_KEY] = json.dumps(
-            {"empty": {}, "paused_until": paused_until.isoformat()}, sort_keys=True
+            {
+                "empty": {},
+                "mapper_version": MAPPER_VERSION,
+                "paused_until": paused_until.isoformat(),
+            },
+            sort_keys=True,
         )
-        reader = _Details({"1001": _payload("1001")})
+        reader = _Details({"1001": _payload("1001"), "2002": _full("2002")})
 
-        paused = self.service(reader).backfill()
+        result = self.service(reader).backfill()
 
-        self.assertEqual(paused["status"], "paused")
-        self.assertEqual(paused["remaining"], 1)
-        self.assertEqual(reader.calls, [])
+        self.assertEqual((result["status"], result["fetched"]), ("completed", 1))
+        # The replay waits, and the pause stays stored for the next runs.
+        self.assertEqual(reader.fetched, ["1001"])
         self.assertEqual(
             datetime.fromisoformat(_stored_state(self.key_values)["paused_until"]),
             paused_until,
         )
 
-        self.now = (NOW_AT + timedelta(hours=2)).isoformat()
-        resumed = self.service(reader).backfill()
+    def test_a_rate_limit_in_the_readers_shape_is_no_attempt_of_a_new_activity(
+        self,
+    ) -> None:
+        # The reader files a limited part as an error entry with the code and skips the rest.
+        _seed(self.manager, [("1001", "2026-10-01 07:00:00")])
+        limited = _payload(
+            "1001",
+            rate_limited=True,
+            skipped=["activity_fit"],
+            errors=[
+                {
+                    "source": "activity_splits",
+                    "message": "x",
+                    "error_code": "rate_limited",
+                }
+            ],
+        )
+        for _round in range(BACKFILL_RETRY_ATTEMPTS + 2):
+            self.now = (
+                datetime.fromisoformat(self.now) + timedelta(hours=1)
+            ).isoformat()
+            self.service(_Details({"1001": limited})).backfill()
+        # Never passed over: the entry keeps all its attempts and the activity stays a candidate.
+        self.assertEqual(_stored_state(self.key_values)["retry"]["1001"][1], 0)
+        self.assertFalse(self.completeness_of("1001"))
+        # Another error of the same fetch is a real attempt.
+        real = _payload(
+            "1001",
+            rate_limited=True,
+            errors=[
+                {
+                    "source": "activity_splits",
+                    "message": "x",
+                    "error_code": "rate_limited",
+                },
+                {"source": "activity_hr", "message": "y"},
+            ],
+        )
+        self.service(_Details({"1001": real})).backfill()
+        self.assertEqual(_stored_state(self.key_values)["retry"]["1001"][1], 1)
 
-        self.assertEqual(resumed["status"], "completed")
-        self.assertEqual(resumed["fetched"], 1)
-        self.assertNotIn("paused_until", _stored_state(self.key_values))
+    def completeness_of(self, activity_id: str) -> bool:
+        with self.manager.reader() as db:
+            return bool(
+                detail_completeness(
+                    db,
+                    self.key_values,
+                    activity_id,
+                    now=datetime.fromisoformat(self.now),
+                )["complete"]
+            )
+
+    def test_a_rate_limit_that_hit_a_replay_schedules_no_retry_of_new_activities(
+        self,
+    ) -> None:
+        _seed_outdated(self, [("2002", "2026-10-02 07:00:00")])
+        _seed(self.manager, [("1001", "2026-10-01 07:00:00")])
+        reader = _Details(
+            {"1001": _payload("1001"), "2002": _payload("2002", rate_limited=True)}
+        )
+
+        result = self.service(reader).backfill()
+
+        self.assertEqual(result["status"], "rate_limited")
+        self.assertEqual(reader.fetched, ["1001", "2002"])
+        self.assertNotIn("retry_at", result)
+        self.assertNotIn("fresh_retry_at", _stored_state(self.key_values))
+
+    def test_a_replay_limit_with_more_new_activities_than_one_batch_schedules_no_retry(
+        self,
+    ) -> None:
+        # The rest of the new activities waits for the next regular run (Gitar, #4755).
+        _seed_outdated(self, [("2002", "2026-10-02 07:00:00")])
+        count = BACKFILL_BATCH_SIZE + 3
+        _seed(
+            self.manager,
+            [
+                (f"3{index:03d}", f"2026-10-0{1 + index % 9} 07:00:00")
+                for index in range(count)
+            ],
+        )
+        responses: dict[str, Any] = {
+            f"3{index:03d}": _payload(f"3{index:03d}") for index in range(count)
+        }
+        responses["2002"] = _payload("2002", rate_limited=True)
+
+        result = self.service(_Details(responses)).backfill()
+
+        self.assertEqual(result["status"], "rate_limited")
+        self.assertEqual(result["remaining"], 3)
+        self.assertNotIn("retry_at", result)
+        self.assertNotIn("fresh_retry_at", _stored_state(self.key_values))
+
+    def test_a_rate_limit_ladder_step_holds_new_activities_and_names_its_end(
+        self,
+    ) -> None:
+        _seed(self.manager, [("1001", "2026-10-01 07:00:00")])
+        ends = NOW_AT + timedelta(minutes=15)
+        reader = _Details({"1001": _payload("1001")})
+        service = self.service(reader, ladder=ends)
+
+        paused = service.backfill()
+
+        self.assertEqual(paused["status"], "paused")
+        self.assertEqual(paused["remaining"], 1)
+        self.assertEqual(paused["retry_at"], ends.isoformat())
+        self.assertEqual(reader.calls, [])
+        self.assertFalse(service.retry_due())
+        # At the end of the step the activity is due on its own, and read.
+        self.now = (ends + timedelta(seconds=1)).isoformat()
+        self.assertTrue(self.service(reader, ladder=None).retry_due())
+        resumed = self.service(reader, ladder=None).backfill()
+        self.assertEqual((resumed["status"], resumed["fetched"]), ("completed", 1))
+        self.assertNotIn("fresh_retry_at", _stored_state(self.key_values))
+        self.assertFalse(self.service(reader).retry_due())
+
+    def test_a_rate_limited_new_activity_is_tried_again_at_the_ladder_time(
+        self,
+    ) -> None:
+        _seed(self.manager, [("1001", "2026-10-01 07:00:00")])
+        ends = NOW_AT + timedelta(minutes=15)
+        reader = _Details({"1001": _payload("1001", rate_limited=True)})
+
+        # The 429 of the fetch sets the ladder step, as the reader's capability hook does.
+        limited = self.service(
+            reader, ladder=lambda: ends if reader.calls else None
+        ).backfill()
+
+        self.assertEqual(limited["status"], "rate_limited")
+        self.assertEqual(limited["retry_at"], ends.isoformat())
+        state = _stored_state(self.key_values)
+        self.assertEqual(state["fresh_retry_at"], ends.isoformat())
+        # A rate limit is no attempt: the activity keeps all its retries.
+        self.assertEqual(state["retry"]["1001"][1], 0)
+        self.assertFalse(self.service(reader).retry_due())
+        self.now = (ends + timedelta(minutes=1)).isoformat()
+        self.assertTrue(self.service(reader).retry_due())
+        # Without a ladder end the first step names the time.
+        _seed(self.manager, [("1002", "2026-10-02 07:00:00")])
+        self.now = NOW_AT.isoformat()
+        again = self.service(_Details({"1002": _payload("1002", rate_limited=True)}))
+        self.assertEqual(
+            datetime.fromisoformat(again.backfill()["retry_at"]),
+            NOW_AT + timedelta(minutes=15),
+        )
 
     def test_unavailable_detail_capability_gives_no_remote_call(self) -> None:
         _seed(self.manager, [("1001", "2026-10-01 07:00:00")])

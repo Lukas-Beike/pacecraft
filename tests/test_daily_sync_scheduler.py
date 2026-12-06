@@ -54,6 +54,9 @@ class _Garmin:
     def configured(self) -> bool:
         return self.is_configured
 
+    def details_retry_due(self) -> bool:
+        return False
+
     def automatic_sync_days(self, minimum_days):
         return getattr(self, "refresh_days", minimum_days)
 

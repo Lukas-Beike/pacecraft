@@ -68,6 +68,49 @@ test("@responsive a stale threshold and a rejected Garmin key are notices of the
   await expect(strip.locator(".status-strip-more")).toContainText("+1 Hinweis");
 });
 
+// #4736: "Ausblenden" hides the connection banner on this device for 4 hours; another problem shows it at once.
+test.describe("connection banner acknowledgement", () => {
+  // The bootstrap JSON carries the problems, so every render and every reload sees them; the service worker would
+  // answer without the route (#3842).
+  test.use({ serviceWorkers: "block" });
+
+  const garmin = { provider: "garmin", label: "Garmin", area: "activities", state: "error", error_code: "invalid_configuration", configured: true };
+  const wahoo = { provider: "wahoo", label: "Wahoo", area: "activities", state: "error", error_code: "auth_required", configured: true };
+
+  async function withProblems(page, problems) {
+    await page.route("**/api/bootstrap*", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.provider_freshness = [...(body.provider_freshness || []).filter((item) => !["garmin", "wahoo"].includes(item.provider)), ...problems.list];
+      await route.fulfill({ response, json: body });
+    });
+  }
+
+  test("@responsive Ausblenden hides the banner on this device until another problem comes", async ({ page }) => {
+    const problems = { list: [garmin] };
+    await withProblems(page, problems);
+    await openStart(page);
+    const text = page.locator("#statusStrip .status-strip-main .status-strip-text");
+    await expect(text).toContainText("Anbindung benötigt Aufmerksamkeit");
+    await page.locator("#statusStrip").getByRole("button", { name: "Ausblenden für 4 Stunden" }).click();
+    await expect(page.locator("#statusStrip")).not.toContainText("Anbindung benötigt Aufmerksamkeit");
+    // Another page, a refresh of the same problem and a reload keep it hidden; the connection card keeps the error.
+    await page.evaluate(() => { location.hash = "more/connections"; });
+    await page.evaluate(() => renderProviderAttention(state.data));
+    await expect(page.locator("#freshness-garmin")).toContainText("Ungültige Konfiguration");
+    await expect(page.locator("#statusStrip")).not.toContainText("Anbindung benötigt Aufmerksamkeit");
+    await page.reload();
+    await page.waitForFunction(() => state.initialStateLoaded);
+    await expect(page.locator("#freshness-garmin")).toContainText("Ungültige Konfiguration");
+    await expect(page.locator("#statusStrip")).not.toContainText("Anbindung benötigt Aufmerksamkeit");
+    // An additional problem shows the banner again at once.
+    problems.list = [garmin, wahoo];
+    await page.reload();
+    await page.waitForFunction(() => state.initialStateLoaded);
+    await expect(text).toContainText("2 Anbindungen benötigen manuelles Eingreifen.");
+  });
+});
+
 test("@responsive a toast never covers the navigation", async ({ page }) => {
   await page.goto("/#plan/overview");
   await expect(page.locator("#appShell")).toBeVisible();

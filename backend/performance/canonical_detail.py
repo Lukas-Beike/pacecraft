@@ -80,6 +80,9 @@ def read_reference(db: Any, any_id: str) -> str | None:
 
 # The zone settings in effect for one session's primary record, or None.
 type ZoneSettingsReader = Callable[[Any, ActivityRecord], ZoneSettings | None]
+# Whether a provider's details of one provider activity are complete: ``complete``,
+# the ``missing`` kinds and ``next_try_at``; None for a provider that loads none (#4755).
+type DetailCompletenessReader = Callable[[Any, str, str], dict[str, Any] | None]
 
 
 class CanonicalDetailReader:
@@ -94,7 +97,10 @@ class CanonicalDetailReader:
         envelope: EnvelopeReader | None = None,
         zone: tzinfo = UTC,
         zone_settings: ZoneSettingsReader | None = None,
+        completeness: DetailCompletenessReader | None = None,
     ) -> None:
+        # Without it no provider entry says whether its details are still being loaded.
+        self._completeness = completeness
         self._session_records = session_records
         self._zone = zone
         self._refreshable = refreshable
@@ -136,7 +142,7 @@ class CanonicalDetailReader:
             )
         )
         envelope = None if self._envelope is None else self._envelope(db, activity_id)
-        return activity_detail_contract(
+        document = activity_detail_contract(
             activity_id,
             records,
             merged,
@@ -150,6 +156,34 @@ class CanonicalDetailReader:
             ),
             zone=self._zone,
         )
+        self._mark_pending(db, document, records)
+        return document
+
+    def _mark_pending(
+        self, db: Any, document: dict[str, Any], records: Sequence[ActivityRecord]
+    ) -> None:
+        """Name the provider entries whose details are still being loaded (#4755):
+        ``pending`` with the kinds still missing and the next automatic try."""
+        if self._completeness is None:
+            return
+        ids = {
+            _provider_text(record): record.activity_id
+            for record in measured_order(records)
+        }
+        for entry in document["detail_data"]["providers"]:
+            provider_id = ids.get(entry["provider"])
+            read = (
+                None
+                if provider_id is None
+                else self._completeness(db, entry["provider"], provider_id)
+            )
+            if read is not None and not read["complete"]:
+                entry["pending"] = {
+                    "missing": list(read["missing"]),
+                    "next_try_at": read["next_try_at"],
+                    # For the one-activity fetch of a read that may load details (#4755).
+                    "provider_activity_id": provider_id,
+                }
 
     def _status(
         self, db: Any, sets: Sequence[StoredDetailSet]

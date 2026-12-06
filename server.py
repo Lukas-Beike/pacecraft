@@ -9,9 +9,10 @@ import sqlite3
 import sys
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from backend import config as app_config
 from backend import observability
@@ -176,6 +177,7 @@ from backend.sync.flow_wiring import (
     build_selected_workout_sync,
     build_workout_library_sync,
 )
+from backend.sync.garmin_activity_details import detail_completeness
 from backend.sync.garmin_login import (
     GarminLoginService,
     GarminSecretRegistry,
@@ -241,7 +243,7 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DB_PATH = DATA_DIR / "intervals-coach.db"
 LOG_PATH = DATA_DIR / "intervals-coach.log"
 APP_NAME = "Pacecraft"
-APP_VERSION = "2.2.71"
+APP_VERSION = "2.2.72"
 MAX_BODY_BYTES = 1_000_000
 COACH_CONVERSATION_GATE = CoachConversationGate()
 
@@ -469,6 +471,19 @@ ACTIVITY_READS = build_activity_reads(
     ),
     planned_units=lambda: APP.planning.planned_unit(),
     unit_thresholds=PLAN_GUARD.planned_unit_estimator,
+    # A Garmin session whose details are still being loaded says so (#4755).
+    detail_completeness=lambda: (
+        lambda db, provider, provider_activity_id: (
+            detail_completeness(
+                db,
+                APP.key_values,
+                provider_activity_id,
+                now=datetime.fromisoformat(runtime_clock.utc_now()),
+            )
+            if provider == GARMIN_ID
+            else None
+        )
+    ),
 )
 HISTORY = build_history(APP)
 BACKUP = build_backup(APP)
@@ -713,6 +728,8 @@ COACH_READ_TOOLS = build_coach_read_tools(
     activity_read=ACTIVITY_READS.activity_read,
     history=HISTORY,
     plan_guard=PLAN_GUARD,
+    # Late-bound: the derived-pass hook is built below.
+    after_details=lambda job: DERIVED_PASS_HOOK(job),
 )
 APP.coach_read_tools = COACH_READ_TOOLS
 COACH_PROPOSALS = build_coach_proposals(APP, history=HISTORY)
@@ -720,7 +737,7 @@ APP.coach_proposals = COACH_PROPOSALS
 
 # Derived passes (local load, canonical backfill, Wahoo metric export) after any
 # provider read: a queued job, a Coach request that waits and a full resync.
-DERIVED_PASS_HOOK = chained_after_job(
+DERIVED_PASS_HOOK: Callable[[Mapping[str, Any]], None] = chained_after_job(
     refresh_after_job(lambda: CANONICAL_BACKFILL.worker.start()),
     lambda job: METRIC_EXPORT_RUNNER.after_job(job),
 )

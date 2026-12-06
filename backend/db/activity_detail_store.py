@@ -801,8 +801,11 @@ def activity_detail_backfill_candidates(
     limit: int,
     mapper_version: int,
     retry_ids: Collection[str] = (),
+    only: str | None = None,
 ) -> list[dict[str, Any]]:
     """Return recent records whose details are missing or outdated, newest first.
+
+    ``only`` limits the answer to that provider activity id (one record's state).
 
     A record qualifies when it is an active, non-manual record of a live session
     and either has no detail set or only sets whose known summary hash differs
@@ -827,7 +830,7 @@ def activity_detail_backfill_candidates(
         else ""
     )
     rows = db.execute(
-        "SELECT r.provider_activity_id, r.recorded_by, p.payload_hash AS summary_sha256, "
+        "SELECT r.provider_activity_id, r.recorded_by, r.started_at, p.payload_hash AS summary_sha256, "
         "EXISTS (SELECT 1 FROM activity_detail_sets AS c "
         "WHERE c.provider = r.provider AND c.provider_activity_id = r.provider_activity_id "
         "AND (c.summary_sha256 IS NULL OR c.summary_sha256 = p.payload_hash) "
@@ -843,7 +846,9 @@ def activity_detail_backfill_candidates(
         "AND (d.summary_sha256 IS NULL OR d.summary_sha256 = p.payload_hash) "
         "AND d.mapper_version >= ?)"
         + retry_clause
-        + ") ORDER BY julianday(r.started_at) DESC, r.provider_activity_id LIMIT ?",
+        + ")"
+        + (" AND r.provider_activity_id = ?" if only else "")
+        + " ORDER BY julianday(r.started_at) DESC, r.provider_activity_id LIMIT ?",
         (
             mapper_version,
             record_kind,
@@ -855,6 +860,7 @@ def activity_detail_backfill_candidates(
             since.isoformat(),
             mapper_version,
             *retry,
+            *([only] if only else []),
             limit,
         ),
     ).fetchall()
@@ -862,6 +868,7 @@ def activity_detail_backfill_candidates(
         {
             "provider_activity_id": row["provider_activity_id"],
             "recorded_by": row["recorded_by"],
+            "started_at": row["started_at"],
             "summary_sha256": row["summary_sha256"],
             "replay": bool(row["replay"]),
         }

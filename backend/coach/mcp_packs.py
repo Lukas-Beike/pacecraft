@@ -93,6 +93,11 @@ _SESSION_KEYS = (
     "activity_validation",
     "data_scope",
     "session_bundle",
+    # Whether the session's detail sets are all loaded (#4755).
+    "details_complete",
+    "details_missing",
+    "details_next_try_at",
+    "details_note",
 )
 _NUTRITION_DAY_KEYS = (
     "known_intake_totals",

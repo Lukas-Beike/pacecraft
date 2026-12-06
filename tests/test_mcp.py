@@ -25,6 +25,7 @@ from backend.backup.export import application_state
 from backend.coach import mcp_surface
 from backend.coach.auto_turns import MORNING_MESSAGE
 from backend.coach.context import bounded_coach_context_sections_by_priority
+from backend.coach.detail_fetch_scope import detail_fetch_allowed
 from backend.coach.mcp_credentials import (
     McpCredentialStore,
     McpWrongPeer,
@@ -583,6 +584,52 @@ class SurfaceTests(unittest.TestCase):
         self.assertNotIn(
             "_named_activity_id", self.read_tools.execute.call_args.args[1]
         )
+
+    def test_the_two_reads_that_may_load_details_say_so_for_schreibend_only(
+        self,
+    ) -> None:
+        packs = Mock()
+        surface = mcp_surface.McpCoachSurface(
+            lambda: self.dialogue, lambda: self.read_tools, packs=lambda: packs
+        )
+        for scope, expected in (("read", False), ("full", True)):
+            hints = {
+                tool["name"]: tool["annotations"]["openWorldHint"]
+                for tool in surface.tools(scope)
+            }
+            self.assertIs(hints["get_activity_details"], expected)
+            self.assertIs(hints[mcp_surface.PACK_TOOL], expected)
+            self.assertIs(hints["read_profile"], False)
+
+    def test_only_schreibend_may_load_the_missing_details_of_a_read(self) -> None:
+        # #4755: Lesend only reports what is missing; Schreibend's read may load it first.
+        seen: list[bool] = []
+
+        def execute(name, arguments):
+            seen.append(detail_fetch_allowed())
+            return {"ok": True}
+
+        self.read_tools.execute.side_effect = execute
+        self.surface.call("read", "get_activity_details", {"activity_id": "a1"})
+        self.surface.call("full", "get_activity_details", {"activity_id": "a1"})
+        self.assertEqual(seen, [False, True])
+        # The permission ends with the call.
+        self.assertFalse(detail_fetch_allowed())
+        packs = Mock()
+
+        def build(_arguments):
+            seen.append(detail_fetch_allowed())
+            return {"ok": True}
+
+        packs.build.side_effect = build
+        surface = mcp_surface.McpCoachSurface(
+            lambda: self.dialogue, lambda: self.read_tools, packs=lambda: packs
+        )
+        seen.clear()
+        for scope in ("read", "full"):
+            surface.call(scope, mcp_surface.PACK_TOOL, {"task": "session_analysis"})
+        self.assertEqual(seen, [False, True])
+        self.assertFalse(detail_fetch_allowed())
 
     def test_playbooks_are_the_coach_texts_without_athlete_data(self) -> None:
         self.assertEqual(
