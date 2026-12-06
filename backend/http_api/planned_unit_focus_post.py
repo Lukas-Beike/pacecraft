@@ -38,12 +38,6 @@ class PlannedUnitFocusPostRoutes:
             ),
             Route(
                 "POST",
-                "/api/planned-units/{id}/archive",
-                Access.SESSION_CSRF,
-                self._archive,
-            ),
-            Route(
-                "POST",
                 "/api/planned-units/{id}/focus",
                 Access.SESSION_CSRF,
                 self._focus,
@@ -100,33 +94,6 @@ class PlannedUnitFocusPostRoutes:
                 fields,
                 payload.get("expected_payload_hash"),
                 accept=accept if isinstance(accept, list) else None,
-            ),
-        )
-
-    def _archive(self, handler: Any, request: RouteRequest) -> None:
-        """Archive a planned unit out of the calendar; its receipt offers the undo.
-
-        Request: path `{id}`; JSON body `{"confirmed": true, "expected_payload_hash":
-        string}`. A copy at a provider goes with the next explicit sync.
-
-        Response: 200 `{"status", "local_id", "plan_check_notes", "change"}`.
-
-        Errors: 409 `confirmation_required` without `confirmed: true`; as the
-        update route for the hash.
-        """
-        payload = _read_object(handler)
-        if payload.get("confirmed") is not True:
-            raise AppError(
-                409,
-                "Das Archivieren muss bestätigt werden.",
-                reason="confirmation_required",
-            )
-        edit = self._unit_edit
-        assert edit is not None
-        self._send_unit_change(
-            handler,
-            lambda: edit().set_archived(
-                request.params["id"], True, payload.get("expected_payload_hash")
             ),
         )
 

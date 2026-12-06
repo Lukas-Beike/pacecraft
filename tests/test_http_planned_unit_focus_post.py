@@ -209,7 +209,6 @@ class PlannedUnitFocusPostRoutesTests(unittest.TestCase):
             return {"status": "local", "local_id": LOCAL_ID, "plan_check_notes": []}
 
         edit.update.side_effect = updated
-        edit.set_archived.return_value = {"status": "local", "plan_check_notes": []}
         routes = PlannedUnitFocusPostRoutes(
             lambda: self.service, lambda: MagicMock(), None, lambda: edit
         )
@@ -229,22 +228,15 @@ class PlannedUnitFocusPostRoutesTests(unittest.TestCase):
             },
         )
 
-        path = f"/api/planned-units/{LOCAL_ID}/archive"
-        with self.assertRaises(AppError) as raised:
+        # #4647: a dated unit is deleted with undo; the archive route is gone.
+        self.assertFalse(
             dispatch_route(
                 routes,
-                self.handler({"expected_payload_hash": "abc"}),
-                path,
+                self.handler({"confirmed": True, "expected_payload_hash": "abc"}),
+                f"/api/planned-units/{LOCAL_ID}/archive",
                 method="POST",
             )
-        self.assertEqual("confirmation_required", raised.exception.reason)
-        dispatch_route(
-            routes,
-            self.handler({"confirmed": True, "expected_payload_hash": "abc"}),
-            path,
-            method="POST",
         )
-        edit.set_archived.assert_called_once_with(LOCAL_ID, True, "abc")
 
         edit.update.side_effect = PlanCheckError(
             [{"code": "illness_hard", "message": "Nicht gespeichert."}]

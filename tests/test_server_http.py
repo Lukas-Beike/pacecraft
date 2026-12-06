@@ -493,7 +493,7 @@ class ServerHttpTests(ServerTestCase):
                 "apply_training_changes",
                 {
                     "changes": [
-                        {"local_id": second["id"], "action": "archive"},
+                        {"local_id": second["id"], "action": "delete"},
                         {
                             "action": "create",
                             "date": (

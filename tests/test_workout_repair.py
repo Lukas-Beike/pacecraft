@@ -572,7 +572,7 @@ class WorkoutRepairTests(DialogueHarness, unittest.TestCase):
             calls += 1
             if calls == 2:
                 server.PLANNING_DATA.planned_unit().update(
-                    local_id, {"action": "archive"}
+                    local_id, {"action": "delete"}
                 )
             return deepcopy(list(self.remote.values()))
 
@@ -602,7 +602,7 @@ class WorkoutRepairTests(DialogueHarness, unittest.TestCase):
 
     def test_selected_archived_unit_removes_only_its_identified_remote_copies(self):
         local_id = self.seed()
-        server.PLANNING_DATA.planned_unit().update(local_id, {"action": "archive"})
+        server.PLANNING_DATA.planned_unit().update(local_id, {"action": "delete"})
         self.assertFalse(
             server.PLANNING_WORKFLOWS.structured_training_state_service().read()[
                 "planned_units"
@@ -686,7 +686,18 @@ class WorkoutRepairTests(DialogueHarness, unittest.TestCase):
         self.remote["existing"] = original
 
         def restore_during_read(path):
-            server.PLANNING_DATA.planned_unit().update(local_id, {"action": "restore"})
+            # The unit comes back as an undo of its archiving would bring it back.
+            with server.database_manager().unit_of_work() as db:
+                row = db.execute(
+                    "SELECT payload FROM planned_units WHERE local_id=?", (local_id,)
+                ).fetchone()
+                db.execute(
+                    "UPDATE planned_units SET payload=? WHERE local_id=?",
+                    (
+                        json.dumps({**json.loads(row["payload"]), "archived": False}),
+                        local_id,
+                    ),
+                )
             return self.get(path)
 
         with patch.object(
@@ -719,7 +730,7 @@ class WorkoutRepairTests(DialogueHarness, unittest.TestCase):
         self,
     ):
         old_id = self.seed()
-        server.PLANNING_DATA.planned_unit().update(old_id, {"action": "archive"})
+        server.PLANNING_DATA.planned_unit().update(old_id, {"action": "delete"})
         new_id = server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
             [
                 {

@@ -141,7 +141,7 @@ effect `local_write`; gate domain `planning`; plan checked; records counted from
 - `accept_plan_findings` (array of string; ≤1 items; each one of `"illness_hard"`)
 - `changes` (array; ≥1 items; ≤366 items)
 - `changes[].local_id` (string)
-- `changes[].action` (string; one of `"update"`, `"archive"`, `"restore"`, `"delete"`)
+- `changes[].action` (string; one of `"update"`, `"delete"`)
 - `changes[].date` (string)
 - `changes[].starts_at_local` (string)
 - `changes[].name` (string)
@@ -189,7 +189,7 @@ effect `local_write`; gate domain `planning`; plan checked; records counted from
 
 - `changes` (array; ≥0 items; ≤366 items)
 - `changes[].local_id` (string)
-- `changes[].action` (string; one of `"update"`, `"archive"`, `"restore"`, `"delete"`)
+- `changes[].action` (string; one of `"update"`, `"delete"`)
 - `changes[].date` (string)
 - `changes[].starts_at_local` (string)
 - `changes[].name` (string)

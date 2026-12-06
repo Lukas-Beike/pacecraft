@@ -26,7 +26,7 @@ generated from the `covers` declarations; regenerate it with
 | Tool | Successful variants | Scenario tests |
 | --- | --- | --- |
 | `apply_adaptive_replan` | `intervals`, `local` | `test_adaptive_preview_requires_later_acceptance_before_changing_workout`, `test_illness_sync_requires_explicit_remote_acceptance_after_preview` |
-| `apply_training_patch` | `archive`, `create`, `delete`, `move`, `restore`, `update` | `test_planned_unit_lifecycle_keeps_identity_until_deleted` |
+| `apply_training_patch` | `create`, `delete`, `move`, `update` | `test_planned_unit_lifecycle_keeps_identity_until_deleted` |
 | `apply_workout_library_plan` | `success` | `test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy` |
 | `assign_activity_equipment` | `activity`, `planned_unit` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `calculate_food_nutrition` | `success` | `test_food_database_read_tools_calculate_without_writing` |

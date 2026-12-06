@@ -73,14 +73,7 @@ def message_for(tool):
 
 REQUIRED_VARIANTS = {
     "manage_training_templates": {"create", "update", "archive", "restore", "delete"},
-    "apply_training_patch": {
-        "create",
-        "update",
-        "move",
-        "archive",
-        "restore",
-        "delete",
-    },
+    "apply_training_patch": {"create", "update", "move", "delete"},
     "save_competition": {"create", "update"},
     "update_training_plan": {"update", "archive", "delete"},
     "start_provider_refresh": {"garmin", "wahoo", "calendar", "weather"},
@@ -980,8 +973,6 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         "apply_training_patch:create",
         "apply_training_patch:update",
         "apply_training_patch:move",
-        "apply_training_patch:archive",
-        "apply_training_patch:restore",
         "apply_training_patch:delete",
     )
     def test_planned_unit_lifecycle_keeps_identity_until_deleted(self):
@@ -998,8 +989,6 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         local_id = self.state()["planned_units"][0]["local_id"]
         for action, extra in (
             ("update", {"name": "Synthetic renamed", "date": "2026-09-11"}),
-            ("archive", {}),
-            ("restore", {}),
             ("delete", {}),
         ):
             with server.database_manager().unit_of_work() as db:
@@ -1025,7 +1014,7 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 period=period,
             )
             units = self.state()["planned_units"]
-            if action in {"archive", "delete"}:
+            if action == "delete":
                 self.assertEqual(units, [])
             else:
                 self.assertEqual(

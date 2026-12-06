@@ -157,8 +157,7 @@ Evidence:
 - `tests/test_planned_unit_service.py:test_athlete_moves_a_sent_unit_to_another_day_from_today_on`
 - `tests/test_planned_unit_service.py:test_missing_corrupt_and_undated_rows_keep_their_error_contracts`
 - `tests/test_planning_planned_mutations.py:test_strips_date_and_preserves_existing_time_suffix_on_change`
-- `tests/test_planning_planned_units.py:test_candidate_supports_update_archive_and_restore`
-- `tests/test_planning_planned_units.py:test_restore_candidate_clears_local_deleted_but_current_metadata_is_preserved`
+- `tests/test_planning_planned_units.py:test_candidate_updates_and_refuses_archive_and_restore`
 
 ### Requirement: TL6 Bounded library browsing and revision-bound plan enumeration
 The system SHALL expose active undated library pages and separately enumerate future planned-unit references with current hashes, inactive flags and revision-bound cursors.

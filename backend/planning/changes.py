@@ -20,7 +20,10 @@ from backend.errors import (
 )
 from backend.planning import library as planning_library
 from backend.planning.conflicts import calendar_item_window, calendar_items_conflict
-from backend.planning.planned_units import plan_push_hash_matches
+from backend.planning.planned_units import (
+    plan_push_hash_matches,
+    refuse_retired_unit_action,
+)
 from backend.planning.workouts import normalize_workout
 
 # The most training changes one request may carry; the Coach tool schemas cap on it too.
@@ -71,6 +74,7 @@ def prepare_structured_training_change(
     today: date,
 ) -> dict[str, Any]:
     action = str(change.get("action") or "update").strip().casefold()
+    refuse_retired_unit_action(action)
     if action != "create":
         return change
     if change.get("local_id"):
@@ -192,13 +196,10 @@ class StructuredTrainingChangeValidator:
         original_dates: dict[str, str],
         final_dates: dict[str, str],
         final_active: dict[str, bool],
-        restore_identities: set[str],
         changes_by_identity: dict[str, dict[str, Any]],
         window_identities: set[str],
     ) -> None:
         action = str(change.get("action") or "update").strip().casefold()
-        if action == "restore":
-            restore_identities.add(change_identity)
         local_id = str(change.get("local_id") or "").strip()
         row = planning_store.planned_unit_row(db, local_id)
         if not row:
@@ -217,12 +218,10 @@ class StructuredTrainingChangeValidator:
             not bool(current.get("archived"))
             and not bool(current.get("local_deleted")),
         )
-        if action in {"delete", "archive"}:
+        if action == "delete":
             final_active[change_identity] = False
             changes_by_identity[change_identity] = {**current, **change}
             return
-        if action == "restore":
-            final_active[change_identity] = True
         candidate_date = str(
             change.get("date")
             or final_dates.get(change_identity)
@@ -262,8 +261,6 @@ class StructuredTrainingChangeValidator:
     def _dates_needing_calendar_check(
         final_dates: dict[str, str],
         final_active: dict[str, bool],
-        original_dates: dict[str, str],
-        restore_identities: set[str],
     ) -> set[str]:
         return {
             candidate_date
@@ -276,7 +273,6 @@ class StructuredTrainingChangeValidator:
         final_dates: dict[str, str],
         final_active: dict[str, bool],
         original_dates: dict[str, str],
-        restore_identities: set[str],
         batch_ids: set[str],
         changes_by_identity: dict[str, dict[str, Any]] | None = None,
         window_identities: set[str] | None = None,
@@ -285,9 +281,7 @@ class StructuredTrainingChangeValidator:
             self._validate_batch_time_windows(
                 changes_by_identity, final_dates, final_active
             )
-        dates_to_check = self._dates_needing_calendar_check(
-            final_dates, final_active, original_dates, restore_identities
-        )
+        dates_to_check = self._dates_needing_calendar_check(final_dates, final_active)
         ordinary_conflict_dates = {
             final_date
             for identity, final_date in final_dates.items()
@@ -295,7 +289,6 @@ class StructuredTrainingChangeValidator:
             and (
                 identity.startswith("create:")
                 or original_dates.get(identity) != final_date
-                or identity in restore_identities
             )
         }
         moved_windows = window_identities or set()
@@ -353,7 +346,6 @@ class StructuredTrainingChangeValidator:
         original_dates: dict[str, str] = {}
         final_dates: dict[str, str] = {}
         final_active: dict[str, bool] = {}
-        restore_identities: set[str] = set()
         window_identities: set[str] = set()
         changes_by_identity: dict[str, dict[str, Any]] = {}
         for index, change in enumerate(changes):
@@ -372,7 +364,6 @@ class StructuredTrainingChangeValidator:
                 original_dates,
                 final_dates,
                 final_active,
-                restore_identities,
                 changes_by_identity,
                 window_identities,
             )
@@ -380,7 +371,6 @@ class StructuredTrainingChangeValidator:
             final_dates,
             final_active,
             original_dates,
-            restore_identities,
             batch_ids,
             changes_by_identity=changes_by_identity,
             window_identities=window_identities,
@@ -502,7 +492,7 @@ class StructuredTrainingPlanResolver:
     def _change_moves_bounds(
         action: str, change: dict[str, Any], current: dict[str, Any]
     ) -> bool:
-        if action in {"delete", "archive", "restore"}:
+        if action == "delete":
             return True
         if action != "update" or "date" not in change:
             return False

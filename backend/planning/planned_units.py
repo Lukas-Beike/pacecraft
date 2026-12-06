@@ -201,15 +201,22 @@ def planned_workout_update_request(
     return normalized_id, values, action
 
 
+def refuse_retired_unit_action(action: str) -> None:
+    """A dated unit is deleted (with undo), never archived or restored (#4647)."""
+    if action in {"archive", "restore"}:
+        raise AppError(
+            400,
+            "Eine geplante Einheit wird gelöscht (mit Rückgängig), nicht archiviert.",
+            reason="planned_unit_archive_retired",
+        )
+
+
 def planned_workout_update_candidate(
     current: dict[str, Any], action: str, values: dict[str, Any]
 ) -> dict[str, Any]:
     candidate = dict(current)
-    if action in {"archive", "restore"}:
-        candidate["archived"] = action == "archive"
-        if action == "restore":
-            candidate["local_deleted"] = False
-    elif action == "update":
+    refuse_retired_unit_action(action)
+    if action == "update":
         _apply_planned_workout_update(candidate, values)
     else:
         raise AppError(400, "Unbekannte Aktion für lokale Planung.")
