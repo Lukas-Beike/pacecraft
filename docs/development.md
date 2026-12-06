@@ -139,7 +139,7 @@ no scan. After a clean scan the hook runs CI's repository quality ratchet
 on Windows) on a clean export of HEAD; new findings block the push. It runs the
 worktree's own Ruff and mypy, which `python scripts/prepare_worktree.py` installs
 hash-locked into the git-ignored `.quality-tools/` (format with
-`.quality-tools/bin/ruff`), so worktrees on different tool pins no longer reset one
+`.quality-tools/bin/ruff`; its `bin/mypy` runs as is, #4714), so worktrees on different tool pins no longer reset one
 shared version (#3217); without that directory, as in CI, it uses the
 interpreter's tools and says so. A Python
 file `ruff format --check` would rewrite is a `format` finding (#3061): the
@@ -189,10 +189,13 @@ skipped the check. A `NOSONAR` comment on the reported line
 suppresses a finding as it does in Sonar. Beside the ratchet, in the same
 export, `python scripts/regenerate_docs.py --check` reruns the generators of
 `docs/performance-methods/`, `docs/api-routes.md`, `docs/kv-catalogue.md` and
-`docs/view-catalogue.md`
-and blocks a push whose committed copies are stale (#2949; it needs the
+`docs/view-catalogue.md`, `docs/coach-tool-coverage.md` and
+`openspec/COACH_TOOLS.md`
+and blocks a push whose committed copies are stale (#2949, #4714; it needs the
 clone's `node_modules` and adds no wall time). Run
-`python scripts/regenerate_docs.py` to rewrite them. Also beside the ratchet,
+`python scripts/regenerate_docs.py` to rewrite them. On a host that runs only
+focused tests, `python scripts/check_changed.py --guards` runs that check and
+the cheap repository-wide guard modules in about a minute (#4714). Also beside the ratchet,
 the fast architecture guards run on the same export (#3071): provider coupling,
 package layering and the server composition, module and ownership tests, about
 half a minute without a database. A failure blocks the push with the guard's

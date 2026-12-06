@@ -24,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FIX = "python scripts/regenerate_docs.py"
+TOOL_MAP = "openspec/COACH_TOOLS.md"  # a generated document outside docs/ (#4714)
 # Each command writes the documents it names (a file, or a folder prefix) from the
 # code, run from the root: whole files, or sections between the markers below.
 GENERATORS = (
@@ -42,6 +43,10 @@ GENERATORS = (
     (
         ["node", "tests/navigation-state.test.cjs", "--write"],
         ("docs/view-catalogue.md",),
+    ),
+    (
+        [sys.executable, "tests/test_coach_tool_coverage.py", "--write"],
+        ("docs/coach-tool-coverage.md", TOOL_MAP),
     ),
 )
 GENERATED = tuple(path for _, writes in GENERATORS for path in writes)
@@ -89,11 +94,14 @@ def upstream_side(text: str) -> str:
 
 
 def documents(root: Path) -> dict[str, bytes]:
-    """Every Markdown file under docs/, as stored: a generator that writes CRLF
-    on Windows shows up as a change instead of a quiet git diff (#3008)."""
+    """Every Markdown file under docs/ and the generated tool map, as stored: a
+    generator that writes CRLF on Windows shows up as a change instead of a quiet
+    git diff (#3008)."""
+    paths = [*sorted((root / "docs").rglob("*.md")), root / TOOL_MAP]
     return {
         path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted((root / "docs").rglob("*.md"))
+        for path in paths
+        if path.is_file()
     }
 
 

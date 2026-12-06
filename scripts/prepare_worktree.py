@@ -79,7 +79,28 @@ def install_quality_tools(root: Path) -> int:
             # Both installs run: a failed Ruff/mypy install still gets the tests theirs.
             result = subprocess.run(command, cwd=root, check=False).returncode
             code = code or result
+    repair_entry_scripts(root)
     return code
+
+
+def repair_entry_scripts(root: Path) -> int:
+    """`pip install --target` leaves console scripts such as `mypy` that cannot
+    import their package without PYTHONPATH=.quality-tools, so agents reported mypy
+    as missing. Put the folder on their `sys.path`; compiled launchers (ruff) are
+    skipped. Returns how many scripts it changed (#4714)."""
+    tools = root / QUALITY_TOOLS_DIR
+    line = f"sys.path.insert(0, {str(tools)!r})\n"
+    repaired = 0
+    for script in sorted((tools / "bin").glob("*")):
+        try:
+            text = script.read_text(encoding="utf-8")
+        except OSError, UnicodeDecodeError:
+            continue
+        if text.startswith("#!") and "import sys\n" in text and line not in text:
+            patched = text.replace("import sys\n", f"import sys\n{line}", 1)
+            script.write_text(patched, newline="\n")
+            repaired += 1
+    return repaired
 
 
 def _release_key(version: str) -> tuple[int, ...] | None:
