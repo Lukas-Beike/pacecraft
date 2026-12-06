@@ -488,9 +488,10 @@ class GarminSyncStateServiceTests(unittest.TestCase):
         state = self.service.capability_state("sleep")
         self.assertEqual(state["count"], 3)
         self.assertEqual(state["last_failed_at"], UTC_NOW)
+        # The third rate limit in a row waits 3 hours (#4735).
         self.assertEqual(
             state["paused_until"],
-            (self.now + timedelta(hours=24)).isoformat(),
+            (self.now + timedelta(hours=3)).isoformat(),
         )
         self.assertFalse(self.service.capability_allowed("sleep"))
 
@@ -529,12 +530,14 @@ class GarminSyncStateServiceTests(unittest.TestCase):
                     self.assertIsNone(self._get(f"garmin_capability_{source}"))
 
     def test_a_rate_limit_pauses_at_once_and_backs_off(self):
-        # #4735: Garmin limits the account, so the first limit waits 15 minutes, the second an
-        # hour, the third a day; the end is remembered for the refresh's message.
+        # #4735: Garmin limits the account, so the limits in a row wait longer and longer;
+        # the end is remembered for the refresh's message.
         limited = AppError(429, "synthetic", reason="rate_limited")
         self.assertIsNone(self.service.rate_limit_until())
         # A read can only fail again once its pause is over: the streak outlives the pause.
-        for wait in (timedelta(minutes=15), timedelta(hours=1), timedelta(hours=24)):
+        # 15 minutes, 1 hour, 3 hours, 12 hours, then 24 hours stays the cap (athlete, #4735).
+        ladder = (15 * 60, 3600, 3 * 3600, 12 * 3600, 24 * 3600, 24 * 3600)
+        for wait in (timedelta(seconds=seconds) for seconds in ladder):
             self._record("activities", limited)
             self.assertFalse(self.service.capability_allowed("activities"))
             self.assertEqual(self.service.rate_limit_until(), self.now + wait)
