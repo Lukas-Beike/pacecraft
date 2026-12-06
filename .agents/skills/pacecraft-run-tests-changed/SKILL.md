@@ -16,16 +16,15 @@ python scripts/check_changed.py [--base origin/develop] [--js] [--fix-format]
   lint from `<sha>...HEAD` only; `--fix-format` still uses `--base`, and
   compile and quality always cover the whole tree. Use it only after a green
   full run of this branch (its head as `<sha>`) for small follow-up commits.
-  It refuses (exit 2) a `<sha>` that is `HEAD`, unknown or not an ancestor of
-  `HEAD`, so after a rebase run without it. CI runs the full suite on every
-  head (#3813).
+  It refuses (exit 2) a `<sha>` that is `HEAD`, unknown or no ancestor, so
+  after a rebase run without it. CI runs the full suite on every head (#3813).
 
 - `--fix-format` first formats the changed Python files (committed, staged,
   unstaged and new against the base) with the ratchet's own Ruff and names them.
-  Unchanged files are never touched, even unformatted baselined ones; never run
+  Unchanged files are never touched; never run
   `ruff format` on a whole folder (#3382). A changed file with a format baseline
   entry is formatted only in its changed lines (`ruff format --range`), keeping
-  its baseline entry valid (#3526).
+  its baseline entry valid (#3526). `--format-only` formats and then stops (#4705).
 - Runs `tests/run_tests.py --changed --base <base>`, `compileall`,
   `tools/quality_baseline.py` and, with `--js` or when the diff against the base
   touches a `.js`, `.cjs` or `.mjs` file, `node --test tests/*.cjs`.
