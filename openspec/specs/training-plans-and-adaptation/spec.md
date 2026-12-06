@@ -112,14 +112,18 @@ The system SHALL expose saved plan constraints and validated metadata, preserve 
 - **WHEN** plans are listed (at most 30)
 - **THEN** each carries `constraints`, the list stored under the key `coach_plan_constraints:<plan id>`, or an empty list.
 
-Evidence: `backend/planning/training_plans.py:TrainingPlanService.update`, `backend/planning/training_plans.py:TrainingPlanService.update_bounds`, `backend/planning/training_plans.py:TrainingPlanService.list`; `backend/planning/changes.py:StructuredTrainingPlanResolver`; `backend/planning/planned_unit_service.py:PlannedUnitService._follow`, `backend/planning/planned_unit_service.py:_moved_plan_ids`; `tests/test_planned_unit_edit_service.py:test_the_calendar_move_of_a_unit_moves_the_plan_period`, `tests/test_planned_unit_edit_service.py:test_undoing_a_unit_change_moves_the_plan_period_back`, `tests/test_planned_unit_edit_service.py:test_the_athlete_edit_and_archive_keep_the_plan_period_in_step`, `tests/test_adaptive_replan_apply_service.py:test_archiving_the_last_unit_of_a_plan_moves_the_plan_period`; `backend/coach/training_patch.py:CoachTrainingPatchService._store_constraints`; `tests/test_training_plans.py:test_update_commits_history_revision_and_event`, `tests/test_training_plans.py:test_delete_and_public_validation_errors_match_server_contract`, `tests/test_training_plans.py:test_update_rejects_datetime_bounds`, `tests/test_training_plans.py:test_list_includes_persisted_constraints`; `tests/test_planning_change_plan_resolution.py:test_multiple_memberships_are_ambiguous_and_archived_or_missing_plans_are_ignored`; `tests/test_coach_training_patch.py:test_approved_constraints_are_attached_to_created_plan`.
+Evidence: `backend/planning/training_plans.py:TrainingPlanService.update`, `backend/planning/training_plans.py:TrainingPlanService.update_bounds`, `backend/planning/training_plans.py:TrainingPlanService.list`; `backend/planning/changes.py:StructuredTrainingPlanResolver`; `backend/planning/planned_unit_service.py:PlannedUnitService._follow`, `backend/planning/planned_unit_service.py:_moved_plan_ids`; `tests/test_planned_unit_edit_service.py:test_the_calendar_move_of_a_unit_moves_the_plan_period`, `tests/test_planned_unit_edit_service.py:test_undoing_a_unit_change_moves_the_plan_period_back`, `tests/test_planned_unit_edit_service.py:test_the_athlete_edit_and_delete_keep_the_plan_period_in_step`, `tests/test_adaptive_replan_apply_service.py:test_archiving_the_last_unit_of_a_plan_moves_the_plan_period`; `backend/coach/training_patch.py:CoachTrainingPatchService._store_constraints`; `tests/test_training_plans.py:test_update_commits_history_revision_and_event`, `tests/test_training_plans.py:test_delete_and_public_validation_errors_match_server_contract`, `tests/test_training_plans.py:test_update_rejects_datetime_bounds`, `tests/test_training_plans.py:test_list_includes_persisted_constraints`; `tests/test_planning_change_plan_resolution.py:test_multiple_memberships_are_ambiguous_and_archived_or_missing_plans_are_ignored`; `tests/test_coach_training_patch.py:test_approved_constraints_are_attached_to_created_plan`.
 
 ### Requirement: TP5 Atomic scoped training changes and patches
-The system SHALL apply related moves/edits/archive/restore/delete and additions in one local transaction with final schedule validation, current revision and required per-unit hashes, preserving existing unit identity.
+The system SHALL apply related moves/edits/deletes and additions in one local transaction with final schedule validation, current revision and required per-unit hashes, preserving existing unit identity.
 
 #### Scenario: Valid mixed patch
 - **WHEN** the athlete authorizes a bounded patch with current revision, hashes and local-plan scope for additions
 - **THEN** all validated changes and additions commit together, existing moved units keep their IDs and the result returns the resulting revision and local unit references.
+
+#### Scenario: A dated unit is deleted, never archived (#4647)
+- **WHEN** a change batch carries the action `archive` or `restore`
+- **THEN** the batch fails before any write with 400 `planned_unit_archive_retired`; a dated unit is deleted with undo, and `POST /api/planned-units/{id}/archive` no longer exists.
 
 #### Scenario: Stale or malformed state
 - **WHEN** revision or required hash is missing/stale, IDs repeat, the batch is empty/oversized or a requested target escapes scope
@@ -139,7 +143,7 @@ The system SHALL apply related moves/edits/archive/restore/delete and additions 
 
 #### Scenario: Which calendar checks run
 - **WHEN** the final batch is validated
-- **THEN** calendar markers are checked for every final date of an active unit, and the ordinary conflict check runs only for created, date-moved or restored units and units whose time window changed.
+- **THEN** calendar markers are checked for every final date of an active unit, and the ordinary conflict check runs only for created or date-moved units and units whose time window changed.
 
 #### Scenario: Patch rejection reasons
 - **WHEN** a patch is rejected

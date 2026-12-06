@@ -151,7 +151,6 @@ handler's docstring. Regenerate it with
 | GET | `/api/performance` | Session | no | Performance projection. |
 | GET | `/api/plan` | Session | no | Planning projection. |
 | GET | `/api/plan/checks` | Session | no | The plan checks' findings on the planned units now. A read; nothing is written. |
-| POST | `/api/planned-units/{id}/archive` | Session + CSRF | after access | Archive a planned unit out of the calendar; its receipt offers the undo. |
 | GET | `/api/planned-units/{id}/blocked-days` | Session | no | Name the days a move of one planned unit would be refused. A read; nothing is written. |
 | POST | `/api/planned-units/{id}/date` | Session + CSRF | after access | Move a planned unit to another day without a remote write. |
 | POST | `/api/planned-units/{id}/delete` | Session + CSRF | after access | Delete a planned unit from the calendar without a remote write (#3027). |
@@ -2196,16 +2195,6 @@ Response: 200 `{"findings": [{"code", "blocking", "dates", "message",
 of a planning write; the calendar shows them per week (#4404 G5).
 
 Errors: none beyond the common ones.
-
-### `POST /api/planned-units/{id}/archive`
-
-Request: path `{id}`; JSON body `{"confirmed": true, "expected_payload_hash":
-string}`. A copy at a provider goes with the next explicit sync.
-
-Response: 200 `{"status", "local_id", "plan_check_notes", "change"}`.
-
-Errors: 409 `confirmation_required` without `confirmed: true`; as the
-update route for the hash.
 
 ### `GET /api/planned-units/{id}/blocked-days`
 

@@ -255,6 +255,23 @@ class CoachTrainingPatchTests(DialogueHarness, unittest.TestCase):
         self.assertEqual(error.exception.status, 403)
         self.assertEqual(self.state()["planned_units"], [])
 
+    def test_archive_and_restore_are_refused_before_any_write(self):
+        # #4647: a dated unit is deleted with undo, never archived or restored.
+        self.add_plan("plan-a")
+        unit = self.add_unit("plan-a", "2026-09-10")
+        service = server.COACH_PLANNING_TOOLS.training_patch_service()
+        before = self.state()
+        for action in ("archive", "restore"):
+            arguments = self.rename(unit)
+            arguments["changes"][0]["action"] = action
+            with self.subTest(action=action), self.assertRaises(AppError) as error:
+                service.apply(
+                    arguments, self.action("local_plan", f"planned_unit:{unit}")
+                )
+            self.assertEqual(error.exception.status, 400)
+            self.assertEqual(error.exception.reason, "planned_unit_archive_retired")
+            self.assertEqual(self.state(), before)
+
     def test_empty_or_oversized_batch_is_rejected_before_write(self):
         service = server.COACH_PLANNING_TOOLS.training_patch_service()
         for arguments in (

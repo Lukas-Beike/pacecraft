@@ -126,12 +126,7 @@ class _PlannedUnitService:
         current = json.loads(row["payload"])
         action = str(values.get("action") or "update").strip().casefold()
         updated = {**current, **values}
-        if action == "archive":
-            updated["archived"] = True
-        elif action == "restore":
-            updated["archived"] = False
-            updated["local_deleted"] = False
-        elif action == "delete":
+        if action == "delete":
             updated["local_deleted"] = True
         db.execute(
             "UPDATE planned_units SET payload=? WHERE local_id=?",
@@ -323,16 +318,6 @@ class StructuredTrainingChangeServiceTests(unittest.TestCase):
                     "expected_payload_hash": payload_hash,
                 },
                 {
-                    "action": "archive",
-                    "local_id": "unit-a",
-                    "expected_payload_hash": payload_hash,
-                },
-                {
-                    "action": "restore",
-                    "local_id": "unit-a",
-                    "expected_payload_hash": payload_hash,
-                },
-                {
                     "action": "delete",
                     "local_id": "unit-a",
                     "expected_payload_hash": payload_hash,
@@ -361,8 +346,6 @@ class StructuredTrainingChangeServiceTests(unittest.TestCase):
                 "changes": [
                     {"local_id": "unit-a", "status": "local"},
                     {"local_id": "unit-a", "status": "local"},
-                    {"local_id": "unit-a", "status": "local"},
-                    {"local_id": "unit-a", "status": "local"},
                     {"local_id": "created-1", "status": "local"},
                 ],
                 "library_entry_ids": ["unit-a", "created-1"],
@@ -370,7 +353,7 @@ class StructuredTrainingChangeServiceTests(unittest.TestCase):
         )
         self.assertEqual(
             [call[1]["action"] for call in self.planned_units.update_calls],
-            ["update", "archive", "restore", "delete"],
+            ["update", "delete"],
         )
         self.assertTrue(
             all(
@@ -409,8 +392,6 @@ class StructuredTrainingChangeServiceTests(unittest.TestCase):
                 "prepare",
                 "validate",
                 "derive",
-                "update",
-                "update",
                 "update",
                 "update",
                 "create",
@@ -462,14 +443,14 @@ class StructuredTrainingChangeServiceTests(unittest.TestCase):
         self.assertNotIn("plan_name", created)
         self.assertEqual(self.plans.bounds_calls, [{"plan-a"}])
 
-    def test_create_inherits_the_plan_of_an_archived_reference_but_not_beside_a_standalone_one(
+    def test_create_inherits_the_plan_of_a_deleted_reference_but_not_beside_a_standalone_one(
         self,
     ) -> None:
         unit = {"date": "2031-06-10", "archived": False, "local_deleted": False}
         self._add_unit("unit-a", {**unit, "plan_id": "plan-a"})
         self._add_unit("unit-b", unit)
         self.service.apply(
-            {"changes": [{"action": "archive", "local_id": "unit-a"}, self._create()]}
+            {"changes": [{"action": "delete", "local_id": "unit-a"}, self._create()]}
         )
         self.service.apply(
             {
@@ -589,7 +570,7 @@ class StructuredTrainingChangeServiceTests(unittest.TestCase):
                 {
                     "changes": [
                         {"action": "update", "local_id": "unit-a"},
-                        {"action": "archive", "local_id": "unit-b"},
+                        {"action": "delete", "local_id": "unit-b"},
                     ]
                 }
             )
@@ -643,7 +624,7 @@ class StructuredTrainingChangeServiceTests(unittest.TestCase):
                 arguments = {
                     "changes": [
                         {"action": "update", "local_id": "unit-a", "name": "first"},
-                        {"action": "archive", "local_id": "unit-b"},
+                        {"action": "delete", "local_id": "unit-b"},
                     ]
                 }
                 with self.assertRaises(RuntimeError):

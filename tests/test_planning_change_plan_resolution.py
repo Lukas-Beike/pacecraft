@@ -166,7 +166,7 @@ class StructuredTrainingPlanResolverTests(unittest.TestCase):
         self.assertEqual(self.derive([{"local_id": "unit-archived"}]), ({}, set()))
         self.assertEqual(self.derive([{"local_id": "unit-missing"}]), ({}, set()))
 
-    def test_bounds_change_only_for_date_moves_and_archive_actions(self) -> None:
+    def test_bounds_change_only_for_date_moves_and_deletes(self) -> None:
         self.add_plan("plan-a")
         self.add_unit("unit-a", {"plan_id": "plan-a", "date": "2031-02-10T00:00"})
 
@@ -188,12 +188,10 @@ class StructuredTrainingPlanResolverTests(unittest.TestCase):
             )[1],
             {"plan-a"},
         )
-        for action in ("delete", "archive", "restore"):
-            with self.subTest(action=action):
-                self.assertEqual(
-                    self.derive([{"local_id": "unit-a", "action": action}])[1],
-                    {"plan-a"},
-                )
+        self.assertEqual(
+            self.derive([{"local_id": "unit-a", "action": "delete"}])[1],
+            {"plan-a"},
+        )
         self.assertEqual(
             self.derive([{"local_id": "unit-a", "action": "create"}]),
             ({}, set()),

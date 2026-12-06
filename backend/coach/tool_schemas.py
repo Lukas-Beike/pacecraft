@@ -812,7 +812,7 @@ def build_structured_tool_schemas(
                             "local_id": {"type": "string"},
                             "action": {
                                 "type": "string",
-                                "enum": ["update", "archive", "restore", "delete"],
+                                "enum": ["update", "delete"],
                                 "description": "Moving a workout uses update with its new date.",
                             },
                             "date": {"type": "string"},

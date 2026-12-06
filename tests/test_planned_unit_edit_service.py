@@ -1,4 +1,4 @@
-"""The athlete's own create, edit and archive of planned units (#3950)."""
+"""The athlete's own create and edit of planned units (#3950)."""
 
 from __future__ import annotations
 
@@ -362,16 +362,6 @@ class PlannedUnitEditServiceTests(unittest.TestCase):
         )
         self.assertEqual("Neu", self.rows("planned_units")[0][1]["name"])
 
-    def test_archive_hides_the_unit_and_needs_the_hash(self) -> None:
-        self.unit(dict(STEADY))
-        local_id, _, raw = self.rows("planned_units")[0]
-
-        with self.assertRaises(AppError):
-            self.service.set_archived(local_id, True, None)
-        self.service.set_archived(local_id, True, library_payload_hash(raw))
-
-        self.assertTrue(self.rows("planned_units")[0][1]["archived"])
-
     def test_replace_period_swaps_the_listed_units_for_new_ones(self) -> None:
         plan_id = self.plan_service.create(
             {"name": "Aufbau", "start_date": "2026-09-21", "end_date": "2026-10-04"}
@@ -434,12 +424,12 @@ class PlannedUnitEditServiceTests(unittest.TestCase):
             next(raw for key, _, raw in self.rows("planned_units") if key == local_id)
         )
 
-    def test_the_athlete_edit_and_archive_keep_the_plan_period_in_step(self) -> None:
+    def test_the_athlete_edit_and_delete_keep_the_plan_period_in_step(self) -> None:
         plan_id, (_first, last) = self.plan_with_units("2026-09-22", "2026-09-24")
 
         self.service.update(last, {"date": "2026-09-27"}, self.hash_of(last))
         self.assertEqual(("2026-09-22", "2026-09-27"), self.period(plan_id))
-        self.service.set_archived(last, True, self.hash_of(last))
+        self.planned.update(last, {"action": "delete"})
         self.assertEqual(("2026-09-22", "2026-09-22"), self.period(plan_id))
 
     def test_the_calendar_move_of_a_unit_moves_the_plan_period(self) -> None:

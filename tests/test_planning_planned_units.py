@@ -94,13 +94,11 @@ _UPDATE_GOLDEN = [
         ("planned", _LIFT, "update", {"duration_minutes": "40"}),
         ("036821cf4584728e", "cf4f34e2aba784f8", "c17d206ac4d8e88f"),
     ),
-    (
-        ("planned", _RIDE, "archive", {}),
-        ("1b522fdd33dafba4", "58581589690bbc62", "9011571ee73a79bb"),
-    ),
+    # #4647: a dated unit is deleted with undo; archive and restore are refused.
+    (("planned", _RIDE, "archive", {}), 400),
     (
         ("planned", {**_LIFT, "local_deleted": True, "archived": True}, "restore", {}),
-        ("9f6cf92243910bee", "7c06aa624c24845c", "9cebf4b0325372cf"),
+        400,
     ),
     (
         (
@@ -290,7 +288,7 @@ class PlannedWorkoutUpdateTests(unittest.TestCase):
             "Die lokale Planung muss als Objekt gesendet werden.",
         )
 
-    def test_candidate_supports_update_archive_and_restore(self):
+    def test_candidate_updates_and_refuses_archive_and_restore(self):
         current = {
             "date": "2026-09-22",
             "name": "Before",
@@ -312,18 +310,20 @@ class PlannedWorkoutUpdateTests(unittest.TestCase):
         }
 
         updated = planned_workout_update_candidate(current, "update", update_values)
-        archived = planned_workout_update_candidate(current, "archive", {})
-        restored = planned_workout_update_candidate(current, "restore", {})
 
         self.assertEqual(current, before)
         self.assertEqual(updated["date"], "2026-09-23")
         self.assertEqual(updated["name"], "After")
         self.assertEqual(updated["sport"], "Run")
         self.assertNotIn("ignored", updated)
-        self.assertTrue(archived["archived"])
-        self.assertTrue(restored["archived"] is False)
-        self.assertFalse(restored["local_deleted"])
-        self.assertEqual(restored["untouched"], current["untouched"])
+        for action in ("archive", "restore"):
+            with self.subTest(action=action):
+                with self.assertRaises(AppError) as raised:
+                    planned_workout_update_candidate(current, action, {})
+                self.assertEqual(
+                    (raised.exception.status, raised.exception.reason),
+                    (400, "planned_unit_archive_retired"),
+                )
 
     def test_candidate_moves_existing_start_time_and_accepts_a_new_valid_time(self):
         current = {
@@ -479,23 +479,6 @@ class PlannedWorkoutUpdateTests(unittest.TestCase):
                     self.assertEqual(raised.exception.status, expected)
                 else:
                     self.assertEqual(_stored_update(*case), expected)
-
-    def test_restore_candidate_clears_local_deleted_but_current_metadata_is_preserved(
-        self,
-    ):
-        current = {
-            "date": "2026-09-22",
-            "sport": "Run",
-            "name": "Run",
-            "local_deleted": True,
-        }
-        candidate = planned_workout_update_candidate(current, "restore", {})
-        self.assertFalse(candidate["local_deleted"])
-        result = normalized_planned_workout_update(
-            candidate, current, {}, LOCAL_ID, "restore", {"action": "restore"}
-        )
-        self.assertTrue(result["archived"] is False)
-        self.assertTrue(result["local_deleted"])
 
 
 if __name__ == "__main__":

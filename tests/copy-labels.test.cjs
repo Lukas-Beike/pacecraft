@@ -135,7 +135,7 @@ test("the client source holds one word per thing", () => {
   const path = require("node:path");
   const dir = path.join(__dirname, "../public");
   const sources = fs.readdirSync(dir).filter((name) => /\.(js|html)$/.test(name)).map((name) => [name, fs.readFileSync(path.join(dir, name), "utf8")]);
-  const other = ["Ø Puls", "Pulszonen", "HF-Zone", "Ø Tempo", "Kadenz", "Power-Zonen", "Kurzzeitbelastung", "Langzeitbelastung", "Session-RPE-Last", "Athletenkontext", "Mit Coach lösen", "Mit Coach strukturieren", "Mit dem Coach", "Nicht gesetzt", "nicht konfiguriert", "Noch nicht getestet", "\"Krafttraining\"", ">Krafttraining<", "Trainingsbelastung", "Akute Belastung", "akute Belastung", "Training Effect", "Load-Focus", ">Thinking<", ": Thinking", ">Personal API<", "SDK-Login"];
+  const other = ["Ruheherzfrequenz", "Ø Puls", "Pulszonen", "HF-Zone", "Ø Tempo", "Kadenz", "Power-Zonen", "Kurzzeitbelastung", "Langzeitbelastung", "Session-RPE-Last", "Athletenkontext", "Mit Coach lösen", "Mit Coach strukturieren", "Mit dem Coach", "Nicht gesetzt", "nicht konfiguriert", "Noch nicht getestet", "\"Krafttraining\"", ">Krafttraining<", "Trainingsbelastung", "Akute Belastung", "akute Belastung", "Training Effect", "Load-Focus", ">Thinking<", ": Thinking", ">Personal API<", "SDK-Login"];
   const found = sources.flatMap(([name, text]) => other.filter((word) => text.includes(word)).map((word) => `${name}: ${word}`));
   assert.deepEqual(found, []);
 });

@@ -3151,7 +3151,7 @@ function weekReviewRecoveryTiles(recovery) {
     const change = minutes ? weekReviewChange(`${sign}${weekReviewHours(minutes * 60)} ggü. Vorwoche`, minutes > 0) : null;
     tiles.push(weekReviewTile("Schlaf Ø", weekReviewHours(sleep.mean * 3600), change, sleep.source));
   }
-  for (const [key, label] of [["resting_hr", "Ruheherzfrequenz Ø"], ["hrv", "HRV Ø"]]) {
+  for (const [key, label] of [["resting_hr", "Ruhepuls Ø"], ["hrv", "HRV Ø"]]) {
     const item = recovery?.[key];
     if (item) tiles.push(weekReviewTile(label, `${AppFormat.number(item.mean, { digits: 0 })} ${item.unit}`, null, [WEEK_REVIEW_POSITIONS[item.position], item.source].filter(Boolean).join(" · ")));
   }

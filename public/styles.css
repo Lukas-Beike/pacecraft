@@ -2425,7 +2425,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .week-review-head span { margin-left: auto; color: var(--muted); font-size: .76rem; font-variant-numeric: tabular-nums; }
 .week-review > .loading-state, .week-review > .error-state { margin: 0 12px 12px; }
 .week-review-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 12px 12px; container-type: inline-size; }
-/* Large text: a label wider than its half-width tile ("Ruheherzfrequenz") breaks instead of running out of the tile. */
+/* Large text: a label wider than its half-width tile ("Ruhepuls") breaks instead of running out of the tile. */
 @container (max-width: 12rem) { .week-review-tile { overflow-wrap: anywhere; } }
 .week-review-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .week-review-tile { min-width: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface); }
