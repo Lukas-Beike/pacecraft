@@ -253,10 +253,15 @@ def _sdk_read_wanted(reconcile: bool, retry_due: bool) -> bool:
     """Whether this current refresh reads the daily metrics and the SDK-only reads
     (#4765): the day's first one, a retry, and the athlete's own (manual or Coach);
     an app start never starts it."""
-    trigger = (operation_context() or {}).get("trigger")
+    trigger = _trigger()
     if trigger == "startup":
         return False
     return reconcile or retry_due or trigger in EXPLICIT_TRIGGERS
+
+
+def _trigger() -> str | None:
+    """The observer's trigger class of the running operation."""
+    return (operation_context() or {}).get("trigger")
 
 
 def _garmin_tokenstore_present(config: Config, garmin_tokens: Any | None) -> bool:
@@ -1698,7 +1703,13 @@ class GarminSyncService:
         # them after a new activity or a failed source; historical windows never.
         # The SDK-only reads follow the same rule, and the athlete's own refresh
         # (manual or Coach) reads them too (#4765).
-        reconcile = end_date is None and self._payload_service.daily_metrics_due()
+        # An app start neither widens the window nor reads the daily metrics: it would
+        # do the day's work twice (Gitar on #4772).
+        reconcile = (
+            end_date is None
+            and _trigger() != "startup"
+            and self._payload_service.daily_metrics_due()
+        )
         if reconcile:
             days = max(days, GARMIN_RECONCILIATION_DAYS)
         daily_metrics = end_date is not None or _sdk_read_wanted(
