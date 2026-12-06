@@ -316,6 +316,11 @@ def build_steps(
             [python, "-m", "compileall", "-q", "server.py", "backend", "tests"],
         ),
         ("quality", [python, "tools/quality_baseline.py"]),
+        # A leftover conflict marker in the lines the branch adds (#4730).
+        (
+            "conflict-markers",
+            [python, "scripts/check_conflict_markers.py", "--base", base],
+        ),
     ]
     if js:
         files = sorted(

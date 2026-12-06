@@ -32,6 +32,7 @@ class PrePushHookTests(unittest.TestCase):
         docs="0",
         docs_sleep="0",
         guards="0",
+        markers="0",
     ):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -39,6 +40,7 @@ class PrePushHookTests(unittest.TestCase):
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             for path, name in (
                 ("scripts/check_push_secrets.py", "SECRETS_EXIT"),
+                ("scripts/check_conflict_markers.py", "MARKERS_EXIT"),
                 ("tools/quality_baseline.py", "QUALITY_EXIT"),
                 ("scripts/regenerate_docs.py", "DOCS_EXIT"),
                 ("tests/run_tests.py", "GUARDS_EXIT"),
@@ -74,6 +76,7 @@ class PrePushHookTests(unittest.TestCase):
                     "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                     "HOOK_LOG": str(log),
                     "SECRETS_EXIT": secrets,
+                    "MARKERS_EXIT": markers,
                     "QUALITY_EXIT": quality,
                     "DOCS_EXIT": docs,
                     "DOCS_EXIT_SLEEP": docs_sleep,
@@ -93,10 +96,19 @@ class PrePushHookTests(unittest.TestCase):
         self.assertEqual(
             lines[0], "check_push_secrets.py refs/heads/x 1 refs/heads/x 0"
         )
+        # The conflict-marker check gets the same pushed refs, right after the scan (#4730).
         self.assertEqual(
-            sorted(lines[1:]),
+            lines[1], "check_conflict_markers.py refs/heads/x 1 refs/heads/x 0"
+        )
+        self.assertEqual(
+            sorted(lines[2:]),
             ["quality_baseline.py", "regenerate_docs.py", "run_tests.py"],
         )
+
+    def test_a_conflict_marker_stops_the_push_before_the_ratchet(self):
+        result, lines = self.run_hook(markers="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(len(lines), 2)
 
     def test_secret_scan_failure_stops_before_quality(self):
         result, lines = self.run_hook(secrets="3")
