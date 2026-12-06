@@ -2558,7 +2558,7 @@ function energyGoalStrip(read) {
   const left = goal.remaining_kcal < 0 ? `${kcal(-goal.remaining_kcal)} über Ziel` : kcal(goal.remaining_kcal);
   const target = Math.max(goal.target_kcal, 1);
   const wording = { lose: "Defizit", build: "Überschuss" }[goal.goal];
-  const aim = ["Ziel heute", formatWhole(goal.target_kcal), wording && `(${formatWhole(goal.effective_kcal ?? goal.goal_kcal)} ${wording})`].filter(Boolean).join(" ");
+  const aim = ["Ziel heute", formatWhole(goal.target_kcal), wording && `· ${wording} ${formatWhole(goal.effective_kcal ?? goal.goal_kcal)}`].filter(Boolean).join(" ");
   const reason = energyReasonText(goal);
   const label = reason ? h("span", "energy-goal-label", h("span", null, "Offene Kalorien"), h("small", null, reason)) : h("span", null, "Offene Kalorien");
   // The day's deficit puts its energy availability under 30 kcal/kg FFM (#4580); it only informs.
@@ -2720,8 +2720,12 @@ function energyInfoItems(read) {
   const uncertainty = ["Bänder nominal 95 %, ohne Fehler beim Erfassen des Essens",
     "Ruhe aus deinen Daten ist ein Rest (Gesamt − eigene Aktivität − Verdauung) und trägt deren Fehler mit",
     energyTefNote(read), energyBiasText(read.flagged)].filter(Boolean).join(" · ");
+  const row = read.rows.find((item) => item.source === read.outlined);
+  // The source's name stands here, not as a line under the rows; a learned term still on trial says so here (#4723).
+  const source = [row?.split ? energySourceName(row) : "", `Formeln: Ruhe + eigene Aktivität + Verdauung · ${energyBodyText(body)}`].filter(Boolean).join(" · ");
+  const trial = row?.split?.learned_provisional ? "vorläufig, bis ein Wert die Prüfung besteht" : "";
   return [["Was", ENERGY_DAY_NOTE], ["Daten", `Aus deinen Daten: ${data}`],
-    ["Quelle", `Formeln: Ruhe + eigene Aktivität + Verdauung · ${energyBodyText(body)}`], ["Aktivität", activity], ["Unsicherheit", uncertainty]]
+    ["Quelle", source], ["Übriger Alltag", trial], ["Aktivität", activity], ["Unsicherheit", uncertainty]]
     .filter(([, text]) => text);
 }
 
@@ -2749,7 +2753,8 @@ function energyRowParts(split) {
   const [resting, neat, ...rest] = ENERGY_PARTS;
   if (split?.learned_kcal == null) return [resting, neat, ...rest];
   const [key, part, label] = ENERGY_LEARNED;
-  return [resting, neat, [key, part, split.learned_provisional ? `${label} (vorläufig)` : label], ...rest];
+  // "vorläufig" stands in the info text, not in the row (athlete decision, #4723).
+  return [resting, neat, [key, part, label], ...rest];
 }
 
 // The learned term under the card (#3577): offered with "Übernehmen" until the athlete
@@ -2850,9 +2855,9 @@ function energySplitBar(split, parts, label) {
 }
 
 // The formula's name, the device row's label from the read (#3323).
-function energySourceLine(row) {
+function energySourceName(row) {
   const name = FIT_SOURCE_NAMES[row.source] || row.label || row.source;
-  return h("small", { className: "energy-source", dataset: { energySource: row.source } }, row.split.learned_kcal == null ? `Quelle: ${name}` : `Quelle: ${name} mit übrigem Alltag`);
+  return row.split.learned_kcal == null ? name : `${name} mit übrigem Alltag`;
 }
 
 // The diary's "Verbrauch" (#3703): the outlined source only, as a stacked bar and a row per part,
@@ -2871,7 +2876,7 @@ function energyUsage(read) {
   // Today's total with the usual steps and digestion and the planned units (#3917); it only informs.
   const expected = read.day_partial && read.expected_total_kcal != null
     ? [h("li", { className: "energy-expected" }, h("span", null, "Tag inkl. Plan"), h("span", null, `≈ ${formatWhole(read.expected_total_kcal)}`))] : [];
-  return h("div", { className: "energy-usage" }, head, bar, h("ul", "energy-parts", ...items, total, ...expected, ...(read.day_partial ? energyTomorrowLine(read.tomorrow) : [])), energySourceLine(row), ...energyGuardNotes(read));
+  return h("div", { className: "energy-usage" }, head, bar, h("ul", "energy-parts", ...items, total, ...expected, ...(read.day_partial ? energyTomorrowLine(read.tomorrow) : [])), ...energyGuardNotes(read));
 }
 
 // Tomorrow as "Tag inkl. Plan" is for today (#4591): one collapsed line with its expected total; opened, the
@@ -3257,19 +3262,19 @@ function energyFitSourceRow(domain, scale, item) {
   return h("li", { className: "energy-fit-row", dataset: { fitSource: item.source, inside: String(inside) } }, h("span", { className: "energy-fit-name", dataset: { color: String(color) } }, item.name), lane, value);
 }
 
-// The legend under the rows once a ring is shown; "(vorläufig)" until every shown term qualifies.
+// The legend under the rows once a ring is shown; the note under the card says "vorläufig" until every shown term qualifies.
 function energyFitLegend(sources) {
   const learned = sources.filter((item) => item.learned_total_kcal != null);
   if (!learned.length) return null;
-  const ring = learned.every((item) => item.learned_qualified) ? "mit Alltag" : "mit Alltag (vorläufig)";
   return h("div", { className: "energy-fit-legend", dataset: { energyFitLegend: "" } },
-    h("span", null, h("i", "is-full"), "Formel allein"), h("span", null, h("i", "is-ring"), ring));
+    h("span", null, h("i", "is-full"), "Formel allein"), h("span", null, h("i", "is-ring"), "mit Alltag"));
 }
 
-function energyFitNoteText(scale, key) {
+function energyFitNoteText(scale, key, provisional = false) {
   // The green band belongs to the own value: without one it is not drawn and not explained (#3930).
   const band = scale.own_kcal == null ? "" : " Grünes Band: so genau kennt die App deinen echten Verbrauch – liegt eine Quelle darin, trifft sie.";
-  return `kcal pro Tag, Ø ${verlaufPeriod(key).label}.${band} ${scale.weeks_with_data} von ${scale.weeks} Wochen mit Daten.`;
+  const ring = provisional ? " „Mit Alltag“ ist vorläufig, bis jeder Wert die Prüfung besteht." : "";
+  return `kcal pro Tag, Ø ${verlaufPeriod(key).label}.${band}${ring} ${scale.weeks_with_data} von ${scale.weeks} Wochen mit Daten.`;
 }
 
 function energyFitScale(read, key) {
@@ -3285,7 +3290,7 @@ function energyFitScale(read, key) {
     if (scale.own_kcal != null) rows.unshift(energyFitOwnRow(domain, scale));
     card.append(energyFitAxis(domain), h("ul", "energy-fit-rows", rows), ...[energyFitLegend(sources)].filter(Boolean));
   }
-  card.append(h("p", { className: "analysis-reference-note", dataset: { energyFitNote: "" } }, energyFitNoteText(scale, key)));
+  card.append(h("p", { className: "analysis-reference-note", dataset: { energyFitNote: "" } }, energyFitNoteText(scale, key, sources.some((item) => item.learned_total_kcal != null && !item.learned_qualified))));
   return card;
 }
 

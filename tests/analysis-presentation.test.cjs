@@ -393,11 +393,11 @@ test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#
   assert.equal(strip.children[1].max, "1900");
   assert.equal(strip.children[1].value, "1200");
   // Exactly two short items: what was eaten and today's target with the goal's wording.
-  assert.deepEqual(strip.children[2].children.map(textOf), ["gegessen 1200", "Ziel heute 1900 (500 Defizit)"]);
+  assert.deepEqual(strip.children[2].children.map(textOf), ["gegessen 1200", "Ziel heute 1900 · Defizit 500"]);
   // Above the goal, a surplus goal and hold, which names no deficit or surplus.
   const over = energyGoalStrip({ day_partial: false, rows: [], goal: { ...goal, goal: "build", goal_kcal: 300, source: "device", target_kcal: 2700, eaten_kcal: 2900, remaining_kcal: -200 } });
   assert.equal(textOf(over.children[0]), "Offene Kalorien200 kcal über Ziel");
-  assert.deepEqual(over.children[2].children.map(textOf), ["gegessen 2900", "Ziel heute 2700 (300 Überschuss)"]);
+  assert.deepEqual(over.children[2].children.map(textOf), ["gegessen 2900", "Ziel heute 2700 · Überschuss 300"]);
   const hold = energyGoalStrip({ ...read, goal: { ...goal, goal: "hold", goal_kcal: 0, target_kcal: 2400, remaining_kcal: 1200 } });
   assert.deepEqual(hold.children[2].children.map(textOf), ["gegessen 1200", "Ziel heute 2400"]);
   assert.equal(energyGoalStrip({ ...read, goal: { ...goal, source: null, total_kcal: null, target_kcal: null, remaining_kcal: null } }).dataset.energyGoal, "pending");
@@ -583,7 +583,7 @@ test("Verlauf's deficit card: hero, goal marker, boxes and text agree, measured 
   assert.equal(energyDeficitCard({ rows, deficit: null }), null);
 });
 
-const ENERGY_CARD_FUNCTIONS = ["ENERGY_INSUFFICIENT", "ENERGY_STEP_SOURCES", "ENERGY_PARTS", "ENERGY_LEARNED", "energyRowParts", "FIT_SOURCE_NAMES", "energyFitSigned", "energyKcalRange", "energyKcalSpan", "energyKcal", "energyNeatInputs", "energyBodyText", "energyInfoItems", "energyBiasText", "energyInfoId", "ENERGY_DAY_NOTE", "energyInfoButton", "energyStandNote", "energyTefNote", "energyInfo", "energySplitValue", "energyStrengthNote", "energyPartText", "energySplitBar", "energySourceLine", "energyGuardNotes", "energyTomorrowLine", "energyUsage"];
+const ENERGY_CARD_FUNCTIONS = ["ENERGY_INSUFFICIENT", "ENERGY_STEP_SOURCES", "ENERGY_PARTS", "ENERGY_LEARNED", "energyRowParts", "FIT_SOURCE_NAMES", "energyFitSigned", "energyKcalRange", "energyKcalSpan", "energyKcal", "energyNeatInputs", "energyBodyText", "energyInfoItems", "energyBiasText", "energyInfoId", "ENERGY_DAY_NOTE", "energyInfoButton", "energyStandNote", "energyTefNote", "energyInfo", "energySplitValue", "energyStrengthNote", "energyPartText", "energySplitBar", "energySourceName", "energyGuardNotes", "energyTomorrowLine", "energyUsage"];
 const ENERGY_CARD_GLOBALS = (h) => ({
   bindAnalysisPopover: (button, info) => { button.dataset.popoverTarget = info.id; },
   h, formatWhole: (v) => String(v), dateLabel: (v) => v, analysisValue: (v, unit) => `${v} ${unit}`, AppFormat: require("../public/format.js"),
@@ -617,12 +617,14 @@ test("the diary's usage card draws the outlined source's parts, its day total an
   assert.doesNotMatch(textOf(tooltip), /Basis/);
   // #3478: a band shows as the estimate with its low–high span below, spoken as "zwischen … und … kcal".
   const span = (value, low, high) => `${value}${low}–${high}zwischen ${low} und ${high} kcal`;
-  const [, bar, parts, source] = card.children;
+  const [, bar, parts] = card.children;
   assert.deepEqual(parts.children.map(textOf), ["Ruhe1839", "Schritte & Treppen250", "Sport350", "Verdauung250", `Tag gesamt${span(2689, 2462, 2916)}`]);
   assert.deepEqual([...bar.children].map((part) => part.dataset.part), ["resting", "neat", "sport", "tef"]);
   const hidden = parts.children.at(-1).descendants().filter((node) => node.attributes["aria-hidden"] === "true");
   assert.deepEqual(hidden.map(textOf), ["2462–2916"], "the visible span is read once, in words");
-  assert.equal(textOf(source), "Quelle: Katch-McArdle");
+  // The source stands in the info text, not as a line under the rows (athlete decision, #4723).
+  assert.equal(card.children.length, 3);
+  assert.match(textOf(tooltip), /Quelle: Katch-McArdle · Formeln: Ruhe \+ eigene Aktivität \+ Verdauung/);
   // #3917: today's expected total is its own row directly under "Tag gesamt", for today and when known only.
   const expected = energyUsage({ ...read, expected_total_kcal: 3050 });
   assert.deepEqual(expected.children[2].children.map(textOf).slice(-2), [`Tag gesamt${span(2689, 2462, 2916)}`, "Tag inkl. Plan≈ 3050"]);
@@ -652,14 +654,14 @@ test("the diary's usage card draws the outlined source's parts, its day total an
   const availability = { kcal_per_kg_ffm: 27, days: 6, floor_kcal_per_kg_ffm: 30, below: true };
   const loss = { pct_per_week: 1.3, limit_pct_per_week: 1, fast: true };
   const noted = energyUsage({ ...read, energy_availability: availability, loss_rate: loss });
-  assert.deepEqual(noted.children.slice(3).map(textOf), ["Quelle: Katch-McArdle", "Energieverfügbarkeit (7 Tage) 27 kcal/kg FFM · unter 30", "Gewicht fällt 1,3 %/Woche · schneller als 1 %"]);
+  assert.deepEqual(noted.children.slice(3).map(textOf), ["Energieverfügbarkeit (7 Tage) 27 kcal/kg FFM · unter 30", "Gewicht fällt 1,3 %/Woche · schneller als 1 %"]);
   const calm = energyUsage({ ...read, energy_availability: { ...availability, kcal_per_kg_ffm: 31, below: false }, loss_rate: { ...loss, pct_per_week: 0.8, fast: false } });
-  assert.equal(calm.children.length, 4, "above the line the card has no note");
+  assert.equal(calm.children.length, 3, "above the line the card has no note");
   // The wearable names itself by the read's label (#3323) and has no digestion part.
   const watch = energyUsage({ ...read, outlined: "device", day_partial: false });
   assert.equal(textOf(watch.children[0].children[0]), "Verbrauch");
   assert.deepEqual(watch.children[2].children.map(textOf), ["Ruhe1745", "Schritte & Treppen300", "Sport255", "Verdauung–", "Tag gesamt2300"]);
-  assert.equal(textOf(watch.children[3]), "Quelle: Synthetic Watch");
+  assert.match(textOf(watch.children[0].children[2]), /Quelle: Synthetic Watch/);
   // No outlined source, or one without parts: the heading and a short line, no table of sources.
   for (const outlined of [null, "cunningham"]) {
     const empty = energyUsage({ ...read, outlined });
@@ -714,7 +716,7 @@ test("the usage card names each part, its note and what has no data yet, with th
   assert.deepEqual(lines(drawn), ["Ruhe1839", "Schritte & Treppen220", "Übriger Alltag+480", "Sport350", "Verdauung250", "Tag gesamt3000"]);
   assert.deepEqual([...drawn.children[1].children].map((part) => part.dataset.part), ["resting", "neat", "learned", "sport", "tef"]);
   assert.equal(drawn.children[1].children[0].style.width, `${(1839 / 3139) * 100}%`);
-  assert.equal(textOf(drawn.children[3]), "Quelle: Cunningham mit übrigem Alltag");
+  assert.match(textOf(drawn.children[0].children[2]), /Quelle: Cunningham mit übrigem Alltag · Formeln/);
   const reduced = usage({ ...cunningham, split: split(1839, 220, 350, 250, { learned_kcal: -106 }) });
   assert.equal(lines(reduced)[2], "Übriger Alltag−106");
   assert.deepEqual([...reduced.children[1].children].map((part) => part.dataset.part), ["resting", "neat", "sport", "tef"], "a reduction has no segment");
@@ -723,8 +725,10 @@ test("the usage card names each part, its note and what has no data yet, with th
   assert.ok(Math.abs(widths.reduce((sum, width) => sum + width, 0) - 100) < 1e-9, String(widths));
   // #3723: until a qualified term is taken over, the row counts the provisional estimate and says so.
   const provisional = usage({ ...cunningham, split: split(1839, 220, 350, 250, { learned_kcal: 172, learned_provisional: true }) });
-  assert.equal(lines(provisional)[2], "Übriger Alltag (vorläufig)+172");
-  assert.match(provisional.children[1].attributes["aria-label"], / · Übriger Alltag \(vorläufig\) \+172 · /);
+  // "vorläufig" is said in the info text, the row reads like a taken-over one (athlete decision, #4723).
+  assert.equal(lines(provisional)[2], "Übriger Alltag+172");
+  assert.match(provisional.children[1].attributes["aria-label"], / · Übriger Alltag \+172 · /);
+  assert.match(textOf(provisional.children[0].children[2]), /Übriger Alltag: vorläufig, bis ein Wert die Prüfung besteht/);
   // #3530, #3719: Garmin's day summary ends at 12:18; the row shows the number only, the "i" names the time
   // and, behind a later session, also that.
   const info = (card) => textOf(card.children[0].children[2]);
@@ -1330,9 +1334,11 @@ test("the fit scale names the own value, sorts the sources nearest first and sig
   const learnedRows = learned.children[3].children;
   assert.deepEqual(learnedRows.map((row) => row.dataset.fitSource), ["own", "device", "katch_mcardle", "cunningham"]);
   assert.equal(textOf(learnedRows[2].children[2]), "3768 (+1042)mit Alltag ≈ 3948 (+1222)");
-  assert.equal(textOf(learned.children[4]), "Formel alleinmit Alltag (vorläufig)");
+  assert.equal(textOf(learned.children[4]), "Formel alleinmit Alltag");
+  assert.match(textOf(learned.children[5]), /„Mit Alltag“ ist vorläufig, bis jeder Wert die Prüfung besteht\./);
   const qualified = energyFitScale({ best: null, outlined: "device", fit_scale: { "91d": withLearned(true) } }, "91d");
   assert.equal(textOf(qualified.children[4]), "Formel alleinmit Alltag");
+  assert.doesNotMatch(textOf(qualified.children[5]), /vorläufig/);
   // A term of 0 keeps the line but draws no ring over the dot (review on #3723).
   const marks = (row) => row.children[1].children.map((node) => node.className);
   assert.deepEqual(marks(learnedRows[2]), ["energy-fit-band is-faint", "energy-fit-link", "energy-fit-point", "energy-fit-learned"]);
