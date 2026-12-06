@@ -1,7 +1,7 @@
 # UI and MCP parity
 
 Every action the athlete can take works directly in the UI (athlete decision,
-#3949). The in-app Coach is off since 2.2.48 and goes in 2.3.0 (#4404); coaching
+#3949). The app has no in-app Coach (#4404); coaching
 runs in the athlete's own client over MCP, so this matrix is keyed on the MCP
 surface: each athlete-facing action with its UI place and route, its tool, the
 guard that applies and the issue that closes an open gap. `—` marks a missing
@@ -121,7 +121,7 @@ that added a row conflicted on it (#4092).
 | Syncs | Send planned units to Intervals.icu or Garmin | Kalender week sync `POST /api/sync/jobs` (`plan_push`) | `start_intervals_plan_sync`, `push_strength_to_garmin` (`push`) | named sync | both | |
 | Syncs | Remove the app's own Garmin workouts of a unit | Kalender card "…" menu "Aus Garmin entfernen" `POST /api/sync/jobs` (`plan_push` with `remove`) | `push_strength_to_garmin` (`remove`) | Garmin removal card | both | |
 | Syncs | Resolve a training sync conflict | Kalender › Wettkämpfe card `POST /api/competitions/{id}/resolve`; a failed job runs again from its sync button | — | confirmation for taking the remote values | UI only | |
-| Syncs | Start a full Garmin or Wahoo resync | Anbindungen `POST /api/garmin/full-resync`, `POST /api/wahoo/full-resync` | — | confirmation; the in-app Coach: the athlete's own request naming the provider; `start_provider_refresh` never runs it over MCP | UI by rule | |
+| Syncs | Start a full Garmin or Wahoo resync | Anbindungen `POST /api/garmin/full-resync`, `POST /api/wahoo/full-resync` | — | confirmation; `start_provider_refresh` never runs it over MCP | UI by rule | |
 | Syncs | Check a provider connection | Anbindungen `POST /api/providers/{provider}/check`, `POST /api/nutrition/yazio/check` | — | read-only | UI only | |
 | Syncs | Switch the automatic metric export | Anbindungen `POST /api/metric-export/automatic` | — | consent per field; athlete decision #3960 | UI by rule | |
 | Settings | Switch a notification type on or off | App `POST /api/push/preferences` | — | athlete decision #3960 | UI by rule | |

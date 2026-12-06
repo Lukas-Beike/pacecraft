@@ -10,8 +10,7 @@ records: current weight and body fat, `body_records.py`),
 `weather/` (weather/cache), `push/` (Web Push notifications), `app/`
 (application context and composition),
 and `canonical/` (stdlib-only vocabulary/records).
-Cross-cutting owners: `config.py`, `privacy.py`, `settings.py`,
-`change_history.py`, `observability.py`, `errors.py`, `pagination.py`,
+Cross-cutting owners: `config.py`, `privacy.py`, `change_history.py`, `observability.py`, `errors.py`, `pagination.py`,
 `provider_credentials.py`. Extend a cohesive owner first.
 
 Domain services own use-case orchestration and

@@ -113,7 +113,7 @@ that a lookup or web search returned in the last hour, scaled to the product's
 basis; otherwise the item is rejected. A value above the basis in grams, or with
 more energy than pure fat, is rejected for every origin.
 Filling two or more products is a bulk change: the Coach asks first and needs
-your yes. The turn's change line in the chat lists each product, field, value and origin, and
+your yes. The turn's change line lists each product, field, value and origin, and
 undo of the turn empties exactly those fields again (change history entity
 `food_database_entry` for stored database foods).
 For the Coach, matches carry the origin `data_origin` (`live`,
@@ -213,13 +213,6 @@ density.
 
 When a barcode matches, the product form appears directly below it. Available values for sugar, fiber and salt are taken over; missing values stay empty. Only saving creates the product locally.
 
-A photo of the nutrition table is size-limited and transmitted only temporarily to the
-provider of the selected Coach model (OpenAI or Claude). The API returns a
-structured, editable proposal; image data, provider responses and
-unconfirmed values are not stored in the product library. Name,
-reference amount and recognized nutrient values must be reviewed before saving.
-The handover of a camera photo by Android/Chromium has not yet been verified on a real
-Android device.
 When an intake is recorded, the server calculates the values from the local
 product and stores an immutable nutrient snapshot in the diary;
 later product changes do not change earlier entries.

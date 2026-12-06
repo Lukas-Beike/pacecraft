@@ -764,33 +764,9 @@
     },
     {
       "tool": "mypy",
-      "path": "backend/providers/state.py",
-      "code": "attr-defined",
-      "message_sha256": "3a17d588b9c9c9fbb0d4ac165188b70312d06fdeacbfa85c91ed8e129132fc70"
-    },
-    {
-      "tool": "mypy",
       "path": "tests/test_server_composition_architecture.py",
       "code": "attr-defined",
       "message_sha256": "48817743dc3963ca62b240b8f252a193b62d5fb0d8f8638ae1c45e9071742fbe"
-    },
-    {
-      "tool": "mypy",
-      "path": "backend/providers/state.py",
-      "code": "attr-defined",
-      "message_sha256": "49e175295e507496fe654c7a26e50d9783a4638ec61b41112f936d2c9b61422c"
-    },
-    {
-      "tool": "mypy",
-      "path": "backend/providers/state.py",
-      "code": "attr-defined",
-      "message_sha256": "4aa577f73fdb15e49318c743f72cbccccd37c2be7e35f7dc457ab689b438c014"
-    },
-    {
-      "tool": "mypy",
-      "path": "backend/providers/state.py",
-      "code": "attr-defined",
-      "message_sha256": "5a55aeaafa33071da3a81b8596a9fccf3d3f2856f40f402cc8691b8257a7c409"
     },
     {
       "tool": "mypy",
@@ -969,12 +945,6 @@
     {
       "tool": "format",
       "path": "tests/test_weather_competition_forecast.py",
-      "code": "format",
-      "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
-    },
-    {
-      "tool": "format",
-      "path": "tests/test_workout_library_export.py",
       "code": "format",
       "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
     },
@@ -1837,12 +1807,12 @@
     "percent_covered": 93.54855670645145
   },
   "instruction_words": {
-    "AGENTS.md": 2042,
+    "AGENTS.md": 1986,
     ".github/AGENTS.md": 286,
-    "backend/AGENTS.md": 230,
+    "backend/AGENTS.md": 228,
     "e2e/AGENTS.md": 183,
     "public/AGENTS.md": 466,
-    "tests/AGENTS.md": 540,
+    "tests/AGENTS.md": 483,
     ".agents/skills/code-review/SKILL.md": 893,
     ".agents/skills/deliver-issue/SKILL.md": 1547,
     ".agents/skills/next-issue/SKILL.md": 486,
@@ -1894,7 +1864,7 @@
     ".agents/skills/pacecraft-status-snapshot/SKILL.md": 162,
     ".agents/skills/pacecraft-ui-design/SKILL.md": 744,
     ".agents/skills/pacecraft-ui-walk/SKILL.md": 1153,
-    ".agents/skills/pacecraft-validation/SKILL.md": 1109,
+    ".agents/skills/pacecraft-validation/SKILL.md": 1080,
     ".agents/skills/pacecraft-worktree-prune/SKILL.md": 256,
     ".agents/skills/pr/SKILL.md": 2012
   }
