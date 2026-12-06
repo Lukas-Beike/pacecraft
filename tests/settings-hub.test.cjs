@@ -57,7 +57,7 @@ test("Garmin names the Personal API key and the SDK login in words", () => {
 });
 
 function profileSummaries(profile) {
-  const context = extractFunctions("views.js", ["PROFILE_SPORT_LABELS", "profileSportsLabel", "PROFILE_TRAINING_MODEL_LABELS", "PROFILE_SUMMARY_EMPTY", "PROFILE_SUMMARY_GOALS_LENGTH", "profileGoalsLine", "profilePreferencesLine", "profileSummaries"]);
+  const context = extractFunctions("views.js", ["PROFILE_SPORT_LABELS", "profileSportsLabel", "PROFILE_TRAINING_MODEL_LABELS", "PROFILE_SUMMARY_EMPTY", "PROFILE_SUMMARY_GOALS_LENGTH", "profileGoalsLine", "profilePreferencesLine", "profileSleepTarget", "profileSummaries"]);
   return JSON.parse(JSON.stringify(context.profileSummaries(profile)));
 }
 
@@ -81,6 +81,15 @@ test("each profile section summarises itself in one line", () => {
     profileTrainingSummary: "Polarisiert · 2 Präferenzen",
   });
   assert.equal("profileSourcesSummary" in summaries, false);
+});
+
+test("the sleep target reads in the app's duration style, not as decimal hours", () => {
+  const summary = (hours) => profileSummaries({ name: "Ada", sleep_target_hours: hours }).profileSummary;
+  assert.equal(summary("7.5"), "Ada · Schlafziel 7 h 30 min");
+  assert.equal(summary(8), "Ada · Schlafziel 8 h");
+  assert.equal(summary("6.25"), "Ada · Schlafziel 6 h 15 min");
+  // No or an unusable target names none.
+  for (const none of ["", null, undefined, 0, "x"]) assert.equal(summary(none), "Ada");
 });
 
 test("an empty profile says so in every section", () => {
