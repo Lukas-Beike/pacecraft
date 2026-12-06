@@ -1267,9 +1267,12 @@ class GarminSyncStateService:
         return value if isinstance(value, dict) else {}
 
     def _track_threshold_reads(self, payload: dict[str, Any]) -> None:
-        """Count syncs in a row whose SDK threshold reads failed; a read resets."""
+        """Count syncs in a row whose SDK threshold reads failed; a read resets.
+        A read the rate-limit wait held back made no request: it counts for neither (#4760)."""
         failed = any(
-            isinstance(entry, dict) and entry.get("source") in SDK_THRESHOLD_SOURCES
+            isinstance(entry, dict)
+            and entry.get("source") in SDK_THRESHOLD_SOURCES
+            and not entry.get("skipped")
             for entry in payload.get("errors") or ()
         )
         if failed:

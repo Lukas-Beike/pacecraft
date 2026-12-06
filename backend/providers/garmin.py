@@ -699,15 +699,15 @@ def _add_error(
     warn: WarningLogger | None,
 ) -> None:
     message = redact(str(exc))[:500]
-    entry = {"source": source, "message": message}
+    entry: dict[str, Any] = {"source": source, "message": message}
     # A rate limit (HTTP 429) is named, so the refresh waits instead of asking for the athlete (#4735).
     if capability_failure_class(exc) == RATE_LIMITED:
         entry["error_code"] = RATE_LIMITED
         # A source the ladder held back is named once, not for every day it skipped (#4760).
-        if isinstance(exc, GarminRateLimitSkipped) and any(
-            error.get("source") == source for error in payload["errors"]
-        ):
-            return
+        if isinstance(exc, GarminRateLimitSkipped):
+            if any(error.get("source") == source for error in payload["errors"]):
+                return
+            entry["skipped"] = True
     payload["errors"].append(entry)
     if warn:
         warn(source, message, exc)

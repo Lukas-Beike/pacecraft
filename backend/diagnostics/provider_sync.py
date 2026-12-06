@@ -20,12 +20,19 @@ def summarize_garmin_errors(entries: Any) -> dict[str, Any]:
     by_source: dict[str, int] = {}
     by_code: dict[str, int] = {}
     kept = [entry for entry in entries or () if isinstance(entry, dict)]
+    skipped = sum(1 for entry in kept if entry.get("skipped") is True)
     for entry in kept:
         source = _word(entry.get("source"))
         by_source[source] = by_source.get(source, 0) + 1
         code = _word(entry.get("error_code") or "unclassified")
         by_code[code] = by_code.get(code, 0) + 1
-    return {"total": len(kept), "by_source": by_source, "by_code": by_code}
+    return {
+        "total": len(kept),
+        # Sources the rate-limit wait held back without a request (#4760).
+        "skipped": skipped,
+        "by_source": by_source,
+        "by_code": by_code,
+    }
 
 
 def _word(value: Any) -> str:

@@ -998,6 +998,7 @@ class ProdChecksTests(unittest.TestCase):
                     {"source": "activities", "message": "again"},
                     {"source": "hrv", "message": "x"},
                     {"source": "Bad Source!", "message": "y"},
+                    {"source": "weight", "message": "z", "error_code": "rate_limited", "skipped": True},
                     "not an entry",
                 ]
             )
@@ -1005,12 +1006,14 @@ class ProdChecksTests(unittest.TestCase):
         self.assertEqual(
             prod_diagnostics.section_lines(report, "garmin_errors"),
             [
-                ("info", "garmin_errors.by_code.rate_limited 1"),
+                ("info", "garmin_errors.by_code.rate_limited 2"),
                 ("info", "garmin_errors.by_code.unclassified 3"),
                 ("info", "garmin_errors.by_source.activities 2"),
                 ("info", "garmin_errors.by_source.hrv 1"),
                 ("info", "garmin_errors.by_source.other 1"),
-                ("info", "garmin_errors.total 4"),
+                ("info", "garmin_errors.by_source.weight 1"),
+                ("info", "garmin_errors.skipped 1"),
+                ("info", "garmin_errors.total 5"),
             ],
         )
 

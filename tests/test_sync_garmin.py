@@ -461,6 +461,11 @@ class GarminSyncStateServiceTests(unittest.TestCase):
         )
         self.service._track_threshold_reads({"errors": [], "cycling_ftp": {}})
         self.assertIsNone(self.service.sdk_threshold_failure())
+        # A read the rate-limit wait held back made no request (#4760).
+        held = {"errors": [{"source": "cycling_ftp", "message": "x", "skipped": True}]}
+        for _ in range(3):
+            self.service._track_threshold_reads(held)
+        self.assertIsNone(self.service.sdk_threshold_failure())
         for _ in range(3):
             self.service._track_threshold_reads(failed)
         self.assertEqual(
@@ -1007,6 +1012,8 @@ class GarminSyncStateServiceTests(unittest.TestCase):
             {"daily_stats", "resting_hr", "training_status", "weight"} <= set(errors)
         )
         self.assertEqual(len(errors), len(payload["errors"]))
+        self.assertNotIn("skipped", errors["daily_stats"])
+        self.assertTrue(errors["weight"]["skipped"])
         self.assertTrue(
             all(error["error_code"] == "rate_limited" for error in errors.values())
         )
