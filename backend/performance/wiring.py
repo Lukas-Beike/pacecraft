@@ -39,6 +39,7 @@ from backend.db.manager import kept_until_change
 from backend.db.repositories import CheckinRepository, ProfileRepository
 from backend.performance import step_test
 from backend.performance.activity_read_service import ActivityAnalysisReadService
+from backend.performance.canonical_detail import DetailCompletenessReader
 from backend.performance.canonical_inputs import CanonicalPerformanceSource
 from backend.performance.first_threshold_service import FirstThresholdService
 from backend.performance.mean_max_curve import SessionCurveReader
@@ -491,6 +492,7 @@ def build_activity_reads(
     refreshable_providers: Callable[[], Iterable[str]],
     planned_units: Callable[[], Any] | None = None,
     unit_thresholds: Callable[[], Any] | None = None,
+    detail_completeness: Callable[[], DetailCompletenessReader] | None = None,
 ) -> ActivityReadServices:
     """Fresh activity read services over the canonical read state of the context.
 
@@ -534,6 +536,9 @@ def build_activity_reads(
             step_test_templates=lambda: step_test.template_ids(
                 ctx.planning.workout_library().list(1000, include_archived=True)
             ),
+            detail_completeness=None
+            if detail_completeness is None
+            else detail_completeness(),
         )
 
     return ActivityReadServices(activity_read)

@@ -33,6 +33,7 @@ from backend.errors import AppError
 from backend.performance import step_test
 from backend.performance.canonical_detail import (
     CanonicalDetailReader,
+    DetailCompletenessReader,
     RefreshableProviders,
     SessionRecordReader,
 )
@@ -91,7 +92,9 @@ class ActivityAnalysisReadService(ActivityReadService):
         planned_units: Callable[[], Any] | None = None,
         unit_thresholds: Callable[[], Any] | None = None,
         step_test_templates: Callable[[], Collection[str]] = frozenset,
+        detail_completeness: DetailCompletenessReader | None = None,
     ) -> None:
+        self._detail_completeness = detail_completeness
         super().__init__(
             database_manager,
             summaries,
@@ -471,6 +474,7 @@ class ActivityAnalysisReadService(ActivityReadService):
             ),
             zone=ZoneInfo(timezone_name(profile.get("timezone"))),
             zone_settings=self._zone_settings_reader(profile),
+            completeness=self._detail_completeness,
         )
         with self._database_manager.read_snapshot() as db:
             document = reader.read(db, normalized_id)

@@ -239,6 +239,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "garmin",
                 "provider_freshness",
                 "garmin_errors",
+                "garmin_detail_pending",
                 "external_calendar",
                 "morning_checkin",
                 "database",
@@ -463,8 +464,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # remembered exercises, and the automatic send its state and the units
         # removed on purpose (#4456); the dated LT1 reads its rows (#4523); the
         # SQLite and SQLCipher versions add two (#4571); the active sessions in
-        # all, the last year and the last 12 weeks add three (#4623).
-        self.assertEqual(len(self.db.queries), 64)
+        # all, the last year and the last 12 weeks add three (#4623); the new Garmin
+        # activities with incomplete details add two (#4755).
+        self.assertEqual(len(self.db.queries), 66)
         self.assertEqual(
             [query.rsplit("FROM ", 1)[1] for query in count_queries],
             [
@@ -510,8 +512,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # Garmin store its state, one more (#4135). The automatic Coach turns
         # read their counts, one more (#4274). The MCP credentials per level
         # (#4519), one more. The LT1 copy and the cap origin backfill states,
-        # two more (#4523).
-        self.assertEqual(self.key_values.get.call_count, 28)
+        # two more (#4523). The new Garmin activities with incomplete details read the
+        # backfill state, one more (#4755).
+        self.assertEqual(self.key_values.get.call_count, 29)
 
     def test_storage_and_recovery_copies_are_sizes_and_ages_only(self):
         # Stat only: sizes, free space and the newest copy's age; no name or path.

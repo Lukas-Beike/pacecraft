@@ -374,6 +374,8 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
         r"status|batches|providers\.(garmin|wahoo|intervals)\."
         r"(skipped_invalid|duplicates|reprojected|retired|added)"
     ),
+    # New or changed Garmin activities with incomplete details, and the age of the oldest (#4755).
+    "garmin_detail_pending": re.compile(r"incomplete|oldest_hours|retry_in_hours"),
     # Window records the next detail mapper bump downloads again (#2220).
     "mapper_replay": re.compile(
         r"status|garmin\.(window_days|pending|passed_over(_empty|_retries)?|records"

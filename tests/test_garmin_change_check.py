@@ -338,7 +338,9 @@ class GarminChangeCheckTests(unittest.TestCase):
         self,
     ) -> None:
         self.keyed = False
-        policy = GarminSchedulePolicy(Mock(), 2, None, self.check)
+        garmin = Mock()
+        garmin.details_retry_due.return_value = False
+        policy = GarminSchedulePolicy(garmin, 2, None, self.check)
 
         self.assertTrue(self.check.morning_due())
         self.assertTrue(policy.refresh_due(lambda: True))

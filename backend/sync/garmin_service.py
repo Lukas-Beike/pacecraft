@@ -1451,6 +1451,7 @@ class GarminSyncService:
             [threading.Event | None], dict[str, Any] | None
         ]
         | None = None,
+        activity_detail_retry_due: Callable[[], bool] | None = None,
     ) -> None:
         self._source = source
         self._payload_service = payload_service
@@ -1461,6 +1462,13 @@ class GarminSyncService:
         self._lifecycle_state = lifecycle_state
         self._metric_export = metric_export
         self._activity_detail_backfill = activity_detail_backfill
+        self._activity_detail_retry_due = activity_detail_retry_due
+
+    def details_retry_due(self) -> bool:
+        """Whether new activities a rate limit left without details are due again (#4755)."""
+        return bool(
+            self._activity_detail_retry_due and self._activity_detail_retry_due()
+        )
 
     def running(self) -> bool:
         return self._coordination.running()
@@ -1682,7 +1690,8 @@ class GarminSyncService:
             self._activity_detail_backfill is not None
             and source != "fixture"
             and end_date is None
-            and result.get("status") == "ok"
+            # A partial sync stored the activities it read; their details come now too (#4755).
+            and result.get("status") in {"ok", "partial"}
             and not (cancel_event is not None and cancel_event.is_set())
         ):
             self._backfill_activity_details(

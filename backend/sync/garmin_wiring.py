@@ -358,6 +358,7 @@ def build_garmin(
             ),
             metric_export=metric_export,
             activity_detail_backfill=activity_detail_service().backfill,
+            activity_detail_retry_due=activity_detail_service().retry_due,
         )
 
     def activity_detail_service() -> GarminActivityDetailService:
@@ -379,6 +380,7 @@ def build_garmin(
             key_values=ctx.key_values,
             capability_allowed=sync_state_service().capability_allowed,
             last_rate_limit=sync_state_service().last_rate_limit,
+            rate_limit_until=sync_state_service().rate_limit_until,
         )
 
     def targeted_refresh_service() -> GarminTargetedRefreshService:

@@ -446,7 +446,34 @@ class GarminSyncServiceTests(unittest.TestCase):
         self.assertEqual(self.writer.calls[-1][1:4], ("completed", "complete", 100))
         self.assertFalse(self.lock.locked())
 
-    def test_backfill_is_skipped_for_fixture_historical_partial_and_cancelled_syncs(
+    def test_a_partial_sync_loads_the_details_of_the_activities_it_stored(self):
+        # #4755: new activities come with their details in the same run, whatever else
+        # of the sync stayed partial; a failed sync stores nothing and loads nothing.
+        counts = {"status": "completed", "fetched": 1}
+        backfill = Mock(return_value=counts)
+        partial = _StateService()
+        partial.persist_payload = Mock(return_value={"status": "partial"})
+
+        result = self.make_service(
+            activity_detail_backfill=backfill, state=partial
+        ).sync()
+
+        backfill.assert_called_once()
+        self.assertEqual(result["activity_details"], counts)
+        failed = Mock(return_value={"status": "completed"})
+        error = _StateService()
+        error.persist_payload = Mock(return_value={"status": "error"})
+        self.make_service(activity_detail_backfill=failed, state=error).sync()
+        failed.assert_not_called()
+
+    def test_details_retry_due_asks_the_detail_service(self):
+        service = self.make_service()
+        self.assertFalse(service.details_retry_due())
+        service = self.make_service()
+        service._activity_detail_retry_due = lambda: True
+        self.assertTrue(service.details_retry_due())
+
+    def test_backfill_is_skipped_for_fixture_historical_and_cancelled_syncs(
         self,
     ):
         backfill = Mock(return_value={"status": "completed"})
@@ -457,9 +484,6 @@ class GarminSyncServiceTests(unittest.TestCase):
         self.make_service(activity_detail_backfill=backfill).sync(
             end_date=date(2026, 9, 20)
         )
-        partial = _StateService()
-        partial.persist_payload = Mock(return_value={"status": "partial"})
-        self.make_service(activity_detail_backfill=backfill, state=partial).sync()
         backfill.assert_not_called()
 
         event = threading.Event()

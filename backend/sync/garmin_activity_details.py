@@ -73,6 +73,10 @@ from backend.providers.garmin_activity_detail_mapping import (
     MAPPER_VERSION,
     map_garmin_activity_detail,
 )
+from backend.providers.garmin_capability import (
+    GARMIN_RATE_LIMIT_UNTIL_KEY,
+    RATE_LIMIT_BACKOFF_SECONDS,
+)
 from backend.sync.garmin import GARMIN_CAPABILITY_PAUSE_SECONDS
 from backend.sync.provider_table import GARMIN_NOT_CONFIGURED_MESSAGE
 from backend.sync.refresh import sync_job_error_class
@@ -128,7 +132,10 @@ class _ReplayBudget:
 
 @dataclass(frozen=True)
 class _BackfillState:
+    # Until when a 429 keeps the replays back (24 hours; new activities follow the ladder instead).
     paused_until: datetime | None = None
+    # When a rate-limited fetch of new activities is tried again on its own (#4755).
+    fresh_retry_at: datetime | None = None
     empty: dict[str, str] = field(default_factory=dict)
     # Activity id -> (summary hash, incomplete fetch attempts for that summary).
     retry: dict[str, tuple[str, int]] = field(default_factory=dict)
@@ -150,6 +157,8 @@ class _BatchOutcome:
     replay_done: int = 0
     replayed: int = 0
     paused_until: datetime | None = None
+    # A 429 that hit a new or changed activity: it is read again at the ladder time (#4755).
+    limited_fresh: bool = False
 
 
 def normalize_activity_id(value: Any) -> str:
@@ -173,6 +182,7 @@ class GarminActivityDetailService:
         key_values: Any | None = None,
         capability_allowed: Callable[[str], bool] | None = None,
         last_rate_limit: Callable[[], datetime | None] | None = None,
+        rate_limit_until: Callable[[], datetime | None] | None = None,
     ) -> None:
         self._database_manager = database_manager
         self._reader = reader
@@ -183,6 +193,8 @@ class GarminActivityDetailService:
         self._capability_allowed = capability_allowed
         # The last Garmin 429 of any call, also one of a sync that skipped the backfill.
         self._last_rate_limit = last_rate_limit
+        # Until when the rate-limit ladder (#4748) keeps every Garmin read waiting.
+        self._rate_limit_until = rate_limit_until
 
     def refresh(self, activity_id: str) -> dict[str, Any]:
         requested = normalize_activity_id(activity_id)
@@ -266,44 +278,90 @@ class GarminActivityDetailService:
         )
         fresh = [item for item in pending if not item["replay"]]
         replays = [item for item in pending if item["replay"]] if REPLAY_ENABLED else []
-        replay, paused_until = _in_force(
+        # The 24-hour pause after a 429 keeps only the replays back; new and changed
+        # activities follow the rate-limit ladder and are read as soon as it allows (#4755).
+        replay, replay_pause = _in_force(
             state,
             now,
             self._last_rate_limit() if self._last_rate_limit else None,
         )
-        if paused_until is not None or not self._detail_capabilities_allowed():
+        ladder = self._ladder_end()
+        if ladder is not None or not self._detail_capabilities_allowed():
+            # The reads wait: new activities until the ladder step ends (their own retry).
+            retry_at = ladder if fresh else None
             self._save_backfill_state(
-                paused_until=paused_until, empty=empty, retry=retry, replay=replay
+                paused_until=replay_pause,
+                empty=empty,
+                retry=retry,
+                replay=replay,
+                fresh_retry_at=retry_at,
             )
             return _backfill_result(
-                "paused", remaining=len(fresh), replay_remaining=len(replays)
+                "paused",
+                remaining=len(fresh),
+                replay_remaining=len(replays),
+                retry_at=retry_at,
             )
         # New and changed activities first; replays follow within today's budget.
-        batch = fresh[:BACKFILL_BATCH_SIZE] + replays[: replay.per_refresh]
+        batch = fresh[:BACKFILL_BATCH_SIZE] + _replay_batch(
+            replays, replay, replay_pause
+        )
         if not batch:
             self._save_backfill_state(
-                paused_until=None, empty=empty, retry=retry, replay=replay
+                paused_until=replay_pause, empty=empty, retry=retry, replay=replay
             )
-            return _backfill_result("completed", replay_remaining=len(replays))
+            return _backfill_result(
+                _idle_status(replays, replay_pause), replay_remaining=len(replays)
+            )
 
-        outcome = _BatchOutcome(empty=empty, retry=retry, replay=replay)
+        # The replays' pause in force stays stored while a batch of new activities runs.
+        outcome = _BatchOutcome(
+            empty=empty, retry=retry, replay=replay, paused_until=replay_pause
+        )
         self._fetch_batch(batch, outcome, cancel_event)
         if outcome.status == "completed" and _is_set(cancel_event):
             outcome.status = "cancelled"
+        remaining = len(fresh) - outcome.done
+        # Only a 429 that hit a new activity schedules the retry; a replay's 429 leaves the rest
+        # of the new activities to the next regular run.
+        retry_at = self._fresh_retry_at(outcome, outcome.limited_fresh)
         self._save_backfill_state(
             paused_until=outcome.paused_until,
             empty=outcome.empty,
             retry=outcome.retry,
             replay=outcome.replay,
+            fresh_retry_at=retry_at,
         )
         return _backfill_result(
             outcome.status,
             fetched=outcome.fetched,
             empty=outcome.marked,
-            remaining=len(fresh) - outcome.done,
+            remaining=remaining,
             replayed=outcome.replayed,
             replay_remaining=len(replays) - outcome.replay_done,
+            retry_at=retry_at,
         )
+
+    def _ladder_end(self) -> datetime | None:
+        """Until when the rate-limit ladder keeps every Garmin read waiting, or None."""
+        return None if self._rate_limit_until is None else self._rate_limit_until()
+
+    def _fresh_retry_at(self, outcome: _BatchOutcome, fresh: bool) -> datetime | None:
+        """When new activities a rate limit cut short are read again: the end of the
+        ladder step the limit set (or its first step); None without a rate limit or
+        without new activities in the batch."""
+        if outcome.status != "rate_limited" or not fresh:
+            return None
+        return self._ladder_end() or _aware(self._utc_now()) + timedelta(
+            seconds=RATE_LIMIT_BACKOFF_SECONDS[0]
+        )
+
+    def retry_due(self) -> bool:
+        """Whether new activities a rate limit left are due for their own retry (#4755)."""
+        if self._key_values is None:
+            return False
+        retry_at = self._load_backfill_state().fresh_retry_at
+        return retry_at is not None and retry_at <= _aware(self._utc_now())
 
     def _pending_candidates(
         self, state: _BackfillState, *, since: datetime
@@ -358,6 +416,9 @@ class GarminActivityDetailService:
                     _aware(self._utc_now()) + BACKFILL_RATE_LIMIT_PAUSE
                 )
                 outcome.status = "rate_limited"
+                outcome.limited_fresh = (
+                    not storing and seen < len(batch) and not batch[seen]["replay"]
+                )
                 _note_replay_error(outcome, rate_limited=True)
             else:
                 outcome.status = "failed"
@@ -407,9 +468,9 @@ class GarminActivityDetailService:
         # Malformed parts are dropped by the mapper, so they count like failures.
         failed = _failed(collected) or bool(mapped.issues)
         retry = dict(outcome.retry)
-        if collected.get("skipped") and not failed:
-            # Paused parts are no attempt: keep the activity a candidate without
-            # spending its retries, so it is fetched again once the pause ends.
+        if _is_no_attempt(collected, candidate, bool(mapped.issues)):
+            # Paused or rate-limited parts are no attempt: keep the activity a candidate
+            # without spending its retries, so it is fetched again once the wait ends.
             _keep_candidate(retry, provider_activity_id, candidate["summary_sha256"])
         else:
             _note_attempt(
@@ -424,7 +485,12 @@ class GarminActivityDetailService:
             provider_activity_id,
             mapped,
             now=observed,
-            backfill_state=(outcome.empty, retry, outcome.replay),
+            backfill_state=(
+                outcome.empty,
+                retry,
+                outcome.replay,
+                outcome.paused_until,
+            ),
             keep_file_sets=keep_file_sets,
         )
         if stored:
@@ -437,6 +503,7 @@ class GarminActivityDetailService:
             # Keep the parts that arrived, then stop until the pause ends.
             outcome.paused_until = _aware(observed) + BACKFILL_RATE_LIMIT_PAUSE
             outcome.status = "rate_limited"
+            outcome.limited_fresh = not candidate["replay"]
             return False
         if mapped.records:
             if not stored:
@@ -459,7 +526,13 @@ class GarminActivityDetailService:
         *,
         now: str,
         backfill_state: (
-            tuple[dict[str, str], dict[str, tuple[str, int]], _ReplayBudget] | None
+            tuple[
+                dict[str, str],
+                dict[str, tuple[str, int]],
+                _ReplayBudget,
+                datetime | None,
+            ]
+            | None
         ) = None,
         keep_file_sets: bool = False,
     ) -> bool:
@@ -502,12 +575,15 @@ class GarminActivityDetailService:
                 )
             self._count_fallback(db, len(fallback), kept=keep_file_sets)
             if backfill_state is not None:
-                empty, retry, replay = backfill_state
+                empty, retry, replay, paused_until = backfill_state
                 self._backfill_key_values().set(
                     db,
                     BACKFILL_STATE_KEY,
                     _encode_backfill_state(
-                        paused_until=None, empty=empty, retry=retry, replay=replay
+                        paused_until=paused_until,
+                        empty=empty,
+                        retry=retry,
+                        replay=replay,
                     ),
                 )
         return True
@@ -570,6 +646,7 @@ class GarminActivityDetailService:
         empty: dict[str, str],
         retry: dict[str, tuple[str, int]],
         replay: _ReplayBudget,
+        fresh_retry_at: datetime | None = None,
     ) -> None:
         key_values = self._backfill_key_values()
         with self._database_manager.unit_of_work() as db:
@@ -577,7 +654,11 @@ class GarminActivityDetailService:
                 db,
                 BACKFILL_STATE_KEY,
                 _encode_backfill_state(
-                    paused_until=paused_until, empty=empty, retry=retry, replay=replay
+                    paused_until=paused_until,
+                    empty=empty,
+                    retry=retry,
+                    replay=replay,
+                    fresh_retry_at=fresh_retry_at,
                 ),
             )
 
@@ -588,6 +669,7 @@ def _encode_backfill_state(
     empty: dict[str, str],
     retry: dict[str, tuple[str, int]],
     replay: _ReplayBudget,
+    fresh_retry_at: datetime | None = None,
 ) -> str:
     # Empty marks and retries hold for the mapper that made them (#2220).
     stored: dict[str, Any] = {
@@ -608,6 +690,8 @@ def _encode_backfill_state(
         }
     if paused_until is not None:
         stored["paused_until"] = paused_until.isoformat()
+    if fresh_retry_at is not None:
+        stored["fresh_retry_at"] = fresh_retry_at.isoformat()
     return json.dumps(stored, sort_keys=True)
 
 
@@ -734,6 +818,100 @@ def _window_pending(
         )
     ]
     return pending, empty, retry
+
+
+# The kinds a Garmin activity's detail sets hold; a strength session adds its exercise sets.
+_EXPECTED_KINDS: Final = ("streams", "laps")
+
+
+def detail_completeness(
+    db: Any,
+    key_values: Any,
+    provider_activity_id: str,
+    *,
+    now: datetime,
+) -> dict[str, Any]:
+    """Whether the details of one Garmin activity are complete, the kinds still
+    missing and when the next automatic try is (#4755).
+
+    Incomplete is a new or changed activity the backfill still has to fetch (not
+    one marked empty or passed over after its retries, and not a replay, whose sets
+    exist). ``next_try_at`` is the end of the rate-limit step that holds the reads,
+    or the stored retry time; None means the next Garmin sync reads them.
+    """
+    state = _parse_backfill_state(key_values.get(db, BACKFILL_STATE_KEY))
+    attempts = state.retry.get(provider_activity_id)
+    rows = activity_detail_backfill_candidates(
+        db,
+        GARMIN_ID,
+        ACTIVITY_RECORD_KIND,
+        since=now - BACKFILL_WINDOW,
+        limit=1,
+        mapper_version=MAPPER_VERSION,
+        retry_ids=[provider_activity_id]
+        if attempts is not None and attempts[1] < BACKFILL_RETRY_ATTEMPTS
+        else [],
+        only=provider_activity_id,
+    )
+    pending = [
+        item
+        for item in rows
+        if not item["replay"]
+        and state.empty.get(provider_activity_id) != item["summary_sha256"]
+        and not _retries_exhausted(attempts, item["summary_sha256"])
+    ]
+    if not pending:
+        return {"complete": True, "missing": [], "next_try_at": None}
+    stored = {
+        item.detail.kind.value
+        for item in detail_sets_for(db, GARMIN_ID, provider_activity_id)
+    }
+    strength = bool(strength_record_ids(db, GARMIN_ID, (provider_activity_id,)))
+    expected = (*_EXPECTED_KINDS, "strength_sets") if strength else _EXPECTED_KINDS
+    # The end of the rate-limit step in force (read in this snapshot) or the stored retry time.
+    ladder = _parse_time(key_values.get(db, GARMIN_RATE_LIMIT_UNTIL_KEY))
+    retry_at = max(
+        (
+            value
+            for value in (ladder, state.fresh_retry_at)
+            if value is not None and value > now
+        ),
+        default=None,
+    )
+    return {
+        "complete": False,
+        "missing": [kind for kind in expected if kind not in stored],
+        "next_try_at": None if retry_at is None else retry_at.isoformat(),
+    }
+
+
+def detail_pending_counts(db: Any, key_values: Any, now: datetime) -> dict[str, Any]:
+    """New or changed Garmin activities whose details are still incomplete, and
+    how many hours ago the oldest of them started; counts and hours only (#4755)."""
+    state = _parse_backfill_state(key_values.get(db, BACKFILL_STATE_KEY))
+    pending, _empty, _retry = _window_pending(
+        db, state, since=now - BACKFILL_WINDOW, mapper_version=MAPPER_VERSION
+    )
+    fresh = [item for item in pending if not item["replay"]]
+    started = [_parse_time(_utc_text(item["started_at"])) for item in fresh]
+    ages = [(now - value).total_seconds() / 3600 for value in started if value]
+    return {
+        "incomplete": len(fresh),
+        "oldest_hours": round(max(ages), 1) if ages else None,
+        "retry_in_hours": _hours_until(state.fresh_retry_at, now),
+    }
+
+
+def _utc_text(value: object) -> str:
+    """A stored start time as an aware ISO text (a naive one is UTC)."""
+    text = str(value or "")
+    return text if _parse_time(text) is not None else text + "+00:00"
+
+
+def _hours_until(moment: datetime | None, now: datetime) -> float | None:
+    if moment is None:
+        return None
+    return round((moment - now).total_seconds() / 3600, 1)
 
 
 def detail_replay_size(db: Any, key_values: Any, now: datetime) -> dict[str, Any]:
@@ -906,6 +1084,7 @@ def _parse_backfill_state(raw: object) -> _BackfillState:
         retry = {key: (summary, 0) for key, (summary, _attempts) in retry.items()}
     return _BackfillState(
         paused_until=_parse_time(parsed.get("paused_until")),
+        fresh_retry_at=_parse_time(parsed.get("fresh_retry_at")),
         empty=empty,
         retry=retry,
         replay=_parse_replay(parsed.get("replay")),
@@ -1011,6 +1190,39 @@ def _failed(collected: Mapping[str, Any]) -> bool:
     return bool(collected.get("errors") or collected.get("rate_limited"))
 
 
+def _replay_batch(
+    replays: list[dict[str, Any]], replay: _ReplayBudget, pause: datetime | None
+) -> list[dict[str, Any]]:
+    """The replays today's budget allows; none while the 24-hour pause holds them."""
+    return replays[: replay.per_refresh] if pause is None else []
+
+
+def _idle_status(replays: list[dict[str, Any]], pause: datetime | None) -> str:
+    """Nothing to fetch: ``paused`` while the 24-hour pause holds replays back."""
+    return "paused" if pause is not None and replays else "completed"
+
+
+def _is_no_attempt(
+    collected: Mapping[str, Any], candidate: Mapping[str, Any], issues: bool
+) -> bool:
+    """True when a fetch only met a pause or a rate limit and failed otherwise in nothing.
+
+    A rate limit says nothing about a new activity: the ladder bounds the calls, so
+    it is no attempt (a replay keeps counting it, #4755).
+    """
+    # The reader files a rate-limited part as an error entry carrying the code.
+    errors = [
+        item
+        for item in collected.get("errors") or ()
+        if not (isinstance(item, dict) and item.get("error_code") == "rate_limited")
+    ]
+    if errors or issues:
+        return False
+    if collected.get("rate_limited"):
+        return not candidate["replay"]
+    return bool(collected.get("skipped"))
+
+
 def _keep_candidate(
     retry: dict[str, tuple[str, int]], provider_activity_id: str, summary_sha256: str
 ) -> None:
@@ -1067,8 +1279,9 @@ def _backfill_result(
     remaining: int = 0,
     replayed: int = 0,
     replay_remaining: int = 0,
+    retry_at: datetime | None = None,
 ) -> dict[str, Any]:
-    return {
+    result: dict[str, Any] = {
         "status": status,
         "fetched": fetched,
         "empty": empty,
@@ -1076,6 +1289,10 @@ def _backfill_result(
         "replayed": replayed,
         "replay_remaining": replay_remaining,
     }
+    if retry_at is not None:
+        # When the new activities left by a rate limit are read again on their own (#4755).
+        result["retry_at"] = retry_at.isoformat()
+    return result
 
 
 def _note_replay(

@@ -65,8 +65,13 @@ class _Garmin:
         self.end_date = end_date
         self.window_requests: list[int] = []
 
+    details_due = False
+
     def configured(self) -> bool:
         return self.is_configured
+
+    def details_retry_due(self) -> bool:
+        return self.details_due
 
     def automatic_sync_window(self, minimum_days: int) -> tuple[int, date | None]:
         self.window_requests.append(minimum_days)
@@ -184,6 +189,20 @@ class GarminSchedulePolicyTests(unittest.TestCase):
         self.assertTrue(policy.blocked())
         gate.end_reset()
         self.assertFalse(policy.blocked())
+
+    def test_new_activities_a_rate_limit_left_without_details_make_the_refresh_due(
+        self,
+    ) -> None:
+        # #4755: at the ladder time the refresh runs on its own, whatever the marker or check say.
+        garmin = _Garmin()
+        check = Mock(
+            active=Mock(return_value=True), refresh_due=Mock(return_value=False)
+        )
+        policy = GarminSchedulePolicy(cast(Any, garmin), 7, change_check=check)
+        self.assertFalse(policy.refresh_due(lambda: False))
+        garmin.details_due = True
+        self.assertTrue(policy.refresh_due(lambda: False))
+        check.refresh_due.assert_called_once()
 
     def test_during_a_refresh_only_an_active_change_check_reads_the_day(self) -> None:
         # #4507: without a Personal API key there is no light read to keep.

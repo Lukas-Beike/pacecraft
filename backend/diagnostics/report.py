@@ -83,6 +83,7 @@ from backend.sync.garmin import (
 )
 from backend.sync.garmin_activity_details import (
     detail_fallback_counts,
+    detail_pending_counts,
     detail_replay_size,
 )
 from backend.sync.garmin_body_push import summarize_body_push
@@ -647,6 +648,13 @@ class DiagnosticReportService:
                 "garmin_detail_fallback": section(
                     "garmin_detail_fallback",
                     lambda: detail_fallback_counts(db, key_values),
+                ),
+                # New or changed Garmin activities whose details are still incomplete (#4755).
+                "garmin_detail_pending": section(
+                    "garmin_detail_pending",
+                    lambda: detail_pending_counts(
+                        db, key_values, datetime.fromisoformat(deps.utc_now())
+                    ),
                 ),
                 # What the next detail mapper bump would download again (#2220).
                 "mapper_replay": section(

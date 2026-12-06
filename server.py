@@ -176,6 +176,7 @@ from backend.sync.flow_wiring import (
     build_selected_workout_sync,
     build_workout_library_sync,
 )
+from backend.sync.garmin_activity_details import detail_completeness
 from backend.sync.garmin_login import (
     GarminLoginService,
     GarminSecretRegistry,
@@ -469,6 +470,19 @@ ACTIVITY_READS = build_activity_reads(
     ),
     planned_units=lambda: APP.planning.planned_unit(),
     unit_thresholds=PLAN_GUARD.planned_unit_estimator,
+    # A Garmin session whose details are still being loaded says so (#4755).
+    detail_completeness=lambda: (
+        lambda db, provider, provider_activity_id: (
+            detail_completeness(
+                db,
+                APP.key_values,
+                provider_activity_id,
+                now=datetime.fromisoformat(runtime_clock.utc_now()),
+            )
+            if provider == GARMIN_ID
+            else None
+        )
+    ),
 )
 HISTORY = build_history(APP)
 BACKUP = build_backup(APP)
