@@ -30,9 +30,10 @@ OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 
 def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", *args],
-        cwd=root,
+    # A fixed git subcommand and revisions that revision_ok refuses to start with "-".
+    return subprocess.run(  # NOSONAR
+        ["git", *args],  # NOSONAR
+        cwd=root,  # NOSONAR
         capture_output=True,
         text=True,
         encoding="utf-8",
