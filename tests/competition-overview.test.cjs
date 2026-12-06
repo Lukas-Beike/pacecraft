@@ -279,7 +279,7 @@ test("race plan caffeine shows the proposal with the EFSA note, then the confirm
   assert.match(text, /Koffein/);
   assert.match(text, /60 min vor dem Start · 210 mg/);
   // The range stays in one piece: its spaces do not break.
-  assert.match(text, /140 min nach dem Start · 110 mg \(70–140 mg\)/);
+  assert.match(text, /140 min nach dem Start · 110 mg \(70⁠–⁠140 mg\)/);
   assert.match(proposed[1].descendants().find((node) => node.tag === "label").className, /chip/);
   assert.match(text, /Einzeldosen bis 200 mg gelten für gesunde Erwachsene als unbedenklich \(EFSA 2015\)/);
   assert.match(text, /Übernehmen/);
