@@ -82,7 +82,7 @@ module scans when it calls a scanning function: `os.walk(...)`,
 `pathlib`; a variable named `walk` or `ast.walk` is no scan (#3727).
 Every change also selects
 `test_line_endings` and `test_ai_docs_contract`, which check tracked files
-across the repository; a changed `backend/*.py` also selects
+across the repository; a changed Python file anywhere under `backend/` also selects
 `test_backend_layer_contracts` and `test_performance_method_cards` (#4706). The slow tooling modules
 `test_fixture_standard_data` and `test_ci_contracts` run under `--changed` only
 when their own inputs change (the fixture runtime under `e2e/` and the test

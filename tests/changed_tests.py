@@ -10,7 +10,8 @@ contract tests and ``mock.patch("backend...")`` targets that imports miss.
 A bare top-level directory name only counts in a module that iterates
 directories. A module whose literals name a changed data file under backend/
 counts as changed. Every change selects the REPOSITORY_WIDE checks of tracked
-files, and a changed backend/*.py the BACKEND_GUARDS (#4706). Imports reached
+files; a changed Python file anywhere under backend/ also selects the
+BACKEND_GUARDS (#4706). Imports reached
 only through ``server.py`` count only when ``server.py`` or a module under
 SERVER_WIRED_PATHS changed: app-wide tests then
 stay in CI unless they import the changed module another way. Changes under
@@ -105,7 +106,8 @@ WIRED_SUBJECTS = {
 REPOSITORY_WIDE = ("test_line_endings", "test_ai_docs_contract")
 # Cheap cross-cutting guards of the backend (a package cycle, a method module's
 # card pin) that no import of the changed module reaches: any changed
-# backend/*.py selects them, so a focused local run does not leave them to CI (#4706).
+# Python file under backend/ (any depth) selects them, so a focused local run
+# does not leave them to CI (#4706).
 BACKEND_GUARDS = ("test_backend_layer_contracts", "test_performance_method_cards")
 CHECKS_EVERY_FILE = "checks every tracked file"
 GUARDS_BACKEND = "guards every backend module"
