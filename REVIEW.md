@@ -135,6 +135,11 @@ flow rather than demanding unrelated changes or a repository-wide redesign.
   stale or unwrapped source.
 - Check feedback and undo paths that reverse a canonical change after a merge or
   reconciliation, and confirm they restore the value the reader actually sees.
+- A change that adds work to an existing GET route lists the route's callers
+  (`grep public/` for its path) and adds no expensive work to a route that a
+  list or calendar view reads once per item; such work becomes an opt-in
+  parameter or a route of its own (#4651 put the session report on
+  `GET /api/activities/{id}`, which the calendar reads per session: p50 62 s).
 
 ### Backend ownership and browser behavior
 
