@@ -95,6 +95,43 @@ class ProviderRetryHoldTests(unittest.TestCase):
         self.record("partial", minutes_ago=5, retry_in_minutes=45)
         self.assertFalse(self.hold.held("garmin"))
 
+    def test_a_rate_limited_partial_run_is_due_again_once_its_wait_is_over(
+        self,
+    ) -> None:
+        # #4766: the retry hold releases it, and only then it is due at once.
+        self.assertFalse(self.hold.retry_due("garmin"))
+        self.record("partial", error_code="rate_limited", retry_in_minutes=45)
+        self.assertFalse(self.hold.retry_due("garmin"))
+        # The newest row decides: one without a time left to wait is due.
+        self.record("partial", minutes_ago=20, error_code="rate_limited")
+        self.assertTrue(self.hold.retry_due("garmin"))
+        self.record("partial", minutes_ago=10, error_code="rate_limited")
+        self.assertTrue(self.hold.retry_due("garmin"))
+        self.record(
+            "partial", minutes_ago=5, error_code="rate_limited", retry_in_minutes=9
+        )
+        self.assertFalse(self.hold.retry_due("garmin"))
+
+    def test_only_a_rate_limited_partial_run_is_due_again(self) -> None:
+        for ago, status, code in (
+            (40, "success", None),
+            (30, "partial", None),
+            (20, "error", "rate_limited"),
+            (10, "error", "provider_error"),
+        ):
+            with self.subTest(status=status, code=code):
+                self.record(
+                    status, error_code=code, retry_in_minutes=-5, minutes_ago=ago
+                )
+                self.assertFalse(self.hold.retry_due("garmin"))
+        # A success after the limit ends it; a skipped attempt does not.
+        self.record("partial", error_code="rate_limited", minutes_ago=2)
+        self.record("skipped", minutes_ago=1)
+        self.assertTrue(self.hold.retry_due("garmin"))
+        self.assertFalse(self.hold.retry_due("wahoo"))
+        self.record("success", minutes_ago=0)
+        self.assertFalse(self.hold.retry_due("garmin"))
+
     def test_a_retry_time_in_the_past_releases_the_hold(self) -> None:
         self.record("error", error_code="provider_error", retry_in_minutes=-5)
 

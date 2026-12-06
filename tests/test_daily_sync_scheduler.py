@@ -267,6 +267,46 @@ class DailySyncSchedulerTests(unittest.TestCase):
                 self.assertEqual([], markers.checked)
                 self.assertEqual(due, bool(queue.jobs))
 
+    def test_a_rate_limited_run_whose_wait_is_over_is_queued_without_the_due_check(
+        self,
+    ):
+        # #4766: the Garmin change check decides only when nothing was announced.
+        class ChangeChecked:
+            asked = 0
+
+            def configured(self):
+                return True
+
+            def blocked(self):
+                return False
+
+            def refresh_due(self, marker_due):
+                self.asked += 1
+                return False
+
+            def refresh_payload(self, _trigger, reason):
+                return {"reason": reason}
+
+        for wait_over, held in ((True, False), (True, True), (False, False)):
+            with self.subTest(wait_over=wait_over, held=held):
+                policy = ChangeChecked()
+                queue = _Queue()
+                DailySyncScheduler(
+                    queue,
+                    _Markers(),
+                    MaintenanceGate(),
+                    config=DailySyncSchedulerConfig(
+                        auto_update_label="automatic refresh",
+                    ),
+                    schedule_policies={"garmin": policy},
+                    retry_held=lambda _provider, held=held: held,
+                    retry_due=lambda _provider, wait_over=wait_over: wait_over,
+                ).schedule()
+                self.assertEqual(wait_over and not held, bool(queue.jobs))
+                self.assertEqual(
+                    policy.asked, 0 if wait_over and not held else int(not held)
+                )
+
     def test_a_failing_due_check_skips_neither_later_providers_nor_morning_refresh(
         self,
     ):

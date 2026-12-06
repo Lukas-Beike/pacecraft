@@ -202,6 +202,7 @@ class SyncSchedulerBuilderTests(unittest.TestCase):
         self.ctx = Mock(name="context")
         self.weather = Mock(name="weather sync")
         self.retry_held = Mock(name="retry held")
+        self.retry_due = Mock(name="retry due")
         self.sleep = Mock(name="sleep")
         self.gates = (ProviderResyncGate("Garmin"), ProviderResyncGate("Wahoo"))
         self.services = scheduler_wiring.build_sync_schedulers(
@@ -211,6 +212,7 @@ class SyncSchedulerBuilderTests(unittest.TestCase):
             garmin_resync_gate=self.gates[0],
             wahoo_resync_gate=self.gates[1],
             retry_held=self.retry_held,
+            retry_due=self.retry_due,
             sleep=self.sleep,
         )
 
@@ -283,6 +285,7 @@ class SyncSchedulerBuilderTests(unittest.TestCase):
             ),
             schedule_policies=build.return_value,
             retry_held=self.retry_held,
+            retry_due=self.retry_due,
             backfill_resumer=resumer.return_value.resume,
         )
 

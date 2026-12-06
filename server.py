@@ -788,6 +788,7 @@ SYNC_SCHEDULERS: SyncSchedulerServices = build_sync_schedulers(
     garmin_resync_gate=GARMIN_RESYNC_GATE,
     wahoo_resync_gate=WAHOO_RESYNC_GATE,
     retry_held=PROVIDER_RETRY_HOLD.held,
+    retry_due=PROVIDER_RETRY_HOLD.retry_due,
 )
 
 SYNC_COMMANDS = build_sync_commands(
