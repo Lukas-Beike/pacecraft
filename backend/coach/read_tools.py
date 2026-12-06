@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import date
 from typing import Any, Final
 
@@ -24,6 +25,7 @@ from backend.nutrition.diary import NutritionDiaryService
 from backend.nutrition.food_database import ambiguity
 from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.models import validate_iso_date
+from backend.performance.threshold_estimates import DEFAULT_WEEKS, ThresholdEstimates
 from backend.planning.competition_service import CompetitionService
 from backend.planning.library import workout_library_type
 from backend.planning.library_service import WorkoutLibraryService
@@ -97,6 +99,15 @@ def named_food_sources(text: str) -> list[str]:
     return [source for source, words in _FOOD_SOURCE_NAMES if words.search(text)]
 
 
+@dataclass(frozen=True)
+class DerivedReads:
+    """The reads another owner computes: the energy card of read_nutrition and
+    the threshold estimates (#4673); a read without its owner is not served."""
+
+    energy_view: Callable[[str | None], dict[str, Any]] | None = None
+    threshold_estimates: Callable[[], ThresholdEstimates] | None = None
+
+
 class CoachReadToolService:
     """Own read-tool selection, bounds, and response projection."""
 
@@ -114,9 +125,10 @@ class CoachReadToolService:
         nutrition_diary: Callable[[], NutritionDiaryService] | None = None,
         nutrition_meal_library: Callable[[], NutritionMealLibraryService] | None = None,
         context_service: Callable[[], Any] | None = None,
-        energy_view: Callable[[str | None], dict[str, Any]] | None = None,
+        derived: DerivedReads = DerivedReads(),
     ) -> None:
-        self._energy_view = energy_view
+        self._energy_view = derived.energy_view
+        self._threshold_estimates = derived.threshold_estimates
         self._profile_service = profile_service
         self._structured_training_state_service = structured_training_state_service
         self._activity_read_tool_service = activity_read_tool_service
@@ -133,6 +145,12 @@ class CoachReadToolService:
     def execute(self, name: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
         if name == "read_coach_context":
             return self._read_coach_context(arguments)
+        estimates = self._threshold_estimates
+        if name == "read_threshold_estimates" and estimates:
+            # The app's own estimates of one window, unchanged (#4673); "ok" is
+            # the envelope every Coach read result carries.
+            weeks = arguments.get("weeks", DEFAULT_WEEKS)
+            return {"ok": True, **estimates().read(weeks)}
         return self._execute_domain_read(name, arguments)
 
     def context_sections(self, sections: Any) -> tuple[list[str], dict[str, Any]]:

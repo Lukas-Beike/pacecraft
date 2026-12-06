@@ -66,6 +66,7 @@ generated from the `covers` declarations; regenerate it with
 | `read_coach_context` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
 | `read_nutrition` | `success` | `test_nutrition_entries_can_be_saved_read_and_deleted`, `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `read_profile` | `success` | `test_permanent_profile_acceptance_reads_and_preserves_existing_facts` |
+| `read_threshold_estimates` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
 | `read_training_records` | `success` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `read_training_state` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
 | `refresh_nutrition_products` | `all`, `one` | `test_the_coach_manages_products_like_produkte` |

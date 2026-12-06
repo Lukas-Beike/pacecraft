@@ -6,9 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from backend.http_api.route_table import Access, Route, RouteRequest
-from backend.performance.threshold_estimates import ThresholdEstimates
-
-DEFAULT_WEEKS = 8
+from backend.performance.threshold_estimates import DEFAULT_WEEKS, ThresholdEstimates
 
 
 class ThresholdEstimatesGetRoutes:

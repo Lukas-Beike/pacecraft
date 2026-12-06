@@ -66,6 +66,7 @@ and repair details remain with the provider capabilities.
 | `read_coach_context` | canonical_and_dialogue / read | read | CoachReadToolService | `coach-context-and-provenance / CP4 On-demand omitted context` | `test_read_tools_return_seeded_objects_without_mutating_them` |
 | `read_nutrition` | canonical_and_dialogue / read | read | CoachReadToolService | `coach-tool-authority / CA1 Complete owned tool capability catalog`; `coach-tool-authority / CA2 Athlete-message provenance and exact effect scope` | `test_nutrition_entries_can_be_saved_read_and_deleted`, `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `read_profile` | canonical_and_dialogue / read | read | CoachReadToolService | `athlete-profile-and-checkins / AP1 Normalized durable profile and athlete-local dates`; `athlete-profile-and-checkins / AP2 Partial profile edits and optimistic Coach conflicts` | `test_permanent_profile_acceptance_reads_and_preserves_existing_facts` |
+| `read_threshold_estimates` | canonical_and_dialogue / read | read | CoachReadToolService | `athlete-profile-and-checkins / Zones and thresholds on one page per sport` | `test_read_tools_return_seeded_objects_without_mutating_them` |
 | `read_training_records` | canonical_and_dialogue / read | read | CoachReadToolService | `athlete-profile-and-checkins / AP8 Versioned local equipment records`; `athlete-profile-and-checkins / AP9 Explicit equipment assignments and honest usage`; `athlete-profile-and-checkins / AP10 Maintenance events without invented material diagnosis` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `read_training_state` | canonical_and_dialogue / read | read | CoachReadToolService | `training-library / TL6 Bounded library browsing and revision-bound plan enumeration` | `test_read_tools_return_seeded_objects_without_mutating_them` |
 | `refresh_nutrition_products` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `food-catalog-and-meal-library / Coach product management` | `test_the_coach_manages_products_like_produkte` |
@@ -650,6 +651,12 @@ effect `read`.
 effect `read`.
 
 - no parameters
+
+### `read_threshold_estimates`
+
+effect `read`.
+
+- `weeks` (integer; one of `6`, `8`, `12`)
 
 ### `read_training_records`
 

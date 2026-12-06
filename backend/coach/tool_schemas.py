@@ -634,8 +634,7 @@ def build_structured_tool_schemas(
                 "weeks": {
                     "type": "integer",
                     "enum": [6, 8, 12],
-                    "default": 8,
-                    "description": "Window length in weeks; 8 unless the athlete names 6 or 12.",
+                    "description": "Window length in weeks; default 8, 6 or 12 only when the athlete names it.",
                 }
             },
         ),

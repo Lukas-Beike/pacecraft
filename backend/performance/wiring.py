@@ -526,3 +526,26 @@ def build_activity_reads(
         )
 
     return ActivityReadServices(activity_read)
+
+
+def threshold_estimates_reader(ctx: AppContext) -> Callable[[], ThresholdEstimates]:
+    """Fresh LT1/LT2 estimates over one window (#4518); the GET route and the
+    Coach and MCP read tool share it. The owners the context gets last are read
+    on each call."""
+
+    def lt1_in_effect() -> Mapping[str, Mapping[str, Any]]:
+        # A pending or unavailable state has no thresholds yet: none.
+        state = ctx.public_state.performance_state_service().performance_state()
+        thresholds = state.get("performance", {}).get("thresholds") or {}
+        return thresholds.get("first_thresholds") or {}
+
+    def estimates() -> ThresholdEstimates:
+        return ctx.athlete.threshold_estimates(
+            ctx.performance.curve_records,
+            lambda first, last: ctx.activity_reads.activity_read().step_tests_between(
+                first, last, ctx.clock.now().date()
+            ),
+            lt1_in_effect,
+        )
+
+    return estimates
