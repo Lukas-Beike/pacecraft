@@ -1536,10 +1536,12 @@ test("route text is shown as text, and no run leaves the card empty", () => {
 });
 
 test("the Rückblick tiles read the block review and show a dash for what it does not know (#4608)", () => {
-  const { blockReviewTiles } = extractFunctions("analysis.js", ["blockReviewBests", "blockReviewTiles"], { AppFormat: require("../public/format.js") });
+  const { blockReviewTiles } = extractFunctions("analysis.js", ["BLOCK_REVIEW_THRESHOLDS", "blockReviewThreshold", "blockReviewBests", "blockReviewTiles"], { AppFormat: require("../public/format.js") });
   const power = { ride: { outdoor: { durations: [{ change_watts: 10 }, { change_watts: -5 }, { change_watts: null }] } }, run: { indoor: { durations: [{ change_speed_mps: 0.1 }] } } };
+  // #4674: the run's LT2 pace moved, the ride's FTP stayed.
+  const thresholds = { run: { lt2_pace: { start: 260, end: 256 }, lt2_hr: { start: 168, end: 172 } }, ride: { ftp: { start: 250, end: 250 } } };
   const known = blockReviewTiles({
-    plan_available: true, last_test: "2026-10-12", compliance: { planned: 12, completed: 9 },
+    plan_available: true, last_test: "2026-10-12", compliance: { planned: 12, completed: 9 }, thresholds,
     volume: { run: { completed_sessions: 2, completed_duration_s: 7200 }, ride: { completed_sessions: 1, completed_duration_s: 1800 }, other: { completed_sessions: 0, completed_duration_s: null } },
     load: { value: 1240, measured_sessions: 2, total_sessions: 3 }, performance: { mean_max_power: power },
   });
@@ -1548,8 +1550,13 @@ test("the Rückblick tiles read the block review and show a dash for what it doe
     ["Last", "1.240", "2 von 3 Einheiten mit Last"],
     ["Plan", "9 von 12", "75 %"],
     ["Bestwerte", "2 von 3 besser", "zweite gegen erste Hälfte"],
-    ["Letzter Test", "12.10.2026", null],
+    ["Schwellen", "Lauf 4:20 → 4:16 /km", "Rad 250 W"],
   ]));
-  const unknown = blockReviewTiles({ plan_available: false, last_test: null, compliance: { planned: 0 }, volume: {}, load: { value: null }, performance: { not_covered: ["pace_at_heart_rate"] } });
-  assert.equal(JSON.stringify(unknown.map(([label, value]) => [label, value])), JSON.stringify([["Umfang", null], ["Last", null], ["Plan", null], ["Bestwerte", null], ["Letzter Test", null]]));
+  // Without a run pace the run's threshold HR shows; a ride alone takes the value line.
+  const heart = blockReviewTiles({ thresholds: { run: { lt2_pace: { start: null, end: null }, lt2_hr: { start: 168, end: 172 } } }, compliance: {}, volume: {}, load: {} }).at(-1);
+  assert.deepEqual([...heart], ["Schwellen", "Lauf 168 → 172 bpm", null]);
+  const ride = blockReviewTiles({ thresholds: { ride: { ftp: { start: 250, end: 255 } } }, compliance: {}, volume: {}, load: {} }).at(-1);
+  assert.deepEqual([...ride], ["Schwellen", "Rad 250 → 255 W", null]);
+  const unknown = blockReviewTiles({ plan_available: false, last_test: null, thresholds: null, compliance: { planned: 0 }, volume: {}, load: { value: null }, performance: { not_covered: ["pace_at_heart_rate"] } });
+  assert.equal(JSON.stringify(unknown.map(([label, value]) => [label, value])), JSON.stringify([["Umfang", null], ["Last", null], ["Plan", null], ["Bestwerte", null], ["Schwellen", null]]));
 });

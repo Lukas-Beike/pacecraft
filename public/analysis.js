@@ -1065,6 +1065,23 @@ function blockReviewBests(power) {
   return { compared, better };
 }
 
+// One sport's LT2 over the block (#4674): the run's pace, else its threshold HR; the ride's FTP,
+// else its threshold HR. "Lauf 4:20 → 4:16 /km", once when unchanged, null when unknown.
+const BLOCK_REVIEW_THRESHOLDS = [
+  ["run", "Lauf", [["lt2_pace", (value) => AppFormat.clock(value), " /km"], ["lt2_hr", String, " bpm"]]],
+  ["ride", "Rad", [["ftp", String, " W"], ["lt2_hr", String, " bpm"]]],
+];
+
+function blockReviewThreshold(thresholds, sport, name, fields) {
+  for (const [field, text, unit] of fields) {
+    const { start, end } = thresholds?.[sport]?.[field] || {};
+    if (start == null && end == null) continue;
+    if (start == null || end == null || start === end) return `${name} ${text(end ?? start)}${unit}`;
+    return `${name} ${text(start)} → ${text(end)}${unit}`;
+  }
+  return null;
+}
+
 function blockReviewTiles(review) {
   const volumes = Object.values(review.volume || {});
   const seconds = volumes.map((entry) => entry.completed_duration_s).filter((value) => value != null);
@@ -1073,12 +1090,13 @@ function blockReviewTiles(review) {
   const compliance = review.compliance || {};
   const bests = blockReviewBests(review.performance?.mean_max_power);
   const planKnown = review.plan_available && compliance.planned > 0;
+  const [run, ride] = BLOCK_REVIEW_THRESHOLDS.map(([sport, name, fields]) => blockReviewThreshold(review.thresholds, sport, name, fields));
   return [
     ["Umfang", seconds.length ? AppFormat.duration(seconds.reduce((a, b) => a + b, 0)) : null, sessions ? AppFormat.plural(sessions, "Einheit", "Einheiten") : null],
     ["Last", load.value == null ? null : AppFormat.number(load.value, { digits: 0 }), load.value != null && load.measured_sessions < load.total_sessions ? `${load.measured_sessions} von ${load.total_sessions} Einheiten mit Last` : null],
     ["Plan", planKnown ? `${compliance.completed} von ${compliance.planned}` : null, planKnown ? AppFormat.percent((compliance.completed / compliance.planned) * 100, { digits: 0 }) : null],
     ["Bestwerte", bests.compared ? `${bests.better} von ${bests.compared} besser` : null, bests.compared ? "zweite gegen erste Hälfte" : null],
-    ["Letzter Test", review.last_test ? AppFormat.date(review.last_test) : null, null],
+    ["Schwellen", run ?? ride, run ? ride : null],
   ];
 }
 
