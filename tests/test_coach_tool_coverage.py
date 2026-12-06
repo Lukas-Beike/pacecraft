@@ -22,6 +22,7 @@ from support import latest_tool_outputs, mark_tables_serving, store_garmin_activ
 from test_feedback_session_identity import ZONE, ingest_wahoo, wahoo_row
 
 from backend.activities.hr_cap import effective_caps
+from backend.activities.route_store import save_index
 from backend.canonical.vocabulary import DfaQuality
 from backend.coach.outcomes import coach_effect_label
 from backend.coach.tool_specs import (
@@ -672,6 +673,7 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         "list_change_history:success",
         "list_recent_activities:success",
         "get_activity_details:success",
+        "read_threshold_estimates:success",
     )
     def test_read_tools_return_seeded_objects_without_mutating_them(self):
         planned = server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
@@ -704,6 +706,7 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             ("list_change_history", "entity_type"),
             ("list_recent_activities", "synthetic-run"),
             ("get_activity_details", "Synthetic run"),
+            ("read_threshold_estimates", "steady_sessions"),
         ):
             with self.subTest(tool=tool):
                 arguments = (
@@ -1487,7 +1490,8 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             }
         )
         before = server.PLANNING_DATA.workout_library().list()
-        # MCP offers no undo (the athlete undoes in the app); a call changes nothing.
+        # MCP offers no undo yet (the athlete undoes in the app); #4631 gives
+        # undo_training_change a scope, and this becomes its success case.
         self.assert_not_offered("undo_training_change")
         self.assertEqual(server.PLANNING_DATA.workout_library().list(), before)
 
@@ -1520,6 +1524,9 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
 
     @covers(
         "confirm_activity_session:success",
+        "split_activity_session:success",
+        "merge_activity_sessions:success",
+        "rename_activity_route:success",
     )
     def test_session_tools_correct_the_bundle_and_leave_a_change_receipt(self):
         self.seed_duplicate_pair()
@@ -1537,16 +1544,55 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             message="Bestätige diese Aktivität.",
         )
         self.assertEqual(confirmed["status"], "confirmed")
-        # Splitting, merging and deleting a session and naming a route stay in
-        # the app; MCP only confirms a session (#3957).
-        for name in (
+        member = next(
+            m["session_id"] for m in bundle["members"] if m["session_id"] != first
+        )
+        split = self.run_tool(
             "split_activity_session",
+            {"payload": {"activity_id": first, "member_id": member}},
+            ["local_activity_session"],
+            message="Trenne diese Aufzeichnung ab.",
+        )
+        self.assertEqual(split["status"], "split")
+        self.assertIsNotNone(split["change"])
+        merged = self.run_tool(
             "merge_activity_sessions",
-            "rename_activity_route",
-            "delete_activity_session",
-        ):
-            self.assert_not_offered(name)
+            {"payload": {"activity_id": first, "other_id": member}},
+            ["local_activity_session"],
+            message="Führe die beiden Aktivitäten zusammen.",
+        )
+        self.assertEqual(merged["status"], "merged")
         self.assertEqual(len(sessions.bundle(first)["members"]), 2)
+        # #3957: a recognised route is renamed over MCP; deleting a session
+        # stays in the app.
+        with server.database_manager().unit_of_work() as db:
+            save_index(
+                server.KEY_VALUE_REPOSITORY,
+                db,
+                {
+                    "next": 2,
+                    "routes": {"r1": {"name": None, "ref": ""}},
+                    "sessions": {},
+                },
+            )
+        renamed = self.run_tool(
+            "rename_activity_route",
+            {"payload": {"route_id": "r1", "name": "  Deichrunde "}},
+            ["local_activity_session"],
+            message="Nenn die Strecke Deichrunde.",
+        )
+        self.assertEqual(("r1", "Deichrunde"), (renamed["route_id"], renamed["label"]))
+        self.assert_not_offered("delete_activity_session")
+        with server.database_manager().read_snapshot() as db:
+            self.assertEqual(
+                [first],
+                [
+                    row["activity_id"]
+                    for row in db.execute(
+                        "SELECT activity_id FROM activity_sessions WHERE state='active'"
+                    ).fetchall()
+                ],
+            )
 
     def test_clarification_and_cancellation_are_not_offered_over_mcp(self):
         # Coach-only tools of the removed chat: the MCP client asks the athlete
@@ -1990,13 +2036,27 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         # #4047: the card and the Coach read the one water flag of the weigh-in step.
         self.assertIn("water_hint", energy_today)
         self.assertEqual(diary["water_hint"], energy_today["water_hint"])
+        # #4591: tomorrow answers its expected part only.
         tomorrow = (today + timedelta(days=1)).isoformat()
+        ahead = self.run_tool("read_nutrition", {"energy": True, "date": tomorrow})[
+            "energy"
+        ]
+        self.assertEqual(
+            {"day", "day_partial", "expected_total_kcal", "carbs_g", "fuelling"},
+            set(ahead),
+        )
+        self.assertEqual((tomorrow, True), (ahead["day"], ahead["day_partial"]))
+        # Today's read carries the same part, and no loose internal key.
+        self.assertEqual(
+            {k: v for k, v in ahead.items() if k != "day_partial"},
+            energy_today["tomorrow"],
+        )
+        self.assertNotIn("tomorrow_expected_total_kcal", energy_today)
+        after = (today + timedelta(days=2)).isoformat()
         future, _ = self.turn(
             message_for("read_nutrition"),
             [
-                lambda _: self.call(
-                    "read_nutrition", {"energy": True, "date": tomorrow}
-                ),
+                lambda _: self.call("read_nutrition", {"energy": True, "date": after}),
                 {"output_text": "Synthetischer Ergebnistext."},
             ],
         )
@@ -2552,9 +2612,39 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         self.assert_not_offered("delete_skinfolds")
         self.assertEqual(["garmin"], [name for name, _ in pushed])
 
-    def test_a_calendar_event_is_classified_in_the_app_not_over_mcp(self):
-        # #3959: "Einordnen" decides an event's impact in the app.
-        self.assert_not_offered("classify_calendar_event")
+    @covers("classify_calendar_event:success")
+    def test_the_coach_classifies_a_calendar_event_like_einordnen(self):
+        # #3959: the event the client names by start and name gets the decision.
+        start = "2026-09-10T18:00:00"
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "INSERT INTO external_calendar_events VALUES "
+                "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("e1", "uid-team", "Synthetic team evening", start[:10], start,
+                 "2026-09-10T20:00:00", 120, 0, 1, 0, 0, 0, "updated"),
+            )  # fmt: skip
+        decided = self.run_tool(
+            "classify_calendar_event",
+            {
+                "name": "Synthetic team evening",
+                "start_local": start,
+                "impact": "short",
+            },
+            ["local_calendar"],
+            message="Am Teamabend nur kurz trainieren.",
+        )
+        self.assertEqual(
+            ("short", start), (decided["impact"], decided["occurrence_start"])
+        )
+        self.assertNotIn("uid", decided)
+        with server.database_manager().read_snapshot() as db:
+            stored = db.execute(
+                "SELECT uid, occurrence_start, impact FROM external_calendar_decisions"
+            ).fetchall()
+        self.assertEqual(
+            [("uid-team", start, "short")],
+            [(row["uid"], row["occurrence_start"], row["impact"]) for row in stored],
+        )
 
     @covers(
         "save_zones:save",
@@ -2575,7 +2665,7 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                 "_estimate",
                 autospec=True,
                 return_value=(estimate, lambda _day: 170.0),
-            ),
+            ) as first_estimate,
             patch.object(
                 SecondThresholdService,
                 "estimates",
@@ -2644,11 +2734,13 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             self.assertNotIn("changes", first["threshold_receipt"])
             again = self.run_tool(
                 "save_zones",
-                {"action": "adopt_first_threshold", "shown": 88.0},
+                {"action": "adopt_first_threshold", "shown": 88.0, "window_weeks": 8},
                 ["local_zones"],
                 message="Übernimm die geschätzte erste Schwelle.",
             )
             self.assertEqual("unchanged", again["status"])
+            # The estimates row's window reaches the check: 8 weeks are 56 days (#4518).
+            self.assertEqual(56, first_estimate.call_args.args[1])
             saved = self.run_tool(
                 "save_zones",
                 {

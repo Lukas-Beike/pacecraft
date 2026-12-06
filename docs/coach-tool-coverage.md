@@ -35,6 +35,7 @@ generated from the `covers` declarations; regenerate it with
 | `apply_workout_library_plan` | `success` | `test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy` |
 | `assign_activity_equipment` | `activity`, `planned_unit` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `calculate_food_nutrition` | `success` | `test_food_database_read_tools_calculate_without_writing` |
+| `classify_calendar_event` | `success` | `test_the_coach_classifies_a_calendar_event_like_einordnen` |
 | `commit_training_plan` | `success` | `test_requested_draft_commit_and_metadata_lifecycle` |
 | `confirm_activity_session` | `success` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
 | `delete_competition` | `success` | `test_competition_lifecycle_syncs_only_after_explicit_followup` |
@@ -56,6 +57,7 @@ generated from the `covers` declarations; regenerate it with
 | `lookup_food` | `success` | `test_food_database_read_tools_calculate_without_writing` |
 | `manage_nutrition_products` | `favorite` | `test_mcp_marks_favorites_and_leaves_the_other_product_actions_to_the_app` |
 | `manage_training_templates` | `archive`, `create`, `restore`, `update` | `test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy` |
+| `merge_activity_sessions` | `success` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
 | `preview_adaptive_replan` | `success` | `test_adaptive_preview_requires_later_acceptance_before_changing_workout` |
 | `push_strength_to_garmin` | `push`, `remove` | `test_garmin_strength_push_is_bound_to_the_stored_units` |
 | `read_coach_context` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
@@ -64,6 +66,7 @@ generated from the `covers` declarations; regenerate it with
 | `read_threshold_estimates` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
 | `read_training_records` | `success` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `read_training_state` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
+| `rename_activity_route` | `success` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
 | `replace_training_plan` | `success` | `test_replacement_changes_only_requested_period` |
 | `save_activity_feedback` | `success` | `test_daily_feedback_and_activity_feedback_are_separate_from_profile` |
 | `save_body_entry` | `success` | `test_the_coach_records_weight_and_body_fat_in_koerper` |
@@ -75,6 +78,7 @@ generated from the `covers` declarations; regenerate it with
 | `save_nutrition_template` | `success` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
 | `save_skinfolds` | `success` | `test_the_coach_records_skinfolds_with_the_dialogs_garmin_write` |
 | `save_zones` | `adopt_first_threshold`, `adopt_lt2`, `save` | `test_the_coach_saves_and_adopts_zones_like_the_zone_editor` |
+| `split_activity_session` | `success` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
 | `stage_training_plan` | `success` | `test_requested_draft_commit_and_metadata_lifecycle` |
 | `start_intervals_plan_sync` | `created`, `selected` | `test_new_plan_sync_and_later_selected_sync_use_real_ids` |
 | `start_provider_refresh` | `calendar`, `garmin`, `wahoo`, `weather` | `test_provider_reads_and_job_status_use_correct_provider` |
@@ -83,7 +87,7 @@ generated from the `covers` declarations; regenerate it with
 | `update_profile` | `success` | `test_permanent_profile_acceptance_reads_and_preserves_existing_facts` |
 | `update_training_plan` | `archive`, `update` | `test_requested_draft_commit_and_metadata_lifecycle` |
 
-Without an MCP scope, so no success case (a test asserts the surface offers and runs none of them): `apply_training_changes`, `cancel_coach_request`, `check_provider_connection`, `clarify_coach_request`, `classify_calendar_event`, `delete_activity_feedback`, `delete_activity_session`, `delete_body_entry`, `delete_skinfolds`, `delete_zones`, `merge_activity_sessions`, `refresh_nutrition_products`, `rename_activity_route`, `resolve_training_sync_conflict`, `search_web_for_product_values`, `set_equipment_rule`, `split_activity_session`, `undo_training_change`.
+Without an MCP scope, so no success case (a test asserts the surface offers and runs none of them): `apply_training_changes`, `cancel_coach_request`, `check_provider_connection`, `clarify_coach_request`, `delete_activity_feedback`, `delete_activity_session`, `delete_body_entry`, `delete_skinfolds`, `delete_zones`, `refresh_nutrition_products`, `resolve_training_sync_conflict`, `search_web_for_product_values`, `set_equipment_rule`, `undo_training_change`.
 <!-- END GENERATED TOOL TABLE -->
 
 `get_activity_details` returns a recognised route as `route` with `label`,
