@@ -868,6 +868,8 @@ output.planned-move-status { display: block; }
 .planned-event-chip:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
 .planned-undecided-banner { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 8px 8px 8px 12px; border: 1px solid var(--orange); border-radius: 12px; color: var(--ink); background: var(--warning-surface-soft); font-size: .82rem; font-weight: 650; }
 .planned-undecided-banner > span:nth-child(2) { flex: 1; min-width: 0; }
+/* The slot is reserved while the answer is unknown and while it holds the card (about a header and two rows), so the answer fills it without moving the calendar. */
+.offen-slot { min-height: 8.5rem; }
 .offen-card { margin: 0 0 12px; }
 .offen-list { display: grid; }
 .offen-list > a { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 6px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: .8rem; text-decoration: none; }

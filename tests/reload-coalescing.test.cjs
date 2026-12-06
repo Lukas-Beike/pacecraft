@@ -55,7 +55,6 @@ function frontend({ eventSource = false } = {}) {
   const bodies = {
     [BOOTSTRAP]: () => ({ ...bootstrap }),
     "/api/plan?local=1": () => ({}),
-    "/api/briefing": () => ({ items: {} }),
     "/api/performance": () => ({ performance: {} }),
     "/api/library?limit=100": () => ({ workouts: [] }),
     "/api/profile": () => ({ profile: {}, competitions: [] }),

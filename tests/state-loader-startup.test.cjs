@@ -16,14 +16,12 @@ function plain(value) {
 }
 
 // Loads public/state-loader.js with recorded API calls and stubbed rendering.
-// The Offen read (#4585) goes with the plan read and is refused unless the test answers it.
 function loader({ asset = "/state-loader.js?v=1", storage = new Map() } = {}) {
   const calls = [];
   const apiOptions = new Map();
   const responses = new Map();
   const renders = [];
   const updateChecks = [];
-  const briefingHeld = new Set();
   const shell = { loading: false, hidden: false };
   shell.classList = { contains: () => shell.loading, add() {}, remove() {} };
   const state = {
@@ -60,7 +58,6 @@ function loader({ asset = "/state-loader.js?v=1", storage = new Map() } = {}) {
       if (options) apiOptions.set(requestPath, options);
       const response = responses.get(requestPath) || deferred();
       responses.set(requestPath, response);
-      if (requestPath === "/api/briefing" && !briefingHeld.has(requestPath)) response.reject(new Error("offline"));
       return response.promise;
     },
   });
@@ -75,8 +72,7 @@ function loader({ asset = "/state-loader.js?v=1", storage = new Map() } = {}) {
     responses.set(requestPath, response);
     response.reject(error);
   };
-  const holdBriefing = () => briefingHeld.add("/api/briefing");
-  return { context, state, shell, calls, apiOptions, renders, respond, refuse, storage, updateChecks, holdBriefing };
+  return { context, state, shell, calls, apiOptions, renders, respond, refuse, storage, updateChecks };
 }
 
 test("area reads start before the bootstrap response arrives", async () => {
@@ -94,7 +90,7 @@ test("a load without arguments reads the bootstrap and the areas of the open rou
   const { context, state, calls, respond } = loader();
   const loading = context.load();
   await Promise.resolve();
-  assert.deepEqual(plain(calls), ["/api/plan", "/api/briefing", "/api/bootstrap"]);
+  assert.deepEqual(plain(calls), ["/api/plan", "/api/bootstrap"]);
   respond("/api/plan", {});
   respond("/api/bootstrap", { state_versions: {} });
   await loading;
@@ -138,43 +134,50 @@ test("an area is reported loading only while a request for it is in flight", asy
   assert.equal(context.areaLoading("plan"), false);
 });
 
-// #4585: a card that appeared after the calendar pushed it down while a "…" menu was open.
-test("the Offen answer is rendered with the plan, never after it", async () => {
-  const { context, renders, respond, holdBriefing } = loader();
-  holdBriefing();
+// #4585: the Offen read is heavy; the calendar renders from the plan alone, and the answer fills its card in place.
+test("the plan renders without waiting for the Offen read, which starts with it", async () => {
+  const { context, calls, renders, respond } = loader();
+  let reads = 0;
+  context.refreshOffen = () => { reads += 1; return new Promise(() => {}); };
   const loading = context.load("/api/bootstrap?local=1", ["plan"]);
   respond("/api/bootstrap?local=1", {});
   respond("/api/plan?local=1", { training_calendar: [{ id: "u1" }] });
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(renders.length, 0);
-  respond("/api/briefing", { items: { missed_units: { status: "ok", count: 1 } } });
   await loading;
+  assert.equal(reads, 1);
   assert.equal(renders.length, 1);
   assert.deepEqual(plain(renders[0].training_calendar), [{ id: "u1" }]);
-  assert.deepEqual(plain(renders[0].briefing), { items: { missed_units: { status: "ok", count: 1 } } });
+  assert.deepEqual(plain(calls), ["/api/plan?local=1", "/api/bootstrap?local=1"]);
 });
 
-test("a failed Offen read neither fails the load nor takes the card it showed", async () => {
+test("an Offen answer that arrives before a later render is not taken back by it", async () => {
   const { context, state, renders, respond } = loader();
   state.data = { briefing: { items: { old: true } } };
+  context.refreshOffen = () => { state.data.briefing = { items: { fresh: true } }; return Promise.resolve(); };
   const loading = context.load("/api/bootstrap?local=1", ["plan"]);
   respond("/api/bootstrap?local=1", {});
   respond("/api/plan?local=1", { training_calendar: [] });
   await loading;
-  assert.equal(renders.length, 1);
-  assert.deepEqual(plain(renders[0].briefing), { items: { old: true } });
-  assert.deepEqual(plain(vm.runInContext("stateSnapshotFailedAreas", context)), []);
+  assert.deepEqual(plain(renders[0].briefing), { items: { fresh: true } });
 });
 
-test("a failed plan read keeps the stored Offen answer with the other plan keys", async () => {
-  const { context, state, refuse, respond } = loader();
-  state.data = { briefing: { items: { old: true } }, training_calendar: [1] };
-  const loading = context.load("/api/bootstrap?local=1", ["plan"]);
-  respond("/api/bootstrap?local=1", {});
-  refuse("/api/plan?local=1", new Error("down"));
-  await loading;
-  assert.deepEqual(plain(state.data.briefing), { items: { old: true } });
-  assert.equal(plain(vm.runInContext("stateSnapshotFailedAreas", context)).includes("plan"), true);
+test("the shown snapshot's card carries over to the loaded render, data from before a privacy deletion does not", async () => {
+  const kept = loader();
+  kept.state.data = { briefing: { items: { snapshot: true } } };
+  kept.state.replaceDataOnLoad = true;
+  kept.context.markStateSnapshotShown(true);
+  const first = kept.context.load("/api/bootstrap?local=1", ["plan"]);
+  kept.respond("/api/bootstrap?local=1", {});
+  kept.respond("/api/plan?local=1", {});
+  await first;
+  assert.deepEqual(plain(kept.renders[0].briefing), { items: { snapshot: true } });
+  const dropped = loader();
+  dropped.state.data = { briefing: { items: { deleted: true } } };
+  dropped.state.replaceDataOnLoad = true;
+  const second = dropped.context.load("/api/bootstrap?local=1", ["plan"]);
+  dropped.respond("/api/bootstrap?local=1", {});
+  dropped.respond("/api/plan?local=1", {});
+  await second;
+  assert.equal(dropped.renders[0].briefing, undefined);
 });
 
 test("the state snapshot is saved only after a full load and marks an update across assets", () => {

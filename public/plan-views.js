@@ -3396,19 +3396,65 @@ function offenRows(briefing) {
   });
 }
 
-// Drawn by renderPlanned from the briefing that loads with the plan (state-loader.js), so the card is there
-// with the calendar and never shifts it later; an unchanged answer touches nothing. A "…" menu still open
-// when the card changes is closed, as its anchor would have moved.
-let renderedOffen = "";
+// Read with every load of the plan (state-loader.js), apart from it: the calendar never waits for this heavy
+// read. The latest answer wins and a failed read leaves the card as it was. The answer is also kept in the
+// shown data, so the device snapshot stores it and the next start draws the card with the calendar.
+let offenSequence = 0;
+let offenAnswer = null;
+
+async function refreshOffen() {
+  const sequence = ++offenSequence;
+  const session = state.sessionGeneration;
+  try {
+    const briefing = await api("/api/briefing");
+    if (sequence !== offenSequence || session !== state.sessionGeneration) return;
+    offenAnswer = { session, briefing };
+    if (state.data) state.data.briefing = briefing;
+    renderOffen(briefing);
+    scheduleStateSnapshotSave();
+  } catch {
+    // The card keeps its last rows; without any, the reserved slot is given up rather than left blank.
+    if (sequence === offenSequence && session === state.sessionGeneration && renderedOffen === OFFEN_UNKNOWN) {
+      offenAnswer = { session, briefing: { items: {} } };
+      renderOffen(offenAnswer.briefing);
+    }
+  }
+}
+
+// The card sits in a slot above the calendar that is reserved (CSS) until the answer is known and while it holds
+// the card, so the answer fills it in place. A change of the card, a collapse included, waits while a "…" menu
+// is open: that menu is positioned once under its button and must not move.
+const OFFEN_UNKNOWN = "unknown";
+let renderedOffen = null;
+let deferredOffen = null;
+
+function offenMenuOpen() {
+  try { return Boolean(document.querySelector(".unit-action-menu:popover-open")); } catch { return false; }
+}
+
+// A menu that a calendar render removes closes without a toggle event, so the wait polls.
+function releaseOffen() {
+  if (!deferredOffen) return;
+  if (offenMenuOpen()) { setTimeout(releaseOffen, 250); return; }
+  const { briefing } = deferredOffen;
+  deferredOffen = null;
+  renderOffen(briefing);
+}
 
 function renderOffen(briefing) {
   const root = $("#planOffen");
   if (!root) return;
   const rows = offenRows(briefing);
-  const signature = JSON.stringify(rows);
-  if (signature === renderedOffen) return;
+  const signature = briefing ? JSON.stringify(rows) : OFFEN_UNKNOWN;
+  if (signature === renderedOffen) { deferredOffen = null; return; }
+  if (offenMenuOpen()) {
+    if (!deferredOffen) setTimeout(releaseOffen, 250);
+    deferredOffen = { briefing };
+    return;
+  }
   renderedOffen = signature;
-  try { document.querySelector(".unit-action-menu:popover-open")?.hidePopover(); } catch { /* No popover support. */ }
+  deferredOffen = null;
+  root.className = briefing && !rows.length ? "" : "offen-slot";
   root.replaceChildren(...(rows.length ? [h("section", { className: "library-card offen-card", "aria-labelledby": "planOffenTitle" },
     h("div", null, h("h4", { id: "planOffenTitle" }, "Offen")),
     h("div", "offen-list", rows.map((row) => h("a", { href: row.href },
@@ -3416,10 +3462,15 @@ function renderOffen(briefing) {
       h("span", "offen-end", h("span", `offen-count${row.warn ? " is-warn" : ""}`, row.count), h("span", { className: "offen-go", "aria-hidden": "true" }, "›"))))))] : []));
 }
 
+// The latest answer of this session, else the one the shown data (the device snapshot) carries.
+function knownOffen() {
+  return offenAnswer?.session === state.sessionGeneration ? offenAnswer.briefing : state.data?.briefing;
+}
+
 function renderPlanned(trainingCalendar) {
   const root = $("#plannedCalendar");
   if (!root) return;
-  renderOffen(state.data?.briefing);
+  renderOffen(knownOffen());
   if (trainingCalendar !== renderedCalendar) {
     resetOlderSessions();
     plannedSessionReads.clear();
