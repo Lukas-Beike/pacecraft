@@ -180,7 +180,7 @@ The client SHALL show the settings areas under the fixed title "Mehr" as one swi
 - **THEN** that card opens with its status, freshness and retry history, credentials, settings and actions and no other provider's fields; several cards can be open at once, and the Open-Meteo card keeps the CC BY 4.0 attribution.
 
 #### Scenario: A check fills a not yet checked chip
-- **WHEN** a configured Intervals.icu or Claude card shows "Nicht geprüft" and the athlete runs "Verbindung prüfen"
+- **WHEN** a configured Intervals.icu card shows "Nicht geprüft" and the athlete runs "Verbindung prüfen"
 - **THEN** its chip shows "Verbunden" after a successful check and "Fehler" after a failed one, also after a reload while the server keeps the result.
 
 #### Scenario: A reload keeps a connected chip

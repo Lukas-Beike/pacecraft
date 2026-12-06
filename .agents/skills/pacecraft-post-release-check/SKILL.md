@@ -85,7 +85,7 @@ stop, report it, and do not try to repair production.
    <secret file> --wait-ready 900 --section curve_build` (exit 3: still
    building after 15 min, a finding; never a hand-written polling loop, #3346).
    Then [ui-walk](../pacecraft-ui-walk/SKILL.md) with `--compare
-   <previous walk's out-dir>`. Look at every screenshot: Coach, Kalender (week, month,
+   <previous walk's out-dir>`. Look at every screenshot: Kalender (week, month,
    paging, detail pane at desktop width), Analyse, Ernährung, Mehr. After a
    deploy the service-worker cache name must differ from the previous walk
    (new asset versions served). Keep the load times per view in the session
@@ -108,5 +108,5 @@ the agent's context):
 **Never:** any control that synchronizes or sends to Garmin, Intervals.icu or
 Wahoo (including "Woche synchronisieren"), deletes, data export, privacy
 actions, settings, check-in or nutrition entries. Never call the athlete's
-Garmin, Wahoo, Intervals.icu, OpenAI or Anthropic accounts directly, and never read
+Garmin, Wahoo, Intervals.icu accounts directly, and never read
 `.env`, tokens, database keys, `/data`, or backup contents.

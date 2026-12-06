@@ -358,7 +358,7 @@ Local privacy deletion SHALL require the exact backend confirmation text before 
 - **WHEN** the exact confirmation is supplied and the maintenance gate is taken
 - **THEN** the steps run in this order: cancel a pending Garmin login, disconnect Wahoo and revoke its grant, one transaction with secure deletion that deletes every row of every table of the scope and the whole key/value store and then writes `garmin_tokenstore_state`, the default profile, the GPS setting `0` only when it was already switched off (absent otherwise, which means on) and the planning reset mark, then after the commit the space reclaim, the recovery copies and markers, the automatic backup copies, the credential refresh and last the log files
 
-#### Scenario: Local transaction fails after the remote step
+#### Scenario: Local transaction fails after the remote steps
 - **WHEN** the local transaction fails after the Wahoo revoke ran
 - **THEN** the revoke is not undone, the request ends with an error, local data (including the stored conversation id and tokens) is unchanged, and the athlete repeats the erasure (athlete decision 2026-11-10)
 
@@ -376,7 +376,7 @@ Evidence: `backend/privacy.py::PrivacyDeleteService.preview`; `backend/privacy.p
 
 Privacy deletion SHALL report local erasure separately from its best-effort Wahoo revoke, preserve the declared untouched remote-provider scope, cancel pending Garmin login and mark legacy Garmin token state disconnected to prevent silent re-import.
 
-#### Scenario: Stored OpenAI conversation
+#### Scenario: Remote conversation deletion fails
 - **WHEN** a conversation of an earlier release is stored at OpenAI
 - **THEN** the erasure makes no request to OpenAI and the preview says the conversation stays there (athlete decision 2026-12-05, #4404)
 
@@ -403,4 +403,3 @@ Restore SHALL reject backups with schema versions older than the baseline v26 (r
 - **THEN** validation fails with the release hint, the staged backup keeps its rows and version, and the active database remains unchanged.
 
 Evidence: `backend/backup/restore_validation.py`; `tests/test_database_restore_validation.py::test_validate_rejects_a_pre_baseline_backup_by_release_without_modifying_it`.
-
