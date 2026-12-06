@@ -980,6 +980,29 @@ class CoachActivityReadToolServiceTests(unittest.TestCase):
         self.assertNotIn(MetricKind.CTL, served_kinds)
         self.assertNotIn(MetricKind.ATL, served_kinds)
 
+    def test_the_report_without_the_validation_keeps_its_recovery_check(self):
+        # #4623: the session details' report reads without the validation block, but its night-before check
+        # still reads the recovery values; the report equals the tool's, on the real service.
+        wellness = [
+            {"id": "2026-09-22", "sleepSecs": 25200, "hrv": 55.0, "restingHR": 49},
+            {"id": "2026-09-21", "sleepSecs": 27000, "hrv": 60.0, "restingHR": 48},
+        ]
+        _, service = _canonical_activity_tool(
+            self, _activity_snapshot(wellness), session_summaries=True
+        )
+        tool = service.execute("get_activity_details", {"activity_id": "synthetic-1"})
+        report = service.session_report("synthetic-1")
+        ids = [check["id"] for check in tool["session_report"]["checks"]]
+        self.assertIn("recovery_before", ids)
+        self.assertEqual(tool["session_report"], report)
+        # The report's own read took the recovery values, not the performance inputs.
+        with patch(
+            "backend.performance.activity_read_service.read_performance_inputs"
+        ) as inputs:
+            again = service.session_report("synthetic-1")
+        inputs.assert_not_called()
+        self.assertEqual(report, again)
+
     def test_detail_without_wellness_rows_still_passes_the_canonical_inputs(self):
         selector, service = _canonical_activity_tool(self, _activity_snapshot([]))
         with patch(
@@ -1075,8 +1098,15 @@ class _PlannedUnits:
         return [u for u in self.units if date.fromisoformat(u["date"][:10]) >= lower]
 
 
-def _canonical_activity_tool(case: unittest.TestCase, snapshot: dict):
-    """Wire the coach tool over the real activity service with a selecting source."""
+def _canonical_activity_tool(
+    case: unittest.TestCase, snapshot: dict, *, session_summaries: bool = False
+):
+    """Wire the coach tool over the real activity service with a selecting source.
+
+    ``session_summaries`` serves the session summaries the way production does
+    (a kept read of its own), so a read without the validation does not load the
+    performance inputs for the session's summary (#4623).
+    """
     sessions = _sessions(case, *snapshot["raw_provider_data"]["activities"])
     inner = Mock()
     observations = map_intervals_wellness(
@@ -1104,6 +1134,11 @@ def _canonical_activity_tool(case: unittest.TestCase, snapshot: dict):
         ),
         references=ActivityReferences(sessions),
         session_records=CanonicalTableReader().session_activities,
+        session_summaries=(
+            (lambda: SnapshotActivityRows(snapshot_reader).activity_summaries(manager))
+            if session_summaries
+            else None
+        ),
     )
     garmin = Mock(sync_status=Mock(return_value=NO_GARMIN_SYNC_STATUS))
     profile = Mock(get=Mock(return_value={}))

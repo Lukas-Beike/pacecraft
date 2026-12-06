@@ -99,6 +99,9 @@ class SessionReportParityTests(unittest.TestCase):
         self.assertIs(
             service._activity_read.detail.call_args.kwargs["validation"], False
         )
+        self.assertIs(
+            service._activity_read.detail.call_args.kwargs["with_recovery"], True
+        )
         service._activity_read.detail.reset_mock()
         _result(service)
         self.assertIs(
