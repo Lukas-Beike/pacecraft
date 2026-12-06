@@ -369,6 +369,29 @@ def _local_today(ctx: Any) -> Any:
     return ctx.clock.now().date()
 
 
+def _race_plan_read(ctx: Any) -> Callable[[str], dict[str, Any] | None]:
+    """The race plan of a competition, with its stored race-day weather."""
+    return partial(
+        read_race_plan,
+        ctx.planning.competition,
+        partial(body_weight, ctx.public_state.performance_state_service),
+        lambda competition: ctx.weather.competition_weather().for_competition(
+            competition
+        ),
+    )
+
+
+def _race_results_read(
+    ctx: Any,
+) -> Callable[[list[dict[str, Any]]], list[dict[str, Any]]]:
+    """Each past competition with the result of its linked session."""
+    return lambda competitions: with_race_results(
+        competitions,
+        _local_today(ctx),
+        ctx.activity_reads.activity_read().summaries_on_days,
+    )
+
+
 def _step_test(ctx: Any, activity_id: str) -> Any:
     """The run step test result of one session (#3833), for an adoption."""
     return ctx.activity_reads.activity_read().step_test_for(
@@ -530,25 +553,14 @@ def _read_routes(
             ctx.coach_context.preview_service,
             ctx.settings,
             athlete.zones,
-            race_results=lambda competitions: with_race_results(
-                competitions,
-                _local_today(ctx),
-                activity_read().summaries_on_days,
-            ),
+            race_results=_race_results_read(ctx),
             first_threshold_service=athlete.first_threshold,
             second_threshold_service=lambda: athlete.second_threshold(
                 ctx.performance.curve_records
             ),
             skinfold_service=athlete.skinfolds,
             energy_view=ctx.nutrition.energy_view,
-            race_plan=partial(
-                read_race_plan,
-                ctx.planning.competition,
-                partial(body_weight, public.performance_state_service),
-                lambda competition: ctx.weather.competition_weather().for_competition(
-                    competition
-                ),
-            ),
+            race_plan=_race_plan_read(ctx),
         ),
         ThresholdEstimatesGetRoutes(threshold_estimates_reader(ctx)),
         HistoryGetRoutes(ctx.history.change_history_service),
@@ -741,7 +753,10 @@ def _mcp_routes(ctx: Any, session_auth_service: Callable[[], Any]) -> McpRoutes:
         lambda: ctx.coach_read_tools.read_service(),
         lambda: ctx.coach_tool_rounds.mcp_writes(),
         lambda: McpContextPacks(
-            lambda: ctx.coach_read_tools.read_service(), lambda: _local_today(ctx)
+            lambda: ctx.coach_read_tools.read_service(),
+            lambda: _local_today(ctx),
+            _race_plan_read(ctx),
+            _race_results_read(ctx),
         ),
     )
     return McpRoutes(

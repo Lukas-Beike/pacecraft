@@ -407,6 +407,30 @@ def _hard_in(
     )
 
 
+def taper_volume(
+    day: date,
+    units: Sequence[Mapping[str, Any]],
+    completed: Sequence[Mapping[str, Any]],
+    today: date,
+    days: int = TAPER_DAYS,
+) -> tuple[float, float]:
+    """Run and ride seconds of the ``days`` before ``day`` and of the ``days``
+    before those, completed before ``today`` and planned from it."""
+    final_start = day - timedelta(days=days)
+    return (
+        _endurance_seconds(
+            final_start - timedelta(days=days),
+            final_start - timedelta(days=1),
+            units,
+            completed,
+            today,
+        ),
+        _endurance_seconds(
+            final_start, day - timedelta(days=1), units, completed, today
+        ),
+    )
+
+
 def _taper_for(
     day: date,
     units: Sequence[Mapping[str, Any]],
@@ -430,13 +454,7 @@ def _taper_for(
     ]
     if not reaching:
         return None
-    before_start = final_start - timedelta(days=days)
-    previous = _endurance_seconds(
-        before_start, final_start - timedelta(days=1), units, completed, today
-    )
-    final = _endurance_seconds(
-        final_start, day - timedelta(days=1), units, completed, today
-    )
+    previous, final = taper_volume(day, units, completed, today, days)
     lighter = previous <= 0 or final <= previous * (1 - TAPER_MIN_REDUCTION)
     weeks = [
         (
