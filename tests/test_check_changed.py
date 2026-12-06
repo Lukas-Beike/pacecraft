@@ -71,7 +71,7 @@ class CheckChangedTests(unittest.TestCase):
         code, out, err = run_main(check_changed, ["--base", "origin/main"], runner)
         self.assertEqual(code, 0)
         steps = [line.split()[1] for line in out.splitlines()]
-        self.assertEqual(steps, ["tests", "compile", "quality"])
+        self.assertEqual(steps, ["tests", "compile", "quality", "conflict-markers"])
         # #3865: each step is named on stderr as it starts, so a long run is not silent.
         self.assertEqual(err.splitlines(), [f"running {step}" for step in steps])
         self.assertTrue(all(line.startswith("ok ") for line in out.splitlines()))
@@ -123,7 +123,7 @@ class CheckChangedTests(unittest.TestCase):
         with mock.patch.object(check_changed.tempfile, "tempdir", logs.name):
             code, out, _ = run_main(check_changed, [], runner)
         self.assertEqual(code, 1)
-        self.assertEqual(len(runner.calls), 3)
+        self.assertEqual(len(runner.calls), 4)
         self.assertIn("FAILED compile", out)
         self.assertIn("ok quality", out)
         self.assertIn("line 29", out)
@@ -278,7 +278,7 @@ class CheckChangedTests(unittest.TestCase):
         runner = FakeRun(missing=(sys.executable, "node"))
         code, out, _ = run_main(check_changed, ["--js"], runner)
         self.assertEqual(code, 2)
-        self.assertEqual(out.count(" is not installed."), 4)
+        self.assertEqual(out.count(" is not installed."), 5)
 
     @staticmethod
     def since_git(changed, calls, ancestor=True, known=True):
@@ -536,7 +536,7 @@ class FormatChangedTests(unittest.TestCase):
                 code, out, _err = run_main(check_changed, ["--fix-format"], runner)
                 self.assertEqual(code, exit_code)
                 self.assertIn(f"FAILED format (0.0s)\n  {error}", out)
-                self.assertEqual(len(runner.calls), 3)
+                self.assertEqual(len(runner.calls), 4)
 
 
 if __name__ == "__main__":
