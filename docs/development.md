@@ -134,7 +134,11 @@ scan. Outgoing Git objects are checked by `.githooks/pre-push`, which invokes
 commits add (so flagged lines already on the branch's base never block a push)
 and commit/tag messages, including intermediate commits, in temporary storage and suppresses scanner payload output.
 A finding, missing Sonar CLI, or scanner error blocks the push. Deleted refs need
-no scan. After a clean scan the hook runs CI's repository quality ratchet
+no scan. After a clean scan the hook refuses a leftover merge-conflict marker (`<<<<<<<`,
+`=======`, `>>>>>>>` or `|||||||`) in the lines each pushed tip adds against `origin/develop`
+(`python scripts/check_conflict_markers.py --pushed`, which `scripts/check_changed.py` runs
+for HEAD too; whitespace findings are left out, and a bare `=======` under a heading in a
+Markdown or text file passes unless the file holds another marker, #4730), then runs CI's repository quality ratchet
 (`python tools/quality_baseline.py`: mypy and Ruff, about 35 seconds
 on Windows) on a clean export of HEAD; new findings block the push. It runs the
 worktree's own Ruff and mypy, which `python scripts/prepare_worktree.py` installs

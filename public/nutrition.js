@@ -318,7 +318,7 @@ function appendNutritionTotals(totals, day) {
   totals.append(nutritionMinorLine(day, hasEntries));
 }
 
-// Zucker, Ballaststoffe and Salz as one slim line (#4300); each value keeps its own "nicht erfasst", and "unvollständig" stands
+// Zucker, Ballaststoffe and Salz as one slim line (#4300); each value keeps its own "nicht erfasst", and "nur erfasste Einträge" stands
 // once on the right when any value is only a partial sum.
 function nutritionMinorLine(day, hasEntries) {
   const line = h("div", "nutrition-minor-line");
@@ -328,7 +328,7 @@ function nutritionMinorLine(day, hasEntries) {
     partial ||= read.partial;
     line.append(h("span", null, `${index ? " · " : ""}${label} `, read.value));
   }
-  if (partial) line.append(h("span", "nutrition-minor-partial", "unvollständig"));
+  if (partial) line.append(h("span", "nutrition-minor-partial", "nur erfasste Einträge"));
   return line;
 }
 
@@ -350,8 +350,8 @@ function nutritionTotalTile(label, key, unit, day, hasEntries) {
     if (complete < range[0] && day.date < todayIso()) tile.classList.add("nutrition-below-range");
     else if (complete > range[1]) tile.classList.add("nutrition-above-range");
   }
-  // A partial sum of known values is shown only with an explicit incompleteness label.
-  tile.append(value, h("span", null, label + (partial ? " · unvollständig" : "")));
+  // A partial sum of known values is shown only with a label that says what it holds.
+  tile.append(value, h("span", null, label + (partial ? " · nur erfasste Mahlzeiten" : "")));
   return tile;
 }
 

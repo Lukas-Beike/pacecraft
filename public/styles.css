@@ -2224,7 +2224,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .energy-parts li:not(.energy-total, .energy-expected)::before { content: ""; flex: none; width: 12px; height: 12px; margin-right: -4px; align-self: center; border-radius: 3px; background-color: var(--part-color); }
 .energy-parts li > :first-child { flex: 1; }
 .energy-total { padding-top: 4px; border-top: 1px solid var(--line); font-weight: 700; }
-.energy-source, .energy-expected, .energy-note { color: var(--muted); }
+.energy-expected, .energy-note { color: var(--muted); }
 .energy-note { display: block; }
 /* Tomorrow's line (#4591): the summary reads as a row of the list, opened its rows are the same pairs. */
 .energy-tomorrow details { text-align: left; }
