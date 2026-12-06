@@ -27,9 +27,18 @@ from backend.activities.zone_settings import (
     ZoneSettings,
     effective_zone_configuration,
 )
-from backend.athlete.first_threshold_store import FirstThresholdStore
+from backend.athlete.first_threshold_store import (
+    DatedFirstThresholds,
+    FirstThreshold,
+    FirstThresholdStore,
+)
 from backend.athlete.profile import ProfileService
-from backend.athlete.threshold_change import ThresholdChange, lt1_hint, scaled_limits
+from backend.athlete.threshold_change import (
+    ThresholdChange,
+    lt1_hint,
+    scaled_limits,
+    threshold_span,
+)
 from backend.athlete.zones import ZoneConfigurationService
 from backend.canonical.first_threshold import ORIGIN_ESTIMATED, ORIGIN_MEASURED
 from backend.canonical.vocabulary import (
@@ -526,6 +535,43 @@ class ThresholdChangeTests(unittest.TestCase):
             "LT1 bleibt 125 bpm, jetzt 73 % der LT2 – prüfen?",
             lt1_hint(125.0, 170.0, 171.0),
         )
+
+    def test_the_span_names_each_value_on_both_days(self) -> None:
+        # #4674: the run LT1 rose from 142 to 145 bpm on 2026-11-10, the run
+        # LT2 from 168 to 172 bpm and 4:20 to 4:16 /km (1000 / 3.906 m/s =
+        # 256 s/km), the FTP stayed 250 W; the ride has no LT1 of its own.
+        lt1 = DatedFirstThresholds(
+            [
+                (Sport.RUN, FirstThreshold(142.0, ORIGIN_MEASURED, date(2026, 10, 1))),
+                (Sport.RUN, FirstThreshold(145.0, ORIGIN_MEASURED, date(2026, 11, 10))),
+            ]
+        )
+        start, end = date(2026, 11, 2), date(2026, 11, 29)
+        zones = {
+            (Sport.RUN, start): ZoneSettings(lthr=168, threshold_pace=1000 / 260),
+            (Sport.RUN, end): ZoneSettings(lthr=172, threshold_pace=3.906),
+            (Sport.RIDE, start): ZoneSettings(ftp=250, lthr=165),
+            (Sport.RIDE, end): ZoneSettings(ftp=250, lthr=165),
+        }
+        span = threshold_span(lt1, lambda sport, day: zones[(sport, day)], start, end)
+        self.assertEqual(
+            {
+                "run": {
+                    "lt1_hr": {"start": 142, "end": 145},
+                    "lt2_hr": {"start": 168, "end": 172},
+                    "lt2_pace": {"start": 260, "end": 256},
+                },
+                "ride": {
+                    "lt1_hr": {"start": None, "end": None},
+                    "lt2_hr": {"start": 165, "end": 165},
+                    "ftp": {"start": 250, "end": 250},
+                },
+            },
+            span,
+        )
+        # Without resolved thresholds the values are unknown.
+        empty = threshold_span(DatedFirstThresholds(), lambda *_: None, start, end)
+        self.assertEqual({"start": None, "end": None}, empty["run"]["lt2_pace"])
 
     def test_the_export_note_needs_a_consented_changed_field(self) -> None:
         for consent, values, noted in (

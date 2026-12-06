@@ -27,6 +27,7 @@ from typing import Any, Final, NamedTuple
 
 from backend import change_history
 from backend.athlete.first_threshold_store import (
+    DatedFirstThresholds,
     FirstThreshold,
     FirstThresholdStore,
     estimate_pairs,
@@ -87,6 +88,46 @@ _INVALID_BATCH = "Ungültige Änderungsliste."
 _HR_ZONES = {None: "HF-Zonen", Environment.INDOOR: "Indoor-HF-Zonen"}
 
 type Pairs = tuple[tuple[str, str], ...] | None
+
+
+def threshold_span(
+    lt1: DatedFirstThresholds,
+    thresholds_on: Callable[[Sport, date], Any],
+    start: date,
+    end: date,
+) -> dict[str, dict[str, dict[str, int | None]]]:
+    """Each sport's LT1 and LT2 values in effect on ``start`` and on ``end`` (#4674).
+
+    The fields of ``SPORT_FIELDS`` as the Schwellen editor shows them: bpm,
+    s/km or W, None when unknown. LT1 is the sport's own dated value; LT2 the
+    thresholds ``thresholds_on`` resolves for that day (local configurations
+    by their valid-from day, provider values as currently known).
+    """
+
+    def shown(sport: Sport, field: str, day: date) -> int | None:
+        if field == LT1:
+            found = lt1.on(sport, day)
+            return None if found is None or found.bpm is None else round(found.bpm)
+        resolved = thresholds_on(sport, day)
+        value = {
+            LT2_HR: getattr(resolved, "lthr", None),
+            LT2_PACE: getattr(resolved, "threshold_pace", None),
+            FTP: getattr(resolved, "ftp", None),
+        }[field]
+        if not value:
+            return None
+        return round(1000 / value) if field == LT2_PACE else round(value)
+
+    return {
+        sport.value: {
+            field: {
+                "start": shown(sport, field, start),
+                "end": shown(sport, field, end),
+            }
+            for field in fields
+        }
+        for sport, fields in SPORT_FIELDS.items()
+    }
 
 
 class _SportResult(NamedTuple):
