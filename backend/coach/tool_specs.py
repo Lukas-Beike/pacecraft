@@ -172,6 +172,13 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         mcp=MCP_READ,
         requirements=("training-plans-and-adaptation/TP4",),
     ),
+    _read(
+        "read_threshold_estimates",
+        mcp=MCP_READ,
+        requirements=(
+            "athlete-profile-and-checkins/Zones and thresholds on one page per sport",
+        ),
+    ),
     # Over MCP only a job an MCP call queued, as status and counts (#4402).
     _read(
         "get_sync_job",
