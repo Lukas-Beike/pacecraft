@@ -1,6 +1,6 @@
 """Run the local checks for a change: affected tests, compile, quality, JS tests.
 
-    python scripts/check_changed.py [--base origin/develop] [--js] [--fix-format]
+    python scripts/check_changed.py [--base origin/develop] [--js] [--fix-format | --format-only]
         [--tests-since SHA]
 
 A full-suite fallback of the test selection is named and left to CI, which
@@ -12,7 +12,9 @@ compile and quality always cover the whole tree (#3813).
 
 --fix-format first formats the changed Python files with the ratchet's Ruff and
 names them, then the steps run as without it; unchanged files, baselined
-ones included, are never touched (#3382).
+ones included, are never touched (#3382). --format-only does the same
+formatting and stops: no test, compile or quality step, for a host under load
+(#4705).
 A changed file with a format baseline entry is formatted only in its changed
 lines, so its diff and its baseline entry stay as they are (#3526).
 Every step runs even after a failure; stderr names each step, the format
@@ -345,6 +347,12 @@ def main(argv: list[str] | None = None) -> int:
         help="first format the changed Python files, and only those (#3382)",
     )
     parser.add_argument(
+        "--format-only",
+        action="store_true",
+        help="format the changed Python files like --fix-format, then stop: "
+        "no tests, compile or quality step (#4705)",
+    )
+    parser.add_argument(
         "--tests-since",
         metavar="SHA",
         help="select tests from SHA...HEAD only: the head of a green full run of "
@@ -356,7 +364,13 @@ def main(argv: list[str] | None = None) -> int:
         help="run the full suite when the selector falls back to it (#3924)",
     )
     args = parser.parse_args(argv)
+    if args.format_only and (
+        args.fix_format or args.tests_since or args.js or args.full
+    ):
+        parser.error("--format-only runs no checks; use it alone (or with --base)")
     try:
+        if args.format_only:
+            return format_step(args.base)
         if args.tests_since:
             since_green_run(args.tests_since)
         # Node tests and actionlint follow the test selection's diff.

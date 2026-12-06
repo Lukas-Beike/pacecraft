@@ -20,8 +20,9 @@ python scripts/check_changed.py [--base origin/develop] [--js] [--fix-format]
   `HEAD`, so after a rebase run without it. CI runs the full suite on every
   head (#3813).
 
-- `--fix-format` first formats the changed Python files (committed, staged,
-  unstaged and new against the base) with the ratchet's own Ruff and names them.
+- `--fix-format` formats the changed Python files (committed, staged,
+  unstaged, new, against the base) with the ratchet's Ruff, naming them;
+  `--format-only` stops (#4705).
   Unchanged files are never touched, even unformatted baselined ones; never run
   `ruff format` on a whole folder (#3382). A changed file with a format baseline
   entry is formatted only in its changed lines (`ruff format --range`), keeping
