@@ -90,6 +90,9 @@ def pushed_tips(updates: str) -> list[str]:
     """The tips a push sends, from the hook's lines; deletions have none."""
     tips = []
     for line in updates.splitlines():
+        if not line.strip():
+            # No pushed refs (a push with nothing to send) leaves only a blank line.
+            continue
         parts = line.split()
         if len(parts) != 4 or not OBJECT_ID.fullmatch(parts[1]):
             raise ValueError("bad pushed ref line")

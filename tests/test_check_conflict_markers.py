@@ -84,6 +84,9 @@ class ConflictMarkerTests(unittest.TestCase):
         gone = f"(delete) {'0' * 40} refs/heads/other {tip}\n"
         self.assertEqual(self.run_main("base", "--pushed", stdin=gone), (0, ""))
         self.assertEqual(self.run_main("base", "--pushed", stdin="junk\n")[0], 2)
+        # A push with nothing to send gives an empty or blank stdin: nothing to check.
+        for blank in ("", "\n", "  \n"):
+            self.assertEqual(self.run_main("base", "--pushed", stdin=blank), (0, ""))
 
     def test_a_bare_underline_of_a_prose_heading_passes_a_real_block_does_not(self):
         self.commit("docs.md", "# Title\n\nHeading\n=======\n\nText.\n")
