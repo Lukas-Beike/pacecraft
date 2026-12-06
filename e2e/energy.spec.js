@@ -74,6 +74,8 @@ test("@responsive the diary shows Offene Kalorien and the outlined source's part
   });
   expect(spanLines).toBe(1);
   await expectSource(card, "Quelle: Cunningham mit übrigem Alltag");
+  // The info text stays closed until the athlete opens it again below.
+  await card.getByRole("button", { name: "Energieverbrauch: Informationen" }).first().click();
   // The info text names it "vorläufig", so no learned line follows (#3723, #4723).
   await expect(card.locator(".energy-learned")).toHaveCount(0);
   // For the PR's screenshot review (#3723).
