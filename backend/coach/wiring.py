@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -18,6 +18,7 @@ from typing import Any
 from backend import change_history
 from backend.app.context import AppContext
 from backend.athlete.body_records import read_current_body
+from backend.canonical.vocabulary import GARMIN_ID
 from backend.coach import context as coach_context
 from backend.coach import limits as coach_limits
 from backend.coach import streams as coach_streams
@@ -57,6 +58,7 @@ from backend.coach.read_tools import CoachReadToolService, DerivedReads
 from backend.coach.request_payload import CoachRequestPayloadService
 from backend.coach.response_transport import CoachResponseTransport
 from backend.db.repositories import ChatRepository
+from backend.errors import AppError
 from backend.history.wiring import HistoryServices
 from backend.performance.canonical_inputs import CanonicalPerformanceSource
 from backend.performance.wiring import threshold_estimates_reader
@@ -386,9 +388,31 @@ def build_coach_read_tools(
     activity_read: Callable[[], Any],
     history: HistoryServices,
     plan_guard: PlanGuardServices,
+    after_details: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> CoachReadToolServices:
-    """Fresh read-only tool services; the activity reads come from the HTTP layer."""
+    """Fresh read-only tool services; the activity reads come from the HTTP layer.
+
+    ``after_details`` is the hook that starts the derived passes once a read loaded
+    a session's details (#4755)."""
     local_date = athlete_today(ctx)
+
+    def fetch_details(provider: str, provider_activity_id: str) -> bool:
+        """One bounded fetch of a Garmin activity's missing details for a read that may
+        load them (#4755): none while a rate limit holds the reads, and a busy or failed
+        fetch only leaves the details as they are. It uses no refresh budget."""
+        garmin = ctx.garmin
+        if provider != GARMIN_ID or garmin.sync_state_service().rate_limit_until():
+            return False
+        try:
+            result = garmin.activity_detail_service().refresh(provider_activity_id)
+        except AppError, ValueError:
+            return False
+        # Only a fetch that stored sets counts: inside the cooldown nothing was loaded.
+        stored = result.get("status") in {"completed", "partial"}
+        if stored and after_details is not None:
+            # The derived passes (load, metrics, routes) read the new sets, as after a sync job.
+            after_details({"provider": GARMIN_ID, "type": "activity_details"})
+        return stored
 
     def activity_read_service() -> CoachActivityReadToolService:
         return CoachActivityReadToolService(
@@ -404,6 +428,7 @@ def build_coach_read_tools(
             ctx.planning.competition,
             ctx.nutrition.energy_before,
             ctx.clock.now,
+            fetch_details,
         )
 
     def read_service() -> CoachReadToolService:

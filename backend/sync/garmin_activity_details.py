@@ -231,6 +231,20 @@ class GarminActivityDetailService:
             )
             now = self._utc_now()
             mapped = _map_collected(collected, recorded_by=recorded_by, now=now)
+            # Stored and settled under the sync lock, so no backfill of a sync interleaves
+            # with the retry entry's read-modify-write (#4755).
+            return self._store_fetched(provider_activity_id, collected, mapped, now=now)
+
+    def _store_fetched(
+        self,
+        provider_activity_id: str,
+        collected: dict[str, Any],
+        mapped: MappingResult[Any],
+        *,
+        now: str,
+    ) -> dict[str, Any]:
+        """Store one on-demand fetch and name its outcome; a complete one settles the
+        retry entry an earlier incomplete fetch left."""
         self._count_fit(provider_activity_id, collected)
         self._count_issues(mapped)
         keep_file_sets = self._keeps_file_sets(provider_activity_id, mapped)
@@ -253,11 +267,28 @@ class GarminActivityDetailService:
             provider_activity_id, mapped, now=now, keep_file_sets=keep_file_sets
         ):
             raise _not_found()
+        if not incomplete:
+            self._clear_retry(provider_activity_id)
         return {
             "status": "partial" if incomplete else "completed",
             "activity_id": provider_activity_id,
             "kinds": sorted({item.kind.value for item in mapped.records}),
         }
+
+    def _clear_retry(self, provider_activity_id: str) -> None:
+        """Drop the activity's retry entry once a complete on-demand fetch stored it (#4755)."""
+        if self._key_values is None:
+            return
+        state = self._load_backfill_state()
+        if provider_activity_id not in state.retry:
+            return
+        self._save_backfill_state(
+            paused_until=state.paused_until,
+            empty=state.empty,
+            retry={k: v for k, v in state.retry.items() if k != provider_activity_id},
+            replay=state.replay,
+            fresh_retry_at=state.fresh_retry_at,
+        )
 
     def backfill(self, cancel_event: threading.Event | None = None) -> dict[str, Any]:
         """Fetch details for a small batch of recent Garmin activities.

@@ -27,6 +27,7 @@ from backend.coach.context import (
     coach_context_json_size,
     coach_sleep_timing_projection,
 )
+from backend.coach.detail_fetch_scope import detail_fetch_allowed
 from backend.coach.session_checks import matched_focus
 from backend.errors import AppError
 from backend.nutrition import fuelling, session_fuelling
@@ -322,6 +323,53 @@ def _has_power(detail: Mapping[str, Any]) -> bool:
     )
 
 
+def _pending_entries(detail: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The provider entries of the detail whose sets are still being loaded."""
+    data = detail.get("detail_data")
+    providers = data.get("providers") if isinstance(data, Mapping) else None
+    return [
+        entry
+        for entry in providers or ()
+        if isinstance(entry, dict) and isinstance(entry.get("pending"), dict)
+    ]
+
+
+_DETAILS_NOTE: Final = (
+    "Die Detaildaten dieser Einheit sind unvollständig. Sage das, statt sie als "
+    "vollständig zu analysieren; nenne die fehlenden Arten und den nächsten Versuch."
+)
+
+
+_DETAILS_LOADED_NOTE: Final = (
+    "Die Detaildaten wurden eben geladen; Werte, die daraus abgeleitet werden "
+    "(Belastung, Kennzahlen, Strecke), werden noch neu berechnet. Frage in einigen "
+    "Minuten erneut, wenn sie fehlen oder veraltet wirken."
+)
+
+
+def _details_state(
+    detail: Mapping[str, Any], loaded_now: bool = False
+) -> dict[str, Any]:
+    """Whether the session's detail sets are all loaded, else what is missing and
+    when the app tries again, so the client never analyses a partial session
+    silently (#4755). A set loaded by this very read says its derived values are
+    still being recomputed."""
+    pending = [entry["pending"] for entry in _pending_entries(detail)]
+    if not pending:
+        state: dict[str, Any] = {"details_complete": True}
+        if loaded_now:
+            state["details_note"] = _DETAILS_LOADED_NOTE
+        return state
+    missing = sorted({kind for item in pending for kind in item.get("missing") or ()})
+    tries = sorted(item["next_try_at"] for item in pending if item.get("next_try_at"))
+    return {
+        "details_complete": False,
+        "details_missing": missing,
+        "details_next_try_at": tries[0] if tries else None,
+        "details_note": _DETAILS_NOTE,
+    }
+
+
 def _analysis_additions(detail: Mapping[str, Any], effect: Any) -> dict[str, Any]:
     """What the session analysis reads beside the recording (#3038).
 
@@ -377,7 +425,11 @@ class CoachActivityReadToolService:
         competitions: Callable[[], Any] | None = None,
         energy_before: Callable[[date], dict[str, Any]] | None = None,
         now: Callable[[], datetime] | None = None,
+        detail_fetch: Callable[[str, str], bool] | None = None,
     ) -> None:
+        # Loads one provider activity's missing details; only a read the MCP surface
+        # allows to (Schreibend) uses it, and it says whether it ran (#4755).
+        self._detail_fetch = detail_fetch
         self._activity_read = activity_read
         self._garmin_payload = garmin_payload
         self._profile = profile
@@ -487,8 +539,11 @@ class CoachActivityReadToolService:
                 return read
             detail, outcome = read["detail"], read["outcome"]
             self._count_resolution(outcome)
+            detail, loaded_now = self._with_loaded_details(detail)
+            details_state = _details_state(detail, loaded_now)
             result, effect = self._tool_context(detail)
             result.update(_analysis_additions(detail, effect))
+            result.update(details_state)
             if outcome == "by_id_not_named":
                 result["notice"] = _not_named_notice(arguments[NAMED_ACTIVITY_ID])
             session = detail.get("session")
@@ -546,6 +601,34 @@ class CoachActivityReadToolService:
         effect = detail.pop("training_effect", None)
         _without_virtual_speed(detail)
         return self._with_session_context(detail), effect
+
+    def _with_loaded_details(
+        self, detail: dict[str, Any]
+    ) -> tuple[dict[str, Any], bool]:
+        """The detail after the missing sets were loaded, when this read may load
+        them, and whether they were loaded just now.
+
+        Only an MCP access that may write (Schreibend) loads: one bounded fetch per
+        provider activity, which the rate-limit ladder and the fetch's cooldown can
+        refuse; any other read keeps what is stored and says what is missing (#4755).
+        """
+        pending = _pending_entries(detail)
+        if not pending or self._detail_fetch is None or not detail_fetch_allowed():
+            return detail, False
+        loaded = False
+        for entry in pending:
+            provider_activity_id = entry["pending"].get("provider_activity_id")
+            if provider_activity_id:
+                loaded = (
+                    self._detail_fetch(
+                        str(entry["provider"]), str(provider_activity_id)
+                    )
+                    or loaded
+                )
+        session = detail.get("session")
+        if not loaded or not isinstance(session, dict):
+            return detail, False
+        return self._read_detail(session.get("activity_id")), True
 
     def _referenced_detail(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """The referenced session's detail and how it resolved, or the

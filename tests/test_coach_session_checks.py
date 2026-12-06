@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime
 from unittest.mock import Mock
 
 from backend.coach.activity_read_tools import CoachActivityReadToolService
+from backend.coach.detail_fetch_scope import detail_fetch_scope
 
 TODAY = date(2026, 11, 3)
 
@@ -43,6 +44,92 @@ def _service(
         reports,
         planned,
     )
+
+
+def _pending(missing=("laps",), next_try="2026-11-03T20:15:00+00:00"):
+    return {
+        "detail_data": {
+            "providers": [
+                {
+                    "provider": "garmin",
+                    "pending": {
+                        "missing": list(missing),
+                        "next_try_at": next_try,
+                        "provider_activity_id": "g1",
+                    },
+                }
+            ]
+        }
+    }
+
+
+class SessionDetailsCompletenessTests(unittest.TestCase):
+    """#4755: a session read never analyses missing detail sets silently."""
+
+    def setUp(self):
+        self.service = _service("run", [_unit("2026-11-03", "run")])
+        self.read = self.service._activity_read
+        self.session = self.read.detail.return_value["session"]
+        self.incomplete = {"ok": True, "session": self.session, **_pending()}
+        self.complete = {"ok": True, "session": self.session}
+
+    def result(self):
+        return _result(self.service)
+
+    def test_a_read_that_may_not_load_names_what_is_missing_and_the_next_try(self):
+        self.read.detail.return_value = self.incomplete
+        fetch = Mock(return_value=True)
+        self.service._detail_fetch = fetch
+
+        result = self.result()
+
+        self.assertIs(result["details_complete"], False)
+        self.assertEqual(result["details_missing"], ["laps"])
+        self.assertEqual(result["details_next_try_at"], "2026-11-03T20:15:00+00:00")
+        self.assertIn("unvollständig", result["details_note"])
+        fetch.assert_not_called()
+
+    def test_a_read_that_may_load_fetches_once_then_answers_with_the_complete_session(
+        self,
+    ):
+        self.read.detail.side_effect = [self.incomplete, self.complete]
+        fetch = Mock(return_value=True)
+        self.service._detail_fetch = fetch
+
+        with detail_fetch_scope(True):
+            result = self.result()
+
+        fetch.assert_called_once_with("garmin", "g1")
+        self.assertEqual(self.read.detail.call_count, 2)
+        self.assertEqual(result["details_complete"], True)
+        self.assertNotIn("details_missing", result)
+        # What was derived from the new sets is still being recomputed, and the answer says so.
+        self.assertIn("neu berechnet", result["details_note"])
+
+    def test_a_refused_fetch_leaves_the_missing_kinds_in_the_answer(self):
+        # The ladder, a busy sync or a failure: nothing was loaded, so nothing is read again.
+        self.read.detail.return_value = self.incomplete
+        self.service._detail_fetch = Mock(return_value=False)
+
+        with detail_fetch_scope(True):
+            result = self.result()
+
+        self.assertIs(result["details_complete"], False)
+        self.assertEqual(self.read.detail.call_count, 1)
+
+    def test_a_complete_session_says_so_and_asks_for_nothing(self):
+        self.read.detail.return_value = self.complete
+        fetch = Mock(return_value=True)
+        self.service._detail_fetch = fetch
+
+        with detail_fetch_scope(True):
+            result = self.result()
+
+        self.assertEqual(
+            {key: value for key, value in result.items() if key.startswith("details_")},
+            {"details_complete": True},
+        )
+        fetch.assert_not_called()
 
 
 def _result(service):

@@ -9,9 +9,10 @@ import sqlite3
 import sys
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from backend import config as app_config
 from backend import observability
@@ -727,6 +728,8 @@ COACH_READ_TOOLS = build_coach_read_tools(
     activity_read=ACTIVITY_READS.activity_read,
     history=HISTORY,
     plan_guard=PLAN_GUARD,
+    # Late-bound: the derived-pass hook is built below.
+    after_details=lambda job: DERIVED_PASS_HOOK(job),
 )
 APP.coach_read_tools = COACH_READ_TOOLS
 COACH_PROPOSALS = build_coach_proposals(APP, history=HISTORY)
@@ -734,7 +737,7 @@ APP.coach_proposals = COACH_PROPOSALS
 
 # Derived passes (local load, canonical backfill, Wahoo metric export) after any
 # provider read: a queued job, a Coach request that waits and a full resync.
-DERIVED_PASS_HOOK = chained_after_job(
+DERIVED_PASS_HOOK: Callable[[Mapping[str, Any]], None] = chained_after_job(
     refresh_after_job(lambda: CANONICAL_BACKFILL.worker.start()),
     lambda job: METRIC_EXPORT_RUNNER.after_job(job),
 )
