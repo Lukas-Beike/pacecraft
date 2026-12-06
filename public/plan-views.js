@@ -4049,11 +4049,13 @@ function racePlanCaffeine(caffeine, competition, reload) {
   const doses = confirmed ? confirmed.doses : proposal.doses;
   // A proposed dose is taken over unless unchecked: the late dose can be left out, one dose stays.
   const picks = confirmed ? [] : doses.map(() => h("input", { type: "checkbox", checked: true }));
-  const rows = h("div", "race-plan-rows", doses.map((dose, index) => {
-    const range = !confirmed && dose.mg_range ? ` (${dose.mg_range[0]}–${dose.mg_range[1]} mg)` : "";
-    const when = racePlanCaffeineWhen(dose.minutes_from_start);
-    return h("div", null, confirmed ? h("span", null, when) : h("label", null, picks[index], when), h("strong", null, `${dose.mg} mg${range}`));
-  }));
+  // A proposal is a group of chips (the checkbox sits under the chip, as in the symptom chips); the range stays in one piece.
+  const rows = confirmed
+    ? h("div", "race-plan-rows", doses.map((dose) => h("div", null, h("span", null, racePlanCaffeineWhen(dose.minutes_from_start)), h("strong", null, `${dose.mg} mg`))))
+    : h("div", "chip-group", doses.map((dose, index) => {
+      const range = dose.mg_range ? ` (${dose.mg_range[0]}–${dose.mg_range[1]} mg)` : "";
+      return h("label", "chip", picks[index], h("span", null, `${racePlanCaffeineWhen(dose.minutes_from_start)} · ${dose.mg} mg${range}`));
+    }));
   const status = h("output", "race-plan-gap");
   const lines = (list) => list.map(({ kind, mg, minutes_from_start }) => ({ kind, mg, minutes_from_start }));
   const send = async (button, path, body, text) => {
@@ -4072,13 +4074,13 @@ function racePlanCaffeine(caffeine, competition, reload) {
     const apply = h("button", { type: "button", className: "push-button" }, "Übernehmen");
     const chosen = () => lines(doses.filter((_, index) => picks[index].checked));
     for (const pick of picks) pick.addEventListener("change", () => { apply.disabled = chosen().length === 0; });
-    apply.addEventListener("click", () => send(apply, CAFFEINE_PATH, { doses: chosen() }, "Koffein übernommen."));
+    apply.addEventListener("click", () => void send(apply, CAFFEINE_PATH, { doses: chosen() }, "Koffein übernommen."));
     actions.append(apply);
     return [heading, rows, h("p", "muted", `Einzeldosen bis ${caffeine.efsa_single_dose_mg} mg gelten für gesunde Erwachsene als unbedenklich (EFSA 2015).`), actions, status];
   }
   const edit = messageActionButton("edit", "Koffein ändern");
   const remove = messageActionButton("trash", "Koffein entfernen");
-  remove.addEventListener("click", () => send(remove, `${CAFFEINE_PATH}/remove`, {}, "Koffein entfernt."));
+  remove.addEventListener("click", () => void send(remove, `${CAFFEINE_PATH}/remove`, {}, "Koffein entfernt."));
   edit.addEventListener("click", () => {
     // An emptied field leaves its dose out; one dose stays.
     const inputs = doses.map((dose) => h("input", { type: "number", min: 10, step: 10, value: dose.mg, inputMode: "numeric", "aria-label": `Koffein ${racePlanCaffeineWhen(dose.minutes_from_start)} in mg, leer lässt die Gabe weg` }));
@@ -4089,7 +4091,7 @@ function racePlanCaffeine(caffeine, competition, reload) {
       const kept = lines(doses.map((dose, index) => ({ ...dose, mg: Number(inputs[index].value) })).filter((_, index) => String(inputs[index].value).trim() !== ""));
       if (!kept.length) { status.textContent = "Mindestens eine Gabe bleibt."; return; }
       status.textContent = "";
-      send(save, CAFFEINE_PATH, { doses: kept }, "Koffein gespeichert.");
+      void send(save, CAFFEINE_PATH, { doses: kept }, "Koffein gespeichert.");
     });
     cancel.addEventListener("click", reload);
     actions.replaceChildren(save, cancel);
