@@ -7,7 +7,7 @@ test.use({ serviceWorkers: "block" });
 const review = (weeks, changes = {}) => ({
   method: "block-review-v1", start: "2026-09-07", end: "2026-11-01", effective_end: "2026-11-01", weeks,
   plan_available: true, last_test: "2026-10-12",
-  thresholds: { run: { lt1_hr: { start: 142, end: 145 }, lt2_hr: { start: 168, end: 172 }, lt2_pace: { start: 260, end: 256 } }, ride: { lt1_hr: { start: null, end: null }, lt2_hr: { start: 165, end: 165 }, ftp: { start: 250, end: 255 } } },
+  thresholds: { run: { lt1_hr: { start: 142, end: 145 }, lt2_hr: { start: 168, end: 171 }, lt2_pace: { start: 260, end: 256 }, changed_on: "2026-10-12" }, ride: { lt1_hr: { start: null, end: null }, lt2_hr: { start: 165, end: 165 }, ftp: { start: 250, end: 255 }, changed_on: null } },
   compliance: { planned: 12, completed: 9, missed: 3 },
   volume: {
     run: { completed_sessions: 20, completed_duration_s: 72000 },
@@ -49,9 +49,9 @@ test("@responsive Rückblick shows the block facts and reads the chosen period",
   await expect(tile("Last")).toContainText("30 von 34 Einheiten mit Last");
   await expect(tile("Plan")).toContainText("9 von 12");
   await expect(tile("Bestwerte")).toContainText("1 von 2 besser");
-  // #4674: the LT2 of each sport from the block's first to its last day.
-  await expect(tile("Schwellen")).toContainText("Lauf 4:20 → 4:16 /km");
-  await expect(tile("Schwellen")).toContainText("Rad 250 → 255 W");
+  // #4674, as the approved card: the LT2 heart rate's change within the block and its day.
+  await expect(tile("Schwellen")).toContainText("LT2 +3 bpm");
+  await expect(tile("Schwellen")).toContainText("seit 12.10.2026");
   await card.getByRole("button", { name: "12 Wochen" }).click();
   await expect.poll(() => requested.at(-1)).toBe("12");
   await expect(card.getByRole("button", { name: "12 Wochen" })).toHaveAttribute("aria-pressed", "true");

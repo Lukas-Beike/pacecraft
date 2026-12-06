@@ -169,6 +169,7 @@ def build_performance(
                         ),
                         start,
                         end,
+                        ctx.athlete.zones().configurations(),
                     ),
                 ),
                 strength_sides=strength_sides,

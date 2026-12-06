@@ -76,7 +76,7 @@ Analyse › Belastung SHALL show a card "Rückblick" with the segmented control 
 
 #### Scenario: The tiles
 - **WHEN** the card shows a review
-- **THEN** it names the block's dates and shows Umfang (completed time and sessions), Last (the block's training load, with the sessions that have none), Plan (completed of planned units), Bestwerte (compared durations that improved from the earlier to the later half) and Schwellen (#4674: the run's LT2 pace, else its LT2 HR, and the ride's FTP, else its LT2 HR, from the block's first to its last day as "Lauf 4:20 → 4:16 /km" and "Rad 250 → 255 W", once when unchanged, a dash when unknown).
+- **THEN** it names the block's dates and shows Umfang (completed time and sessions), Last (the block's training load, with the sessions that have none), Plan (completed of planned units), Bestwerte (compared durations that improved from the earlier to the later half) and Schwellen (#4674, the approved card: the signed change of the LT2 heart rate from the block's first to its last day, "LT2 +3 bpm", the run first, else the ride; with an unchanged heart rate the run's LT2 pace "LT2 −4 s/km" or the ride's "FTP +5 W"; "LT2 unverändert" when nothing changed, a dash when unknown; the detail "seit 12.10.2026" names the latest day a threshold configuration of that sport took effect in the block).
 
 #### Scenario: Choosing a period
 - **WHEN** the athlete opens Analyse › Belastung and picks "12 Wochen" or "Seit Test"

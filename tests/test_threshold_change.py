@@ -537,6 +537,13 @@ class ThresholdChangeTests(unittest.TestCase):
         )
 
     def test_the_span_names_each_value_on_both_days(self) -> None:
+        output_zone = {
+            "maximum": None,
+            "resting": None,
+            "limits": None,
+            "percent_limits": (75.0, 90.0, 100.0, 105.0, 120.0),
+            "percent_basis": ZonePercentBasis.THRESHOLD,
+        }
         # #4674: the run LT1 rose from 142 to 145 bpm on 2026-11-10, the run
         # LT2 from 168 to 172 bpm and 4:20 to 4:16 /km (1000 / 3.906 m/s =
         # 256 s/km), the FTP stayed 250 W; the ride has no LT1 of its own.
@@ -553,18 +560,41 @@ class ThresholdChangeTests(unittest.TestCase):
             (Sport.RIDE, start): ZoneSettings(ftp=250, lthr=165),
             (Sport.RIDE, end): ZoneSettings(ftp=250, lthr=165),
         }
-        span = threshold_span(lt1, lambda sport, day: zones[(sport, day)], start, end)
+        # The run's HR set from 2026-11-10 and pace set from 2026-11-20 lie in
+        # the block; one on its first day or before it, or a ride HR set, do not.
+        configurations = [
+            zone_configuration(valid_from=date(2026, 11, 10)),
+            zone_configuration(
+                metric=ZoneConfigurationMetric.PACE,
+                valid_from=date(2026, 11, 20),
+                **output_zone,
+                threshold=3.906,
+            ),
+            zone_configuration(valid_from=start),
+            zone_configuration(
+                sport=Sport.RIDE,
+                metric=ZoneConfigurationMetric.POWER,
+                valid_from=date(2026, 10, 1),
+                **output_zone,
+                threshold=250.0,
+            ),
+        ]
+        span = threshold_span(
+            lt1, lambda sport, day: zones[(sport, day)], start, end, configurations
+        )
         self.assertEqual(
             {
                 "run": {
                     "lt1_hr": {"start": 142, "end": 145},
                     "lt2_hr": {"start": 168, "end": 172},
                     "lt2_pace": {"start": 260, "end": 256},
+                    "changed_on": "2026-11-20",
                 },
                 "ride": {
                     "lt1_hr": {"start": None, "end": None},
                     "lt2_hr": {"start": 165, "end": 165},
                     "ftp": {"start": 250, "end": 250},
+                    "changed_on": None,
                 },
             },
             span,

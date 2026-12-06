@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date
 from itertools import pairwise
 from typing import Any, Final, NamedTuple
@@ -95,14 +95,32 @@ def threshold_span(
     thresholds_on: Callable[[Sport, date], Any],
     start: date,
     end: date,
-) -> dict[str, dict[str, dict[str, int | None]]]:
+    configurations: Iterable[ZoneConfiguration] = (),
+) -> dict[str, dict[str, Any]]:
     """Each sport's LT1 and LT2 values in effect on ``start`` and on ``end`` (#4674).
 
     The fields of ``SPORT_FIELDS`` as the Schwellen editor shows them: bpm,
     s/km or W, None when unknown. LT1 is the sport's own dated value; LT2 the
     thresholds ``thresholds_on`` resolves for that day (local configurations
     by their valid-from day, provider values as currently known).
+    ``changed_on`` is the latest day after ``start`` up to ``end`` from which
+    one of the sport's LT2 ``configurations`` (its own or a sport-free one)
+    applies, ISO; None without one.
     """
+    configurations = tuple(configurations)
+
+    def changed_on(sport: Sport) -> str | None:
+        metrics = {HR, *(_MAIN_METRIC[field] for field in SPORT_FIELDS[sport][2:])}
+        days = [
+            item.valid_from
+            for item in configurations
+            if item.metric in metrics
+            and item.sport in (sport, None)
+            and item.threshold is not None
+            and item.valid_from is not None
+            and start < item.valid_from <= end
+        ]
+        return max(days).isoformat() if days else None
 
     def shown(sport: Sport, field: str, day: date) -> int | None:
         if field == LT1:
@@ -120,11 +138,14 @@ def threshold_span(
 
     return {
         sport.value: {
-            field: {
-                "start": shown(sport, field, start),
-                "end": shown(sport, field, end),
-            }
-            for field in fields
+            **{
+                field: {
+                    "start": shown(sport, field, start),
+                    "end": shown(sport, field, end),
+                }
+                for field in fields
+            },
+            "changed_on": changed_on(sport),
         }
         for sport, fields in SPORT_FIELDS.items()
     }

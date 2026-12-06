@@ -1065,21 +1065,22 @@ function blockReviewBests(power) {
   return { compared, better };
 }
 
-// One sport's LT2 over the block (#4674): the run's pace, else its threshold HR; the ride's FTP,
-// else its threshold HR. "Lauf 4:20 → 4:16 /km", once when unchanged, null when unknown.
-const BLOCK_REVIEW_THRESHOLDS = [
-  ["run", "Lauf", [["lt2_pace", (value) => AppFormat.clock(value), " /km"], ["lt2_hr", String, " bpm"]]],
-  ["ride", "Rad", [["ftp", String, " W"], ["lt2_hr", String, " bpm"]]],
-];
+// The block's threshold change as the approved card shows it (#4674, G6): the LT2 heart rate's signed
+// change, else the run's LT2 pace or the ride's FTP; the run first. [value, day of the change] or null.
+const BLOCK_REVIEW_CHANGES = [["run", [["lt2_hr", "LT2", "bpm"], ["lt2_pace", "LT2", "s/km"]]], ["ride", [["lt2_hr", "LT2", "bpm"], ["ftp", "FTP", "W"]]]];
 
-function blockReviewThreshold(thresholds, sport, name, fields) {
-  for (const [field, text, unit] of fields) {
-    const { start, end } = thresholds?.[sport]?.[field] || {};
-    if (start == null && end == null) continue;
-    if (start == null || end == null || start === end) return `${name} ${text(end ?? start)}${unit}`;
-    return `${name} ${text(start)} → ${text(end)}${unit}`;
+function blockReviewThreshold(thresholds) {
+  let known = false;
+  for (const [sport, fields] of BLOCK_REVIEW_CHANGES) {
+    for (const [field, label, unit] of fields) {
+      const { start, end } = thresholds?.[sport]?.[field] || {};
+      if (start == null || end == null) continue;
+      known = true;
+      const change = end - start;
+      if (change) return [`${label} ${change > 0 ? "+" : "−"}${Math.abs(change)} ${unit}`, thresholds[sport].changed_on || null];
+    }
   }
-  return null;
+  return known ? ["LT2 unverändert", null] : null;
 }
 
 function blockReviewTiles(review) {
@@ -1090,13 +1091,13 @@ function blockReviewTiles(review) {
   const compliance = review.compliance || {};
   const bests = blockReviewBests(review.performance?.mean_max_power);
   const planKnown = review.plan_available && compliance.planned > 0;
-  const [run, ride] = BLOCK_REVIEW_THRESHOLDS.map(([sport, name, fields]) => blockReviewThreshold(review.thresholds, sport, name, fields));
+  const [threshold, changedOn] = blockReviewThreshold(review.thresholds) || [null, null];
   return [
     ["Umfang", seconds.length ? AppFormat.duration(seconds.reduce((a, b) => a + b, 0)) : null, sessions ? AppFormat.plural(sessions, "Einheit", "Einheiten") : null],
     ["Last", load.value == null ? null : AppFormat.number(load.value, { digits: 0 }), load.value != null && load.measured_sessions < load.total_sessions ? `${load.measured_sessions} von ${load.total_sessions} Einheiten mit Last` : null],
     ["Plan", planKnown ? `${compliance.completed} von ${compliance.planned}` : null, planKnown ? AppFormat.percent((compliance.completed / compliance.planned) * 100, { digits: 0 }) : null],
     ["Bestwerte", bests.compared ? `${bests.better} von ${bests.compared} besser` : null, bests.compared ? "zweite gegen erste Hälfte" : null],
-    ["Schwellen", run ?? ride, run ? ride : null],
+    ["Schwellen", threshold, changedOn ? `seit ${AppFormat.date(changedOn)}` : null],
   ];
 }
 
