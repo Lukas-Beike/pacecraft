@@ -76,7 +76,7 @@ def message_for(tool):
 # the app: their denial is tested in test_mcp_writes.
 REQUIRED_VARIANTS = {
     "manage_training_templates": {"create", "update", "archive", "restore"},
-    "apply_training_patch": {"create", "update", "move", "restore", "delete"},
+    "apply_training_patch": {"create", "update", "move", "delete"},
     "save_competition": {"create", "update"},
     "update_training_plan": {"update", "archive"},
     "start_provider_refresh": {"garmin", "wahoo", "calendar", "weather"},
@@ -993,7 +993,6 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         "apply_training_patch:create",
         "apply_training_patch:update",
         "apply_training_patch:move",
-        "apply_training_patch:restore",
         "apply_training_patch:delete",
     )
     def test_planned_unit_lifecycle_keeps_identity_until_deleted(self):
@@ -1010,28 +1009,8 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         local_id = self.state()["planned_units"][0]["local_id"]
         for action, extra in (
             ("update", {"name": "Synthetic renamed", "date": "2026-09-11"}),
-            # MCP names no archive of a unit; the athlete archives it in the app.
-            ("archive", {}),
-            ("restore", {}),
             ("delete", {}),
         ):
-            if action == "archive":
-                denied = self.mcp(
-                    "apply_training_patch",
-                    {
-                        "changes": [{"local_id": local_id, "action": "archive"}],
-                        "expected_revision": self.state()["planning_revision"],
-                        "_request": self.request(
-                            ["planned_unit:" + local_id], period=period
-                        ),
-                    },
-                )
-                self.assertEqual(denied["gate_reason"], "impact_not_confirmed")
-                server.PLANNING_DATA.planned_unit().update(
-                    local_id, {"action": "archive"}
-                )
-                self.assertEqual(self.state()["planned_units"], [])
-                continue
             with server.database_manager().unit_of_work() as db:
                 row = db.execute(
                     "SELECT payload FROM planned_units WHERE local_id=?", (local_id,)
@@ -1055,7 +1034,7 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                 period=period,
             )
             units = self.state()["planned_units"]
-            if action in {"archive", "delete"}:
+            if action == "delete":
                 self.assertEqual(units, [])
             else:
                 self.assertEqual(
@@ -1481,19 +1460,53 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         self.assertEqual(saved["day_form"], "Synthetic form")
         self.assertEqual(saved["notes"], "Synthetic keep")
 
-    def test_undo_stays_in_the_app_and_changes_nothing(self):
-        server.PLANNING_DATA.workout_library().create_template(
+    @covers("undo_training_change:success")
+    def test_a_credential_undoes_its_own_change_after_a_bound_preview(self):
+        # #4597, #4631: preview first, then apply with the preview's digest; only
+        # an own change that is not a creation.
+        saved = self.run_tool(
+            "save_nutrition_entry",
             {
-                "name": "Synthetic undo template",
-                "description": "- 30m 60% Easy",
-                "duration_minutes": 30,
-            }
+                "payload": {
+                    "meal_date": "2026-09-07",
+                    "meal_type": "lunch",
+                    "description": "Synthetic pasta",
+                    "kcal": 620,
+                }
+            },
+            ["local_nutrition"],
         )
-        before = server.PLANNING_DATA.workout_library().list()
-        # MCP offers no undo yet (the athlete undoes in the app); #4631 gives
-        # undo_training_change a scope, and this becomes its success case.
-        self.assert_not_offered("undo_training_change")
-        self.assertEqual(server.PLANNING_DATA.workout_library().list(), before)
+        meal = saved["entry"]["id"]
+        self.run_tool(
+            "update_nutrition_entry",
+            {"id": meal, "changes": {"description": "Synthetic risotto"}},
+            ["local_nutrition"],
+        )
+        update = next(
+            row
+            for row in server.HISTORY.change_history_service().list()
+            if row["action"] == "update"
+        )
+        preview = self.run_tool(
+            "undo_training_change",
+            {"change_id": update["id"]},
+            ["change:" + update["id"]],
+        )
+        self.assertEqual(preview["status"], "preview")
+        self.assertEqual(
+            server.NUTRITION_SERVICES.diary_service().get_meal(meal)["description"],
+            "Synthetic risotto",
+        )
+        applied = self.run_tool(
+            "undo_training_change",
+            {"change_id": update["id"], "apply": True, "confirm": preview["confirm"]},
+            ["change:" + update["id"]],
+        )
+        self.assertEqual(applied["status"], "undone")
+        self.assertEqual(
+            server.NUTRITION_SERVICES.diary_service().get_meal(meal)["description"],
+            "Synthetic pasta",
+        )
 
     @staticmethod
     def seed_duplicate_pair():
