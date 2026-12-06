@@ -4053,7 +4053,7 @@ function racePlanCaffeine(caffeine, competition, reload) {
   const rows = confirmed
     ? h("div", "race-plan-rows", doses.map((dose) => h("div", null, h("span", null, racePlanCaffeineWhen(dose.minutes_from_start)), h("strong", null, `${dose.mg} mg`))))
     : h("div", "chip-group", doses.map((dose, index) => {
-      const range = dose.mg_range ? ` (${dose.mg_range[0]}–${dose.mg_range[1]} mg)` : "";
+      const range = dose.mg_range ? ` (${dose.mg_range[0]}⁠–⁠${dose.mg_range[1]} mg)` : "";
       return h("label", "chip", picks[index], h("span", null, `${racePlanCaffeineWhen(dose.minutes_from_start)} · ${dose.mg} mg${range}`));
     }));
   const status = h("output", "race-plan-gap");
