@@ -390,10 +390,16 @@ function profilePreferencesLine(profile) {
   return count === 1 ? "1 Präferenz" : `${count} Präferenzen`;
 }
 
+// The sleep target in the app's duration style ("7 h 30 min", not 7,5 h), empty without one.
+function profileSleepTarget(hours) {
+  const text = AppFormat.duration(Number(hours) * 3600);
+  return Number(hours) > 0 && text ? `Schlafziel ${text}` : "";
+}
+
 // One line per profile section: what the athlete finds inside before opening it.
 function profileSummaries(profile) {
   const lines = {
-    profileSummary: [profile.name, profileSportsLabel(profile.sports), profile.timezone, profile.weather_location, profile.sleep_target_hours ? "Schlafziel " + String(profile.sleep_target_hours).replace(".", ",") + " h" : "", profileGoalsLine(profile.coaching_style)],
+    profileSummary: [profile.name, profileSportsLabel(profile.sports), profile.timezone, profile.weather_location, profileSleepTarget(profile.sleep_target_hours), profileGoalsLine(profile.coaching_style)],
     profileGoalsSummary: [profile.typical_weekly_volume, profileGoalsLine(profile.goals)],
     profileTrainingSummary: [PROFILE_TRAINING_MODEL_LABELS[profile.training_model], profilePreferencesLine(profile)],
   };
