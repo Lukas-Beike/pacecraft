@@ -200,7 +200,7 @@ test("@responsive Garmin-only session shows per-provider notes and its own refre
   await expect(dialog).not.toContainText("power_w");
   await expect(dialog.getByRole("button", { name: /Wahoo/ })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Garmin Connect: Detaildaten aktualisieren" }).click();
-  await expect.poll(() => page.evaluate(() => syntheticCalls.filter((call) => call.url === "/api/activities/act_garmin").length)).toBe(2);
+  await expect.poll(() => page.evaluate(() => syntheticCalls.filter((call) => call.url === "/api/activities/act_garmin?include=session_report").length)).toBe(2);
   const job = await page.evaluate(() => syntheticCalls.find((call) => call.url === "/api/sync/jobs").body);
   expect(job).toEqual({ provider: "garmin", type: "activity_details", payload: { activity_id: "act_garmin" } });
   expect(await dialog.locator("img").count()).toBe(0);

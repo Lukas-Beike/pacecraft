@@ -656,7 +656,7 @@
     panel.replaceChildren(createLoadingState("Details werden geladen …"));
     let payload;
     try {
-      payload = await (read ? read(fresh) : api(`/api/activities/${encodeURIComponent(String(summary.activity_id || summary.id))}`, { timeoutMs: DATA_LOAD_TIMEOUT_MS }));
+      payload = await (read ? read(fresh) : api(`/api/activities/${encodeURIComponent(String(summary.activity_id || summary.id))}?include=session_report`, { timeoutMs: DATA_LOAD_TIMEOUT_MS }));
     } catch (error) {
       if (!current()) return;
       // The card's summary values still render when the detail document cannot be read.
