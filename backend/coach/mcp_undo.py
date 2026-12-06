@@ -148,10 +148,8 @@ class McpUndoService:
             for step in receipt.get("command_receipts") or []
             if isinstance(step, dict)
         ]
-        if not steps or any(
-            step.get("credential") != credential[len(MCP_TURN_PREFIX) :]
-            for step in steps
-        ):
+        own = credential.removeprefix(MCP_TURN_PREFIX)
+        if not steps or any(step.get("credential") != own for step in steps):
             raise AppError(403, _FOREIGN, reason="mcp_undo_foreign")
         summary = receipt.get("change_summary")
         summary = summary if isinstance(summary, dict) else {}
