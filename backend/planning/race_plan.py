@@ -6,7 +6,8 @@ Running splits the target time by equal effort with the Minetti et al. (2002)
 grade cost (Abbiss and Laursen 2008: even effort is fastest). Cycling varies
 power by 5 % around the target power on climbs and descents (Swain 1997;
 Atkinson, Peacock and Passfield 2007). Carbohydrates come from the nutrition
-fuelling rules. Only ``read_race_plan`` reads; nothing is stored.
+fuelling rules. Only ``read_race_plan`` reads; the plan stores nothing but the
+athlete's confirmed caffeine line (``race_caffeine``).
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from typing import Any, Final
 from backend.canonical.vocabulary import Sport
 from backend.nutrition import fuelling
 from backend.performance.grade_adjustment import grade_adjusted
+from backend.planning import race_caffeine
 
 METHOD_VERSION: Final = 1
 POWER_VARIATION_PCT: Final = 5
@@ -38,6 +40,7 @@ _SECTION_BREAK = re.compile(r"[\n;]|,\s*(?=km)", re.IGNORECASE)
 _HMS = re.compile(r"\b(\d{1,2}):([0-5]\d):([0-5]\d)\b")
 _HM = re.compile(r"\b(\d{1,2}):([0-5]\d)\s*h\b", re.IGNORECASE)
 _WATTS = re.compile(r"\b(\d{2,4})\s*(?:w|watt)\b", re.IGNORECASE)
+
 
 def _float(text: str) -> float:
     return float(text.replace(",", "."))
@@ -208,24 +211,36 @@ def read_race_plan(
     competition_service: Callable[[], Any],
     body_weight: Callable[[], dict[str, Any] | None],
     race_weather: Callable[[dict[str, Any]], dict[str, Any]],
+    confirmed_caffeine: Callable[[str], dict[str, Any] | None],
     competition_id: str,
 ) -> dict[str, Any] | None:
     """The race plan of a stored competition, or None for an unknown id.
 
     ``body_weight`` is the nutrition owner's resolved weight with its source;
     ``race_weather`` the weather owner's stored race-day forecast, which a
-    request never fetches.
+    request never fetches; ``confirmed_caffeine`` the athlete's confirmed
+    caffeine line, the only stored part of the plan.
     """
     competition = competition_service().get(competition_id)
     if competition is None:
         return None
-    return {**race_plan(competition, body_weight()), "weather": race_weather(competition)}
+    return {
+        **race_plan(
+            competition, body_weight(), confirmed_caffeine(str(competition["id"]))
+        ),
+        "weather": race_weather(competition),
+    }
 
 
 def race_plan(
-    competition: dict[str, Any], weight: dict[str, Any] | None
+    competition: dict[str, Any],
+    weight: dict[str, Any] | None,
+    caffeine: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The race plan of one competition; ``weight`` is ``{value, source}``."""
+    """The race plan of one competition; ``weight`` is ``{value, source}``.
+
+    ``caffeine`` is the confirmed line; the plan always holds the proposal.
+    """
     duration = _duration(competition)
     seconds = None if duration is None else duration["seconds"]
     resolved = fuelling.weight_block(weight)
@@ -240,5 +255,14 @@ def race_plan(
             "during": fuelling.carbohydrate_per_hour(seconds),
             "before": fuelling.pre_race_carbohydrates(seconds, weight_kg),
             "weight": resolved,
+        },
+        "caffeine": {
+            "source": race_caffeine.SOURCE,
+            "method_version": race_caffeine.METHOD_VERSION,
+            "efsa_single_dose_mg": race_caffeine.EFSA_SINGLE_DOSE_MG,
+            "max_mg_per_kg": race_caffeine.MAX_MG_PER_KG,
+            "proposal": race_caffeine.propose(weight_kg, seconds),
+            "confirmed": caffeine,
+            "confirmed_now": race_caffeine.confirmed_check(caffeine, weight_kg),
         },
     }

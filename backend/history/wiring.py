@@ -45,6 +45,8 @@ def build_history(ctx: AppContext) -> HistoryServices:
             "body_entry": athlete.body_entry_history(restored),
             # A dated LT1 edit puts the day's previous LT1 back (#4522).
             "first_threshold": athlete.first_thresholds(),
+            # A confirmed caffeine line of a race plan (#4676).
+            "race_caffeine": ctx.planning.race_caffeine(),
         }
 
     def change_history_service() -> ChangeHistoryService:

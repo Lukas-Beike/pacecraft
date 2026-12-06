@@ -666,6 +666,8 @@ class HistoryBuilderTests(unittest.TestCase):
                 "body_entry",
                 # A dated LT1 of one sport and day (#4522).
                 "first_threshold",
+                # The confirmed caffeine line of a race plan (#4676).
+                "race_caffeine",
             ],
             list(undo.call_args.kwargs["record_services"]),
         )

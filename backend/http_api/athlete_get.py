@@ -426,8 +426,16 @@ class AthleteGetRoutes:
         `carbohydrates` (`source`, `during`, `before`, `weight`) and `weather`
         (`status` `ready` with the stored race-day `day`, `name`, `country` and
         `fetched_at`, or `no_location`, `not_in_horizon`, `pending`,
-        `not_found` or `unavailable`). It changes no state and calls no
-        provider: only the weather sync job fetches race-day forecasts.
+        `not_found` or `unavailable`) and `caffeine` (`source`,
+        `method_version`, `efsa_single_dose_mg`, `max_mg_per_kg`, `proposal`
+        with `status` `ready`, `weight_kg`, `doses` (`kind` `pre` or `late`,
+        `mg`, `minutes_from_start`, `above_efsa_single_dose`, for the late dose
+        also `mg_range`) and `max_mg`, or `no_weight`; `confirmed`, the
+        athlete's confirmed line or null; and `confirmed_now`, that line
+        against today's weight: `weight_kg`, `mg_per_kg` and `above_limit`,
+        true when it now exceeds 6 mg/kg, null without a line or weight). It
+        changes no state and calls no provider: only the weather sync job
+        fetches race-day forecasts.
 
         Errors: 404 `competition_not_found` "Dieser Wettkampf ist lokal nicht
         vorhanden." when the id is unknown.

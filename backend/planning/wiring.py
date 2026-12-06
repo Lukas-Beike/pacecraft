@@ -22,6 +22,7 @@ from backend.db.repositories import (
     PlanningStateRepository,
     TrainingPlanRepository,
 )
+from backend.nutrition.macro_context import body_weight
 from backend.performance.infection_hint import infection_hint_reader
 from backend.planning import adaptive as planning_adaptive
 from backend.planning import changes as planning_changes
@@ -52,6 +53,7 @@ from backend.planning.plan_guard_service import (
 )
 from backend.planning.planned_unit_load import PlannedUnitEstimator
 from backend.planning.planned_unit_service import PlannedUnitService
+from backend.planning.race_caffeine import RaceCaffeineService
 from backend.planning.replacement_service import (
     StructuredTrainingPlanReplacementService,
 )
@@ -70,6 +72,7 @@ class PlanningDataServices:
     planned_unit: Callable[[], PlannedUnitService]
     workout_library: Callable[[], WorkoutLibraryService]
     adaptive_apply: Callable[[], planning_adaptive.AdaptiveReplanApplyService]
+    race_caffeine: Callable[[], RaceCaffeineService]
 
 
 @dataclass(frozen=True)
@@ -166,8 +169,22 @@ def build_planning_data(ctx: AppContext) -> PlanningDataServices:
             lambda db, plan_ids: training_plan().update_bounds(db, plan_ids),
         )
 
+    def race_caffeine() -> RaceCaffeineService:
+        return RaceCaffeineService(
+            ctx.database(),
+            ctx.key_values,
+            runtime_clock.utc_now,
+            competition,
+            partial(body_weight, ctx.public_state.performance_state_service),
+        )
+
     return PlanningDataServices(
-        competition, training_plan, planned_unit, workout_library, adaptive_apply
+        competition,
+        training_plan,
+        planned_unit,
+        workout_library,
+        adaptive_apply,
+        race_caffeine,
     )
 
 

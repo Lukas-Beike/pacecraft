@@ -34,6 +34,7 @@ CARD_NAMES = (
     "m13-body-composition-resting.md",
     "m14-infection-hint.md",
     "m15-strength-hard-sets.md",
+    "m16-caffeine.md",
 )
 FRONT_FIELDS = (
     "Card",
@@ -355,6 +356,7 @@ METHOD_NUMBER_PINS = {
     "backend/performance/session_metrics.py": (5, "57491cb2710b5ca7"),
     "backend/performance/session_rpe_load.py": (2, "7e3368a32fa787cc"),
     "backend/performance/smoothed_load.py": (2, "aac35004aec8956b"),
+    "backend/planning/race_caffeine.py": (1, "a1510fcc787d47a8"),
     "backend/planning/race_plan.py": (1, "5c7d87b6d937b018"),
     "backend/sync/activity_routes.py": (1, "301570f9ec84277f"),
     "backend/weather/activity_weather_store.py": (2, "50ba7552149ae3ae"),
@@ -444,7 +446,7 @@ class PerformanceMethodCardTests(unittest.TestCase):
     def test_register_lists_sources_and_lead(self) -> None:
         self.assertEqual(register_problems(self.register), [])
         self.assertEqual(
-            self.known_ids, {f"R{number}" for number in range(1, 92)} | {"L1"}
+            self.known_ids, {f"R{number}" for number in range(1, 96)} | {"L1"}
         )
 
     def test_register_check_rejects_a_repeated_id(self) -> None:

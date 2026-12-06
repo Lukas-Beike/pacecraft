@@ -102,6 +102,8 @@ RELEASED_AUDIT_FIELDS = {
             "sugar_g",
         ]
     ),
+    # #4676: the confirmed caffeine line of a race plan.
+    "race_caffeine": frozenset(["doses", "mg_per_kg", "weight_kg"]),
     "metric_export": frozenset(
         [
             "body_fat",

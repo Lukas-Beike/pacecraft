@@ -3934,6 +3934,7 @@ function renderLibrary(workouts, archivedFresh = false) {
 const RACE_PLAN_WEEKDAY = new Intl.DateTimeFormat("de-DE", { weekday: "short", timeZone: "UTC" });
 const RACE_PLAN_KM = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
 const RACE_PLAN_UNAVAILABLE = { distance: "Distanz fehlt", duration: "Zielzeit oder erwartete Dauer fehlt" };
+const CAFFEINE_PATH = "/api/competitions/caffeine";
 
 function racePlanRange(values, unit) {
   return Array.isArray(values) ? `${values[0]}–${values[1]} ${unit}` : null;
@@ -4034,6 +4035,73 @@ function racePlanCarbohydrates(carbohydrates, competition) {
   ];
 }
 
+// Caffeine (#4676): the app proposes from the current weight; only "Übernehmen" stores the line, which stays editable and removable.
+function racePlanCaffeineWhen(minutes) {
+  if (minutes === 0) return "Zum Start";
+  return minutes < 0 ? `${-minutes} min vor dem Start` : `${minutes} min nach dem Start`;
+}
+
+function racePlanCaffeine(caffeine, competition, reload) {
+  if (!caffeine) return [];
+  const { proposal, confirmed } = caffeine;
+  const heading = racePlanHeading("Koffein", caffeine.source);
+  if (!confirmed && proposal?.status !== "ready") return [heading, h("p", "race-plan-gap", "Körpergewicht fehlt")];
+  const doses = confirmed ? confirmed.doses : proposal.doses;
+  // A proposed dose is taken over unless unchecked: the late dose can be left out, one dose stays.
+  const picks = confirmed ? [] : doses.map(() => h("input", { type: "checkbox", checked: true }));
+  const rows = h("div", "race-plan-rows", doses.map((dose, index) => {
+    const range = !confirmed && dose.mg_range ? ` (${dose.mg_range[0]}–${dose.mg_range[1]} mg)` : "";
+    const when = racePlanCaffeineWhen(dose.minutes_from_start);
+    return h("div", null, confirmed ? h("span", null, when) : h("label", null, picks[index], when), h("strong", null, `${dose.mg} mg${range}`));
+  }));
+  const status = h("output", "race-plan-gap");
+  const lines = (list) => list.map(({ kind, mg, minutes_from_start }) => ({ kind, mg, minutes_from_start }));
+  const send = async (button, path, body, text) => {
+    setSaving(button, true);
+    try {
+      const result = await api(path, { method: "PUT", body: JSON.stringify({ id: competition.id, ...body }) });
+      reload();
+      showCompetitionReceipt(text, result.change, reload);
+    } catch (error) {
+      setSaving(button, false);
+      if (!isSessionEndedError(error)) status.textContent = error.message;
+    }
+  };
+  const actions = h("div", "planned-activity-actions");
+  if (!confirmed) {
+    const apply = h("button", { type: "button", className: "push-button" }, "Übernehmen");
+    const chosen = () => lines(doses.filter((_, index) => picks[index].checked));
+    for (const pick of picks) pick.addEventListener("change", () => { apply.disabled = chosen().length === 0; });
+    apply.addEventListener("click", () => send(apply, CAFFEINE_PATH, { doses: chosen() }, "Koffein übernommen."));
+    actions.append(apply);
+    return [heading, rows, h("p", "muted", `Einzeldosen bis ${caffeine.efsa_single_dose_mg} mg gelten für gesunde Erwachsene als unbedenklich (EFSA 2015).`), actions, status];
+  }
+  const edit = messageActionButton("edit", "Koffein ändern");
+  const remove = messageActionButton("trash", "Koffein entfernen");
+  remove.addEventListener("click", () => send(remove, `${CAFFEINE_PATH}/remove`, {}, "Koffein entfernt."));
+  edit.addEventListener("click", () => {
+    // An emptied field leaves its dose out; one dose stays.
+    const inputs = doses.map((dose) => h("input", { type: "number", min: 10, step: 10, value: dose.mg, inputMode: "numeric", "aria-label": `Koffein ${racePlanCaffeineWhen(dose.minutes_from_start)} in mg, leer lässt die Gabe weg` }));
+    rows.replaceChildren(...doses.map((dose, index) => h("div", null, h("span", null, racePlanCaffeineWhen(dose.minutes_from_start)), inputs[index])));
+    const save = h("button", { type: "button", className: "push-button" }, "Speichern");
+    const cancel = h("button", { type: "button", className: "secondary-button" }, "Abbrechen");
+    save.addEventListener("click", () => {
+      const kept = lines(doses.map((dose, index) => ({ ...dose, mg: Number(inputs[index].value) })).filter((_, index) => String(inputs[index].value).trim() !== ""));
+      if (!kept.length) { status.textContent = "Mindestens eine Gabe bleibt."; return; }
+      status.textContent = "";
+      send(save, CAFFEINE_PATH, { doses: kept }, "Koffein gespeichert.");
+    });
+    cancel.addEventListener("click", reload);
+    actions.replaceChildren(save, cancel);
+    inputs[0].focus();
+  });
+  actions.append(edit, remove);
+  // The weight may have dropped since the confirmation: the line is flagged, never changed.
+  const over = caffeine.confirmed_now?.above_limit
+    ? h("p", "race-plan-gap", `Beim aktuellen Gewicht ${RACE_PLAN_KM.format(caffeine.confirmed_now.mg_per_kg)} mg/kg, über ${caffeine.max_mg_per_kg} mg/kg.`) : null;
+  return [heading, rows, ...(over ? [over] : []), actions, status];
+}
+
 // Read on every opening, so the plan follows weight and competition changes; nothing is kept in memory.
 function loadRacePlan(section, competition) {
   if (section.dataset.state === "loading") return;
@@ -4043,7 +4111,7 @@ function loadRacePlan(section, competition) {
   api(`/api/competitions/${encodeURIComponent(competition.id)}/race-plan`, { timeoutMs: DATA_LOAD_TIMEOUT_MS }).then((payload) => {
     const plan = payload.race_plan;
     section.dataset.state = "ready";
-    section.replaceChildren(h("h4", null, "Rennplan"), ...racePlanPacing(plan.pacing), ...racePlanCarbohydrates(plan.carbohydrates, competition), ...racePlanWeather(plan.weather));
+    section.replaceChildren(h("h4", null, "Rennplan"), ...racePlanPacing(plan.pacing), ...racePlanCarbohydrates(plan.carbohydrates, competition), ...racePlanCaffeine(plan.caffeine, competition, () => loadRacePlan(section, competition)), ...racePlanWeather(plan.weather));
   }).catch(() => {
     section.dataset.state = "failed";
     const retry = h("button", { type: "button", className: "secondary-button" }, "Erneut laden");
@@ -4268,7 +4336,7 @@ function fillCompetitionDialog(competition) {
 }
 
 // The receipt is one line above the competition list, with "Rückgängig" while the change can be taken back (#3934 G-04).
-function showCompetitionReceipt(text, change) {
+function showCompetitionReceipt(text, change, afterUndo = null) {
   const line = $("#competitionReceipt");
   if (!line) return;
   line.hidden = false;
@@ -4281,6 +4349,7 @@ function showCompetitionReceipt(text, change) {
       await api("/api/change-history/undo", { method: "POST", body: JSON.stringify({ change_id: change.id, expected_current_hash: change.after_hash }) });
       await load("/api/bootstrap?local=1", ["profile"]);
       line.replaceChildren("Zurückgenommen.");
+      afterUndo?.();
     } catch (error) {
       setSaving(undo, false);
       line.replaceChildren(`${error.message} `, undo);
