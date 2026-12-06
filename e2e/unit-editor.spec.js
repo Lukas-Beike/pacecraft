@@ -1,5 +1,6 @@
 // The fixture calendar's markers fall on fixed offsets from today: the weekday runs pin it (#4210).
 const { test, expect, todayIn } = require("./helpers/today");
+const { freePlanningDay } = require("./helpers/calendar");
 
 // The Einplanen test fails an /api request, so the service worker is blocked (#3842).
 test.use({ serviceWorkers: "block" });
@@ -121,18 +122,14 @@ test("@responsive the calendar edits and deletes a unit", async ({ page, request
   // The calendar has no add button: a unit is planned from the Bibliothek. It is made here through that path's own
   // routes, on a day of next week (today's session of the fixture would absorb it into its own row).
   await expect(page.getByRole("button", { name: "+ Einheit hinzufügen" })).toHaveCount(0);
-  await page.evaluate(async () => {
+  // The fixture calendar refuses planning on the seeded day + 2 and + 5 ([NO_TRAINING]) and + 4 (a plain event); its
+  // [NO_INTENSITY] and [SHORT_ONLY] days take this short easy unit. A day of next week skips them (#4210).
+  const ausdauerDay = await freePlanningDay(page, 7);
+  await page.evaluate(async (date) => {
     const made = await api("/api/library", { method: "POST", body: JSON.stringify({ name: "E2E Ausdauer", description: "- 10m 60%", sport: "Ride", duration_minutes: 10, target: "POWER" }) });
-    const today = timezoneDateKey(state.data.profile.timezone, new Date());
-    // The fixture calendar refuses planning on today + 2 and + 5 ([NO_TRAINING]) and + 4 (a plain event); its
-    // [NO_INTENSITY] and [SHORT_ONLY] days take this short easy unit. A day of next week skips them (#4210).
-    // The fixture's markers sit at fixed offsets from the day it was seeded; a run that crosses midnight has another
-    // today by now, so the offsets count from the seeded day: the NO_TRAINING marker is two days after it.
-    const fixtureDay = () => { const seeded = (state.data.external_calendar?.events || []).find((event) => /recovery marker/.test(event.name || "")); return seeded ? addDateKey(String(seeded.event_date || seeded.start_local).slice(0, 10), -2) : today; };
-    const free = (offset) => { let day = addDateKey(planWeekStart(today), offset); while ([2, 4, 5].some((n) => addDateKey(fixtureDay(), n) === day)) day = addDateKey(day, 1); return day; };
-    await api(`/api/library/${made.local_id}/schedule`, { method: "POST", body: JSON.stringify({ date: free(7) }) });
+    await api(`/api/library/${made.local_id}/schedule`, { method: "POST", body: JSON.stringify({ date }) });
     await globalThis.load();
-  });
+  }, ausdauerDay);
   await page.getByRole("button", { name: "Nächste Woche" }).click();
   const entry = page.locator(".planned-entry", { hasText: "E2E Ausdauer" });
   // The wide layout opens its default entry itself: a click would close it again.
@@ -405,18 +402,14 @@ test("@responsive a plan's period is replaced in one change and Rückgängig tak
 
   // A unit of next week joins the plan.
   // It is planned from the Bibliothek into the plan, through the routes "Einplanen" sends (the calendar has no add button).
-  await page.evaluate(async () => {
+  // As above, and the undo restores no unit on the fixture camp (seeded day + 6, + 7); the walk stays in next week (#4210).
+  const altDay = await freePlanningDay(page, 9, [2, 4, 5, 6, 7]);
+  await page.evaluate(async (date) => {
     const plan = (state.data.plans || []).find((item) => item.name === "E2E Ersatzplan");
     const made = await api("/api/library", { method: "POST", body: JSON.stringify({ name: "E2E Alt", description: "- 10m 60%", sport: "Ride", duration_minutes: 10, target: "POWER" }) });
-    const today = timezoneDateKey(state.data.profile.timezone, new Date());
-    // As above, and the undo restores no unit on the fixture camp (+ 6, + 7); the walk stays in next week (#4210).
-    // The fixture's markers sit at fixed offsets from the day it was seeded; a run that crosses midnight has another
-    // today by now, so the offsets count from the seeded day: the NO_TRAINING marker is two days after it.
-    const fixtureDay = () => { const seeded = (state.data.external_calendar?.events || []).find((event) => /recovery marker/.test(event.name || "")); return seeded ? addDateKey(String(seeded.event_date || seeded.start_local).slice(0, 10), -2) : today; };
-    const free = (offset) => { let day = addDateKey(planWeekStart(today), offset); while ([2, 4, 5, 6, 7].some((n) => addDateKey(fixtureDay(), n) === day)) day = addDateKey(day, 1); return day; };
-    await api(`/api/library/${made.local_id}/schedule`, { method: "POST", body: JSON.stringify({ date: free(9), plan_id: plan.id }) });
+    await api(`/api/library/${made.local_id}/schedule`, { method: "POST", body: JSON.stringify({ date, plan_id: plan.id }) });
     await globalThis.load();
-  });
+  }, altDay);
 
   await page.goto("/#plan/plans");
   const card = page.locator("#plans .library-card", { has: page.locator("h4", { hasText: "E2E Ersatzplan" }) });
@@ -486,18 +479,14 @@ test("@responsive Aus Garmin entfernen asks first and removes only the Garmin co
   const posts = [];
   await openApp(page, request, "/#plan/overview");
   // A unit is planned from the Bibliothek, through the routes "Einplanen" sends (the calendar has no add button).
-  await page.evaluate(async () => {
+  // The fixture calendar refuses planning on the seeded day + 2 and + 5 ([NO_TRAINING]) and + 4 (a plain event); its
+  // [NO_INTENSITY] and [SHORT_ONLY] days take this short easy unit. A day of next week skips them (#4210).
+  const garminDay = await freePlanningDay(page, 10);
+  await page.evaluate(async (date) => {
     const made = await api("/api/library", { method: "POST", body: JSON.stringify({ name: "E2E Garmin", description: "- 10m 60%", sport: "Ride", duration_minutes: 10, target: "POWER" }) });
-    const today = timezoneDateKey(state.data.profile.timezone, new Date());
-    // The fixture calendar refuses planning on today + 2 and + 5 ([NO_TRAINING]) and + 4 (a plain event); its
-    // [NO_INTENSITY] and [SHORT_ONLY] days take this short easy unit. A day of next week skips them (#4210).
-    // The fixture's markers sit at fixed offsets from the day it was seeded; a run that crosses midnight has another
-    // today by now, so the offsets count from the seeded day: the NO_TRAINING marker is two days after it.
-    const fixtureDay = () => { const seeded = (state.data.external_calendar?.events || []).find((event) => /recovery marker/.test(event.name || "")); return seeded ? addDateKey(String(seeded.event_date || seeded.start_local).slice(0, 10), -2) : today; };
-    const free = (offset) => { let day = addDateKey(planWeekStart(today), offset); while ([2, 4, 5].some((n) => addDateKey(fixtureDay(), n) === day)) day = addDateKey(day, 1); return day; };
-    await api(`/api/library/${made.local_id}/schedule`, { method: "POST", body: JSON.stringify({ date: free(10) }) });
+    await api(`/api/library/${made.local_id}/schedule`, { method: "POST", body: JSON.stringify({ date }) });
     await globalThis.load();
-  });
+  }, garminDay);
   await page.getByRole("button", { name: "Nächste Woche" }).click();
   const entry = page.locator(".planned-entry", { hasText: "E2E Garmin" });
   if (!(await entry.first().evaluate((node) => node.open))) await entry.locator("summary").first().click();
