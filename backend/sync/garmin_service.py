@@ -248,9 +248,14 @@ def _wellness_hooks(
     )
 
 
-def _athlete_asked() -> bool:
-    """Whether the running refresh is the athlete's own (manual or Coach, #4765)."""
-    return (operation_context() or {}).get("trigger") in EXPLICIT_TRIGGERS
+def _sdk_read_wanted(reconcile: bool, retry_due: bool) -> bool:
+    """Whether this current refresh reads the daily metrics and the SDK-only reads
+    (#4765): the day's first one, a retry, and the athlete's own (manual or Coach);
+    an app start never starts it."""
+    trigger = (operation_context() or {}).get("trigger")
+    if trigger == "startup":
+        return False
+    return reconcile or retry_due or trigger in EXPLICIT_TRIGGERS
 
 
 def _garmin_tokenstore_present(config: Config, garmin_tokens: Any | None) -> bool:
@@ -412,7 +417,19 @@ class GarminRemoteReader:
             # when a later request fails.
             _persist_garmin_tokens(self._garmin_tokens, client, login_argument)
         self._raise_if_cancelled(cancel_event)
+        if self._sdk_unavailable(client):
+            # The SDK login failed or needs MFA: the day's SDK read did not happen and
+            # stays due for the next refresh (#4765).
+            payload["provider_sync"].pop("daily_metrics_on", None)
         return payload, windows
+
+    def _sdk_unavailable(self, client: Any) -> bool:
+        """Whether an SDK login is set up but this run's client has no SDK."""
+        return (
+            isinstance(client, GarminTransportClient)
+            and client.sdk is None
+            and self._sdk_configured()
+        )
 
     def fetch_activity_details(
         self,
@@ -1527,6 +1544,10 @@ class GarminSyncService:
             self._activity_detail_retry_due and self._activity_detail_retry_due()
         )
 
+    def daily_metrics_retry_due(self) -> bool:
+        """Whether a daily source that failed is read again now (#4765)."""
+        return bool(self._payload_service.daily_metrics_retry_due())
+
     def running(self) -> bool:
         return self._coordination.running()
 
@@ -1673,11 +1694,8 @@ class GarminSyncService:
         reconcile = end_date is None and self._payload_service.daily_metrics_due()
         if reconcile:
             days = max(days, GARMIN_RECONCILIATION_DAYS)
-        daily_metrics = (
-            end_date is not None
-            or reconcile
-            or _athlete_asked()
-            or self._payload_service.daily_metrics_retry_due()
+        daily_metrics = end_date is not None or _sdk_read_wanted(
+            reconcile, self._payload_service.daily_metrics_retry_due()
         )
         payload, windows, source, historical_cursor = self._source.read(
             days,

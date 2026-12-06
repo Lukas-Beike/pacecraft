@@ -66,6 +66,7 @@ class _Garmin:
         self.window_requests: list[int] = []
 
     details_due = False
+    daily_retry_due = False
 
     def configured(self) -> bool:
         return self.is_configured
@@ -75,6 +76,9 @@ class _Garmin:
 
     def startup_refresh_due(self, change_due) -> bool:
         return True
+
+    def daily_metrics_retry_due(self) -> bool:
+        return self.daily_retry_due
 
     def automatic_sync_window(self, minimum_days: int) -> tuple[int, date | None]:
         self.window_requests.append(minimum_days)
@@ -249,6 +253,18 @@ class GarminSchedulePolicyTests(unittest.TestCase):
         queue = _ScheduleQueue()
         _startup({GARMIN_ID: Failing()}, queue).schedule()
         self.assertEqual(queue.refresh_providers().count(GARMIN_ID), 1)
+
+    def test_a_failed_daily_source_is_retried_at_most_hourly(self) -> None:
+        # #4765: the retry the cap on daily reads assumes; the hourly marker paces it.
+        garmin = _Garmin()
+        check = Mock(
+            active=Mock(return_value=True), refresh_due=Mock(return_value=False)
+        )
+        policy = GarminSchedulePolicy(cast(Any, garmin), 7, change_check=check)
+        self.assertFalse(policy.refresh_due(lambda: True))
+        garmin.daily_retry_due = True
+        self.assertFalse(policy.refresh_due(lambda: False))
+        self.assertTrue(policy.refresh_due(lambda: True))
 
     def test_during_a_refresh_only_an_active_change_check_reads_the_day(self) -> None:
         # #4507: without a Personal API key there is no light read to keep.

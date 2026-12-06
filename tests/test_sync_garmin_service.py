@@ -409,6 +409,16 @@ class GarminSyncServiceTests(unittest.TestCase):
                 ).sync(days=2)
             self.assertEqual(self.remote.daily_metrics[0], daily, trigger)
 
+        # An app start never starts the SDK read, not even as the day's first run.
+        with patch(
+            "backend.sync.garmin_service.operation_context",
+            return_value={"trigger": "startup"},
+        ):
+            self.make_service(payload=_PayloadService(daily_metrics_due=True)).sync(
+                days=2
+            )
+        self.assertFalse(self.remote.daily_metrics[0])
+
     def test_body_battery_reconciles_the_recent_week_once_per_local_day(self):
         self.make_service(payload=_PayloadService(body_battery_due=True)).sync(days=2)
         self.assertEqual(self.remote.body_battery_days, 7)

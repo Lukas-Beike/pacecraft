@@ -295,6 +295,9 @@ def _keep_daily_read_window(
 
 
 DAILY_METRICS_RETRIES_PER_DAY = 3
+# The day's first current read (and its SDK read) starts at this athlete-local hour,
+# the end of the change check's night.
+DAILY_READ_FROM_HOUR = 5
 
 
 def _daily_metrics_retry_due(state: dict[str, Any], today: date) -> bool:
@@ -353,11 +356,13 @@ class GarminPayloadService:
         key_value_repository: KeyValueRepository,
         sync_state_repository: SyncStateRepository,
         local_today: Callable[[], date],
+        local_now: Callable[[], datetime] | None = None,
     ) -> None:
         self._database_manager = database_manager
         self._key_value_repository = key_value_repository
         self._sync_state_repository = sync_state_repository
         self._local_today = local_today
+        self._local_now = local_now
 
     def state(self) -> dict[str, Any]:
         """Return the small stored Garmin state: freshness, sync metadata, errors."""
@@ -393,7 +398,16 @@ class GarminPayloadService:
         return self.automatic_sync_window(minimum_days)[0]
 
     def daily_metrics_due(self) -> bool:
-        """Return whether no refresh has read the daily metrics on this local day."""
+        """Return whether no refresh has read the daily metrics on this local day.
+
+        Not before 05:00 athlete-local time: the night's values (readiness, training
+        status) do not exist yet, and the day's SDK read would run on yesterday's
+        (#4765)."""
+        if (
+            self._local_now is not None
+            and self._local_now().hour < DAILY_READ_FROM_HOUR
+        ):
+            return False
         return _daily_metrics_due(self.state(), self._local_today())
 
     def weight_refetch_due(self) -> bool:

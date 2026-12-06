@@ -183,7 +183,11 @@ def build_garmin(
 
     def payload_service() -> garmin.GarminPayloadService:
         return garmin.GarminPayloadService(
-            ctx.database(), ctx.key_values, sync_state_repository(), local_today
+            ctx.database(),
+            ctx.key_values,
+            sync_state_repository(),
+            local_today,
+            ctx.clock.now,
         )
 
     def sync_state_service() -> garmin.GarminSyncStateService:

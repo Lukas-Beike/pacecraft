@@ -728,6 +728,9 @@ class RemoteReaderTransportTests(unittest.TestCase):
 
         self.assertIsNone(client.sdk)
         self.assertIsNotNone(client.personal)
+        # #4765: a run without its SDK keeps the day's SDK read due.
+        self.assertTrue(reader._sdk_unavailable(client))
+        self.assertFalse(reader._sdk_unavailable(object()))
 
     def test_pending_mfa_keeps_the_personal_families(self) -> None:
         reader = self._reader(self._factory(lambda _argument: ("needs_mfa", {})))
@@ -756,6 +759,8 @@ class RemoteReaderTransportTests(unittest.TestCase):
         self.assertTrue(reader.configured())
         self.assertIsNone(client.sdk)
         factory.create.assert_not_called()
+        # No SDK is set up, so none is missing.
+        self.assertFalse(reader._sdk_unavailable(client))
 
 
 class FitCapabilityTests(unittest.TestCase):

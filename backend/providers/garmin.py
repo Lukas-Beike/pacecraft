@@ -868,8 +868,10 @@ def _collect_training_load(
     read_daily: bool,
 ) -> None:
     """Read the SDK-only training load of a run whose day's SDK read is due."""
+    if not (read_daily and options.recent):
+        return
     fetch = getattr(client, "get_training_load_activities", None)
-    if not (callable(fetch) and read_daily and options.recent):
+    if not callable(fetch):
         return
     for window_start, window_end in windows:
         _fetch_range(
