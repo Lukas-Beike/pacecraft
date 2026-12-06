@@ -585,6 +585,22 @@ class SurfaceTests(unittest.TestCase):
             "_named_activity_id", self.read_tools.execute.call_args.args[1]
         )
 
+    def test_the_two_reads_that_may_load_details_say_so_for_schreibend_only(
+        self,
+    ) -> None:
+        packs = Mock()
+        surface = mcp_surface.McpCoachSurface(
+            lambda: self.dialogue, lambda: self.read_tools, packs=lambda: packs
+        )
+        for scope, expected in (("read", False), ("full", True)):
+            hints = {
+                tool["name"]: tool["annotations"]["openWorldHint"]
+                for tool in surface.tools(scope)
+            }
+            self.assertIs(hints["get_activity_details"], expected)
+            self.assertIs(hints[mcp_surface.PACK_TOOL], expected)
+            self.assertIs(hints["read_profile"], False)
+
     def test_only_schreibend_may_load_the_missing_details_of_a_read(self) -> None:
         # #4755: Lesend only reports what is missing; Schreibend's read may load it first.
         seen: list[bool] = []

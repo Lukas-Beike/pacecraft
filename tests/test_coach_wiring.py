@@ -363,14 +363,30 @@ class CoachReadToolBuilderTests(unittest.TestCase):
     ) -> None:
         # #4755: it loads one Garmin activity's details and never during a rate limit.
         garmin = self.ctx.garmin
+        hook = Mock()
+        services = wiring.build_coach_read_tools(
+            self.ctx,
+            activity_read=self.activity_read,
+            history=self.history,
+            plan_guard=self.guard,
+            after_details=hook,
+        )
         with patch.object(wiring, "CoachActivityReadToolService") as factory:
-            self.services.activity_read_service()
+            services.activity_read_service()
         fetch = factory.call_args.args[-1]
         garmin.sync_state_service.return_value.rate_limit_until.return_value = None
         refresh = garmin.activity_detail_service.return_value.refresh
+        refresh.return_value = {"status": "completed"}
 
         self.assertTrue(fetch("garmin", "g1"))
         refresh.assert_called_once_with("g1")
+        # The derived passes start, as after a sync job.
+        hook.assert_called_once_with({"provider": "garmin", "type": "activity_details"})
+        # Inside the cooldown nothing was loaded: no load, no derived pass.
+        hook.reset_mock()
+        refresh.return_value = {"status": "unchanged"}
+        self.assertFalse(fetch("garmin", "g1"))
+        hook.assert_not_called()
         # Another provider, a rate limit, a busy sync or a failed fetch load nothing.
         refresh.reset_mock()
         self.assertFalse(fetch("wahoo", "w1"))

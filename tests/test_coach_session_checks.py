@@ -103,6 +103,8 @@ class SessionDetailsCompletenessTests(unittest.TestCase):
         self.assertEqual(self.read.detail.call_count, 2)
         self.assertEqual(result["details_complete"], True)
         self.assertNotIn("details_missing", result)
+        # What was derived from the new sets is still being recomputed, and the answer says so.
+        self.assertIn("neu berechnet", result["details_note"])
 
     def test_a_refused_fetch_leaves_the_missing_kinds_in_the_answer(self):
         # The ladder, a busy sync or a failure: nothing was loaded, so nothing is read again.

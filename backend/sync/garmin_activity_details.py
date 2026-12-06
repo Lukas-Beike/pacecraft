@@ -253,11 +253,29 @@ class GarminActivityDetailService:
             provider_activity_id, mapped, now=now, keep_file_sets=keep_file_sets
         ):
             raise _not_found()
+        if not incomplete:
+            # A complete fetch settles what an earlier incomplete one left as a retry.
+            self._clear_retry(provider_activity_id)
         return {
             "status": "partial" if incomplete else "completed",
             "activity_id": provider_activity_id,
             "kinds": sorted({item.kind.value for item in mapped.records}),
         }
+
+    def _clear_retry(self, provider_activity_id: str) -> None:
+        """Drop the activity's retry entry once a complete on-demand fetch stored it (#4755)."""
+        if self._key_values is None:
+            return
+        state = self._load_backfill_state()
+        if provider_activity_id not in state.retry:
+            return
+        self._save_backfill_state(
+            paused_until=state.paused_until,
+            empty=state.empty,
+            retry={k: v for k, v in state.retry.items() if k != provider_activity_id},
+            replay=state.replay,
+            fresh_retry_at=state.fresh_retry_at,
+        )
 
     def backfill(self, cancel_event: threading.Event | None = None) -> dict[str, Any]:
         """Fetch details for a small batch of recent Garmin activities.

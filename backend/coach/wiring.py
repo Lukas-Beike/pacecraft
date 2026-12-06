@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -388,8 +388,12 @@ def build_coach_read_tools(
     activity_read: Callable[[], Any],
     history: HistoryServices,
     plan_guard: PlanGuardServices,
+    after_details: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> CoachReadToolServices:
-    """Fresh read-only tool services; the activity reads come from the HTTP layer."""
+    """Fresh read-only tool services; the activity reads come from the HTTP layer.
+
+    ``after_details`` is the hook that starts the derived passes once a read loaded
+    a session's details (#4755)."""
     local_date = athlete_today(ctx)
 
     def fetch_details(provider: str, provider_activity_id: str) -> bool:
@@ -400,10 +404,15 @@ def build_coach_read_tools(
         if provider != GARMIN_ID or garmin.sync_state_service().rate_limit_until():
             return False
         try:
-            garmin.activity_detail_service().refresh(provider_activity_id)
+            result = garmin.activity_detail_service().refresh(provider_activity_id)
         except AppError, ValueError:
             return False
-        return True
+        # Only a fetch that stored sets counts: inside the cooldown nothing was loaded.
+        stored = result.get("status") in {"completed", "partial"}
+        if stored and after_details is not None:
+            # The derived passes (load, metrics, routes) read the new sets, as after a sync job.
+            after_details({"provider": GARMIN_ID, "type": "activity_details"})
+        return stored
 
     def activity_read_service() -> CoachActivityReadToolService:
         return CoachActivityReadToolService(

@@ -340,13 +340,26 @@ _DETAILS_NOTE: Final = (
 )
 
 
-def _details_state(detail: Mapping[str, Any]) -> dict[str, Any]:
+_DETAILS_LOADED_NOTE: Final = (
+    "Die Detaildaten wurden eben geladen; Werte, die daraus abgeleitet werden "
+    "(Belastung, Kennzahlen, Strecke), werden noch neu berechnet. Frage in einigen "
+    "Minuten erneut, wenn sie fehlen oder veraltet wirken."
+)
+
+
+def _details_state(
+    detail: Mapping[str, Any], loaded_now: bool = False
+) -> dict[str, Any]:
     """Whether the session's detail sets are all loaded, else what is missing and
     when the app tries again, so the client never analyses a partial session
-    silently (#4755)."""
+    silently (#4755). A set loaded by this very read says its derived values are
+    still being recomputed."""
     pending = [entry["pending"] for entry in _pending_entries(detail)]
     if not pending:
-        return {"details_complete": True}
+        state: dict[str, Any] = {"details_complete": True}
+        if loaded_now:
+            state["details_note"] = _DETAILS_LOADED_NOTE
+        return state
     missing = sorted({kind for item in pending for kind in item.get("missing") or ()})
     tries = sorted(item["next_try_at"] for item in pending if item.get("next_try_at"))
     return {
@@ -526,8 +539,8 @@ class CoachActivityReadToolService:
                 return read
             detail, outcome = read["detail"], read["outcome"]
             self._count_resolution(outcome)
-            detail = self._with_loaded_details(detail)
-            details_state = _details_state(detail)
+            detail, loaded_now = self._with_loaded_details(detail)
+            details_state = _details_state(detail, loaded_now)
             result, effect = self._tool_context(detail)
             result.update(_analysis_additions(detail, effect))
             result.update(details_state)
@@ -589,8 +602,11 @@ class CoachActivityReadToolService:
         _without_virtual_speed(detail)
         return self._with_session_context(detail), effect
 
-    def _with_loaded_details(self, detail: dict[str, Any]) -> dict[str, Any]:
-        """The detail after the missing sets were loaded, when this read may load them.
+    def _with_loaded_details(
+        self, detail: dict[str, Any]
+    ) -> tuple[dict[str, Any], bool]:
+        """The detail after the missing sets were loaded, when this read may load
+        them, and whether they were loaded just now.
 
         Only an MCP access that may write (Schreibend) loads: one bounded fetch per
         provider activity, which the rate-limit ladder and the fetch's cooldown can
@@ -598,7 +614,7 @@ class CoachActivityReadToolService:
         """
         pending = _pending_entries(detail)
         if not pending or self._detail_fetch is None or not detail_fetch_allowed():
-            return detail
+            return detail, False
         loaded = [
             self._detail_fetch(
                 str(entry["provider"]), str(item["provider_activity_id"])
@@ -608,8 +624,8 @@ class CoachActivityReadToolService:
         ]
         session = detail.get("session")
         if not any(loaded) or not isinstance(session, dict):
-            return detail
-        return self._read_detail(session.get("activity_id"))
+            return detail, False
+        return self._read_detail(session.get("activity_id")), True
 
     def _referenced_detail(self, arguments: dict[str, Any]) -> dict[str, Any]:
         """The referenced session's detail and how it resolved, or the

@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import date, datetime, timedelta
 from typing import Any
 from unittest.mock import Mock, patch
@@ -298,6 +299,30 @@ class DetailCompletenessTests(_Base):
         )
         self.assertTrue(self.completeness("1001")["complete"])
         self.assertEqual(self.pending()["incomplete"], 0)
+
+    def test_a_complete_on_demand_fetch_settles_the_retry_a_partial_one_left(
+        self,
+    ) -> None:
+        # #4755: a Schreibend read loads the rest; the session then reads as complete.
+        _seed(self.manager, [("1001", "2026-10-18 07:00:00")])
+        partial = _payload("1001", rate_limited=True)
+        self.service(_Details({"1001": partial})).backfill()
+        state = _stored_state(self.key_values)
+        self.assertIn("1001", state["retry"])
+        self.assertFalse(self.completeness("1001")["complete"])
+
+        class _OneActivity:
+            def fetch_activity_detail(self, provider_activity_id, **_kwargs):
+                return _payload(provider_activity_id)
+
+        self.now = (NOW_AT + timedelta(hours=1)).isoformat()
+        service = self.service(_OneActivity())
+        service._guard = nullcontext
+        result = service.refresh("1001")
+
+        self.assertEqual(result["status"], "completed")
+        self.assertNotIn("1001", _stored_state(self.key_values).get("retry", {}))
+        self.assertTrue(self.completeness("1001")["complete"])
 
     def test_a_replay_is_never_counted_as_missing_details(self) -> None:
         _seed_outdated(self, [("1001", "2026-10-17 07:00:00")])

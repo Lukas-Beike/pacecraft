@@ -597,7 +597,8 @@ class McpCoachSurface:
                 else _mcp_schema(tool["parameters"], tool["name"], scope),
                 "annotations": {
                     "readOnlyHint": MCP_SCOPES[tool["name"]] == MCP_READ,
-                    "openWorldHint": tool["name"] in _OPEN_WORLD_TOOLS,
+                    "openWorldHint": tool["name"] in _OPEN_WORLD_TOOLS
+                    or (scope == MCP_FULL and tool["name"] in _LOADS_DETAILS),
                 },
             }
             for tool in self._dialogue_tools()
@@ -621,7 +622,10 @@ class McpCoachSurface:
                     "name": PACK_TOOL,
                     "description": PACK_DESCRIPTION,
                     "inputSchema": _paged_schema(pack_schema()),
-                    "annotations": {"readOnlyHint": True, "openWorldHint": False},
+                    "annotations": {
+                        "readOnlyHint": True,
+                        "openWorldHint": scope == MCP_FULL,
+                    },
                 }
             )
         return sorted(tools, key=lambda tool: tool["name"])
@@ -707,6 +711,8 @@ def _public(value: Any) -> Any:
 _OPEN_WORLD_TOOLS = frozenset(
     {*EXTERNAL_FOOD_LOOKUP_TOOLS, "save_body_entry", "save_skinfolds"}
 )
+# Reads that load a session's missing details from Garmin first for a Schreibend access (#4755).
+_LOADS_DETAILS = frozenset({"get_activity_details", PACK_TOOL})
 # The request envelope fields the server sets over MCP (#4389); a full
 # credential's sync names its own sync fields (#4402).
 SERVER_REQUEST_FIELDS = ("source_message_ids", "remote_write", "sync_scope")
