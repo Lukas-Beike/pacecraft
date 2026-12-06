@@ -3679,7 +3679,7 @@ function recoveryPeriodPoints(history, dates, today, weekly) {
 }
 
 function renderRecoveryCharts(report, root) {
-  const metrics = [["sleep", "Schlafdauer", "h", 0], ["hrv", "HRV", "ms", 2], ["resting_hr", "Ruheherzfrequenz", "bpm", 3]];
+  const metrics = [["sleep", "Schlafdauer", "h", 0], ["hrv", "HRV", "ms", 2], ["resting_hr", "Ruhepuls", "bpm", 3]];
   // The base read's baselines hold 84 days: 3 Monate and more read their own history once (#3839);
   // until it arrives the charts keep the base read.
   const long = trendHistoryFor(recoveryHistoryPeriod, 28, () => renderPersonalRecovery(report))?.personal_recovery;

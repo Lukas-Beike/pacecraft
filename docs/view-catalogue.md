@@ -163,7 +163,7 @@ fails when the client source holds a word on the right.
 | Garmin training effect and load focus | Trainingseffekt, Belastungsfokus | Training Effect, Load-Focus |
 | Elevation gain | Höhenmeter | Anstieg |
 | Threshold heart rate | LSHF (Laktatschwellen-Herzfrequenz) | Schwellenpuls, LTHR |
-| Resting heart rate | Ruheherzfrequenz | Ruhepuls |
+| Resting heart rate | Ruhepuls (athlete decision 2026-12-06, #4725; was Ruheherzfrequenz) | Ruheherzfrequenz |
 | Garmin training readiness | Trainingsbereitschaft | Readiness |
 | Pace (running, also in server sentences) | Pace | Tempo |
 | Coach thinking level and speed tiers | Denktiefe; Standard, Schnell, Sehr schnell | Thinking; Fast, Ultrafast |

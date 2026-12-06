@@ -172,7 +172,7 @@ const TEXT_FORMATS = [
   [/\b[A-Z][A-Z0-9]+_[A-Z0-9_]+\b/, "an internal setting name"],
   [/\b(Ø Puls|Pulszonen|HF-Zonen|Kadenz|Power-Zonen|Kurzzeitbelastung|Session-RPE-Last|Athletenkontext|Nicht gesetzt|nicht konfiguriert)\b/, "a word the term list replaced"],
   // #3981: the two loads, the English names and the stored step notation.
-  [/\b(Trainingsbelastung|Training Effect|Load-Focus|Thinking|Personal API|SDK-Login|Ultrafast|Ruhepuls|Schwellenpuls)\b/, "a word the term list replaced"],
+  [/\b(Trainingsbelastung|Training Effect|Load-Focus|Thinking|Personal API|SDK-Login|Ultrafast|Ruheherzfrequenz|Schwellenpuls)\b/, "a word the term list replaced"],
   [/^\s*-\s*\d+(h|m|s|km|mtr)\b/, "raw step notation"],
   [/^\s*\d+x\s*$/, "a raw repeat header"],
   [/\b(Main Set|Warmup|Cooldown)\b/, "a raw step section name"],
