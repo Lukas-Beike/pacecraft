@@ -157,6 +157,8 @@ class _BatchOutcome:
     replay_done: int = 0
     replayed: int = 0
     paused_until: datetime | None = None
+    # A 429 that hit a new or changed activity: it is read again at the ladder time (#4755).
+    limited_fresh: bool = False
 
 
 def normalize_activity_id(value: Any) -> str:
@@ -312,12 +314,15 @@ class GarminActivityDetailService:
                 _idle_status(replays, replay_pause), replay_remaining=len(replays)
             )
 
-        outcome = _BatchOutcome(empty=empty, retry=retry, replay=replay)
+        # The replays' pause in force stays stored while a batch of new activities runs.
+        outcome = _BatchOutcome(
+            empty=empty, retry=retry, replay=replay, paused_until=replay_pause
+        )
         self._fetch_batch(batch, outcome, cancel_event)
         if outcome.status == "completed" and _is_set(cancel_event):
             outcome.status = "cancelled"
         remaining = len(fresh) - outcome.done
-        retry_at = self._fresh_retry_at(outcome, bool(fresh))
+        retry_at = self._fresh_retry_at(outcome, outcome.limited_fresh or remaining > 0)
         self._save_backfill_state(
             paused_until=outcome.paused_until,
             empty=outcome.empty,
@@ -409,6 +414,9 @@ class GarminActivityDetailService:
                     _aware(self._utc_now()) + BACKFILL_RATE_LIMIT_PAUSE
                 )
                 outcome.status = "rate_limited"
+                outcome.limited_fresh = (
+                    not storing and seen < len(batch) and not batch[seen]["replay"]
+                )
                 _note_replay_error(outcome, rate_limited=True)
             else:
                 outcome.status = "failed"
@@ -475,7 +483,12 @@ class GarminActivityDetailService:
             provider_activity_id,
             mapped,
             now=observed,
-            backfill_state=(outcome.empty, retry, outcome.replay),
+            backfill_state=(
+                outcome.empty,
+                retry,
+                outcome.replay,
+                outcome.paused_until,
+            ),
             keep_file_sets=keep_file_sets,
         )
         if stored:
@@ -488,6 +501,7 @@ class GarminActivityDetailService:
             # Keep the parts that arrived, then stop until the pause ends.
             outcome.paused_until = _aware(observed) + BACKFILL_RATE_LIMIT_PAUSE
             outcome.status = "rate_limited"
+            outcome.limited_fresh = not candidate["replay"]
             return False
         if mapped.records:
             if not stored:
@@ -510,7 +524,13 @@ class GarminActivityDetailService:
         *,
         now: str,
         backfill_state: (
-            tuple[dict[str, str], dict[str, tuple[str, int]], _ReplayBudget] | None
+            tuple[
+                dict[str, str],
+                dict[str, tuple[str, int]],
+                _ReplayBudget,
+                datetime | None,
+            ]
+            | None
         ) = None,
         keep_file_sets: bool = False,
     ) -> bool:
@@ -553,12 +573,15 @@ class GarminActivityDetailService:
                 )
             self._count_fallback(db, len(fallback), kept=keep_file_sets)
             if backfill_state is not None:
-                empty, retry, replay = backfill_state
+                empty, retry, replay, paused_until = backfill_state
                 self._backfill_key_values().set(
                     db,
                     BACKFILL_STATE_KEY,
                     _encode_backfill_state(
-                        paused_until=None, empty=empty, retry=retry, replay=replay
+                        paused_until=paused_until,
+                        empty=empty,
+                        retry=retry,
+                        replay=replay,
                     ),
                 )
         return True
@@ -1185,12 +1208,17 @@ def _is_no_attempt(
     A rate limit says nothing about a new activity: the ladder bounds the calls, so
     it is no attempt (a replay keeps counting it, #4755).
     """
-    if collected.get("errors") or issues:
+    # The reader files a rate-limited part as an error entry carrying the code.
+    errors = [
+        item
+        for item in collected.get("errors") or ()
+        if not (isinstance(item, dict) and item.get("error_code") == "rate_limited")
+    ]
+    if errors or issues:
         return False
-    return bool(
-        collected.get("skipped")
-        or (collected.get("rate_limited") and not candidate["replay"])
-    )
+    if collected.get("rate_limited"):
+        return not candidate["replay"]
+    return bool(collected.get("skipped"))
 
 
 def _keep_candidate(

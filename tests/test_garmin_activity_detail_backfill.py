@@ -887,17 +887,96 @@ class BackfillBatchTests(_Base):
         self,
     ) -> None:
         # #4755: after a 429 a new activity is read at once; only a replay waits the day.
+        _seed_outdated(self, [("2002", "2026-10-02 07:00:00")])
         _seed(self.manager, [("1001", "2026-10-01 07:00:00")])
         paused_until = NOW_AT + timedelta(hours=1)
         self.key_values.values[BACKFILL_STATE_KEY] = json.dumps(
-            {"empty": {}, "paused_until": paused_until.isoformat()}, sort_keys=True
+            {
+                "empty": {},
+                "mapper_version": MAPPER_VERSION,
+                "paused_until": paused_until.isoformat(),
+            },
+            sort_keys=True,
         )
-        reader = _Details({"1001": _payload("1001")})
+        reader = _Details({"1001": _payload("1001"), "2002": _full("2002")})
 
         result = self.service(reader).backfill()
 
         self.assertEqual((result["status"], result["fetched"]), ("completed", 1))
+        # The replay waits, and the pause stays stored for the next runs.
         self.assertEqual(reader.fetched, ["1001"])
+        self.assertEqual(
+            datetime.fromisoformat(_stored_state(self.key_values)["paused_until"]),
+            paused_until,
+        )
+
+    def test_a_rate_limit_in_the_readers_shape_is_no_attempt_of_a_new_activity(
+        self,
+    ) -> None:
+        # The reader files a limited part as an error entry with the code and skips the rest.
+        _seed(self.manager, [("1001", "2026-10-01 07:00:00")])
+        limited = _payload(
+            "1001",
+            rate_limited=True,
+            skipped=["activity_fit"],
+            errors=[
+                {
+                    "source": "activity_splits",
+                    "message": "x",
+                    "error_code": "rate_limited",
+                }
+            ],
+        )
+        for _round in range(BACKFILL_RETRY_ATTEMPTS + 2):
+            self.now = (
+                datetime.fromisoformat(self.now) + timedelta(hours=1)
+            ).isoformat()
+            self.service(_Details({"1001": limited})).backfill()
+        # Never passed over: the entry keeps all its attempts and the activity stays a candidate.
+        self.assertEqual(_stored_state(self.key_values)["retry"]["1001"][1], 0)
+        self.assertFalse(self.completeness_of("1001"))
+        # Another error of the same fetch is a real attempt.
+        real = _payload(
+            "1001",
+            rate_limited=True,
+            errors=[
+                {
+                    "source": "activity_splits",
+                    "message": "x",
+                    "error_code": "rate_limited",
+                },
+                {"source": "activity_hr", "message": "y"},
+            ],
+        )
+        self.service(_Details({"1001": real})).backfill()
+        self.assertEqual(_stored_state(self.key_values)["retry"]["1001"][1], 1)
+
+    def completeness_of(self, activity_id: str) -> bool:
+        with self.manager.reader() as db:
+            return bool(
+                detail_completeness(
+                    db,
+                    self.key_values,
+                    activity_id,
+                    now=datetime.fromisoformat(self.now),
+                )["complete"]
+            )
+
+    def test_a_rate_limit_that_hit_a_replay_schedules_no_retry_of_new_activities(
+        self,
+    ) -> None:
+        _seed_outdated(self, [("2002", "2026-10-02 07:00:00")])
+        _seed(self.manager, [("1001", "2026-10-01 07:00:00")])
+        reader = _Details(
+            {"1001": _payload("1001"), "2002": _payload("2002", rate_limited=True)}
+        )
+
+        result = self.service(reader).backfill()
+
+        self.assertEqual(result["status"], "rate_limited")
+        self.assertEqual(reader.fetched, ["1001", "2002"])
+        self.assertNotIn("retry_at", result)
+        self.assertNotIn("fresh_retry_at", _stored_state(self.key_values))
 
     def test_a_rate_limit_ladder_step_holds_new_activities_and_names_its_end(
         self,
