@@ -92,7 +92,7 @@ _FULL = {
     "preview_adaptive_replan",
     "push_strength_to_garmin",
     "replace_training_plan",
-    # Profile, thresholds and zones; delete_zones stays off (#4525).
+    # Profile, thresholds and zones (#4525).
     "save_zones",
     # An own change or MCP turn, never a creation (#4597).
     "undo_training_change",
@@ -479,12 +479,9 @@ class SurfaceTests(unittest.TestCase):
             ("read", "sync_competitions"),
             ("read", "update_profile"),
             ("read", "save_zones"),
-            ("read", "delete_zones"),
             # A former middle-level credential is listed as read (#4519); its
             # raw scope offers nothing either.
             ("read_write", "save_nutrition_entry"),
-            ("full", "search_web_for_product_values"),
-            ("full", "delete_zones"),
             ("full", "unknown"),
         ):
             with (
@@ -644,8 +641,7 @@ class SurfaceTests(unittest.TestCase):
         result = self.surface.call(
             "read", mcp_surface.PLAYBOOK_TOOL, {"kind": "plan_week"}
         )
-        # The in-app tool is not named; the rule itself still holds (#4401).
-        self.assertIn("clarify_coach_request", playbook_for("plan_week"))
+        # The rule holds without naming a tool (#4401).
         self.assertNotIn("clarify_coach_request", result["text"])
         self.assertIn("ask the athlete (grouped) whether to train", result["text"])
         self.assertTrue(

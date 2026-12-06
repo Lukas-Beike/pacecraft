@@ -104,7 +104,7 @@ class TurnWriteGateTests(unittest.TestCase):
         gate, _factory = make_gate("Weg mit dem Rennen")
         denial = denied(gate, "delete_competition", {})
         self.assertEqual(denial["gate_reason"], "impact_not_confirmed")
-        self.assertIn("clarify_coach_request", denial["message"])
+        self.assertIn("one concise question", denial["message"])
 
         confirmed = Mock(return_value=verdict(["competition"], delete=True))
         gate, _factory = make_gate("Lösch das Rennen in Roth", classifier=confirmed)
@@ -210,7 +210,6 @@ class TurnWriteGateTests(unittest.TestCase):
 
     def test_a_denial_names_only_the_provider_the_call_targeted(self) -> None:
         garmin_push: dict[str, Any] = {"entries": [{"local_id": "unit-1"}]}
-        retry: dict[str, Any] = {"job_id": "job-1"}
         cases: tuple[tuple[str, dict[str, Any], str, str, tuple[str, ...]], ...] = (
             (
                 "push_strength_to_garmin",
@@ -226,27 +225,6 @@ class TurnWriteGateTests(unittest.TestCase):
                 "Intervals.icu",
                 ("Garmin", "Wahoo"),
             ),
-            (
-                "resolve_training_sync_conflict",
-                {**retry, "_request": {"target": "garmin", "remote_write": True}},
-                "remote_garmin_not_requested",
-                "Garmin",
-                ("Intervals", "Wahoo"),
-            ),
-            (
-                "resolve_training_sync_conflict",
-                {**retry, "_request": {"target": "wahoo", "remote_write": True}},
-                "remote_wahoo_not_requested",
-                "Wahoo",
-                ("Intervals", "Garmin"),
-            ),
-            (
-                "resolve_training_sync_conflict",
-                {**retry, "_request": {"target": "intervals", "remote_write": True}},
-                "remote_not_requested",
-                "Intervals.icu",
-                ("Garmin", "Wahoo"),
-            ),
         )
         for tool, arguments, reason, named, others in cases:
             with self.subTest(tool=tool, reason=reason):
@@ -257,19 +235,6 @@ class TurnWriteGateTests(unittest.TestCase):
                 self.assertIn(named, denial["message"])
                 for other in others:
                     self.assertNotIn(other, denial["message"])
-
-    def test_a_read_retry_of_a_garmin_or_wahoo_job_is_not_denied(self) -> None:
-        for provider in ("garmin", "wahoo"):
-            with self.subTest(provider=provider):
-                gate, factory = make_gate(f"Wiederhole den {provider}-Abruf")
-                request = {"target": provider, "remote_write": False}
-                self.assertIsNone(
-                    gate.denial(
-                        "resolve_training_sync_conflict",
-                        {"job_id": "job-1", "_request": request},
-                    )
-                )
-                factory.assert_not_called()
 
     def test_negated_sync_wording_never_opens_a_remote_write(self) -> None:
         for message in (

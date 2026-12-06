@@ -257,7 +257,7 @@ class SyncCommandBuilderTests(unittest.TestCase):
             self.services.conflicts()
             self.services.plan_push()
 
-        conflicts.assert_called_once_with(ctx.planning.competition.return_value, queue)
+        conflicts.assert_called_once_with(ctx.planning.competition.return_value)
         self.assertIs(queue, push.call_args.args[0])
         # The Garmin push needs an SDK login: the second argument checks it (#2522).
         garmin_writable = push.call_args.args[1]

@@ -13,7 +13,6 @@ from backend.coach.adaptive_apply import (
     MCP_ILLNESS_ACTION,
     CoachAdaptiveApplyService,
 )
-from backend.coach.clarification import CoachClarificationService
 from backend.coach.proposal_creation import CoachProposalCreationService
 from backend.coach.read_tools import (
     NAMED_FOOD_SOURCES,
@@ -29,7 +28,6 @@ from backend.coach.tool_specs import (
 )
 from backend.coach.training_patch import CoachTrainingPatchService
 from backend.db.manager import DatabaseManager
-from backend.db.repositories import KeyValueRepository
 from backend.planning.plan_guard_service import (
     PLAN_FINDINGS_ARGUMENT,
     PlanGuardService,
@@ -42,8 +40,6 @@ class CoachStructuredToolExecutionService:
     def __init__(
         self,
         database_manager: DatabaseManager,
-        key_values: KeyValueRepository,
-        clarification: CoachClarificationService,
         training_patch: CoachTrainingPatchService,
         proposal_creation: CoachProposalCreationService,
         tool_dispatch: CoachToolDispatchService,
@@ -55,8 +51,6 @@ class CoachStructuredToolExecutionService:
         self._plan_guard = plan_guard
         self._profile_mutation_coordinator = profile_mutation_coordinator
         self._database_manager = database_manager
-        self._key_values = key_values
-        self._clarification = clarification
         self._training_patch = training_patch
         self._proposal_creation = proposal_creation
         self._tool_dispatch = tool_dispatch
@@ -132,8 +126,6 @@ class CoachStructuredToolExecutionService:
         local_transaction = name not in {
             "start_provider_refresh",
             "apply_adaptive_replan",
-            # A connection check may wait 45 s for the provider (#3960).
-            "check_provider_connection",
             *EXTERNAL_FOOD_LOOKUP_TOOLS,
         }
         transaction = (
@@ -146,12 +138,7 @@ class CoachStructuredToolExecutionService:
             if name in PROFILE_MUTATING_TOOLS
             else nullcontext()
         )
-        with coordinator, transaction as db:
-            if name == "clarify_coach_request":
-                return self._clarification.save_question(arguments, context)
-            if name == "cancel_coach_request":
-                self._key_values.set(db, "coach_pending_request", "null")
-                return {"ok": True, "status": "cancelled"}
+        with coordinator, transaction:
             if name == "apply_training_patch":
                 return self._training_patch.apply(arguments, action)
             extras: dict[str, Any] = {}

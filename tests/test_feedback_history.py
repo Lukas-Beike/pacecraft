@@ -34,7 +34,11 @@ from backend.backup.restore_validation import (
     DatabaseRestoreValidationConfig,
     DatabaseRestoreValidationService,
 )
-from backend.coach.change_receipts import change_summary
+from backend.coach.change_receipts import (
+    change_summary,
+    has_untracked_changes,
+    turn_changes,
+)
 from backend.db import canonical_store, row_factory
 from backend.db.schema import configure_cipher, database_schema_is_current
 from backend.history.service import ChangeHistoryService
@@ -240,15 +244,41 @@ class FeedbackHistoryTests(FeedbackSessionFixture):
     def test_coach_feedback_turns_are_fully_tracked(self) -> None:
         receipts = [
             {
-                "tool": tool,
+                "tool": "save_activity_feedback",
                 "result": {"ok": True},
                 "changes": [{"id": "c1", "entity_type": "activity_feedback"}],
             }
-            for tool in ("save_activity_feedback", "delete_activity_feedback")
         ]
         summary = change_summary(receipts)
         self.assertIsNotNone(summary)
         self.assertTrue(summary["undoable"])  # type: ignore[index]
+        self.assertEqual(["c1"], [item["id"] for item in turn_changes(receipts)])
+        self.assertFalse(has_untracked_changes(receipts))
+
+    def test_changes_of_a_retired_tool_are_untracked_and_fail_the_turn_undo(
+        self,
+    ) -> None:
+        # delete_activity_feedback and its kin are gone (#4404): a stored turn of
+        # an earlier release names them. Their changes are never collected for a
+        # partial undo; the turn undo refuses the whole turn instead.
+        retired = {
+            "tool": "delete_activity_feedback",
+            "result": {"ok": True},
+            "changes": [{"id": "c2", "entity_type": "activity_feedback"}],
+        }
+        saved = {
+            "tool": "save_activity_feedback",
+            "result": {"ok": True},
+            "changes": [{"id": "c1", "entity_type": "activity_feedback"}],
+        }
+        self.assertEqual([], turn_changes([retired]))
+        self.assertTrue(has_untracked_changes([retired]))
+        self.assertTrue(has_untracked_changes([saved, retired]))
+        # A step with an MCP snapshot is undone from it; one without changes counts none.
+        self.assertFalse(
+            has_untracked_changes([{**retired, "snapshot": {"key": "mcp_snapshot:t"}}])
+        )
+        self.assertFalse(has_untracked_changes([{**retired, "changes": []}]))
 
 
 if __name__ == "__main__":

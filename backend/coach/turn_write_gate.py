@@ -38,8 +38,8 @@ _DENIAL_GUIDANCE = {
     "impact_not_confirmed": (
         "Deleting or archiving records, replacing or committing a whole plan, and "
         "changing many records at once need the athlete's explicit request for "
-        "exactly that. Ask one concise question with clarify_coach_request that "
-        "names what would be deleted, replaced or changed."
+        "exactly that. Ask one concise question that names what would be "
+        "deleted, replaced or changed."
     ),
     "approval_not_confirmed": (
         "The athlete's message does not ask to apply the previewed plan change. "

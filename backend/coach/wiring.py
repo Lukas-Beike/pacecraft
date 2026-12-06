@@ -22,7 +22,6 @@ from backend.canonical.vocabulary import GARMIN_ID
 from backend.coach import context as coach_context
 from backend.coach import limits as coach_limits
 from backend.coach.activity_read_tools import CoachActivityReadToolService
-from backend.coach.clarification import CoachClarificationService
 from backend.coach.context import (
     CoachPerformanceContextReader,
     CoachPlanningContextReader,
@@ -45,7 +44,6 @@ from backend.runtime import clock as runtime_clock
 @dataclass(frozen=True)
 class CoachLocalServices:
     dialogue_action_service: Callable[[], CoachDialogueActionService]
-    clarification_service: Callable[[], CoachClarificationService]
 
 
 @dataclass(frozen=True)
@@ -82,15 +80,11 @@ def build_coach_local(ctx: AppContext) -> CoachLocalServices:
         manager = ctx.database()
         return CoachDialogueActionService(
             manager,
-            ctx.sync_job_queue.service,
             CoachDialoguePlanScopeService(manager),
             local_date,
         )
 
-    def clarification_service() -> CoachClarificationService:
-        return CoachClarificationService(ctx.database(), ctx.key_values)
-
-    return CoachLocalServices(dialogue_action_service, clarification_service)
+    return CoachLocalServices(dialogue_action_service)
 
 
 def _context_limits() -> dict[str, Any]:

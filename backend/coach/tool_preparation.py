@@ -44,10 +44,7 @@ class CoachStructuredToolPreparationService:
                 "Der Auftrag wartet auf deine Antwort oder wurde abgebrochen.",
                 reason="request_paused",
             )
-        if name not in self._read_only_tools and name not in {
-            "clarify_coach_request",
-            "cancel_coach_request",
-        }:
+        if name not in self._read_only_tools:
             action = self._dialogue_action.classify(
                 name, arguments, context, allow_mutations=allow_mutations
             )
@@ -87,13 +84,7 @@ class CoachStructuredToolPreparationService:
     def _request_is_paused(
         self, name: str, question: str, cancelled: bool, paused: bool
     ) -> bool:
-        pause_requested = (
-            question
-            or cancelled
-            or (
-                paused and name not in {"clarify_coach_request", "cancel_coach_request"}
-            )
-        )
+        pause_requested = question or cancelled or paused
         return bool(pause_requested and name not in self._read_only_tools)
 
     def _has_unresolved_steps_before_remote_write(

@@ -99,13 +99,13 @@ class CoachToolDispatchServiceTests(unittest.TestCase):
         )
 
     def test_planning_change_routes_intent(self) -> None:
-        self.owners["changes"].execute.return_value = {"ok": True, "updated": 1}
+        self.owners["changes"].execute.return_value = {"ok": True, "replaced": 1}
 
         self.assertEqual(
-            self.execute("apply_training_changes", {"changes": []})["updated"], 1
+            self.execute("replace_training_plan", {"payload": {}})["replaced"], 1
         )
         self.owners["changes"].execute.assert_called_once_with(
-            "apply_training_changes", {"changes": []}, self.intent
+            "replace_training_plan", {"payload": {}}, self.intent
         )
 
     def test_template_and_library_plan_routes(self) -> None:

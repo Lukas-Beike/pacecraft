@@ -236,9 +236,7 @@ def build_sync_commands(
         )
 
     def conflicts() -> SyncConflictCommandService:
-        return SyncConflictCommandService(
-            ctx.planning.competition(), ctx.sync_job_queue.service()
-        )
+        return SyncConflictCommandService(ctx.planning.competition())
 
     def plan_push() -> PlanPushCommandService:
         def garmin_writable() -> bool:

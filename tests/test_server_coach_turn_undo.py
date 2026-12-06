@@ -137,6 +137,46 @@ class CoachTurnUndoTests(ServerTestCase):
         self.assertEqual(server.ATHLETE_DATA.profile().get()["name"], "Bea")
         self.assertEqual(len(self._library()), 1)
 
+    def test_a_stored_turn_with_a_retired_tool_fails_closed(self) -> None:
+        # A turn of an earlier release holds the changes of a tool that is gone
+        # (delete_body_entry): its summary says undoable, but the tool is no
+        # longer tracked, so the whole undo answers 409 and restores nothing.
+        with change_history.collect_changes() as profile_changes:
+            server.ATHLETE_DATA.profile().save({"name": "Bea", "weight_kg": "72"})
+        tracked = [
+            {
+                "tool": "update_profile",
+                "result": {"ok": True},
+                "changes": profile_changes,
+            }
+        ]
+        retired = {
+            "tool": "delete_body_entry",
+            "result": {"ok": True},
+            "changes": [{"id": "c-old", "entity_type": "weight_entry"}],
+        }
+        turn_id = f"turn-{uuid.uuid4()}"
+        summary = change_summary(tracked)
+        assert summary is not None
+        receipt = {
+            "command_receipts": [*tracked, retired],
+            "change_summary": {**summary, "undoable": True},
+        }
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "INSERT INTO coach_commands(id, client_turn_id, intent, target_system, "
+                "status, receipt, created_at, updated_at) "
+                "VALUES (?, ?, '{}', 'local', 'completed', ?, 'now', 'now')",
+                (str(uuid.uuid4()), turn_id, json.dumps(receipt)),
+            )
+
+        with self.assertRaises(AppError) as refused:
+            self._undo(turn_id)
+
+        self.assertEqual(refused.exception.status, 409)
+        self.assertEqual(server.ATHLETE_DATA.profile().get()["name"], "Bea")
+        self.assertIsNone(self._summary(turn_id)["undone_at"])
+
     def test_unknown_and_invalid_turns_are_rejected(self) -> None:
         for turn_id, status in (("", 400), ("x" * 121, 400), ("turn-missing", 404)):
             with (

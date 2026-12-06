@@ -130,16 +130,7 @@ class ServerPlanningTests(ServerTestCase):
         later_date = (
             server.ATHLETE_CLOCK.now().date() + timedelta(days=12)
         ).isoformat()
-        intent = {
-            "intent": "local_action",
-            "operation": "apply_training_changes",
-            "target_system": "local",
-            "artifact_id": None,
-            "ambiguities": [],
-            "authorization_scope": ["local_plan_create", f"planned_unit:{existing_id}"],
-        }
-        result = server.COACH_TOOL_DISPATCH.service().execute(
-            "apply_training_changes",
+        result = server.PLANNING_WORKFLOWS.structured_training_change_service().apply(
             {
                 "changes": [
                     {
@@ -160,11 +151,8 @@ class ServerPlanningTests(ServerTestCase):
                     },
                 ]
             },
-            intent=intent,
-            conversation_id="conversation-bounds",
-            client_turn_id="turn-bounds",
-            session_csrf_hash="",
-            sync_job_ids=[],
+            require_revision=False,
+            authorized_plan_id=None,
         )
         self.assertEqual(result["status"], "applied")
         plan = next(
@@ -781,16 +769,7 @@ class ServerPlanningTests(ServerTestCase):
                 "planned",
                 runtime_clock.utc_now(),
             )
-        intent = {
-            "intent": "local_action",
-            "operation": "apply_training_changes",
-            "target_system": "local",
-            "artifact_id": None,
-            "ambiguities": [],
-            "authorization_scope": ["local_plan_create", f"training_plan:{plan_id}"],
-        }
-        result = server.COACH_TOOL_DISPATCH.service().execute(
-            "apply_training_changes",
+        result = server.PLANNING_WORKFLOWS.structured_training_change_service().apply(
             {
                 "changes": [
                     {
@@ -805,11 +784,8 @@ class ServerPlanningTests(ServerTestCase):
                     }
                 ]
             },
-            intent=intent,
-            conversation_id="conversation-plan-create",
-            client_turn_id="turn-plan-create",
-            session_csrf_hash="",
-            sync_job_ids=[],
+            require_revision=False,
+            authorized_plan_id=plan_id,
         )
         created = next(
             item
@@ -1067,22 +1043,11 @@ class ServerPlanningTests(ServerTestCase):
                 "description": "- 30m 60% easy",
             }
         )
-        intent = {
-            "intent": "local_action",
-            "operation": "apply_training_changes",
-            "target_system": "local",
-            "authorization_scope": ["local_plan"],
-            "bulk_change": True,
-        }
         with self.assertRaises(AppError) as raised:
-            server.COACH_TOOL_DISPATCH.service().execute(
-                "apply_training_changes",
+            server.PLANNING_WORKFLOWS.structured_training_change_service().apply(
                 {"changes": [{"local_id": planned["id"], "action": "update"}]},
-                intent=intent,
-                conversation_id="bulk-required",
-                client_turn_id="bulk-required",
-                session_csrf_hash="",
-                sync_job_ids=[],
+                require_revision=True,
+                authorized_plan_id=None,
             )
         self.assertEqual(raised.exception.reason, "planning_revision_required")
 
@@ -1107,15 +1072,7 @@ class ServerPlanningTests(ServerTestCase):
         )
         state = server.PLANNING_WORKFLOWS.structured_training_state_service().read()
         refs = {item["local_id"]: item for item in state["planned_units"]}
-        intent = {
-            "intent": "local_action",
-            "operation": "apply_training_changes",
-            "target_system": "local",
-            "authorization_scope": ["local_plan"],
-            "bulk_change": True,
-        }
-        result = server.COACH_TOOL_DISPATCH.service().execute(
-            "apply_training_changes",
+        result = server.PLANNING_WORKFLOWS.structured_training_change_service().apply(
             {
                 "expected_revision": state["planning_revision"],
                 "changes": [
@@ -1137,11 +1094,8 @@ class ServerPlanningTests(ServerTestCase):
                     },
                 ],
             },
-            intent=intent,
-            conversation_id="bulk-rotation",
-            client_turn_id="bulk-rotation",
-            session_csrf_hash="",
-            sync_job_ids=[],
+            require_revision=True,
+            authorized_plan_id=None,
         )
         self.assertEqual(result["status"], "applied")
         current = {

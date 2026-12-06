@@ -24,7 +24,6 @@ from test_feedback_session_identity import ZONE, ingest_wahoo, wahoo_row
 from backend.activities.hr_cap import effective_caps
 from backend.activities.route_store import save_index
 from backend.canonical.vocabulary import DfaQuality
-from backend.coach.outcomes import coach_effect_label
 from backend.coach.tool_specs import (
     MCP_SCOPES,
     PROFILE_MUTATING_TOOLS,
@@ -112,14 +111,6 @@ def variants(name, arguments, result):
         return {arguments["_request"]["target"]}
     if name == "start_intervals_plan_sync":
         return {arguments["_request"]["sync_scope"]}
-    if name == "resolve_training_sync_conflict":
-        if arguments.get("local_id"):
-            return {arguments["strategy"]}
-        return {
-            "retry_push"
-            if result["job"]["type"] in {"plan_push", "competition_push"}
-            else "retry_read"
-        }
     if name == "apply_adaptive_replan":
         return {"intervals" if arguments.get("sync_illness_to_intervals") else "local"}
     if name == "save_zones":
@@ -128,12 +119,8 @@ def variants(name, arguments, result):
         return {
             "planned_unit" if "planned_unit_id" in arguments["payload"] else "activity"
         }
-    if name == "set_equipment_rule":
-        return {arguments["payload"]["action"]}
     if name == "manage_nutrition_products":
         return {arguments["payload"]["action"]}
-    if name == "refresh_nutrition_products":
-        return {"all" if arguments["payload"].get("all") else "one"}
     if name == "push_strength_to_garmin":
         return {
             "remove" if entry.get("remove") else "push"
@@ -171,21 +158,7 @@ def coverage_table() -> str:
             f"| `{tool}` | {', '.join(f'`{v}`' for v in sorted(variants))} "
             f"| {', '.join(f'`{test}`' for test in tests)} |"
         )
-    offered = ", ".join(f"`{name}`" for name in sorted(not_offered()))
-    return (
-        "\n".join(lines)
-        + "\n\nWithout an MCP scope, so no success case (a test asserts the "
-        + "surface offers and runs none of them): "
-        + offered
-        + ".\n"
-    )
-
-
-def not_offered() -> set[str]:
-    """The Coach tools no MCP scope offers; the athlete uses the app for them."""
-    from backend.coach.tool_specs import TOOL_SPECS
-
-    return {spec.name for spec in TOOL_SPECS} - set(MCP_SCOPES)
+    return "\n".join(lines) + "\n"
 
 
 def retired(ref: str) -> bool:
@@ -227,7 +200,7 @@ def tool_map_table() -> str:
         scenario = (
             ", ".join(f"`{test}`" for test in tests)
             if spec.name in MCP_SCOPES
-            else "not offered over MCP"
+            else "no MCP scope"
         )
         lines.append(
             f"| `{spec.name}` | {item['surface']} / {spec.effect} "
@@ -1164,8 +1137,6 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             server.ATHLETE_DATA.activity_feedback().list()[0]["notes"],
             "Synthetic easy finish",
         )
-        # Removing feedback stays in the app.
-        self.assert_not_offered("delete_activity_feedback")
         self.assertEqual(len(server.ATHLETE_DATA.activity_feedback().list()), 1)
         self.assertEqual(server.ATHLETE_DATA.checkin().list()[0]["soreness"], 6)
         self.assertEqual(server.ATHLETE_DATA.profile().get(), profile)
@@ -1299,11 +1270,6 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             },
         )
         self.assertEqual(all_pending["gate_reason"], "mcp_sync_scope")
-
-    def test_conflict_resolution_and_job_retries_stay_in_the_app(self):
-        # The athlete resolves a conflict and retries a failed job in the app;
-        # MCP offers neither, and reads a job's status with get_sync_job.
-        self.assert_not_offered("resolve_training_sync_conflict")
 
     @covers("preview_adaptive_replan:success", "apply_adaptive_replan:local")
     def test_adaptive_preview_requires_later_acceptance_before_changing_workout(self):
@@ -1595,7 +1561,6 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             message="Nenn die Strecke Deichrunde.",
         )
         self.assertEqual(("r1", "Deichrunde"), (renamed["route_id"], renamed["label"]))
-        self.assert_not_offered("delete_activity_session")
         with server.database_manager().read_snapshot() as db:
             self.assertEqual(
                 [first],
@@ -1607,20 +1572,8 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                 ],
             )
 
-    def test_clarification_and_cancellation_are_not_offered_over_mcp(self):
-        # Coach-only tools of the removed chat: the MCP client asks the athlete
-        # in its own chat. Their specs go with the next slice of #4404.
-        server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
-            [self.workout(), self.workout("2026-09-11")]
-        )
-        before = self.athlete_state()
-        for name in ("clarify_coach_request", "cancel_coach_request"):
-            self.assert_not_offered(name)
-        self.assertEqual(self.athlete_state(), before)
-
-    def test_a_connection_check_and_a_full_resync_stay_in_the_app(self):
-        # #3960: the read-only check and the full resync of Anbindungen.
-        self.assert_not_offered("check_provider_connection")
+    def test_a_full_resync_stays_in_the_app(self):
+        # #3960: the full resync of Anbindungen.
         with patch.object(
             FullProviderResyncService, "start", autospec=True
         ) as resynced:
@@ -1700,12 +1653,9 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                 if name.startswith("test_")
             )
         )
-        # Every tool an MCP scope offers has a success case; the others are
-        # the athlete's in the app, or Coach-only tools of the removed chat.
+        # Every tool has an MCP scope and a success case.
         self.assertEqual({case.split(":")[0] for case in declared}, set(MCP_SCOPES))
-        for name in not_offered():
-            with self.subTest(tool=name):
-                self.assertNotIn(name, self.surface.offered("full"))
+        self.assertEqual({spec.name for spec in TOOL_SPECS}, set(MCP_SCOPES))
         for tool, required in REQUIRED_VARIANTS.items():
             self.assertLessEqual(
                 {tool + ":" + variant for variant in required}, declared, tool
@@ -1715,6 +1665,30 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             coverage_table(),
             "Regenerate with: python tests/test_coach_tool_coverage.py --write",
         )
+
+    def test_the_tools_of_the_removed_chat_are_gone(self):
+        # #4404: tools no MCP scope offered; their screens keep their own routes.
+        removed = {
+            "search_web_for_product_values",
+            "clarify_coach_request",
+            "cancel_coach_request",
+            "apply_training_changes",
+            "check_provider_connection",
+            "delete_activity_feedback",
+            "refresh_nutrition_products",
+            "delete_body_entry",
+            "delete_skinfolds",
+            "delete_zones",
+            "delete_activity_session",
+            "set_equipment_rule",
+            "resolve_training_sync_conflict",
+        }
+        schemas = {tool["name"] for tool in server.COACH_DIALOGUE_TOOLS} | {
+            tool["name"] for tool in server.COACH_STRUCTURED_TOOLS
+        }
+        self.assertFalse(removed & schemas)
+        self.assertFalse(removed & {spec.name for spec in TOOL_SPECS})
+        self.assertFalse(removed & set(server.COACH_TOOL_CAPABILITIES))
 
     def test_no_coach_tool_sends_nutrition_to_intervals(self):
         # Athlete decision (#4031): nutrition is never sent to Intervals.icu, so
@@ -1755,15 +1729,10 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             catalog["apply_adaptive_replan"]["effect"], "conditional_remote_write"
         )
         self.assertEqual(
-            catalog["resolve_training_sync_conflict"]["effect"],
-            "conditional_remote_write",
-        )
-        self.assertEqual(
             catalog["start_provider_refresh"]["effect"], "provider_read_job"
         )
         self.assertEqual(catalog["apply_training_patch"]["surface"], "dialogue_only")
-        self.assertIn("apply_training_changes", server.COACH_CANONICAL_TOOL_NAMES)
-        self.assertEqual(catalog["apply_training_changes"]["surface"], "canonical_only")
+        self.assertNotIn("apply_training_changes", catalog)
 
     def test_tool_map_is_current_and_every_requirement_exists(self):
         from backend.coach.tool_specs import TOOL_SPECS
@@ -1827,19 +1796,13 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                 for name in (
                     "apply_training_patch",
                     "replace_training_plan",
-                    "apply_training_changes",
                     "get_sync_job",
-                    "clarify_coach_request",
-                    "cancel_coach_request",
                 )
             },
             {
                 "apply_training_patch": "CoachTrainingPatchService",
                 "replace_training_plan": "CoachPlanningChangeToolService",
-                "apply_training_changes": "CoachPlanningChangeToolService",
                 "get_sync_job": "CoachSyncToolService",
-                "clarify_coach_request": "CoachClarificationService",
-                "cancel_coach_request": "CoachStructuredToolExecutionService",
             },
         )
 
@@ -1854,9 +1817,12 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                 workout_schema["properties"]["starts_at_local"]["type"],
                 ["string", "null"],
             )
-        changes_schema = tools["apply_training_changes"]["parameters"]["properties"][
-            "changes"
-        ]["items"]
+        patch = next(
+            tool
+            for tool in server.COACH_DIALOGUE_TOOLS
+            if tool["name"] == "apply_training_patch"
+        )
+        changes_schema = patch["parameters"]["properties"]["changes"]["items"]
         self.assertEqual(
             changes_schema["properties"]["starts_at_local"]["type"], "string"
         )
@@ -2279,22 +2245,6 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             0,
         )
 
-    def test_the_web_search_has_no_mcp_scope_and_changes_nothing(self):
-        # A Coach-only tool of the removed chat: its model call is gone (#4404),
-        # MCP never offered it, and its spec is deleted with the next slice.
-        catalog = server.NUTRITION_SERVICES.meal_library_service().product_catalog
-        own = catalog.save_product(
-            {
-                "name": "Synthetic skyr",
-                "basis_amount": 100,
-                "basis_unit": "g",
-                "kcal": 63,
-                "source": "manual",
-            }
-        )
-        self.assert_not_offered("search_web_for_product_values")
-        self.assertIsNone(catalog.get_product(own["id"])["salt_g"])
-
     @covers(
         "list_incomplete_nutrition_products:success",
         "fill_nutrition_product_gaps:success",
@@ -2585,7 +2535,6 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                 },
             )
             self.assertEqual(replaced["gate_reason"], "impact_not_confirmed")
-        self.assert_not_offered("delete_body_entry")
         self.assertEqual(1, sum(1 for name, _ in pushed if name == "garmin"))
         self.assertEqual(1, len(server.ATHLETE_DATA.weight_entries().read()["entries"]))
 
@@ -2622,7 +2571,6 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                 ("scheduled", [8, 14.5, 11]),
                 (saved["remote"], [f["mm"] for f in saved["measurement"]["folds_mm"]]),
             )
-        self.assert_not_offered("delete_skinfolds")
         self.assertEqual(["garmin"], [name for name, _ in pushed])
 
     @covers("classify_calendar_event:success")
@@ -2770,8 +2718,6 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                 message="Speichere meine Laufpulszonen mit Schwelle 172.",
             )
             self.assertEqual(172, saved["configuration"]["threshold"])
-        # Removing zones stays in the app.
-        self.assert_not_offered("delete_zones")
         effective = [
             entry
             for entry in zones().read()["configurations"]
@@ -2830,7 +2776,6 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         self.assertIsNotNone(mirror.get(food["id"]))
         self.assertEqual("active", catalog.get_product(unused["id"])["status"])
         self.assertEqual(before, self.athlete_state())
-        self.assert_not_offered("refresh_nutrition_products")
 
     @covers(
         "read_training_records:success",
@@ -2950,16 +2895,6 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                 planned["assignment"]["equipment_id"],
             ),
         )
-        # A kind's default rule, its preview and its apply to earlier sessions
-        # stay in the app (#3957).
-        self.assert_not_offered("set_equipment_rule")
-        # The receipt names how many earlier sessions an apply changed.
-        self.assertEqual(
-            "Ausrüstungsregel gespeichert (12)",
-            coach_effect_label(
-                {"tool": "set_equipment_rule", "result": {"ok": True, "count": 12}}
-            ),
-        )
 
     def test_every_mutating_tool_rejects_a_call_without_a_request_and_has_no_effect(
         self,
@@ -2980,13 +2915,6 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                     result["reason"], {"request_invalid", "write_not_authorized"}
                 )
                 self.assertEqual(self.athlete_state(), before)
-        # A tool without an MCP scope is never run, with or without a request.
-        for spec in TOOL_SPECS:
-            if spec.name not in offered:
-                with self.subTest(tool=spec.name):
-                    before = self.athlete_state()
-                    self.assert_not_offered(spec.name)
-                    self.assertEqual(self.athlete_state(), before)
 
     def test_a_sync_without_the_named_remote_write_cannot_queue(self):
         server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
@@ -3312,12 +3240,6 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                 {},
             ),
             (
-                "delete_activity_feedback",
-                {"activity_id": ""},
-                ["activity_feedback"],
-                {},
-            ),
-            (
                 "save_competition",
                 {
                     "payload": {
@@ -3389,12 +3311,6 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                 {},
             ),
             ("undo_training_change", {"change_id": "missing"}, ["change:missing"], {}),
-            (
-                "resolve_training_sync_conflict",
-                {"local_id": unit["id"], "strategy": "keep_local"},
-                ["planned_unit:" + unit["id"]],
-                {},
-            ),
             (
                 "apply_adaptive_replan",
                 {"adjustment_id": "missing"},

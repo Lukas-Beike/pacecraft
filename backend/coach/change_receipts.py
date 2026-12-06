@@ -26,12 +26,9 @@ _FULLY_TRACKED_TOOLS = frozenset(
         "save_competition",
         "manage_training_templates",
         "save_activity_feedback",
-        "delete_activity_feedback",
         "confirm_activity_session",
         "split_activity_session",
         "merge_activity_sessions",
-        "delete_activity_session",
-        "set_equipment_rule",
         "save_nutrition_entry",
         "update_nutrition_entry",
         "delete_nutrition_entry",
@@ -46,10 +43,8 @@ _FULLY_TRACKED_TOOLS = frozenset(
         "log_equipment_maintenance",
         # Their Garmin and Wahoo writes follow the local value (#3640).
         "save_body_entry",
-        "delete_body_entry",
         # Zone saves and the first threshold's profile save (#3956).
         "save_zones",
-        "delete_zones",
     }
 )
 
@@ -253,6 +248,21 @@ def change_summary(command_receipts: list[dict[str, Any]]) -> dict[str, Any] | N
         "undone_at": None,
         **{key: value for key, value in extras.items() if value},
     }
+
+
+def has_untracked_changes(command_receipts: list[dict[str, Any]]) -> bool:
+    """Whether a step of a stored turn holds changes the whole-turn undo cannot
+    restore: it names a tool that is no longer fully tracked (a retired tool of
+    an earlier release) and has no MCP snapshot. Such a turn is not undone in
+    part: the undo fails closed."""
+    return any(
+        isinstance(entry, dict)
+        and entry.get("tool") not in _FULLY_TRACKED_TOOLS
+        and not isinstance(entry.get("snapshot"), dict)
+        and bool(entry.get("changes"))
+        and isinstance(entry.get("changes"), list)
+        for entry in command_receipts
+    )
 
 
 def turn_changes(command_receipts: list[dict[str, Any]]) -> list[dict[str, Any]]:

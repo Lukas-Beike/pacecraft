@@ -63,7 +63,7 @@ class StructuredToolPreparationTests(unittest.TestCase):
                 )
         self.dialogue_action.classify.assert_not_called()
 
-    def test_readonly_and_clarification_control_tools_skip_classifier(self) -> None:
+    def test_readonly_tools_skip_classifier(self) -> None:
         metadata = self.metadata("get_profile")
         result = self.service.prepare(
             metadata,
@@ -74,21 +74,9 @@ class StructuredToolPreparationTests(unittest.TestCase):
             allow_mutations=False,
         )
         self.assertIs(result, metadata["action"])
-        for name in ("clarify_coach_request", "cancel_coach_request"):
-            with self.subTest(name=name):
-                metadata = self.metadata(name)
-                result = self.service.prepare(
-                    metadata,
-                    [],
-                    question="",
-                    cancelled=False,
-                    context={},
-                    allow_mutations=False,
-                )
-                self.assertIs(result, metadata["action"])
         self.dialogue_action.classify.assert_not_called()
 
-    def test_round_pause_blocks_writes_but_allows_reads_and_dialogue_controls(
+    def test_round_pause_blocks_writes_but_allows_reads(
         self,
     ) -> None:
         self.assert_app_error(
@@ -105,7 +93,7 @@ class StructuredToolPreparationTests(unittest.TestCase):
                 paused=True,
             ),
         )
-        for name in ("get_profile", "clarify_coach_request", "cancel_coach_request"):
+        for name in ("get_profile",):
             with self.subTest(name=name):
                 metadata = self.metadata(name)
                 result = self.service.prepare(

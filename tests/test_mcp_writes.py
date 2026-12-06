@@ -836,13 +836,6 @@ class McpWriteTests(unittest.TestCase):
             },
         )
         self.assertEqual("archived", kept["equipment"]["status"])
-        # A default rule, applied to earlier sessions or not, is not offered.
-        for action in ("set", "apply"):
-            rule = self.call(
-                "set_equipment_rule",
-                {"payload": {"action": action, "kind": "run"}, "_request": request},
-            )
-            self.assertFalse(rule["ok"], action)
 
     def test_product_gaps_fill_as_one_capped_bulk_that_undoes_from_its_snapshot(
         self,
@@ -1134,12 +1127,6 @@ class McpWriteTests(unittest.TestCase):
         )
         self.assertEqual(("r1", "Deichrunde"), (renamed["route_id"], renamed["label"]))
         self.assertTrue(renamed["receipt"]["labels"])
-        # Deleting a session stays in the app and writes nothing.
-        deleted = self.call(
-            "delete_activity_session",
-            {"payload": {"activity_id": first}, "_request": request},
-        )
-        self.assertFalse(deleted["ok"])
         self.assertEqual(
             {"writes": 3, "records": 3}, _state()["daily"]["domains"]["profile"]
         )
@@ -1525,7 +1512,6 @@ class McpWriteTests(unittest.TestCase):
 
     def test_guards_keyed_on_the_athlete_stay_closed_for_mcp(self) -> None:
         for tool, reason in (
-            ("check_provider_connection", "no_athlete_message"),
             ("delete_competition", "impact_not_confirmed"),
             ("sync_competitions", "remote_not_requested"),
         ):

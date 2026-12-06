@@ -337,8 +337,8 @@ The system SHALL bind explicit plan pushes to concrete local IDs/current hashes,
 - **THEN** no dependent push is queued and the caller must repair/reread the actual local state rather than sync partially created data.
 
 #### Scenario: Conflict recovery and job retry
-- **WHEN** a failed/partial sync job is retried, or an explicit conflict choice names a competition (a planned unit has no conflict state to resolve any more)
-- **THEN** the original job is retried with its original provider and required read/push authority, or the recorded competition strategy is applied locally; a mismatched provider or remote-write declaration is rejected.
+- **WHEN** a failed or partial sync job is to be retried, or a competition conflict is to be resolved (a planned unit has no conflict state to resolve any more)
+- **THEN** the athlete retries the job from its sync button in the app, and the competition's recorded strategy (keep local or adopt remote) is applied locally by `POST /api/competitions/{id}/resolve`; no tool retries a job or resolves a conflict.
 
 #### Scenario: Repair manifest errors
 - **WHEN** the repair period is missing, not two ISO dates in order or combined with an all-pending selection
@@ -352,7 +352,7 @@ Detailed contract: the repair manifest is every planned unit of the period, hidd
 
 Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/proposal_creation.py:_approved_plan_sync_arguments`
-- `backend/coach/sync_tools.py:CoachSyncToolService._resolve_conflict`
+- `backend/sync/conflict_commands.py:SyncConflictCommandService.resolve_local`
 - `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService._prepare_plan_sync`
 - `backend/sync/plan_commands.py:PlanPushCommandService.enqueue`
 - `backend/sync/plan_repair.py:PlanRepairManifestService`
@@ -360,7 +360,6 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_sync_plan_repair.py`
 - `tests/test_sync_plan_selection.py`
 - `tests/test_coach_sync_tools.py:test_plan_repair_checks_object_scopes_before_mutation`
-- `tests/test_coach_sync_tools.py:test_retry_requires_matching_provider_and_remote_write_intent`
 - `tests/test_coach_tool_preparation.py:test_all_pending_captures_a_concrete_manifest_for_approval`
 - `tests/test_coach_tool_preparation.py:test_created_plan_sync_projects_exact_ids_and_scopes`
 - `tests/test_coach_tool_preparation.py:test_selected_sync_requires_entries_unless_repairing`

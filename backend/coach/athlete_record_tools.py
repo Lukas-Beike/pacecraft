@@ -15,7 +15,6 @@ from backend.coach.authorization import (
     structured_action_payload,
 )
 from backend.errors import AppError
-from backend.nutrition.catalog import NOTHING_FILLED_NOTICE
 from backend.nutrition.diary import NutritionDiaryService
 from backend.nutrition.meal_components import entry_components
 from backend.nutrition.meal_library import NutritionMealLibraryService
@@ -26,7 +25,6 @@ _EQUIPMENT_TOOLS = frozenset(
         "save_equipment",
         "assign_activity_equipment",
         "log_equipment_maintenance",
-        "set_equipment_rule",
     }
 )
 _SESSION_TOOLS = frozenset(
@@ -34,7 +32,6 @@ _SESSION_TOOLS = frozenset(
         "confirm_activity_session",
         "split_activity_session",
         "merge_activity_sessions",
-        "delete_activity_session",
         "rename_activity_route",
     }
 )
@@ -47,12 +44,12 @@ SAVED_PRODUCT_ALTERNATIVE_NOTICE = (
     "auf dessen product_id um oder frag den Athleten."
 )
 # Körper's weight and body fat, recorded as the dialogs record them (#3640).
-_BODY_TOOLS = frozenset({"save_body_entry", "delete_body_entry"})
+_BODY_TOOLS = frozenset({"save_body_entry"})
 # Körper's 3-site skinfolds, with the dialog's Garmin write (#3959).
-_SKINFOLD_TOOLS = frozenset({"save_skinfolds", "delete_skinfolds"})
+_SKINFOLD_TOOLS = frozenset({"save_skinfolds"})
 _BODY_KEYS = {"weight": "kg", "body_fat": "pct"}
 # Zonen & Schwellen, through the use cases of its routes (#3956).
-_ZONE_TOOLS = frozenset({"save_zones", "delete_zones"})
+_ZONE_TOOLS = frozenset({"save_zones"})
 _ZONE_FIELDS = (
     "sport",
     "metric",
@@ -86,7 +83,7 @@ def _adopted_receipt(result: dict[str, Any]) -> dict[str, Any]:
 
 
 # Produkte's card and list actions, through the routes' use cases (#3958).
-_PRODUCT_TOOLS = frozenset({"manage_nutrition_products", "refresh_nutrition_products"})
+_PRODUCT_TOOLS = frozenset({"manage_nutrition_products"})
 _NUTRITION_TOOLS = frozenset(
     {
         "save_nutrition_template",
@@ -129,12 +126,9 @@ class CoachAthleteRecordToolService:
         self._step_test = step_test
         # The recognised routes, renamed as the session details do (#3957).
         self._activity_routes = activity_routes
-        # Produkte's clean-up and its background re-check of every product.
+        # Produkte's clean-up.
         self._product_cleanup = (
             None if nutrition_services is None else nutrition_services.product_cleanup
-        )
-        self._product_refresh = (
-            None if nutrition_services is None else nutrition_services.product_refresh
         )
         # The Körper entry service of "weight" or "body_fat" (#3640).
         self._body_entries = body_entries
@@ -207,27 +201,6 @@ class CoachAthleteRecordToolService:
                     },
                 ),
             }
-        if name == "delete_activity_feedback":
-            self._authorize(
-                intent,
-                name,
-                "Die strukturierte Coach-Autorisierung erlaubt diese Feedbackänderung nicht.",
-            )
-            require_coach_scope(intent, "activity_feedback")
-            activity_id = str(arguments.get("activity_id") or "").strip()
-            return {
-                "ok": True,
-                "stored_locally": True,
-                **self._activity_feedback.save(
-                    activity_id,
-                    {
-                        "notes": "",
-                        "session_rpe": None,
-                        "feel": None,
-                        "deviation_reason": "",
-                    },
-                ),
-            }
         if name == "save_competition":
             self._authorize(
                 intent,
@@ -263,8 +236,6 @@ class CoachAthleteRecordToolService:
         if self._equipment is None:
             raise AppError(503, "Ausrüstung ist nicht verfügbar.")
         payload = structured_action_payload(arguments)
-        if name == "set_equipment_rule":
-            return self._equipment_rule(payload)
         method = {
             "save_equipment": self._equipment.save,
             "assign_activity_equipment": self._equipment.assign,
@@ -276,42 +247,10 @@ class CoachAthleteRecordToolService:
             return {**result, "status": "unchanged"}
         return result
 
-    def _equipment_rule(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Set a kind's default item, count or apply it as Ausrüstung does (#3957).
-
-        ``preview`` changes nothing; ``apply`` is the confirmed bulk change of
-        earlier sessions, which the write gate counts as bulk.
-        """
-        action, kind = payload.get("action"), payload.get("kind")
-        if action == "set":
-            if "equipment_id" not in payload:
-                # null clears the default; a missing item must not (#3957).
-                raise AppError(
-                    400,
-                    "Die Regel braucht equipment_id (null für keine).",
-                    reason="tool_arguments_invalid",
-                )
-            return self._equipment.save_rule(
-                {
-                    "kind": kind,
-                    "equipment_id": payload.get("equipment_id"),
-                    "expected_revision": payload.get("expected_revision"),
-                }
-            )
-        if action == "preview":
-            preview = self._equipment.rule_apply_preview(kind)
-            return {"ok": True, "status": "unchanged", **preview}
-        if action == "apply":
-            applied = self._equipment.apply_rule({"kind": kind, "confirmed": True})
-            return applied | (
-                {"status": "unchanged"} if applied["change"] is None else {}
-            )
-        raise AppError(400, "Unbekannte Regelaktion.", reason="tool_arguments_invalid")
-
     def _execute_session(
         self, name: str, arguments: dict[str, Any], intent: dict[str, Any]
     ) -> dict[str, Any]:
-        """Confirm, split, merge or delete a session, or rename its route."""
+        """Confirm, split or merge a session, or rename its route."""
         self._authorize(intent, name, "Diese lokale Korrektur ist nicht autorisiert.")
         require_coach_scope(intent, "local_activity_session")
         payload = structured_action_payload(arguments)
@@ -326,10 +265,7 @@ class CoachAthleteRecordToolService:
             raise AppError(503, "Aktivitätskorrekturen sind nicht verfügbar.")
         service = self._session_corrections
         activity_id = str(payload.get("activity_id") or "")
-        if name == "delete_activity_session":
-            # Local only, as the session details' delete (#3957).
-            result = service.delete(activity_id, source="coach")
-        elif name == "confirm_activity_session":
+        if name == "confirm_activity_session":
             result = service.confirm(activity_id, source="coach")
         elif name == "split_activity_session":
             result = service.split(
@@ -491,7 +427,7 @@ class CoachAthleteRecordToolService:
     def _execute_skinfolds(
         self, name: str, arguments: dict[str, Any], intent: dict[str, Any]
     ) -> dict[str, Any]:
-        """Save or remove one day's 3-site skinfold measurement in Körper (#3959).
+        """Save one day's 3-site skinfold measurement in Körper (#3959).
 
         As the dialog does, the day's Garmin body composition follows once the
         turn commits; an existing day changes only with ``replace``.
@@ -506,18 +442,15 @@ class CoachAthleteRecordToolService:
             raise AppError(500, "Körperwerte sind nicht verfügbar.")
         service: Any = self._body_entries("skinfolds")
         day = str(arguments.get("date") or "")
-        if name == "delete_skinfolds":
-            read = service.remove({"date": day, "confirmed": True})
-        else:
-            # Any day, not only the newest ones the read lists (Gitar on #4076).
-            if arguments.get("replace") is not True and service.measured_on(day):
-                raise AppError(
-                    409,
-                    "Für diesen Tag gibt es schon eine Messung; sie zu ändern braucht "
-                    "die ausdrückliche Bitte des Athleten.",
-                    reason="body_entry_exists",
-                )
-            read = service.save({"date": day, "folds_mm": arguments.get("folds_mm")})
+        # Any day, not only the newest ones the read lists (Gitar on #4076).
+        if arguments.get("replace") is not True and service.measured_on(day):
+            raise AppError(
+                409,
+                "Für diesen Tag gibt es schon eine Messung; sie zu ändern braucht "
+                "die ausdrückliche Bitte des Athleten.",
+                reason="body_entry_exists",
+            )
+        read = service.save({"date": day, "folds_mm": arguments.get("folds_mm")})
         measurement = next(
             (item for item in read["measurements"] if item["date"] == day), None
         )
@@ -527,7 +460,7 @@ class CoachAthleteRecordToolService:
     def _execute_body(
         self, name: str, arguments: dict[str, Any], intent: dict[str, Any]
     ) -> dict[str, Any]:
-        """Save or remove one day's weight or body fat in Körper (#3640).
+        """Save one day's weight or body fat in Körper (#3640).
 
         An existing day's value changes only with ``replace``, which the write
         gate treats as a removal: it needs the athlete's confirmed request.
@@ -549,10 +482,6 @@ class CoachAthleteRecordToolService:
             raise AppError(500, "Körperwerte sind nicht verfügbar.")
         service = self._body_entries(kind)
         day = str(arguments.get("date") or "")
-        if name == "delete_body_entry":
-            read = service.remove({"date": day, "confirmed": True})
-            return {"ok": True, "stored_locally": True, "kind": kind, "date": day,
-                    "remote": read.get("remote")}  # fmt: skip
         if arguments.get("replace") is not True and any(
             entry["date"] == day for entry in service.read()["entries"]
         ):
@@ -570,7 +499,7 @@ class CoachAthleteRecordToolService:
     def _execute_zones(
         self, name: str, arguments: dict[str, Any], intent: dict[str, Any]
     ) -> dict[str, Any]:
-        """Save, remove or adopt zones and thresholds as Zonen & Schwellen does.
+        """Save or adopt zones and thresholds as Zonen & Schwellen does.
 
         ``replace`` stands for the UI's confirmation to replace a measured or
         entered value; the write gate treats it, like a removal, as a delete.
@@ -588,12 +517,9 @@ class CoachAthleteRecordToolService:
         )
         if zones is None or first is None or second is None:
             raise AppError(503, "Die Zonen sind nicht verfügbar.")
-        # Only delete_zones removes: the write gate counts it as a delete.
-        action = "remove" if name == "delete_zones" else arguments.get("action")
+        action = arguments.get("action")
         replace = arguments.get("replace") is True
-        if name == "delete_zones":
-            result = zones().remove({"key": arguments.get("key"), "confirmed": True})
-        elif action == "save":
+        if action == "save":
             result = zones().save(
                 {key: arguments[key] for key in _ZONE_FIELDS if key in arguments}
             )
@@ -647,7 +573,7 @@ class CoachAthleteRecordToolService:
     def _execute_products(
         self, name: str, arguments: dict[str, Any], intent: dict[str, Any]
     ) -> dict[str, Any]:
-        """Favourite, archive, forget, clean up or re-check products (#3958).
+        """Favourite, archive, forget or clean up products (#3958).
 
         Archive, forget and clean-up are deletes for the write gate, the
         clean-up also bulk; its preview and an empty run change nothing.
@@ -661,8 +587,6 @@ class CoachAthleteRecordToolService:
         library = self._nutrition_meal_library_service()
         payload = structured_action_payload(arguments)
         product_id = str(payload.get("id") or "")
-        if name == "refresh_nutrition_products":
-            return self._refresh_products(library, payload, product_id)
         action, catalog = payload.get("action"), library.product_catalog
         if action == "favorite":
             product = catalog.set_favorite(product_id, payload.get("favorite"))
@@ -681,23 +605,6 @@ class CoachAthleteRecordToolService:
         raise AppError(
             400, "Unbekannte Produktaktion.", reason="tool_arguments_invalid"
         )
-
-    def _refresh_products(
-        self, library: Any, payload: dict[str, Any], product_id: str
-    ) -> dict[str, Any]:
-        """Re-check one product online, or start "Alle aktualisieren"."""
-        if payload.get("all") is True:
-            if self._product_refresh is None:
-                raise AppError(503, "Die Produktaktualisierung ist nicht verfügbar.")
-            # The background run, one at a time; starting it changes nothing
-            # yet, so the turn shows no receipt.
-            return {"ok": True, "status": "unchanged",
-                    "run": self._product_refresh.start()}  # fmt: skip
-        refreshed = library.refresh_database_food(product_id)
-        if NOTHING_FILLED_NOTICE in str(refreshed.get("notice") or ""):
-            # An own product with nothing left to fill shows no receipt.
-            return {**refreshed, "status": "unchanged"}
-        return refreshed
 
     @staticmethod
     def _authorize(intent: dict[str, Any], operation: str, message: str) -> None:

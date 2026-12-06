@@ -8,7 +8,10 @@ from backend.athlete.profile import DEFAULT_PROFILE
 from backend.coach.authorization import dialogue_tools
 from backend.coach.prompt import INSTRUCTIONS
 from backend.coach.tool_registry import build_tool_contracts
-from backend.coach.tool_schemas import build_structured_tool_schemas
+from backend.coach.tool_schemas import (
+    build_structured_tool_schemas,
+    training_changes_property,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 EXECUTOR_CHANGE_FIELDS = {
@@ -62,7 +65,6 @@ class CoachToolSchemaTests(unittest.TestCase):
         for tool, path in (
             ("stage_training_plan", ("payload", "workouts")),
             ("replace_training_plan", ("payload", "workouts")),
-            ("apply_training_changes", ("changes",)),
             ("manage_training_templates", ("templates",)),
         ):
             node = _tools()[tool]["parameters"]
@@ -72,6 +74,12 @@ class CoachToolSchemaTests(unittest.TestCase):
             with self.subTest(tool=tool):
                 self.assertIn("Schwellenlauf 3 × 9 min", description)
                 self.assertIn("only when the athlete asks", description)
+        # The units of apply_training_patch.
+        description = training_changes_property(25)["items"]["properties"]["name"][
+            "description"
+        ]
+        self.assertIn("Schwellenlauf 3 × 9 min", description)
+        self.assertIn("only when the athlete asks", description)
 
     def test_plan_tools_require_the_session_focus_enum(self):
         for name in ("stage_training_plan", "replace_training_plan"):
@@ -86,9 +94,7 @@ class CoachToolSchemaTests(unittest.TestCase):
             self.assertIn("sweet_spot", focus)
             self.assertIn("legs", focus)
             self.assertIsNone(focus[-1])
-        change = _tools()["apply_training_changes"]["parameters"]["properties"][
-            "changes"
-        ]["items"]["properties"]
+        change = training_changes_property(25)["items"]["properties"]
         self.assertIn("session_focus", change)
         template = _tools()["manage_training_templates"]["parameters"]["properties"][
             "templates"
@@ -258,17 +264,13 @@ class CoachToolSchemaTests(unittest.TestCase):
         self.assertEqual(open_objects, [])
 
     def test_training_change_items_are_closed_over_executor_fields(self):
-        items = _tools()["apply_training_changes"]["parameters"]["properties"][
-            "changes"
-        ]["items"]
+        items = training_changes_property(25)["items"]
         self.assertIs(items["additionalProperties"], False)
         self.assertLessEqual(EXECUTOR_CHANGE_FIELDS, set(items["properties"]))
 
     def test_training_change_items_take_unit_tags_but_staged_plans_do_not(self):
         tools = _tools()
-        items = tools["apply_training_changes"]["parameters"]["properties"]["changes"][
-            "items"
-        ]
+        items = training_changes_property(25)["items"]
         self.assertEqual("array", items["properties"]["tags"]["type"])
         self.assertIn("control_run", items["properties"]["tags"]["description"])
         for name in ("stage_training_plan", "replace_training_plan"):

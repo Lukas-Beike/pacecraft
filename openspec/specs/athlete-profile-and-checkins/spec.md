@@ -302,7 +302,7 @@ The system SHALL assign only resolved canonical completed activities to compatib
 
 #### Scenario: Coach planned choice and default rules
 - **WHEN** the athlete asks the Coach to choose a planned unit's equipment or to set, count or apply a kind's default (#3957)
-- **THEN** `assign_activity_equipment` with `planned_unit_id` and `set_equipment_rule` (`set`, `preview`, `apply`) use the same service calls as the routes under scope `local_equipment`; `preview` changes nothing and shows no receipt, `set` needs `equipment_id` (null for none), and `apply` is a bulk change that needs the athlete's confirmed request in `profile`, runs inside the turn's one transaction and names its count on the receipt.
+- **THEN** `assign_activity_equipment` with `planned_unit_id` uses the same service call as the route under scope `local_equipment`.
 
 #### Scenario: Rule applied to earlier sessions
 - **WHEN** the athlete previews a rule with `GET /api/equipment/rules/preview?kind=` and confirms with `{"kind", "confirmed": true}` at `POST /api/equipment/rules/apply`
@@ -533,7 +533,7 @@ Evidence: `public/settings.js::renderZoneOverview`, `public/settings.js::openZon
 
 ### Requirement: Coach body entries
 
-The Coach SHALL record the athlete's weight and body fat as Körper entries through the same entry service as the Körper dialogs, never in the profile (athlete decision, #3640). `save_body_entry` saves one day's value (`kind` `weight` or `body_fat`); `delete_body_entry` removes one. Both run only in a turn started by the athlete's own message, under scope `local_body` and write-gate domain `body`.
+The Coach SHALL record the athlete's weight and body fat as Körper entries through the same entry service as the Körper dialogs, never in the profile (athlete decision, #3640). `save_body_entry` saves one day's value (`kind` `weight` or `body_fat`). It runs only in a turn started by the athlete's own message, under scope `local_body` and write-gate domain `body`.
 
 #### Scenario: A new day's value
 - **WHEN** the athlete states a weight or body fat for a day without an entry
@@ -545,7 +545,7 @@ The Coach SHALL record the athlete's weight and body fat as Körper entries thro
 
 #### Scenario: Skinfolds through the Coach
 - **WHEN** the athlete states a 3-site skinfold measurement of a day or asks to remove one (#3959)
-- **THEN** `save_skinfolds` and `delete_skinfolds` save or remove it through the skinfold service with the dialog's validation, a day's existing measurement changes only with `replace: true` (a delete in `body`), the day's Garmin Connect body composition follows after the turn commits and nothing goes to Wahoo; skinfolds keep no change history, so such a turn has no turn undo.
+- **THEN** `save_skinfolds` saves it through the skinfold service with the dialog's validation, a day's existing measurement changes only with `replace: true` (a delete in `body`), the day's Garmin Connect body composition follows after the turn commits and nothing goes to Wahoo; skinfolds keep no change history, so such a turn has no turn undo.
 
 #### Scenario: Undo
 - **WHEN** the turn is undone
@@ -555,15 +555,15 @@ Evidence: `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService._
 
 ### Requirement: Coach zone changes
 
-The Coach SHALL change Zonen & Schwellen through the same use cases as its routes (#3949): `save_zones` saves zones (`save`) or adopts the LT1 estimate or a step test's LT1 (`adopt_first_threshold`) or an LT2 estimate (`adopt_lt2`); `delete_zones` removes a local configuration by its `training_zones` `key`. Both run only in a turn started by the athlete's own message, under scope `local_zones` and write-gate domain `profile`.
+The Coach SHALL change Zonen & Schwellen through the same use cases as its routes (#3949): `save_zones` saves zones (`save`) or adopts the LT1 estimate or a step test's LT1 (`adopt_first_threshold`) or an LT2 estimate (`adopt_lt2`). It runs only in a turn started by the athlete's own message, under scope `local_zones` and write-gate domain `profile`.
 
 #### Scenario: Zones over MCP (#4525)
 - **WHEN** a `full` MCP credential saves zones or adopts an estimate
-- **THEN** `save_zones` runs as in the Coach, `delete_zones` is not offered, `replace: true` is denied, and a changed configuration whose metric is consented for export says "wird an Intervals.icu übertragen" (`export`).
+- **THEN** `save_zones` runs as in the Coach, `replace: true` is denied, and a changed configuration whose metric is consented for export says "wird an Intervals.icu übertragen" (`export`).
 
 #### Scenario: Ask the Coach to change zones
 - **WHEN** the athlete asks the Coach to save zones, adopt a shown estimate or remove a local configuration
-- **THEN** the Coach calls `save_zones` or `delete_zones` with the values it read, and the change appears in Zonen & Schwellen as a save there would.
+- **THEN** the Coach calls `save_zones` with the values it read, and the change appears in Zonen & Schwellen as a save there would.
 
 #### Scenario: Save or adopt
 - **WHEN** the athlete asks to save zones or to adopt a shown estimate

@@ -612,7 +612,7 @@ The system SHALL normalize and persist local notes, session RPE from 0 through 1
 
 #### Scenario: The athlete's feel (#4199)
 - **WHEN** the athlete or the Coach (`save_activity_feedback` `feel`) saves a feel
-- **THEN** it is stored as an integer 1 to 5 (anything else is refused with 400 "Das Gefühl muss zwischen 1 und 5 liegen."), kept by saves that omit it, removed by null, cleared by `delete_activity_feedback`, restored by undo, exported, and left out of the feedback view while unset; existing feedback has none after the upgrade, and nothing writes one by default.
+- **THEN** it is stored as an integer 1 to 5 (anything else is refused with 400 "Das Gefühl muss zwischen 1 und 5 liegen."), kept by saves that omit it, removed by null, restored by undo, exported, and left out of the feedback view while unset; existing feedback has none after the upgrade, and nothing writes one by default.
 
 #### Scenario: Unknown Coach target
 - **WHEN** a Coach feedback save names an activity absent from local canonical reads
@@ -666,7 +666,7 @@ The system SHALL let the athlete mark a completed session as training, race, com
 - **THEN** the previous marking, or the Garmin purpose and the competition hint, is served again.
 
 #### Scenario: Feedback delete and unassignable activity
-- **WHEN** the feedback is deleted, including by the Coach tool `delete_activity_feedback`, **THEN** the marking stays; **WHEN** the activity cannot be assigned to exactly one session, **THEN** a marking is refused.
+- **WHEN** the feedback is deleted, **THEN** the marking stays; **WHEN** the activity cannot be assigned to exactly one session, **THEN** a marking is refused.
 
 Evidence: `backend/activities/feedback.py:session_purpose_marks`, `backend/activities/session_purpose.py:with_marked_purposes`; `tests/test_feedback_purpose.py`, `tests/test_session_purpose.py:SelectorMarkedPurposeTests`, `e2e/activity-details.spec.js`.
 

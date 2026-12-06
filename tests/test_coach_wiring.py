@@ -26,25 +26,20 @@ class CoachLocalBuilderTests(unittest.TestCase):
     def test_building_resolves_no_owner(self) -> None:
         self.ctx.database.assert_not_called()
 
-    def test_dialogue_and_clarification_keep_the_shared_state(self) -> None:
+    def test_dialogue_keeps_the_shared_state(self) -> None:
         ctx = self.ctx
         with (
             patch.object(wiring, "CoachDialogueActionService") as action,
             patch.object(wiring, "CoachDialoguePlanScopeService") as scope,
-            patch.object(wiring, "CoachClarificationService") as clarification,
         ):
             self.services.dialogue_action_service()
-            self.services.clarification_service()
 
         manager = ctx.database.return_value
         scope.assert_called_once_with(manager)
         args = action.call_args.args
         self.assertIs(args[0], manager)
-        # The queue accessor is passed on, not resolved.
-        self.assertIs(args[1], ctx.sync_job_queue.service)
-        self.assertIs(args[2], scope.return_value)
-        self.assertEqual(args[3](), "2026-09-26")
-        clarification.assert_called_once_with(manager, ctx.key_values)
+        self.assertIs(args[1], scope.return_value)
+        self.assertEqual(args[2](), "2026-09-26")
 
 
 class CoachContextBuilderTests(unittest.TestCase):
@@ -352,23 +347,13 @@ class CoachCommandToolBuilderTests(unittest.TestCase):
         constructors["CoachSyncToolService"].assert_called_once_with(
             ctx.sync_job_queue.service.return_value,
             commands.authority.return_value,
-            commands.conflicts.return_value,
             commands.structured_plan_sync.return_value,
             commands.repair_manifest.return_value,
             commands.plan_push.return_value,
             commands.provider_refresh.return_value,
-            connection_checks=ctx.provider_connection_checks,
-            yazio_check=ANY,
             full_resync=ctx.provider_resync.full_resync_service.return_value,
             operation_id=ctx.ids,
         )
-        # #3960: the Yazio check reads the food database only when called.
-        yazio_check = constructors["CoachSyncToolService"].call_args.kwargs[
-            "yazio_check"
-        ]
-        database = ctx.nutrition.meal_library_service.return_value.food_database
-        database.check_yazio_connection.assert_not_called()
-        self.assertIs(database.check_yazio_connection.return_value, yazio_check())
         constructors["CoachAthleteRecordToolService"].assert_called_once_with(
             ctx.athlete.checkin.return_value,
             ctx.athlete.activity_feedback.return_value,
@@ -458,8 +443,7 @@ class CoachToolDispatchBuilderTests(unittest.TestCase):
             planning.training_plan_artifact_service
         )
         built["CoachPlanningChangeToolService"].assert_called_once_with(
-            workflows.structured_training_plan_replacement_service,
-            workflows.structured_training_change_service,
+            workflows.structured_training_plan_replacement_service
         )
         built["TrainingTemplateToolService"].assert_called_once_with(
             ctx.database, ctx.planning.workout_library

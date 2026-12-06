@@ -6,7 +6,6 @@ from typing import Any
 
 from backend.coach.tool_specs import (
     CONDITIONAL_REMOTE_WRITE,
-    CONTROL,
     OPERATION_LABELS,
     PROVIDER_READ_JOB,
     READ,
@@ -17,7 +16,6 @@ from backend.coach.tool_specs import (
 # Authorization and receipt class per effect class.
 _EFFECT_POLICY = {
     READ: ("none", "read_only"),
-    CONTROL: ("pending_request", "turn_state"),
     PROVIDER_READ_JOB: ("request_scope", "durable_effect"),
     REMOTE_WRITE: ("request_scope+athlete_approval", "durable_effect"),
     CONDITIONAL_REMOTE_WRITE: (

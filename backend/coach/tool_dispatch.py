@@ -70,7 +70,7 @@ class CoachToolDispatchService:
             )
             if result is not None:
                 return result
-        if name in {"replace_training_plan", "apply_training_changes"}:
+        if name == "replace_training_plan":
             result = self._planning_changes.execute(name, arguments, intent)
             if result is not None:
                 return result
