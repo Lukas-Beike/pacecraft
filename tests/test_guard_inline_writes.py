@@ -95,6 +95,8 @@ BLOCKED = (
     "sh -c 'sed -i s/a/b/ x.py'",
     'eval "sed -i s/a/b/ x.py"',
     "find . -name '*.py' -exec sh -c 'sed -i s/a/b/ \"$1\"' _ {} \\;",
+    "ssh host sed -i s/a/b/ x.py",
+    "docker exec -i c sed -i s/a/b/ x.py",
     "sed \\\n  -i 's/a/b/' x.py",
     "git grep -l a | xargs sed \\\n -i s/a/b/",
 )

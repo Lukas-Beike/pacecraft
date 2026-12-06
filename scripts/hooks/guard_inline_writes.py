@@ -74,7 +74,7 @@ TOOLS = (
 # A command that only names or searches for these words does not run them.
 READ_ONLY = frozenset(
     {"grep", "egrep", "fgrep", "rg", "ag", "ack", "echo", "printf", "man"}
-    | {"which", "type", "whereis", "git", "gh", "ssh", "docker"}
+    | {"which", "type", "whereis", "git", "gh"}
 )
 SHELLS = frozenset({"bash", "sh", "zsh", "dash", "eval"})
 SUBSTITUTIONS = ("$(", "<(", "`")
