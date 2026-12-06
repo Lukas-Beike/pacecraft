@@ -3618,6 +3618,7 @@ const analysisRefresh = AppViewRefresh.create({
   },
   button: document.getElementById("analysisRefreshButton"),
   status: document.getElementById("analysisRefreshStatus"),
+  limitLine: (until) => rateLimitedLine(coachProviderLabel(providerIds().garmin), until, { timeZone: state.data?.profile?.timezone }),
 });
 
 function analysisRefreshDays(area) {

@@ -22,6 +22,7 @@ from backend.canonical.vocabulary import RecordingOrigin, Sport
 from backend.coach.read_tools import LOOKUP_OUTCOMES
 from backend.coach.receipt_compaction import compact_tool_result
 from backend.coach.turn_failures import coach_error_metadata
+from backend.diagnostics.provider_sync import summarize_garmin_errors
 from backend.errors import AppError
 from backend.nutrition.energy_inputs import RESTING_FROM_SKINFOLDS
 
@@ -956,6 +957,63 @@ class ProdChecksTests(unittest.TestCase):
                     [("FAIL", "section runtime.slowest_routes missing")],
                 )
 
+    def test_provider_freshness_prints_state_code_and_ages_only(self):
+        # #4735: which provider area failed and why, without provider text or athlete data.
+        now = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+        report = {
+            "provider_freshness": [
+                {"provider": "garmin", "area": "data", "state": "partial",
+                 "error_code": "rate_limited", "last_attempt_at": "2026-12-06T11:00:00+00:00",
+                 "last_success_at": "2026-12-06T09:00:00+00:00",
+                 "next_retry_at": "2026-12-06T13:30:00+00:00", "label": "planted text"},
+                {"provider": "wahoo", "area": "activities", "state": "fresh",
+                 "error_code": None, "last_attempt_at": None, "last_success_at": None},
+                {"provider": "Bad Name", "area": "data", "state": "error"},
+                "not a row",
+            ]
+        }  # fmt: skip
+        self.assertEqual(
+            prod_diagnostics.provider_freshness_lines(report, now),
+            [
+                (
+                    "info",
+                    (
+                        "provider_freshness.garmin.data state partial error_code rate_limited "
+                        "last_attempt_hours 1.0 last_success_hours 3.0 next_retry_in_hours 1.5"
+                    ),
+                ),
+                ("info", "provider_freshness.wahoo.activities state fresh"),
+            ],
+        )
+        self.assertEqual(
+            prod_diagnostics.named_section_lines({}, "provider_freshness"),
+            [("FAIL", "section provider_freshness missing")],
+        )
+
+    def test_garmin_errors_print_counts_by_source_and_code_only(self):
+        report = {
+            "garmin_errors": summarize_garmin_errors(
+                [
+                    {"source": "activities", "message": "secret text", "error_code": "rate_limited"},
+                    {"source": "activities", "message": "again"},
+                    {"source": "hrv", "message": "x"},
+                    {"source": "Bad Source!", "message": "y"},
+                    "not an entry",
+                ]
+            )
+        }  # fmt: skip
+        self.assertEqual(
+            prod_diagnostics.section_lines(report, "garmin_errors"),
+            [
+                ("info", "garmin_errors.by_code.rate_limited 1"),
+                ("info", "garmin_errors.by_code.unclassified 3"),
+                ("info", "garmin_errors.by_source.activities 2"),
+                ("info", "garmin_errors.by_source.hrv 1"),
+                ("info", "garmin_errors.by_source.other 1"),
+                ("info", "garmin_errors.total 4"),
+            ],
+        )
+
     def test_post_release_sections_print_counts_and_state_words_only(self):
         # Shapes as the report builds them, with planted text, ids and times.
         report = {
@@ -1560,7 +1618,14 @@ class ProdChecksTests(unittest.TestCase):
             '{"level":"WARNING","event":"external_request_failed","context":{"service":'
             '"api.example.invalid","error_type":"URLError"}}\n'
             '{"level":"ERROR","event":"upstream_network_error","context":{"service":'
-            '"wahoo","error_code":"connection_reset","error_type":"OSError"}}\n',
+            '"wahoo","error_code":"connection_reset","error_type":"OSError"}}\n'
+            # #4735: a rate-limited Garmin call by operation and status, and the source that failed.
+            '{"level":"WARNING","event":"external_call_failed","context":{"service":'
+            '"garmin","operation":"activities","status":429,"error_code":"rate_limited"}}\n'
+            '{"level":"WARNING","event":"external_call_failed","context":{"service":'
+            '"garmin","operation":"activities","status":429,"error_code":"rate_limited"}}\n'
+            '{"level":"WARNING","event":"garmin_request_failed","context":{"source":'
+            '"activities","message":"secret text"}}\n',
             encoding="utf-8",
         )
         code, text = self.run_main(
@@ -1586,6 +1651,8 @@ class ProdChecksTests(unittest.TestCase):
         )
         self.assertIn("external request failed ? - URLError 1", text)
         self.assertIn("upstream network error wahoo - connection_reset 1", text)
+        self.assertIn("external call failed garmin activities 429 rate_limited 2", text)
+        self.assertIn("garmin request failed activities 1", text)
         for private in ("example.invalid", "pw@", "https"):
             self.assertNotIn(private, text)
         code, text = self.run_main(
@@ -1620,6 +1687,7 @@ NOT_SECTIONED: dict[str, str] = {
     "generated_at": "the report's own time, not a count",
     "note": "free text",
     "coach_commands": "summed by --section coach_local_first",
+    "provider_freshness": "one line per area by --section provider_freshness (#4735)",
     **dict.fromkeys(
         (
             "activity_routes",
@@ -1637,7 +1705,6 @@ NOT_SECTIONED: dict[str, str] = {
             "lt1_ride_coverage",
             "morning_checkin",
             "openai",
-            "provider_freshness",
             "session_analysis",
             "session_metrics",
             "session_rebundle",

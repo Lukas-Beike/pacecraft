@@ -86,6 +86,15 @@ class ProviderRetryHoldTests(unittest.TestCase):
 
         self.assertTrue(self.hold.held("garmin"))
 
+    def test_a_partial_refresh_a_rate_limit_cut_short_holds_but_another_partial_never_does(
+        self,
+    ) -> None:
+        # #4735: only the partial run Garmin's rate limit cut short waits.
+        self.record("partial", error_code="rate_limited", retry_in_minutes=45)
+        self.assertTrue(self.hold.held("garmin"))
+        self.record("partial", minutes_ago=5, retry_in_minutes=45)
+        self.assertFalse(self.hold.held("garmin"))
+
     def test_a_retry_time_in_the_past_releases_the_hold(self) -> None:
         self.record("error", error_code="provider_error", retry_in_minutes=-5)
 

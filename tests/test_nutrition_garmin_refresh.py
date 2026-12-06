@@ -656,6 +656,8 @@ class GarminNutritionRefreshTests(unittest.TestCase):
 
     def make_service(self):
         reader = Mock()
+        # No Garmin rate limit holds the reads (#4735).
+        reader.rate_limit_until.return_value = None
         reader.fetch_nutrition_data.return_value = (
             [{"calendarDate": "2026-09-24", "totalKilocalories": 2100}],
             True,

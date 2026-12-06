@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import unittest
-from datetime import date
+from datetime import UTC, date, datetime
 from unittest.mock import Mock
 
 from backend.coach.activity_read_tools import CoachActivityReadToolService
@@ -107,6 +107,57 @@ class SessionReportParityTests(unittest.TestCase):
         self.assertIs(
             service._activity_read.detail.call_args.kwargs["validation"], True
         )
+
+    def test_the_same_session_at_the_same_commit_builds_its_report_once(self):
+        service = _service("run", [_unit("2026-11-03", "run")])
+        service._activity_read.revision.return_value = 7
+        first = service.session_report("act_1")
+        first[
+            "checks"
+        ].clear()  # a caller changing its copy does not change the kept one
+        again = service.session_report("act_1")
+        self.assertEqual(service._activity_read.detail.call_count, 1)
+        self.assertTrue(again["checks"])
+        # A commit in between builds it again.
+        service._activity_read.revision.return_value = 8
+        service.session_report("act_1")
+        self.assertEqual(service._activity_read.detail.call_count, 2)
+
+    def test_a_report_with_its_weather_still_due_is_not_kept(self):
+        # The weather of the last hours is due by the clock, not by a commit.
+        service = _service("run", [_unit("2026-11-03", "run")])
+        service._activity_read.revision.return_value = 7
+        service._now = lambda: datetime(2026, 11, 3, 19, 0, tzinfo=UTC)
+        session = service._activity_read.detail.return_value["session"]
+        session["started_at"] = "2026-11-03T17:00:00+00:00"
+        session["elapsed_duration_s"] = 3600
+        self.assertEqual(
+            service.execute("get_activity_details", {"activity_id": "act_1"})[
+                "weather"
+            ]["status"],
+            "pending",
+        )
+        service.session_report("act_1")
+        service.session_report("act_1")
+        self.assertEqual(service._activity_read.detail.call_count, 3)
+
+    def test_a_report_with_an_unfinished_dynamics_rating_is_kept_once_it_is_final(self):
+        # The rating is built in the background: it changes without a commit.
+        summary = {"id": "act_1", "record_ids": {"intervals": "i1"}}
+        service = _service("run", [], [summary], [])
+        service._activity_read.revision.return_value = 7
+        done = {"status": "ok", "stale": False, "session": {"status": "not_covered"}}
+        service._report_services.profiles.running_dynamics.side_effect = [
+            {"status": "pending"},
+            {"status": "ok", "stale": True, "session": None},
+            done,
+            done,
+        ]
+        for _ in range(3):
+            service.session_report("act_1")
+        self.assertEqual(service._activity_read.detail.call_count, 3)
+        service.session_report("act_1")
+        self.assertEqual(service._activity_read.detail.call_count, 3)
 
     def test_a_session_without_a_day_has_no_report(self):
         service = _service("run", started=None)

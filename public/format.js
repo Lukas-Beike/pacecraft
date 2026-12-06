@@ -121,6 +121,11 @@
     return parsed ? formatDateTime({ dateStyle: "medium", timeStyle: "short" }, parsed, timeZone) : null;
   }
 
+  function time(value, { timeZone } = {}) {
+    const parsed = toDate(value);
+    return parsed ? formatDateTime({ timeStyle: "short" }, parsed, timeZone) : null;
+  }
+
   function relativeDay(dateKey, todayKey) {
     const target = dateKeyUtc(dateKey);
     const today = dateKeyUtc(todayKey);
@@ -148,7 +153,7 @@
     return times.find((value) => Number(value) > 0);
   }
 
-  const AppFormat = Object.freeze({ number, percent, signed, plural, speed, pace, distance, duration, clock, date, dateTime, relativeDay, strengthCategory, sessionSeconds, STRENGTH_CATEGORIES });
+  const AppFormat = Object.freeze({ number, percent, signed, plural, speed, pace, distance, duration, clock, date, dateTime, time, relativeDay, strengthCategory, sessionSeconds, STRENGTH_CATEGORIES });
   globalThis.AppFormat = AppFormat;
   if (typeof module !== "undefined") module.exports = AppFormat;
 })();

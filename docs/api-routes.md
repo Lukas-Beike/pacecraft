@@ -368,7 +368,8 @@ Request: JSON body `{"area": string, "days": integer}`. `area` is required:
 Response: 200 with `area`, `status` (`ok`, `partial`, `already_running` or
 `failed`), `refreshed_sources`, `incomplete_sources`, `pending_sources`,
 `not_refreshed_sources` (source names) and `source_status` (per source name
-its status string). Garmin is read for every area, Wahoo also for
+its status string); `rate_limited_until` (an ISO time) only while a Garmin
+rate limit held a read back. Garmin is read for every area, Wahoo also for
 `sessions` and `performance`; a source that is not configured is left out.
 
 Errors: 400 "Ungültiger Analysebereich."; 400 "Ungültiger Analysezeitraum.";

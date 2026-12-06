@@ -15,7 +15,11 @@ from typing import Any
 from backend.errors import AppError
 from backend.runtime.maintenance import MaintenanceGate
 from backend.runtime.memory import process_memory
-from backend.sync.refresh import SKIPPED_OPERATION_REASONS, ProviderRefreshTracker
+from backend.sync.refresh import (
+    RATE_LIMITED_CODE,
+    SKIPPED_OPERATION_REASONS,
+    ProviderRefreshTracker,
+)
 
 OPERATION_CONTEXT: ContextVar[dict[str, str] | None] = ContextVar(
     "operation_context", default=None
@@ -86,6 +90,14 @@ def refresh_status(result: Any) -> str:
         "failed": "error",
         "partial": "partial",
     }.get(status, "success")
+
+
+def partial_error_code(result: Any, status: str) -> str | None:
+    """The code of a partial run a provider rate limit cut short; the refresh
+    then waits before its next automatic attempt (#4735)."""
+    if status != "partial" or not isinstance(result, dict):
+        return None
+    return RATE_LIMITED_CODE if result.get("error_code") == RATE_LIMITED_CODE else None
 
 
 def log_operation_event(
@@ -178,9 +190,16 @@ class SyncOperationObserver:
                 except Exception as error:
                     self._finish_error(refresh_id, error)
                     raise
-                self._refresh_tracker.finish(
-                    refresh_id, refresh_status(scope.result), "complete"
-                )
+                status = refresh_status(scope.result)
+                code = partial_error_code(scope.result, status)
+                # A provider-named wait moves the next automatic attempt, never earlier.
+                named: dict[str, Any] = {}
+                if code:
+                    named["error_code"] = code
+                    named["retry_after_seconds"] = scope.result.get(
+                        "retry_after_seconds"
+                    )
+                self._refresh_tracker.finish(refresh_id, status, "complete", **named)
                 self._log(
                     "operation_count",
                     provider,
