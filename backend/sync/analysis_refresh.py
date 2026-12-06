@@ -61,11 +61,21 @@ class AnalysisRefreshService:
                 pending.append(name)
             else:
                 missing.append(name)
+        # The Garmin rate limit that held a read back, with its end (#4735).
+        limited = next(
+            (
+                outcome["rate_limited_until"]
+                for outcome in outcomes.values()
+                if outcome.get("rate_limited_until")
+            ),
+            None,
+        )
         return {
             "area": area,
             "status": _overall_status(
                 bool(refreshed), bool(incomplete or missing), bool(pending)
             ),
+            **({"rate_limited_until": limited} if limited else {}),
             "refreshed_sources": refreshed,
             "incomplete_sources": incomplete,
             "pending_sources": pending,

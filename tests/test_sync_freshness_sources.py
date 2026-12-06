@@ -256,6 +256,46 @@ class FreshnessProjectionTests(_DatabaseCase):
             (NOW - timedelta(hours=3) + timedelta(minutes=1)).isoformat(),
         )
 
+    def test_a_partial_run_a_rate_limit_cut_short_names_it_and_its_retry(self) -> None:
+        # #4735: the banner stays quiet while the retry is scheduled, and the card says why.
+        def insert(row_id: str, error_code: str | None, retry: str | None) -> None:
+            started = NOW - timedelta(hours=1)
+            with self.manager.unit_of_work() as db:
+                db.execute(
+                    "INSERT INTO provider_refresh_history(id, provider, area, "
+                    "operation_id, trigger, started_at, finished_at, phase, status, "
+                    "error_code, next_retry_at) "
+                    "VALUES (?, ?, 'events', 'op', 'test', ?, ?, 'complete', 'partial', ?, ?)",
+                    (
+                        row_id,
+                        CALENDAR_ID,
+                        started.isoformat(),
+                        (started + timedelta(minutes=1)).isoformat(),
+                        error_code,
+                        retry,
+                    ),
+                )
+
+        retry = (NOW + timedelta(minutes=30)).isoformat()
+        insert("limited", "rate_limited", retry)
+        item = self._calendar()
+        self.assertEqual(item["state"], "partial")
+        self.assertEqual(item["error_code"], "rate_limited")
+        self.assertEqual(item["next_retry_at"], retry)
+        # A retry time gone by is no schedule any more.
+        with self.manager.unit_of_work() as db:
+            db.execute("DELETE FROM provider_refresh_history")
+        insert("late", "rate_limited", (NOW - timedelta(minutes=1)).isoformat())
+        self.assertIsNone(self._calendar()["next_retry_at"])
+        # Another partial run carries no code and no retry.
+        with self.manager.unit_of_work() as db:
+            db.execute("DELETE FROM provider_refresh_history")
+        insert("plain", None, None)
+        plain = self._calendar()
+        self.assertEqual(plain["state"], "partial")
+        self.assertIsNone(plain["error_code"])
+        self.assertIsNone(plain["next_retry_at"])
+
     def test_output_only_area_never_ages_into_stale(self) -> None:
         last_push = NOW - timedelta(days=30)
         self.set_values(last_competition_sync_at=last_push.isoformat())

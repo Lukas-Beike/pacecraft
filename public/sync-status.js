@@ -272,6 +272,18 @@ const PROVIDER_FRESHNESS_ERRORS = {
 };
 
 
+// Pure: what the athlete reads while a provider's rate limit holds the reads, and when the app tries
+// again (#4735): "Garmin bremst Abrufe gerade (zu viele Anfragen) – nächster Versuch um 15:42."
+function rateLimitedLine(label, until, { timeZone, now = Date.now() } = {}) {
+  const base = `${label || "Der Anbieter"} bremst Abrufe gerade (zu viele Anfragen)`;
+  const when = Number.isFinite(Date.parse(until)) ? new Date(until) : null;
+  if (!when) return `${base}.`;
+  const sameDay = AppFormat.date(when, { timeZone }) === AppFormat.date(new Date(now), { timeZone });
+  const next = sameDay ? "um " + AppFormat.time(when, { timeZone }) : AppFormat.dateTime(when, { timeZone });
+  return `${base} – nächster Versuch ${next}.`;
+}
+
+
 // Provider ids and labels come from the bootstrap JSON, never from literals here.
 function providerIds() {
   return state.data?.provider_ids || {};
@@ -299,6 +311,8 @@ function providerErrorIsNonRetryable(errorCode) {
 function providerRequiresManualAttention(entry) {
   if (!entry?.configured) return false;
   if (providerErrorIsNonRetryable(entry.error_code)) return true;
+  // The athlete cannot act on a rate limit: the card names it and the next attempt (#4735).
+  if (entry.error_code === "rate_limited") return false;
   if (TRANSIENT_LOCAL_PROVIDER_ERRORS.includes(entry.error_code)) return false;
   const hasFutureRetry = entry.next_retry_at && Date.parse(entry.next_retry_at) > Date.now();
   return ["error", "stale", "partial"].includes(entry.state) && !hasFutureRetry;
@@ -507,7 +521,9 @@ function renderProviderFreshness(data) {
     if (entry.error_code) {
       const error = document.createElement("span");
       error.className = "error";
-      error.textContent = PROVIDER_FRESHNESS_ERRORS[entry.error_code] || "Providerfehler";
+      // The next attempt stands in the line above it, so the rate limit names only the reason (#4735).
+      const limited = entry.error_code === "rate_limited" && entry.read_only;
+      error.textContent = limited ? rateLimitedLine(entry.label, null) : PROVIDER_FRESHNESS_ERRORS[entry.error_code] || "Providerfehler";
       item.append(error);
     }
     if (entry.read_only && entry.configured && ["error", "stale"].includes(entry.state)) {

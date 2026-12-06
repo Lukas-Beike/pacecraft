@@ -102,6 +102,28 @@ class SyncJobOutcomeServiceTests(unittest.TestCase):
                 )
                 self.assertEqual(self.events()[-1]["data"]["status"], "failed")
 
+    def test_a_partial_run_a_rate_limit_cut_short_keeps_its_reason_on_the_job(self):
+        # #4735: the refresh's answer names the limit instead of a bare "partial".
+        job = self.enqueue()
+        self.claim(job)
+        result = {
+            "status": "partial",
+            "error_code": "rate_limited",
+            "error_detail": "Garmin bremst Abrufe gerade (zu viele Anfragen).",
+        }
+        self.assertEqual(self.service.complete(job["id"], result), "partial")
+        stored = self.store.state(job["id"])
+        self.assertEqual(stored["status"], "partial")
+        self.assertEqual(stored["error_class"], "rate_limited")
+        self.assertEqual(
+            stored["error_detail"], "Garmin bremst Abrufe gerade (zu viele Anfragen)."
+        )
+        # Another partial run carries no reason.
+        other = self.enqueue()
+        self.claim(other)
+        self.service.complete(other["id"], {"status": "partial"})
+        self.assertIsNone(self.store.state(other["id"])["error_class"])
+
     def test_complete_uses_store_item_aggregation_for_result_items(self):
         job = self.enqueue(
             [

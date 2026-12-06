@@ -50,7 +50,10 @@ from backend.diagnostics.plan_sync import (
     summarize_plan_sync,
 )
 from backend.diagnostics.provider_composition import summarize_provider_composition
-from backend.diagnostics.provider_sync import summarize_provider_sync
+from backend.diagnostics.provider_sync import (
+    summarize_garmin_errors,
+    summarize_provider_sync,
+)
 from backend.diagnostics.session_conflicts import summarize_session_conflicts
 from backend.diagnostics.stream_backfill import summarize_stream_backfill
 from backend.diagnostics.wahoo_state import summarize_wahoo
@@ -488,6 +491,13 @@ class DiagnosticReportService:
                 "sync": section("sync", sync),
                 ProviderId.GARMIN.value: garmin_status,
                 "provider_freshness": section("provider_freshness", provider_freshness),
+                # The Garmin error entries of the last sync by source and code, counts only (#4735).
+                "garmin_errors": section(
+                    "garmin_errors",
+                    lambda: summarize_garmin_errors(
+                        deps.garmin_sync_state.error_entries()
+                    ),
+                ),
                 "external_calendar": section("external_calendar", external_calendar),
                 "morning_checkin": section(
                     "morning_checkin", deps.morning_checkin.state

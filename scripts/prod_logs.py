@@ -39,6 +39,11 @@ KEYED: dict[str, tuple[str, tuple[tuple[str, ...], ...]]] = {
         "external request failed",
         (("service",), ("status",), ("error_code", "reason", "error_type")),
     ),
+    "external_call_failed": (
+        "external call failed",
+        (("service",), ("operation",), ("status",), ("error_code", "reason")),
+    ),
+    "garmin_request_failed": ("garmin request failed", (("source",),)),
     "upstream_network_error": (
         "upstream network error",
         (("service",), ("status",), ("error_code", "error_type")),

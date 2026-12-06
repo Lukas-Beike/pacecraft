@@ -25,7 +25,7 @@ from backend.sync.freshness_sources import (
 from backend.sync.jobs import queued_refresh_times
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
 from backend.sync.provider_table import FreshnessArea
-from backend.sync.refresh import cleanup_refresh_history
+from backend.sync.refresh import RATE_LIMITED_CODE, cleanup_refresh_history
 
 UTC_OFFSET_SUFFIX = "+00:00"
 PROVIDER_REFRESH_RETENTION_DAYS = 30
@@ -80,6 +80,13 @@ def _provider_fallback_error_code(fallback_error: bool) -> str | None:
     return "provider_error" if fallback_error else None
 
 
+def _partial_error_code(row: Mapping[str, Any], fallback_error: bool) -> str | None:
+    """A partial run a rate limit cut short names it (#4735)."""
+    if row.get("error_code") == RATE_LIMITED_CODE:
+        return RATE_LIMITED_CODE
+    return _provider_fallback_error_code(fallback_error)
+
+
 def _provider_freshness_error_code(
     row: Mapping[str, Any] | None, fallback_error: bool
 ) -> str | None:
@@ -109,7 +116,7 @@ def _provider_freshness_status(
             state = "stale" if last_good else "error"
             return state, row.get("error_code")
         if status == "partial":
-            return "partial", _provider_fallback_error_code(fallback_error)
+            return "partial", _partial_error_code(row, fallback_error)
     if last_good:
         return _provider_freshness_last_good_state(
             stale_after_s, last_good, fallback_error, now=now
@@ -147,6 +154,16 @@ def _provider_freshness_entry(
     last_attempt = row.get("started_at") if row else fallback
     last_good = (last_success["finished_at"] if last_success else None) or fallback
     scheduled_retry = _scheduled_provider_retry_at(db, provider_id, now=now)
+    if (
+        scheduled_retry is None
+        and row
+        and row.get("status") == "partial"
+        and row.get("error_code") == RATE_LIMITED_CODE
+    ):
+        # A partial run a rate limit cut short waits for the retry it recorded.
+        recorded = _parse_utc(row.get("next_retry_at"))
+        if recorded is not None and recorded > now:
+            scheduled_retry = recorded.isoformat()
     # Output-only areas are written on explicit pushes only, so their last push
     # never ages into "stale"; push failures still surface as errors.
     state, error_code = _provider_freshness_status(

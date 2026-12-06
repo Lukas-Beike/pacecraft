@@ -43,6 +43,22 @@ class AnalysisRefreshTests(unittest.TestCase):
         self.assertEqual(["Garmin-Erholungswerte"], result["incomplete_sources"])
         self.assertEqual({"Garmin-Erholungswerte": "partial"}, result["source_status"])
 
+    def test_a_garmin_rate_limit_is_named_with_its_end(self):
+        # #4735: the view says why nothing came and when the next try is.
+        service, garmin = self.make_service()
+        garmin.refresh_analysis.return_value = {
+            "status": "partial",
+            "reason": "provider_unavailable",
+            "rate_limited_until": "2026-12-06T14:00:00+00:00",
+        }
+
+        result = service.refresh("sessions")
+
+        self.assertEqual("failed", result["status"])
+        self.assertEqual("2026-12-06T14:00:00+00:00", result["rate_limited_until"])
+        service, garmin = self.make_service()
+        self.assertNotIn("rate_limited_until", service.refresh("sessions"))
+
     def test_a_failed_garmin_read_is_reported_as_not_refreshed(self):
         service, garmin = self.make_service()
         garmin.refresh_analysis.side_effect = RuntimeError("provider failure")

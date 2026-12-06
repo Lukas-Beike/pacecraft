@@ -2,7 +2,12 @@ globalThis.AppViewRefresh = (() => {
   // A view refresh reads its providers before it answers; 25 s cut a 26 s Analyse refresh (#4507).
   const REFRESH_TIMEOUT_MS = 90_000;
 
-  function create({ api, waitForJob, getRoute, getRequest, getViewKey = () => null, reload, button, status }) {
+  // The line a rate limit that held a read back is named with, or "" when none did.
+  function rateLimitText(result, limitLine) {
+    return result?.rate_limited_until && limitLine && result.status !== "ok" ? limitLine(result.rate_limited_until) : "";
+  }
+
+  function create({ api, waitForJob, getRoute, getRequest, getViewKey = () => null, reload, button, status, limitLine = null }) {
     let running = false;
     const isCurrent = (route, requestKey) => getRoute() === route
       && JSON.stringify({ request: getRequest(route), viewKey: getViewKey(route) }) === requestKey;
@@ -10,6 +15,8 @@ globalThis.AppViewRefresh = (() => {
     async function showResult(result, route, request, requestKey) {
       if (!isCurrent(route, requestKey)) return;
       const outcome = result?.status;
+      const limited = rateLimitText(result, limitLine);
+      if (limited) return showLimit(limited, outcome === "partial", route, request, requestKey);
       if (outcome === "failed" || outcome === "error") {
         throw new Error(result.error_detail || result.message || "Aktualisierung fehlgeschlagen.");
       }
@@ -27,6 +34,12 @@ globalThis.AppViewRefresh = (() => {
         return;
       }
       throw new Error("Der Aktualisierungsstatus ist unbekannt.");
+    }
+
+    // A rate limit that held a read back is named with the next attempt, not reported as done (#4735).
+    async function showLimit(text, stored, route, request, requestKey) {
+      if (stored) await reload(route, request);
+      if (isCurrent(route, requestKey)) status.textContent = text;
     }
 
     return async function refresh() {

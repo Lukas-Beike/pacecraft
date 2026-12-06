@@ -7,7 +7,7 @@ import threading
 import time
 from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
-from datetime import UTC, date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
@@ -468,6 +468,11 @@ class GarminRemoteReader:
             raise RuntimeError("Garmin activity detail batch produced no payload.")
         return item[1]
 
+    def rate_limit_until(self, sources: Sequence[str] | None = None) -> datetime | None:
+        """Until when a Garmin rate limit keeps the reads (of ``sources``) waiting,
+        or None (#4735)."""
+        return self._state_service.rate_limit_until(sources)
+
     def fetch_nutrition_data(
         self, source: str, start: date, end: date
     ) -> tuple[list[dict[str, Any]], bool]:
@@ -880,14 +885,31 @@ class GarminTargetedRefreshService:
                         return {"status": "partial", "reason": exc.reason, **partial}
                     raise
                 except Exception:  # noqa: BLE001 - provider errors stay out of HTTP responses
-                    return {
-                        "status": "partial",
-                        "reason": "provider_unavailable",
-                        **partial,
-                    }
-                return store(fetched)
+                    return self._with_rate_limit(
+                        {
+                            "status": "partial",
+                            "reason": "provider_unavailable",
+                            **partial,
+                        }
+                    )
+                return self._with_rate_limit(store(fetched))
             finally:
                 self._coordination.release()
+
+    def _with_rate_limit(self, result: dict[str, Any]) -> dict[str, Any]:
+        """A refresh that did not complete names the Garmin rate limit that holds
+        the reads, with its end, so the view says why and when (#4735)."""
+        if result.get("status") == "ok":
+            return result
+        # Only the sources that stayed incomplete count; a read that failed outright
+        # names none, so the account-wide limit stands for it.
+        incomplete = [
+            name for name, done in (result.get("sources") or {}).items() if not done
+        ]
+        until = self._reader.rate_limit_until(incomplete or None)
+        if until is None:
+            return result
+        return {**result, "rate_limited_until": until.isoformat()}
 
     def store_daytime(
         self, day: date, values: Mapping[str, list[dict[str, Any]]]

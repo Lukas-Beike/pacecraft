@@ -19,7 +19,8 @@ ages in hours (a `*_at` time as `*_hours`) of the sections in SECTION_FIELDS,
 or the sums of a section in DERIVED_SECTIONS (`coach_local_first`: the #3080
 counts over the Coach history; `route_timings`: count, p50, p95 and maximum ms
 per route pattern with the p50 and p95 of the share spent queueing for the
-heavy-read gate or a reader slot, #3630, #4623); the state words in FAIL_STATES and a missing
+heavy-read gate or a reader slot, #3630, #4623; `provider_freshness`: one line
+per provider area with its state, error code and ages in hours, #4735); the state words in FAIL_STATES and a missing
 section print as FAIL. `--check-docs` also compares the production schema and
 version with the production line in AGENTS.md and the db-migrations skill and
 with the docs/schema-history.md row, and names the exact change when stale;
@@ -148,6 +149,8 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
             ),
         )
     ),
+    # The stored Garmin error entries of the last sync by source and code, counts only (#4735).
+    "garmin_errors": re.compile(r"total|by_(source|code)\.[a-z][a-z0-9_]{0,39}"),
     "recovery_copies": re.compile(
         r"status|available|count|newest_age_hours|total_bytes"
     ),
@@ -773,10 +776,60 @@ def route_timing_lines(report: dict[str, Any]) -> list[tuple[str, str]]:
     return lines or [("info", "section route_timings empty")]
 
 
+SAFE_WORD = re.compile(r"[a-z][a-z0-9_]{0,39}")
+
+
+def provider_freshness_lines(
+    report: dict[str, Any], now: datetime | None = None
+) -> list[tuple[str, str]]:
+    """One line per provider area: state, error code and the ages in hours of
+    its last attempt and success, and the hours until its next retry (#4735).
+    Words of the known shape and numbers only."""
+    entries = report.get("provider_freshness")
+    if not isinstance(entries, list):
+        return [("FAIL", "section provider_freshness missing")]
+    current = now or datetime.now(UTC)
+    lines = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        provider, area = entry.get("provider"), entry.get("area")
+        if safe_word(provider) and safe_word(area):
+            values = freshness_values(entry, current)
+            lines.append(
+                ("info", f"provider_freshness.{provider}.{area} {' '.join(values)}")
+            )
+    return lines or [("info", "section provider_freshness empty")]
+
+
+def safe_word(value: Any) -> bool:
+    return isinstance(value, str) and SAFE_WORD.fullmatch(value) is not None
+
+
+def freshness_values(entry: dict[str, Any], now: datetime) -> list[str]:
+    values = [
+        f"{name} {entry[name]}"
+        for name in ("state", "error_code")
+        if safe_word(entry.get(name))
+    ]
+    ages = (
+        ("last_attempt_hours", entry.get("last_attempt_at"), 1),
+        ("last_success_hours", entry.get("last_success_at"), 1),
+        # Negative before the retry time: the hours still to wait.
+        ("next_retry_in_hours", entry.get("next_retry_at"), -1),
+    )
+    for name, stamp, sign in ages:
+        hours = hours_since(stamp, now)
+        if hours is not None:
+            values.append(f"{name} {round(sign * hours, 1)}")
+    return values
+
+
 # Sections `--section` derives from the report instead of printing its leaves.
 DERIVED_SECTIONS = {
     "coach_local_first": local_first_lines,
     "route_timings": route_timing_lines,
+    "provider_freshness": provider_freshness_lines,
 }
 
 
