@@ -126,7 +126,11 @@ Every provider refresh SHALL write a refresh-history row with its trigger, statu
 - **WHEN** an operation was cancelled, held by a full resync, found the provider busy or was not configured
 - **THEN** its row is `skipped` and neither ends nor extends a failure streak.
 
-Evidence: `backend/sync/retry_hold.py:ProviderRetryHold`, `backend/sync/refresh.py:retry_at`, `backend/sync/refresh.py:finish_refresh_record`, `backend/sync/scheduler.py:DailySyncScheduler._schedule_provider`; `tests/test_provider_retry_hold.py`, `tests/test_sync_refresh.py`, `tests/test_daily_sync_scheduler.py:test_a_held_provider_gets_no_refresh_until_its_retry_is_due`.
+#### Scenario: A rate limit's wait is over
+- **WHEN** the latest non-skipped row is a `partial` run with the code `rate_limited` and its retry time has passed
+- **THEN** the scheduler queues the refresh at once, also when the provider's own due check (the Garmin change check) would wait for a change or noon.
+
+Evidence: `backend/sync/retry_hold.py:ProviderRetryHold`, `backend/sync/refresh.py:retry_at`, `backend/sync/refresh.py:finish_refresh_record`, `backend/sync/scheduler.py:DailySyncScheduler._schedule_provider`; `tests/test_provider_retry_hold.py`, `tests/test_sync_refresh.py`, `tests/test_daily_sync_scheduler.py:test_a_held_provider_gets_no_refresh_until_its_retry_is_due`, `tests/test_daily_sync_scheduler.py:test_a_rate_limited_run_whose_wait_is_over_is_queued_without_the_due_check`.
 
 ### Requirement: Provider-specific current refresh windows
 The system SHALL keep automatic provider windows distinct. Garmin SHALL initially cover 84 days, catch up from the oldest required collection coverage in contiguous windows of at most 90 days, and widen the first daily read to at least seven days for late corrections.

@@ -45,6 +45,7 @@ class DailySyncScheduler:
         config: DailySyncSchedulerConfig,
         schedule_policies: Mapping[str, ProviderSchedulePolicy],
         retry_held: Callable[[str], bool] | None = None,
+        retry_due: Callable[[str], bool] | None = None,
         backfill_resumer: Callable[[], None] | None = None,
     ) -> None:
         self._queue = queue
@@ -53,6 +54,8 @@ class DailySyncScheduler:
         self._backfill_resumer = backfill_resumer
         # True while a provider's failed refresh says its retry is not due yet.
         self._retry_held = retry_held
+        # True once a refresh a rate limit cut short has waited its time (#4766).
+        self._retry_due = retry_due
         self._maintenance_gate = maintenance_gate
         self._config = config
         self._daily_marker_ids = DEFAULT_PROVIDER_REGISTRY.daily_marker_ids()
@@ -123,6 +126,10 @@ class DailySyncScheduler:
     def _refresh_due(self, provider_id: str, policy: ProviderSchedulePolicy) -> bool:
         """The hourly marker, unless the policy decides itself (``refresh_due``)."""
         if provider_id not in self._daily_marker_ids:
+            return True
+        # The refresh named its next attempt: a policy's own due check (the
+        # Garmin change check) must not leave it waiting for a change or noon.
+        if self._retry_due is not None and self._retry_due(provider_id):
             return True
         marker_due = functools.partial(self._markers.is_due, provider_id)
         decide = getattr(policy, "refresh_due", None)

@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
-from backend.sync.refresh import waits_for_retry
+from backend.sync.refresh import RATE_LIMITED_CODE, waits_for_retry
 
 # A failure only the athlete can fix; no automatic retry is scheduled for it.
 ATHLETE_ACTION_ERROR_CODES: Final = frozenset({"auth_required"})
@@ -55,6 +55,30 @@ class ProviderRetryHold:
 
     def held(self, provider: str) -> bool:
         """Return whether the provider's latest failed refresh holds the schedule."""
+        return self._any_latest(provider, self._row_holds)
+
+    def retry_due(self, provider: str) -> bool:
+        """Return whether the provider's latest refresh was a rate-limited partial
+        run whose wait is over: it is queued again at once, whatever else decides
+        its schedule, as the refresh announced its next attempt (#4766)."""
+
+        def due(
+            db: Any, provider: str, row: Mapping[str, Any], current: datetime
+        ) -> bool:
+            return (
+                row["status"] == "partial"
+                and row["error_code"] == RATE_LIMITED_CODE
+                and not self._row_holds(db, provider, row, current)
+            )
+
+        return self._any_latest(provider, due)
+
+    def _any_latest(
+        self,
+        provider: str,
+        test: Callable[[Any, str, Mapping[str, Any], datetime], bool],
+    ) -> bool:
+        """Whether ``test`` holds for the latest real refresh of any area."""
         areas = [
             area.area
             for provider_id, area in DEFAULT_PROVIDER_REGISTRY.freshness_areas()
@@ -73,7 +97,7 @@ class ProviderRetryHold:
                     "AND status != 'skipped' ORDER BY started_at DESC LIMIT 1",
                     (provider, area),
                 ).fetchone()
-                if row is not None and self._row_holds(db, provider, row, current):
+                if row is not None and test(db, provider, row, current):
                     return True
         return False
 

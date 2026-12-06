@@ -43,6 +43,7 @@ def build_sync_schedulers(
     garmin_resync_gate: ProviderResyncGate,
     wahoo_resync_gate: ProviderResyncGate,
     retry_held: Callable[[str], bool],
+    retry_due: Callable[[str], bool] | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> SyncSchedulerServices:
     """Schedulers over the live provider owners.
@@ -106,6 +107,7 @@ def build_sync_schedulers(
             ),
             schedule_policies=schedule_policies(profile, garmin, calendar_enabled),
             retry_held=retry_held,
+            retry_due=retry_due,
             backfill_resumer=backfill_resumer().resume,
         )
 
