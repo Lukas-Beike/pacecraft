@@ -94,6 +94,9 @@ def repair_entry_scripts(root: Path) -> int:
     repaired = 0
     for script in sorted((tools / "bin").glob("*")):
         try:
+            with script.open("rb") as handle:
+                if handle.read(2) != b"#!":  # a compiled launcher: not read whole
+                    continue
             text = script.read_text(encoding="utf-8")
         except OSError, UnicodeDecodeError:
             continue
