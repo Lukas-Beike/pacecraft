@@ -72,6 +72,10 @@ from backend.weather.activity_weather_store import (
 
 
 class ActivityAnalysisReadService(ActivityReadService):
+    def revision(self) -> int:
+        """The commit count a stored read is valid for: what the report of a session was built from (#4623)."""
+        return int(self._database_manager.write_revision)
+
     def __init__(
         self,
         database_manager: Any,
