@@ -26,10 +26,15 @@ from backend.db.manager import DatabaseManager
 from backend.db.schema import initialize_schema
 from backend.errors import AppError
 from backend.http_api.route_table import RouteRequest, RouteTable
+from backend.providers.garmin_personal import PERSONAL_PACER
 from backend.providers.openai_responses_adapter import model_turn, request_payload
 from backend.runtime import clock as runtime_clock
 from backend.sync.garmin_wiring import GarminServices, build_garmin
 from backend.sync.metric_export_runner import MetricExportRunner
+
+# The mocked Personal API needs no pacing; the one second a request would only slow
+# the tests (the pacer has its own test with a fake clock).
+PERSONAL_PACER.interval = 0.0
 
 PROVIDER_FIXTURE_ROOT = Path(__file__).resolve().parent / "fixtures" / "providers"
 PROVIDER_SYNCED_TEXT = "2026-10-10T06:00:00+00:00"

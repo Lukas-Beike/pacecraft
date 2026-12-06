@@ -67,6 +67,7 @@ class _Garmin:
 
     details_due = False
     daily_retry_due = False
+    sdk_overdue = False
 
     def configured(self) -> bool:
         return self.is_configured
@@ -79,6 +80,9 @@ class _Garmin:
 
     def daily_metrics_retry_due(self) -> bool:
         return self.daily_retry_due
+
+    def sdk_read_overdue(self) -> bool:
+        return self.sdk_overdue
 
     def automatic_sync_window(self, minimum_days: int) -> tuple[int, date | None]:
         self.window_requests.append(minimum_days)
@@ -263,6 +267,11 @@ class GarminSchedulePolicyTests(unittest.TestCase):
         policy = GarminSchedulePolicy(cast(Any, garmin), 7, change_check=check)
         self.assertFalse(policy.refresh_due(lambda: True))
         garmin.daily_retry_due = True
+        self.assertFalse(policy.refresh_due(lambda: False))
+        self.assertTrue(policy.refresh_due(lambda: True))
+        # From 11:00 the day's SDK read no longer waits for the night: it is queued.
+        garmin.daily_retry_due = False
+        garmin.sdk_overdue = True
         self.assertFalse(policy.refresh_due(lambda: False))
         self.assertTrue(policy.refresh_due(lambda: True))
 

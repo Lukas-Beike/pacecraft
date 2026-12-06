@@ -448,6 +448,25 @@ class GarminSyncServiceTests(unittest.TestCase):
             mode(7, daily_metrics_due=False, daily_metrics_retry_due=True), True
         )
 
+        # A read before tonight's night does not satisfy the day; from 11:00 it does.
+        night = [
+            {"dailySleepDTO": {"calendarDate": "2026-09-20", "sleepTimeSeconds": 9}}
+        ]
+        for hour, sleep, kept in ((7, [], False), (7, night, True), (11, [], True)):
+            service = self.make_service(
+                now=lambda hour=hour: datetime(2026, 9, 20, hour, 0, tzinfo=UTC)
+            )
+            payload = {"provider_sync": {"sdk_read_on": "2026-09-20"}, "sleep": sleep}
+            service._confirm_sdk_read(payload)
+            self.assertEqual("sdk_read_on" in payload["provider_sync"], kept)
+        # The schedule queues the still-due read from 11:00.
+        for hour, overdue in ((10, False), (11, True)):
+            service = self.make_service(
+                payload=_PayloadService(sdk_read_due=True),
+                now=lambda hour=hour: datetime(2026, 9, 20, hour, 0, tzinfo=UTC),
+            )
+            self.assertEqual(service.sdk_read_overdue(), overdue)
+
     def test_body_battery_reconciles_the_recent_week_once_per_local_day(self):
         self.make_service(payload=_PayloadService(body_battery_due=True)).sync(days=2)
         self.assertEqual(self.remote.body_battery_days, 7)

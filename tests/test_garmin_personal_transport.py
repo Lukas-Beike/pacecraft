@@ -16,6 +16,7 @@ from datetime import UTC, date, datetime
 from email.message import Message
 from pathlib import Path
 from typing import Any
+from unittest import mock
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
@@ -109,7 +110,7 @@ class FakePersonalApi:
         self.reject_bearer: set[str] = set()
         self.activities = [_activity()]
         # Daily VO2max rows (client v1.1.0); None answers 404 like an account without.
-        self.maxmet: list[dict[str, Any]] | None = None
+        self.maxmet: Any = None
 
     def __call__(self, request: Any, timeout: float) -> _Response:
         parsed = urlparse(request.full_url)
@@ -477,6 +478,9 @@ class TransportRoutingTests(unittest.TestCase):
         self,
     ) -> None:
         # #4765: client v1.1.0 serves it; the SDK answers only when Personal has none.
+        from backend.providers.garmin_personal import NOT_SERVED
+
+        self.addCleanup(NOT_SERVED.clear)
         row = {"generic": {"calendarDate": DAY, "vo2MaxPreciseValue": 54.3}}
         api, sdk = FakePersonalApi(), FakeSdk()
         sdk.get_max_metrics_range = lambda *_args: [{"from": "sdk"}]  # type: ignore[attr-defined]
@@ -487,13 +491,34 @@ class TransportRoutingTests(unittest.TestCase):
         self.assertIn(
             f"/metrics-service/metrics/maxmet/daily/{DAY}/{DAY}", api.data_paths()
         )
-        # A 404 falls back to the SDK; without one the answer is empty.
+        # A 404, an empty or another answer falls back to the SDK ...
+        answers: list[Any] = [None, [], {"data": []}, ["not a row"]]
+        for answer in answers:
+            with self.subTest(answer=answer):
+                api.maxmet = answer
+                NOT_SERVED.clear()
+                self.assertEqual(
+                    client.get_max_metrics_range(DAY, DAY), [{"from": "sdk"}]
+                )
+        # ... a rate limit does not (the ladder handles it) ...
+        api.maxmet = [row]
+        limited = provider_http.ProviderHTTPError("garmin", "rate_limited", 429)
+        with (
+            mock.patch.object(
+                client.personal, "get_max_metrics_range", side_effect=limited
+            ),
+            self.assertRaises(provider_http.ProviderHTTPError),
+        ):
+            client.get_max_metrics_range(DAY, DAY)
+        # ... and without an SDK "not served" raises once, then the method is absent,
+        # so a read never mistakes it for "no rows" (a refresh would prune the stored).
         api.maxmet = None
-        self.assertEqual(client.get_max_metrics_range(DAY, DAY), [{"from": "sdk"}])
-        self.assertEqual(
-            GarminTransportClient(_client(api), None).get_max_metrics_range(DAY, DAY),
-            [],
-        )
+        NOT_SERVED.clear()
+        personal_only = GarminTransportClient(_client(api), None)
+        with self.assertRaises(provider_http.ProviderHTTPError):
+            personal_only.get_max_metrics_range(DAY, DAY)
+        self.assertIsNone(getattr(personal_only, "get_max_metrics_range", None))
+        self.assertIsNotNone(getattr(client, "get_max_metrics_range", None))
         self.assertEqual(
             GarminTransportClient(None, sdk).get_max_metrics_range(DAY, DAY),
             [{"from": "sdk"}],
@@ -604,6 +629,10 @@ class PersonalOnlyCollectionTests(unittest.TestCase):
     def test_personal_key_alone_syncs_every_personal_family_without_errors(
         self,
     ) -> None:
+        from backend.providers.garmin_personal import NOT_SERVED
+
+        NOT_SERVED.clear()
+        self.addCleanup(NOT_SERVED.clear)
         api = FakePersonalApi()
         client = GarminTransportClient(_client(api), None)
         day = date.fromisoformat(DAY)
@@ -619,7 +648,12 @@ class PersonalOnlyCollectionTests(unittest.TestCase):
             options=GarminCollectionOptions(),
         )
 
-        self.assertEqual(payload["errors"], [])
+        # A Personal API without the VO2max endpoint answers 404 once; the source is
+        # then absent (never an empty answer that a refresh would prune with).
+        self.assertEqual(
+            [error["source"] for error in payload["errors"]], ["max_metrics"]
+        )
+        self.assertNotIn("max_metrics", payload)
         self.assertEqual([row["activityId"] for row in payload["activities"]], [900001])
         self.assertEqual(
             payload["activity_ratings"],
@@ -647,8 +681,6 @@ class PersonalOnlyCollectionTests(unittest.TestCase):
             "training_status",
         ):
             self.assertNotIn(absent, payload)
-        # The Personal API serves the VO2max; an account without it reads none.
-        self.assertEqual(payload["max_metrics"], [])
 
     def test_activity_detail_without_the_sdk_is_complete_with_its_details(self) -> None:
         client = GarminTransportClient(_client(FakePersonalApi()), None)

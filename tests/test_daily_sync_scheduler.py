@@ -60,6 +60,9 @@ class _Garmin:
     def daily_metrics_retry_due(self) -> bool:
         return False
 
+    def sdk_read_overdue(self) -> bool:
+        return False
+
     def automatic_sync_days(self, minimum_days):
         return getattr(self, "refresh_days", minimum_days)
 

@@ -42,6 +42,7 @@ from backend.providers.garmin_fit_history import (
     FitTransportMissing,
     collect_activity_fit_files,
 )
+from backend.providers.garmin_morning import has_night
 from backend.providers.garmin_personal import (
     PERSONAL_KEY_REJECTED_REASON,
     PERSONAL_PACER,
@@ -1682,6 +1683,28 @@ class GarminSyncService:
             return GARMIN_RECONCILIATION_DAYS
         return 0
 
+    def _confirm_sdk_read(self, payload: Any) -> None:
+        """A SDK read before tonight's night (a manual refresh at dawn, a new activity)
+        does not satisfy the day: it stays due until one sees the night, or from 11:00
+        local (#4765)."""
+        sync = payload.get("provider_sync") if isinstance(payload, dict) else None
+        if not isinstance(sync, dict) or self._now is None:
+            return
+        now = self._now()
+        if now.hour < NIGHT_WAIT_UNTIL_HOUR and not has_night(
+            payload.get("sleep"), now.date()
+        ):
+            sync.pop("sdk_read_on", None)
+
+    def sdk_read_overdue(self) -> bool:
+        """Whether the day's SDK read is still due at or after 11:00 local, when it no
+        longer waits for the night: the schedule queues the refresh (#4765)."""
+        return (
+            self._now is not None
+            and self._now().hour >= NIGHT_WAIT_UNTIL_HOUR
+            and self._payload_service.sdk_read_due()
+        )
+
     def _daily_read_mode(self, end_date: date | None, reconcile: bool) -> bool | str:
         """Whether this refresh reads the daily metrics and the SDK-only reads (#4765).
 
@@ -1749,6 +1772,7 @@ class GarminSyncService:
             daily_training_days=self._daily_training_days(reconcile),
         )
         self._raise_if_cancelled(cancel_event)
+        self._confirm_sdk_read(payload)
         payload = (
             self._payload_service.prepare_fixture(payload)
             if source == "fixture"

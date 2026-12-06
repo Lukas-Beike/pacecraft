@@ -142,7 +142,7 @@ class RequestPacer:
         monotonic: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        self._interval = interval
+        self.interval = interval
         self._monotonic = monotonic
         self._sleep = sleep
         self._lock = threading.Lock()
@@ -155,11 +155,14 @@ class RequestPacer:
             if self._next > now:
                 self._sleep(self._next - now)
                 now = self._next
-            self._next = now + self._interval
+            self._next = now + self.interval
 
 
 # One key, one athlete: every Personal client of the process shares this pacer.
 PERSONAL_PACER: Final = RequestPacer(REQUEST_INTERVAL_SECONDS)
+# Personal methods whose endpoint answered 404 or an empty list; without an SDK they
+# are absent until the next start, so "not served" is never read as "no rows".
+NOT_SERVED: Final[set[str]] = set()
 
 
 def _token_expiry(token: str, now: float) -> float:
@@ -572,13 +575,26 @@ class GarminPersonalClient:
     def get_max_metrics_range(self, start: str, end: str) -> Any:
         """The daily VO2max rows of a range (client v1.1.0 ``get_daily_vo2_max``).
 
-        Expected in the SDK's maxmet shape, a list of daily rows; a field that is
-        not there is simply absent, and an empty answer is an empty list.
+        Expected in the SDK's maxmet shape: a list of daily rows, each with its sport
+        objects. Anything else raises, so a different answer never replaces the stored
+        values; a 404 or an empty answer marks the endpoint as not served (#4765).
         """
-        value = self._get(
-            f"/metrics-service/metrics/maxmet/daily/{_day(start)}/{_day(end)}"
-        )
-        return [] if value is None else value
+        try:
+            value = self._get(
+                f"/metrics-service/metrics/maxmet/daily/{_day(start)}/{_day(end)}"
+            )
+        except provider_http.ProviderHTTPError as error:
+            if error.status == 404:
+                NOT_SERVED.add("get_max_metrics_range")
+            raise
+        if not isinstance(value, list) or any(
+            not isinstance(row, dict) for row in value
+        ):
+            raise provider_http.ProviderInvalidResponse("Invalid Garmin VO2max range")
+        if not value:
+            NOT_SERVED.add("get_max_metrics_range")
+            raise provider_http.ProviderInvalidResponse("Garmin VO2max range is empty")
+        return value
 
 
 def _counted(name: str, method: Callable[..., Any]) -> Callable[..., Any]:
@@ -630,17 +646,31 @@ class GarminTransportClient:
             f"sdk={self.sdk is not None})"
         )
 
-    def get_max_metrics_range(self, start: str, end: str) -> Any:
-        """The daily VO2max rows: the Personal API first, the SDK when it answers a
-        404 (the endpoint may be missing for an account); none without an SDK."""
+    @property
+    def get_max_metrics_range(self) -> Callable[[str, str], Any]:
+        """The daily VO2max rows: the Personal API first, the SDK when it does not
+        serve them (404, an empty or another answer, any error but a rate limit).
+
+        Without an SDK, an endpoint known not to be served is absent like any
+        SDK-only method, so a read never mistakes "not served" for "no rows".
+        """
+        if self.sdk is None and "get_max_metrics_range" in NOT_SERVED:
+            raise AttributeError("get_max_metrics_range")
+        return self._max_metrics
+
+    def _max_metrics(self, start: str, end: str) -> Any:
         if self.personal is not None:
             try:
                 return self.personal.get_max_metrics_range(start, end)
-            except provider_http.ProviderHTTPError as error:
-                if error.status != 404:
+            except (
+                provider_http.ProviderHTTPError,
+                provider_http.ProviderInvalidResponse,
+            ) as error:
+                rate_limited = getattr(error, "status", None) == 429
+                if rate_limited or self.sdk is None:
                     raise
         if self.sdk is None:
-            return []
+            raise AttributeError("get_max_metrics_range")
         return self._counted_sdk(
             "get_max_metrics_range", self.sdk.get_max_metrics_range
         )(start, end)
@@ -654,7 +684,11 @@ class GarminTransportClient:
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
             raise AttributeError(name)
-        if self.personal is not None and name in PERSONAL_METHODS:
+        if (
+            self.personal is not None
+            and name in PERSONAL_METHODS
+            and name not in NOT_SERVED
+        ):
             return getattr(self.personal, name)
         if self.sdk is not None:
             target = getattr(self.sdk, name)
