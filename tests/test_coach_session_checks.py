@@ -141,6 +141,24 @@ class SessionReportParityTests(unittest.TestCase):
         service.session_report("act_1")
         self.assertEqual(service._activity_read.detail.call_count, 3)
 
+    def test_a_report_with_an_unfinished_dynamics_rating_is_kept_once_it_is_final(self):
+        # The rating is built in the background: it changes without a commit.
+        summary = {"id": "act_1", "record_ids": {"intervals": "i1"}}
+        service = _service("run", [], [summary], [])
+        service._activity_read.revision.return_value = 7
+        done = {"status": "ok", "stale": False, "session": {"status": "not_covered"}}
+        service._report_services.profiles.running_dynamics.side_effect = [
+            {"status": "pending"},
+            {"status": "ok", "stale": True, "session": None},
+            done,
+            done,
+        ]
+        for _ in range(3):
+            service.session_report("act_1")
+        self.assertEqual(service._activity_read.detail.call_count, 3)
+        service.session_report("act_1")
+        self.assertEqual(service._activity_read.detail.call_count, 3)
+
     def test_a_session_without_a_day_has_no_report(self):
         service = _service("run", started=None)
         self.assertIsNone(service.session_report("act_1"))

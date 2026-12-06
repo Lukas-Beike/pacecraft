@@ -396,6 +396,8 @@ class CoachActivityReadToolService:
             OrderedDict()
         )
         self._reports_lock = threading.Lock()
+        # Whether the report in the making read a value that is still being built (per request thread).
+        self._building = threading.local()
 
     def execute(self, name: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
         if name == "read_training_records":
@@ -515,15 +517,18 @@ class CoachActivityReadToolService:
             return copy.deepcopy(kept)
         # The report never reads the validation block, whose performance inputs took most of a detail read (#3017).
         # Without the validation, but with the recovery values its night-before check reads.
+        self._building.unfinished = False
         result, _ = self._tool_context(
             self._read_detail(activity_id, validation=False, with_recovery=True)
         )
         report = result.get("session_report")
         if not isinstance(report, dict):
             return None
-        # A weather still due changes with the clock, not with a commit: that report is not kept.
+        # A weather still due changes with the clock, and the running-dynamics rating with a background build,
+        # not with a commit: such a report is not kept.
         weather = result.get("weather")
-        if not (isinstance(weather, dict) and weather.get("status") == "pending"):
+        due = isinstance(weather, dict) and weather.get("status") == "pending"
+        if not due and not self._building.unfinished:
             with self._reports_lock:
                 self._reports[key] = copy.deepcopy(report)
                 while len(self._reports) > REPORT_CACHE_SIZE:
@@ -1066,6 +1071,13 @@ class CoachActivityReadToolService:
             stored_activity_key(own)
         )
         session = rating.get("session") if isinstance(rating, Mapping) else None
+        # Pending, failed or stale: the background build changes it without a commit.
+        if not (
+            isinstance(rating, Mapping)
+            and rating.get("status") == "ok"
+            and not rating.get("stale")
+        ):
+            self._building.unfinished = True
         return dict(session) if isinstance(session, Mapping) else None
 
     def _covered_from(self) -> date:
