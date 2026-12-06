@@ -62,13 +62,15 @@ def thread(resolved, path="backend/a.py", line=4, body="Please fix", author="git
 
 
 class PrStateTests(unittest.TestCase):
-    def run_script(self, pr, threads=(), out=None, moved=(), count=None, sonar=None):
+    def run_script(
+        self, pr, threads=(), out=None, moved=(), count=None, sonar=None, more=False
+    ):
         graphql = {
             "data": {
                 "repository": {
                     "pullRequest": {
                         "reviewThreads": {
-                            "pageInfo": {"hasNextPage": False},
+                            "pageInfo": {"hasNextPage": more},
                             "nodes": list(threads),
                         }
                     }
@@ -237,6 +239,13 @@ class PrStateTests(unittest.TestCase):
         )
         _, out, _, _ = self.run_script(blocked)
         self.assertIn("(blocked by: nothing this report shows);", out)
+        # More than one page of threads: the count is a lower bound (Gitar, #4769).
+        _, out, _, _ = self.run_script(blocked, [thread(False)], more=True)
+        self.assertIn("(blocked by: 1+ unresolved review thread(s));", out)
+        _, out, _, _ = self.run_script(blocked, [thread(True)], more=True)
+        self.assertIn(
+            "(blocked by: review threads beyond the first 100 (not checked));", out
+        )
         for state in ("CLEAN", "BEHIND"):
             _, out, _, _ = self.run_script({**blocked, "mergeStateStatus": state})
             self.assertNotIn("blocked by", out)

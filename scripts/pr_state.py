@@ -212,7 +212,11 @@ def base_moved(number: int, pr: dict) -> tuple[str, list[str]]:
 
 
 def blocked_by(
-    pr: dict, failing: list[str], pending: list[str], threads: list[str]
+    pr: dict,
+    failing: list[str],
+    pending: list[str],
+    threads: list[str],
+    more: bool,
 ) -> str:
     """Why GitHub calls an open PR BLOCKED, from what this report shows (#4761): a PR
     BLOCKED with no failing check usually waits for unresolved review threads."""
@@ -224,7 +228,11 @@ def blocked_by(
         if names
     ]
     if threads:
-        reasons.append(f"{len(threads)} unresolved review thread(s)")
+        reasons.append(
+            f"{len(threads)}{'+' if more else ''} unresolved review thread(s)"
+        )
+    elif more:
+        reasons.append("review threads beyond the first 100 (not checked)")
     if pr.get("reviewDecision") in {"CHANGES_REQUESTED", "REVIEW_REQUIRED"}:
         reasons.append(f"review decision {pr['reviewDecision']}")
     return f" (blocked by: {', '.join(reasons) or 'nothing this report shows'})"
@@ -256,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(
         f"merged: {pr['mergedAt'] or 'no'}; mergeState {pr['mergeStateStatus']}"
-        f"{blocked_by(pr, failing, pending, threads)}; "
+        f"{blocked_by(pr, failing, pending, threads, more)}; "
         f"mergeable {pr['mergeable']}; auto-merge {auto}"
     )
     print(
