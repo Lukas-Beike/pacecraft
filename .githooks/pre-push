@@ -1,10 +1,11 @@
 #!/bin/sh
 # The secret scan runs first and reads the pushed refs from stdin; a failure
-# stops the push before anything else runs.
+# stops the push before anything else runs. The refs are kept for the next check.
 root="$(git rev-parse --show-toplevel)"
-python "$root/scripts/check_push_secrets.py" || exit $?
-# A conflict marker left in the lines the branch adds (#4730); cheap, so it runs next.
-python "$root/scripts/check_conflict_markers.py" || exit $?
+updates="$(cat)"
+printf '%s\n' "$updates" | python "$root/scripts/check_push_secrets.py" || exit $?
+# A conflict marker left in the lines the pushed tips add (#4730); cheap, so it runs next.
+printf '%s\n' "$updates" | python "$root/scripts/check_conflict_markers.py" --pushed || exit $?
 # CI's repository-wide quality ratchet (mypy and Ruff) on a clean export of
 # HEAD, so uncommitted edits neither hide nor add findings. The export has no
 # node_modules, so the clone's are used for the ESLint part when installed.
