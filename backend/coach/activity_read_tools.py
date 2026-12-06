@@ -615,15 +615,18 @@ class CoachActivityReadToolService:
         pending = _pending_entries(detail)
         if not pending or self._detail_fetch is None or not detail_fetch_allowed():
             return detail, False
-        loaded = [
-            self._detail_fetch(
-                str(entry["provider"]), str(item["provider_activity_id"])
-            )
-            for entry in pending
-            if (item := entry["pending"]).get("provider_activity_id")
-        ]
+        loaded = False
+        for entry in pending:
+            provider_activity_id = entry["pending"].get("provider_activity_id")
+            if provider_activity_id:
+                loaded = (
+                    self._detail_fetch(
+                        str(entry["provider"]), str(provider_activity_id)
+                    )
+                    or loaded
+                )
         session = detail.get("session")
-        if not any(loaded) or not isinstance(session, dict):
+        if not loaded or not isinstance(session, dict):
             return detail, False
         return self._read_detail(session.get("activity_id")), True
 
