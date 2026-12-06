@@ -79,9 +79,7 @@ class GarminCallCountsTests(unittest.TestCase):
         self.manager.close()
         self.clock = NOW + timedelta(minutes=3)
         self.counts.record("sdk", "get_sync_timestamp")
-        self.assertEqual(
-            sum(self.counts._pending["202612061830"].values()), 1
-        )
+        self.assertEqual(sum(self.counts._pending["202612061830"].values()), 1)
 
     def test_buckets_older_than_a_day_go_when_the_next_flush_writes(self):
         self.clock = NOW - timedelta(hours=30)
