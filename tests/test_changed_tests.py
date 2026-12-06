@@ -120,6 +120,24 @@ class SelectModulesTests(unittest.TestCase):
             [], changed_tests.node_tests(["public/styles.css", "README.md"], self.root)
         )
 
+    def test_a_changed_backend_module_selects_the_cheap_backend_guards(self):
+        # #4706: a package cycle and a method card's pin failed only in CI, since
+        # no test imports the module that broke them.
+        guards = {"test_backend_layer_contracts", "test_performance_method_cards"}
+        for name in guards:
+            (self.root / "tests" / f"{name}.py").write_text("", encoding="utf-8")
+        for path in ("backend/other.py", "backend/app/engine.py"):
+            with self.subTest(path=path):
+                modules = self.select(path)
+                self.assertLessEqual(guards, set(modules))
+                self.assertEqual(
+                    {modules[name] for name in guards}, {"guards every backend module"}
+                )
+        # Only backend Python counts: not data, tools, docs or tests.
+        for path in ("backend/app/data.json", "tools/helper.py", "README.md"):
+            with self.subTest(path=path):
+                self.assertFalse(guards & set(self.select(path)))
+
     def test_transitive_imports_and_support_modules_select_importers(self):
         self.assertEqual(
             set(self.select("backend/app/engine.py")),

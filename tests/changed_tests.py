@@ -10,7 +10,7 @@ contract tests and ``mock.patch("backend...")`` targets that imports miss.
 A bare top-level directory name only counts in a module that iterates
 directories. A module whose literals name a changed data file under backend/
 counts as changed. Every change selects the REPOSITORY_WIDE checks of tracked
-files. Imports reached only through ``server.py`` count only when
+files, and a changed backend/*.py the BACKEND_GUARDS (#4706). Imports reached only through ``server.py`` count only when
 ``server.py`` or a module under SERVER_WIRED_PATHS changed: app-wide tests then
 stay in CI unless they import the changed module another way. Changes under
 FULL_SUITE_PATHS, a source that cannot be parsed, or a selection of at least
@@ -102,6 +102,12 @@ WIRED_SUBJECTS = {
 # links to files such as tests/fixtures/providers/README.md), so any changed
 # path can break them: every change selects them (#2502).
 REPOSITORY_WIDE = ("test_line_endings", "test_ai_docs_contract")
+# Cheap cross-cutting guards of the backend (a package cycle, a method module's
+# card pin) that no import of the changed module reaches: any changed
+# backend/*.py selects them, so a focused local run does not leave them to CI (#4706).
+BACKEND_GUARDS = ("test_backend_layer_contracts", "test_performance_method_cards")
+CHECKS_EVERY_FILE = "checks every tracked file"
+GUARDS_BACKEND = "guards every backend module"
 # A selection this large saves little time; run everything and say why.
 FULL_SUITE_SHARE = 0.8
 # Too generic to identify one file by name alone.
@@ -373,6 +379,9 @@ def select_modules(
         for path in paths
         for prefix in SERVER_WIRED_PATHS
     )
+    backend_changed = any(
+        path.startswith("backend/") and path.endswith(".py") for path in paths
+    )
     selected: dict[str, str] = {}
     for module, source in sources.items():
         if module != source.module or not Path(source.path).name.startswith("test_"):
@@ -382,7 +391,10 @@ def select_modules(
             continue
         # Any changed path can break a repository-wide check (#2502).
         if module in REPOSITORY_WIDE and paths:
-            selected[module] = "checks every tracked file"
+            selected[module] = CHECKS_EVERY_FILE
+            continue
+        if module in BACKEND_GUARDS and backend_changed:
+            selected[module] = GUARDS_BACKEND
             continue
         reach = _closure(module, sources, through_server)
         for subject in WIRED_SUBJECTS.get(module, ()):
@@ -439,7 +451,7 @@ def select_modules(
         paths_hit = Counter(
             why.rsplit(" ", 1)[-1]
             for why in selected.values()
-            if why != "checks every tracked file"
+            if why not in (CHECKS_EVERY_FILE, GUARDS_BACKEND)
         )
         top = paths_hit.most_common(1)
         lead = f", most through {top[0][0]}" if top else ""
