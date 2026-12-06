@@ -1778,7 +1778,7 @@ function plannedUnitActions(entry, dateKey, todayKey) {
   more.setAttribute("popovertarget", menuId);
   const [garminOpen, garminAsk, garminStatus] = plannedGarminRemoval(entry, more) || [null, null, null];
   const [remove, confirm] = plannedDeleteControls(entry, dateKey, key, more);
-  const menu = h("div", { className: "quick-action-menu unit-action-menu", id: menuId, popover: "auto", role: "menu", "aria-label": `Weitere Aktionen: ${name}` }, garminOpen, remove);
+  const menu = h("div", { className: "unit-action-menu", id: menuId, popover: "auto", role: "menu", "aria-label": `Weitere Aktionen: ${name}` }, garminOpen, remove);
   // The menu closes before the chosen action runs, so a focus it sets is not taken back to "…".
   menu.addEventListener("click", (event) => { if (event.target.closest("button")) menu.hidePopover(); }, true);
   // Tab leaves the menu: it closes, so focus never moves on beside an open menu with "…" still expanded.

@@ -23,7 +23,8 @@ test("the unit menu popover stays inside the viewport and arrow keys wrap", () =
   assert.ok(short.top >= 12 && short.top + 280 <= 300);
   assert.equal(popoverPosition({ left: 350, top: 80, bottom: 100 }, { width: 200, height: 100 }, viewport).left, 148);
   const items = [1, 2, 3];
-  assert.deepEqual(["ArrowDown", "ArrowUp", "Home", "End"].map((key) => quickMenuTarget(items, 2, key)), [0, 1, 0, 2]);
+  assert.deepEqual(["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft", "Home", "End"].map((key) => quickMenuTarget(items, 2, key)), [0, 0, 1, 1, 0, 2]);
+  assert.equal(quickMenuTarget(items, 0, "ArrowUp"), 2, "ArrowUp on the first entry wraps to the last");
 });
 
 test("an explanation opens in place under its button and closes again (A-08)", () => {

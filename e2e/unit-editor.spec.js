@@ -154,6 +154,10 @@ test("@responsive the calendar edits and deletes a unit", async ({ page, request
   await page.keyboard.press("Enter");
   await expect(more).toHaveAttribute("aria-expanded", "true");
   await expect(edited.getByRole("menuitem", { name: "Löschen" })).toBeVisible();
+  // The open menu is a fixed popover anchored right under "…", not a browser-default box (#4404).
+  const [moreBox, menuBox] = await Promise.all([more.boundingBox(), edited.getByRole("menu").boundingBox()]);
+  expect(menuBox.y).toBeGreaterThanOrEqual(moreBox.y + moreBox.height);
+  expect(menuBox.y).toBeLessThanOrEqual(moreBox.y + moreBox.height + 24);
   await page.keyboard.press("Escape");
   await expect(more).toHaveAttribute("aria-expanded", "false");
   await expect(more).toBeFocused();
