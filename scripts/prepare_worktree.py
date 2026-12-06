@@ -86,8 +86,9 @@ def install_quality_tools(root: Path) -> int:
 def repair_entry_scripts(root: Path) -> int:
     """`pip install --target` leaves console scripts such as `mypy` that cannot
     import their package without PYTHONPATH=.quality-tools, so agents reported mypy
-    as missing. Put the folder on their `sys.path`; compiled launchers (ruff) are
-    skipped. Returns how many scripts it changed (#4714)."""
+    as missing. Put the folder on their `sys.path`; compiled launchers (ruff, and
+    the `.exe` ones on Windows, where `python -m mypy` with that PYTHONPATH still
+    works) are skipped. Returns how many scripts it changed (#4714)."""
     tools = root / QUALITY_TOOLS_DIR
     line = f"sys.path.insert(0, {str(tools)!r})\n"
     repaired = 0

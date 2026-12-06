@@ -139,7 +139,7 @@ no scan. After a clean scan the hook runs CI's repository quality ratchet
 on Windows) on a clean export of HEAD; new findings block the push. It runs the
 worktree's own Ruff and mypy, which `python scripts/prepare_worktree.py` installs
 hash-locked into the git-ignored `.quality-tools/` (format with
-`.quality-tools/bin/ruff`; its `bin/mypy` runs as is, #4714), so worktrees on different tool pins no longer reset one
+`.quality-tools/bin/ruff`; its `bin/mypy` script runs as is on Linux and macOS, #4714), so worktrees on different tool pins no longer reset one
 shared version (#3217); without that directory, as in CI, it uses the
 interpreter's tools and says so. A Python
 file `ruff format --check` would rewrite is a `format` finding (#3061): the
