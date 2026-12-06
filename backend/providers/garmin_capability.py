@@ -21,9 +21,16 @@ GARMIN_LAST_RATE_LIMIT_KEY: Final = "garmin_last_rate_limit_at"
 GARMIN_RATE_LIMIT_UNTIL_KEY: Final = (
     f"{GARMIN_CAPABILITY_KEY_PREFIX}_rate_limited_until"
 )
-# The wait after the first, the second and every further rate limit in a row: Garmin
-# limits the account, so one more call would only extend it.
-RATE_LIMIT_BACKOFF_SECONDS: Final = (15 * 60, 60 * 60, 24 * 60 * 60)
+# The wait after the first, second, third, fourth and every further rate limit in a row
+# (15 minutes, 1 hour, 3 hours, 12 hours, 24 hours): Garmin limits the account, so one
+# more call would only extend it.
+RATE_LIMIT_BACKOFF_SECONDS: Final = (
+    15 * 60,
+    60 * 60,
+    3 * 60 * 60,
+    12 * 60 * 60,
+    24 * 60 * 60,
+)
 # Prefix of the source name the wellness history backfill pauses under.
 WELLNESS_BACKFILL_PREFIX: Final = "wellness_backfill_"
 
