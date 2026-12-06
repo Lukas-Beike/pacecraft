@@ -103,4 +103,20 @@ async function openBlockedStrengthUnits(page, request) {
   return { markedDates, posted };
 }
 
-module.exports = { openBlockedStrengthUnits, openCalendar, renderSyntheticCalendar, showPauseDays, waitForOlderSessions };
+// The fixture's markers sit at fixed offsets from the day it was seeded; a run that crosses midnight has another
+// today by now. This is a day of next week (from the week start + offset) that none of the seeded-day offsets in
+// `refused` ([NO_TRAINING] on + 2 and + 5, a plain event on + 4, the camp on + 6 and + 7) lands on. A missing marker
+// is a broken fixture, so it throws instead of falling back to the browser's today.
+async function freePlanningDay(page, offset, refused = [2, 4, 5]) {
+  return page.evaluate(({ offset: shift, refused: blocked }) => {
+    const today = timezoneDateKey(state.data.profile.timezone, new Date());
+    const marker = (state.data.external_calendar?.events || []).find((event) => /recovery marker/.test(event.name || ""));
+    if (!marker) throw new Error("fixture recovery marker missing from external_calendar.events");
+    const seeded = addDateKey(String(marker.event_date || marker.start_local).slice(0, 10), -2);
+    let day = addDateKey(planWeekStart(today), shift);
+    while (blocked.some((n) => addDateKey(seeded, n) === day)) day = addDateKey(day, 1);
+    return day;
+  }, { offset, refused });
+}
+
+module.exports = { freePlanningDay, openBlockedStrengthUnits, openCalendar, renderSyntheticCalendar, showPauseDays, waitForOlderSessions };
