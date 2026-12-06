@@ -9,7 +9,7 @@ from typing import Any
 
 from backend import change_history, pagination
 from backend.athlete.profile import DEFAULT_PROFILE, audit_view
-from backend.canonical.change_detail import change_detail, detail_line
+from backend.canonical.change_detail import change_detail, detail_line, kind_line
 from backend.db import planning_store
 from backend.errors import AppError
 
@@ -103,15 +103,14 @@ class ChangeHistoryService:
                 "WHERE created_at >= ? ORDER BY created_at DESC LIMIT ?",
                 (cutoff, max(1, min(int(limit), change_history.MAX_ROWS))),
             ).fetchall()
-            # The readable line of each entry, so a client tells its changes
-            # apart before it asks for an undo (#4597).
-            identities = [self._identity(db, row) for row in rows]
+        # The kind of record and how it changed, so a client tells its changes
+        # apart before it asks for an undo (#4597); no record value.
         return [
             {
                 **change_history.public_view(dict(row)),
-                "line": _line(dict(row), identity),
+                "line": kind_line(row["entity_type"], row["action"]),
             }
-            for row, identity in zip(rows, identities, strict=True)
+            for row in rows
         ]
 
     def page(self, limit: Any = None, cursor: Any = None) -> dict[str, Any]:
@@ -119,7 +118,7 @@ class ChangeHistoryService:
 
         Each entry carries its readable ``line`` and ``can_undo``: a create,
         update or delete that is still its record's newest entry. The Coach
-        list carries the ``line`` too and no other record values.
+        list carries a value-free ``line`` (kind and action) and no record values.
         """
         size = pagination.api_page_limit(limit, 30, 100)
         after = pagination.decode_page_cursor(cursor)

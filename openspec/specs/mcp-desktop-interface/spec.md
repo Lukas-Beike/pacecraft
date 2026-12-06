@@ -443,7 +443,7 @@ The system SHALL offer `undo_training_change` to `full` credentials only (athlet
 
 #### Scenario: Budget and history
 - **WHEN** a client previews and applies undos
-- **THEN** they count no record of the turn and spend the `undo` domain's own daily budget (20 writes), no other domain's, an undo that would end a reported illness is refused, and `list_change_history` entries carry their readable `line`
+- **THEN** they count no record of the turn and spend the `undo` domain's own daily budget (20 writes), no other domain's, an undo that would end a reported illness is refused, and `list_change_history` entries carry a value-free `line` (kind and action)
 
 Evidence:
 - `backend/coach/mcp_undo.py:McpUndoService`
