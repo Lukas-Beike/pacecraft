@@ -93,13 +93,25 @@ class GarminCollectionOptions:
     # Until when a rate limit holds the account, or None; the per-day reads wait for it (#4760).
     rate_limit_until: Callable[[], Any] | None = None
 
+    @property
+    def recent(self) -> bool:
+        """Whether the run reads the current state, which the SDK-only reads belong to."""
+        return self.include_recovery or self.include_current_metrics
+
 
 # Garmin serves at most this many days of Body Battery reports per request.
 BODY_BATTERY_RANGE_DAYS = 31
 
 # Metrics that change at most daily or after an activity: they are read once per
-# local day and after a new activity instead of on every refresh.
+# local day, after a new activity and on the athlete's own refresh instead of on
+# every refresh. The first five are the SDK-only reads that used to run every time
+# (#4765); the Personal API carries the rest of a refresh.
 GARMIN_DAILY_METRIC_SOURCES = (
+    "training_load_activities",
+    "training_status",
+    "daily_training_status",
+    "training_load_balance",
+    "readiness",
     "heart_rate_zones",
     "gear",
     "race_predictions",
@@ -766,7 +778,6 @@ def _collect_ranges(
     payload: dict[str, Any],
     pagination: dict[str, dict[str, Any]],
     include_recovery: bool,
-    include_current_metrics: bool,
     status: StatusCallback | None,
     external_call: ExternalCall,
     redact: Redact,
@@ -775,18 +786,14 @@ def _collect_ranges(
     capability_failure: CapabilityFailure | None,
     capability_success: CapabilitySuccess | None,
 ) -> None:
+    """Read the activity list per window, with sleep and HRV for a recovery run.
+
+    The SDK-only training load follows in ``_collect_training_load`` once the day's
+    SDK read is due (#4765)."""
     for index, (window_start, window_end) in enumerate(windows, 1):
         if status:
             status(f"Garmin: Zeitraum {index}/{len(windows)} wird synchronisiert…")
         requests = [("activities", client.get_activities_by_date)]
-        include_load = include_recovery or include_current_metrics
-        training_load_fetch = (
-            getattr(client, "get_training_load_activities", None)
-            if include_load
-            else None
-        )
-        if include_load and callable(training_load_fetch):
-            requests.append(("training_load_activities", training_load_fetch))
         if include_recovery:
             requests[0:0] = [
                 ("sleep", client.get_sleep_daily),
@@ -816,6 +823,68 @@ def _collect_ranges(
             ]
             for future in futures:
                 future.result()
+
+
+def _collect_training_status(
+    client: Any,
+    windows: list[tuple[date, date]],
+    payload: dict[str, Any],
+    pagination: dict[str, dict[str, Any]],
+    external_call: ExternalCall,
+    redact: Redact,
+    warn: WarningLogger | None,
+    read_daily: bool,
+) -> None:
+    """Read the SDK-only training status of the latest window day, once the day's
+    SDK read is due: a current-state read, not one call per window day."""
+    if not read_daily:
+        return
+    latest = max(window_end for _, window_end in windows)
+    _collect_daily_stats(
+        client,
+        [(latest, latest)],
+        payload,
+        pagination,
+        external_call,
+        redact,
+        warn,
+        source="training_status",
+        method="get_training_status",
+    )
+
+
+def _collect_training_load(
+    client: Any,
+    windows: list[tuple[date, date]],
+    payload: dict[str, Any],
+    pagination: dict[str, dict[str, Any]],
+    external_call: ExternalCall,
+    redact: Redact,
+    warn: WarningLogger | None,
+    capability: tuple[
+        CapabilityAllowed | None, CapabilityFailure | None, CapabilitySuccess | None
+    ],
+    options: GarminCollectionOptions,
+    read_daily: bool,
+) -> None:
+    """Read the SDK-only training load of a run whose day's SDK read is due."""
+    fetch = getattr(client, "get_training_load_activities", None)
+    if not (callable(fetch) and read_daily and options.recent):
+        return
+    for window_start, window_end in windows:
+        _fetch_range(
+            payload,
+            pagination,
+            "training_load_activities",
+            fetch,
+            window_start,
+            window_end,
+            len(windows),
+            external_call,
+            redact,
+            warn,
+            *capability,
+        )
 
 
 def _collect_body_battery(
@@ -994,7 +1063,7 @@ def _collect_daily_stats(
     method: str = "get_user_summary",
 ) -> None:
     fetch = getattr(client, method, None)
-    if not callable(fetch):
+    if not callable(fetch) or not windows:
         return
     stats = pagination.setdefault(
         source, {"windows": len(windows), "records": 0, "complete": True}
@@ -1966,6 +2035,8 @@ def collect_garmin_data(
     )
     capability_failure = gate.failure
     read = gate.call
+    # The SDK-only reads stop while a rate limit holds the account (#4765).
+    sdk_allowed = gate.holding(capability_allowed)
     payload: dict[str, Any] = {
         "synced_at": synced_at,
         "start": start.isoformat(),
@@ -1979,7 +2050,6 @@ def collect_garmin_data(
         payload,
         pagination,
         collection_options.include_recovery,
-        collection_options.include_current_metrics,
         status,
         external_call,
         redact,
@@ -1988,22 +2058,26 @@ def collect_garmin_data(
         capability_failure,
         capability_success,
     )
+    # The daily SDK read: the first run of a local day, a new activity, the
+    # athlete's own refresh and a retry of a failed source (#4765).
+    read_daily = _daily_read_due(payload, collection_options)
+    _collect_training_load(
+        client,
+        windows,
+        payload,
+        pagination,
+        external_call,
+        redact,
+        warn,
+        (sdk_allowed, capability_failure, capability_success),
+        collection_options,
+        read_daily,
+    )
     if collection_options.include_recovery:
         _collect_daily_stats(client, windows, payload, pagination, read, redact, warn)
         _collect_resting_hr(client, windows, payload, pagination, read, redact, warn)
-        # Training status is a current-state read: one day, not one call per
-        # window day.
-        latest = max(window_end for _, window_end in windows)
-        _collect_daily_stats(
-            client,
-            [(latest, latest)],
-            payload,
-            pagination,
-            read,
-            redact,
-            warn,
-            source="training_status",
-            method="get_training_status",
+        _collect_training_status(
+            client, windows, payload, pagination, read, redact, warn, read_daily
         )
     if _reconciles_body_battery(collection_options):
         _collect_body_battery(
@@ -2033,9 +2107,6 @@ def collect_garmin_data(
             redact,
             warn,
         )
-    read_daily = collection_options.include_daily_metrics or _reads_new_activity(
-        payload, collection_options.known_activity_ids
-    )
     weight_window: dict[str, Any] = {}
     if collection_options.include_current_metrics:
         weight_window = _collect_current_metrics(
@@ -2051,9 +2122,7 @@ def collect_garmin_data(
     include_historic_metrics = collection_options.include_historic_metrics
     if include_historic_metrics is None:
         include_historic_metrics = read_daily and (
-            options is None
-            or collection_options.include_recovery
-            or collection_options.include_current_metrics
+            options is None or collection_options.recent
         )
     training_window: dict[str, Any] = {}
     if include_historic_metrics:
@@ -2065,7 +2134,7 @@ def collect_garmin_data(
             external_call,
             redact,
             warn,
-            capability_allowed,
+            sdk_allowed,
             capability_failure,
             capability_success,
         )
@@ -2074,8 +2143,8 @@ def collect_garmin_data(
             today,
             payload,
             collection_options.history_days,
-            external_call,
-            capability_allowed,
+            read,
+            sdk_allowed,
         )
     daily_read = _read_daily_training_days(
         client, payload, collection_options.daily_training_days, read
@@ -2089,7 +2158,7 @@ def collect_garmin_data(
     _record_device_sync(
         provider_sync,
         client,
-        collection_options.include_current_metrics,
+        collection_options.include_current_metrics and read_daily,
         synced_at,
         read,
         redact,
@@ -2190,6 +2259,22 @@ def _record_daily_metrics(
     retry = [source for source in GARMIN_DAILY_METRIC_SOURCES if source in failed]
     if retry:
         provider_sync["daily_metrics_retry"] = retry
+        # A rate-limited source waits for its ladder step; another error is
+        # retried hourly, at most three times a day (#4765).
+        provider_sync["daily_metrics_retry_other"] = any(
+            error.get("source") in retry and error.get("error_code") != RATE_LIMITED
+            for error in payload.get("errors") or []
+            if isinstance(error, dict)
+        )
+
+
+def _daily_read_due(payload: dict[str, Any], options: GarminCollectionOptions) -> bool:
+    """Whether the run reads the daily metrics and the SDK-only reads: the day's
+    first read, the athlete's own refresh and a retry (``include_daily_metrics``),
+    or a new activity (#4765)."""
+    return options.include_daily_metrics or _reads_new_activity(
+        payload, options.known_activity_ids
+    )
 
 
 def _reads_new_activity(

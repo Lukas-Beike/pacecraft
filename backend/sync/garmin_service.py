@@ -76,6 +76,9 @@ from backend.sync.windows import split_date_windows
 GARMIN_AUTOMATIC_SYNC_DAYS = 2
 # An app start queues the full refresh only when the last success is older (#4765).
 STARTUP_REFRESH_AFTER = timedelta(hours=2)
+# Refreshes the athlete asks for read everything, SDK included (#4765); the
+# observer's trigger classes for the manual button and a Coach request.
+EXPLICIT_TRIGGERS = frozenset({"manual", "chat"})
 
 GARMIN_SYNC_LOCK = threading.Lock()
 
@@ -243,6 +246,11 @@ def _wellness_hooks(
             WELLNESS_BACKFILL_PREFIX + source
         ),
     )
+
+
+def _athlete_asked() -> bool:
+    """Whether the running refresh is the athlete's own (manual or Coach, #4765)."""
+    return (operation_context() or {}).get("trigger") in EXPLICIT_TRIGGERS
 
 
 def _garmin_tokenstore_present(config: Config, garmin_tokens: Any | None) -> bool:
@@ -1660,12 +1668,15 @@ class GarminSyncService:
         # The first current refresh of a local day, whoever starts it, reconciles
         # the recent window and reads the slowly changing metrics. Later runs read
         # them after a new activity or a failed source; historical windows never.
+        # The SDK-only reads follow the same rule, and the athlete's own refresh
+        # (manual or Coach) reads them too (#4765).
         reconcile = end_date is None and self._payload_service.daily_metrics_due()
         if reconcile:
             days = max(days, GARMIN_RECONCILIATION_DAYS)
         daily_metrics = (
             end_date is not None
             or reconcile
+            or _athlete_asked()
             or self._payload_service.daily_metrics_retry_due()
         )
         payload, windows, source, historical_cursor = self._source.read(

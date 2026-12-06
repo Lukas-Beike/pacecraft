@@ -294,11 +294,54 @@ def _keep_daily_read_window(
         provider_sync["daily_read_window"] = kept
 
 
-def _daily_metrics_retry_due(state: dict[str, Any]) -> bool:
+DAILY_METRICS_RETRIES_PER_DAY = 3
+
+
+def _daily_metrics_retry_due(state: dict[str, Any], today: date) -> bool:
+    """A failed daily source is read again: at its ladder step after a rate limit,
+    and after any other error hourly at most three times a day, then next morning
+    (#4765)."""
     provider_sync = state.get("provider_sync")
-    return isinstance(provider_sync, dict) and bool(
-        provider_sync.get("daily_metrics_retry")
+    if not isinstance(provider_sync, dict) or not provider_sync.get(
+        "daily_metrics_retry"
+    ):
+        return False
+    return not provider_sync.get("daily_metrics_retry_other") or (
+        _retries_used(provider_sync, today) < DAILY_METRICS_RETRIES_PER_DAY
     )
+
+
+def _retries_used(provider_sync: dict[str, Any], today: date) -> int:
+    attempts = provider_sync.get("daily_metrics_attempts")
+    if isinstance(attempts, dict) and attempts.get("on") == today.isoformat():
+        return int(attempts.get("count") or 0)
+    return 0
+
+
+def _keep_daily_state(
+    provider_sync: dict[str, Any], previous_sync: dict[str, Any], today: date
+) -> None:
+    """A run that skips the daily metrics keeps the day they were last read, the
+    sources still waiting for a retry and the retries used; one that reads them
+    counts the same-day retry it is after another error (#4765)."""
+    if "daily_metrics_on" not in provider_sync:
+        for key in (
+            "daily_metrics_on",
+            "daily_metrics_retry",
+            "daily_metrics_retry_other",
+            "daily_metrics_attempts",
+        ):
+            if previous_sync.get(key):
+                provider_sync[key] = previous_sync[key]
+        return
+    day = today.isoformat()
+    retried = previous_sync.get("daily_metrics_on") == day and previous_sync.get(
+        "daily_metrics_retry_other"
+    )
+    provider_sync["daily_metrics_attempts"] = {
+        "on": day,
+        "count": _retries_used(previous_sync, today) + (1 if retried else 0),
+    }
 
 
 class GarminPayloadService:
@@ -383,7 +426,7 @@ class GarminPayloadService:
 
     def daily_metrics_retry_due(self) -> bool:
         """Return whether a daily metric source failed on its last read."""
-        return _daily_metrics_retry_due(self.state())
+        return _daily_metrics_retry_due(self.state(), self._local_today())
 
     def known_activity_ids(self, days: int) -> frozenset[str]:
         """Return the stored Garmin activity IDs of the last ``days`` local days."""
@@ -518,10 +561,8 @@ class GarminPayloadService:
         # Runs that skip the daily metrics keep the day they were last read
         # and the sources still waiting for a retry.
         previous_sync = previous.get("provider_sync")
-        if "daily_metrics_on" not in provider_sync and isinstance(previous_sync, dict):
-            for key in ("daily_metrics_on", "daily_metrics_retry"):
-                if previous_sync.get(key):
-                    provider_sync[key] = previous_sync[key]
+        if isinstance(previous_sync, dict):
+            _keep_daily_state(provider_sync, previous_sync, today)
         # A run that did not read the watch's last upload keeps the stored time (#2807).
         if "device_synced_at" not in provider_sync and isinstance(previous_sync, dict):
             provider_sync.update(

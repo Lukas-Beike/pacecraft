@@ -31,6 +31,8 @@ from backend.sync.garmin import (
     GARMIN_CAPABILITY_FAILURE_LIMIT,
     GarminFixtureLoader,
     GarminSyncStateService,
+    _daily_metrics_retry_due,
+    _keep_daily_state,
     collection_complete,
     merge_sources,
     normalize_fixture_sleep_dates,
@@ -281,6 +283,43 @@ class GarminSleepDateNormalizationTests(unittest.TestCase):
 
 
 class GarminMergeTests(unittest.TestCase):
+    def test_a_failed_daily_source_is_retried_at_most_three_times_after_another_error(
+        self,
+    ):
+        # #4765: a rate limit waits for its ladder step; any other error is retried
+        # hourly, three times a day, then the next morning.
+        today = date(2026, 9, 20)
+        day = today.isoformat()
+        state = {"provider_sync": {"daily_metrics_retry": ["readiness"]}}
+        self.assertTrue(_daily_metrics_retry_due(state, today))
+        sync = state["provider_sync"]
+        sync["daily_metrics_retry_other"] = True
+        self.assertTrue(_daily_metrics_retry_due(state, today))
+        sync["daily_metrics_attempts"] = {"on": day, "count": 3}
+        self.assertFalse(_daily_metrics_retry_due(state, today))
+        # A rate-limited source has no cap, and the next day starts again.
+        sync["daily_metrics_retry_other"] = False
+        self.assertTrue(_daily_metrics_retry_due(state, today))
+        sync["daily_metrics_retry_other"] = True
+        self.assertTrue(_daily_metrics_retry_due(state, today + timedelta(days=1)))
+        self.assertFalse(_daily_metrics_retry_due({}, today))
+
+        # A same-day re-read after such an error counts as one retry.
+        previous = {
+            "daily_metrics_on": day,
+            "daily_metrics_retry": ["readiness"],
+            "daily_metrics_retry_other": True,
+            "daily_metrics_attempts": {"on": day, "count": 1},
+        }
+        run = {"daily_metrics_on": day}
+        _keep_daily_state(run, previous, today)
+        self.assertEqual(run["daily_metrics_attempts"], {"on": day, "count": 2})
+        morning = {"daily_metrics_on": day}
+        _keep_daily_state(
+            morning, {**previous, "daily_metrics_on": "2026-09-19"}, today
+        )
+        self.assertEqual(morning["daily_metrics_attempts"], {"on": day, "count": 1})
+
     def test_merge_freshness_collections_metrics_morning_and_start(self):
         previous = {
             "source_freshness": {

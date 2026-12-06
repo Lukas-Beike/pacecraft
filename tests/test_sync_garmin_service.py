@@ -398,6 +398,17 @@ class GarminSyncServiceTests(unittest.TestCase):
         )
         self.assertEqual(self.remote.daily_metrics, (True, None))
 
+        # The athlete's own refresh (manual, Coach) reads the SDK-only parts too (#4765).
+        for trigger, daily in (("manual", True), ("chat", True), ("background", False)):
+            with patch(
+                "backend.sync.garmin_service.operation_context",
+                return_value={"trigger": trigger},
+            ):
+                self.make_service(
+                    payload=_PayloadService(daily_metrics_due=False)
+                ).sync(days=2)
+            self.assertEqual(self.remote.daily_metrics[0], daily, trigger)
+
     def test_body_battery_reconciles_the_recent_week_once_per_local_day(self):
         self.make_service(payload=_PayloadService(body_battery_due=True)).sync(days=2)
         self.assertEqual(self.remote.body_battery_days, 7)
