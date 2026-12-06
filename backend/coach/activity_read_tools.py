@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 import re
+import threading
+from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Final
@@ -85,6 +88,9 @@ _LIST_OMITTED_KEYS: Final = frozenset(
 START_TIME_TOLERANCE_MIN: Final = 30
 # The route visits the Coach reads with a session: it and the ones before it (#3763).
 ROUTE_HISTORY_VISITS: Final = 6
+
+# Reports kept for the session details: a report is a few kilobytes of checks (#4623).
+REPORT_CACHE_SIZE: Final = 64
 # Without a date the newest session of this many days is analysed.
 NEWEST_SESSION_DAYS: Final = 30
 # Sessions offered back when a reference is not unique.
@@ -385,6 +391,11 @@ class CoachActivityReadToolService:
         self._energy_before = energy_before
         # The live clock, for whether a session's weather is due yet (#4136).
         self._now = now or (lambda: datetime.now(UTC))
+        # The reports built for the session details, by session, commit and day (#4623).
+        self._reports: OrderedDict[tuple[str, int, date], dict[str, Any]] = (
+            OrderedDict()
+        )
+        self._reports_lock = threading.Lock()
 
     def execute(self, name: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
         if name == "read_training_records":
@@ -494,13 +505,30 @@ class CoachActivityReadToolService:
         document and the tool share one computation (#4606); None for a session
         the report does not cover.
         """
+        # The same session at the same commit and day builds the same report: opening it again reads nothing (#4623).
+        key = (str(activity_id), self._activity_read.revision(), self._today())
+        with self._reports_lock:
+            kept = self._reports.get(key)
+            if kept is not None:
+                self._reports.move_to_end(key)
+        if kept is not None:
+            return copy.deepcopy(kept)
         # The report never reads the validation block, whose performance inputs took most of a detail read (#3017).
         # Without the validation, but with the recovery values its night-before check reads.
         result, _ = self._tool_context(
             self._read_detail(activity_id, validation=False, with_recovery=True)
         )
         report = result.get("session_report")
-        return report if isinstance(report, dict) else None
+        if not isinstance(report, dict):
+            return None
+        # A weather still due changes with the clock, not with a commit: that report is not kept.
+        weather = result.get("weather")
+        if not (isinstance(weather, dict) and weather.get("status") == "pending"):
+            with self._reports_lock:
+                self._reports[key] = copy.deepcopy(report)
+                while len(self._reports) > REPORT_CACHE_SIZE:
+                    self._reports.popitem(last=False)
+        return report
 
     def _tool_context(self, detail: dict[str, Any]) -> tuple[dict[str, Any], Any]:
         """The detail as the tool returns it: its planned units, checks and
