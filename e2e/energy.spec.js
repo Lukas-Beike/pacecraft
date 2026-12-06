@@ -3,6 +3,14 @@ const { test, expect } = require("@playwright/test");
 // Playwright's messages for a request whose page went away (#3449).
 const GONE = /Response has been disposed|Target page, context or browser has been closed/;
 
+// The source of the usage card stands in its info text, not as a line under the rows (athlete decision, #4723).
+async function expectSource(scope, text) {
+  await expect(scope.locator(".energy-source")).toHaveCount(0);
+  const open = scope.getByRole("button", { name: "Energieverbrauch: Informationen" }).first();
+  if ((await open.getAttribute("aria-expanded")) !== "true") await open.click();
+  await expect(scope.getByRole("note").filter({ hasText: "Quelle:" })).toContainText(text);
+}
+
 // The read is shaped here (the values come from the method tests); `shape` gets it and the diary day.
 // A read still in flight when its page goes away needs no answer (#4115, as #3449); any other error fails.
 async function shapeEnergy(page, shape) {
@@ -47,13 +55,13 @@ test("@responsive the diary shows Offene Kalorien and the outlined source's part
   const card = page.locator("#nutritionEnergy [data-energy]");
   await expect(card.locator(".energy-goal > p")).toHaveText("Offene Kalorien1.020 kcal");
   await expect(card.locator(".energy-goal progress")).toHaveAttribute("max", "2420");
-  await expect(card.locator(".energy-goal-items li")).toHaveText(["gegessen 1.400", "Ziel heute 2.420 (300 Defizit)"]);
+  await expect(card.locator(".energy-goal-items li")).toHaveText(["gegessen 1.400", "Ziel heute 2.420 · Defizit 300"]);
   await expect(card.locator(".energy-usage h3")).toHaveText("Verbrauch heute (Stand jetzt)");
   await expect(card.locator(".energy-split [data-part]")).toHaveCount(5);
   await expect(card.locator(".energy-parts li")).toHaveText([
     // #3719: Schritte & Treppen and Verdauung show the number only; the "i" names the time and the estimate.
     // #3723: the provisional learned everyday is named so and in the total, 1.700 + 250 + 220 + 350 + 200.
-    "Ruhe1.700", "Schritte & Treppen250", "Übriger Alltag (vorläufig)+220", "Sport350 (Kraft RPE 8, MET 5)", "Verdauung200", /^Tag gesamt2\.720/,
+    "Ruhe1.700", "Schritte & Treppen250", "Übriger Alltag+220", "Sport350 (Kraft RPE 8, MET 5)", "Verdauung200", /^Tag gesamt2\.720/,
   ]);
   // #3478: the day total with its low–high span on one line below it, and no "±" left in the energy views.
   const shown = card.locator(".energy-total .energy-span [aria-hidden]");
@@ -65,8 +73,8 @@ test("@responsive the diary shows Offene Kalorien and the outlined source's part
     return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
   });
   expect(spanLines).toBe(1);
-  await expect(card.locator(".energy-source")).toHaveText("Quelle: Cunningham mit übrigem Alltag");
-  // The row already names it "vorläufig", so no learned line follows (#3723).
+  await expectSource(card, "Quelle: Cunningham mit übrigem Alltag");
+  // The info text names it "vorläufig", so no learned line follows (#3723, #4723).
   await expect(card.locator(".energy-learned")).toHaveCount(0);
   // For the PR's screenshot review (#3723).
   await card.screenshot({ path: test.info().outputPath("Tagebuch-vorlaeufig.png") });
@@ -125,7 +133,7 @@ test("@responsive the learned Übriger Alltag is taken over with a receipt and u
   const card = page.locator("#nutritionEnergy [data-energy]");
   const offered = card.locator("[data-learned='offered']");
   await expect(offered).toContainText("Übriger Alltag aus 4 Fenstern");
-  await expect(card.locator(".energy-parts [data-part='learned']")).toHaveText("Übriger Alltag (vorläufig)+480");
+  await expect(card.locator(".energy-parts [data-part='learned']")).toHaveText("Übriger Alltag+480");
   // "Noch nicht" stores nothing and hides the buttons for this view (Gitar on #3637).
   await offered.getByRole("button", { name: "Noch nicht" }).click();
   await expect(card.locator("[data-learned='offered'] button")).toHaveCount(0);
@@ -137,10 +145,10 @@ test("@responsive the learned Übriger Alltag is taken over with a receipt and u
   await expect(card.locator("[data-learned='checked']")).toContainText("übernommen am");
   await expect(card.locator(".energy-split [data-part='learned']")).toHaveCount(1);
   await expect(card.locator(".energy-parts [data-part='learned']")).toHaveText("Übriger Alltag+480");
-  await expect(card.locator(".energy-source")).toHaveText("Quelle: Katch-McArdle mit übrigem Alltag");
+  await expectSource(card, "Quelle: Katch-McArdle mit übrigem Alltag");
   await page.locator("#toast").getByRole("button", { name: "Rückgängig" }).click();
   await expect(card.locator("[data-learned='offered']")).toBeVisible();
-  await expect(card.locator(".energy-parts [data-part='learned']")).toHaveText("Übriger Alltag (vorläufig)+480");
+  await expect(card.locator(".energy-parts [data-part='learned']")).toHaveText("Übriger Alltag+480");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
 });
 
@@ -189,7 +197,7 @@ test("@responsive the wearable as outlined source names its label and its parts"
   const card = page.locator("#nutritionEnergy [data-energy]");
   await expect(card.locator(".energy-usage h3")).toHaveText("Verbrauch");
   await expect(card.locator(".energy-parts li")).toHaveText(["Ruhe1.745", "Schritte & Treppen610", "Sport765", "Verdauung–", "Tag gesamt2.720"]);
-  await expect(card.locator(".energy-source")).toHaveText("Quelle: Garmin Connect");
+  await expectSource(card, "Quelle: Garmin Connect");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
 });
 
@@ -201,7 +209,7 @@ test("@responsive the early-morning card totals its rest and names the parts wit
   await page.goto("/#nutrition/diary");
   const card = page.locator("#nutritionEnergy [data-energy]");
   await expect(card.locator(".energy-parts li")).toHaveText(["Ruhe1.800", "Schritte & Treppennoch keine Daten", "Sportnoch keine Daten", "Verdauungnoch keine Daten", /^Tag gesamt1\.800/]);
-  await expect(card.locator(".energy-source")).toHaveText("Quelle: Katch-McArdle");
+  await expectSource(card, "Quelle: Katch-McArdle");
   await expect(card.locator(".energy-goal")).toHaveText("Ziel festlegen");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
 });
@@ -320,7 +328,7 @@ for (const theme of ["light", "dark"]) {
     });
     // One linear scale: the ring sits (3948 - 3768) / (3930 - 3768) of the way from Katch's dot to Cunningham's.
     expect(ring.learned - ring.raw).toBeCloseTo(((3948 - 3768) / (3930 - 3768)) * (ring.cunningham - ring.raw), 0);
-    await expect(card.locator("[data-energy-fit-legend]")).toHaveText("Formel alleinmit Alltag (vorläufig)");
+    await expect(card.locator("[data-energy-fit-legend]")).toHaveText("Formel alleinmit Alltag");
     // At the project's own width first, for the PR's screenshot review (#3723).
     if (theme === "light") await card.screenshot({ path: test.info().outputPath("Fit-project-width.png") });
     // At 360 px a row's value stays right of its lane and inside the card.
@@ -345,7 +353,7 @@ for (const theme of ["light", "dark"]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
     // The diary's card takes the server's outlined source, the nearest one while none is distinguishable.
     await page.goto("/#nutrition/diary");
-    await expect(page.locator("#nutritionEnergy .energy-source")).toHaveText(/^Quelle: (?!Katch|Cunningham).+/);
+    await expectSource(page.locator("#nutritionEnergy"), /Quelle: (?!Katch|Cunningham)\S/);
     await expect(page.locator("#nutritionEnergy")).not.toContainText("passt am besten");
     // The day's totals render after the card and push it down; a capture taken before shows the
     // macro cards in its place, without an error to retry on (#3736). So it waits for the day to
@@ -555,7 +563,7 @@ test("@responsive the energy goal is set from the diary and priced there", async
       await expect(strip).toHaveText("Noch kein Tagesverbrauch für dein Ziel");
     } else {
       await expect(strip.locator("p")).toContainText("Offene Kalorien");
-      await expect(strip.locator("li").last()).toHaveText(/^Ziel heute [\d.]+ \(500 Defizit\)$/);
+      await expect(strip.locator("li").last()).toHaveText(/^Ziel heute [\d.]+ · Defizit 500$/);
       await expect(strip.locator("progress")).toBeVisible();
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();

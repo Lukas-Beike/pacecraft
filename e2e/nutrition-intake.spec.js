@@ -19,7 +19,7 @@ test("@responsive nutrition overview shows consumed sugar and salt with honest m
   mode = "partial";
   await page.reload();
   await expect(line).toContainText("Zucker 6,2 g · Ballaststoffe 1,5 g · Salz nicht erfasst");
-  await expect(line.locator(".nutrition-minor-partial")).toHaveText("unvollständig");
+  await expect(line.locator(".nutrition-minor-partial")).toHaveText("nur erfasste Einträge");
   await expect(line.locator("strong.value-missing")).toHaveCount(1);
   await expect(line.locator("strong.value-missing")).toHaveText("nicht erfasst");
   mode = "empty";
