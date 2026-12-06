@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const VIEWS = ["coach", "plan", "analysis", "nutrition", "more"];
+export const VIEWS = ["plan", "analysis", "nutrition", "more"];
 export const WIDTHS = { phone: { width: 412, height: 915 }, desktop: { width: 1280, height: 900 } };
 
 // The password file is only read: the temp directory or the folder where a T3
@@ -136,9 +136,8 @@ export function compareLines(current, previous) {
   // A step that passed before and is skipped now lost its data or its function: a finding, whatever the reason.
   for (const [key, step] of Object.entries(current.steps || {})) {
     const before = previous.steps?.[key];
-    // A release skip (an older release, e.g. after a rollback) lost nothing (#3886), nor did a step of the
-    // in-app Coach while it is switched off (#4404).
-    if (before?.status === "ok" && step.status === "skip" && !step.release && !step.coachOff) lines.push(`FAIL step ${key} passed in the previous walk, skipped now (${step.why})`);
+    // A release skip (an older release, e.g. after a rollback) lost nothing (#3886).
+    if (before?.status === "ok" && step.status === "skip" && !step.release) lines.push(`FAIL step ${key} passed in the previous walk, skipped now (${step.why})`);
     else if (before?.status === "ok" && step.status === "ok") lines.push(`info step ${key} ${step.ms} ms (was ${before.ms} ms)`);
   }
   if (previous.measure !== current.measure) {
@@ -299,7 +298,6 @@ const detail = (name, covers, ready, kind, extra) => ({ view: "plan", name, cove
 // What an optional step's skip names when the page still loads its data (#4348); its own fallback label follows.
 const STILL_LOADING = ["still loading", ".panel.active .loading-state"];
 export const STEPS = [
-  { view: "coach", name: "Coach: Verlauf", covers: "Coach history", coach: true, ready: "#messages [data-message-id]", kind: "text" },
   // The week review left Analyse for a card under the selected week (#3298). It is the first calendar
   // step, while the calendar still shows today; later steps select other weeks and days. A running
   // week without any data yet (no plan, session, recovery value or check-in, early on a Monday) has
@@ -394,9 +392,6 @@ export const STEPS = [
   { view: "more", name: "Mehr: Wettkämpfe senden", covers: "#3838 competition send button", since: "2.2.12", pre: [tab("more", "connections")], opens: ["#connection-intervals > summary"], ready: "#competitionSendButton", kind: "text", optional: true, saw: [STILL_LOADING, ["no competition send button", null]] },
   // The App tab: colour scheme and the push row (#3914); the walk never presses "Benachrichtigungen aktivieren".
   { view: "more", name: "Mehr: App", covers: "#3914 App tab and push notifications", since: "2.2.15", pre: [tab("more", "app")], ready: "#notificationSettings #notificationStatus", kind: "text" },
-  // Read-only: the walk checks that the switch is there, it never toggles it (#4274).
-  { view: "more", name: "Mehr: Morgen-Check-in automatisch", covers: "#4274 automatic morning check-in", since: "2.2.38", coach: true, pre: [tab("more", "app")], ready: "#coachAutomaticTurns label.chip > span", kind: "text" },
-  { view: "more", name: "Mehr: Einheiten automatisch analysieren", covers: "#4275 automatic session analysis", since: "2.2.39", coach: true, pre: [tab("more", "app")], ready: '#coachAutomaticTurns input[data-automatic-turn="sessions"] + span', kind: "text" },
   // Read-only: the walk checks that the history section is there, it opens none and undoes nothing (#3954).
   { view: "more", name: "Mehr: Verlauf der Änderungen", covers: "#3954 change history", pre: [tab("more", "operations")], ready: "#changeHistorySection > summary", kind: "text" },
   { view: "more", name: "Mehr: Betrieb, Änderungen", covers: "#2908 changelog", pre: [tab("more", "operations")], ready: ".release-changelog > ul > li, .release-changelog > .release-technical > summary", kind: "text", optional: true, saw: [STILL_LOADING, ["no changelog entry", null]] },
@@ -595,30 +590,6 @@ export function releaseSkip(step, running) {
   return null;
 }
 
-// While the in-app Coach is off (IN_APP_COACH, #4404) its view and its steps are not walked; the app
-// redirects #coach to the Kalender. `coachOn` is the state's coach.in_app: a release without it runs the Coach.
-export function walkViews(coachOn) {
-  return coachOn === false ? VIEWS.filter((view) => view !== "coach") : VIEWS;
-}
-
-// The skip outcome for a step of the in-app Coach while it is off, else null (the step runs).
-export function coachSkip(step, coachOn) {
-  return coachOn === false && (step.coach || step.view === "coach") ? { status: "skip", ms: 0, why: "coach off", coachOff: true } : null;
-}
-
-// The skipped outcome of every step of a view the walk leaves out, keyed like the walked steps.
-export function unwalkedSteps(width, coachOn) {
-  const walked = walkViews(coachOn);
-  return Object.fromEntries(STEPS.filter((step) => !walked.includes(step.view)).map((step) => [`${width} ${step.name}`, { ...coachSkip(step, coachOn), covers: step.covers }]));
-}
-
-// coach.in_app of the loaded app state; null when the state does not load or does not say.
-async function coachRunning(page) {
-  await page.waitForFunction("typeof state !== 'undefined' && Boolean(state.data)", null, { timeout: 30000 }).catch(() => null);
-  const value = await page.evaluate(() => (typeof state === "undefined" ? null : state.data?.coach?.in_app)).catch(() => null);
-  return typeof value === "boolean" ? value : null;
-}
-
 // The running release, from the diagnostics the logged-in walk may read; null when unreadable.
 async function runningVersion(page) {
   const version = await page.request.get("/api/diagnostics").then((response) => (response.ok() ? response.json() : null)).then((report) => report?.app?.version).catch(() => null);
@@ -650,7 +621,7 @@ export async function requireDeployedCheckout(page, deployed) {
 export const RETRY_WAIT_MS = 20000;
 export async function retriedStep(run, before, wait) {
   const first = await run();
-  if (first.status !== "skip" || first.release || first.coachOff || before?.status !== "ok") return first;
+  if (first.status !== "skip" || first.release || before?.status !== "ok") return first;
   await wait(RETRY_WAIT_MS);
   return { ...(await run()), retried: first.why };
 }
@@ -720,11 +691,9 @@ async function walk({ chromium, url, password, outDir, earlier = {} }) {
       result.version ??= await runningVersion(page);
       await requireDeployedCheckout(page, result.version);
       result.curves ??= await waitForCurves(page);
-      result.coach ??= await coachRunning(page);
       let counted = errors.length;
       const shot = async (label) => writeFresh(outDir, `${name}-${label}.png`, await page.screenshot({ fullPage: false }));
-      Object.assign(result.steps, unwalkedSteps(name, result.coach));
-      for (const route of walkViews(result.coach)) {
+      for (const route of VIEWS) {
         stage = `${name} view ${route}`;
         const view = await rendered(page, route, open);
         result.loadMs[`${name} ${route}`] = view.ms;
@@ -734,7 +703,7 @@ async function walk({ chromium, url, password, outDir, earlier = {} }) {
         for (const step of STEPS.filter((item) => item.view === route)) {
           const key = `${name} ${step.name}`;
           stage = `${name} step ${step.name}`;
-          const run = async () => releaseSkip(step, result.version) ?? coachSkip(step, result.coach) ?? runStep(page, step);
+          const run = async () => releaseSkip(step, result.version) ?? runStep(page, step);
           result.steps[key] = { ...(await retriedStep(run, earlier[key], pause)), covers: step.covers };
         }
         stage = `${name} calendar`;

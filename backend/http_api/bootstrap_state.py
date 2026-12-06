@@ -8,7 +8,6 @@ from typing import Any
 
 from backend.canonical.public_metrics import neutral_calendar_state
 from backend.canonical.vocabulary import ProviderId
-from backend.coach.receipt_reads import monthly_turn_usage
 from backend.config import Config
 from backend.db.manager import DatabaseManager
 from backend.provider_credentials import WAHOO_TOKENS_KEY, garmin_tokens_connected
@@ -37,7 +36,6 @@ class PublicBootstrapDependencies:
     garmin_sync_service: Callable[[], Any]
     sync_job_queue_service: Callable[[], Any]
     state_version_service: Callable[[], Any]
-    coach_message_service: Callable[[], Any]
     local_calendar_events: Callable[..., Any]
     planning_state: Callable[..., Any]
     adaptive_replan_preview_service: Callable[[], Any]
@@ -52,16 +50,10 @@ class PublicBootstrapDependencies:
     sync_public_state_service: Callable[[], Any]
     sync_period_defaults: dict[str, int]
     all_sync_days: int
-    settings: Any
     local_date: Callable[[], Any]
-    morning_checkin_state_service: Callable[[], Any]
-    coach_quick_actions_service: Callable[[], Any]
-    provider_state_service: Callable[[], Any]
     provider_credentials: Callable[[], Any] | None = None
     # Stale-threshold warning for the status strip; null in the bootstrap when none.
     threshold_warnings: Callable[[], dict[str, Any] | None] = lambda: None
-    # Answers and tokens per model of a month's Coach turns, read in the transaction.
-    coach_usage_reader: Callable[[Any, Any, str], dict[str, Any]] = monthly_turn_usage
 
 
 class PublicBootstrapService:
@@ -96,23 +88,9 @@ class PublicBootstrapService:
             )
             jobs = deps.sync_job_queue_service().list()
             state_version_values = deps.state_version_service().versions()
-            provider = deps.settings.selected_provider()
-            provider_state = deps.provider_state_service()
-            summaries = {
-                name: provider_state.summary(name) for name in ("openai", "anthropic")
-            }
             state = {
                 "state_versions": state_version_values,
                 "app": {"name": deps.app_name, "version": deps.app_version},
-                # While the in-app Coach is off its conversation stays stored but
-                # unread; the model settings stay inert and hidden (#4404).
-                "coach": {"in_app": deps.config.in_app_coach},
-                "messages": (
-                    deps.coach_message_service().list(limit=100)
-                    if deps.config.in_app_coach
-                    else []
-                ),
-                "messages_next_cursor": None,
                 "library": [],
                 "activities": [],
                 "planned": local_planned,
@@ -208,25 +186,7 @@ class PublicBootstrapService:
                         for provider_id in DEFAULT_PROVIDER_REGISTRY.sync_period_defaults()
                     },
                 },
-                "morning_checkin": deps.morning_checkin_state_service().state(),
-                "coach_quick_actions": deps.coach_quick_actions_service().state(),
-                "model": {
-                    "selected": deps.settings.selected_model(),
-                    "provider": provider,
-                    "options": deps.settings.available_model_options(),
-                    "tasks": deps.settings.task_settings(),
-                    "automatic_turns": deps.settings.automatic_turns(),
-                },
-                "service_tier": deps.settings.service_tier_state(),
-                "thinking_level": {
-                    "selected": deps.settings.selected_thinking_level(),
-                    "options": deps.settings.available_thinking_level_options(),
-                },
                 "configured": {
-                    "openai": bool(deps.config.openai_api_key),
-                    "anthropic": bool(deps.config.anthropic_api_key),
-                    # The selected model's provider has its key.
-                    "coach": deps.settings.coach_ready(),
                     ProviderId.INTERVALS.value: bool(deps.config.intervals_api_key),
                     "weather": bool(
                         deps.profile_service().get().get("weather_location")
@@ -242,14 +202,6 @@ class PublicBootstrapService:
                     if deps.provider_credentials is not None
                     else None
                 ),
-                "usage": summaries[provider],
-                "usage_month": deps.coach_usage_reader(
-                    db, deps.local_date(), profile.get("timezone")
-                ),
-                "provider_status": {
-                    name: summary.get("status") or {}
-                    for name, summary in summaries.items()
-                },
             }
             # Always present, so a cleared warning also clears on a client that merges bootstraps.
             state["threshold_warnings"] = deps.threshold_warnings() or None

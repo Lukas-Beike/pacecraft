@@ -3,9 +3,8 @@ import re
 import unittest
 
 from backend.coach.authorization import request_target_enum
-from backend.coach.dialogue import INSTRUCTIONS
 from backend.coach.playbooks import _TASKS, nutrition_playbook, playbook_for
-from backend.coach.prompt import COACH_PROMPT
+from backend.coach.prompt import COACH_PROMPT, INSTRUCTIONS
 
 EXPECTED_SHA256 = "c9dde30c29983d4dc511759af86aece92dd169bb8ae2bba3eb9479e209c3cc92"
 

@@ -26,7 +26,6 @@ from server_test_support import (
 )
 from support import dispatch_route, store_garmin_activities
 
-from backend.coach import streams as coach_streams
 from backend.errors import AppError, public_error_contract
 from backend.http_api import auth as http_auth
 from backend.http_api import response_transport, responses
@@ -283,87 +282,6 @@ class ServerHttpTests(ServerTestCase):
             self.assertEqual(403, post(cookie))
             self.assertEqual(503, post({**cookie, "X-CSRF-Token": "csrf"}))
         self.assertEqual([], called)
-
-    def test_the_coach_routes_answer_409_while_the_in_app_coach_is_off(self):
-        # #4404: after the session and CSRF checks, every Coach and model-setting
-        # route and a model credential field refuse; the rest is unchanged.
-        server.CONFIG_HOLDER.value = replace(
-            server.CONFIG_HOLDER.value, in_app_coach=False
-        )
-        self.addCleanup(
-            setattr,
-            server.CONFIG_HOLDER,
-            "value",
-            replace(server.CONFIG_HOLDER.value, in_app_coach=True),
-        )
-        httpd = ThreadingHTTPServer(
-            ("127.0.0.1", 0), server.HTTP_API.request_handler_class()
-        )
-        self.addCleanup(httpd.server_close)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
-        self.addCleanup(httpd.shutdown)
-        auth = http_auth.SessionAuthService(
-            server.database_manager(),
-            replace(server.CONFIG_HOLDER.value, app_password="synthetic-password-123"),
-            True,
-            RateLimiter(),
-        )
-        session = {
-            "Cookie": f"{http_auth.SESSION_COOKIE}={create_test_session(server)}"
-        }
-
-        def send(method, path, headers, body=None):
-            connection = http.client.HTTPConnection(
-                "127.0.0.1", httpd.server_address[1], timeout=10
-            )
-            connection.request(method, path, body=body, headers=headers)
-            response = connection.getresponse()
-            payload = json.loads(response.read() or b"null")
-            connection.close()
-            return response.status, payload
-
-        writing = {
-            **session,
-            "X-CSRF-Token": "csrf",
-            "Content-Type": "application/json",
-        }
-        with server.database_manager().unit_of_work() as db:
-            db.execute(
-                "INSERT INTO messages(role, content, created_at) "
-                "VALUES ('user', 'synthetic', '2026-11-30T08:00:00Z')"
-            )
-        with patch.object(server, "get_session_auth_service", return_value=auth):
-            for path in ("/api/chat/history", "/api/chat/status"):
-                with self.subTest(path):
-                    self.assertEqual(401, send("GET", path, {})[0])
-                    status, payload = send("GET", path, session)
-                    self.assertEqual((409, "coach_off"), (status, payload["reason"]))
-            for method, path in (
-                ("POST", "/api/chat/stream"),
-                ("POST", "/api/chat/reset"),
-                ("POST", "/api/coach/actions/confirm"),
-                ("PUT", "/api/settings/model"),
-                ("PUT", "/api/settings/automatic-turns"),
-            ):
-                with self.subTest(path):
-                    self.assertEqual(403, send(method, path, session, b"{}")[0])
-                    status, payload = send(method, path, writing, b"{}")
-                    self.assertEqual((409, "coach_off"), (status, payload["reason"]))
-            status, payload = send(
-                "PUT",
-                "/api/settings/credentials",
-                writing,
-                json.dumps({"openai_api_key": "sk-synthetic"}).encode(),
-            )
-            self.assertEqual((409, "coach_off"), (status, payload["reason"]))
-            self.assertEqual(200, send("GET", "/api/change-history", session)[0])
-            status, state = send("GET", "/api/bootstrap", session)
-        self.assertEqual(200, status)
-        self.assertEqual(({"in_app": False}, []), (state["coach"], state["messages"]))
-        with server.database_manager().reader() as db:
-            self.assertEqual(
-                1, db.execute("SELECT COUNT(*) AS n FROM messages").fetchone()["n"]
-            )
 
     def test_app_error_handler_logs_redacted_event_for_each_method(self):
         for method in ("GET", "POST", "PUT"):
@@ -711,15 +629,6 @@ class ServerHttpTests(ServerTestCase):
         auth.logout_user(Handler(f"ic_session={token}"))
         self.assertIsNone(auth.authenticated_session(Handler(f"ic_session={token}")))
 
-    def test_public_states_keep_empty_usage_when_openai_is_not_configured(self):
-        config = replace(server.CONFIG_HOLDER.value, openai_api_key="")
-        with patch.object(server.CONFIG_HOLDER, "value", config):
-            bootstrap = server.PUBLIC_STATE.bootstrap_service().read()
-
-        self.assertEqual(bootstrap["usage"]["requests"], 0)
-        self.assertEqual(bootstrap["usage"]["status"], {})
-        self.assertEqual(bootstrap["usage"]["rate_limits"], {})
-
     def test_public_state_exposes_daily_planning_context(self):
         today = server.ATHLETE_CLOCK.now().date().isoformat()
         snapshot_seed.save_snapshot(
@@ -738,59 +647,6 @@ class ServerHttpTests(ServerTestCase):
         state = server.PUBLIC_STATE.plan_state_service().read(local_only=True)
         self.assertEqual(state["daily_planning_context"][0]["date"], today)
         self.assertEqual(state["daily_planning_context"][0]["checkin"]["motivation"], 8)
-
-    def test_chat_history_pagination_and_bounded_search_use_message_id_cursor(self):
-        for index in range(5):
-            server.APP.coach_conversation.message_service().add(
-                "user", f"searchable {index}"
-            )
-        page_service = server.HTTP_API.chat_history_page_service()
-        first = page_service.page(limit=2)
-        second = page_service.page(cursor=first["next_cursor"], limit=2)
-        page_ids = [item["id"] for item in first["messages"] + second["messages"]]
-        page_contents = [
-            item["content"] for item in first["messages"] + second["messages"]
-        ]
-        self.assertEqual(
-            set(page_contents),
-            {"searchable 1", "searchable 2", "searchable 3", "searchable 4"},
-        )
-        self.assertEqual(len(page_ids), len(set(page_ids)))
-        search = page_service.page(limit=10, search="searchable 3")
-        self.assertEqual(
-            [item["content"] for item in search["messages"]], ["searchable 3"]
-        )
-
-    def test_chat_history_search_escapes_like_metacharacters(self):
-        contents = (
-            "literal percent%marker",
-            "literal percentXmarker",
-            "literal underscore_marker",
-            "literal underscoreXmarker",
-            r"literal backslash\marker",
-            "literal backslashmarker",
-        )
-        for content in contents:
-            server.APP.coach_conversation.message_service().add("user", content)
-
-        page_service = server.HTTP_API.chat_history_page_service()
-        for search_term, expected in (
-            ("percent%marker", "literal percent%marker"),
-            ("underscore_marker", "literal underscore_marker"),
-            (r"backslash\marker", r"literal backslash\marker"),
-        ):
-            with self.subTest(search_term=search_term):
-                page = page_service.page(search=search_term)
-                self.assertEqual(
-                    [item["content"] for item in page["messages"]], [expected]
-                )
-
-    def test_chat_reset_changes_history_generation(self):
-        before = server.HTTP_API.chat_history_page_service().page()["generation"]
-        server.APP.coach_conversation.reset_service().reset()
-        self.assertNotEqual(
-            server.HTTP_API.chat_history_page_service().page()["generation"], before
-        )
 
     def test_coach_and_http_library_views_include_the_same_active_templates(self):
         with server.database_manager().unit_of_work() as db:
@@ -920,19 +776,12 @@ class ServerHttpTests(ServerTestCase):
                 ],
             },
         )
-        for index in range(500):
-            server.APP.coach_conversation.message_service().add(
-                "user", f"message {index}"
-            )
         bootstrap = server.PUBLIC_STATE.bootstrap_service().read()
         self.assertEqual(
             list(bootstrap),
             [
                 "state_versions",
                 "app",
-                "coach",
-                "messages",
-                "messages_next_cursor",
                 "library",
                 "activities",
                 "planned",
@@ -959,21 +808,12 @@ class ServerHttpTests(ServerTestCase):
                 "sync",
                 "library_sync",
                 "sync_settings",
-                "morning_checkin",
-                "coach_quick_actions",
-                "model",
-                "service_tier",
-                "thinking_level",
                 "configured",
                 "wahoo",
                 "credentials",
-                "usage",
-                "usage_month",
-                "provider_status",
                 "threshold_warnings",
             ],
         )
-        self.assertEqual(len(bootstrap["messages"]), 100)
         self.assertEqual(bootstrap["activities"], [])
         self.assertIn("activities", bootstrap["state_versions"])
         self.assertIn("garmin", bootstrap["state_versions"])
@@ -1240,99 +1080,6 @@ class ServerHttpTests(ServerTestCase):
             self.assertIsNone(
                 server.HTTP_API.route_table.match(method, "/api/transcribe")
             )
-
-    def test_background_coach_job_is_persisted_and_session_scoped(self):
-        job = server.COACH_BACKGROUND_JOBS.job_submission_service().enqueue(
-            "Erstelle einen Trainingsplan für die nächsten 2 Wochen.",
-            "turn-background-persisted",
-            "csrf-background-owner",
-            operation_id="operation-background-persisted",
-        )
-        self.assertEqual(job["status"], "queued")
-        status = server.COACH_BACKGROUND_JOBS.job_submission_service().stream_status(
-            "csrf-background-owner"
-        )
-        self.assertEqual(status["mode"], "background")
-        self.assertEqual(status["operation_id"], "operation-background-persisted")
-        self.assertEqual(
-            server.COACH_BACKGROUND_JOBS.job_submission_service().stream_status(
-                "csrf-other"
-            ),
-            {"status": "idle", "operation_id": None},
-        )
-        with server.database_manager().unit_of_work() as db:
-            command = db.execute(
-                "SELECT status, receipt FROM coach_commands WHERE client_turn_id='turn-background-persisted'"
-            ).fetchone()
-            user_message = db.execute(
-                "SELECT role, content FROM messages ORDER BY id DESC LIMIT 1"
-            ).fetchone()
-        self.assertEqual(command["status"], "queued")
-        self.assertNotIn("csrf-background-owner", command["receipt"])
-        self.assertEqual(user_message["role"], "user")
-        self.assertIn("2 Wochen", user_message["content"])
-
-    def test_background_submission_atomically_allows_only_one_active_turn_per_session(
-        self,
-    ):
-        service = server.COACH_BACKGROUND_JOBS.job_submission_service()
-        original_active = service.active
-        barrier = threading.Barrier(2)
-        results = []
-        errors = []
-
-        def synchronized_active(session_csrf_hash, operation_id=None):
-            result = original_active(session_csrf_hash, operation_id)
-            barrier.wait(timeout=5)
-            return result
-
-        def submit(client_turn_id):
-            try:
-                results.append(
-                    service.enqueue(
-                        "Erstelle eine längere Planung",
-                        client_turn_id,
-                        "csrf-background-concurrent-session",
-                        operation_id=f"operation-{client_turn_id}",
-                    )
-                )
-            except AppError as error:
-                errors.append(error)
-
-        registry = coach_streams.CHAT_STREAM_REGISTRY
-        with (
-            patch.object(service, "active", side_effect=synchronized_active),
-            patch.object(runtime_events.STATE_EVENT_BUFFER, "publish"),
-            patch.object(registry, "set_background_event"),
-            patch.object(server.COACH_JOB_WORKER.wake_event, "set"),
-        ):
-            threads = [
-                threading.Thread(target=submit, args=(turn_id,))
-                for turn_id in ("turn-background-race-a", "turn-background-race-b")
-            ]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join(timeout=10)
-
-        self.assertTrue(all(not thread.is_alive() for thread in threads))
-        self.assertEqual(len(results), 1)
-        self.assertEqual(len(errors), 1)
-        self.assertIsInstance(errors[0], AppError)
-        self.assertEqual(errors[0].reason, "chat_already_running")
-        with server.database_manager().unit_of_work() as db:
-            commands = db.execute(
-                "SELECT client_turn_id, status FROM coach_commands "
-                "WHERE client_turn_id IN (?, ?)",
-                ("turn-background-race-a", "turn-background-race-b"),
-            ).fetchall()
-            messages = db.execute(
-                "SELECT client_turn_id FROM messages WHERE client_turn_id IN (?, ?)",
-                ("turn-background-race-a", "turn-background-race-b"),
-            ).fetchall()
-        self.assertEqual(len(commands), 1)
-        self.assertEqual(commands[0]["status"], "queued")
-        self.assertEqual(len(messages), 1)
 
     def test_public_state_exposes_completed_and_planned_activity_tabs(self):
         server.PLANNING_DATA.planned_unit().create(
@@ -1635,7 +1382,7 @@ class ServerHttpTests(ServerTestCase):
             "responses",
             return_value={"output_text": "ok"},
         ) as responses:
-            result = server.APP.coach_conversation.response_transport().request(request)
+            result = server.MODEL_TRANSPORT.complete(request)
         self.assertEqual(result.text, "ok")
         responses.assert_called_once_with(request_payload(request))
 
@@ -1650,7 +1397,7 @@ class ServerHttpTests(ServerTestCase):
             "stream",
             return_value={"status": "completed"},
         ) as stream:
-            result = server.APP.coach_conversation.response_transport().stream_request(
+            result = server.MODEL_TRANSPORT.stream(
                 request, on_delta, cancel_event, on_response_id
             )
 
@@ -1709,7 +1456,7 @@ class ServerHttpTests(ServerTestCase):
                                 self.assertFalse(thread.is_alive())
                                 self.assertEqual(gate._foreground_waiting, 0)
                             self.assertIn(
-                                "usage", server.PUBLIC_STATE.bootstrap_service().read()
+                                "app", server.PUBLIC_STATE.bootstrap_service().read()
                             )
                     finally:
                         thread.join(timeout=5)

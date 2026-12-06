@@ -444,7 +444,6 @@ class DiagnosticsAndLogSecretTests(SecretFixture):
                 garmin_sync_state=SimpleNamespace(core_error_entries=list),
                 external_calendar_sync=SimpleNamespace(running=lambda: False),
                 external_calendar_reader=calendar_reader,
-                morning_checkin=SimpleNamespace(state=lambda: {"status": "waiting"}),
                 workout_library_sync_state=SimpleNamespace(summary=dict),
                 canonical_coverage=coverage,
                 recent_logs=RecentLogEntriesService(log_path, redactor, lambda: STAMP),

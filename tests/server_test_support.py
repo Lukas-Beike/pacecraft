@@ -7,11 +7,9 @@ import shutil
 import sys
 import tempfile
 import unittest
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import DEFAULT, Mock, patch
+from unittest.mock import patch
 
 from support import (
     create_test_session,  # noqa: F401 - compatibility export for tests
@@ -47,9 +45,6 @@ os.environ.update(
         "DATA_RETENTION_DAYS": "-1",
         "PORT": "8090",
         "COOKIE_SECURE": "false",
-        # The Coach suites test the in-app Coach itself; it is off by default (#4404),
-        # and test_server_http switches the live configuration off for that state.
-        "IN_APP_COACH": "on",
     }
 )
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -111,19 +106,6 @@ def _current_performance_context(snapshot=None, today=None):
             snapshot=effective_snapshot,
         ),
     )
-
-
-@contextmanager
-def patch_coach_conversation(name, new=DEFAULT, **kwargs) -> Iterator[Mock]:
-    """Replace one service of the Coach conversation owner, like patch.object.
-
-    ``server.APP`` is the one patch point: every Coach builder reads the
-    conversation owner from it when it builds a service.
-    """
-    replacement = Mock(**kwargs) if new is DEFAULT else new
-    owner = replace(server.APP.coach_conversation, **{name: replacement})
-    with patch.object(server.APP, "coach_conversation", owner):
-        yield replacement
 
 
 class ServerTestCase(unittest.TestCase):

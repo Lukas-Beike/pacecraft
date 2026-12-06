@@ -13,7 +13,6 @@ from unittest.mock import patch
 
 from support import temp_database
 
-from backend.coach.job_store import CoachJobStore
 from backend.config import load_config
 from backend.db import manager as manager_module
 from backend.db.manager import (
@@ -29,7 +28,6 @@ from backend.db.schema import (
     initialize_schema,
 )
 from backend.errors import DATABASE_BUSY_MESSAGE, DatabaseBusyError
-from backend.runtime.maintenance import MaintenanceGate
 from backend.sync.jobs import SyncJobStore
 
 
@@ -646,22 +644,15 @@ class DatabaseManagerTests(unittest.TestCase):
         self.assertEqual(manager.read_revision(), manager.write_revision)
 
     def test_idle_job_claims_leave_the_revision_alone(self):
-        # The sync and Coach workers claim about once a second; with nothing
-        # due they change no row, so the kept summaries stay (#3043).
+        # The sync worker claims about once a second; with nothing due it
+        # changes no row, so the kept summaries stay (#3043).
         manager = temp_database(self, "claims.db", schema=True, row_factory=sqlite3.Row)
         sync_jobs = SyncJobStore(
             manager, lambda: "2026-11-15T08:00:00+00:00", lambda: "job-1"
         )
-        coach_jobs = CoachJobStore(
-            lambda: manager,
-            threading.Event(),
-            MaintenanceGate(),
-            lambda: "2026-11-15T08:00:00+00:00",
-        )
         before = manager.write_revision
         for _ in range(3):
             self.assertIsNone(sync_jobs.claim())
-            self.assertIsNone(coach_jobs.claim())
         self.assertEqual(manager.write_revision, before)
 
     def test_read_snapshot_is_consistent_across_concurrent_commits(self):

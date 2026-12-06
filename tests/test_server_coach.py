@@ -1,11 +1,9 @@
 """Server integration tests for coach."""
 
 import json
-import threading
 import unittest
 import uuid
 from datetime import timedelta
-from unittest.mock import patch
 
 import snapshot_seed
 from garmin_support import read_garmin, save_garmin
@@ -13,12 +11,9 @@ from server_test_support import ServerTestCase, server
 from support import store_canonical_snapshot, store_garmin_activities
 
 from backend.coach import context as coach_context
-from backend.coach import limits as coach_limits
-from backend.coach import streams as coach_streams
 from backend.errors import AppError
 from backend.http_api import server as http_server_module
 from backend.planning import competitions as planning_competitions
-from backend.runtime import events as runtime_events
 
 
 class ServerCoachTests(ServerTestCase):
@@ -232,29 +227,8 @@ class ServerCoachTests(ServerTestCase):
             context["current_performance"]["metrics"]["run_5k_seconds"]["value"], 1320
         )
 
-    def test_context_preview_exposes_context_and_last_chat_input(self):
-        server.APP.coach_conversation.message_service().add(
-            "user", "Wie soll ich morgen trainieren?"
-        )
-        preview = server.COACH_CONTEXT.preview_service().preview()
-        self.assertIn(
-            "<coaching_rules>\nYou receive a fresh structured training snapshot",
-            preview["context_text"],
-        )
-        self.assertIn("<athlete_context>", preview["context_text"])
-        self.assertEqual(preview["chat_prompt"]["field"], "input")
-        self.assertEqual(
-            preview["chat_prompt"]["content"], "Wie soll ich morgen trainieren?"
-        )
-        self.assertIn("instructions", preview["chat_prompt"]["note"])
-
     def test_context_budget_factories_use_backend_owned_values(self):
         training = server.COACH_CONTEXT.training_context_service()
-        preview_limits = server.COACH_CONTEXT.preview_service()._limits
-        self.assertEqual(
-            server.COACH_CONTEXT.request_payload_service()._max_output_tokens,
-            coach_limits.COACH_DEFAULT_MAX_OUTPUT_TOKENS,
-        )
         expected = {
             "_local_planned_limit": coach_context.COACH_LOCAL_PLANNED_LIMIT,
             "_library_limit": coach_context.COACH_LIBRARY_LIMIT,
@@ -267,30 +241,6 @@ class ServerCoachTests(ServerTestCase):
         for attribute, value in expected.items():
             with self.subTest(attribute=attribute):
                 self.assertEqual(getattr(training, attribute), value)
-        self.assertEqual(
-            preview_limits.local_planned_limit, coach_context.COACH_LOCAL_PLANNED_LIMIT
-        )
-        self.assertEqual(
-            preview_limits.library_limit, coach_context.COACH_LIBRARY_LIMIT
-        )
-        self.assertEqual(
-            preview_limits.library_description_limit,
-            coach_context.COACH_LIBRARY_DESCRIPTION_LIMIT,
-        )
-        self.assertEqual(
-            preview_limits.section_limits, coach_context.COACH_CONTEXT_SECTION_LIMITS
-        )
-        self.assertEqual(
-            preview_limits.total_char_limit,
-            coach_context.COACH_CONTEXT_TOTAL_CHAR_LIMIT,
-        )
-        self.assertEqual(
-            preview_limits.activity_limit_per_sport,
-            coach_context.COACH_RECENT_ACTIVITIES_PER_SPORT,
-        )
-        self.assertEqual(
-            preview_limits.planned_event_limit, coach_context.COACH_PLANNED_EVENT_LIMIT
-        )
 
     def test_coach_projection_does_not_change_provider_snapshots(self):
         today = server.ATHLETE_CLOCK.now().date()
@@ -349,125 +299,6 @@ class ServerCoachTests(ServerTestCase):
         )
         self.assertNotIn("provider_detail", context)
         self.assertNotIn("vendor_payload", context)
-
-    def test_background_job_replay_reuses_receipt_without_republishing(self):
-        registry = coach_streams.CHAT_STREAM_REGISTRY
-
-        def publish_after_commit(topic, event):
-            self.assertEqual(topic, "coach")
-            with server.database_manager().unit_of_work() as db:
-                command = db.execute(
-                    "SELECT status FROM coach_commands WHERE client_turn_id=?",
-                    (event["client_turn_id"],),
-                ).fetchone()
-            self.assertEqual(command["status"], "queued")
-
-        with (
-            patch.object(
-                runtime_events.STATE_EVENT_BUFFER,
-                "publish",
-                side_effect=publish_after_commit,
-            ) as publish,
-            patch.object(registry, "set_background_event") as register_event,
-            patch.object(server.COACH_JOB_WORKER.wake_event, "set") as wake_worker,
-        ):
-            first = server.COACH_BACKGROUND_JOBS.job_submission_service().enqueue(
-                "Eine lange Planung bitte",
-                "turn-background-idempotent",
-                "csrf-background-idempotent",
-                operation_id="operation-background-idempotent",
-            )
-            replay = server.COACH_BACKGROUND_JOBS.job_submission_service().enqueue(
-                "Andere Nachricht ignorieren",
-                "turn-background-idempotent",
-                "csrf-background-idempotent",
-                operation_id="operation-background-replay",
-            )
-            with self.assertRaises(AppError) as foreign_replay:
-                server.COACH_BACKGROUND_JOBS.job_submission_service().enqueue(
-                    "Fremde Sitzung",
-                    "turn-background-idempotent",
-                    "csrf-background-foreign",
-                )
-
-        self.assertEqual(replay, first)
-        self.assertEqual(foreign_replay.exception.reason, "command_scope_denied")
-        with server.database_manager().unit_of_work() as db:
-            stored_intent = db.execute(
-                "SELECT intent FROM coach_commands WHERE client_turn_id=?",
-                ("turn-background-idempotent",),
-            ).fetchone()["intent"]
-        self.assertEqual(json.loads(stored_intent), {"allow_mutations": True})
-        publish.assert_called_once()
-        register_event.assert_called_once()
-        wake_worker.assert_called_once()
-
-    def test_cancel_set_before_enqueue_is_persisted_with_the_job(self):
-        cancel_event = threading.Event()
-        cancel_event.set()
-
-        server.COACH_BACKGROUND_JOBS.job_submission_service().enqueue(
-            "Synthetic request",
-            "early-cancel",
-            "synthetic-session",
-            operation_id="early-cancel-operation",
-            cancel_event=cancel_event,
-        )
-
-        with server.database_manager().unit_of_work() as db:
-            receipt = db.execute(
-                "SELECT receipt FROM coach_commands WHERE client_turn_id='early-cancel'"
-            ).fetchone()
-        self.assertTrue(json.loads(receipt["receipt"])["cancel_requested"])
-        self.assertTrue(
-            server.COACH_BACKGROUND_JOBS.job_store().cancel_requested("early-cancel")
-        )
-
-    def test_restart_job_observes_cancel_during_session_restore(self):
-        server.COACH_BACKGROUND_JOBS.job_submission_service().enqueue(
-            "Synthetic request",
-            "cancel-race",
-            "synthetic-session",
-            operation_id="cancel-operation",
-        )
-        job = server.COACH_BACKGROUND_JOBS.job_store().claim()
-        coach_streams.CHAT_STREAM_REGISTRY.clear_state()  # Process restart loses in-memory events.
-
-        def restore(_):
-            self.assertEqual(
-                server.COACH_BACKGROUND_JOBS.cancellation_service().cancel(
-                    "synthetic-session", "cancel-operation"
-                )["status"],
-                "cancelling",
-            )
-            self.assertIsNone(
-                coach_streams.CHAT_STREAM_REGISTRY.get_background_event(
-                    "cancel-operation"
-                )
-            )
-            with server.database_manager().unit_of_work() as db:
-                receipt = db.execute(
-                    "SELECT receipt FROM coach_commands WHERE client_turn_id='cancel-race'"
-                ).fetchone()
-            self.assertTrue(json.loads(receipt["receipt"])["cancel_requested"])
-            return "synthetic-session"
-
-        def coach(*args, **kwargs):
-            self.assertTrue(kwargs["cancel_event"].is_set())
-            return {"status": "cancelled"}
-
-        with (
-            patch.object(
-                server.session_auth_service(),
-                "restore_coach_session_csrf_hash",
-                side_effect=restore,
-            ),
-            patch(
-                "backend.coach.chat_turn.CoachChatTurnService.run", side_effect=coach
-            ) as execute,
-        ):
-            server.COACH_BACKGROUND_JOBS.background_job_runner().run(job)
-        execute.assert_called_once()
 
     def test_saved_profile_is_included_in_coach_context(self):
         server.ATHLETE_DATA.profile().save(

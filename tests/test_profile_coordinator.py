@@ -3,15 +3,12 @@
 import json
 import threading
 import unittest
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 from support import dispatch_route, temp_database
 
 from backend.athlete.profile import ProfileService
 from backend.coach.profile_update import CoachProfileUpdateService
-from backend.coach.structured_tool_round import CoachStructuredToolRoundService
-from backend.coach.tool_execution_service import CoachStructuredToolExecutionService
 from backend.coach.turn_undo import CoachTurnUndoService
 from backend.db import row_factory
 from backend.db.repositories import KeyValueRepository, ProfileRepository
@@ -165,74 +162,6 @@ class ProfileCoordinatorTests(unittest.TestCase):
                 self.assertEqual(errors, [])
                 handler.send_json.assert_called_once()
                 self.assertEqual(self.profile.get()["name"], expected)
-
-    def test_structured_round_persists_profile_and_receipt(self):
-        coach = CoachProfileUpdateService(self.profile, self.manager)
-        intent = {
-            "operation": "update_profile",
-            "target_system": "local",
-            "authorization_scope": ["local_profile"],
-        }
-        arguments = {
-            "changes": [{"field": "name", "expected_value": "", "value": "Round"}]
-        }
-        dispatch = Mock()
-        dispatch.execute.side_effect = lambda name, args, **kwargs: coach.apply(
-            args, intent
-        )
-        execution = CoachStructuredToolExecutionService(
-            self.manager,
-            self.kv,
-            Mock(),
-            Mock(),
-            Mock(),
-            dispatch,
-            self.coordinator,
-        )
-        jobs = Mock()
-        jobs.turn_open.return_value = True
-        round_service = CoachStructuredToolRoundService(
-            lambda: self.manager,
-            Mock(),
-            Mock(),
-            execution,
-            Mock(),
-            Mock(),
-            jobs,
-            Mock(),
-            Mock(),
-            Mock(),
-            Mock(),
-            self.coordinator,
-        )
-        state = SimpleNamespace(
-            context={},
-            conversation_id="conversation",
-            client_turn_id="turn",
-            session_csrf_hash="synthetic",
-            sync_job_ids=[],
-            cancel_event=None,
-            command_receipts=[],
-        )
-        metadata = {
-            key: "synthetic"
-            for key in (
-                "call_id",
-                "effect_key",
-                "step_key",
-                "repair_key",
-                "scope_repair_key",
-                "request_binding_key",
-                "plan_effect_key",
-            )
-        }
-        metadata.update(name="update_profile", arguments=arguments)
-        self.assert_waits_without_blocking_other_writes(
-            lambda: round_service._execute_and_record(metadata, {}, state)
-        )
-        self.assertEqual(self.profile.get()["name"], "Round")
-        self.assertEqual(len(state.command_receipts[0]["changes"]), 1)
-        jobs.merge_receipt.assert_called_once()
 
     def test_single_and_turn_undo_wait_and_restore(self):
         self.profile.patch({"name": "First"})

@@ -20,7 +20,8 @@
 - [ ] 3.0a Each PR writes the deltas of the capabilities it changes (proposal, phase 6 list, including the CC16 and MU18 removals) in its own change and archives them with it; it moves the matching deltas out of this change (coach-conversation, model-selection-and-usage, notifications, MD22), so this change keeps only BR-R1 for phase 7
 
 - [x] 3.0b Slice 1: the notifications and MD22 deltas moved to `remove-coach-chat-ui` and were archived with the chat UI removal
-- [ ] 3.1 Chat UI, automations and Coach push removed; the switch-off's `IN_APP_COACH`, CC16 and MU18 removed with them
+- [x] 3.0c Slice 2: the coach-conversation deltas, MU1 to MU3, MU5, MU16 to MU18, CP9 and the label photo moved to `remove-coach-routes-and-worker` and were archived with the routes and worker removal
+- [x] 3.1 Chat UI, automations and Coach push removed; the switch-off's `IN_APP_COACH`, CC16 and MU18 removed with them (slices 1 and 2)
 - [ ] 3.2 The moves of D1 first (move 5 only its wiring and import, fail-closed, D2), each with its test; then providers, settings, conversation, jobs, streams, attachments, the model loop and the live eval removed; the import-graph allowlist is empty
 - [ ] 3.3 The classifier pieces of `write_gate.py` and the write gate with one authority model (D2), wording guards MCP reaches kept as denials, and its Fable security review; context tests moved to `read_coach_context`
 - [ ] 3.4 AGENTS.md, README and docs per D5 with word counts not grown (`instruction_words` baseline lowered, never raised)

@@ -802,7 +802,6 @@ class SyncStateReaderTests(OrchestrationCase):
                 key_values=KeyValueService(self.database, self.key_values),
                 full_provider_resync_service=lambda: self.resync,
                 garmin_sync_service=lambda: Mock(running=lambda: False),
-                settings=Mock(selected_provider=lambda: "openai"),
                 threshold_warnings=lambda: None,
             )
         ).read()

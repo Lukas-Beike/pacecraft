@@ -493,14 +493,9 @@ distance-based run, "Tempolauf nach Distanz", on the first free day from day 4 o
 The default seed does not add a long
 chat history; longer conversations are added on demand for specific scenarios.
 
-`FIXTURE_OPENAI_MODE` controls the simulated OpenAI path. The default
-`canned` keeps the canned Coach replies. `offline` makes each Coach
-request fail as an unreachable OpenAI endpoint (`network_error`) without any
-network call; the simulated failure does not reproduce the original transport
-error details. Unknown values stop the fixture at startup. OpenAI stays
-deliberately configured with a fake key (`OPENAI_API_KEY="e2e-fixture-openai-key"`)
-in every mode, so Coach requests still take the normal Responses API path and no
-real credential is needed.
+The fixture blocks every provider request; OpenAI stays deliberately configured
+with a fake key (`OPENAI_API_KEY="e2e-fixture-openai-key"`), so no real credential
+is needed.
 
 Use a fresh fixture browser profile and check the mobile
 project when reviewing this preview.

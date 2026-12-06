@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import sqlite3
 import tempfile
 import unittest
@@ -17,11 +16,7 @@ from backend.backup.database import DatabaseBackupConfig, DatabaseBackupService
 from backend.db.repositories import FoodDatabaseEntryRepository
 from backend.errors import AppError
 from backend.nutrition.food_database import FOUND_TTL_SECONDS, FoodDatabaseService
-from backend.nutrition.photo import (
-    NutritionPhotoExtractionService,
-    validate_packaging_extraction,
-)
-from backend.providers.model_seam import ModelTurn
+from backend.nutrition.photo import validate_packaging_extraction
 from backend.providers.open_food_facts import product_size, project_product
 
 
@@ -56,13 +51,12 @@ class NutritionProductContractTests(unittest.TestCase):
         }
         self.service = self.build_service()
 
-    def build_service(self, photo_extractor=None):
+    def build_service(self):
         self.diary, self.library = build_nutrition_services(
             self.manager,
             lambda: "2026-10-05T12:00:00+00:00",
             lambda: datetime(2026, 10, 5, 14, 0, tzinfo=UTC),
             food_database=self.food_database,
-            photo_extractor=photo_extractor,
         )
         return self.library
 
@@ -803,6 +797,27 @@ class NutritionProductContractTests(unittest.TestCase):
         self.assertNotIn("image", candidate["candidate"])
         self.assertEqual(self.library.product_catalog.list_products(), [])
 
+    def test_grouped_thousands_become_unknown_while_other_fields_extract(self):
+        for kcal in ("1,200", "1.200"):
+            candidate = {
+                "name": "Synthetic whey",
+                "basis_amount": 100,
+                "basis_unit": "g",
+                "kcal": kcal,
+                "carbs_g": "1,200",
+                "sugar_g": "1.200",
+                "fat_g": "5,5",
+                "protein_g": 78,
+            }
+            with self.subTest(kcal=kcal):
+                result = validate_packaging_extraction(candidate)["candidate"]
+                self.assertIsNone(result["kcal"])
+                self.assertIsNone(result["carbs_g"])
+                self.assertEqual(
+                    (result["sugar_g"], result["fat_g"], result["protein_g"]),
+                    (1.2, 5.5, 78),
+                )
+
     def test_packaging_extraction_rejects_invalid_or_estimated_values(self):
         for payload in (
             {"name": "", "basis_amount": 100, "basis_unit": "g", "kcal": 100},
@@ -983,31 +998,6 @@ class NutritionProductContractTests(unittest.TestCase):
             [food[key] for key in ("portion_amount", "portion_unit", "package_amount", "package_unit")],
             [150.0, "g", 450.0, "g"],
         )  # fmt: skip
-
-    def test_photo_candidate_is_not_saved_until_explicit_save(self):
-        response = {
-            "output_text": '{"name":"Synthetic cocoa mix","basis_amount":100,"basis_unit":"g","kcal":376,"protein_g":78}'
-        }
-        extractor = NutritionPhotoExtractionService(
-            selected_model=lambda: "gpt-6-luna",
-            complete=lambda _request: ModelTurn(text=response["output_text"]),
-        )
-        self.service = self.build_service(photo_extractor=extractor)
-        data_url = "data:image/jpeg;base64," + base64.b64encode(
-            b"\xff\xd8\xffsynthetic-image"
-        ).decode("ascii")
-
-        candidate = self.library.extract_packaging_photo({"image_data_url": data_url})
-
-        self.assertTrue(candidate["requires_confirmation"])
-        self.assertEqual(candidate["provenance"], "packaging_label")
-        self.assertNotIn("image_data_url", candidate)
-        self.assertEqual(self.library.product_catalog.list_products(), [])
-        self.assertTrue(
-            self.library.product_catalog.save_product(
-                {**candidate["candidate"], "confirmed": True}
-            )["id"]
-        )
 
     def test_database_backup_contains_confirmed_products(self):
         self.library.product_catalog.save_product(self.product_payload())

@@ -20,8 +20,7 @@ from server_test_support import ServerTestCase, server
 
 from backend.canonical.vocabulary import RecordingOrigin, Sport
 from backend.coach.read_tools import LOOKUP_OUTCOMES
-from backend.coach.receipt_compaction import compact_tool_result
-from backend.coach.turn_failures import coach_error_metadata
+from backend.coach.tool_failures import coach_error_metadata
 from backend.diagnostics.provider_sync import summarize_garmin_errors
 from backend.errors import AppError
 from backend.nutrition.energy_inputs import RESTING_FROM_SKINFOLDS
@@ -701,31 +700,6 @@ class ProdChecksTests(unittest.TestCase):
             ],
         )
 
-    def test_automatic_coach_turns_print_counts_only(self):
-        # #4274: the started, completed and failed counts are readable on prod.
-        report = {
-            "coach_automatic_turns": {
-                "started": 3,
-                "completed": 2,
-                "failed": 1,
-                "answer": "planted",
-            }
-        }
-        lines = [
-            text
-            for _, text in prod_diagnostics.section_lines(
-                report, "coach_automatic_turns"
-            )
-        ]
-        self.assertEqual(
-            sorted(lines),
-            [
-                "coach_automatic_turns.completed 2",
-                "coach_automatic_turns.failed 1",
-                "coach_automatic_turns.started 3",
-            ],
-        )
-
     def test_field_names_allow_exact_names_and_their_patterns(self):
         # #4467: an allow-list of exact names, not one long regular expression.
         allowed = prod_diagnostics.FieldNames(
@@ -921,7 +895,7 @@ class ProdChecksTests(unittest.TestCase):
         report = {
             "runtime": {
                 "slowest_routes": [
-                    {"route": "GET /api/context-preview", "count": 4, "p50_ms": 900,
+                    {"route": "GET /api/performance", "count": 4, "p50_ms": 900,
                      "p95_ms": 3300, "wait_p50_ms": 120, "wait_p95_ms": 2900,
                      "max_ms": 3370, "disconnects": 0, "planted": "secret"},
                     {"route": "GET /api/body/energy", "count": 2, "p50_ms": 2100,
@@ -946,7 +920,7 @@ class ProdChecksTests(unittest.TestCase):
         self.assertEqual(
             prod_diagnostics.named_section_lines(report, "route_timings"),
             [
-                ("info", f"route_timings.GET /api/context-preview {preview}"),
+                ("info", f"route_timings.GET /api/performance {preview}"),
                 ("info", f"route_timings.GET /api/body/energy {energy}"),
             ],
         )
@@ -1706,7 +1680,6 @@ NOT_SECTIONED: dict[str, str] = {
             "local_load",
             "logs",
             "lt1_ride_coverage",
-            "morning_checkin",
             "openai",
             "session_analysis",
             "session_metrics",
@@ -1771,7 +1744,7 @@ class SectionFieldsCoverTheProducersTests(ServerTestCase):
             "command_receipts": [
                 {
                     "tool": "lookup_food",
-                    "result": compact_tool_result("lookup_food", lookup),
+                    "result": lookup,
                 },
                 {
                     "tool": "save_competition",

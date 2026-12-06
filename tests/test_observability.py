@@ -1022,7 +1022,7 @@ class RouteTimingTests(unittest.TestCase):
 class HttpAccessLogLevelTests(unittest.TestCase):
     def test_successful_routine_get_polls_log_at_debug(self):
         self.assertEqual(
-            http_access_log_level("GET", "/api/chat/status", 200), logging.DEBUG
+            http_access_log_level("GET", "/api/sync/status", 200), logging.DEBUG
         )
         self.assertEqual(
             http_access_log_level("GET", "/api/state/events", "200"), logging.DEBUG
@@ -1030,12 +1030,12 @@ class HttpAccessLogLevelTests(unittest.TestCase):
 
     def test_errors_and_other_requests_keep_info(self):
         cases = [
-            ("GET", "/api/chat/status", 401),
-            ("GET", "/api/chat/status", 500),
+            ("GET", "/api/sync/status", 401),
+            ("GET", "/api/sync/status", 500),
             ("GET", "/api/state/events", 404),
-            ("POST", "/api/chat/status", 200),
+            ("POST", "/api/sync/status", 200),
             ("GET", "/api/bootstrap", 200),
-            ("GET", "/api/chat/status", None),
+            ("GET", "/api/sync/status", None),
         ]
         for method, path, status in cases:
             with self.subTest(method=method, path=path, status=status):
@@ -1047,8 +1047,8 @@ class HttpAccessLogLevelTests(unittest.TestCase):
         logger = _RecordingLogger()
         handler = RequestHandler.__new__(RequestHandler)
         handler.command = "GET"
-        handler.path = "/api/chat/status?probe=1"
-        handler.requestline = "GET /api/chat/status?probe=1 HTTP/1.1"
+        handler.path = "/api/sync/status?probe=1"
+        handler.requestline = "GET /api/sync/status?probe=1 HTTP/1.1"
         handler.dependencies = SimpleNamespace(
             logger=logger, route_table=_NO_ROUTES, route_timings=RouteTimings()
         )
@@ -1065,7 +1065,7 @@ class HttpAccessLogLevelTests(unittest.TestCase):
             ok_extra["context"],
             {
                 "method": "GET",
-                "path": "/api/chat/status",
+                "path": "/api/sync/status",
                 "request_id": None,
                 "status": 200,
             },
@@ -1098,7 +1098,7 @@ class HttpAccessLogLevelTests(unittest.TestCase):
         handler = RequestHandler.__new__(RequestHandler)
         handler.command = "GET"
         target = (
-            "/api/chat/history?q=secret-marker&limit=20&cursor=abc123"
+            "/api/library?q=secret-marker&limit=20&cursor=abc123"
             "&code=SECRETCODE&access_token=SECRETTOKEN"
         )
         handler.path = target
@@ -1121,7 +1121,7 @@ class HttpAccessLogLevelTests(unittest.TestCase):
                 self.assertIn("cursor=abc123", message)
                 self.assertIn("q=[REDACTED]", message)
                 self.assertNotIn("secret-marker", repr(extra))
-                self.assertEqual(extra["context"]["path"], "/api/chat/history")
+                self.assertEqual(extra["context"]["path"], "/api/library")
 
 
 class DiagnosticCaptureDiscardTests(unittest.TestCase):

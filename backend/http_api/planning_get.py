@@ -140,9 +140,8 @@ class PlanningGetRoutes:
 
         Response: 200 with `plans`, `planned`, `training_calendar`, `calendar`,
         `planning_view`, `planning_compliance`, `parallel_cycling`, `weather`,
-        `external_calendar`, `daily_planning_context`, `planning` and
-        `coach_quick_actions`, composed by `PublicPlanStateService.read_public`
-        from one database snapshot.
+        `external_calendar`, `daily_planning_context` and `planning`, composed
+        by `PublicPlanStateService.read_public` from one database snapshot.
 
         Errors: none beyond the common ones.
         """

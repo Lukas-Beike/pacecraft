@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from test_coach_dialogue import DialogueHarness, server
+from dialogue_harness import DialogueHarness, server
 
 from backend.db.repositories import TrainingPlanRepository
 from backend.errors import AppError

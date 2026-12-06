@@ -14,18 +14,14 @@ from urllib.parse import quote, urlencode
 
 from backend.config import Config
 from backend.errors import AppError
-from backend.providers import http as provider_http
-from backend.providers.claude_requests import CLAUDE_MODELS_PATH, claude_headers
 from backend.providers.connection_checks import (
     MISCONFIGURED_REASON,
     SCOPE_MISSING_REASON,
-    UNSUPPORTED_REASON,
     ProviderProbe,
     simple_probe,
 )
 from backend.providers.garmin_personal import PERSONAL_KEY_REJECTED_REASON
 
-OPENAI_MODELS_PATH = "/models"
 # Fixed public coordinates: the check never sends the athlete's location.
 _OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast?" + urlencode(
     {"latitude": 52.52, "longitude": 13.41, "current": "temperature_2m"}
@@ -35,33 +31,6 @@ _TIMEOUT_SECONDS = 15
 
 def _identity(*values: object) -> str:
     return "\x1f".join(str(value or "") for value in values)
-
-
-def _models_check(
-    request: Callable[..., Any],
-    *,
-    base_url: str,
-    default_base_url: str,
-    path: str,
-    headers: dict[str, str],
-    service: str,
-) -> None:
-    """List the models of a model provider: the cheapest authenticated read."""
-    try:
-        url = provider_http.endpoint(base_url, path, default_base_url=default_base_url)
-    except AppError as error:
-        raise AppError(
-            400, "Ungültige Konfiguration.", reason=MISCONFIGURED_REASON
-        ) from error
-    try:
-        request("GET", url, headers=headers, timeout=_TIMEOUT_SECONDS, service=service)
-    except AppError as error:
-        # Compatible endpoints may not implement the model listing.
-        if error.upstream_status in {404, 405, 501}:
-            raise AppError(
-                502, "Prüfung nicht unterstützt.", reason=UNSUPPORTED_REASON
-            ) from error
-        raise
 
 
 def _intervals_check(current: Config, intervals_get: Callable[[str], Any]) -> None:
@@ -80,43 +49,14 @@ def build_probes(
     *,
     config: Callable[[], Config],
     request: Callable[..., Any],
-    default_openai_base_url: str,
-    default_anthropic_base_url: str,
     intervals_get: Callable[[str], Any],
     wahoo_status: Callable[[], dict[str, Any]],
     wahoo_user: Callable[[], Any],
     garmin_connected: Callable[[], bool],
     garmin_fingerprint: Callable[[], str],
     garmin_login: Callable[[], None],
-    model_providers: Callable[[], bool] = lambda: True,
 ) -> dict[str, ProviderProbe]:
-    """Return the probes for the providers that support a safe explicit check.
-
-    While ``model_providers`` is false (the in-app Coach is off, #4404) OpenAI and
-    Anthropic count as not set up, so their check sends no request.
-    """
-
-    def openai() -> None:
-        current = config()
-        _models_check(
-            request,
-            base_url=current.openai_base_url,
-            default_base_url=default_openai_base_url,
-            path=OPENAI_MODELS_PATH,
-            headers={"Authorization": f"Bearer {current.openai_api_key.strip()}"},
-            service="openai-check",
-        )
-
-    def anthropic() -> None:
-        current = config()
-        _models_check(
-            request,
-            base_url=current.anthropic_base_url,
-            default_base_url=default_anthropic_base_url,
-            path=CLAUDE_MODELS_PATH,
-            headers=claude_headers(current.anthropic_api_key),
-            service="anthropic-check",
-        )
+    """Return the probes for the providers that support a safe explicit check."""
 
     def intervals() -> None:
         _intervals_check(config(), intervals_get)
@@ -164,26 +104,6 @@ def build_probes(
         )
 
     return {
-        "openai": simple_probe(
-            configured=lambda: (
-                model_providers() and bool(str(config().openai_api_key).strip())
-            ),
-            identity=lambda: _identity(
-                config().openai_api_key, config().openai_base_url
-            ),
-            check=openai,
-            auth_hint="Anmeldung abgelehnt – API-Schlüssel und Basis-URL prüfen",
-        ),
-        "anthropic": simple_probe(
-            configured=lambda: (
-                model_providers() and bool(str(config().anthropic_api_key).strip())
-            ),
-            identity=lambda: _identity(
-                config().anthropic_api_key, config().anthropic_base_url
-            ),
-            check=anthropic,
-            auth_hint="Anmeldung abgelehnt – API-Schlüssel und Basis-URL prüfen",
-        ),
         "intervals": simple_probe(
             configured=lambda: bool(
                 str(config().intervals_api_key).strip()

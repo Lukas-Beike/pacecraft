@@ -17,8 +17,6 @@ def build_nutrition_services(
     local_now: Any,
     *,
     food_database: Any = None,
-    photo_extractor: Any = None,
-    web_search: Any = None,
     observation_reader: Any = None,
     activity_summaries: Any = None,
     references: Any = None,
@@ -32,10 +30,8 @@ def build_nutrition_services(
         utc_now=utc_now,
         local_now=local_now,
         food_database=food_database,
-        photo_extractor=photo_extractor,
         product_repository=product_repository,
         template_repository=template_repository,
-        web_search=web_search,
     )
     diary = NutritionDiaryService(
         database_manager=database_manager,

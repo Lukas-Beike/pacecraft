@@ -21,7 +21,7 @@ The system SHALL NOT send nutrition to Intervals.icu or any other provider: no C
 - **WHEN** the application starts on a database that holds `nutrition_sync_dates` rows or `nutrition_logs.sync_state` values
 - **THEN** they stay as stored and nothing reads or writes them for an export; the table is left for a later schema change.
 
-Evidence: `backend/sync/jobs.py::JOB_TYPES`, `backend/coach/tool_specs.py`, `backend/coach/prompt.py`; `tests/test_sync_jobs.py`, `tests/test_http_sync_commands.py`, `tests/test_coach_tool_coverage.py`.
+Evidence: `backend/sync/jobs.py::JOB_TYPES`, `backend/coach/tool_specs.py`, `backend/coach/prompt.py`; `tests/test_sync_jobs.py`, `tests/test_http_sync_commands.py`.
 
 ### Requirement: Nutrition refresh reads only its selected source and dates
 The system SHALL accept explicit refreshes for diary, week, body, or products and restrict each to its owned data. Week/body refreshes SHALL accept only fourteen or eighty-four days and reject future end dates and unsupported payload fields.
@@ -70,4 +70,3 @@ The system SHALL preserve previously stored nutrition-related measurements on a 
 - **THEN** stored history retains distinct samples and replaces identified corrections while preserving measurements outside the refreshed window.
 
 Evidence: `backend/sync/garmin_service.py::GarminTargetedRefreshService.refresh_nutrition`, `backend/http_api/nutrition.py::NutritionPostRoutes._refresh_provider`; `tests/test_nutrition_garmin_refresh.py::GarminNutritionRefreshTests.test_provider_failure_returns_partial_without_persisting_stale_as_fresh`, `tests/test_nutrition_garmin_refresh.py::GarminNutritionRefreshTests.test_empty_body_refresh_is_partial_and_retains_prior_measurement_as_stale`, `tests/test_nutrition_garmin_refresh.py::GarminNutritionRefreshTests.test_weight_snapshot_merge_replaces_timestamped_corrections_and_keeps_metadata`.
-

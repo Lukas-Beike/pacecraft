@@ -1,4 +1,3 @@
-import json
 import unittest
 from unittest.mock import Mock
 
@@ -20,36 +19,9 @@ from backend.coach.context_selection import (
     infer_coach_domain,
     select_coach_context,
 )
-from backend.coach.request_payload import CoachRequestPayloadService
 
 
 class CoachContextSelectionTests(unittest.TestCase):
-    def setUp(self):
-        training_context = Mock()
-        training_context.build.return_value = "Synthetic local context"
-        settings = Mock()
-        settings.selected_model.return_value = "synthetic-model"
-        settings.selected_thinking_level.return_value = "medium"
-        self.payload_service = CoachRequestPayloadService(
-            training_context, settings, max_output_tokens=1024
-        )
-
-    def offered_tools(self, message):
-        _, payload = self.payload_service.build(
-            message=message,
-            context={"local_date": "2026-10-07"},
-            command_receipts=[],
-            tools=server.COACH_DIALOGUE_TOOLS,
-            allow_mutations=True,
-            model="synthetic-model",
-            thinking_level="medium",
-            conversation_id="synthetic-conversation",
-            attachments=[],
-            retain_openai_attachment_context=False,
-            has_prior_openai_attachments=False,
-        )
-        return {tool["name"] for tool in payload.tools}
-
     def test_the_source_policy_explains_only_the_sections_a_turn_carries(self):
         # #4292: an omitted section's explanation leaves the turn; the whole
         # policy stays loadable with read_coach_context.
@@ -147,13 +119,9 @@ class CoachContextSelectionTests(unittest.TestCase):
                 self.assertEqual(selected.horizon_days, original.horizon_days)
                 self.assertTrue(selected.retain_dialogue)
 
-    def test_attachments_preserve_full_tool_availability(self):
+    def test_attachments_select_the_attachment_analysis(self):
         selection = select_coach_context("Prüfe die Route", {}, attachments=True)
         self.assertEqual(selection.name, "attachment_analysis")
-        self.assertEqual(
-            self.offered_tools("Prüfe die Route"),
-            {tool["name"] for tool in server.COACH_DIALOGUE_TOOLS},
-        )
 
     def test_food_keyword_does_not_match_latest_or_weather(self):
         for message, expected in (
@@ -631,7 +599,7 @@ class CoachContextSelectionTests(unittest.TestCase):
         )
         self.assertEqual(compact["messages"], context["messages"])
 
-    def test_rephrased_requests_offer_required_registered_tools(self):
+    def test_rephrased_requests_name_registered_tools(self):
         cases = {
             "Ich bin krank und habe Fieber": {
                 "save_checkin",
@@ -645,7 +613,6 @@ class CoachContextSelectionTests(unittest.TestCase):
         for message, expected in cases.items():
             with self.subTest(message=message):
                 self.assertTrue(expected <= registered)
-                self.assertTrue(expected <= self.offered_tools(message))
 
     def test_profile_or_checkin_restored_terms(self):
         cases = {
@@ -764,31 +731,6 @@ class CoachContextSelectionTests(unittest.TestCase):
             "Please try again", {"pending_request": pending}
         )
         self.assertTrue(selection.retain_pending_request)
-
-    def test_attachment_continuity_does_not_restore_abandoned_pending_request(self):
-        _, payload = self.payload_service.build(
-            message="Plane Intervalle morgen",
-            context={
-                "current_user_message_id": 2,
-                "local_date": "2026-10-07",
-                "timezone": "Europe/Berlin",
-                "pending_request": {
-                    "summary": "Snack erfassen",
-                    "status": "needs_clarification",
-                    "domain": "nutrition_or_profile",
-                },
-            },
-            command_receipts=[],
-            tools=[],
-            allow_mutations=True,
-            model="synthetic-model",
-            thinking_level="medium",
-            conversation_id="synthetic-conversation",
-            attachments=[],
-            retain_openai_attachment_context=True,
-            has_prior_openai_attachments=True,
-        )
-        self.assertIsNone(json.loads(payload.input)["pending_request"])
 
 
 class CoachContextRuleTests(unittest.TestCase):

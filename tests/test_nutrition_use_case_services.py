@@ -4,7 +4,6 @@ import threading
 import unittest
 from datetime import UTC, datetime
 
-from nutrition_service_support import build_nutrition_services
 from support import temp_database
 
 from backend.db.repositories import NutritionProductRepository, NutritionRepository
@@ -141,27 +140,6 @@ class NutritionUseCaseServiceTests(unittest.TestCase):
         ):
             calculator.calculate(db, components, {})
         self.assertEqual(raised.exception.reason, "food_unit_mismatch")
-
-    def test_photo_extraction_validates_local_candidate_without_provider(self) -> None:
-        _, library = build_nutrition_services(
-            self.manager,
-            lambda: self.now,
-            lambda: datetime(2026, 9, 24, 12, tzinfo=UTC),
-        )
-        result = library.extract_packaging_photo(
-            {
-                "name": "Synthetic snack",
-                "basis_amount": 100,
-                "basis_unit": "g",
-                "kcal": 200,
-            }
-        )
-        self.assertTrue(result["requires_confirmation"])
-        self.assertIn("extraction", result)
-        with self.assertRaises(AppError):
-            library.extract_packaging_photo(
-                {"image_data_url": "data:image/jpeg;base64,YQ=="}
-            )
 
 
 if __name__ == "__main__":

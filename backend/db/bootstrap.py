@@ -7,6 +7,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
+from backend.db import coach_store
 from backend.db.migrations import migrate_schema
 from backend.db.repositories import KeyValueRepository
 from backend.db.schema import (
@@ -78,7 +79,6 @@ def initialize_application_database(
         default_profile_json=default_profile_json,
         settle_interrupted=settle_interrupted,
     )
-
     # Values <= 0 (including the documented -1) retain data indefinitely.
     if retention_days > 0:
         bounded_retention_days = max(30, min(retention_days, 3650))
@@ -132,3 +132,5 @@ def initialize_application_database(
                 },
             },
         )
+    # No worker runs an in-app turn an earlier release left open (#4404).
+    coach_store.end_open_turns(db, now)

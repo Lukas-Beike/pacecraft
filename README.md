@@ -1,6 +1,6 @@
 # Pacecraft
 
-Pace and power, planned and analysed by your AI coach. Pacecraft is a private, mobile-first PWA for a single athlete. It reads completed training and health data from Garmin and Wahoo, keeps plans, workouts and history in an encrypted local database, and coaches through the athlete's MCP client; with `IN_APP_COACH=on` an in-app Coach uses a selected model: OpenAI Responses (or a compatible endpoint) or Claude through the Anthropic Messages API, without fallback ([privacy](docs/operations.md)). Intervals.icu is an output target only: the app writes indoor ride workouts (for Zwift), competitions and thresholds there when the athlete asks, and never reads activities or wellness history from it; its only reads are the read-backs of what an explicit export wrote, the one-day wellness and threshold values a metric export compares, the calendar window of a competition push and the connection check ([every call](docs/provider-endpoints.md)).
+Pace and power, planned and analysed by your AI coach. Pacecraft is a private, mobile-first PWA for a single athlete. It reads completed training and health data from Garmin and Wahoo, keeps plans, workouts and history in an encrypted local database, and coaches through the athlete's MCP client ([privacy](docs/operations.md)). Intervals.icu is an output target only: the app writes indoor ride workouts (for Zwift), competitions and thresholds there when the athlete asks, and never reads activities or wellness history from it; its only reads are the read-backs of what an explicit export wrote, the one-day wellness and threshold values a metric export compares, the calendar window of a competition push and the connection check ([every call](docs/provider-endpoints.md)).
 
 It is standalone software for a trusted LAN or private VPN (WireGuard, Tailscale). Never expose it directly to the internet; use an authenticated TLS reverse proxy if it must be reachable from outside.
 
@@ -31,7 +31,7 @@ docker run -d --name pacecraft --restart unless-stopped \
   ghcr.io/lukas-beike/pacecraft:latest
 ```
 
-Open `http://localhost:8090`, log in with `APP_PASSWORD`, and add the providers in their cards under **Mehr > Anbindungen**. To coach, set `MCP_ALLOWED_NETWORKS` to your MCP client's address, restart, and create an access under **Mehr > Anbindungen > MCP** ([MCP clients](docs/setup.md#mcp-clients)); the OpenAI and Claude cards and the Coach tab appear only with `IN_APP_COACH=on`. Browsers need HTTPS for installation. Compose, Unraid and reverse-proxy examples: [docs/setup.md](docs/setup.md). Never run `docker rm -v`: `/data` holds the encrypted database.
+Open `http://localhost:8090`, log in with `APP_PASSWORD`, and add the providers in their cards under **Mehr > Anbindungen**. To coach, set `MCP_ALLOWED_NETWORKS` to your MCP client's address, restart, and create an access under **Mehr > Anbindungen > MCP** ([MCP clients](docs/setup.md#mcp-clients)). Browsers need HTTPS for installation. Compose, Unraid and reverse-proxy examples: [docs/setup.md](docs/setup.md). Never run `docker rm -v`: `/data` holds the encrypted database.
 
 ## Configuration
 
@@ -40,12 +40,7 @@ Set variables in the container environment or a root `.env`; `DATA_DIR` and `TZ`
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `APP_PASSWORD` | none, required | Login password (12+ characters) and SQLCipher key. |
-| `IN_APP_COACH` | off | `on` runs the in-app Coach. |
-| `OPENAI_API_KEY` | none | In-app Coach key; also settable in the app. |
-| `OPENAI_MODEL` | `gpt-6-luna` | Default model. |
-| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Responses-compatible endpoint (HTTPS, or loopback HTTP). |
-| `ANTHROPIC_API_KEY` | none | Claude key; also settable in the app. |
-| `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Messages-compatible endpoint (HTTPS, or loopback HTTP). |
+| `OPENAI_API_KEY` | none | Only to delete the stored OpenAI conversation in a confirmed local data purge. |
 | `INTERVALS_API_KEY`, `INTERVALS_ATHLETE_ID` | none, `0` | Intervals.icu output target. |
 | `GARMIN_PERSONAL_API_KEY` | none | Official read-only Garmin Personal API key. |
 | `GARMIN_PERSONAL_API_KEY_EXPIRES` | none | Key expiry date (`YYYY-MM-DD`) for the renewal warning. |
@@ -74,8 +69,6 @@ Set variables in the container environment or a root `.env`; `DATA_DIR` and `TZ`
 | Garmin | Input: activities, details, sleep, HRV, daily health, thresholds. Personal API key plus optional login for the rest; planned strength and run workouts can be sent to the watch. | [Garmin](docs/setup.md#garmin-authentication--mfa-setup) |
 | Wahoo | Input: activities and FIT files, cycling FTP, weight; plan export on request. | [Wahoo](docs/setup.md#wahoo-connection) |
 | Intervals.icu | Output target only, on explicit synchronization. | [Credentials](docs/setup.md#provider-credentials-in-the-app) |
-| OpenAI | In-app Coach (Responses API), only with `IN_APP_COACH=on`. | [Configuration](docs/configuration.md) |
-| Claude (Anthropic) | In-app Coach as the selected alternative (Messages API), only with `IN_APP_COACH=on`. | [Configuration](docs/configuration.md) |
 | Open-Meteo, DWD, ICS feeds | Weather, air quality, pollen, calendar constraints. | [Synchronization](docs/synchronization.md) |
 | MCP clients | The Coach's read and local write tools, playbooks and skills for Claude Desktop, Claude Code or any MCP client on the private network. "Lesend" reads; "Schreibend" adds local writes, the named deletes and archives and bounded syncs; every other delete, conflict resolution and full resync stay in the app. | [MCP clients](docs/setup.md#mcp-clients) |
 

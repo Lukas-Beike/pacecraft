@@ -18,9 +18,7 @@ from copy import deepcopy
 from functools import partial
 from typing import Any
 
-from backend.coach import dialogue
 from backend.coach.activity_read_tools import NAMED_ACTIVITY_ID
-from backend.coach.auto_turns import MORNING_MESSAGE
 from backend.coach.detail_fetch_scope import detail_fetch_scope
 from backend.coach.mcp_packs import (
     PACK_DESCRIPTION,
@@ -28,8 +26,14 @@ from backend.coach.mcp_packs import (
     McpContextPacks,
     pack_schema,
 )
-from backend.coach.playbooks import REQUEST_KINDS, nutrition_playbook, playbook_for
+from backend.coach.playbooks import (
+    MORNING_MESSAGE,
+    REQUEST_KINDS,
+    nutrition_playbook,
+    playbook_for,
+)
 from backend.coach.prompt import COACH_PROMPT
+from backend.coach.prompt import INSTRUCTIONS as DIALOGUE_INSTRUCTIONS
 from backend.coach.read_tools import CoachReadToolService
 from backend.coach.tool_specs import (
     EXTERNAL_FOOD_LOOKUP_TOOLS,
@@ -168,7 +172,7 @@ def coaching_text(kind: str, sport: str | None = None) -> str:
     if kind == CORE_KIND:
         text = (
             "<dialogue_rules>"
-            + dialogue.INSTRUCTIONS
+            + DIALOGUE_INSTRUCTIONS
             + "</dialogue_rules>\n<coaching_rules>\n"
             + COACH_PROMPT
             + "</coaching_rules>\n"

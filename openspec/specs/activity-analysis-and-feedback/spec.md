@@ -69,7 +69,7 @@ A session SHALL use exactly one stored strength set list: Garmin's exercise sets
 - **WHEN** planned exercises are compared with the executed sets
 - **THEN** the executed sets of a category go to the planned exercises of that category in plan order, a set counts as done at or above the planned reps, or the planned seconds of a hold, or without a reported value, a per-side exercise expects each planned working and warm-up set twice, executed sets are skipped as warm-up only as far as they exceed the expected working sets (at most the expected warm-up sets), and the percentage is the done sets over the expected sets of the matched exercises, rounded.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/activities/strength_sets.py:plan_comparison`
 - `backend/activities/strength_sets.py:strength_rank`
 - `backend/activities/strength_sets.py:strength_summary`
@@ -156,7 +156,7 @@ The system SHALL read local details without implicit provider refresh, serve onl
 
 Detailed contract: A session SHALL be found in the canonical activity rows only; the stored snapshot SHALL NOT be a lookup source. Session scalars SHALL come from the canonical activity records and the local session metrics (card M8); no provider summary row is read. Analysis aggregation for reports and calendar profiles SHALL read only version-3 canonical analysis rows of live sessions, keyed by session id, except the best-effort curve, which reads full-resolution canonical stream sets; Intervals.icu-path rows and kv records are never read. The recorded profile colors power by the FTP and heart rate by the threshold HR resolved locally (local, Garmin, Wahoo) for the session day. Existing target snapshots, also those kept under a session merged into another, carry over unchanged; a session without one freezes its matched planned targets at its first computation when it started within the last seven days, and a legacy kv copy hands its frozen targets to a canonical row without one. Analyses retained only in unverifiable kv records are no longer displayed but remain stored. Old known activities are resolvable beyond the recent performance window. The analysis read service requires its canonical source at construction.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/activities/stream_zones.py:max_step_s`
 - `backend/activities/stream_zones.py:zone_times`
 - `backend/performance/activity_read_service.py:ActivityAnalysisReadService.detail`
@@ -432,7 +432,7 @@ The system SHALL compare the first and the last third of a non-trail run (method
 - **WHEN** the run is too short, its thirds are not comparable or the running dynamics are missing
 - **THEN** the result is `insufficient_data` with the reason, and other sports and trail runs carry no `form_drift` key at all.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/performance/canonical_session_analysis.py:session_analysis`
 - `backend/performance/form_drift.py:form_drift`
 - `public/activity-details.js::formDriftLines`
@@ -450,7 +450,7 @@ The system SHALL serve with the detail document the provider's own training-effe
 - **WHEN** a session has no training-effect values, or a value such as stamina or performance condition has no documented source field and no recorded occurrence
 - **THEN** no section or tile is shown for it.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/performance/activity_read_service.py:_provider_training_effect`
 - `public/activity-analysis.js::providerEffect`
 - `tests/test_activity_read_service.py:test_detail_carries_the_providers_own_training_effect`
@@ -471,7 +471,7 @@ The system SHALL keep per non-trail run with running dynamics streams the time a
 - **WHEN** Analyse → Laufen is opened
 - **THEN** it shows no running-dynamics card; the athlete reads running dynamics per session in the calendar details (#2961).
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/performance/running_dynamics.py`
 - `backend/performance/report_service.py:TrainingProfileSelectionService.running_dynamics`
 - `backend/http_api/analysis.py`
@@ -494,7 +494,7 @@ The system SHALL derive per run with full-resolution streams the time and distan
 - **WHEN** Analyse › Laufen has loaded its profile cards
 - **THEN** `GET /api/analysis/trends` serves the run trend of the Coach's 12-week progress review unchanged, and the card "Pace bei Puls" draws it from that answer: per environment with a value (Outdoor, Indoor) one line of the pace of each session in the shared band, legend "Pace bei <middle of the band> bpm" with source, band and session count in its info button; an environment without a value is left out, and when none has one the card says "Noch zu wenige Läufe mit Pulsdaten." with the reasons of the answer. The LT1 line of "Entwicklung" stays, computed from the same bins (#4609).
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/performance/pace_at_hr.py:_best_band`
 - `backend/performance/pace_at_hr.py:pace_at_heart_rate`
 - `backend/performance/pace_at_hr.py:pace_at_heart_rate_trend`
@@ -593,7 +593,7 @@ Recurring comparisons (method `identical-observed-targets-v1`, served through th
 - **THEN** `GET /api/analysis/trends` serves the same groups, each recording cut to its date, session, name, source, work steps and repeat groups.
 - **THEN** the sport's card "Wiederkehrende Einheiten" lists each group under its repeated target with the provider labels of its sources, and its six newest recordings with the date, the mean of the repeated steps (runs as pace) and their fade.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/performance/comparisons.py:recurring_training_comparisons`
 - `backend/performance/comparisons.py:recurring_view`
 - `backend/performance/session_analysis_reads.py:analysis_summaries`
@@ -639,7 +639,7 @@ A calendar entry SHALL carry a compact `workout_profile`: for a planned unit fro
 
 Detailed contract: only the 100 newest stored analyses supply recorded profiles to the calendar.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/activities/workout_profile.py:planned_profile`
 - `backend/activities/workout_profile.py:recorded_profile`
 - `backend/performance/canonical_session_analysis.py:calendar_profile`
@@ -820,7 +820,7 @@ A completed strength session SHALL be shown and counted with its total (elapsed)
 - **WHEN** the Analyse training time, the day's carbohydrate range or the Coach reads a completed strength session
 - **THEN** the training time, the carbohydrate range, the plan compliance and plan matching and the Coach's weekly strength volume count its total time, the Coach's compact session row names `elapsed_duration_s` instead of `moving_duration_s`, and the session tools tell the Coach that a strength session's duration is its total time and its moving time is additional information; session-RPE load keeps its elapsed minutes for every sport.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/activities/calendar_projection.py:workout_compliance`
 - `backend/activities/matching.py:_duration_gap`
 - `backend/canonical/activity_summary.py:summary_leading_duration_s`
@@ -886,7 +886,7 @@ Each part of `activity_detail.v1` SHALL have the fields listed in the detailed c
 
 Detailed contract: `session` holds `activity_id`, `sport`, `environment`, `started_at`, `started_at_local` (naive wall time in seconds), `name`, `device_type` and `local_offset_minutes` when a record reports one. `metrics` has the measured keys `duration_s`, `moving_duration_s`, `elapsed_duration_s`, `distance_m`, `elevation_gain_m`, `elevation_loss_m`, `elevation_high_m`, `elevation_low_m`, `avg_hr`, `max_hr`, `min_hr`, `avg_power`, `max_power_w`, `avg_cadence`, `max_speed_mps`, `min_temp_c`, `max_temp_c`, `steps`, `lap_count`, `energy_kj`, `energy_kcal` and the five running dynamics averages; the derived keys `normalized_power`, `load` (with `model`), `aerobic_training_effect`, `anaerobic_training_effect` and `water_estimated_ml`; and the ratings `rpe` and `feel` (kind `athlete_entered`, plus `scale`, `rating_label` and `normalized_0_1` to three decimals). `streams` holds `time_s`, `source` and `channels.<name>.{values, source, aligned}` without position and running dynamics channels; `running_dynamics_streams` holds those channels on the same axis. `laps` holds `lap_source`, `source`, `on_stream_clock`, `laps[]` (`index`, `kind`, `start_offset_s`, `end_offset_s`, `name`, `workout_step_index`, `lap_trigger` and the lap metrics, among them the breathing rates and Garmin's grade-adjusted speed) and `alternatives[]` (`lap_source`, `source`, `count`). `workout_steps[]` holds the steps the device ran (`index`, `intensity`, `duration_type`, `duration_value`, `repeat_from`, `repeat_count`, `target_type`, `target_low`, `target_high`, `target_unit`, `target_zone`; numbers and names only, never a step name or note of the file), which a lap's `workout_step_index` names. `device_zones` holds the watch's `max_hr`, `threshold_hr`, `ftp_w`, `hr_calc`, `power_calc` and a `source` labelled `Garmin-Uhr`, or null; it is shown beside the app's own zones and no calculation reads it. `zones.<metric>` holds `boundary_source`, `source`, `buckets[]` (`index`, `seconds`, `lower`, `upper`, `label`) and the sources of the alternative sets; `pace_zone_times` holds the summary's pace `zones[]` (`id`, `secs`) and, as `training_effect` does, a `source` label. `detail_data.providers[]` holds `provider`, `label`, `kinds`, `fetched_at`, `refreshable` and, with the stored state, `stale`, `load_error` and `coverage.<channel>.{points, valid_points}`. Every `source` is `{provider, label, kind, recorded_by}`.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/activities/detail_contract.py:_coverage`
 - `backend/activities/detail_contract.py:_laps`
 - `backend/activities/detail_contract.py:_metrics`

@@ -93,7 +93,7 @@ class PlanningDataBuilderTests(unittest.TestCase):
         )
         with patch.object(runtime_events.STATE_EVENT_BUFFER, "publish") as published:
             publish()
-        published.assert_called_once_with("coach", {"status": "changed"})
+        published.assert_called_once_with("planning", {"status": "changed"})
         self.assertIs(resync("db", ["payload"]), self.ctx.run_lthr.resync.return_value)
         self.ctx.run_lthr.resync.assert_called_once_with("db", ["payload"])
 
@@ -129,7 +129,7 @@ class PlanningDataBuilderTests(unittest.TestCase):
         self.assertIs(uuid.uuid4, ids)
         with patch.object(runtime_events.STATE_EVENT_BUFFER, "publish") as published:
             publish()
-        published.assert_called_once_with("coach", {"status": "changed"})
+        published.assert_called_once_with("planning", {"status": "changed"})
 
 
 class PlanningWorkflowBuilderTests(unittest.TestCase):
@@ -164,7 +164,7 @@ class PlanningWorkflowBuilderTests(unittest.TestCase):
         self.assertIsNotNone(conflicts)
         with patch.object(runtime_events.STATE_EVENT_BUFFER, "publish") as published:
             publish()
-        published.assert_called_once_with("coach", {"status": "changed"})
+        published.assert_called_once_with("planning", {"status": "changed"})
 
     def test_local_plan_creation_arguments(self) -> None:
         with patch.object(
@@ -207,10 +207,6 @@ class PlanningWorkflowBuilderTests(unittest.TestCase):
         args = service.call_args.args
         self.assertIs(self.ctx.planning.competition.return_value, args[2])
         self.assertIs(self.ctx.planning.training_plan.return_value, args[3])
-        self.assertIs(
-            self.ctx.coach_conversation.dialogue_read_service.return_value.artifact_refs,
-            args[4],
-        )
         self.assertIs(self.ctx.sync_job_queue.service.return_value.list, args[5])
 
     def test_change_service_arguments(self) -> None:

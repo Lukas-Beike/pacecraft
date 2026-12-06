@@ -285,8 +285,6 @@ class HttpStateReadTests(CanonicalContextReadCase):
         preview = Mock()
         preview.latest_preview.return_value = None
         preview.status.return_value = {}
-        quick = Mock()
-        quick.state.return_value = {}
         plans = Mock()
         plans.list.return_value = []
         service = PublicPlanStateService(
@@ -304,7 +302,6 @@ class HttpStateReadTests(CanonicalContextReadCase):
                 checkins=checkins,
                 competitions=competitions,
                 adaptive_preview=preview,
-                coach_quick_actions=quick,
                 today=lambda: TODAY,
                 external_calendar_configured=False,
                 external_calendar_window_days=14,

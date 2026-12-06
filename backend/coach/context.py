@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any, Final
 
@@ -42,10 +40,8 @@ from backend.coach.context_selection import (
     FULL_SECTIONS,
     CoachContextSelection,
 )
-from backend.coach.conversation import CoachMessageService
 from backend.coach.prompt import COACH_PROMPT
-from backend.db import DatabaseManager
-from backend.db.repositories import PRODUCT_SIZE_FIELDS, KeyValueRepository
+from backend.db.repositories import PRODUCT_SIZE_FIELDS
 from backend.performance import activity_validation
 from backend.performance import context as performance_context
 from backend.performance import load as performance_load
@@ -59,12 +55,10 @@ from backend.performance.garmin_metrics import GARMIN_PERFORMANCE_SOURCE
 from backend.performance.load import SessionFeedback
 from backend.performance.recovery_context import GARMIN_WEEKLY_HRV_SOURCE
 from backend.performance.session_rpe_load import FeedbackLookup, feedback_by_session
-from backend.planning import adaptive as planning_adaptive
 from backend.planning import context as planning_context
 from backend.planning import library as planning_library
 from backend.planning import run_hr_cap
 from backend.planning import season as planning_season
-from backend.planning.adaptive_preview_service import AdaptiveReplanPreviewService
 from backend.planning.brief_budget import BRIEF_CHARACTER_LIMIT
 from backend.planning.compact_activities import ActivitySummarySource
 from backend.planning.library_service import WorkoutLibraryService
@@ -217,61 +211,6 @@ COACH_LIBRARY_FIELDS = (
     "indoor",
     "tags",
 )
-
-
-def coach_quick_actions_state(
-    today: date,
-    morning_status: str | None,
-    morning_date: str | None,
-    adaptive_preview: dict[str, Any] | None,
-    *,
-    planned_workout_label: str,
-) -> dict[str, Any]:
-    """Project only the Coach quick actions that are useful today."""
-    blockers = planning_adaptive.adaptive_quick_action_blockers(
-        adaptive_preview, today, label=planned_workout_label
-    )
-    return {
-        "morning_checkin": not (
-            morning_status == "ready" and morning_date == today.isoformat()
-        ),
-        "analyze_latest_activity": True,
-        "adjust_plan": bool(blockers),
-        "plan_blockers": blockers,
-        "horizon_days": 3,
-    }
-
-
-class CoachQuickActionsService:
-    """Read local Coach quick-action inputs and return their safe projection."""
-
-    def __init__(
-        self,
-        database_manager: DatabaseManager,
-        key_value_repository: KeyValueRepository,
-        adaptive_preview_service: AdaptiveReplanPreviewService,
-        today: Callable[[], date],
-        planned_workout_label: str,
-    ) -> None:
-        self._database_manager = database_manager
-        self._key_value_repository = key_value_repository
-        self._adaptive_preview_service = adaptive_preview_service
-        self._today = today
-        self._planned_workout_label = planned_workout_label
-
-    def state(self) -> dict[str, Any]:
-        with self._database_manager.reader() as db:
-            morning_status = self._key_value_repository.get(
-                db, "morning_checkin_status"
-            )
-            morning_date = self._key_value_repository.get(db, "morning_checkin_date")
-        return coach_quick_actions_state(
-            self._today(),
-            morning_status,
-            morning_date,
-            self._adaptive_preview_service.latest_preview(),
-            planned_workout_label=self._planned_workout_label,
-        )
 
 
 def _truncate_values(
@@ -1921,123 +1860,3 @@ class CoachTrainingContextService:
                 truncated_sections,
             )
         return context
-
-
-@dataclass(frozen=True)
-class CoachContextPreviewLimits:
-    library_limit: int
-    library_description_limit: int
-    section_limits: Mapping[str, int]
-    total_char_limit: int
-    local_planned_limit: int
-    activity_limit_per_sport: int
-    planned_event_limit: int
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "section_limits", dict(self.section_limits))
-
-
-class CoachContextPreviewService:
-    """Build the read-only context preview shown before the next Coach turn."""
-
-    def __init__(
-        self,
-        coach_message_service: CoachMessageService,
-        coach_training_context_service: CoachTrainingContextService,
-        coach_structured_context_service: CoachStructuredContextService,
-        workout_library_service: WorkoutLibraryService,
-        limits: CoachContextPreviewLimits,
-        *,
-        utc_now: Callable[[], datetime],
-    ) -> None:
-        self._coach_message_service = coach_message_service
-        self._coach_training_context_service = coach_training_context_service
-        self._coach_structured_context_service = coach_structured_context_service
-        self._workout_library_service = workout_library_service
-        self._limits = limits
-        self._utc_now = utc_now
-
-    def preview(self) -> dict[str, Any]:
-        """Return the exact user-inspectable preview without mutating state."""
-        last_user_message = next(
-            (
-                str(message.get("content") or "")
-                for message in reversed(self._coach_message_service.list())
-                if message.get("role") == "user"
-            ),
-            None,
-        )
-        # One build serves the text and the sections: building it twice read
-        # every source twice on a long history (#2966).
-        preview_structured_context = self._coach_structured_context_service.build()
-        context_text = self._coach_training_context_service.build(
-            structured_context=copy.deepcopy(preview_structured_context)
-        )
-        preview_prompt_context = dict(preview_structured_context)
-        preview_local_plans = compact_coach_local_planned_workouts(
-            preview_prompt_context.get("local_planned_workouts"),
-            limit=self._limits.local_planned_limit,
-            select=planning_context.selected,
-        )
-        preview_prompt_context["local_planned_workouts"] = preview_local_plans
-        preview_prompt_context, preview_truncations = bounded_coach_context_sections(
-            preview_prompt_context, section_limits=self._limits.section_limits
-        )
-        projection = coach_context_projection_meta(
-            preview_prompt_context,
-            len(preview_local_plans),
-            len(
-                coach_workout_library(
-                    self._workout_library_service.list(),
-                    limit=self._limits.library_limit,
-                    description_limit=self._limits.library_description_limit,
-                )
-            ),
-            section_limits=self._limits.section_limits,
-            total_limit=self._limits.total_char_limit,
-            local_activity_limit=self._limits.activity_limit_per_sport,
-            planned_event_limit=self._limits.planned_event_limit,
-            local_planned_limit=self._limits.local_planned_limit,
-            truncations=preview_truncations,
-        )
-        projection["context_characters"] = len(context_text)
-        projection["within_total_budget"] = (
-            len(context_text) <= self._limits.total_char_limit
-        )
-        return {
-            "generated_at": self._utc_now().isoformat(),
-            "snapshot_truncated": False,
-            "snapshot_compacted": _activity_data_compacted(preview_structured_context),
-            "assembly": [
-                "COACH_PROMPT: feste Coaching-Regeln und Sicherheitsvorgaben",
-                "STRUCTURED ATHLETE CONTEXT: Profil, Zielwettkämpfe, Leistungsdaten und Garmin",
-                "LOCAL FEEDBACK: subjective athlete signals and availability not copied from external services",
-                "ACTIVITY FEEDBACK: athlete-entered notes about completed activities",
-                "DAILY PLANNING CONTEXT: date-specific combination of planned sessions, recovery, day form, illness, check-in, weather, and calendar signals",
-                "LOCAL PLANNING: season overview and review-required adaptive suggestions",
-                "COMPACT ACTIVITY CONTEXT: letzte 5 Aktivitäten je Sportart, Summen und zukünftige geplante Einheiten",
-                "LOCAL TRAINING LIBRARY: ausgewählte lokale Workout-Vorlagen",
-                "LOCAL PLANNED WORKOUTS: datierte lokale Bibliothekseinheiten, die der Coach auf ausdrückliche Bitte anwenden kann",
-                "KI-Anbieter-Konversation: Dialogkontinuität; nicht autoritativ für dauerhafte Athletenfakten",
-            ],
-            "conversation": {
-                "mode": "Bounded local dialogue with per-command Responses chain",
-                "included_separately": True,
-                "note": "Der bisherige Dialog wird für Kontinuität mitgeführt. Dauerhafte Athletenfakten stammen ausschließlich aus Profil, Wettkämpfen und aktuellem Datensnapshot.",
-            },
-            "chat_prompt": {
-                "field": "input",
-                "role": "user",
-                "content": last_user_message or "Noch keine Chat-Nachricht gesendet.",
-                "note": "Diese Eingabe wird getrennt vom Coach-Kontext/instructions an den ausgewählten KI-Anbieter übergeben.",
-            },
-            "structured_athlete_context": preview_structured_context,
-            "latest_activities": preview_structured_context["activities"],
-            "projection": projection,
-            "context_text": context_text,
-            "local_training_library": coach_workout_library(
-                self._workout_library_service.list(),
-                limit=self._limits.library_limit,
-                description_limit=self._limits.library_description_limit,
-            ),
-        }

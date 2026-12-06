@@ -100,10 +100,10 @@ that added a row conflicted on it (#4092).
 | Nutrition | Create, edit or delete a saved meal | Produkte "Gespeicherte Mahlzeiten" `GET /api/nutrition/templates`, `POST /api/nutrition/templates`, `POST /api/nutrition/templates/from-entry`, `POST /api/nutrition/templates/delete` | `save_nutrition_template`, `delete_nutrition_template` | receipt, undo | both | |
 | Nutrition | Log a saved meal | Produkte "Eintragen" `POST /api/nutrition/templates/log` | `log_nutrition_template` | receipt, undo | both | |
 | Products | Search foods and products | Produkte `GET /api/nutrition/products`, `POST /api/nutrition/products/lookup` | `lookup_food`, `calculate_food_nutrition` | — | both | |
-| Products | Save a confirmed product, also from a label photo (the photo only with `IN_APP_COACH=on`, G13 in #4404) | Produkte `POST /api/nutrition/products`, `POST /api/nutrition/products/extract` | `save_nutrition_product` | receipt | both | |
+| Products | Save a confirmed product | Produkte `POST /api/nutrition/products` | `save_nutrition_product` | receipt | both | |
 | Products | Edit a product (own or stored database product: nutrients, portion and package size) or fill its missing values one by one | Produkte `PUT /api/nutrition/products` | `save_nutrition_product`, `list_incomplete_nutrition_products` | receipt, undo | both | |
 | Products | Fill missing product values in bulk | Produkte `PUT /api/nutrition/products`, one product at a time | `fill_nutrition_product_gaps` | receipt, undo; over MCP two or more products in a call, or a second one in the open MCP turn, fill as one capped bulk | both | |
-| Products | Fill missing product values from a web search | Produkte `PUT /api/nutrition/products`, one product at a time | `search_web_for_product_values` | only with `IN_APP_COACH=on` (G12 in #4404) | UI only | |
+| Products | Fill missing product values from a web search (dropped, G12 in #4404: the app calls no model; the tool spec goes with the tool specs) | Produkte `PUT /api/nutrition/products`, one product at a time | `search_web_for_product_values` | none: the tool answers 503 "Die Websuche ist nicht verfügbar." and has no MCP scope | UI only | |
 | Products | Mark a product as favourite | Produkte `POST /api/nutrition/products/favorite` | `manage_nutrition_products` (`favorite`) | receipt (no undo: the flag is no history record) | both | |
 | Products | Archive a product | Produkte `POST /api/nutrition/products/archive` | `manage_nutrition_products` (`archive`) | delete confirmation (over MCP it stays in the UI) | both | |
 | Products | Clean up unused products | Produkte `GET /api/nutrition/products/cleanup`, `POST /api/nutrition/products/cleanup` | `manage_nutrition_products` (`cleanup_preview`, `cleanup`) | preview, confirmed delete and bulk request, undo (over MCP they stay in the UI) | both | |
@@ -125,11 +125,8 @@ that added a row conflicted on it (#4092).
 | Syncs | Start a full Garmin or Wahoo resync | Anbindungen `POST /api/garmin/full-resync`, `POST /api/wahoo/full-resync` | — | confirmation; the in-app Coach: the athlete's own request naming the provider; `start_provider_refresh` never runs it over MCP | UI by rule | |
 | Syncs | Check a provider connection | Anbindungen `POST /api/providers/{provider}/check`, `POST /api/nutrition/yazio/check` | `check_provider_connection` | read-only | UI only | |
 | Syncs | Switch the automatic metric export | Anbindungen `POST /api/metric-export/automatic` | — | consent per field; athlete decision #3960 | UI by rule | |
-| Settings | Select model, thinking level and service tier | Coach & Modell `PUT /api/settings/model`, `PUT /api/settings/thinking-level`, `PUT /api/settings/service-tier` | — | athlete decision #3960; in-app Coach only (409 while it is off), goes in 2.3.0 | UI by rule | |
-| Settings | Switch the automatic Coach turns | Mehr › App `PUT /api/settings/automatic-turns` | — | athlete decision #4274; in-app Coach only (409 while it is off), goes in 2.3.0 | UI by rule | |
 | Settings | Switch a notification type on or off | App `POST /api/push/preferences` | — | athlete decision #3960 | UI by rule | |
 | Settings | Turn GPS-track storage on or off | Datenschutz `POST /api/privacy/gps` | — | athlete decision #3960 | UI by rule | |
-| Settings | Reset the Coach conversation | Coach & Modell `POST /api/chat/reset` | — | confirmation; athlete decision #3960; in-app Coach only (409 while it is off), goes in 2.3.0 | UI by rule | |
 | Settings | Save or clear provider credentials | Anbindungen `PUT /api/settings/credentials` | — | secrets stay server-side | UI by rule | |
 | Settings | Create, list or revoke MCP credentials | Anbindungen › MCP `POST /api/settings/mcp`, `POST /api/settings/mcp/{id}/revoke` | — | APP_PASSWORD re-entry; the token is shown once | UI by rule | |
 | Settings | Connect or disconnect Garmin | Anbindungen `POST /api/garmin/login`, `POST /api/garmin/login/mfa`, `POST /api/garmin/disconnect` | — | credentials | UI by rule | |
@@ -149,9 +146,7 @@ Coach dialogue mechanics, not athlete actions on data (they go in 2.3.0):
 not a tool of its own.
 
 Write routes that are no athlete action on data: `POST /api/login`,
-`POST /api/logout`, `POST /api/chat/stream`, `POST /api/chat/cancel`,
-`POST /api/coach/actions/confirm`, `POST /api/coach/actions/cancel`,
-`POST /api/coach/actions/execute`, `POST /api/diagnostics/delete`,
+`POST /api/logout`, `POST /api/diagnostics/delete`,
 `POST /api/logs/delete`, `POST /api/zones/threshold-offers/dismiss`.
 
 G-14 in #3936 added interim "Dem Coach sagen" hints on the screens with a Coach-only action; the last one, on the empty nutrition diary, was removed at the athlete's request (#4265). The UI path of each former Coach-only function is inventoried as G1–G24 in #4404.

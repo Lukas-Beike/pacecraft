@@ -103,13 +103,7 @@ in from the secret file (the password never passes through a tool argument or
 the agent's context):
 
 - operate views: switch week and month, page weeks, open units and analyses
-  (the `ui-walk` steps do this);
-- ask the Coach one question without a change:
-  [post-release-actions](../pacecraft-post-release-actions/SKILL.md).
-
-Planning or moving a unit through the Coach is not part of the check until a
-Coach plan change is undoable as a whole turn (#2851): its receipt has no
-"Rückgängig", so the change would stay in production.
+  (the `ui-walk` steps do this).
 
 **Never:** any control that synchronizes or sends to Garmin, Intervals.icu or
 Wahoo (including "Woche synchronisieren"), deletes, data export, privacy

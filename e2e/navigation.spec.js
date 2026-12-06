@@ -9,23 +9,9 @@ test("@responsive each hash navigation renders its target once", async ({ page }
   await expectEachRouteRenderedOnce(page, ["plan", "nutrition", "analysis", "more"]);
 });
 
-test("@responsive with the in-app Coach off the app opens on the Kalender and shows no Coach surface", async ({ page }) => {
-  // #4404: the state says the Coach is off; its 409 answers and the absence of
-  // provider calls are covered by the Python suite.
+test("@responsive the app opens on the Kalender, shows no Coach surface and calls no Coach route", async ({ page }) => {
+  // #4404: the in-app Coach is gone; a call to one of its routes would be a regression.
   await page.route("**/api/state/events*", (route) => route.abort());
-  // The page itself rewrites its bootstrap answer: no Playwright response body is read, so a navigation or
-  // reload during a read can no longer dispose it (#4339, "Response has been disposed").
-  await page.addInitScript(() => {
-    const original = globalThis.fetch.bind(globalThis);
-    globalThis.fetch = async (input, init) => {
-      const response = await original(input, init);
-      const url = typeof input === "string" ? input : input?.url || "";
-      if (!response.ok || new URL(url, location.href).pathname !== "/api/bootstrap") return response;
-      const data = await response.clone().json();
-      return new Response(JSON.stringify({ ...data, coach: { in_app: false } }), { status: response.status, statusText: response.statusText, headers: response.headers });
-    };
-  });
-  // No Coach route is called while it is off: each would be a 409 the browser logs as an error (2.2.50 walk).
   const coachCalls = [];
   page.on("request", (request) => {
     const { pathname } = new URL(request.url());
@@ -46,7 +32,7 @@ test("@responsive with the in-app Coach off the app opens on the Kalender and sh
   await expect(page).toHaveURL(/#more\/connections$/);
   await expect(page.locator('[data-more-segment="coach"]')).toBeHidden();
   await expect(page.locator('[data-more-segment="connections"]')).toBeVisible();
-  for (const card of ["#connection-openai", "#connection-anthropic"]) await expect(page.locator(card)).toBeHidden();
+  for (const card of ["#connection-openai", "#connection-anthropic"]) await expect(page.locator(card)).toHaveCount(0);
   await page.goto("/#more/app");
   await expect(page.locator("#coachAutomaticTurns")).toBeHidden();
   await page.goto("/#nutrition/products");

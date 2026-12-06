@@ -73,7 +73,7 @@ The system SHALL keep fetched external foods (Open Food Facts and Yazio) as cano
 
 Detailed contract: mirrored foods are read by id, by barcode (the 5 newest of any source) and by words (every word of at least 2 characters in name or brand, optionally limited to one source). An entry is fresh when its age is strictly below 90 days. A new fetch replaces name, brand, payload and fetch time of an entry and keeps a known barcode when the new record has none. The list of stored foods returns 50 entries, newest first without a query. The retry memory of 900 seconds holds at most 256 barcodes in process memory.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/nutrition/food_mirror.py::FoodDatabaseMirror.is_fresh`
 - `backend/nutrition/food_database.py::FoodDatabaseService._off_product`
 - `backend/nutrition/food_database.py::FoodDatabaseService._barcode_product`
@@ -118,12 +118,12 @@ The system SHALL require explicit confirmation at product HTTP save, update, arc
 
 Detailed contract: the routes, request fields, bounds (name 200 characters, brand 120, basis amount above 0 up to 10000, nutrients 0 to 10000, confidence clamped to 0 to 1) and errors of the product API are in `docs/api-routes.md`; the columns are in `docs/schema-reference.md` (`nutrition_products`, origin `own`). The allowed sources are `packaging_label` (default), `manual`, `open_food_facts`, `yazio`, `bls` and `fddb_export`. Archiving is recorded as an update in change history. The Coach tool `save_nutrition_product` uses the same service without the `confirmed` flag.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/http_api/nutrition.py::NutritionPostRoutes._save_product`
 - `backend/http_api/nutrition.py::NutritionPutRoutes.routes`
 - `backend/nutrition/catalog.py::ProductCatalogService.archive_product`
 - `backend/nutrition/catalog.py::ProductCatalogService.save_product`
-- `tests/test_nutrition_photo_extraction.py::test_grouped_thousands_become_unknown_while_other_fields_extract`
+- `tests/test_nutrition_products.py::test_grouped_thousands_become_unknown_while_other_fields_extract`
 - `tests/test_nutrition_product_history.py::test_create_update_and_archive_each_record_one_change`
 - `tests/test_nutrition_product_http_contract.py::NutritionProductHttpContractTests.test_unconfirmed_product_save_is_rejected_before_persistence`
 - `tests/test_nutrition_product_http_contract.py::test_favorite_and_add_to_meal_target_explicit_ids`
@@ -230,7 +230,7 @@ The client SHALL present product and label candidates for review and explicit lo
 - **WHEN** the diary displays a composite meal
 - **THEN** expandable details display escaped frozen ingredient names, amounts, origins, and unknown values rather than live catalog recalculations, and a component from a database product is labelled as such.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/nutrition/catalog.py::ProductCatalogService.set_favorite`
 - `backend/nutrition/diary.py::NutritionDiaryService.add_product_to_meal`
 - `e2e/nutrition.spec.js::@responsive composite meal shows immutable ingredient snapshots and provenance`
@@ -278,7 +278,7 @@ The system SHALL support explicit database source selection and bounded batched 
 
 Detailed contract: a batched lookup answers `{ok, results: [{query, ...}]}` with one entry per distinct term, a failed term as `{ok: false, error, reason}`; a lookup with an explicit source answers the database result plus `local_products` when saved products match. Saved products are ranked by the share of the query's significant words they name (packaging and connector words such as Dose, Glas, Packung and "in" are ignored; plurals and umlauts are folded): `local_match` `all` for a product that names every word, which answers a lookup as a local hit, `partial` for one that names more than half, listed first as `local_products` beside the database result. Several database hits whose kcal per 100 differ by more than a quarter come with `ambiguous: true`, `kcal_per_100` and a notice to ask or name the choice. A saved meal entry or correction whose database component is named by a saved product returns `saved_products_available` and a notice. The tool parameters are listed in `openspec/COACH_TOOLS.md`.
 
-Evidence: `backend/coach/read_tools.py::CoachReadToolService._lookup_food`, `backend/coach/read_tools.py::CoachReadToolService._lookup_one_food`; `tests/test_coach_read_tools.py::CoachReadToolServiceTests.test_batched_queries_return_each_term_and_isolate_failures`, `tests/test_coach_read_tools.py::CoachReadToolServiceTests.test_explicit_text_source_still_returns_matching_saved_products`, `tests/test_coach_read_tools.py::CoachReadToolServiceTests.test_explicit_source_outage_still_returns_saved_products`, `tests/test_coach_read_tools.py::CoachReadToolServiceTests.test_a_fitting_saved_product_answers_before_any_provider`, `tests/test_coach_tool_execution_service.py::StructuredToolExecutionTests.test_only_the_athletes_own_request_names_a_provider_or_session`, `tests/test_food_database.py::FoodDatabaseTests.test_a_saved_product_names_the_food_by_every_query_word`, `tests/test_food_database.py::FoodDatabaseTests.test_saved_products_rank_by_the_words_they_hold`, `tests/test_food_database.py::FoodDatabaseTests.test_external_hits_of_different_energy_density_are_ambiguous`, `tests/test_mcp_writes.py::McpWriteTests.test_the_meal_logging_skill_path_prefers_the_saved_product`, `tests/test_coach_tool_coverage.py::test_food_database_read_tools_calculate_without_writing`, `tests/test_coach_read_tools.py::test_read_nutrition_day_and_range`, `tests/test_coach_read_tools.py::test_nutrition_range_is_validated_and_bounded`.
+Evidence: `backend/coach/read_tools.py::CoachReadToolService._lookup_food`, `backend/coach/read_tools.py::CoachReadToolService._lookup_one_food`; `tests/test_coach_read_tools.py::CoachReadToolServiceTests.test_batched_queries_return_each_term_and_isolate_failures`, `tests/test_coach_read_tools.py::CoachReadToolServiceTests.test_explicit_text_source_still_returns_matching_saved_products`, `tests/test_coach_read_tools.py::CoachReadToolServiceTests.test_explicit_source_outage_still_returns_saved_products`, `tests/test_coach_read_tools.py::CoachReadToolServiceTests.test_a_fitting_saved_product_answers_before_any_provider`, `tests/test_coach_tool_execution_service.py::StructuredToolExecutionTests.test_only_the_athletes_own_request_names_a_provider_or_session`, `tests/test_food_database.py::FoodDatabaseTests.test_a_saved_product_names_the_food_by_every_query_word`, `tests/test_food_database.py::FoodDatabaseTests.test_saved_products_rank_by_the_words_they_hold`, `tests/test_food_database.py::FoodDatabaseTests.test_external_hits_of_different_energy_density_are_ambiguous`, `tests/test_mcp_writes.py::McpWriteTests.test_the_meal_logging_skill_path_prefers_the_saved_product`, `tests/test_coach_read_tools.py::test_read_nutrition_day_and_range`, `tests/test_coach_read_tools.py::test_nutrition_range_is_validated_and_bounded`; `tests/test_coach_tool_coverage.py::test_food_database_read_tools_calculate_without_writing`.
 
 ### Requirement: Online food lookup is bounded and privacy-conscious
 The system SHALL bound Open Food Facts transport and local request rates, separate search and barcode limits, cache successful responses, and return sanitized provider failures. Provider-estimated or modified aggregate nutrient values SHALL not be treated as authoritative label values.
@@ -449,7 +449,7 @@ Stored database foods with an own product's EAN SHALL stay stored for lookups bu
 - **WHEN** a new own product is submitted with the id of a stored database food
 - **THEN** it is saved under a new id and the stored food is unchanged; a Coach scope naming a stored food is a product object only for its edit through `save_nutrition_product`, which changes only its nutrients and sizes (#4446).
 
-Evidence: `backend/db/repositories.py::fill_empty_product_fields`, `backend/db/repositories.py::NutritionProductRepository.fill_from_database_entries`, `backend/nutrition/catalog.py::ProductCatalogService.save_product`, `backend/db/repositories.py::FoodDatabaseEntryRepository.search`, `backend/coach/dialogue_action.py`; `tests/test_food_database_mirror.py::FoodMirrorTests.test_an_own_products_ean_lists_no_entry_and_a_lookup_never_changes_it`, `tests/test_food_database_mirror.py::FoodMirrorTests.test_a_new_own_product_takes_only_empty_fields_from_its_eans_foods`, `tests/test_nutrition_products.py::NutritionProductContractTests.test_a_new_product_fills_its_gaps_from_stored_foods_of_its_ean`, `tests/test_coach_dialogue.py::CoachDialogueTests.test_a_stored_database_food_is_a_product_scope_object_only_for_its_edit`.
+Evidence: `backend/db/repositories.py::fill_empty_product_fields`, `backend/db/repositories.py::NutritionProductRepository.fill_from_database_entries`, `backend/nutrition/catalog.py::ProductCatalogService.save_product`, `backend/db/repositories.py::FoodDatabaseEntryRepository.search`, `backend/coach/dialogue_action.py`; `tests/test_food_database_mirror.py::FoodMirrorTests.test_an_own_products_ean_lists_no_entry_and_a_lookup_never_changes_it`, `tests/test_food_database_mirror.py::FoodMirrorTests.test_a_new_own_product_takes_only_empty_fields_from_its_eans_foods`, `tests/test_nutrition_products.py::NutritionProductContractTests.test_a_new_product_fills_its_gaps_from_stored_foods_of_its_ean`.
 
 ### Requirement: Re-checks fill gaps of stored foods
 A re-check of a stored database food, automatic or manual, SHALL take every value the fresh result has and SHALL keep a stored value where the fresh result has none. Stored foods SHALL name their missing core fields (energy, carbohydrates, protein, fat, sugar, fibre, salt).
@@ -541,7 +541,7 @@ The Coach SHALL list own products and stored database foods with empty core fiel
 - **WHEN** a named product does not exist, a field is not a core field, or a value is not a finite number in range
 - **THEN** that item is rejected without writing it.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/change_receipts.py::change_summary`
 - `backend/db/repositories.py::fill_empty_nutrients`
 - `backend/nutrition/catalog.py::ProductCatalogService._gap_rejection`
@@ -550,13 +550,12 @@ Evidence:
 - `backend/nutrition/food_database.py::FoodDatabaseService.found_value`
 - `backend/nutrition/food_mirror.py::FoodDatabaseMirror.restore_in_transaction`
 - `tests/test_coach_change_receipts.py::ChangeSummaryTests.test_applied_tracked_writes_are_listed_once_and_undoable`
-- `tests/test_coach_tool_coverage.py::CoachToolCoverageTests.test_incomplete_products_are_listed_and_filled_by_authorized_coach_turn`
 - `tests/test_food_lookup_chain.py::LookupChainTests.test_returned_values_back_a_gap_fill_origin_for_an_hour`
 - `tests/test_nutrition_products.py::NutritionProductContractTests.test_a_gap_fill_origin_needs_a_lookup_that_returned_the_value`
 - `tests/test_nutrition_products.py::NutritionProductContractTests.test_incomplete_products_are_listed_and_only_their_empty_fields_filled`
 - `tests/test_nutrition_products.py::NutritionProductContractTests.test_invalid_gap_fills_are_rejected_without_a_write`
-- `tests/test_nutrition_web_search.py::NutritionWebSearchCatalogTests.test_a_web_fill_needs_the_value_of_a_search_from_its_own_page`
 - `tests/test_nutrition_product_history.py::NutritionProductHistoryTests.test_undo_of_a_gap_fill_names_its_products_and_keeps_an_earlier_fill`
+- `tests/test_coach_tool_coverage.py::CoachToolCoverageTests.test_incomplete_products_are_listed_and_filled_by_authorized_coach_turn`
 
 ### Requirement: Coach product management
 The Coach SHALL do Produkte's card and list actions through the same use cases as their routes (#3949, #3958): `manage_nutrition_products` marks a favourite, archives an own product, forgets a database food, and previews or runs the clean-up; `refresh_nutrition_products` re-checks one product or starts the run over every product. Both run only in a turn started by the athlete's own message, under scope `local_nutrition` and write-gate domain `nutrition`.
@@ -569,7 +568,7 @@ The Coach SHALL do Produkte's card and list actions through the same use cases a
 - **WHEN** the athlete asks the Coach to re-check a product or every product online
 - **THEN** only empty values fill as with "Aktualisieren" or "Alle aktualisieren", and the call holds no write transaction while the food database answers.
 
-Evidence: `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService._execute_products`, `backend/coach/write_gate.py:_removes_records`; `tests/test_coach_tool_coverage.py:test_the_coach_manages_products_like_produkte`.
+Evidence: `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService._execute_products`, `backend/coach/write_gate.py:_removes_records`.
 
 ### Requirement: Coach web search for missing product values
 The Coach SHALL be able to search the web for the still-empty core values of up to five named products through one Responses API request with the `web_search` tool, sending only product name, brand, EAN, basis and missing field names. Only finite, plausible values whose source page the search read or cited SHALL be returned, with origin `web`, the source page and an untrusted-data notice.
@@ -590,7 +589,7 @@ The Coach SHALL be able to search the web for the still-empty core values of up 
 - **WHEN** the configured endpoint rejects the `web_search` tool, or the request fails
 - **THEN** the result says web search is not available, nothing is written, and the Coach turn continues.
 
-Evidence: `backend/nutrition/web_search.py::NutritionWebSearchService.search`, `backend/nutrition/catalog.py::ProductCatalogService.search_web_values`, `backend/coach/read_tools.py` (`search_web_for_product_values`); `tests/test_nutrition_web_search.py::NutritionWebSearchTests.test_request_carries_only_product_data`, `tests/test_nutrition_web_search.py::NutritionWebSearchTests.test_values_are_kept_only_when_cited_plausible_and_missing`, `tests/test_nutrition_web_search.py::NutritionWebSearchTests.test_a_page_the_search_read_counts_without_an_inline_citation`, `tests/test_nutrition_web_search.py::NutritionWebSearchTests.test_failures_give_unavailable_without_provider_text`, `tests/test_coach_tool_coverage.py` (`search_web_for_product_values:success`).
+Evidence: `backend/nutrition/catalog.py::ProductCatalogService.search_web_values`, `backend/coach/read_tools.py` (`search_web_for_product_values`) (`search_web_for_product_values:success`).
 
 ### Requirement: One product list with equal actions
 The product API SHALL list own products and stored database foods together, sorted by name, with origin, fetch date, favourite flag and missing core fields, searchable by name, brand and EAN. Every product SHALL be usable, editable, re-checkable and removable, and SHALL be markable as favourite.
@@ -623,7 +622,7 @@ The product API SHALL list own products and stored database foods together, sort
 - **WHEN** the athlete uses a stored database food for a meal
 - **THEN** it is recorded like an own product with its values at that time.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/db/repositories.py::NutritionProductRepository.list_all`
 - `backend/http_api/nutrition.py` (`scope=all`)
 - `backend/nutrition/catalog.py::ProductCatalogService.refresh_product`

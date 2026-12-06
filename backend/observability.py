@@ -691,7 +691,6 @@ def configure_logging(
 
 _ROUTINE_POLL_GET_PATHS = frozenset(
     {
-        "/api/chat/status",
         "/api/state/events",
         "/api/sync/status",
         "/api/health",

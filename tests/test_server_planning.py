@@ -597,11 +597,10 @@ class ServerPlanningTests(ServerTestCase):
             client_turn_id="draft-turn",
         )
 
-        with server.database_manager().unit_of_work() as db:
-            server.CHAT_REPOSITORY.add(
-                db, "user", "Synthetic draft request", client_turn_id="draft-turn"
-            )
-        refs = server.APP.coach_conversation.dialogue_read_service().artifact_refs()
+        # No stored message is needed: a draft staged over MCP shows as well.
+        refs = server.PLANNING_WORKFLOWS.structured_training_state_service().read()[
+            "artifact_refs"
+        ]
 
         self.assertIn(draft["artifact_id"], [item["id"] for item in refs])
 
@@ -1329,15 +1328,8 @@ class ServerPlanningTests(ServerTestCase):
         self.assertNotIn('"before"', json.dumps(latest))
         self.assertNotIn('"after"', json.dumps(latest))
         self.assertNotIn("prompt", json.dumps(latest).casefold())
-        preview = self.history_preview(latest["id"])
-        confirmed = server.COACH_PROPOSALS.confirmation_service().confirm(
-            preview["proposed_action"]["id"], "session-csrf-hash"
-        )
-        result = server.COACH_PROPOSALS.execution_service().execute(
-            confirmed["action_token"],
-            "session-csrf-hash",
-            confirmed["proposed_action"]["payload_hash"],
-        )
+        preview = server.HISTORY.undo_service().preview(latest["id"])
+        result = server.HISTORY.undo_service().apply(preview["proposal"]["payload"])
         self.assertTrue(result["remote_untouched"])
         self.assertEqual(server.ATHLETE_DATA.profile().get()["name"], "Ada")
         with self.assertRaises(AppError) as replay:
@@ -1358,15 +1350,8 @@ class ServerPlanningTests(ServerTestCase):
             for item in server.HISTORY.change_history_service().list()
             if item["entity_id"] == entry["id"] and item["action"] == "create"
         )
-        preview = self.history_preview(created["id"])
-        confirmed = server.COACH_PROPOSALS.confirmation_service().confirm(
-            preview["proposed_action"]["id"], "session-csrf-hash"
-        )
-        result = server.COACH_PROPOSALS.execution_service().execute(
-            confirmed["action_token"],
-            "session-csrf-hash",
-            confirmed["proposed_action"]["payload_hash"],
-        )
+        preview = server.HISTORY.undo_service().preview(created["id"])
+        result = server.HISTORY.undo_service().apply(preview["proposal"]["payload"])
         self.assertEqual(result["status"], "undone")
         self.assertFalse(
             server.PLANNING_DATA.workout_library().list(include_archived=True)

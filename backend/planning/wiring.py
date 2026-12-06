@@ -15,6 +15,7 @@ from backend.athlete.checkins import (
     RECURRING_WINDOW_DAYS,
     recurring_complaints,
 )
+from backend.db import coach_store
 from backend.db.repositories import (
     CompetitionRepository,
     PlanAdjustmentRepository,
@@ -139,7 +140,7 @@ def build_planning_data(ctx: AppContext) -> PlanningDataServices:
             uuid.uuid4,
             ctx.redactor.redact_text,
             ctx.planning_workflows.calendar_conflict_service(),
-            partial(_publish_changed, "coach"),
+            partial(_publish_changed, "planning"),
             lambda db, payloads: ctx.run_lthr.resync(db, payloads),
             lambda db, plan_ids: training_plan().update_bounds(db, plan_ids),
             cap_origin=lambda: ctx.run_lthr.origin_resolver(),
@@ -151,7 +152,7 @@ def build_planning_data(ctx: AppContext) -> PlanningDataServices:
             ctx.database(),
             runtime_clock.utc_now,
             uuid.uuid4,
-            partial(_publish_changed, "coach"),
+            partial(_publish_changed, "planning"),
         )
 
     def adaptive_apply() -> planning_adaptive.AdaptiveReplanApplyService:
@@ -192,7 +193,7 @@ def build_planning_workflows(ctx: AppContext) -> PlanningWorkflowServices:
             ctx.database(),
             ctx.planning.planned_unit(),
             calendar_conflict_service(),
-            partial(_publish_changed, "coach"),
+            partial(_publish_changed, "planning"),
             ctx.planning.training_plan(),
         )
 
@@ -224,13 +225,18 @@ def build_planning_workflows(ctx: AppContext) -> PlanningWorkflowServices:
             timezone=lambda: str(ctx.athlete.profile().get().get("timezone") or "UTC"),
         )
 
+    def artifact_refs() -> list[dict[str, Any]]:
+        """The staged plan drafts, newest first, whoever staged them (MCP too)."""
+        with ctx.database().reader() as db:
+            return [dict(row) for row in coach_store.draft_artifact_refs(db)]
+
     def structured_training_state_service() -> StructuredTrainingStateService:
         return StructuredTrainingStateService(
             ctx.database(),
             plan_state,
             ctx.planning.competition(),
             ctx.planning.training_plan(),
-            ctx.coach_conversation.dialogue_read_service().artifact_refs,
+            artifact_refs,
             ctx.sync_job_queue.service().list,
             local_date,
         )

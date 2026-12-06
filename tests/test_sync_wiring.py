@@ -110,10 +110,9 @@ class SyncJobQueueBuilderTests(unittest.TestCase):
 
     def test_building_resolves_no_owner(self) -> None:
         self.ctx.database.assert_not_called()
-        self.ctx.coach_background_jobs.job_store.assert_not_called()
         self.markers.assert_not_called()
 
-    def test_the_store_is_fresh_and_asks_the_coach_when_it_is_busy(self) -> None:
+    def test_the_store_is_fresh_and_holds_the_resetting_providers(self) -> None:
         ctx = self.ctx
         with patch.object(wiring.jobs, "SyncJobStore") as store:
             self.assertIs(self.services.store(), store.return_value)
@@ -122,11 +121,8 @@ class SyncJobQueueBuilderTests(unittest.TestCase):
             ctx.database.return_value,
             runtime_clock.utc_now,
             ctx.ids,
-            foreground_busy=ANY,
             held_providers=resetting_providers,
         )
-        busy = store.call_args.kwargs["foreground_busy"]
-        self.assertIs(busy(), ctx.coach_background_jobs.job_store().busy())
 
     def test_the_service_shares_the_event_wake_and_marker_owners(self) -> None:
         ctx = self.ctx

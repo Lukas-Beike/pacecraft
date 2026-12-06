@@ -133,21 +133,6 @@ class ProviderReviewTests(unittest.TestCase):
         self.assertIsNone(server.SYNC_JOB_QUEUE.store().claim())
         self.assertEqual(server.SYNC_JOB_QUEUE.service().list(), [])
 
-    def test_privacy_delete_discards_claimed_coach_payload_without_failure_write(self):
-        job = {
-            "_maintenance_generation": runtime_maintenance.MAINTENANCE_GATE.current_generation()
-        }
-        server.PRIVACY.delete_service().delete("LOKALE DATEN LÖSCHEN")
-        with (
-            patch("backend.coach.chat_turn.CoachChatTurnService.run") as coach,
-            patch(
-                "backend.coach.turn_failures.CoachTurnFailureService.persist"
-            ) as failure,
-        ):
-            server.COACH_BACKGROUND_JOBS.background_job_runner().run(job)
-        coach.assert_not_called()
-        failure.assert_not_called()
-
     def test_running_job_failure_cleanup_is_drained_before_deletion(self):
         server.SYNC_JOB_QUEUE.service().enqueue("garmin", "refresh", {"days": 7})
         entered, release, deleted = (

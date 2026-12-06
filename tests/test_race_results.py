@@ -50,8 +50,6 @@ def _routes(race_results: Mock, competitions: list[dict[str, Any]]) -> AthleteGe
         Mock(return_value=Mock(get=Mock(return_value={}))),
         Mock(return_value=Mock(list=Mock(return_value=competitions))),
         Mock(),
-        Mock(),
-        Mock(),
         race_results=race_results,
     )
 

@@ -12,7 +12,6 @@ Owns composition/lifecycle, configuration and shared infrastructure. Provider-sp
 
 Configuration loading SHALL use explicit root/data paths and a supplied environment snapshot, retain non-empty process values ahead of root and data-directory .env values, and avoid filesystem side effects merely from importing the configuration module.
 
-
 #### Scenario: Process value already set
 - **WHEN** a non-empty process setting and a persisted setting exist for the same name
 - **THEN** the process value remains authoritative during environment loading
@@ -30,7 +29,6 @@ Evidence: `backend/config.py::load_local_env`; `backend/config.py::load_config`.
 ### Requirement: Validated endpoints and server-side credentials
 
 Configuration SHALL accept HTTPS OpenAI base URLs and HTTP only on loopback, reject embedded credentials/query/fragment/traversal components, and expose provider credential status without returning secret values.
-
 
 #### Scenario: Compatible local endpoint
 - **WHEN** an HTTP OpenAI endpoint targets localhost or a loopback address
@@ -122,7 +120,6 @@ Evidence: `backend/config.py` (`load_local_env`, `_parse_local_env_line`, `secur
 
 Startup SHALL validate secure configuration, initialize the database, recover interrupted sync/Coach work, enqueue configured startup refreshes, then start the workers, the canonical backfill and daily scheduling before serving the main loop. The canonical re-projection and the stream-decoding follow-up stages SHALL start no new record or session after a short batch time; those stages SHALL compute before taking the writer, so logins, Coach turns and syncs keep working during a recompute.
 
-
 #### Scenario: Normal start
 - **WHEN** secure initialization succeeds
 - **THEN** job recovery is performed by the startup owner, workers start, and configured startup refreshes (calendar, Garmin, Wahoo, weather) are scheduled; Intervals.icu, an output target, is not read
@@ -171,7 +168,6 @@ Evidence: `server.py::main`; `server.py::initialise_database`; `backend/backup/s
 
 The maintenance gate SHALL drain active operations before restore/erasure, reject new ordinary operations during maintenance, reject concurrent restores and invalidate claimed work from an older generation.
 
-
 #### Scenario: Maintenance starts
 - **WHEN** a restore begins while other operations are active
 - **THEN** it waits for active work, blocks new ordinary operations and advances the generation
@@ -218,7 +214,6 @@ Evidence: `backend/runtime/maintenance.py` (`MaintenanceGate.operation`, `Mainte
 
 The public health endpoint SHALL report live process/maintenance state, while readiness SHALL require available database reads, exact current schema, writable data storage and no active maintenance; bootstrap SHALL remain authenticated.
 
-
 #### Scenario: Alive but not ready
 - **WHEN** the process responds but a database/storage/maintenance readiness check fails
 - **THEN** health can respond while readiness returns HTTP 503 with the bounded failed checks
@@ -251,8 +246,7 @@ Evidence: `backend/http_api/public_get.py::PublicGetRoutes.routes`; `backend/htt
 
 ### Requirement: Bounded event stream with explicit gaps
 
-The local state-event buffer SHALL admit only the event types `provider`, `job`, `planning`, `coach` and `sync`, number events from 1, keep the newest 500 in process memory, validate cursors and signal a gap instead of silently presenting incomplete incremental history.
-
+The local state-event buffer SHALL admit only the event types `provider`, `job`, `planning` and `sync`, number events from 1, keep the newest 500 in process memory, validate cursors and signal a gap instead of silently presenting incomplete incremental history.
 
 #### Scenario: Retained cursor
 - **WHEN** a client requests state events after an ID still covered by retention
@@ -307,7 +301,6 @@ Evidence: `backend/db/bootstrap.py::initialize_application_database`; `backend/c
 ### Requirement: Bounded request concurrency and graceful stop
 
 The HTTP runtime SHALL bound concurrent request handlers and release slots after completion/failure; SIGTERM/interrupt shutdown SHALL stop workers and scheduling and flush diagnostic capture.
-
 
 #### Scenario: Handler budget saturated
 - **WHEN** the configured 32 active handler slots are already occupied

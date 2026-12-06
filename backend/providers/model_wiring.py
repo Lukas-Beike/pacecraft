@@ -15,7 +15,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 from backend.config import DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_OPENAI_BASE_URL, Config
-from backend.errors import coach_off_error
 from backend.observability import DiagnosticCapture
 from backend.providers import http as provider_http
 from backend.providers import openai_requests, openai_responses_adapter, openai_stream
@@ -198,30 +197,4 @@ def build_model_transport(
         stream,
         openai_responses_client,
         openai_stream_client,
-    )
-
-
-def _refuse(*_args: Any, **_kwargs: Any) -> Any:
-    raise coach_off_error()
-
-
-class _RefusingClient:
-    """A provider client while the Coach is off: services that hold one can be
-    built, and every method they call refuses before a connection opens."""
-
-    def __getattr__(self, _name: str) -> Callable[..., Any]:
-        return _refuse
-
-
-def coach_off_transport(inner: ModelTransportServices) -> ModelTransportServices:
-    """The transport while the in-app Coach is off (#4404): every model call is
-    refused before a connection opens. The Claude model status is read from the
-    stored state without I/O; its listing runs only inside a refused call.
-    """
-
-    def client() -> Any:
-        return _RefusingClient()
-
-    return ModelTransportServices(
-        inner.claude_models, client, _refuse, _refuse, client, client
     )

@@ -29,9 +29,9 @@ function handleStateEvent(event) {
     return;
   }
   const areas = {
-    // The server also names plan, calendar and competition changes made over MCP "coach".
-    coach: ["profile"],
-    planning: ["plan", "library"],
+    // Plan, library, calendar and competition changes, also those made over MCP;
+    // competitions and race results come with the profile read.
+    planning: ["plan", "library", "profile"],
     provider: (() => {
       if (payload.status === "loading") return [];
       return payload.area === "performance" ? ["performance"] : ["plan", "performance"];
@@ -69,7 +69,7 @@ function connectStateEvents() {
   state.stateEventSource = source;
   let openedAt = null;
   source.onopen = () => { if (state.stateEventSource === source) openedAt = performance.now(); };
-  ["provider", "job", "planning", "coach", "sync", "reset", "ready", "heartbeat"].forEach((name) => source.addEventListener(name, handleStateEvent));
+  ["provider", "job", "planning", "sync", "reset", "ready", "heartbeat"].forEach((name) => source.addEventListener(name, handleStateEvent));
   source.onerror = () => {
     if (state.stateEventSource !== source) return;
     // Receiving headers does not prove a stable stream: a proxy or browser

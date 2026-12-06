@@ -1,6 +1,5 @@
 """Coach write gate: impact tiers, never a grant of authority."""
 
-import json
 import logging
 import unittest
 from contextlib import contextmanager
@@ -15,9 +14,7 @@ from backend.coach.proposal_models import (
 from backend.coach.tool_registry import build_tool_contracts
 from backend.coach.tool_specs import DELETE_TOOLS, TOOL_SPECS
 from backend.coach.training_template_tools import TrainingTemplateToolService
-from backend.coach.turn_write_gate import CoachTurnWriteGate, build_impact_classifier
-from backend.providers.model_seam import ModelTurn
-from backend.providers.openai_responses_adapter import model_turn, request_payload
+from backend.coach.turn_write_gate import CoachTurnWriteGate
 
 _DELETE_TOOLS = (
     "delete_competition",
@@ -1487,183 +1484,6 @@ class McpFullTierTests(unittest.TestCase):
             )
         )
         self.assertEqual(classifier.calls, [])
-
-
-class OpenAIClassifierTests(unittest.TestCase):
-    def _classifier(self, response, calls):
-        def complete(request):
-            # Assert what goes on the wire: the request through the OpenAI adapter.
-            calls.append(request_payload(request))
-            return model_turn(response)
-
-        return build_impact_classifier(
-            complete, model="test-model", reasoning_effort="low"
-        )
-
-    def test_payload_uses_strict_schema_without_remote_domain(self):
-        calls = []
-        response = {
-            "output_text": json.dumps(
-                {
-                    "requests": [
-                        {"domain": "profile", "delete": True, "bulk": False},
-                        {"domain": "undo", "delete": False, "bulk": False},
-                    ]
-                }
-            )
-        }
-        classify = self._classifier(response, calls)
-        self.assertEqual(
-            classify("Lösch mein Rad", "Okay", ""),
-            gate.ImpactVerdict(
-                frozenset({"profile", "undo"}), delete=frozenset({"profile"})
-            ),
-        )
-        (payload,) = calls
-        self.assertEqual(payload["model"], "test-model")
-        self.assertEqual(payload["reasoning"], {"effort": "low"})
-        self.assertIs(payload["store"], False)
-        self.assertNotIn("tools", payload)
-        fmt = payload["text"]["format"]
-        self.assertEqual(fmt["type"], "json_schema")
-        self.assertEqual(fmt["name"], "write_impact")
-        self.assertIs(fmt["strict"], True)
-        schema = fmt["schema"]
-        self.assertIs(schema["additionalProperties"], False)
-        self.assertEqual(
-            schema["required"],
-            ["requests", "accepts_proposal", "accepts_illness_override"],
-        )
-        self.assertEqual(schema["properties"]["accepts_proposal"], {"type": "boolean"})
-        items = schema["properties"]["requests"]["items"]
-        self.assertIs(items["additionalProperties"], False)
-        self.assertEqual(items["required"], ["domain", "delete", "bulk"])
-        self.assertEqual(
-            set(items["properties"]["domain"]["enum"]),
-            gate.DOMAINS - gate.REMOTE_DOMAINS,
-        )
-        self.assertIn("data", payload["instructions"])
-        self.assertIn("explicitly", payload["instructions"])
-        self.assertEqual(
-            json.loads(payload["input"]),
-            {"athlete_message": "Lösch mein Rad", "previous_assistant_message": "Okay"},
-        )
-
-    def test_original_request_is_sent_only_when_present(self):
-        calls = []
-        classify = self._classifier({"output_text": "{}"}, calls)
-        classify("ja", "Welches?", "Lösch das Rennen")
-        self.assertEqual(
-            json.loads(calls[0]["input"])["original_athlete_request"],
-            "Lösch das Rennen",
-        )
-
-    def test_reasoning_is_omitted_without_effort(self):
-        calls = []
-        classify = build_impact_classifier(
-            lambda request: calls.append(request_payload(request)) or ModelTurn(),
-            model="m",
-        )
-        classify("x", "y", "")
-        self.assertNotIn("reasoning", calls[0])
-
-    def test_output_items_are_parsed(self):
-        text = '{"requests":[{"domain":"planning","delete":false,"bulk":true}]}'
-        # Only the message text is the verdict (#2073): a reasoning item's text,
-        # which the former parser could pick first, is never read.
-        response = {
-            "output": [
-                {"type": "reasoning", "content": [{"type": "text", "text": "x"}]},
-                {"type": "message", "content": [{"type": "output_text", "text": text}]},
-            ]
-        }
-        self.assertEqual(
-            self._classifier(response, [])("x", "", ""),
-            gate.ImpactVerdict(frozenset({"planning"}), bulk=frozenset({"planning"})),
-        )
-
-    def test_invalid_output_confirms_nothing(self):
-        for response in (
-            {},
-            None,
-            "text",
-            {"output_text": "not json"},
-            {"output_text": "[]"},
-            {"output_text": '{"requests":"profile"}'},
-            {"output_text": '{"domains":["profile"],"delete":true,"bulk":true}'},
-            {
-                "output_text": '{"requests":[{"domain":"remote_intervals",'
-                '"delete":true},{"domain":"admin"},{"domain":["profile"]},3]}'
-            },
-            # Two message text parts are one joined text, not a JSON verdict
-            # (#2073): the classifier confirms nothing.
-            {
-                "output": [
-                    {
-                        "type": "message",
-                        "content": [
-                            {"type": "output_text", "text": '{"requests":[]}'},
-                            {"type": "output_text", "text": "{}"},
-                        ],
-                    }
-                ]
-            },
-        ):
-            with self.subTest(response=response):
-                self.assertEqual(
-                    self._classifier(response, [])("x", "", ""), gate.NO_IMPACT
-                )
-        flags = {
-            "output_text": '{"requests":[{"domain":"profile","delete":"yes","bulk":1}]}'
-        }
-        self.assertEqual(
-            self._classifier(flags, [])("x", "", ""),
-            gate.ImpactVerdict(frozenset({"profile"})),
-        )
-
-    def test_only_a_boolean_true_accepts_the_proposal(self):
-        request = '{"requests":[{"domain":"planning","delete":false,"bulk":false}]'
-        for suffix, accepts in (
-            (',"accepts_proposal":true}', True),
-            (',"accepts_proposal":false}', False),
-            (',"accepts_proposal":"true"}', False),
-            ("}", False),
-        ):
-            with self.subTest(suffix=suffix):
-                verdict = self._classifier({"output_text": request + suffix}, [])(
-                    "Ja, übernehmen", "Übernehmen?", ""
-                )
-                self.assertEqual(verdict.domains, frozenset({"planning"}))
-                self.assertIs(verdict.accepts_proposal, accepts)
-
-    def test_transport_error_fails_closed_through_the_gate(self):
-        def broken(_payload):
-            raise OSError("network down")
-
-        classify = build_impact_classifier(broken, model="m")
-        decision = _check("delete_competition", "Lösch das", classifier=classify)
-        self.assertFalse(decision.allowed)
-
-    def test_input_is_bounded(self):
-        calls = []
-        classify = self._classifier({"output_text": "{}"}, calls)
-        classify("a" * 10000, "b" * 10000, "c" * 10000)
-        sent = json.loads(calls[0]["input"])
-        self.assertLessEqual(len(sent["athlete_message"]), 2000)
-        self.assertLessEqual(len(sent["previous_assistant_message"]), 1200)
-        self.assertLessEqual(len(sent["original_athlete_request"]), 2000)
-
-    def test_end_to_end_through_the_gate(self):
-        classify = self._classifier(
-            {
-                "output_text": '{"requests":[{"domain":"competition",'
-                '"delete":true,"bulk":false}]}'
-            },
-            [],
-        )
-        decision = _check("delete_competition", "Lösch das Rennen", classifier=classify)
-        self.assertTrue(decision.allowed)
-        self.assertTrue(decision.classifier_used)
 
 
 class _TemplateManager:

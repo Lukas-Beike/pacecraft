@@ -94,9 +94,9 @@ function garminSourceLines(garmin, sdkConnected) {
   return lines;
 }
 
-// #2443: a configured but not yet used Intervals.icu or Claude card takes its chip
+// #2443: a configured but not yet used Intervals.icu card takes its chip
 // from the last explicit check of its card's check button.
-const CHECKED_CONNECTION_CHIPS = Object.freeze(["#intervalsConnectionStatus", "#anthropicConnectionStatus"]);
+const CHECKED_CONNECTION_CHIPS = Object.freeze(["#intervalsConnectionStatus"]);
 
 function setConnectionChip(selector, kind) {
   const node = document.querySelector(selector);

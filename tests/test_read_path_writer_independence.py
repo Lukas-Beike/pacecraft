@@ -153,22 +153,6 @@ class ReadPathWriterIndependenceTests(ServerTestCase):
             "nutrition_products": lambda: library().product_catalog.list_products(
                 query=""
             ),
-            "chat_status": lambda: (
-                server.COACH_BACKGROUND_JOBS.job_submission_service().stream_status(
-                    "csrf-hash"
-                )
-            ),
-            "chat_history": lambda: server.HTTP_API.chat_history_page_service().page(
-                limit=20, session_csrf_hash="csrf-hash"
-            ),
-            "chat_receipt": lambda: outcome(
-                lambda: server.COACH_TURNS.command_receipt_service().read(
-                    "missing-turn", "csrf-hash"
-                )
-            ),
-            "proposals": lambda: server.COACH_PROPOSALS.read_service().current(
-                "csrf-hash"
-            ),
             "sync_jobs": lambda: server.SYNC_JOB_QUEUE.service().list(),
             "sync_job_state": lambda: outcome(
                 lambda: server.SYNC_JOB_QUEUE.service().state("missing-job")

@@ -42,7 +42,7 @@ class StateEventsGetRoutes:
 
         Response: 200 `text/event-stream`, kept open until the client or its
         session ends. It sends the retained events after `since` as SSE events
-        named `provider`, `job`, `planning`, `coach` or `sync` (each with `id:`
+        named `provider`, `job`, `planning` or `sync` (each with `id:`
         and a JSON object), then `ready` with `latest_event_id`. A `since` the
         buffer no longer covers, or ahead of it (earlier process), sends `reset`
         with `reason` `gap` and `latest_event_id` instead of the events, then

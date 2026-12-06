@@ -192,8 +192,6 @@ class PrivacyDeleteDependencies:
     recovery_copies: RecoveryCopies | None = None
     # The automatic database copies; erased with the data (#3760).
     automatic_backups: AutomaticBackups | None = None
-    # Stops a running Coach turn so the maintenance drain does not wait for it.
-    cancel_coach_turns: Callable[[], None] | None = None
     # The server log files; erased after everything else, so no later warning
     # of this erasure is lost.
     log_files: RecentLogEntriesService | None = None
@@ -302,7 +300,7 @@ class PrivacyDeleteService:
         if confirm != GPS_TRACKS_DELETE_CONFIRMATION_TEXT:
             raise AppError(400, "Zum Löschen muss GPS-SPUREN LÖSCHEN bestätigt werden.")
         dependencies = self._dependencies
-        with dependencies.maintenance_gate.restore(dependencies.cancel_coach_turns):
+        with dependencies.maintenance_gate.restore():
             with (
                 dependencies.database_manager.unit_of_work() as db,
                 secure_deletion(db),
@@ -394,7 +392,7 @@ class PrivacyDeleteService:
             )
         dependencies = self._dependencies
         with (
-            dependencies.maintenance_gate.restore(dependencies.cancel_coach_turns),
+            dependencies.maintenance_gate.restore(),
             dependencies.profile_mutation_coordinator,
         ):
             with dependencies.database_manager.reader() as db:
@@ -506,7 +504,6 @@ def build_privacy(
     refresh_credentials: Callable[[], Any],
     cancel_garmin_login: Callable[[], None],
     disconnect_wahoo: Callable[[], dict[str, Any]],
-    cancel_coach_turns: Callable[[], None],
     files_beside_database: Callable[
         [], tuple[RecentLogEntriesService, AutomaticBackups | None]
     ],
@@ -518,7 +515,7 @@ def build_privacy(
 
     Every owner is read when a service is built, so a restore, a swapped data
     directory or a replaced gate is seen by the next call. The late owners
-    (diagnostics, Garmin, Wahoo, Coach) are only reached when the purge runs.
+    (diagnostics, Garmin, Wahoo) are only reached when the purge runs.
     """
 
     key_values = KeyValueRepository(runtime_clock.utc_now)
@@ -545,7 +542,6 @@ def build_privacy(
                 refresh_credentials=refresh_credentials,
                 cancel_garmin_login=cancel_garmin_login,
                 disconnect_wahoo=disconnect_wahoo,
-                cancel_coach_turns=cancel_coach_turns,
                 recovery_copies=RecoveryCopies(data_dir(), database_path().name),
                 automatic_backups=automatic_backups,
                 log_files=log_files,

@@ -7,7 +7,6 @@ from typing import Any
 
 from backend.canonical.change_detail import change_detail, detail_line
 from backend.coach.change_receipts import change_summary, turn_changes
-from backend.coach.request_payload import model_confirmed_steps
 
 _PROFILE_CHANGE = {
     "id": "change-1",
@@ -350,16 +349,6 @@ class ChangeSummaryTests(unittest.TestCase):
             "Erste Schwelle, So 22.11.: Wert 150 → 145",
             detail_line("first_threshold", "update", dated),
         )
-
-    def test_the_model_never_receives_undo_references(self) -> None:
-        steps = [_step("update_profile", changes=[_PROFILE_CHANGE])]
-
-        projected = model_confirmed_steps(steps)
-
-        self.assertEqual(
-            projected, [{"tool": "update_profile", "result": {"ok": True}}]
-        )
-        self.assertIn("changes", steps[0])
 
 
 if __name__ == "__main__":

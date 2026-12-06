@@ -21,7 +21,7 @@ The system SHALL classify every offered Coach tool by its schema, concrete owner
 - **WHEN** dialogue tools are assembled
 - **THEN** the catalog distinguishes canonical-only `apply_training_changes`, dialogue-only atomic `apply_training_patch`, clarification/cancellation, and tools shared by both surfaces.
 
-Evidence: `backend/coach/capabilities.py:build_capability_catalog`, `backend/coach/tool_specs.py:TOOL_SPECS`; `backend/coach/tool_registry.py:build_tool_contracts`; `backend/coach/tool_schemas.py:build_structured_tool_schemas`; `backend/coach/tool_call_metadata.py:structured_tool_call_metadata`; `tests/test_coach_tool_coverage.py:test_capability_catalog_covers_each_schema_dispatch_owner_and_effect_policy`, `tests/test_coach_tool_coverage.py:test_matrix_has_observed_success_case_for_every_available_tool_and_variant`; `tests/test_coach_dialogue.py:test_unknown_tool_and_malformed_arguments_have_no_effect`. `openspec/COACH_TOOLS.md` (generated from the registry) lists every tool with its surface, effect, gate domain, owner, requirements, parameters, receipt label and turn-undo flag, including the session tools `confirm_activity_session`, `split_activity_session` and `merge_activity_sessions` and `push_strength_to_garmin`; catalog test inspection is not a claim of live model coverage.
+Evidence: `backend/coach/capabilities.py:build_capability_catalog`, `backend/coach/tool_specs.py:TOOL_SPECS`; `backend/coach/tool_registry.py:build_tool_contracts`; `backend/coach/tool_schemas.py:build_structured_tool_schemas`; `backend/coach/tool_call_metadata.py:structured_tool_call_metadata`. `openspec/COACH_TOOLS.md` (generated from the registry) lists every tool with its surface, effect, gate domain, owner, requirements, parameters, receipt label and turn-undo flag, including the session tools `confirm_activity_session`, `split_activity_session` and `merge_activity_sessions` and `push_strength_to_garmin`; catalog test inspection is not a claim of live model coverage; `tests/test_coach_tool_coverage.py:test_capability_catalog_covers_each_schema_dispatch_owner_and_effect_policy`; `tests/test_coach_tool_coverage.py:test_matrix_has_observed_success_case_for_every_available_tool_and_variant`.
 
 ### Requirement: CA2 Athlete-message provenance and exact effect scope
 The system SHALL require each mutating dialogue step to reference stored athlete messages including the current message and carry validated target, object/domain scope, bounded period, constraints and remote-write declaration.
@@ -42,7 +42,7 @@ The system SHALL require each mutating dialogue step to reference stored athlete
 - **WHEN** a mutating dialogue step carries its `_request` envelope (fields and schema bounds in `openspec/COACH_TOOLS.md`, generated)
 - **THEN** the validator also rejects a field set other than the eight required fields (`request_fields`), `source_message_ids` that are not 1 to 24 stored athlete message ids including the current one (`request_provenance`), an unknown `target` (`request_target`), a blank `summary` or one over 2000 characters (`request_summary`), a blank `scope` item or one over 160 characters (`request_scope`), a blank `constraints` item or one over 1000 characters (`request_constraints`), a non-boolean `remote_write` or unknown `sync_scope` (`request_sync`), and a `period` whose ISO dates are not 0 to 730 days apart (`request_period`)
 
-Evidence: `backend/coach/authorization.py:validate_request`, `backend/coach/authorization.py:require_coach_scope`, `backend/coach/authorization.py:dialogue_tools`; `backend/coach/dialogue_action.py:CoachDialogueActionService.classify`; `backend/coach/chat_turn.py:CoachChatTurnService._background_may_write`; `tests/test_coach_dialogue.py:test_request_provenance_rejects_assistant_or_missing_current_message`, `tests/test_coach_dialogue.py:test_different_target_id_cannot_escape_action_scope`, `tests/test_coach_dialogue.py:test_out_of_period_change_is_rejected`; `tests/test_coach_chat_turn.py:test_background_resume_without_stored_athlete_message_is_read_only`.
+Evidence: `backend/coach/authorization.py:validate_request`, `backend/coach/authorization.py:require_coach_scope`, `backend/coach/authorization.py:dialogue_tools`; `backend/coach/dialogue_action.py:CoachDialogueActionService.classify`.
 
 ### Requirement: CA3 Direct local writes with impact checks
 The system SHALL permit ordinary bounded local changes from a stored athlete-started turn without an extra UI confirmation, while retaining provenance, scope, domain validation and the distinct preview/approval flows.
@@ -59,7 +59,7 @@ The system SHALL permit ordinary bounded local changes from a stored athlete-sta
 - **WHEN** the athlete gives a paraphrase, correction, pronoun or hypothetical question
 - **THEN** the model receives instructions to resolve meaning, ask consequential ambiguities and keep advice read-only; server provenance and impact checks still apply rather than treating an instruction prompt as an independent proof of intent.
 
-Evidence: `backend/coach/write_gate.py:build_turn_authority`, `backend/coach/write_gate.py:check_write`; `backend/coach/dialogue.py:INSTRUCTIONS`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate.denial`; `tests/test_coach_write_gate.py:test_reversible_local_writes_need_no_domain_wording`, `tests/test_coach_write_gate.py:test_a_turn_without_a_stored_athlete_message_writes_nothing`; `tests/test_coach_tool_coverage.py:test_advice_and_negation_scripts_leave_state_unchanged`. Scripted tests exercise execution mechanics; they do not establish universal natural-language intent accuracy.
+Evidence: `backend/coach/write_gate.py:build_turn_authority`, `backend/coach/write_gate.py:check_write`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate.denial`; `tests/test_coach_write_gate.py:test_reversible_local_writes_need_no_domain_wording`, `tests/test_coach_write_gate.py:test_a_turn_without_a_stored_athlete_message_writes_nothing`. Scripted tests exercise execution mechanics; they do not establish universal natural-language intent accuracy.
 
 ### Requirement: CA4 Domain-confirmed destructive and bulk effects
 The system SHALL require a successful domain-specific impact confirmation for local deletes/archives, whole-plan commit/replacement, and a turn touching more than seven counted records; classifier absence, failure or unrelated-domain confirmation SHALL fail closed.
@@ -76,7 +76,7 @@ The system SHALL require a successful domain-specific impact confirmation for lo
 - **WHEN** the classifier is unavailable, errors, emits invalid output or confirms only another domain
 - **THEN** the server denies the destructive/bulk call without opening its write transaction, adding a durable effect receipt or claiming a save.
 
-Evidence: `backend/coach/write_gate.py:call_impact`, `backend/coach/write_gate.py:record_count`, `backend/coach/write_gate.py:check_write`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate`; `tests/test_coach_write_gate.py:test_delete_confirmation_is_bound_to_its_domain`, `tests/test_coach_write_gate.py:test_whole_plan_tools_need_a_confirmed_bulk_change`, `tests/test_coach_write_gate.py:test_many_records_in_one_turn_need_a_confirmed_bulk_change`, `tests/test_coach_write_gate.py:test_no_classifier_and_failures_fail_closed`; `tests/test_coach_turn_write_gate.py:test_denied_write_does_not_execute_record_or_open_a_transaction`, `tests/test_coach_turn_write_gate.py:test_a_failed_write_refunds_its_bulk_records_to_the_retry`, `tests/test_coach_turn_write_gate.py:test_a_failed_write_leaves_the_bulk_budget_to_its_retry`, `tests/test_coach_turn_write_gate.py:test_resumed_budget_adds_up_the_gates_own_record_counts`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate.settle`.
+Evidence: `backend/coach/write_gate.py:call_impact`, `backend/coach/write_gate.py:record_count`, `backend/coach/write_gate.py:check_write`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate`; `tests/test_coach_write_gate.py:test_delete_confirmation_is_bound_to_its_domain`, `tests/test_coach_write_gate.py:test_whole_plan_tools_need_a_confirmed_bulk_change`, `tests/test_coach_write_gate.py:test_many_records_in_one_turn_need_a_confirmed_bulk_change`, `tests/test_coach_write_gate.py:test_no_classifier_and_failures_fail_closed`, `tests/test_coach_turn_write_gate.py:test_a_failed_write_refunds_its_bulk_records_to_the_retry`, `tests/test_coach_turn_write_gate.py:test_resumed_budget_adds_up_the_gates_own_record_counts`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate.settle`.
 
 ### Requirement: CA5 Named remote synchronization and explicit proposals
 The system SHALL require the athlete's named sync request for the step's own provider before a remote-write step (the Intervals.icu name or a sync verb for Intervals.icu, Garmin or watch wording for a Garmin push), preserve a separate per-step remote target/scope, and run a named remote write without an approval card, bound to stored state as a card would bind it; only an explicit Garmin removal still goes through the explicit approval proposal.
@@ -117,7 +117,7 @@ The system SHALL require the athlete's named sync request for the step's own pro
 - **WHEN** the athlete's own message names Garmin or the watch with a transfer verb, or accepts the directly preceding Garmin offer
 - **THEN** `push_strength_to_garmin` queues the selected strength or run units with target `garmin` and scope `garmin_sync` without a card, each bound to its stored payload hash; a call with an explicit removal entry, or a retry of a Garmin job that has one, asks on a card, and only its approval queues that job. A refusal blocks the Garmin wording of the whole message as it does for Intervals.icu. Intervals.icu wording never grants it, a Garmin push or removal request never grants an Intervals.icu write, an upload entry needs the athlete's own push wording and a removal entry the athlete's own Garmin removal wording (no classifier is asked).
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/proposal_creation.py:_approved_garmin_arguments`
 - `backend/coach/proposal_creation.py:CoachProposalCreationService.create_remote_write`
 - `backend/coach/proposal_creation.py:CoachProposalCreationService.prepare_remote_write`
@@ -133,12 +133,7 @@ Evidence:
 - `backend/coach/write_gate.py:requested_providers`
 - `tests/test_coach_change_receipts.py:test_a_card_free_sync_lists_its_remote_removals_without_turn_undo`
 - `tests/test_coach_plan_sync_card_flow.py:test_a_named_push_retry_runs_without_a_card_unless_it_removes_from_garmin`
-- `tests/test_coach_plan_sync_card_flow.py:test_a_named_sync_queues_the_same_job_without_a_card`
-- `tests/test_coach_plan_sync_card_flow.py:test_an_explicit_garmin_removal_still_asks_on_a_card`
-- `tests/test_coach_plan_sync_card_flow.py:test_without_a_card_the_request_scope_bounds_the_units`
 - `tests/test_coach_sync_tools.py:test_garmin_push_needs_the_garmin_target_scope_and_approved_entries`
-- `tests/test_coach_tool_coverage.py:test_competition_lifecycle_syncs_only_after_explicit_followup`
-- `tests/test_coach_tool_coverage.py:test_garmin_strength_push_is_bound_to_the_stored_units`
 - `tests/test_coach_tool_execution_service.py:test_a_named_illness_sync_runs_the_bound_payload_with_accepted_findings`
 - `tests/test_coach_write_gate.py:GarminTierTests`
 - `tests/test_coach_write_gate.py:test_contextual_affirmation_accepts_a_detailed_yes_to_a_sync_offer`
@@ -148,6 +143,8 @@ Evidence:
 - `tests/test_coach_write_gate.py:test_the_classifier_never_grants_the_illness_sync_to_intervals`
 - `tests/test_coach_write_gate.py:test_unnamed_negated_or_asked_syncs_are_denied`
 - `tests/test_coach_write_gate.py:test_without_negates_only_a_phrase_that_names_the_sync`
+- `tests/test_coach_tool_coverage.py:test_competition_lifecycle_syncs_only_after_explicit_followup`
+- `tests/test_coach_tool_coverage.py:test_garmin_strength_push_is_bound_to_the_stored_units`
 
 ### Requirement: CA6 Session-bound immutable approval contents
 The system SHALL bind a proposal to its session, bounded lifetime and stored payload identity, reject a supplied mismatching payload hash, consume its approval token once, and validate original athlete provenance and frozen remote selections before dispatch.
@@ -180,7 +177,7 @@ The system SHALL bind a proposal to its session, bounded lifetime and stored pay
 - **WHEN** open proposals are listed or a new one is written
 - **THEN** the chat history lists at most 30 unexpired `preview` or `ready` proposals of the session, newest first, and a turn receipt shows an expired open one as expired; expired rows are deleted only when the next proposal is written, and a chat reset cancels the open remote and local write proposals
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/conversation.py:CoachConversationResetService._reset_local`
 - `backend/coach/proposal_creation.py:_approved_remote_arguments`
 - `backend/coach/proposal_creation.py:_card_authorized_intent`
@@ -194,14 +191,6 @@ Evidence:
 - `public/coach.js:reconcileCoachActionProposal`
 - `tests/frontend-write-safety.test.cjs:a lost execute response keeps the action locked and is not reported as a failed confirmation`
 - `tests/frontend-write-safety.test.cjs:reconcile re-enables a proposal the server still reports as confirmable`
-- `tests/test_coach_dialogue.py:test_sync_followup_failure_distinguishes_coach_interruption_and_keeps_job`
-- `tests/test_coach_plan_sync_card_flow.py:ApprovedCardAuthorizesItsUnitsTests`
-- `tests/test_coach_proposal_confirmation.py:test_reconfirm_rotates_unused_token`
-- `tests/test_coach_proposal_confirmation.py:test_ttl_boundary_is_expired_and_does_not_mutate`
-- `tests/test_coach_proposal_execution.py:test_competing_execution_dispatches_only_once`
-- `tests/test_coach_proposal_execution.py:test_foreign_session_wrong_hash_and_expiry_cannot_consume_or_dispatch`
-- `tests/test_coach_proposal_read_service.py:test_returns_newest_30_and_never_exposes_payload_or_action_token`
-- `tests/test_coach_tool_coverage.py:test_all_pending_sync_binds_the_units_pending_at_the_request`
 
 ### Requirement: CA7 Idempotent calls and checkpointed rounds
 The system SHALL return cached receipts for repeated identical calls/effects, reject a reused call ID with changed effect, and checkpoint tool-round progress so a turn that is requested again after an interruption does not repeat successful durable writes.
@@ -226,22 +215,20 @@ The system SHALL return cached receipts for repeated identical calls/effects, re
 - **WHEN** a tool round runs
 - **THEN** the receipt gets phase `executing_tools` with `pending_tool_calls` (call id and tool) at the start, the step list and the shrinking pending list after each call, phase `waiting_final_response` once none is pending, and `tool_rounds` after the round; no provider response or tool output is kept for resuming, so an interrupted turn is rebuilt from its original input and these steps (CC3).
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/service.py:dialogue_effect_key`
 - `backend/coach/structured_tool_round.py:CoachStructuredToolRoundService._execute_and_record`
 - `backend/coach/structured_tool_round.py:CoachStructuredToolRoundService._execute_tool_call`
 - `backend/coach/tool_call_metadata.py:structured_tool_call_metadata`
 - `backend/coach/tool_replay.py:CoachStructuredToolReplayService.lookup`
 - `backend/coach/tool_round_journal.py:CoachStructuredToolRoundJournal`
-- `tests/test_coach_dialogue.py:test_interrupted_job_is_requeued_rerequested_and_runs_its_tool_once`
-- `tests/test_coach_dialogue.py:test_rephrasing_request_metadata_does_not_duplicate_same_write`
-- `tests/test_coach_tool_coverage.py:test_nutrition_entries_can_be_saved_read_and_deleted`
 - `tests/test_coach_tool_replay.py:test_does_not_replay_effect_for_read_only_tool`
 - `tests/test_coach_tool_replay.py:test_does_not_replay_failed_effect`
 - `tests/test_coach_tool_replay.py:test_does_not_replay_missing_or_stale_draft`
 - `tests/test_coach_tool_replay.py:test_replays_matching_call_id_and_rejects_changed_effect`
 - `tests/test_coach_tool_replay.py:test_replays_successful_mutating_effect_with_different_call_id`
 - `tests/test_coach_tool_round_journal.py`
+- `tests/test_coach_tool_coverage.py:test_nutrition_entries_can_be_saved_read_and_deleted`
 
 ### Requirement: CA8 Bounded execution and cancellation boundaries
 The system SHALL bound tool calls and rounds, count allowed mutations across resumed receipts, stop further writes on clarification/cancellation, and preserve completed effects when stopping.
@@ -270,18 +257,13 @@ The system SHALL bound tool calls and rounds, count allowed mutations across res
 - **WHEN** a tool is called after the turn's command was closed by a stale release or by recovery
 - **THEN** it is not executed and returns `{"ok": false, "status": "not_performed", "reason": "turn_released"}`, checked under the same lock as the release
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/structured_tool_round.py:COACH_TOOL_MAX_ROUNDS`
 - `backend/coach/structured_tool_round.py:CoachStructuredToolRoundService`
 - `backend/coach/tool_call_metadata.py:structured_tool_call_metadata`
 - `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService._request_is_paused`
 - `backend/coach/turn_outcome.py:_BUDGET_EXHAUSTED_NOTE`
-- `tests/test_coach_dialogue.py:test_clarification_blocks_writes_in_either_tool_order`
-- `tests/test_coach_dialogue.py:test_tool_round_limit_submits_outputs_and_keeps_provider_selection`
-- `tests/test_coach_structured_tool_round.py:test_exhausted_budget_tells_model_and_logs_only_counts`
-- `tests/test_coach_structured_tool_round.py:test_released_turn_cannot_execute_tools_or_record_receipts`
 - `tests/test_coach_tool_call_metadata.py:test_command_limit_allows_only_existing_replay_id`
-- `tests/test_coach_turn_write_gate.py:test_resumed_turn_seeds_cap_from_existing_receipts`
 - `tests/test_coach_write_gate.py:test_cap_is_25_and_counts_allowed_writes`
 - `tests/test_coach_write_gate.py:test_denied_calls_do_not_count`
 
@@ -312,7 +294,7 @@ The system SHALL persist actual tool outcomes and confirmed change references, d
 - **WHEN** a library "Einplanen", a planned-unit edit, a training plan save or replacement, or an applied replan returned `plan_check_notes`
 - **THEN** its receipt line in the Kalender, the Bibliothek or Pläne shows the same notes ("Warnung" or "Hinweis", label, evidence), so the plan checks are visible without any Coach (#4404 G4); every non-blocking finding code has its German label, so no note is dropped
 
-Evidence: `backend/coach/change_receipts.py:change_summary`, `backend/coach/change_receipts.py:turn_changes`, `backend/coach/change_receipts.py:_FULLY_TRACKED_TOOLS`; `backend/coach/final_receipt.py:CoachFinalReceiptService`; `backend/coach/turn_failures.py:CoachTurnFailureService.persist`; `tests/test_coach_final_receipt.py:test_turn_changes_are_summarized_on_the_receipt_and_the_answer`; `tests/test_coach_dialogue.py:test_success_on_other_object_does_not_hide_failed_step`, `tests/test_coach_dialogue.py:test_summary_failure_preserves_effect_and_replays_receipt`; `tests/test_coach_change_receipts.py` (complete-effect undo eligibility contracts); `backend/coach/change_receipts.py:_plan_notes`, `public/coach.js:appendMessageChanges`, `public/shared.js:appendPlanNotes`; `tests/test_coach_change_receipts.py:test_a_card_free_sync_lists_its_remote_removals_without_turn_undo`, `tests/coach-turn-undo.test.cjs`.
+Evidence: `backend/coach/change_receipts.py:change_summary`, `backend/coach/change_receipts.py:turn_changes`, `backend/coach/change_receipts.py:_FULLY_TRACKED_TOOLS`; `tests/test_coach_change_receipts.py` (complete-effect undo eligibility contracts); `backend/coach/change_receipts.py:_plan_notes`, `public/coach.js:appendMessageChanges`, `public/shared.js:appendPlanNotes`; `tests/test_coach_change_receipts.py:test_a_card_free_sync_lists_its_remote_removals_without_turn_undo`, `tests/coach-turn-undo.test.cjs`.
 
 ### Requirement: CA10 Validated repair dependencies and exceptional approvals
 The system SHALL reject malformed tools without partial effects, permit repairs within original authority, prevent remote steps from overtaking unresolved local failures, save meal/product definitions directly with a receipt, and retain the separate undo-preview flow.
@@ -345,7 +327,7 @@ The system SHALL reject malformed tools without partial effects, permit repairs 
 - **WHEN** the Coach calls `undo_training_change`
 - **THEN** an undo of a creation, or one requested without `apply`, returns the preview with an `undo_change` proposal card (`confirmation_required` for a creation) and executes nothing; an undo of an update or delete with `apply: true` is applied at once without a card.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/outcomes.py:unresolved_coach_steps`
 - `backend/coach/planning_action_tools.py:CoachPlanningActionToolService._undo_training_change`
 - `backend/coach/service.py:dialogue_plan_effect_key`
@@ -355,17 +337,12 @@ Evidence:
 - `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService._has_unresolved_steps_before_remote_write`
 - `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService._prepare_plan_sync`
 - `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService.prepare`
-- `tests/test_coach_dialogue.py:test_failed_local_step_blocks_following_all_pending_push`
-- `tests/test_coach_dialogue.py:test_invalid_arguments_can_be_repaired_in_same_dialogue`
-- `tests/test_coach_dialogue.py:test_plan_replacement_does_not_resolve_an_invalid_patch_of_another_effect`
-- `tests/test_coach_dialogue.py:test_profile_conflict_repair_does_not_hide_an_independent_field_failure`
 - `tests/test_coach_planning_action_tools.py:CoachPlanningActionToolServiceTests.test_create_undo_with_apply_is_only_offered_as_a_card`
 - `tests/test_coach_planning_action_tools.py:CoachUndoToolPersistenceTests.test_update_undo_with_apply_still_runs_directly`
 - `tests/test_coach_repair_outcomes.py:test_same_tool_success_only_repairs_same_target_scope_and_period`
+- `tests/test_coach_tool_preparation.py:test_remote_write_is_blocked_by_unresolved_local_failure`
 - `tests/test_coach_tool_coverage.py:test_confirmed_product_is_saved_locally_through_authorized_coach_receipt`
 - `tests/test_coach_tool_coverage.py:test_saved_meals_run_through_authorized_coach_and_receipts`
-- `tests/test_coach_tool_coverage.py:test_undo_is_a_bound_preview_until_explicit_confirmation`
-- `tests/test_coach_tool_preparation.py:test_remote_write_is_blocked_by_unresolved_local_failure`
 
 ### Requirement: CA11 Server-side plan checks before Coach plan writes
 The system SHALL check the resulting future plan of every Coach tool write that creates or moves planned units against the plan rules, roll back a write that adds a new or riskier illness_hard finding the athlete did not accept, or a new strength_incomplete, focus_missing, hr_cap_invalid, template_missing or template_mismatch finding (which can never be accepted), and return the other new findings as notes with their evidence strength. Explicit athlete UI/API edits are not checked.
@@ -462,7 +439,7 @@ The system SHALL check the resulting future plan of every Coach tool write that 
 - **WHEN** a successful Coach plan write produces notes
 - **THEN** its change receipt shows their dates, severity and evidence strength without provider text, and the Coach is instructed to justify rather than repeat or contradict them.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService._apply_checked`
 - `backend/coach/change_receipts.py:change_summary`
 - `backend/coach/tool_execution_service.py:CoachStructuredToolExecutionService.execute`
@@ -575,7 +552,7 @@ A Coach write tool MAY declare that it counts as a bulk change from a lower numb
 - **WHEN** the Coach fills gaps of one product, also with values from several origins or in a second attempt within the turn
 - **THEN** no bulk confirmation is needed, because products count by id; the write still needs the athlete's own request and shows a receipt.
 
-Evidence: `backend/coach/tool_specs.py:ToolSpec.bulk_from`, `backend/coach/tool_specs.py:ToolSpec.distinct_records`, `backend/coach/write_gate.py:record_ids`, `backend/coach/write_gate.py:call_impact`, `backend/coach/turn_write_gate.py:CoachTurnWriteGate`, `backend/coach/dialogue_action.py` (`local_nutrition_gaps`); `tests/test_coach_write_gate.py:test_many_records_in_one_turn_need_a_confirmed_bulk_change`, `tests/test_coach_dialogue.py` (gap scope cases).
+Evidence: `backend/coach/tool_specs.py:ToolSpec.bulk_from`, `backend/coach/tool_specs.py:ToolSpec.distinct_records`, `backend/coach/write_gate.py:record_ids`, `backend/coach/write_gate.py:call_impact`, `backend/coach/turn_write_gate.py:CoachTurnWriteGate`, `backend/coach/dialogue_action.py` (`local_nutrition_gaps`); `tests/test_coach_write_gate.py:test_many_records_in_one_turn_need_a_confirmed_bulk_change` (gap scope cases).
 
 ### Requirement: CA12 Gate decision order and denial result
 The write gate SHALL decide every non-read tool call in one fixed order and SHALL answer a denied call with a not-performed result that is neither executed nor recorded as a step.
@@ -592,7 +569,7 @@ The write gate SHALL decide every non-read tool call in one fixed order and SHAL
 - **WHEN** `resolve_training_sync_conflict` names a `job_id` and its validated target is Garmin or Wahoo
 - **THEN** a retry with `remote_write` not true (a read job) is allowed without sync wording and counts no write; a push job needs the athlete's own text to ask to send workouts to that provider, else it is denied with `remote_garmin_not_requested` or `remote_wahoo_not_requested`, and an allowed push retry counts one write and one record; a retry whose target is Intervals.icu keeps the Intervals.icu rule
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/structured_tool_round.py:CoachStructuredToolRoundService._execute_tool_call`
 - `backend/coach/turn_write_gate.py:CoachTurnWriteGate.__init__`
 - `backend/coach/turn_write_gate.py:CoachTurnWriteGate.denial`
@@ -600,8 +577,6 @@ Evidence:
 - `backend/coach/write_gate.py:_check_job_retry`
 - `backend/coach/write_gate.py:check_write`
 - `backend/coach/write_gate.py:record_count`
-- `tests/test_coach_turn_write_gate.py:test_denied_write_does_not_execute_record_or_open_a_transaction`
-- `tests/test_coach_turn_write_gate.py:test_resumed_turn_seeds_cap_from_existing_receipts`
 - `tests/test_coach_write_gate.py:JobRetryTierTests.test_a_garmin_plan_push_retry_needs_garmin_to_be_named`
 - `tests/test_coach_write_gate.py:JobRetryTierTests.test_a_read_retry_needs_no_sync_wording`
 - `tests/test_coach_write_gate.py:JobRetryTierTests.test_a_wahoo_plan_push_retry_needs_wahoo_to_be_named`
@@ -624,7 +599,7 @@ The impact classifier SHALL be one stateless model request with a strict JSON sc
 - **WHEN** no model is set, the request fails or its output is no valid JSON of that shape
 - **THEN** nothing is confirmed and the gate denies the call
 
-Evidence: `backend/coach/turn_write_gate.py:build_impact_classifier`, `backend/coach/write_gate.py:CLASSIFIER_INSTRUCTIONS`, `backend/coach/write_gate.py:CLASSIFIER_SCHEMA`, `backend/coach/write_gate.py:classifier_input`, `backend/coach/write_gate.py:parse_verdict`, `backend/coach/tool_wiring.py:build_coach_tool_rounds`; `tests/test_coach_write_gate.py:OpenAIClassifierTests.test_payload_uses_strict_schema_without_remote_domain`, `tests/test_coach_write_gate.py:OpenAIClassifierTests.test_input_is_bounded`, `tests/test_coach_write_gate.py:OpenAIClassifierTests.test_invalid_output_confirms_nothing`, `tests/test_coach_write_gate.py:OpenAIClassifierTests.test_only_a_boolean_true_accepts_the_proposal`, `tests/test_coach_write_gate.py:OpenAIClassifierTests.test_transport_error_fails_closed_through_the_gate`, `tests/test_coach_write_gate.py:DestructiveTierTests.test_classifier_runs_once_per_turn_and_only_for_high_impact`.
+Evidence: `backend/coach/turn_write_gate.py:build_impact_classifier`, `backend/coach/write_gate.py:CLASSIFIER_INSTRUCTIONS`, `backend/coach/write_gate.py:CLASSIFIER_SCHEMA`, `backend/coach/write_gate.py:classifier_input`, `backend/coach/write_gate.py:parse_verdict`, `backend/coach/tool_wiring.py:build_coach_tool_rounds`, `tests/test_coach_write_gate.py:DestructiveTierTests.test_classifier_runs_once_per_turn_and_only_for_high_impact`.
 
 ### Requirement: CA14 Request classification before the write gate
 The system SHALL classify every non-read dialogue call from its validated `_request` and live local state before the gate runs: it decides whether the step is a local action, a remote write or a provider refresh, checks target, sync scope, scope tokens and period, and refuses a mismatch without executing the tool.
@@ -653,7 +628,7 @@ The system SHALL classify every non-read dialogue call from its validated `_requ
 - **WHEN** the `_request` check of CA2 fails
 - **THEN** the tool result is 400 `request_invalid` "Der Schritt benötigt einen gültigen Bezug zum aktuellen Auftrag. Prüfe die Werkzeugargumente erneut." with the inner reason as `validation_reason`; the source ids may also name the athlete message that owns a stored plan draft, though it is older than the bounded dialogue
 
-Evidence: `backend/coach/dialogue_action.py:CoachDialogueActionService.classify`, `backend/coach/dialogue_action.py:CoachDialogueActionService._validate_target`, `backend/coach/dialogue_action.py:CoachDialogueActionService._validate_scope_tokens`, `backend/coach/dialogue_action.py:CoachDialogueActionService._apply_planning_scope`, `backend/coach/dialogue_action.py:CoachDialogueActionService._apply_sync_scope`, `backend/coach/dialogue_action.py:broad_scope_tokens`, `backend/coach/dialogue_plan_scope.py:CoachDialoguePlanScopeService.validate`; `tests/test_coach_dialogue.py:test_dialogue_action_service_enforces_live_request_and_remote_boundaries`, `tests/test_coach_dialogue_plan_scope.py`, `tests/test_coach_plan_sync_card_flow.py:test_a_push_retry_declared_as_a_read_is_denied`.
+Evidence: `backend/coach/dialogue_action.py:CoachDialogueActionService.classify`, `backend/coach/dialogue_action.py:CoachDialogueActionService._validate_target`, `backend/coach/dialogue_action.py:CoachDialogueActionService._validate_scope_tokens`, `backend/coach/dialogue_action.py:CoachDialogueActionService._apply_planning_scope`, `backend/coach/dialogue_action.py:CoachDialogueActionService._apply_sync_scope`, `backend/coach/dialogue_action.py:broad_scope_tokens`, `backend/coach/dialogue_plan_scope.py:CoachDialoguePlanScopeService.validate`, `tests/test_coach_dialogue_plan_scope.py`, `tests/test_coach_plan_sync_card_flow.py:test_a_push_retry_declared_as_a_read_is_denied`.
 
 ### Requirement: CA15 Scope token each tool requires
 The system SHALL execute a non-read tool only when its classified scope holds the token its owner requires, and otherwise fail with 403 `intent_scope_denied` before the domain service runs.
@@ -670,7 +645,7 @@ The system SHALL execute a non-read tool only when its classified scope holds th
 - **WHEN** a sync or refresh tool executes
 - **THEN** `start_provider_refresh` needs `<target>_refresh`; `start_intervals_plan_sync` intervals_sync plus the unit groups its plan-sync owner derives from the entries; `push_strength_to_garmin` garmin_sync and `planned_unit:<id>` for each entry; `sync_competitions` intervals_sync and local_competitions; `resolve_training_sync_conflict` `competition:<id>` with a `local_id`, or with a `job_id` `sync_job:<id>` and `<provider>_sync` for a push job, else `<provider>_refresh`; `get_sync_job` `sync_job:<id>` unless the job was started in this turn (preparation grants it, see CP6)
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService.apply`
 - `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService._nutrition_scope`
 - `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService.execute`
@@ -708,7 +683,7 @@ The system SHALL bind every Coach remote write to stored local state before it r
 - **WHEN** an approved card executes
 - **THEN** its payload is validated before the token is consumed (every source message is still stored for the same conversation and session and one belongs to the card's turn, else 409); a remote write returns the queue result with `sync_job_ids` and a failure leaves the card `used`, so a new card is needed; a legacy local write returns its result with `status: applied` and a failed validation returns the card to `ready`
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/proposal_creation.py:_adaptive_approval_arguments`
 - `backend/coach/proposal_creation.py:_approved_garmin_arguments`
 - `backend/coach/proposal_creation.py:_approved_plan_sync_arguments`
@@ -720,11 +695,9 @@ Evidence:
 - `backend/coach/proposal_execution.py:CoachProposalExecutionService._dispatch_action`
 - `backend/coach/proposal_execution.py:CoachProposalExecutionService._validate_remote_write_provenance`
 - `backend/planning/library.py:LIBRARY_BULK_MAX_ENTRIES`
-- `tests/test_coach_plan_sync_card_flow.py:test_unit_tokens_from_the_model_never_widen_the_card`
 - `tests/test_coach_proposal_creation.py:test_all_pending_plan_approval_freezes_and_displays_pending_entries`
 - `tests/test_coach_proposal_creation.py:test_competition_remote_write_binds_dirty_rows_and_tombstones_to_approval`
 - `tests/test_coach_proposal_creation.py:test_illness_sync_proposal_is_built_from_the_stored_preview`
-- `tests/test_coach_proposal_execution.py:test_local_write_validation_conflict_keeps_approved_proposal_retryable`
 
 ### Requirement: CA17 The answer is corrected against the recorded effects
 The system SHALL correct the model's final text when it disagrees with the turn's recorded effects, and SHALL store only a compact final receipt.
@@ -745,7 +718,7 @@ The system SHALL correct the model's final text when it disagrees with the turn'
 - **WHEN** a turn finishes
 - **THEN** the stored receipt keeps statuses, identifiers, proposed actions and undo references, cuts text values to 500 characters, id lists to 50 and food lookup results to 24 groups of 3 matches, and holds every full tool result only while the turn is open
 
-Evidence: `backend/coach/turn_outcome.py:CoachStructuredOutcomeService.finalize`, `backend/coach/turn_outcome.py:_unbacked_save_notice`, `backend/coach/turn_outcome.py:_queued_message`, `backend/coach/turn_outcome.py:_approval_message`, `backend/coach/turn_outcome.py:_failure_message`, `backend/coach/turn_outcome.py:_fallback_message`, `backend/coach/receipt_compaction.py:compact_receipt`; `tests/test_coach_turn_outcome.py:test_save_claim_without_a_write_step_is_flagged`, `tests/test_coach_turn_outcome.py:test_queued_remote_job_overrides_false_model_completion_claim`, `tests/test_coach_receipt_compaction.py:test_keeps_status_ids_proposed_action_and_drops_bulk`.
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 
 ### Requirement: CA18 Tool failure result
 The system SHALL turn every failed tool call into a result the model can act on, record it as a failed step, and never pass the text of an unexpected error to the model or the log.
@@ -762,7 +735,7 @@ The system SHALL turn every failed tool call into a result the model can act on,
 - **WHEN** a step fails
 - **THEN** the stored step also holds `diagnostic_error` with the error class and at most the last eight application call frames (file, function, line) without message text, and the `coach_tool_failed` log names the tool only when it is a registered tool, else `unknown`
 
-Evidence: `backend/coach/tool_failures.py:CoachStructuredToolFailureService.project`, `backend/coach/turn_failures.py:coach_error_metadata`, `backend/coach/tool_dispatch.py`, `backend/coach/structured_tool_round.py:CoachStructuredToolRoundService._execute_tool_call`; `tests/test_coach_tool_failures.py:test_non_app_error_uses_generic_text_and_does_not_leak_exception`, `tests/test_coach_tool_dispatch.py:test_unknown_name_has_stable_client_error_without_mutation`.
+Evidence: `backend/coach/tool_failures.py:CoachStructuredToolFailureService.project`, `backend/coach/tool_dispatch.py`; `tests/test_coach_tool_failures.py:test_non_app_error_uses_generic_text_and_does_not_leak_exception`, `tests/test_coach_tool_dispatch.py:test_unknown_name_has_stable_client_error_without_mutation`.
 
 ### Requirement: CA19 Stable reasons of rejected local Coach writes
 The system SHALL apply `update_profile`, `apply_training_patch`, `manage_training_templates`, `apply_workout_library_plan`, `apply_adaptive_replan` and `undo_training_change` as all-or-nothing local changes and SHALL answer a rejected call with the stable reason of the listed rule. Parameters are in `openspec/COACH_TOOLS.md`.
@@ -783,7 +756,7 @@ The system SHALL apply `update_profile`, `apply_training_patch`, `manage_trainin
 - **WHEN** `apply_adaptive_replan` or `undo_training_change` is called
 - **THEN** the adjustment must be the latest stored preview (409 "Bitte zuerst die aktuelle adaptive Planungsvorschau erstellen.") and the current athlete message the first athlete message after the one that published it and among the source ids (403 `adaptive_approval_required`); an illness sync without the named Intervals.icu target and `intervals_sync` fails with 403 `intent_scope_denied`; the plan check wraps only the local apply, where findings a unit already had stay notes; an undo of an update or delete with `apply: true` returns the service result (`status: undone`), the undo of a creation or a call without `apply` returns the preview and an `undo_change` card
 
-Evidence: `backend/coach/profile_update.py:CoachProfileUpdateService.apply`, `backend/coach/training_patch.py:CoachTrainingPatchService.apply`, `backend/coach/training_template_tools.py`, `backend/coach/library_plan_tools.py:require_complete_template`, `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService.apply`, `backend/coach/planning_action_tools.py:CoachPlanningActionToolService._undo_training_change`; `tests/test_coach_dialogue.py:test_profile_patch_conflict_is_atomic_and_can_be_repaired`, `tests/test_coach_training_patch.py:test_named_plan_stores_constraints_only_under_that_plan`, `tests/test_coach_adaptive_apply.py:test_only_the_first_athlete_message_after_the_preview_can_approve`, `tests/test_coach_planning_action_tools.py:CoachPlanningActionToolServiceTests.test_create_undo_with_apply_is_only_offered_as_a_card`.
+Evidence: `backend/coach/profile_update.py:CoachProfileUpdateService.apply`, `backend/coach/training_patch.py:CoachTrainingPatchService.apply`, `backend/coach/training_template_tools.py`, `backend/coach/library_plan_tools.py:require_complete_template`, `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService.apply`, `backend/coach/planning_action_tools.py:CoachPlanningActionToolService._undo_training_change`, `tests/test_coach_training_patch.py:test_named_plan_stores_constraints_only_under_that_plan`, `tests/test_coach_adaptive_apply.py:test_only_the_first_athlete_message_after_the_preview_can_approve`, `tests/test_coach_planning_action_tools.py:CoachPlanningActionToolServiceTests.test_create_undo_with_apply_is_only_offered_as_a_card`.
 
 ### Requirement: CA20 MCP origin authority
 The system SHALL treat a Coach tool call over MCP as its own origin (athlete decision 2026-11-30, #4389): the athlete's MCP credential replaces the stored athlete message only for offered ordinary local writes without delete or bulk impact and the body push of the named exceptions #3403/#3559; the authority is marked `mcp_origin`, never `athlete_started`, and has no classifier, remote request or approval.
@@ -804,7 +777,7 @@ The system SHALL treat a Coach tool call over MCP as its own origin (athlete dec
 - **WHEN** a `full` credential calls `update_profile`, with or without `thresholds`, or `save_zones` (`save`, `adopt_first_threshold`, `adopt_lt2`) (#4525)
 - **THEN** each is one ordinary profile write of one record, an LT1 clear included; `replace: true` stays a delete the MCP authority never confirms, `delete_zones` is not offered, a `read` credential is denied both tools, and an in-app Coach call with `thresholds` is refused (403 `thresholds_mcp_only`): the in-app Coach keeps the #3956 replace confirmation
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/profile_update.py:CoachProfileUpdateService.apply`
 - `backend/coach/tool_specs.py:MCP_SCOPES`
 - `backend/coach/write_gate.py:check_write`
@@ -846,7 +819,7 @@ The system SHALL decide a `full` MCP credential's calls as `mcp_origin` and `mcp
 - **WHEN** a full credential calls `start_intervals_plan_sync`, `sync_competitions`, `push_strength_to_garmin`, `apply_adaptive_replan` with `sync_illness_to_intervals` (#4432) or `start_provider_refresh`
 - **THEN** only that call's authority stands in for a named Intervals.icu or Garmin sync, its client-set `target`, `remote_write` and `sync_scope` pass the Coach's request checks as in the app, a plan sync is `created` or `selected` and never a repair, the refresh never runs a full resync, and every other tool keeps `remote_write` forced off; `read_write` is denied every sync and refresh
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService._require_mcp_approval`
 - `backend/coach/dialogue_plan_scope.py:CoachDialoguePlanScopeService.validate`
 - `backend/coach/mcp_writes.py:McpWriteService._execute`
@@ -888,7 +861,7 @@ The system SHALL let the full MCP authority confirm DELETE impact only for the (
 - **WHEN** a stored `read_write` MCP credential calls a delete, an archive, an illness action or any other write
 - **THEN** it is denied: the credential has no writing authority and its tool list holds the read tools only
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/tool_specs.py:MCP_SCOPES`
 - `backend/coach/write_gate.py:MCP_FULL_DELETES`
 - `backend/coach/write_gate.py:MCP_FULL_ILLNESS_ACTIONS`

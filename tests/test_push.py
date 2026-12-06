@@ -22,7 +22,6 @@ from backend.provider_credentials import (
 from backend.push import web_push
 from backend.push.checks import PushChecks
 from backend.push.events import (
-    coach_answer_event,
     mcp_digest_event,
     morning_plan_event,
     unit_line,
@@ -779,38 +778,6 @@ class PushChecksTests(unittest.TestCase):
         self._session("act_3", 90)
         self.checks.check()
         self.assertEqual(len(self._titled("Neue Einheit")), 2)
-        # #4275: a session of an analysed sport group is announced by its
-        # analysis; one of an unchecked group keeps "Neue Einheit".
-        self.connection.execute(
-            "INSERT OR REPLACE INTO kv VALUES ('coach_automatic_turns', ?, '')",
-            ('{"sessions": true, "sports": {"ride": false}}',),
-        )
-        self._session("act_run", 100)
-        self.checks.check()
-        self.assertEqual(len(self._titled("Neue Einheit")), 2)
-        self._session("act_hike", 110, sport="hike")
-        self.checks.check()
-        self.assertEqual(len(self._titled("Neue Einheit")), 3)
-        # A checked session whose analysis exists waits for it; one without an
-        # analysis 15 minutes after it was stored (Coach not ready, daily cap)
-        # gets "Neue Einheit" after all.
-        self.connection.execute(
-            "INSERT INTO coach_commands VALUES ('auto:session:act_run', 'running')"
-        )
-        self._at(13)
-        self._session("act_run_2", 160)  # 12:40, an analysis still running
-        self.checks.check()
-        self.assertEqual(len(self._titled("Neue Einheit")), 3)
-        self.connection.execute("DELETE FROM coach_commands")
-        self.checks.check()  # none left that could start it
-        self.assertEqual(len(self._titled("Neue Einheit")), 4)
-        # A session stored at night waits from 07:00, when the turns may start.
-        self._session(
-            "act_run_night", 19 * 60 + 30, started="2026-11-23T05:30:00+00:00"
-        )
-        self._at(7, day=23)
-        self.checks.check()
-        self.assertEqual(len(self._titled("Neue Einheit")), 4)
 
     def test_the_night_values_are_announced_once_when_they_are_dated_today(self):
         self.connection.executemany(
@@ -823,32 +790,13 @@ class PushChecksTests(unittest.TestCase):
             "INSERT INTO observations (metric, observed_on, state) "
             "VALUES ('sleep_duration', '2026-11-22', 'active')"
         )
-        # The automatic morning check-in announces the night itself (#4274):
-        # until 10:00, or once its turn of today exists; later, without a turn
-        # (Coach not ready, check-in done by hand, sleep gate shut), the night
-        # push still comes.
-        self.connection.execute(
-            "INSERT OR REPLACE INTO kv VALUES ('coach_automatic_turns', ?, '')",
-            ('{"morning": true}',),
-        )
-        self._at(9)
-        self.checks.check()
-        self.assertEqual(self._titled("Morgenwerte"), [])
-        self.connection.execute(
-            "INSERT INTO coach_commands VALUES ('auto:morning:2026-11-22', 'completed')"
-        )
-        self._at(11)
-        self.checks.check()
-        self.assertEqual(self._titled("Morgenwerte"), [])
-        self.connection.execute("DELETE FROM coach_commands")
         self._announced(
             "Morgenwerte", "Die Werte der Nacht sind da.", "#analysis/recovery"
         )
 
-    def test_with_the_coach_off_stored_automatic_turns_hold_back_no_push(self):
-        # #4404: no automatic turn runs while the in-app Coach is off, so the
-        # night values and a new session are announced at once.
-        self.service._coach_turns = lambda: False
+    def test_stored_automatic_turn_switches_hold_back_no_push(self):
+        # #4404: no automatic turn runs any more, so a switch left in the
+        # database never delays the night values or a new session.
         self.connection.execute(
             "INSERT OR REPLACE INTO kv VALUES ('coach_automatic_turns', ?, '')",
             ('{"morning": true, "sessions": true}',),
@@ -1244,17 +1192,6 @@ class PushChecksTests(unittest.TestCase):
         for name, (day, expected) in cases.items():
             with self.subTest(name):
                 self.assertIs(day_warning(day), expected)
-
-    def test_a_coach_answer_is_sent_at_once_and_at_any_hour(self):
-        self._at(23)
-        self.assertTrue(self.checks.notify(coach_answer_event("turn-1")))
-        self.assertFalse(self.checks.notify(coach_answer_event("turn-1")))
-        (message,) = self._titled("Coach")
-        self.assertEqual(
-            (message["body"], message["url"], message["tag"], message["kind"]),
-            ("Deine Antwort ist da.", "#coach", "coach:turn-1", "coach_answer"),
-        )
-        self.assertTrue(self.checks.notify(coach_answer_event("turn-2")))
 
     def test_a_source_that_fails_skips_only_itself(self):
         def broken():

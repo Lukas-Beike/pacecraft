@@ -12,7 +12,6 @@ Owns logs, technical capture and local reports. Sanitized Coach request/response
 
 Structured log formatting and diagnostic projections SHALL redact configured secrets, common credential forms, nested/encoded variants and sensitive URL/query values before exposed logging or diagnostic output.
 
-
 #### Scenario: Nested credential in an error context
 - **WHEN** a log/diagnostic value contains a configured secret or recognized credential field
 - **THEN** the exposed projection masks it, including nested and supported encoded representations
@@ -63,7 +62,6 @@ Evidence: `backend/observability.py::Redactor`; `backend/sync/wahoo_connection.p
 
 Diagnostic capture SHALL sanitize captured details, bound entry count and stored byte sizes, preserve useful classified error evidence and persist dirty entries through its configured flush lifecycle.
 
-
 #### Scenario: Oversized technical detail
 - **WHEN** a capture exceeds configured entry or storage bounds
 - **THEN** details are compacted/trimmed while classified error markers remain where supported
@@ -97,7 +95,6 @@ Evidence: `backend/observability.py::DiagnosticCapture.capture`; `backend/observ
 ### Requirement: Local diagnostic report without provider refresh
 
 The diagnostic report SHALL compose local configuration flags, provider/job state, source freshness, counts and technical runtime information from consistent local reads without returning raw credentials or initiating a provider refresh.
-
 
 #### Scenario: Report requested
 - **WHEN** the authenticated athlete opens/downloads diagnostics
@@ -241,7 +238,6 @@ Evidence: `backend/observability.py::JsonLogFormatter.format`; `backend/observab
 
 Log access SHALL provide sanitized recent previews and rotated/current JSONL download projections, handle missing/unparseable log lines safely, and clear only the owned active/rotated log files through the explicit clear operation.
 
-
 #### Scenario: Missing log file
 - **WHEN** the owned log file does not exist
 - **THEN** the preview returns an empty list
@@ -259,7 +255,6 @@ Evidence: `backend/diagnostics/logs.py::RecentLogEntriesService.list`; `backend/
 ### Requirement: Privacy-safe Coach failure history
 
 Coach diagnostic history SHALL project bounded command/step/error metadata using known status/tool values and safe classifications rather than return session credentials or arbitrary raw provider exception text.
-
 
 #### Scenario: Failed or rejected tool
 - **WHEN** a Coach turn records a classified tool failure or incomplete response
@@ -281,12 +276,11 @@ Coach diagnostic history SHALL project bounded command/step/error metadata using
 - **WHEN** an exception or request context is captured for diagnostics
 - **THEN** the exception keeps its type, an integer status, the codes `reason`, `category` and `validation_reason` (`[a-z_]{1,80}`), a known `provider_error_code` and the three typed provider fields (`[a-z0-9_.\[\]-]{1,160}`), and the context keeps only `window_start`, `window_end`, `date`, `latest`, `range_supported`, `email_configured` and `tokenstore_exists`, text cut to 40 characters
 
-Evidence: `backend/diagnostics/history.py::CoachDiagnosticHistoryService`; `backend/observability.py::safe_diagnostic_error`; `backend/observability.py::safe_diagnostic_context`. Tests: `tests/test_diagnostic_history_service.py`; `tests/test_diagnostic_history_service.py::test_limits_to_20_rows_40_steps_and_8_frames`; `tests/test_diagnostic_history_service.py::test_order_is_deterministic_for_equal_timestamps`; `tests/test_diagnostic_history_service.py::test_malformed_receipt_fields_fail_closed`; `tests/test_diagnostic_followups.py::test_failed_tool_is_diagnosable_without_session_credentials`; `tests/test_diagnostic_followups.py::test_rejected_tool_and_incomplete_reply_keep_classified_diagnostics`; `tests/test_observability.py::test_safe_diagnostic_context_and_error_never_retain_values_or_text`.
+Evidence: `backend/diagnostics/history.py::CoachDiagnosticHistoryService`; `backend/observability.py::safe_diagnostic_error`; `backend/observability.py::safe_diagnostic_context`. Tests: `tests/test_diagnostic_history_service.py`; `tests/test_diagnostic_history_service.py::test_limits_to_20_rows_40_steps_and_8_frames`; `tests/test_diagnostic_history_service.py::test_order_is_deterministic_for_equal_timestamps`; `tests/test_diagnostic_history_service.py::test_malformed_receipt_fields_fail_closed`; `tests/test_observability.py::test_safe_diagnostic_context_and_error_never_retain_values_or_text`.
 
 ### Requirement: Clear and restore do not resurrect captures
 
 Diagnostic clear, privacy erasure and restore SHALL coordinate pending flushes and caches so successfully removed or replaced diagnostic entries cannot later be written back from the previous in-memory state.
-
 
 #### Scenario: Successful clear or state replacement
 - **WHEN** diagnostic state is successfully cleared, erased or replaced during suspended flushing
@@ -302,13 +296,12 @@ Evidence: `backend/observability.py::DiagnosticCapture.clear`; `backend/observab
 
 The application SHALL retain safe request/operation correlation for concurrent work, log successful routine GET polls at the configured reduced level, and retain higher-visibility error/other-request evidence without sensitive query text.
 
-
 #### Scenario: Concurrent operations
 - **WHEN** two unrelated operations log technical events concurrently
 - **THEN** their safe correlation identifiers remain distinct
 
 #### Scenario: Routine successful poll
-- **WHEN** a GET with a 2xx status is answered on `/api/chat/status`, `/api/state/events`, `/api/sync/status`, `/api/health`, `/api/auth/status` or `/api/sync/jobs/<id>`
+- **WHEN** a GET with a 2xx status is answered on `/api/state/events`, `/api/sync/status`, `/api/health`, `/api/auth/status` or `/api/sync/jobs/<id>`
 - **THEN** the access log uses DEBUG, so the INFO file sink does not write it
 
 #### Scenario: Error response

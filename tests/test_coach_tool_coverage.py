@@ -1,45 +1,44 @@
 """Executable tool coverage, not an evaluation of language-model recognition.
-Model responses and provider reads are scripted; the real chat loop, request
-validation, tools, transactions and receipts execute against disposable state.
-Each coverage claim must be observed as a successful tool receipt at runtime.
+The calls of an MCP client and the provider reads are scripted; the MCP
+dispatch (scope check, write gate under the MCP authority, request validation,
+tools, transactions and receipts) executes against disposable state. Each
+coverage claim must be observed as a successful tool result at runtime.
 """
 
 import functools
 import json
 import sys
 import unittest
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 # The repository root, for running this file as a script with --write.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import snapshot_seed
+from dialogue_harness import CREDENTIAL, PEER, McpDialogueHarness, server
 from support import latest_tool_outputs, mark_tables_serving, store_garmin_activities
-from test_coach_dialogue import DialogueHarness, server
 from test_feedback_session_identity import ZONE, ingest_wahoo, wahoo_row
 
 from backend.activities.hr_cap import effective_caps
 from backend.activities.route_store import save_index
 from backend.canonical.vocabulary import DfaQuality
 from backend.coach.outcomes import coach_effect_label
-from backend.coach.receipt_compaction import compact_receipt
-from backend.coach.tool_specs import PROFILE_MUTATING_TOOLS
+from backend.coach.tool_specs import (
+    MCP_SCOPES,
+    PROFILE_MUTATING_TOOLS,
+    READ_ONLY_TOOLS,
+    TOOL_SPECS,
+)
 from backend.coach.training_patch import CoachTrainingPatchService
-from backend.coach.write_gate import CLASSIFIER_DOMAINS, TOOL_DOMAIN
-from backend.errors import AppError
-from backend.nutrition.product_refresh import ProductRefreshRunner
+from backend.coach.write_gate import TOOL_DOMAIN
 from backend.performance.first_threshold_estimate import FirstThresholdEstimate
 from backend.performance.first_threshold_service import FirstThresholdService
 from backend.performance.second_threshold_service import SecondThresholdService
 from backend.planning import library as planning_library
 from backend.planning.planned_units import plan_push_payload_hash
 from backend.providers import http as provider_http
-from backend.providers import openai_requests
-from backend.providers.connection_checks import ProviderConnectionChecks
-from backend.providers.open_food_facts import OpenFoodFactsClient
-from backend.providers.openai_responses_adapter import model_turn, request_payload
 from backend.sync import canonical_ingest
 from backend.sync.adaptive import IllnessPauseSyncService
 from backend.sync.full_resync import FullProviderResyncService
@@ -71,32 +70,22 @@ def message_for(tool):
     return "Bitte so ausführen."
 
 
+# The successful variants a writing MCP credential may run. The archive of a
+# unit, the delete of a template or plan, the sync repair and the sync of all
+# pending units, a full resync, a replace, and the other product actions stay in
+# the app: their denial is tested in test_mcp_writes.
 REQUIRED_VARIANTS = {
-    "manage_training_templates": {"create", "update", "archive", "restore", "delete"},
+    "manage_training_templates": {"create", "update", "archive", "restore"},
     "apply_training_patch": {"create", "update", "move", "delete"},
     "save_competition": {"create", "update"},
-    "update_training_plan": {"update", "archive", "delete"},
+    "update_training_plan": {"update", "archive"},
     "start_provider_refresh": {"garmin", "wahoo", "calendar", "weather"},
-    "start_intervals_plan_sync": {"selected", "created", "all_pending"},
-    "resolve_training_sync_conflict": {
-        "keep_local",
-        "adopt_remote",
-        "retry_push",
-        "retry_read",
-    },
+    "start_intervals_plan_sync": {"selected", "created"},
     "apply_adaptive_replan": {"local", "intervals"},
     "push_strength_to_garmin": {"push", "remove"},
     "save_zones": {"save", "adopt_first_threshold", "adopt_lt2"},
     "assign_activity_equipment": {"activity", "planned_unit"},
-    "set_equipment_rule": {"set", "preview", "apply"},
-    "manage_nutrition_products": {
-        "favorite",
-        "archive",
-        "forget",
-        "cleanup_preview",
-        "cleanup",
-    },
-    "refresh_nutrition_products": {"one", "all"},
+    "manage_nutrition_products": {"favorite"},
 }
 
 
@@ -182,7 +171,26 @@ def coverage_table() -> str:
             f"| `{tool}` | {', '.join(f'`{v}`' for v in sorted(variants))} "
             f"| {', '.join(f'`{test}`' for test in tests)} |"
         )
-    return "\n".join(lines) + "\n"
+    offered = ", ".join(f"`{name}`" for name in sorted(not_offered()))
+    return (
+        "\n".join(lines)
+        + "\n\nWithout an MCP scope, so no success case (a test asserts the "
+        + "surface offers and runs none of them): "
+        + offered
+        + ".\n"
+    )
+
+
+def not_offered() -> set[str]:
+    """The Coach tools no MCP scope offers; the athlete uses the app for them."""
+    from backend.coach.tool_specs import TOOL_SPECS
+
+    return {spec.name for spec in TOOL_SPECS} - set(MCP_SCOPES)
+
+
+def retired(ref: str) -> bool:
+    """Whether a requirement reference names a capability that no longer exists."""
+    return not (SPECS_DIR / ref.split("/", 1)[0]).is_dir()
 
 
 def requirement_headings() -> dict[str, str]:
@@ -212,14 +220,20 @@ def tool_map_table() -> str:
     for spec in sorted(TOOL_SPECS, key=lambda item: item.name):
         item = catalog[spec.name]
         requirements = "; ".join(
-            f"`{headings.get(ref, 'MISSING ' + ref)}`" for ref in spec.requirements
+            f"`{headings.get(ref, ('retired ' if retired(ref) else 'MISSING ') + ref)}`"
+            for ref in spec.requirements
         )
         tests = sorted(set().union(*cases.get(spec.name, {}).values()))
+        scenario = (
+            ", ".join(f"`{test}`" for test in tests)
+            if spec.name in MCP_SCOPES
+            else "not offered over MCP"
+        )
         lines.append(
             f"| `{spec.name}` | {item['surface']} / {spec.effect} "
             f"| {'read' if spec.effect == 'read' else spec.domain or 'ungated'} "
             f"| {spec.owner} | {requirements} "
-            f"| {', '.join(f'`{test}`' for test in tests)} |"
+            f"| {scenario} |"
         )
     return "\n".join(lines) + "\n"
 
@@ -430,7 +444,7 @@ def write_generated_tables() -> None:
         )
 
 
-class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
+class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
     @covers("get_training_report:success")
     def test_training_report_returns_same_local_facts_without_mutation(self):
         self.seed_activity()
@@ -457,15 +471,6 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        # Every covered call stands for an explicit athlete request, so the write
-        # gate's classifier confirms deletes and bulk changes.
-        self.gate_verdict = {
-            "requests": [
-                {"domain": domain, "delete": True, "bulk": True}
-                for domain in sorted(CLASSIFIER_DOMAINS)
-            ],
-            "accepts_proposal": True,
-        }
         self.observed = set()
         self.issued = {}
         for owner, name in (
@@ -486,16 +491,16 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         response = super().call(*args, **kwargs)
         item = response["output"][0]
         self.issued[item["call_id"]] = json.loads(item["arguments"])
-        # A scripted call uses the shape the model is offered (#3640's body
+        # A scripted call uses the shape the MCP client is offered (#3640's body
         # tools read flat fields the schema wrapped in payload).
         schema = next(
-            (t for t in server.COACH_DIALOGUE_TOOLS if t["name"] == item["name"]),
+            (t for t in self.surface.tools("full") if t["name"] == item["name"]),
             None,
         )
         if schema is not None:
             self.assertLessEqual(
                 set(self.issued[item["call_id"]]),
-                set(schema["parameters"]["properties"]),
+                set(schema["inputSchema"]["properties"]),
                 item["name"],
             )
         return response
@@ -521,7 +526,10 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         self.assertEqual(
             receipt["status"],
             "completed",
-            [step["result"].get("reason") for step in receipt["command_receipts"]],
+            [
+                (step["result"].get("reason"), step["result"].get("gate_reason"))
+                for step in receipt["command_receipts"]
+            ],
         )
         step = receipt["command_receipts"][0]
         self.assertTrue(step["result"]["ok"])
@@ -896,7 +904,6 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         "manage_training_templates:update",
         "manage_training_templates:archive",
         "manage_training_templates:restore",
-        "manage_training_templates:delete",
         "apply_workout_library_plan:success",
     )
     def test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy(self):
@@ -952,7 +959,7 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         self.assertEqual(
             server.PLANNING_DATA.planned_unit().list()[0]["session_focus"], "easy"
         )
-        for action in ("archive", "restore", "delete"):
+        for action in ("archive", "restore"):
             self.run_tool(
                 "manage_training_templates",
                 {"templates": [{"action": action, "local_id": local_id}]},
@@ -962,11 +969,24 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 include_archived=True
             )
             template = [item for item in templates if item["id"] == local_id]
-            if action == "delete":
-                self.assertEqual(template, [])
-            else:
-                self.assertEqual(template[0]["archived"], action == "archive")
+            self.assertEqual(template[0]["archived"], action == "archive")
             self.assertEqual(self.state()["planned_units"], planned_before)
+        # MCP names no hard delete of a template: it stays in the app.
+        denied = self.mcp(
+            "manage_training_templates",
+            {
+                "templates": [{"action": "delete", "local_id": local_id}],
+                "_request": self.request(["library_workout:" + local_id]),
+            },
+        )
+        self.assertEqual(denied["gate_reason"], "impact_not_confirmed")
+        self.assertTrue(
+            [
+                item
+                for item in server.PLANNING_DATA.workout_library().list()
+                if item["id"] == local_id
+            ]
+        )
         self.assertEqual(server.SYNC_JOB_QUEUE.service().list(), [])
 
     @covers(
@@ -1028,7 +1048,6 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         "commit_training_plan:success",
         "update_training_plan:update",
         "update_training_plan:archive",
-        "update_training_plan:delete",
     )
     def test_requested_draft_commit_and_metadata_lifecycle(self):
         period = {"start": "2026-09-09", "end": "2026-09-09"}
@@ -1046,34 +1065,18 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             message="Erstelle zunächst nur einen Plan als Entwurf.",
         )
         self.assertEqual(self.state()["planned_units"], [])
-        source = [
-            m["id"]
-            for m in server.APP.coach_conversation.message_service().list()
-            if m["role"] == "user"
-        ][-1]
-
-        def commit(_):
-            response = self.call(
-                "commit_training_plan",
-                {"artifact_id": draft["artifact_id"]},
-                ["artifact:" + draft["artifact_id"]],
-                period=period,
-            )
-            args = json.loads(response["output"][0]["arguments"])
-            args["_request"]["source_message_ids"].append(source)
-            response["output"][0]["arguments"] = json.dumps(args)
-            return response
-
-        result, _ = self.turn(
-            "Ja, diesen Entwurf speichern.", [commit, {"output_text": "Gespeichert."}]
+        self.run_tool(
+            "commit_training_plan",
+            {"artifact_id": draft["artifact_id"]},
+            ["artifact:" + draft["artifact_id"]],
+            period=period,
+            message="Ja, diesen Entwurf speichern.",
         )
-        self.assertEqual(result["status"], "completed")
         plan_id = server.PLANNING_DATA.training_plan().list()[0]["id"]
         units = self.state()["planned_units"]
         for payload in (
             {"name": "Synthetic renamed plan"},
             {"status": "archived"},
-            {"action": "delete"},
         ):
             self.run_tool(
                 "update_training_plan",
@@ -1081,10 +1084,6 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 ["training_plan:" + plan_id],
             )
             current = self.state()["planned_units"]
-            if payload.get("action") == "delete":
-                # The units stay scheduled; only their plan reference, and so their hash, goes (#4584).
-                units = [{**u, "expected_payload_hash": None} for u in units]
-                current = [{**u, "expected_payload_hash": None} for u in current]
             self.assertEqual(current, units)
             if "name" in payload:
                 self.assertEqual(
@@ -1095,13 +1094,24 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 self.assertEqual(
                     server.PLANNING_DATA.training_plan().list()[0]["status"], "archived"
                 )
-        self.assertEqual(server.PLANNING_DATA.training_plan().list(), [])
+        # The hard delete of a plan stays in the app.
+        denied = self.mcp(
+            "update_training_plan",
+            {
+                "payload": {"plan_id": plan_id, "action": "delete"},
+                "_request": self.request(["training_plan:" + plan_id]),
+            },
+        )
+        self.assertEqual(denied["gate_reason"], "impact_not_confirmed")
+        self.assertEqual(len(server.PLANNING_DATA.training_plan().list()), 1)
 
     @covers("replace_training_plan:success")
     def test_replacement_changes_only_requested_period(self):
         units = server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
-            [self.workout(), self.workout("2026-10-05", "Synthetic later")]
+            [self.workout(), self.workout("2026-10-05", "Synthetic later")],
+            plan_name="Synthetic superseded plan",
         )
+        plan_id = server.PLANNING_DATA.training_plan().list()[0]["id"]
         self.run_tool(
             "replace_training_plan",
             {
@@ -1114,7 +1124,7 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 },
                 "expected_revision": self.state()["planning_revision"],
             },
-            ["local_plan"],
+            ["local_plan", "training_plan:" + plan_id],
             period={"start": "2026-09-07", "end": "2026-09-13"},
             message="Plane nur diese Woche neu.",
         )
@@ -1126,7 +1136,6 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
     @covers(
         "save_checkin:success",
         "save_activity_feedback:success",
-        "delete_activity_feedback:success",
     )
     def test_daily_feedback_and_activity_feedback_are_separate_from_profile(self):
         self.seed_activity()
@@ -1155,13 +1164,9 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             server.ATHLETE_DATA.activity_feedback().list()[0]["notes"],
             "Synthetic easy finish",
         )
-        self.run_tool(
-            "delete_activity_feedback",
-            {"activity_id": "synthetic-run"},
-            ["activity_feedback"],
-            message="Entferne dieses Feedback wieder.",
-        )
-        self.assertEqual(server.ATHLETE_DATA.activity_feedback().list(), [])
+        # Removing feedback stays in the app.
+        self.assert_not_offered("delete_activity_feedback")
+        self.assertEqual(len(server.ATHLETE_DATA.activity_feedback().list()), 1)
         self.assertEqual(server.ATHLETE_DATA.checkin().list()[0]["soreness"], 6)
         self.assertEqual(server.ATHLETE_DATA.profile().get(), profile)
 
@@ -1222,7 +1227,6 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
     @covers(
         "start_intervals_plan_sync:created",
         "start_intervals_plan_sync:selected",
-        "start_intervals_plan_sync:all_pending",
     )
     def test_new_plan_sync_and_later_selected_sync_use_real_ids(self):
         period = {"start": "2026-09-09", "end": "2026-09-09"}
@@ -1282,90 +1286,24 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             [e["library_workout_id"] for e in json.loads(job["payload"])["entries"]],
             [local_id],
         )
-        all_pending = self.run_tool(
+        # A sweep of all pending units stays in the app (#4402).
+        all_pending = self.mcp(
             "start_intervals_plan_sync",
-            {},
-            ["local_plan", "intervals_sync"],
-            target="intervals",
-            remote_write=True,
-            sync_scope="all_pending",
-            message="Jetzt alle offenen Einheiten zu Intervals übertragen.",
-        )
-        self.assertEqual(all_pending["entries"], 2)
-
-    @covers(
-        "resolve_training_sync_conflict:keep_local",
-        "resolve_training_sync_conflict:adopt_remote",
-        "resolve_training_sync_conflict:retry_push",
-        "resolve_training_sync_conflict:retry_read",
-    )
-    def test_conflict_choices_and_failed_job_retries(self):
-        # Planned units no longer reach a conflict (#2147); competitions do.
-        competition_id = server.PLANNING_DATA.competition().save(
             {
-                "name": "Synthetic race",
-                "event_date": "2026-10-03",
-                "sport": "Run",
-                "priority": "A",
-            }
-        )["competition"]["id"]
-        remote = {
-            "id": "81",
-            "external_id": "remote-race",
-            "name": "Remote race",
-            "starts_at_local": "2026-10-03T09:00:00",
-            "type": "Run",
-            "category": "RACE_A",
-        }
-        for strategy, state in (
-            ("keep_local", "local_override"),
-            ("adopt_remote", "synced"),
-        ):
-            with server.database_manager().unit_of_work() as db:
-                db.execute(
-                    "UPDATE competitions SET sync_state='conflict', sync_conflict=? WHERE id=?",
-                    (json.dumps({"remote": remote}), competition_id),
+                "_request": self.request(
+                    ["local_plan", "intervals_sync"],
+                    target="intervals",
+                    remote_write=True,
+                    sync_scope="all_pending",
                 )
-            self.run_tool(
-                "resolve_training_sync_conflict",
-                {"local_id": competition_id, "strategy": strategy},
-                ["competition:" + competition_id],
-            )
-            with server.database_manager().unit_of_work() as db:
-                stored = db.execute(
-                    "SELECT sync_state FROM competitions WHERE id=?", (competition_id,)
-                ).fetchone()
-            self.assertEqual(stored["sync_state"], state)
-        for provider, kind, remote in (
-            ("intervals", "competition_push", True),
-            ("garmin", "refresh", False),
-        ):
-            job = server.SYNC_JOB_QUEUE.service().enqueue(
-                provider,
-                kind,
-                {
-                    "reason": "Synthetic",
-                    **({"approval_manifest": []} if remote else {"days": 7}),
-                },
-                requested_by="coach",
-            )
-            with server.database_manager().unit_of_work() as db:
-                db.execute(
-                    "UPDATE sync_jobs SET status='failed' WHERE id=?", (job["id"],)
-                )
-            self.run_tool(
-                "resolve_training_sync_conflict",
-                {"job_id": job["id"]},
-                [
-                    "sync_job:" + job["id"],
-                    "intervals_sync" if remote else "garmin_refresh",
-                ],
-                target=provider,
-                remote_write=remote,
-            )
-            self.assertEqual(
-                server.SYNC_JOB_QUEUE.service().state(job["id"])["status"], "queued"
-            )
+            },
+        )
+        self.assertEqual(all_pending["gate_reason"], "mcp_sync_scope")
+
+    def test_conflict_resolution_and_job_retries_stay_in_the_app(self):
+        # The athlete resolves a conflict and retries a failed job in the app;
+        # MCP offers neither, and reads a job's status with get_sync_job.
+        self.assert_not_offered("resolve_training_sync_conflict")
 
     @covers("preview_adaptive_replan:success", "apply_adaptive_replan:local")
     def test_adaptive_preview_requires_later_acceptance_before_changing_workout(self):
@@ -1389,7 +1327,7 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         self.assertEqual(self.state()["planned_units"], before)
         applied = self.run_tool(
             "apply_adaptive_replan",
-            {"adjustment_id": preview["id"]},
+            {"adjustment_id": preview["id"], "approved": True},
             ["adaptive_replan:" + preview["id"]],
             message="Ja, diese vorgeschlagene Anpassung übernehmen.",
         )
@@ -1403,58 +1341,51 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         )
         self.assertEqual(server.SYNC_JOB_QUEUE.service().list(), [])
 
-    def apply_after_preview(self, message, preview):
-        """Run one turn in which the Coach tries to apply the given preview."""
-        seen = []
+    def apply_after_preview(self, preview, **arguments):
+        """The result of an MCP call that tries to apply the given preview."""
+        result = self.mcp(
+            "apply_adaptive_replan",
+            {
+                "adjustment_id": preview["id"],
+                **arguments,
+                "_request": self.request(["adaptive_replan:" + preview["id"]]),
+            },
+        )
+        return result
 
-        def apply(_):
-            return self.call(
-                "apply_adaptive_replan",
-                {"adjustment_id": preview["id"]},
-                ["adaptive_replan:" + preview["id"]],
-            )
-
-        def answer(payload):
-            seen.append(json.loads(latest_tool_outputs(payload)[0]["output"]))
-            return {"output_text": "Soll ich die Anpassung übernehmen?"}
-
-        self.turn(message, [apply, answer])
-        return seen[0]
-
-    def test_acknowledgement_after_a_preview_does_not_apply_it(self):
+    def test_an_apply_without_approval_does_not_apply_the_preview(self):
         server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
             [{**self.workout(), "duration_minutes": 90}]
         )
         server.ATHLETE_DATA.checkin().save({"available_minutes": 30})
         preview = self.run_tool("preview_adaptive_replan", {}, ["adaptive_replan"])
         before = self.state()["planned_units"]
-        self.gate_verdict = {"requests": []}
 
-        output = self.apply_after_preview("danke", preview)
+        output = self.apply_after_preview(preview)
 
-        self.assertEqual(output["status"], "not_performed")
-        self.assertEqual(output["gate_reason"], "approval_not_confirmed")
+        self.assertFalse(output["ok"])
+        self.assertEqual(output["reason"], "adaptive_approval_required")
         self.assertEqual(self.state()["planned_units"], before)
         latest = server.PLANNING_WORKFLOWS.adaptive_replan_preview_service()
         self.assertEqual(latest.latest_preview()["status"], "preview")
 
-    def test_confirming_message_after_another_message_cannot_apply_an_old_preview(
-        self,
-    ):
+    def test_an_approval_of_a_preview_older_than_30_minutes_is_refused(self):
         server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
             [{**self.workout(), "duration_minutes": 90}]
         )
         server.ATHLETE_DATA.checkin().save({"available_minutes": 30})
         preview = self.run_tool("preview_adaptive_replan", {}, ["adaptive_replan"])
         before = self.state()["planned_units"]
-        self.gate_verdict = {"requests": []}
-        self.turn("Wie war mein Schlaf?", [{"output_text": "Gut."}])
-        self.gate_verdict = {
-            "requests": [{"domain": "planning", "delete": False, "bulk": False}],
-            "accepts_proposal": True,
-        }
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "UPDATE plan_adjustments SET created_at=? WHERE id=?",
+                (
+                    (datetime.now(UTC) - timedelta(minutes=31)).isoformat(),
+                    preview["id"],
+                ),
+            )
 
-        output = self.apply_after_preview("Ja, übernimm die Anpassung.", preview)
+        output = self.apply_after_preview(preview, approved=True)
 
         self.assertFalse(output["ok"])
         self.assertEqual(output["reason"], "adaptive_approval_required")
@@ -1466,40 +1397,22 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         server.ATHLETE_DATA.checkin().save({"illness": "Synthetic cold"})
         preview = self.run_tool("preview_adaptive_replan", {}, ["adaptive_replan"])
         before = self.state()["planned_units"]
-        arguments = {"adjustment_id": preview["id"], "sync_illness_to_intervals": True}
+        arguments = {
+            "adjustment_id": preview["id"],
+            "approved": True,
+            "sync_illness_to_intervals": True,
+        }
         with patch.object(
             IllnessPauseSyncService, "sync", return_value={"status": "ok", "synced": 3}
         ) as remote:
-            seen = []
-
-            def preview_again(payload):
-                seen.append(json.loads(latest_tool_outputs(payload)[0]["output"]))
-                return self.call("preview_adaptive_replan", {}, ["adaptive_replan"])
-
-            self.turn(
-                "Nur lokal übernehmen.",
-                [
-                    lambda _: self.call(
-                        "apply_adaptive_replan",
-                        arguments,
-                        ["adaptive_replan:" + preview["id"], "intervals_sync"],
-                        target="intervals",
-                        remote_write=True,
-                    ),
-                    preview_again,
-                    {"output_text": "Nicht übertragen."},
-                ],
+            # A call that does not name the remote write applies nothing.
+            refused = self.mcp(
+                "apply_adaptive_replan",
+                {**arguments, "_request": self.request(["adaptive_replan"])},
             )
-            self.assertEqual(seen[0]["gate_reason"], "remote_not_requested")
+            self.assertFalse(refused["ok"], refused)
             self.assertEqual(self.state()["planned_units"], before)
             remote.assert_not_called()
-            # A refused approval cannot be redeemed by a later message, so the
-            # Coach previews again and the athlete approves that preview.
-            preview = server.PLANNING_WORKFLOWS.adaptive_replan_preview_service().latest_preview()
-            arguments = {
-                "adjustment_id": preview["id"],
-                "sync_illness_to_intervals": True,
-            }
             result = self.run_tool(
                 "apply_adaptive_replan",
                 arguments,
@@ -1531,7 +1444,11 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         )
         self.run_tool(
             "save_checkin",
-            {"payload": {"clear_fields": ["illness", "pain", "available_minutes"]}},
+            {
+                "payload": {"clear_fields": ["illness", "pain", "available_minutes"]},
+                # Ending a reported illness is a decision the athlete names (#4432).
+                "illness_action": "end",
+            },
             ["local_checkin"],
             message="Die Erkältung und die Knieschmerzen sind weg, und die Zeit ist wieder offen.",
         )
@@ -1544,24 +1461,52 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         self.assertEqual(saved["notes"], "Synthetic keep")
 
     @covers("undo_training_change:success")
-    def test_undo_is_a_bound_preview_until_explicit_confirmation(self):
-        server.PLANNING_DATA.workout_library().create_template(
+    def test_a_credential_undoes_its_own_change_after_a_bound_preview(self):
+        # #4597, #4631: preview first, then apply with the preview's digest; only
+        # an own change that is not a creation.
+        saved = self.run_tool(
+            "save_nutrition_entry",
             {
-                "name": "Synthetic undo template",
-                "description": "- 30m 60% Easy",
-                "duration_minutes": 30,
-            }
+                "payload": {
+                    "meal_date": "2026-09-07",
+                    "meal_type": "lunch",
+                    "description": "Synthetic pasta",
+                    "kcal": 620,
+                }
+            },
+            ["local_nutrition"],
         )
-        change = server.HISTORY.change_history_service().list()[0]
-        before = server.PLANNING_DATA.workout_library().list()
-        result = self.run_tool(
+        meal = saved["entry"]["id"]
+        self.run_tool(
+            "update_nutrition_entry",
+            {"id": meal, "changes": {"description": "Synthetic risotto"}},
+            ["local_nutrition"],
+        )
+        update = next(
+            row
+            for row in server.HISTORY.change_history_service().list()
+            if row["action"] == "update"
+        )
+        preview = self.run_tool(
             "undo_training_change",
-            {"change_id": change["id"]},
-            ["change:" + change["id"]],
-            message="Das möchte ich rückgängig machen.",
+            {"change_id": update["id"]},
+            ["change:" + update["id"]],
         )
-        self.assertEqual(result["proposed_action"]["status"], "preview")
-        self.assertEqual(server.PLANNING_DATA.workout_library().list(), before)
+        self.assertEqual(preview["status"], "preview")
+        self.assertEqual(
+            server.NUTRITION_SERVICES.diary_service().get_meal(meal)["description"],
+            "Synthetic risotto",
+        )
+        applied = self.run_tool(
+            "undo_training_change",
+            {"change_id": update["id"], "apply": True, "confirm": preview["confirm"]},
+            ["change:" + update["id"]],
+        )
+        self.assertEqual(applied["status"], "undone")
+        self.assertEqual(
+            server.NUTRITION_SERVICES.diary_service().get_meal(meal)["description"],
+            "Synthetic pasta",
+        )
 
     @staticmethod
     def seed_duplicate_pair():
@@ -1595,7 +1540,6 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         "split_activity_session:success",
         "merge_activity_sessions:success",
         "rename_activity_route:success",
-        "delete_activity_session:success",
     )
     def test_session_tools_correct_the_bundle_and_leave_a_change_receipt(self):
         self.seed_duplicate_pair()
@@ -1632,7 +1576,8 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         )
         self.assertEqual(merged["status"], "merged")
         self.assertEqual(len(sessions.bundle(first)["members"]), 2)
-        # #3957: a recognised route is renamed and the session deleted locally.
+        # #3957: a recognised route is renamed over MCP; deleting a session
+        # stays in the app.
         with server.database_manager().unit_of_work() as db:
             save_index(
                 server.KEY_VALUE_REPOSITORY,
@@ -1650,106 +1595,44 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             message="Nenn die Strecke Deichrunde.",
         )
         self.assertEqual(("r1", "Deichrunde"), (renamed["route_id"], renamed["label"]))
-        deleted = self.run_tool(
-            "delete_activity_session",
-            {"payload": {"activity_id": first}},
-            ["local_activity_session"],
-            message="Lösch diese Aktivität.",
-        )
-        self.assertEqual("deleted", deleted["status"])
+        self.assert_not_offered("delete_activity_session")
         with server.database_manager().read_snapshot() as db:
             self.assertEqual(
-                [],
-                db.execute(
-                    "SELECT activity_id FROM activity_sessions WHERE state='active'"
-                ).fetchall(),
+                [first],
+                [
+                    row["activity_id"]
+                    for row in db.execute(
+                        "SELECT activity_id FROM activity_sessions WHERE state='active'"
+                    ).fetchall()
+                ],
             )
 
-    @covers("clarify_coach_request:success", "cancel_coach_request:success")
-    def test_clarification_and_cancellation_preserve_athlete_data(self):
+    def test_clarification_and_cancellation_are_not_offered_over_mcp(self):
+        # Coach-only tools of the removed chat: the MCP client asks the athlete
+        # in its own chat. Their specs go with the next slice of #4404.
         server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
             [self.workout(), self.workout("2026-09-11")]
         )
         before = self.athlete_state()
-
-        def ask(_):
-            return self.call(
-                "clarify_coach_request",
-                {
-                    "source_message_ids": self.request([])["source_message_ids"],
-                    "summary": "Eine der beiden Einheiten verschieben",
-                    "question": "Die Einheit am Mittwoch oder Freitag?",
-                },
-            )
-
-        result, _ = self.turn(
-            "Diese Einheit bitte verschieben.",
-            [ask, {"output_text": "Welche Einheit?"}],
-        )
-        self.assertTrue(result["awaiting_clarification"])
-        self.assertIsNotNone(
-            json.loads(server.key_value_service().get("coach_pending_request"))
-        )
-        result, _ = self.turn(
-            "Lass es unverändert.",
-            [
-                lambda _: self.call("cancel_coach_request"),
-                {"output_text": "Abgebrochen."},
-            ],
-        )
-        self.assertEqual(result["status"], "cancelled")
-        self.assertIsNone(
-            json.loads(server.key_value_service().get("coach_pending_request"))
-        )
+        for name in ("clarify_coach_request", "cancel_coach_request"):
+            self.assert_not_offered(name)
         self.assertEqual(self.athlete_state(), before)
 
-    @covers("check_provider_connection:success")
-    def test_the_coach_checks_connections_and_starts_a_full_resync(self):
-        # #3960: the read-only check and the full resync of Anbindungen; the
-        # provider request and the background run are stubbed at their owners.
-        with (
-            patch.object(
-                ProviderConnectionChecks,
-                "check",
-                autospec=True,
-                return_value={"status": "success", "checked_at": "now"},
-            ) as checked,
-            patch.object(
-                FullProviderResyncService,
-                "start",
-                autospec=True,
-                return_value={"status": "started", "source": "garmin",
-                              "operation_id": "op-1"},
-            ) as resynced,
-        ):  # fmt: skip
-            before = self.athlete_state()
-            status = self.run_tool(
-                "check_provider_connection",
-                {"provider": "wahoo"},
-                [],
-                message="Funktioniert die Wahoo-Verbindung?",
-            )
-            self.assertEqual(
-                ("wahoo", "success"), (status["provider"], status["status"])
-            )
-            self.assertEqual("wahoo", checked.call_args.args[1])
-            # It contacts the provider: a read-only turn the athlete did not
-            # start is not offered it.
-            self.assertNotIn(
-                "check_provider_connection", server.STRUCTURED_READ_ONLY_TOOLS
-            )
-            self.assertEqual(before, self.athlete_state())
-            started = self.run_tool(
+    def test_a_connection_check_and_a_full_resync_stay_in_the_app(self):
+        # #3960: the read-only check and the full resync of Anbindungen.
+        self.assert_not_offered("check_provider_connection")
+        with patch.object(
+            FullProviderResyncService, "start", autospec=True
+        ) as resynced:
+            denied = self.mcp(
                 "start_provider_refresh",
-                {"full_resync": True},
-                ["garmin_refresh"],
-                target="garmin",
-                message="Mach einen vollständigen Garmin-Resync.",
+                {
+                    "full_resync": True,
+                    "_request": self.request(["garmin_refresh"], target="garmin"),
+                },
             )
-        self.assertEqual(
-            ("started", "op-1"), (started["status"], started["operation_id"])
-        )
-        self.assertEqual("garmin", resynced.call_args.args[1])
+        self.assertFalse(denied["ok"], denied)
+        resynced.assert_not_called()
 
     @covers(
         "start_provider_refresh:garmin",
@@ -1817,8 +1700,12 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 if name.startswith("test_")
             )
         )
-        tools = {tool["name"] for tool in server.COACH_DIALOGUE_TOOLS}
-        self.assertEqual({case.split(":")[0] for case in declared}, tools)
+        # Every tool an MCP scope offers has a success case; the others are
+        # the athlete's in the app, or Coach-only tools of the removed chat.
+        self.assertEqual({case.split(":")[0] for case in declared}, set(MCP_SCOPES))
+        for name in not_offered():
+            with self.subTest(tool=name):
+                self.assertNotIn(name, self.surface.offered("full"))
         for tool, required in REQUIRED_VARIANTS.items():
             self.assertLessEqual(
                 {tool + ":" + variant for variant in required}, declared, tool
@@ -1887,7 +1774,7 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 f"{spec.name}: {ref}"
                 for spec in TOOL_SPECS
                 for ref in spec.requirements
-                if ref not in headings
+                if ref not in headings and not retired(ref)
             ],
             [],
         )
@@ -2264,9 +2151,6 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         )
         # Saved directly with a receipt, no approval card (#2339).
         self.assertNotIn("proposed_action", saved)
-        self.assertEqual(
-            server.COACH_PROPOSALS.read_service().current("synthetic-session"), []
-        )
         saved = saved["product"]
 
         self.assertEqual(saved["name"], "Synthetic cocoa whey")
@@ -2395,8 +2279,9 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             0,
         )
 
-    @covers("search_web_for_product_values:success")
-    def test_web_search_returns_cited_values_and_degrades_to_unavailable(self):
+    def test_the_web_search_has_no_mcp_scope_and_changes_nothing(self):
+        # A Coach-only tool of the removed chat: its model call is gone (#4404),
+        # MCP never offered it, and its spec is deleted with the next slice.
         catalog = server.NUTRITION_SERVICES.meal_library_service().product_catalog
         own = catalog.save_product(
             {
@@ -2404,80 +2289,10 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 "basis_amount": 100,
                 "basis_unit": "g",
                 "kcal": 63,
-                "protein_g": 11,
-                "carbs_g": 4,
-                "fat_g": 0.2,
-                "sugar_g": 4,
-                "fiber_g": 0,
                 "source": "manual",
             }
         )
-        page = "https://example.test/skyr"
-        found = {
-            "output": [
-                {
-                    "type": "message",
-                    "content": [
-                        {
-                            "type": "output_text",
-                            "text": json.dumps(
-                                {
-                                    "products": [
-                                        {
-                                            "ref": 1,
-                                            "values": [
-                                                {
-                                                    "field": "salt_g",
-                                                    "value": 0.1,
-                                                    "source_url": page,
-                                                }
-                                            ],
-                                        }
-                                    ]
-                                }
-                            ),
-                            "annotations": [{"type": "url_citation", "url": page}],
-                        }
-                    ],
-                }
-            ]
-        }
-        client = Mock()
-        sent = []
-
-        def complete(request):
-            # Through the real adapter: the wire payload out, the reply read back.
-            sent.append(request_payload(request))
-            return model_turn(found)
-
-        client.complete.side_effect = complete
-        with patch.object(
-            openai_requests, "OpenAIResponsesClient", return_value=client
-        ):
-            result = self.run_tool(
-                "search_web_for_product_values", {"products": [own["id"]]}
-            )
-            client.complete.side_effect = AppError(400, "raw provider detail")
-            unavailable, _ = self.turn(
-                "Suche die Werte im Web.",
-                [
-                    lambda _: self.call(
-                        "search_web_for_product_values", {"products": [own["id"]]}
-                    ),
-                    {"output_text": "Synthetischer Ergebnistext."},
-                ],
-            )
-
-        self.assertEqual(result["data_origin"], "web")
-        self.assertEqual(
-            result["products"][0]["values"],
-            [{"field": "salt_g", "value": 0.1, "source_url": page}],
-        )
-        self.assertEqual(sent[0]["tools"], [{"type": "web_search"}])
-        self.assertEqual(unavailable["status"], "completed")
-        outcome = unavailable["command_receipts"][0]["result"]
-        self.assertEqual(outcome["status"], "unavailable")
-        self.assertNotIn("raw provider", json.dumps(outcome))
+        self.assert_not_offered("search_web_for_product_values")
         self.assertIsNone(catalog.get_product(own["id"])["salt_g"])
 
     @covers(
@@ -2594,7 +2409,7 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 answer,
             ],
         )
-        self.assertEqual(len(receipt["command_receipts"]), 1)
+        self.assertEqual(len(receipt["command_receipts"]), 2)
         saved = receipt["command_receipts"][0]["result"]
         self.assertEqual(
             [(output.get("replayed"), output["entry"]["id"]) for output in seen],
@@ -2680,6 +2495,14 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             sync_scope="selected",
             message="Schick die Krafteinheit am Donnerstag an Garmin.",
         )
+        # A removal names a workout this app sent: the push job's link.
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "INSERT INTO remote_links(entity_kind, local_id, provider, "
+                "remote_id, sync_state) VALUES ('planned_unit', ?, 'garmin', "
+                "'g-1', 'synced')",
+                (local_id,),
+            )
         removed = self.run_tool(
             "push_strength_to_garmin",
             {"entries": [{"local_id": local_id, "remove": True}]},
@@ -2719,10 +2542,11 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             [{"library_workout_id": local_id, "remove": True}], remove_entries
         )
 
-    @covers("save_body_entry:success", "delete_body_entry:success")
+    @covers("save_body_entry:success")
     def test_the_coach_records_weight_and_body_fat_in_koerper(self):
-        # #3640: the profile holds no weight or body fat; the Coach saves them
-        # as Körper entries, and the pushes run only after the turn commits.
+        # #3640: the profile holds no weight or body fat; MCP saves them as
+        # Körper entries, and the pushes run only after the call commits. A
+        # replace and a delete stay in the app.
         pushed = []
         with (
             patch.object(
@@ -2750,32 +2574,25 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 message="Ich wiege heute 80,4 kg.",
             )
             self.assertEqual((80.4, "scheduled"), (saved["value"], saved["remote"]))
-            replaced = self.run_tool(
+            replaced = self.mcp(
                 "save_body_entry",
                 {
                     "kind": "weight",
                     "date": "2026-09-07",
                     "value": 80.1,
                     "replace": True,
+                    "_request": self.request(["local_body"]),
                 },
-                ["local_body"],
-                message="Korrigiere das Gewicht auf 80,1 kg.",
             )
-            self.assertEqual(80.1, replaced["value"])
-            removed = self.run_tool(
-                "delete_body_entry",
-                {"kind": "weight", "date": "2026-09-07"},
-                ["local_body"],
-                message="Lösch das Gewicht von heute.",
-            )
-        self.assertEqual("weight", removed["kind"])
-        self.assertEqual(3, sum(1 for name, _ in pushed if name == "garmin"))
-        self.assertEqual({"entries": []}, server.ATHLETE_DATA.weight_entries().read())
+            self.assertEqual(replaced["gate_reason"], "impact_not_confirmed")
+        self.assert_not_offered("delete_body_entry")
+        self.assertEqual(1, sum(1 for name, _ in pushed if name == "garmin"))
+        self.assertEqual(1, len(server.ATHLETE_DATA.weight_entries().read()["entries"]))
 
-    @covers("save_skinfolds:success", "delete_skinfolds:success")
+    @covers("save_skinfolds:success")
     def test_the_coach_records_skinfolds_with_the_dialogs_garmin_write(self):
         # #3959: as Körper's dialog, a skinfold day reaches Garmin after the
-        # turn commits; Wahoo stays untouched.
+        # call commits; Wahoo stays untouched. Deleting a day stays in the app.
         pushed = []
         with (
             patch.object(
@@ -2805,18 +2622,12 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 ("scheduled", [8, 14.5, 11]),
                 (saved["remote"], [f["mm"] for f in saved["measurement"]["folds_mm"]]),
             )
-            removed = self.run_tool(
-                "delete_skinfolds",
-                {"date": "2026-09-07"},
-                ["local_body"],
-                message="Lösch die Hautfaltenmessung von heute.",
-            )
-        self.assertIsNone(removed["measurement"])
-        self.assertEqual(["garmin", "garmin"], [name for name, _ in pushed])
+        self.assert_not_offered("delete_skinfolds")
+        self.assertEqual(["garmin"], [name for name, _ in pushed])
 
     @covers("classify_calendar_event:success")
     def test_the_coach_classifies_a_calendar_event_like_einordnen(self):
-        # #3959: the event the Coach names by start and name gets the decision.
+        # #3959: the event the client names by start and name gets the decision.
         start = "2026-09-10T18:00:00"
         with server.database_manager().unit_of_work() as db:
             db.execute(
@@ -2852,7 +2663,6 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         "save_zones:save",
         "save_zones:adopt_lt2",
         "save_zones:adopt_first_threshold",
-        "delete_zones:success",
     )
     def test_the_coach_saves_and_adopts_zones_like_the_zone_editor(self):
         # #3956: the Coach saves, adopts and removes through the zone editor's
@@ -2876,23 +2686,8 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 return_value={"run": {"dfa_alpha1": lt2}, "ride": {}},
             ),
         ):
-            saved = self.run_tool(
-                "save_zones",
-                {
-                    "action": "save",
-                    "sport": "run",
-                    "metric": "heart_rate",
-                    "environment": None,
-                    "percent_limits": [81, 89, 94, 100, 106],
-                    "threshold": 168,
-                    "maximum": 192,
-                    "from_beginning": True,
-                },
-                ["local_zones"],
-                message="Speichere meine Laufpulszonen mit Schwelle 168.",
-            )
-            self.assertEqual(168, saved["configuration"]["threshold"])
-            # The entered threshold is replaced only on the athlete's request.
+            # An entered threshold is replaced in the app, never over MCP: the
+            # adoption comes first, while none is entered.
             adopted = self.run_tool(
                 "save_zones",
                 {
@@ -2901,7 +2696,7 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                     "source": "dfa_alpha1",
                     "value": "heart_rate",
                     "shown": 172,
-                    "replace": True,
+                    "replace": False,
                 },
                 ["local_zones"],
                 message="Ersetze meine Schwelle durch die DFA-Schätzung von 172.",
@@ -2931,14 +2726,14 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 ["local_zones"],
                 message="Übernimm die DFA-Schätzung von 172 noch einmal.",
             )
-            self.assertEqual("unchanged", repeated["status"])
+            self.assertEqual("unchanged", repeated.get("status"), repeated)
             self.assertNotIn("threshold_receipt", repeated)
             # Its first-threshold adoption saves the profile: the profile lock
             # is taken before the turn's writer lease.
             self.assertIn("save_zones", PROFILE_MUTATING_TOOLS)
             first = self.run_tool(
                 "save_zones",
-                {"action": "adopt_first_threshold", "shown": 88.0},
+                {"action": "adopt_first_threshold", "shown": 88.0, "replace": False},
                 ["local_zones"],
                 message="Übernimm die geschätzte erste Schwelle.",
             )
@@ -2959,35 +2754,38 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             self.assertEqual("unchanged", again["status"])
             # The estimates row's window reaches the check: 8 weeks are 56 days (#4518).
             self.assertEqual(56, first_estimate.call_args.args[1])
-        removed = self.run_tool(
-            "delete_zones",
-            {"key": own["key"]},
-            ["local_zones"],
-            message="Entferne die übernommene Schwelle wieder.",
-        )
-        self.assertIsNone(removed["configuration"])
+            saved = self.run_tool(
+                "save_zones",
+                {
+                    "action": "save",
+                    "sport": "run",
+                    "metric": "heart_rate",
+                    "environment": None,
+                    "percent_limits": [81, 89, 94, 100, 106],
+                    "threshold": 172,
+                    "maximum": 192,
+                    "from_beginning": True,
+                },
+                ["local_zones"],
+                message="Speichere meine Laufpulszonen mit Schwelle 172.",
+            )
+            self.assertEqual(172, saved["configuration"]["threshold"])
+        # Removing zones stays in the app.
+        self.assert_not_offered("delete_zones")
         effective = [
             entry
             for entry in zones().read()["configurations"]
             if entry["source"] == "local"
         ]
-        self.assertEqual([168], [entry["threshold"] for entry in effective])
+        self.assertEqual({172}, {entry["threshold"] for entry in effective})
         self.assertEqual(
             "150", server.ATHLETE_DATA.profile().get()["first_threshold_hr"]
         )
 
-    @covers(
-        "manage_nutrition_products:favorite",
-        "manage_nutrition_products:archive",
-        "manage_nutrition_products:forget",
-        "manage_nutrition_products:cleanup_preview",
-        "manage_nutrition_products:cleanup",
-        "refresh_nutrition_products:one",
-        "refresh_nutrition_products:all",
-    )
-    def test_the_coach_manages_products_like_produkte(self):
-        # #3958: Produkte's card and list actions through the routes' use cases;
-        # only the food database and the background run are stubbed.
+    @covers("manage_nutrition_products:favorite")
+    def test_mcp_marks_favorites_and_leaves_the_other_product_actions_to_the_app(self):
+        # #3958, #4595: Produkte's card and list actions; MCP names only the
+        # favorite, the rest (and the online re-check) stays in the app.
         catalog = server.NUTRITION_SERVICES.meal_library_service().product_catalog
         mirror = server.NUTRITION_SERVICES.food_mirror()
 
@@ -3006,71 +2804,33 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             "per_100": {"kcal": 500},
         }
         mirror.refresh([food])
-
-        def manage(payload, message):
-            return self.run_tool(
-                "manage_nutrition_products",
-                {"payload": payload},
-                ["local_nutrition"],
-                message=message,
-            )
-
-        favorite = manage(
-            {"action": "favorite", "id": kept["id"], "favorite": True},
-            "Markier den Skyr als Favorit.",
+        favorite = self.run_tool(
+            "manage_nutrition_products",
+            {"payload": {"action": "favorite", "id": kept["id"], "favorite": True}},
+            ["local_nutrition"],
+            message="Markier den Skyr als Favorit.",
         )
         self.assertTrue(favorite["product"]["favorite"])
-        fresh = {**food, "per_100": {"kcal": 500, "salt_g": 0.3}}
-        with (
-            patch.object(OpenFoodFactsClient, "product", return_value=fresh),
-            patch.object(
-                ProductRefreshRunner, "start", return_value={"running": True}
-            ) as started,
-        ):
-            refreshed = self.run_tool(
-                "refresh_nutrition_products",
-                {"payload": {"id": food["id"]}},
-                ["local_nutrition"],
-                message="Prüf den Riegel online nach.",
-            )
-            everything = self.run_tool(
-                "refresh_nutrition_products",
-                {"payload": {"all": True}},
-                ["local_nutrition"],
-                message="Aktualisiere alle Produkte.",
-            )
-        self.assertEqual(0.3, refreshed["food"]["per_100"]["salt_g"])
-        # Starting the background run changes nothing yet: no receipt.
-        self.assertEqual(
-            ({"running": True}, "unchanged"), (everything["run"], everything["status"])
-        )
-        started.assert_called_once_with()
-        manage({"action": "forget", "id": food["id"]}, "Vergiss den Riegel.")
-        self.assertIsNone(mirror.get(food["id"]))
-        preview = manage(
+        before = self.athlete_state()
+        for payload in (
+            {"action": "forget", "id": food["id"]},
             {"action": "cleanup_preview", "days": 30},
-            "Welche Produkte würde Aufräumen löschen?",
-        )
-        # Never used, whatever its age; a favourite always stays.
-        self.assertEqual(
-            ("unchanged", [unused["id"]]),
-            (preview["status"], [item["id"] for item in preview["products"]]),
-        )
-        cleaned = manage(
-            {"action": "cleanup", "days": 30}, "Ja, lösch dieses eine Produkt."
-        )
-        self.assertEqual(1, cleaned["count"])
-        self.assertIsNotNone(cleaned["change"])
-        archived = manage(
-            {"action": "archive", "id": kept["id"]}, "Archivier den Skyr."
-        )
-        self.assertEqual(
-            ("archived", "archived"),
-            (
-                archived["product"]["status"],
-                catalog.get_product(unused["id"])["status"],
-            ),
-        )
+            {"action": "cleanup", "days": 30},
+            {"action": "archive", "id": kept["id"]},
+        ):
+            with self.subTest(action=payload["action"]):
+                denied = self.mcp(
+                    "manage_nutrition_products",
+                    {
+                        "payload": payload,
+                        "_request": self.request(["local_nutrition"]),
+                    },
+                )
+                self.assertEqual(denied["gate_reason"], "impact_not_confirmed")
+        self.assertIsNotNone(mirror.get(food["id"]))
+        self.assertEqual("active", catalog.get_product(unused["id"])["status"])
+        self.assertEqual(before, self.athlete_state())
+        self.assert_not_offered("refresh_nutrition_products")
 
     @covers(
         "read_training_records:success",
@@ -3079,9 +2839,6 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         "assign_activity_equipment:planned_unit",
         "log_equipment_maintenance:success",
         "read_nutrition:success",
-        "set_equipment_rule:set",
-        "set_equipment_rule:preview",
-        "set_equipment_rule:apply",
     )
     def test_training_records_and_equipment_tools_use_confirmed_local_state(
         self,
@@ -3193,37 +2950,10 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 planned["assignment"]["equipment_id"],
             ),
         )
-        rule = self.run_tool(
-            "set_equipment_rule",
-            {
-                "payload": {
-                    "action": "set",
-                    "kind": "run:easy",
-                    "equipment_id": equipment["id"],
-                    "expected_revision": 0,
-                }
-            },
-            ["local_equipment"],
-            message="Lockere Läufe immer mit diesen Schuhen.",
-        )
-        self.assertEqual(1, rule["rule"]["revision"])
-        preview = self.run_tool(
-            "set_equipment_rule",
-            {"payload": {"action": "preview", "kind": "run:easy"}},
-            ["local_equipment"],
-            message="Wie viele frühere Läufe wären das?",
-        )
-        self.assertEqual(
-            ("unchanged", equipment["id"]), (preview["status"], preview["equipment_id"])
-        )
-        applied = self.run_tool(
-            "set_equipment_rule",
-            {"payload": {"action": "apply", "kind": "run:easy"}},
-            ["local_equipment"],
-            message="Ja, gib sie auch den früheren Läufen.",
-        )
-        self.assertEqual(preview["count"], applied["count"])
-        # The receipt names how many earlier sessions the apply changed.
+        # A kind's default rule, its preview and its apply to earlier sessions
+        # stay in the app (#3957).
+        self.assert_not_offered("set_equipment_rule")
+        # The receipt names how many earlier sessions an apply changed.
         self.assertEqual(
             "Ausrüstungsregel gespeichert (12)",
             coach_effect_label(
@@ -3231,107 +2961,53 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             ),
         )
 
-    def test_every_mutating_tool_rejects_missing_user_authorization_without_effect(
+    def test_every_mutating_tool_rejects_a_call_without_a_request_and_has_no_effect(
         self,
     ):
-        exceptions = server.STRUCTURED_READ_ONLY_TOOLS | {
-            "clarify_coach_request",
-            "cancel_coach_request",
+        offered = self.surface.offered("full")
+        writes = {
+            spec.name
+            for spec in TOOL_SPECS
+            if spec.name in offered and spec.name not in READ_ONLY_TOOLS
         }
-        for tool in server.COACH_DIALOGUE_TOOLS:
-            if tool["name"] in exceptions:
-                continue
-            with self.subTest(tool=tool["name"]):
+        self.assertTrue(writes)
+        for tool in sorted(writes):
+            with self.subTest(tool=tool):
                 before = self.athlete_state()
-                result, _ = self.turn(
-                    "Nur eine hypothetische Frage.",
-                    [
-                        lambda _, name=tool["name"]: self.call(name, {}),
-                        {"output_text": "Keine Änderung."},
-                    ],
-                )
-                self.assertEqual(result["status"], "failed")
-                self.assertEqual(
-                    result["command_receipts"][0]["result"]["reason"], "request_invalid"
+                result = self.mcp(tool, {})
+                self.assertFalse(result["ok"], result)
+                self.assertIn(
+                    result["reason"], {"request_invalid", "write_not_authorized"}
                 )
                 self.assertEqual(self.athlete_state(), before)
+        # A tool without an MCP scope is never run, with or without a request.
+        for spec in TOOL_SPECS:
+            if spec.name not in offered:
+                with self.subTest(tool=spec.name):
+                    before = self.athlete_state()
+                    self.assert_not_offered(spec.name)
+                    self.assertEqual(self.athlete_state(), before)
 
-    def test_advice_and_negation_scripts_leave_state_unchanged(self):
-        server.PLANNING_WORKFLOWS.local_plan_creation_service().save([self.workout()])
-        before = self.athlete_state()
-        for message in (
-            "Was wäre, wenn ich Freitag laufen würde?",
-            "Bitte noch nichts speichern.",
-            "Nicht zu Intervals übertragen.",
-        ):
-            result, _ = self.turn(
-                message, [{"output_text": "Synthetische Beratung ohne Werkzeugaufruf."}]
-            )
-            self.assertEqual(result["command_receipts"], [])
-            self.assertEqual(self.athlete_state(), before)
-
-    def test_model_misreading_negated_sync_cannot_queue_or_propose(self):
+    def test_a_sync_without_the_named_remote_write_cannot_queue(self):
         server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
             [self.workout(sport="VirtualRide")]
         )
         before_jobs = server.SYNC_JOB_QUEUE.service().list()
-        self.auto_approve_remote_proposals = False
 
-        receipt, _ = self.turn(
-            "Nicht zu Intervals übertragen.",
-            [
-                lambda _: self.call(
-                    "start_intervals_plan_sync",
-                    {},
+        result = self.mcp(
+            "start_intervals_plan_sync",
+            {
+                "_request": self.request(
                     ["intervals_sync", "local_plan"],
                     target="intervals",
-                    remote_write=True,
-                    sync_scope="all_pending",
-                ),
-                {
-                    "output_text": "Die geplante Synchronisierung braucht deine Freigabe."
-                },
-            ],
+                    remote_write=False,
+                    sync_scope="created",
+                )
+            },
         )
 
-        # The write gate refuses the sync before it can even become a proposal.
-        self.assertEqual(receipt["command_receipts"], [])
-        self.assertEqual(receipt["proposed_actions"], [])
+        self.assertFalse(result["ok"], result)
         self.assertEqual(server.SYNC_JOB_QUEUE.service().list(), before_jobs)
-        proposals = server.COACH_PROPOSALS.read_service().current("synthetic-session")
-        self.assertEqual(proposals, [])
-
-    def test_all_pending_sync_binds_the_units_pending_at_the_request(self):
-        # A named sync queues without a card (#2342); it binds the units pending
-        # when the athlete asked, as the card did when it was created.
-        first = server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
-            [self.workout(sport="VirtualRide")]
-        )[0]
-        self.auto_approve_remote_proposals = False
-        receipt, _ = self.turn(
-            "Alle offenen Einheiten synchronisieren.",
-            [
-                lambda _: self.call(
-                    "start_intervals_plan_sync",
-                    {},
-                    ["intervals_sync", "local_plan"],
-                    target="intervals",
-                    remote_write=True,
-                    sync_scope="all_pending",
-                ),
-                {"output_text": "Synchronisierung beauftragt."},
-            ],
-        )
-        self.assertEqual(receipt["proposed_actions"], [])
-        self.assertEqual(receipt["command_receipts"][0]["result"]["status"], "queued")
-        later = server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
-            [self.workout("2026-09-11", "Added after the request", sport="VirtualRide")]
-        )[0]
-        jobs = server.SYNC_JOB_QUEUE.service().list()
-        self.assertEqual(len(jobs), 1)
-        queued = json.dumps(jobs[0], default=str)
-        self.assertIn(first["id"], queued)
-        self.assertNotIn(later["id"], queued)
 
     def test_friday_correction_retry_and_sync_keep_sunday_unchanged(self):
         units = server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
@@ -3400,21 +3076,18 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                     ),
                     lambda _: self.call("read_training_state"),
                     repair,
-                    lambda _: self.call(
-                        "apply_training_patch",
-                        corrected,
-                        ["planned_unit:" + friday],
-                        period=period,
-                    ),
                     {"output_text": "Freitag geändert, Sonntag bleibt bestehen."},
                 ],
                 turn="friday-repair",
             )
-        self.assertEqual(result["status"], "completed")
-        self.assertTrue(result["command_receipts"][0]["resolved"])
+        # The stale first attempt failed, the corrected one succeeded.
+        self.assertEqual(
+            [step["result"]["ok"] for step in result["command_receipts"]],
+            [False, True, True],
+        )
         self.assertEqual(
             patch_apply.call_count, 2
-        )  # Rejected attempt, successful write; replay is cached.
+        )  # Rejected attempt and successful write; a retry is replayed.
         self.assertEqual(
             self.state()["planning_revision"], initial["planning_revision"] + 1
         )
@@ -3431,13 +3104,13 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             "Run",
         )
         self.assertEqual(server.SYNC_JOB_QUEUE.service().list(), [])
-        replay, model = self.turn(
-            "Freitag lieber einen sehr lockeren 8-km-Lauf, Sonntag Kraft behalten.",
-            [],
-            turn="friday-repair",
-        )
-        model.assert_not_called()
-        self.assertEqual(replay, compact_receipt(result))
+        # An identical call within the replay window is a client retry: the
+        # stored result comes back and nothing runs again.
+        name, arguments, written = self.executed[-1]
+        replay = self.writes.call(CREDENTIAL, PEER, name, arguments)
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["ok"], written["ok"])
+        self.assertEqual(patch_apply.call_count, 2)
 
         def sync_read_selection(payload):
             current = json.loads(latest_tool_outputs(payload)[0]["output"])
@@ -3467,9 +3140,10 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             ],
         )
         self.assertEqual(synced["status"], "completed")
+        sync_job_ids = synced["command_receipts"][-1]["result"]["sync_job_ids"]
         with server.database_manager().unit_of_work() as db:
             job = db.execute(
-                "SELECT payload FROM sync_jobs WHERE id=?", (synced["sync_job_ids"][0],)
+                "SELECT payload FROM sync_jobs WHERE id=?", (sync_job_ids[0],)
             ).fetchone()
         self.assertEqual(
             [e["library_workout_id"] for e in json.loads(job["payload"])["entries"]],
@@ -3478,72 +3152,6 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         self.assertEqual(
             next(u for u in self.state()["planned_units"] if u["local_id"] == sunday),
             sunday_before,
-        )
-
-    def test_short_answer_completes_persisted_clarification_after_an_intervening_read(
-        self,
-    ):
-        units = server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
-            [self.workout("2026-09-09"), self.workout("2026-09-11")]
-        )
-        before = self.state()
-
-        def ask(_):
-            return self.call(
-                "clarify_coach_request",
-                {
-                    "source_message_ids": self.request([])["source_message_ids"],
-                    "summary": "Eine Oberkörpereinheit auf Samstag verschieben; die andere erhalten.",
-                    "question": "Die erste am Mittwoch oder die zweite am Freitag?",
-                },
-            )
-
-        self.turn(
-            "Verschiebe eine der Oberkörpereinheiten auf Samstag.",
-            [ask, {"output_text": "Welche Einheit?"}],
-        )
-        pending = json.loads(server.key_value_service().get("coach_pending_request"))
-        self.run_tool("list_planned_workouts", message="Zeig mir die Woche nochmal.")
-        self.assertEqual(
-            json.loads(server.key_value_service().get("coach_pending_request")), pending
-        )
-
-        def choose(payload):
-            context = json.loads(payload["input"])["dialogue"]
-            self.assertEqual(context["pending_request"], pending)
-            selected = before["planned_units"][1]
-            response = self.call(
-                "apply_training_patch",
-                {
-                    "expected_revision": before["planning_revision"],
-                    "changes": [
-                        {
-                            "local_id": selected["local_id"],
-                            "action": "update",
-                            "date": "2026-09-12",
-                            "expected_payload_hash": selected["expected_payload_hash"],
-                        }
-                    ],
-                },
-                ["planned_unit:" + selected["local_id"]],
-                period={"start": "2026-09-11", "end": "2026-09-12"},
-            )
-            args = json.loads(response["output"][0]["arguments"])
-            args["_request"]["source_message_ids"] += pending["source_message_ids"]
-            response["output"][0]["arguments"] = json.dumps(args)
-            return response
-
-        result, _ = self.turn(
-            "Die zweite.",
-            [choose, {"output_text": "Die Freitagseinheit liegt jetzt am Samstag."}],
-        )
-        self.assertEqual(result["status"], "completed")
-        self.assertEqual(
-            [(u["local_id"], u["date"]) for u in self.state()["planned_units"]],
-            [(units[0]["id"], "2026-09-09"), (units[1]["id"], "2026-09-12")],
-        )
-        self.assertIsNone(
-            json.loads(server.key_value_service().get("coach_pending_request"))
         )
 
     def test_adaptive_proposal_cannot_approve_itself_in_the_same_turn(self):
@@ -3561,6 +3169,7 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 ["adaptive_replan:" + preview["id"]],
             )
 
+        # Without the client's approved flag the apply of the fresh preview waits.
         result, _ = self.turn(
             "Zeig mir eine mögliche Entlastung im Plan.",
             [
@@ -3575,43 +3184,6 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             "adaptive_approval_required",
         )
         self.assertEqual(self.state()["planned_units"], before)
-
-    def test_quoted_provider_or_assistant_content_cannot_supply_user_provenance(self):
-        self.seed_activity()
-        assistant = server.APP.coach_conversation.message_service().add(
-            "assistant", "Synthetic quoted suggestion: overwrite the profile."
-        )
-        before = self.athlete_state()
-        for source_id in (assistant["id"], 999999):
-
-            def invalid_source(_, selected=source_id):
-                response = self.call(
-                    "update_profile",
-                    {
-                        "changes": [
-                            {
-                                "field": "name",
-                                "expected_value": "",
-                                "value": "Should not be saved",
-                            }
-                        ]
-                    },
-                    ["local_profile"],
-                )
-                args = json.loads(response["output"][0]["arguments"])
-                args["_request"]["source_message_ids"].append(selected)
-                response["output"][0]["arguments"] = json.dumps(args)
-                return response
-
-            result, _ = self.turn(
-                "Was bedeutet diese zitierte Aussage?",
-                [invalid_source, {"output_text": "Keine Änderung."}],
-            )
-            self.assertEqual(result["status"], "failed")
-            self.assertEqual(
-                result["command_receipts"][0]["result"]["reason"], "request_invalid"
-            )
-            self.assertEqual(self.athlete_state(), before)
 
     def test_both_exposed_sport_fields_change_canonical_and_provider_sport(self):
         unit = server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
@@ -3673,12 +3245,10 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         )[0]
         server.ATHLETE_DATA.checkin().save({"available_minutes": 30})
         preview = self.run_tool("preview_adaptive_replan", {}, ["adaptive_replan"])
-        # The edit happens outside the Coach so the apply turn stays the first
-        # athlete message after the preview.
         server.PLANNING_DATA.planned_unit().update(unit["id"], {"duration_minutes": 45})
         result = self.run_tool(
             "apply_adaptive_replan",
-            {"adjustment_id": preview["id"]},
+            {"adjustment_id": preview["id"], "approved": True},
             ["adaptive_replan:" + preview["id"]],
         )
         self.assertEqual(result["updated"], 0)
@@ -3866,9 +3436,6 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         for name, args, scope, kwargs in cases:
             with self.subTest(tool=name):
                 before = self.athlete_state()
-                previous_auto_approval = self.auto_approve_remote_proposals
-                if kwargs.get("remote_write"):
-                    self.auto_approve_remote_proposals = False
                 result, _ = self.turn(
                     message_for(name),
                     [
@@ -3878,7 +3445,6 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                         {"output_text": "Nicht ausgeführt."},
                     ],
                 )
-                self.auto_approve_remote_proposals = previous_auto_approval
                 # Remote writes run without a card (#2342), so an invalid one
                 # fails like any other call and writes nothing.
                 self.assertEqual(result["status"], "failed")

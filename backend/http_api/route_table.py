@@ -10,7 +10,6 @@ session and CSRF checks a registered route would get.
 
 from __future__ import annotations
 
-import dataclasses
 import inspect
 import re
 from collections.abc import Callable, Iterable
@@ -54,7 +53,6 @@ HEAVY_READ_ROUTES = frozenset(
         "/api/analysis/trends",
         "/api/analysis/week-review",
         "/api/body/energy",
-        "/api/context-preview",
         "/api/performance",
         "/api/thresholds/estimates",
     }
@@ -112,7 +110,7 @@ class Route:
     access: Access
     handle: Callable[[Any, RouteRequest], None]
     # POST only: run inside the maintenance operation gate after re-checking the
-    # session. Login, logout, restore and chat cancellation run outside it.
+    # session. Login, logout and restore run outside it.
     gated: bool = True
     # GET only: a view read over the history that runs one at a time
     # (``HeavyReadGate``, #3029).
@@ -204,44 +202,6 @@ def _gate(route: Route) -> str:
     if route.access is Access.MCP_BEARER:
         return "inside, after the network check"
     return "after access" if route.gated and route.access is not Access.PUBLIC else "no"
-
-
-def guard_routes(
-    routes: Iterable[Route],
-    paths: frozenset[str],
-    check: Callable[[], None],
-    errors_note: str,
-) -> list[Route]:
-    """The routes with ``check`` run first in every handler whose path is in
-    ``paths``, after the access checks; ``errors_note`` ends their contract.
-
-    Routes sharing a handler share one guarded handler, so the route reference
-    still shows their contract once.
-    """
-    guarded: dict[tuple[int, Any], Callable[[Any, RouteRequest], None]] = {}
-
-    def guard(handle: Callable[[Any, RouteRequest], None]) -> Any:
-        key = (id(getattr(handle, "__self__", None)), _handler_of(handle))
-        if key not in guarded:
-
-            def checked(handler: Any, request: RouteRequest) -> None:
-                check()
-                handle(handler, request)
-
-            checked.__doc__ = f"{inspect.getdoc(handle) or ''} {errors_note}"
-            guarded[key] = checked
-        return guarded[key]
-
-    return [
-        dataclasses.replace(route, handle=guard(route.handle))
-        if route.path in paths
-        else route
-        for route in routes
-    ]
-
-
-def _handler_of(handle: Any) -> Any:
-    return getattr(handle, "__func__", handle)
 
 
 def route_reference(routes: Iterable[Route]) -> str:

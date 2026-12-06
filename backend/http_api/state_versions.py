@@ -49,7 +49,6 @@ class StateVersionService:
                 f"{provider_syncs}:{counters['observations']['count']}:{zones_hash}"
             ),
             ProviderId.GARMIN.value: f"{state['last_garmin_sync'] or ''}",
-            "chat": f"{counters['message']['latest']}:{counters['message']['count']}",
             "library": f"{counters['library']['latest']}:{counters['library']['count']}",
             "checkins": f"{counters['checkins']['latest']}:{counters['checkins']['count']}",
             "activity_feedback": f"{counters['feedback']['latest']}:{counters['feedback']['count']}",

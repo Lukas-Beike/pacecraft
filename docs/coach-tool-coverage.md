@@ -1,22 +1,27 @@
 # Coach tool execution coverage
 
-This matrix covers every tool currently offered to the conversational Coach.
-It measures execution through `chat_with_coach`, not the accuracy of a language
-model's interpretation.
+This matrix covers every tool the MCP server offers to a writing or reading
+credential. It measures execution through the MCP dispatch (`McpCoachSurface`
+and the Coach's write path under the MCP authority), not the accuracy of a
+client model's interpretation.
 
-`tests/test_coach_tool_coverage.py` uses scripted model responses and disposable
-athlete state. Successful scenarios run the real request validator, dispatcher,
-local persistence and receipt logic. Provider network access is blocked; provider
-refresh/illness-sync results are simulated, and queued jobs are inspected without
-starting a provider worker. No live account or previous installation is used.
+`tests/test_coach_tool_coverage.py` scripts the tool calls an MCP client makes
+and runs them against disposable athlete state. Successful scenarios run the real
+scope check, request validator, write gate, dispatcher, local persistence and
+receipt logic. Provider network access is blocked; provider refresh/illness-sync
+results are simulated, and queued jobs are inspected without starting a provider
+worker. No live account or previous installation is used.
 
 ## Enforced coverage matrix
 
 The `covers` decorator checks that every declared case actually produced a
-successful tool receipt during that test. A catalog test compares the matrix to
-`COACH_DIALOGUE_TOOLS`, so a newly exposed tool needs an executable success case.
-Multi-action tools also have explicitly required variants. Each scenario checks
-returned data, durable state or the provider boundary, not just the success flag.
+successful tool result during that test. A catalog test compares the matrix to
+the MCP scopes (`tool_specs.MCP_SCOPES`), so a newly offered tool needs an
+executable success case. Multi-action tools also have explicitly required
+variants; a variant the MCP authority denies (the archive of a unit, a hard
+delete, a replace, a sweep sync, a full resync) has a denial test instead of a
+success case. Each scenario checks returned data, durable state or the provider
+boundary, not just the success flag.
 
 All test names below refer to `tests/test_coach_tool_coverage.py`. The table is
 generated from the `covers` declarations; regenerate it with
@@ -30,20 +35,12 @@ generated from the `covers` declarations; regenerate it with
 | `apply_workout_library_plan` | `success` | `test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy` |
 | `assign_activity_equipment` | `activity`, `planned_unit` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `calculate_food_nutrition` | `success` | `test_food_database_read_tools_calculate_without_writing` |
-| `cancel_coach_request` | `success` | `test_clarification_and_cancellation_preserve_athlete_data` |
-| `check_provider_connection` | `success` | `test_the_coach_checks_connections_and_starts_a_full_resync` |
-| `clarify_coach_request` | `success` | `test_clarification_and_cancellation_preserve_athlete_data` |
 | `classify_calendar_event` | `success` | `test_the_coach_classifies_a_calendar_event_like_einordnen` |
 | `commit_training_plan` | `success` | `test_requested_draft_commit_and_metadata_lifecycle` |
 | `confirm_activity_session` | `success` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
-| `delete_activity_feedback` | `success` | `test_daily_feedback_and_activity_feedback_are_separate_from_profile` |
-| `delete_activity_session` | `success` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
-| `delete_body_entry` | `success` | `test_the_coach_records_weight_and_body_fat_in_koerper` |
 | `delete_competition` | `success` | `test_competition_lifecycle_syncs_only_after_explicit_followup` |
 | `delete_nutrition_entry` | `success` | `test_nutrition_entries_can_be_saved_read_and_deleted` |
 | `delete_nutrition_template` | `success` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
-| `delete_skinfolds` | `success` | `test_the_coach_records_skinfolds_with_the_dialogs_garmin_write` |
-| `delete_zones` | `success` | `test_the_coach_saves_and_adopts_zones_like_the_zone_editor` |
 | `fill_nutrition_product_gaps` | `success` | `test_incomplete_products_are_listed_and_filled_by_authorized_coach_turn` |
 | `get_activity_details` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
 | `get_sync_job` | `success` | `test_provider_reads_and_job_status_use_correct_provider` |
@@ -58,8 +55,8 @@ generated from the `covers` declarations; regenerate it with
 | `log_equipment_maintenance` | `success` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `log_nutrition_template` | `success` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
 | `lookup_food` | `success` | `test_food_database_read_tools_calculate_without_writing` |
-| `manage_nutrition_products` | `archive`, `cleanup`, `cleanup_preview`, `favorite`, `forget` | `test_the_coach_manages_products_like_produkte` |
-| `manage_training_templates` | `archive`, `create`, `delete`, `restore`, `update` | `test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy` |
+| `manage_nutrition_products` | `favorite` | `test_mcp_marks_favorites_and_leaves_the_other_product_actions_to_the_app` |
+| `manage_training_templates` | `archive`, `create`, `restore`, `update` | `test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy` |
 | `merge_activity_sessions` | `success` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
 | `preview_adaptive_replan` | `success` | `test_adaptive_preview_requires_later_acceptance_before_changing_workout` |
 | `push_strength_to_garmin` | `push`, `remove` | `test_garmin_strength_push_is_bound_to_the_stored_units` |
@@ -69,10 +66,8 @@ generated from the `covers` declarations; regenerate it with
 | `read_threshold_estimates` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
 | `read_training_records` | `success` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `read_training_state` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
-| `refresh_nutrition_products` | `all`, `one` | `test_the_coach_manages_products_like_produkte` |
 | `rename_activity_route` | `success` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
 | `replace_training_plan` | `success` | `test_replacement_changes_only_requested_period` |
-| `resolve_training_sync_conflict` | `adopt_remote`, `keep_local`, `retry_push`, `retry_read` | `test_conflict_choices_and_failed_job_retries` |
 | `save_activity_feedback` | `success` | `test_daily_feedback_and_activity_feedback_are_separate_from_profile` |
 | `save_body_entry` | `success` | `test_the_coach_records_weight_and_body_fat_in_koerper` |
 | `save_checkin` | `success` | `test_daily_feedback_and_activity_feedback_are_separate_from_profile` |
@@ -83,17 +78,17 @@ generated from the `covers` declarations; regenerate it with
 | `save_nutrition_template` | `success` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
 | `save_skinfolds` | `success` | `test_the_coach_records_skinfolds_with_the_dialogs_garmin_write` |
 | `save_zones` | `adopt_first_threshold`, `adopt_lt2`, `save` | `test_the_coach_saves_and_adopts_zones_like_the_zone_editor` |
-| `search_web_for_product_values` | `success` | `test_web_search_returns_cited_values_and_degrades_to_unavailable` |
-| `set_equipment_rule` | `apply`, `preview`, `set` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `split_activity_session` | `success` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
 | `stage_training_plan` | `success` | `test_requested_draft_commit_and_metadata_lifecycle` |
-| `start_intervals_plan_sync` | `all_pending`, `created`, `selected` | `test_new_plan_sync_and_later_selected_sync_use_real_ids` |
+| `start_intervals_plan_sync` | `created`, `selected` | `test_new_plan_sync_and_later_selected_sync_use_real_ids` |
 | `start_provider_refresh` | `calendar`, `garmin`, `wahoo`, `weather` | `test_provider_reads_and_job_status_use_correct_provider` |
 | `sync_competitions` | `success` | `test_competition_lifecycle_syncs_only_after_explicit_followup` |
-| `undo_training_change` | `success` | `test_undo_is_a_bound_preview_until_explicit_confirmation` |
+| `undo_training_change` | `success` | `test_a_credential_undoes_its_own_change_after_a_bound_preview` |
 | `update_nutrition_entry` | `success` | `test_nutrition_correction_preserves_fields` |
 | `update_profile` | `success` | `test_permanent_profile_acceptance_reads_and_preserves_existing_facts` |
-| `update_training_plan` | `archive`, `delete`, `update` | `test_requested_draft_commit_and_metadata_lifecycle` |
+| `update_training_plan` | `archive`, `update` | `test_requested_draft_commit_and_metadata_lifecycle` |
+
+Without an MCP scope, so no success case (a test asserts the surface offers and runs none of them): `apply_training_changes`, `cancel_coach_request`, `check_provider_connection`, `clarify_coach_request`, `delete_activity_feedback`, `delete_activity_session`, `delete_body_entry`, `delete_skinfolds`, `delete_zones`, `refresh_nutrition_products`, `resolve_training_sync_conflict`, `search_web_for_product_values`, `set_equipment_rule`.
 <!-- END GENERATED TOOL TABLE -->
 
 `get_activity_details` returns a recognised route as `route` with `label`,

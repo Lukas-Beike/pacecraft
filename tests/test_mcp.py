@@ -23,7 +23,6 @@ from support import dispatch_route, make_config, temp_database
 from backend.backup import restore_validation
 from backend.backup.export import application_state
 from backend.coach import mcp_surface
-from backend.coach.auto_turns import MORNING_MESSAGE
 from backend.coach.context import bounded_coach_context_sections_by_priority
 from backend.coach.detail_fetch_scope import detail_fetch_allowed
 from backend.coach.mcp_credentials import (
@@ -32,7 +31,7 @@ from backend.coach.mcp_credentials import (
     stored_scope_counts,
 )
 from backend.coach.mcp_packs import _CONTEXT, McpContextPacks
-from backend.coach.playbooks import nutrition_playbook, playbook_for
+from backend.coach.playbooks import MORNING_MESSAGE, nutrition_playbook, playbook_for
 from backend.coach.tool_specs import (
     MCP_SCOPES,
     READ_ONLY_TOOLS,
@@ -1942,7 +1941,7 @@ class ResultSizeTests(unittest.TestCase):
         )
 
     def test_a_session_analysis_reads_every_fact_under_the_cap(self) -> None:
-        import coach_live_eval
+        from mcp_long_run_seed import seed_long_run
         from support import (
             canonical_backfill_stopped,
             isolated_server,
@@ -1964,9 +1963,9 @@ class ResultSizeTests(unittest.TestCase):
                 return_value=datetime(2026, 9, 7, 12, tzinfo=UTC),
             )
         )
-        # The live evaluation's long run: 86 minutes of streams, laps, the
-        # comparison runs, a plan unit with its cap, weather and the diary.
-        coach_live_eval._seed(server, {"setup": {"long_run": True}})
+        # A long run: 86 minutes of streams, laps, the comparison runs, a plan
+        # unit with its cap, weather and the diary.
+        seed_long_run(server)
         reads = server.APP.coach_read_tools.read_service
         surface = mcp_surface.McpCoachSurface(
             lambda: server.APP.coach_dialogue_tools,

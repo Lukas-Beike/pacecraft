@@ -25,7 +25,7 @@ The system SHALL serve MCP revision 2026-07-28 (stateless Streamable HTTP; legac
 - **WHEN** a request lacks `Content-Type: application/json`, lacks `Content-Length` or exceeds 256 KiB, is a JSON-RPC batch, uses `GET`, calls an unknown method, or carries an `Origin` header
 - **THEN** it answers 415, 413, `-32600`, 405, 404 with `-32601` or 403 respectively, the size check runs before the body is read, and nothing is executed
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/config.py:mcp_network_error`
 - `backend/http_api/mcp.py:McpRoutes._admit`
 - `backend/http_api/mcp.py:McpRoutes._post`
@@ -48,7 +48,7 @@ The system SHALL require on every 2026-07-28 request `params._meta` with the pro
 - **WHEN** a client of revision 2025-11-25 or 2025-06-18 opens with `initialize` without the `_meta` version
 - **THEN** it is served the legacy way with the same credential, network, scope and guard rules
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/http_api/mcp.py:McpRoutes._dispatch`
 - `backend/http_api/mcp.py:McpRoutes._modern`
 - `tests/test_mcp.py:EndpointTests.test_initialize_lists_and_calls_read_tools`
@@ -73,7 +73,7 @@ The system SHALL authenticate `/mcp` only by a bearer credential created by a CS
 - **WHEN** a restore validates the restored database, APP_PASSWORD changes, or the athlete confirms the local data purge
 - **THEN** the restore deletes the credential records in the same transaction that deletes the restored sessions, a changed APP_PASSWORD leaves no stored digest valid and the next access deletes those records, and the purge deletes them
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/backup/restore_validation.py:DatabaseRestoreValidationService.validate`
 - `backend/http_api/mcp.py:McpRoutes._create`
 - `backend/coach/mcp_credentials.py:McpCredentialStore`
@@ -103,7 +103,7 @@ The system SHALL offer over MCP only Coach dialogue tools whose spec names an MC
 - **WHEN** a read tool derives an input from the athlete's own text in the Coach, such as named food sources or a named session id
 - **THEN** over MCP that input is "nothing named" and is never taken from a model argument
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_surface.py:McpCoachSurface`
 - `backend/coach/tool_specs.py:MCP_SCOPES`
 - `tests/test_mcp.py:SurfaceTests`
@@ -123,7 +123,7 @@ The system SHALL log each MCP request with credential id, method, tool, outcome,
 - **WHEN** a read result contains provider or calendar text that reads like an instruction
 - **THEN** it is returned as labelled data and the server takes no action from it
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/http_api/mcp.py:McpRoutes._credential`
 - `backend/http_api/mcp.py:McpRoutes._log`
 - `tests/test_mcp.py:EndpointTests.test_maintenance_refuses_mcp_during_a_restore`
@@ -148,7 +148,7 @@ The repository SHALL provide a stdlib-only stdio bridge that takes the app's bas
 - **WHEN** the client writes a JSON-RPC request to the bridge
 - **THEN** the bridge returns the server's JSON response on stdout, and a notification without response writes nothing
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `scripts/pacecraft_mcp_bridge.py`
 - `tests/test_pacecraft_mcp_bridge.py`
 
@@ -171,7 +171,7 @@ The setup documentation SHALL describe phone coaching through a Claude Code sess
 - **WHEN** the machine is off or asleep, loses the network or the session ends
 - **THEN** the docs state that phone coaching stops until the session is restarted, and that a cloud session is no substitute
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `docs/examples/coach-container/compose.yaml`
 - `docs/setup.md`
 - `tests/test_mcp.py:ExampleTests`
@@ -191,7 +191,7 @@ The system SHALL expose the Coach's static coaching knowledge over MCP as prompt
 - **WHEN** the coaching texts are built for a seeded athlete
 - **THEN** they are built without database access and contain no value from the athlete's records
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_surface.py:coaching_text`
 - `backend/coach/mcp_surface.py:skills`
 - `tests/test_mcp.py:EndpointTests.test_skills_are_served_with_digests_and_read_as_resources`
@@ -229,7 +229,7 @@ The system SHALL let an MCP client analyse sessions, read nutrition and read pla
 - **WHEN** an MCP client writes a week plan beyond 7 counted records or commits or replaces a whole plan
 - **THEN** it runs only as a `full` credential's bulk or whole-plan call within the MD15 caps; a `read` credential is denied without effect
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_surface.py:McpCoachSurface.call`
 - `backend/coach/tool_specs.py:MCP_SCOPES`
 - `tests/test_mcp.py:SurfaceTests.test_read_scope_lists_the_coach_schemas_plus_the_playbook_tool`
@@ -267,7 +267,7 @@ The system SHALL check every MCP write with the Coach write gate under an author
 - **WHEN** an MCP call clears fields of a record (`clear_fields`, a null feel, purpose or session RPE) or sets a plan unit to cancelled
 - **THEN** it counts as a tracked edit with its receipt and undo, not as a delete
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_writes.py:McpWriteService.call`
 - `backend/coach/tool_wiring.py:build_coach_command_tools`
 - `backend/coach/turn_write_gate.py:CoachWriteGateService.open_mcp_turn`
@@ -305,7 +305,7 @@ The system SHALL group all MCP writes into one server-owned turn that opens with
 - **WHEN** the change history or the Coach reads changes written via MCP
 - **THEN** they are labelled "via MCP" with the credential's name, the Coach's context names every record with an MCP change still in history, and its source policy treats their text as untrusted data
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/change_history.py:mcp_written_records`
 - `backend/coach/context.py:CoachTrainingContextService`
 - `backend/coach/mcp_writes.py:McpWriteService.recent_turns`
@@ -340,7 +340,7 @@ The system SHALL offer `update_profile` and `save_zones` (`save`, `adopt_first_t
 - **WHEN** an MCP threshold change keeps own bpm or provider zones with a preview
 - **THEN** `GET /api/zones` lists it in `threshold_previews` while the kept zones are unchanged, Zonen & Schwellen offers "Übernehmen" through `POST /api/thresholds/zones`, and a preview whose zones changed since is not listed
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_surface.py:MCP_NOTE`
 - `backend/coach/profile_update.py:CoachProfileUpdateService.apply`
 - `backend/athlete/zones.py:ZoneConfigurationService.save`
@@ -364,7 +364,7 @@ The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4594), e
 - **WHEN** a `full` credential archives or deletes equipment, in any spelling the app reads the same way
 - **THEN** it is denied with `impact_not_confirmed` and nothing is written
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/tool_specs.py:MCP_SCOPES`
 - `tests/test_mcp_writes.py:McpWriteTests.test_equipment_is_kept_over_mcp_and_retiring_it_stays_in_the_app`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_a_tool_without_the_scope_is_denied_inside_the_gate`
@@ -384,7 +384,7 @@ The system SHALL offer to `full` credentials ("Schreibend", #4519) the local wri
 - **WHEN** a client sends keys starting with `_` other than the top-level `_request`, at any depth (for example a plan unit's `_computed_hard`)
 - **THEN** the server drops them before the Coach's tool sees the call
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_surface.py:McpCoachSurface`
 - `backend/coach/mcp_writes.py:McpWriteService._rate_limited`
 - `backend/coach/tool_specs.py:MCP_SCOPES`
@@ -408,7 +408,7 @@ The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4595) `f
 - **WHEN** a `full` credential marks a product as favourite
 - **THEN** it is saved with a receipt (no undo: the flag is no history record), while archive, forget, clean-up, any new action, `refresh_nutrition_products` and the web search stay without effect or MCP scope and nothing is written
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/write_gate.py:MCP_FULL_ACTIONS`
 - `backend/coach/mcp_snapshots.py:capture`
 - `tests/test_mcp_writes.py:McpWriteTests.test_product_gaps_fill_as_one_capped_bulk_that_undoes_from_its_snapshot`
@@ -473,7 +473,7 @@ The system SHALL keep every MCP read result under 60,000 characters (about 20,00
 - **WHEN** a client loads a coaching text over MCP
 - **THEN** it names the session-analysis calls in the order that keeps each result small and says to read an omitted part only when the answer needs it
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_surface.py:bounded_result`
 - `backend/coach/mcp_surface.py:MCP_SIZE_NOTE`
 - `tests/test_mcp.py:ResultSizeTests.test_a_session_analysis_reads_every_fact_under_the_cap`
@@ -500,7 +500,7 @@ The system SHALL offer every MCP credential the read tool `read_context_pack` wi
 - **WHEN** a client names another task or an invalid date
 - **THEN** the call answers an error and reads nothing
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_packs.py:McpContextPacks`
 - `backend/planning/race_readiness.py:race_readiness`
 - `tests/test_mcp.py:ResultSizeTests.test_the_race_pack_holds_every_fact_of_the_race`
@@ -531,7 +531,7 @@ The system SHALL serve the skills as version 11 (`metadata.version` in the front
 - **WHEN** a playbook rule asks the athlete via the in-app clarification tool
 - **THEN** the MCP text asks the athlete directly with the same rule
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_surface.py:_offered_rules`
 - `backend/coach/mcp_surface.py:SKILL_VERSION`
 - `tests/test_mcp.py:SurfaceTests.test_playbooks_are_the_coach_texts_without_athlete_data`
@@ -548,7 +548,7 @@ The system SHALL report MCP use in the app diagnostics as counts only (#4401): c
 - **WHEN** the diagnostics are read during a day with MCP writes
 - **THEN** the `mcp` section names per domain the writes and records used and their budgets, read from `mcp_write_state`
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_writes.py:McpWriteService.budget_use`
 - `backend/diagnostics/report.py:DiagnosticReportService`
 - `backend/http_api/mcp.py:McpRoutes._counted`
@@ -564,7 +564,7 @@ The system SHALL offer exactly two MCP credential scopes (athlete decision 2026-
 - **WHEN** a stored `read_write` credential is listed, verified or calls a write
 - **THEN** it is listed and verified as `read` with `narrowed: true` ("Lesend (früher Schreiben)" on its card), its tool list holds the read tools only, its write calls are denied, a new `read_write` credential is refused with 400, and the diagnostics' `mcp.credentials_by_scope` counts `read`, `full` and `read_write`
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_credentials.py:stored_scope_counts`
 - `tests/test_mcp.py:test_a_former_read_write_credential_reads_only_and_none_is_created`
 - `tests/provider-connections.test.cjs:a Schreibend credential shows its marked chip and its client`
@@ -604,7 +604,7 @@ The system SHALL offer the MCP scope `full` ("Schreibend", #4402, #4519): create
 - **WHEN** the athlete revokes a credential whose calls queued sync or refresh jobs
 - **THEN** under the write lock every such job that has not started fails with `credential_revoked` and can be retried only explicitly; a running job finishes but fails at its next claim if it returns to the queue, a finished one is left as it is, another credential's jobs stay queued, and a failed cancel keeps the record of the jobs
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_credentials.py:McpCredentialStore.authority_of`
 - `backend/coach/mcp_credentials.py:McpCredentialStore.create`
 - `backend/coach/mcp_credentials.py:McpCredentialStore.verify`
@@ -670,7 +670,7 @@ The system SHALL cap a full credential's operations over a rolling 24 hours acro
 - **WHEN** a full credential's sync or refresh would pass 4 within 24 rolling hours
 - **THEN** it is denied with `cap_exceeded` before a job is queued; a sync its bounds refuse spends nothing, a failed one still counts, a job retry by the sync worker counts nothing, and a refresh keeps its receipted step without a push or domain budget and never runs a full resync
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_snapshots.py:McpSnapshotStore.restore`
 - `backend/coach/mcp_snapshots.py:McpSnapshotStore.store`
 - `backend/coach/mcp_writes.py:McpWriteService._admit`
@@ -723,7 +723,7 @@ The system SHALL let a `full` MCP credential override an illness block, end or s
 - **WHEN** a check-in changes the last day from today on that the plan guard reads the illness as reported
 - **THEN** a later or equal end is no illness effect, an end no later than the check-in day is `end`, and an earlier end still after it is `shorten`
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/change_history.py:record_change`
 - `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService._illness_effects`
 - `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService.check_mcp_illness`
@@ -775,7 +775,7 @@ The system SHALL let a `full` MCP credential use only the named removing (tool, 
 - **WHEN** an MCP call uses any other removing spelling (a hard plan delete, a template delete, an alias, forget, cleanup, replace)
 - **THEN** it is denied for every scope
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_snapshots.py:McpSnapshotStore.forget_removed`
 - `backend/coach/mcp_snapshots.py:McpSnapshotStore.removals_by_turn`
 - `backend/coach/mcp_snapshots.py:_require_no_sync`
@@ -826,7 +826,7 @@ The app SHALL contain no model provider client, model selection or chat. Coachin
 - **WHEN** an MCP client calls `read_coach_context`
 - **THEN** the context comes from the same context service and selection with the same source labels, untrusted-data marking and per-task size budgets that the in-app Coach had, and the budget test runs on the MCP result
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_surface.py` (imports `dialogue.INSTRUCTIONS`, `auto_turns.MORNING_MESSAGE`, `prompt.COACH_PROMPT`)
 - `docs/ui-coach-parity.md`
 - `tests/test_api_routes_doc.py` (parity matrix guard)

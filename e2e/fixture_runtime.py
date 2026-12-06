@@ -5,7 +5,6 @@ import json
 import math
 import os
 import sys
-import time
 import uuid
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
@@ -14,8 +13,6 @@ BLS_OATS_ID = "bls:C133000"
 FIXTURE_DEMO_SEED_VERSION = "9"
 FIXTURE_RATIONALE = "Synthetische Vorschau"
 FIXTURE_TRAINING_FEATURES_SEED_VERSION = "3"
-# canned keeps the canned Coach replies; offline simulates an unreachable OpenAI.
-FIXTURE_OPENAI_MODES = ("canned", "offline")
 
 # This file is mounted only in disposable test containers, never normal startup.
 # The published fixture password is only acceptable in a container that explicitly
@@ -57,10 +54,6 @@ os.environ.update(
         "GARMIN_FIXTURE_PATH": "",
         "CALENDAR_ICAL_URL": "",
         "COOKIE_SECURE": "false",
-        # Off as in production until 2.3.0 (#4404, #4598); a spec of the Coach
-        # itself opts in with its marker line, and run_browser_tests.py sets
-        # FIXTURE_COACH_ON=1 for its fixture.
-        "IN_APP_COACH": "on" if os.environ.get("FIXTURE_COACH_ON") == "1" else "off",
     }
 )
 sys.path.insert(0, FIXTURE_APP_DIR)
@@ -75,12 +68,11 @@ from backend.canonical.vocabulary import (
     StreamChannel,
 )
 from backend.db import garmin_store
-from backend.errors import COACH_ABORTED_ERROR, AppError
+from backend.errors import AppError
 from backend.http_api import auth as http_auth
 from backend.providers import http as provider_http
 from backend.providers.canonical_plans import garmin_ingest_plan, wahoo_ingest_plan
 from backend.providers.garmin_activity_mapping import GARMIN_ACTIVITY_TYPES
-from backend.providers.openai_responses_adapter import model_turn, request_payload
 from backend.providers.snapshot_projection import stored_retrieved_at
 from backend.providers.wahoo_activity_mapping import WAHOO_WORKOUT_TYPES
 from backend.sync.canonical_ingest import ingest_plan
@@ -119,325 +111,12 @@ def blocked_provider(*args, **kwargs):
 provider_http.JsonHttpClient.request = blocked_provider
 
 
-class FixtureConversationProvisionService:
-    def ensure(self, *args, **kwargs):
-        return "fixture-conversation"
-
-    def binding(self, *args, **kwargs):
-        return "fixture-conversation"
-
-    def bind_remote(self, *args, **kwargs):
-        return "fixture-conversation"
-
-    def rotate(self, *args, **kwargs):
-        return "fixture-conversation"
-
-
-server.APP.coach_conversation = replace(
-    server.APP.coach_conversation, provision_service=FixtureConversationProvisionService
-)
 # Browser scenarios deliberately poll and reload the single disposable fixture
 # far more aggressively than one athlete does. Rate limiting has dedicated unit
 # coverage; disable it here to keep unrelated UI scenarios order-independent.
 http_auth.RATE_LIMITER.allow = lambda key, limit, window_seconds: (True, 0)
 
 
-SLOW_STREAM_CHUNKS = (
-    "## Kurze Antwort\n\n",
-    "Heute passt ein ",
-    "lockerer Dauerlauf ",
-    "von 40 Minuten.\n\n",
-    "Achte auf **ausreichend Schlaf**",
-    " und regelmäßige Mahlzeiten.\n\n",
-    "- Trinke genug Wasser\n",
-    "- Steigere die Belastung nicht zu schnell.",
-)
-
-
-def _raise_if_fixture_cancelled(cancel_event):
-    """Raise the same chat-cancelled error as CoachResponseTransport."""
-    if cancel_event is not None and cancel_event.is_set():
-        raise AppError(499, COACH_ABORTED_ERROR, reason="chat_cancelled")
-
-
-def _slow_stream_response(on_text_delta, cancel_event=None):
-    """Stream a German Markdown answer in ~3 s; the final text is returned as well.
-
-    A set cancel_event stops emission before the next chunk and after each wait,
-    so a cancelled request never reaches the success return, as with the real
-    streaming transport.
-    """
-    for chunk in SLOW_STREAM_CHUNKS:
-        _raise_if_fixture_cancelled(cancel_event)
-        if on_text_delta is not None:
-            on_text_delta(chunk)
-        if cancel_event is None:
-            time.sleep(0.4)
-        else:
-            cancel_event.wait(0.4)
-        _raise_if_fixture_cancelled(cancel_event)
-    return {"output_text": "".join(SLOW_STREAM_CHUNKS)}
-
-
-PROVIDER_FAILURE_CODES = {
-    "E2E fixture: OpenAI credit balance exhausted": "credit_balance_exhausted",
-    "E2E fixture: OpenAI model not found": "model_not_found",
-    "E2E fixture: OpenAI access denied": "permission_denied",
-}
-
-
-def _scripted_provider_response(current_message, on_text_delta, cancel_event=None):
-    """Return provider failures and streaming scenarios triggered by fixed messages."""
-    if current_message == "E2E fixture: OpenAI timeout":
-        raise AppError(
-            504, "Synthetic private provider detail", reason="provider_timeout"
-        )
-    if current_message in PROVIDER_FAILURE_CODES:
-        return server.provider_state_service().validate_openai_response(
-            "/responses",
-            {
-                "status": "failed",
-                "error": {
-                    "code": PROVIDER_FAILURE_CODES[current_message],
-                    "message": "Synthetic private provider detail",
-                },
-            },
-        )
-    if current_message == "E2E fixture: slow stream":
-        return _slow_stream_response(on_text_delta, cancel_event)
-    return None
-
-
-def fixture_coach_response(payload, **kwargs):
-    """Canned model outputs exercise HTTP/worker/storage, not language inference."""
-    value = payload.get("input")
-    if isinstance(value, list):
-        outputs = [
-            json.loads(item["output"])
-            for item in value
-            if item.get("type") == "function_call_output"
-        ]
-        question = next(
-            (item.get("question") for item in outputs if item.get("question")), None
-        )
-        return {"output_text": question or "Deine Rückmeldung ist gespeichert."}
-    decoded = json.loads(value)
-    current_message = decoded.get("current_message")
-    scripted = _scripted_provider_response(
-        current_message, kwargs.get("on_text_delta"), kwargs.get("cancel_event")
-    )
-    if scripted is not None:
-        return scripted
-    # The question of scripts/post_release_actions.mjs (a test keeps them equal).
-    if current_message == "Was steht morgen in meinem Plan?":
-        return {"output_text": "Morgen steht keine Änderung an."}
-    context = decoded["dialogue"]
-    current_id = context["current_user_message_id"]
-    if current_message in {
-        "E2E nutrition: confirm meal",
-        "E2E nutrition: half portion",
-        "E2E nutrition: update meal",
-        "E2E nutrition: delete meal",
-        "E2E nutrition: database oats",
-        "E2E nutrition: confirm database meal",
-        "E2E nutrition: mixed meal",
-    }:
-        nutrition = server.NUTRITION_SERVICES.meal_library_service()
-        templates = nutrition.list_templates()
-        scope = ["local_nutrition"]
-        if current_message == "E2E nutrition: mixed meal":
-            product = nutrition.product_catalog.save_product(
-                {
-                    "name": "Synthetic whey <img src=x>",
-                    "brand": "Fixture",
-                    "source": "packaging_label",
-                    "basis_amount": 100,
-                    "basis_unit": "g",
-                    "kcal": 400,
-                    "carbs_g": 8.3,
-                    "protein_g": 80,
-                    "fat_g": 5,
-                }
-            )
-            name = "save_nutrition_entry"
-            arguments = {
-                "payload": {
-                    "description": "Mixed meal <script>alert(1)</script>",
-                    "source": "manual",
-                    "components": [
-                        {
-                            "kind": "local_product",
-                            "product_id": product["id"],
-                            "amount": 60,
-                            "unit": "g",
-                        },
-                        {
-                            "kind": "database",
-                            "food_id": BLS_OATS_ID,
-                            "amount": 3,
-                            "unit": "g",
-                        },
-                        {
-                            "kind": "manual",
-                            "name": "Creatine",
-                            "amount": 8,
-                            "unit": "g",
-                            "kcal": 0,
-                            "carbs_g": 0,
-                            "protein_g": 0,
-                            "fat_g": 0,
-                        },
-                    ],
-                }
-            }
-        elif current_message == "E2E nutrition: confirm database meal":
-            name = "save_nutrition_template"
-            arguments = {
-                "payload": {
-                    "name": "Database oats",
-                    "description": "50 g Haferflocken",
-                    "kcal": 999,
-                    "source": "coach",
-                    "food_ingredients": [
-                        {"food_id": BLS_OATS_ID, "amount": 50, "unit": "g"}
-                    ],
-                }
-            }
-        elif current_message == "E2E nutrition: database oats":
-            name = "save_nutrition_entry"
-            arguments = {
-                "payload": {
-                    "description": "50 g Haferflocken",
-                    "kcal": 999,
-                    "source": "coach",
-                    "food_ingredients": [
-                        {"food_id": BLS_OATS_ID, "amount": 50, "unit": "g"}
-                    ],
-                }
-            }
-        elif current_message == "E2E nutrition: confirm meal":
-            name = "save_nutrition_template"
-            arguments = {
-                "payload": {
-                    "name": "Fixture breakfast",
-                    "description": "80 g oats - <img src=x onerror=alert(1)>",
-                    "kcal": 400,
-                    "carbs_g": 60,
-                    "protein_g": 12,
-                    "fat_g": 8,
-                    "source": "coach",
-                }
-            }
-        elif current_message == "E2E nutrition: half portion":
-            name = "log_nutrition_template"
-            arguments = {"id": templates[0]["id"], "portions": 0.5}
-        elif current_message == "E2E nutrition: update meal":
-            name = "save_nutrition_template"
-            arguments = {"payload": {**templates[0], "kcal": 600}}
-            arguments["payload"].pop("updated_at", None)
-            arguments["payload"].pop("nutrition_basis", None)
-            # Editing a saved meal needs its exact template scope.
-            scope.append(f"nutrition_template:{templates[0]['id']}")
-        else:
-            name = "delete_nutrition_template"
-            arguments = {"id": templates[0]["id"]}
-        arguments["_request"] = {
-            "summary": "Synthetic nutrition request",
-            "source_message_ids": [current_id],
-            "target": "local",
-            "scope": scope,
-            "period": None,
-            "constraints": [],
-            "remote_write": False,
-            "sync_scope": None,
-        }
-    elif context.get("pending_request"):
-        name = "save_checkin"
-        arguments = {
-            "payload": {"notes": "Schwere Beine"},
-            "_request": {
-                "summary": "Tagesform aus der Rückfrage speichern",
-                "source_message_ids": [current_id],
-                "target": "local",
-                "scope": ["local_checkin"],
-                "period": None,
-                "constraints": [],
-                "remote_write": False,
-                "sync_scope": None,
-            },
-        }
-    else:
-        name = "clarify_coach_request"
-        arguments = {
-            "source_message_ids": [current_id],
-            "summary": "Tagesform für heute festhalten",
-            "question": "Wie fühlen sich deine Beine an?",
-        }
-    return {
-        "output": [
-            {
-                "type": "function_call",
-                "name": name,
-                "call_id": f"fixture-dialogue-{current_id}",
-                "arguments": json.dumps(arguments),
-            }
-        ]
-    }
-
-
-def fixture_openai_mode():
-    """Return the simulated OpenAI mode from FIXTURE_OPENAI_MODE."""
-    mode = (os.environ.get("FIXTURE_OPENAI_MODE") or "canned").strip()
-    mode = mode.casefold()
-    if mode not in FIXTURE_OPENAI_MODES:
-        raise ValueError(f"Unsupported FIXTURE_OPENAI_MODE: {mode}")
-    return mode
-
-
-def _fixture_simulate_openai_mode():
-    """Fail like an unreachable OpenAI endpoint without any network call.
-
-    The real classifier and error factory are reused, so the stored provider
-    status and the HTTP-facing reason match a genuine network failure. Transport
-    details such as the original exception text are not simulated.
-    """
-    if fixture_openai_mode() != "offline":
-        return
-    from backend.errors import provider_error
-    from backend.providers.openai_error_classifier import OpenAIErrorClassifier
-
-    OpenAIErrorClassifier(
-        server.provider_state_service, server.runtime_clock.utc_now
-    ).on_network_error("openai")
-    raise provider_error("openai", "network")
-
-
-class FixtureResponseTransport:
-    """Provider-free adapter for the canned browser conversation fixture."""
-
-    def request(self, request):
-        _fixture_simulate_openai_mode()
-        return model_turn(fixture_coach_response(request_payload(request)))
-
-    def stream_request(
-        self, request, on_text_delta, cancel_event=None, on_response_id=None
-    ):
-        # Only "E2E fixture: slow stream" emits synthetic text deltas (~3 s);
-        # every other message keeps the previous no-delta behavior.
-        _fixture_simulate_openai_mode()
-        return model_turn(
-            fixture_coach_response(
-                request_payload(request),
-                on_text_delta=on_text_delta,
-                cancel_event=cancel_event,
-                on_response_id=on_response_id,
-            )
-        )
-
-
-server.APP.coach_conversation = replace(
-    server.APP.coach_conversation, response_transport=FixtureResponseTransport
-)
 initialise = server.initialise_database
 artifact = {}
 
@@ -516,7 +195,6 @@ def stage_fixture_artifact():
 
 
 def initialise_fixture():
-    fixture_openai_mode()
     initialise()
     # Opt-in standard data for the demo container. The demo seed is versioned
     # and seeds the training features once, so restarts leave the data as-is.
@@ -2671,14 +2349,6 @@ def seed_preview_demo():
     _fixture_seed_v6(today)
     with server.database_manager().unit_of_work() as db:
         _save_garmin_snapshot(db, garmin)
-        for role, content in [
-            ("user", "Wie sieht meine Trainingswoche aus?"),
-            (
-                "assistant",
-                "## Deine Beispielwoche\n\nDu hast Rad- und Laufeinheiten absolviert. Für die nächsten Tage sind ein lockerer Lauf, Radintervalle und eine Grundlagenausfahrt geplant.\n\nAchte auf ausreichenden Schlaf und regelmäßige Mahlzeiten. Diese Unterhaltung und alle Werte sind synthetische Testdaten.",
-            ),
-        ]:
-            server.CHAT_REPOSITORY.add(db, role, content)
         server.KEY_VALUE_REPOSITORY.set(db, "preview_demo_seeded", "1")
         server.KEY_VALUE_REPOSITORY.set(
             db, "preview_demo_seed_version", FIXTURE_DEMO_SEED_VERSION
