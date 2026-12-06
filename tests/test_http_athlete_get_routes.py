@@ -7,6 +7,8 @@ from support import dispatch_route
 
 from backend.errors import AppError
 from backend.http_api.athlete_get import AthleteGetRoutes
+from backend.http_api.route_table import Access
+from backend.http_api.threshold_estimates_get import ThresholdEstimatesGetRoutes
 
 
 class AthleteGetRoutesTests(unittest.TestCase):
@@ -49,6 +51,27 @@ class AthleteGetRoutesTests(unittest.TestCase):
         )
         self.assertTrue(dispatch_route(routes, self.handler, "/api/zones"))
         self.handler.send_json.assert_called_once_with(200, {"configurations": []})
+
+    def test_threshold_estimates_read_one_window_for_a_session(self) -> None:
+        estimates = Mock()
+        estimates.read.side_effect = lambda weeks: {"weeks": weeks}
+        routes = ThresholdEstimatesGetRoutes(lambda: estimates)
+        (route,) = routes.routes()
+        self.assertEqual(
+            ("GET", "/api/thresholds/estimates", Access.SESSION, True),
+            (route.method, route.path, route.access, route.heavy),
+        )
+        for path, weeks in (
+            ("/api/thresholds/estimates", 8),
+            ("/api/thresholds/estimates?weeks=12", 12),
+            ("/api/thresholds/estimates?weeks=6", 6),
+            # Not a number: the service refuses the window it is given.
+            ("/api/thresholds/estimates?weeks=eight", 0),
+        ):
+            with self.subTest(path):
+                self.handler.reset_mock()
+                self.assertTrue(dispatch_route(routes, self.handler, path))
+                self.handler.send_json.assert_called_once_with(200, {"weeks": weeks})
 
     def test_race_plan_reads_one_competition_and_rejects_unknown_ids(self) -> None:
         path = "/api/competitions/race%201/race-plan"
@@ -100,14 +123,18 @@ class AthleteGetRoutesTests(unittest.TestCase):
     def test_context_preview_uses_openai_contract(self) -> None:
         self.preview.preview.return_value = {"context": "synthetic"}
 
-        self.assertTrue(dispatch_route(self.routes, self.handler, "/api/context-preview"))
+        self.assertTrue(
+            dispatch_route(self.routes, self.handler, "/api/context-preview")
+        )
 
         self.preview.preview.assert_called_once_with()
         self.handler.send_json.assert_called_once_with(200, {"context": "synthetic"})
         self.assertEqual(self.factories["preview"].call_count, 1)
 
     def test_unknown_route_returns_false_without_resolving_any_factory(self) -> None:
-        self.assertFalse(dispatch_route(self.routes, self.handler, "/api/not-an-athlete-read"))
+        self.assertFalse(
+            dispatch_route(self.routes, self.handler, "/api/not-an-athlete-read")
+        )
         for factory in self.factories.values():
             factory.assert_not_called()
         self.handler.send_json.assert_not_called()

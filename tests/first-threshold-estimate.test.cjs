@@ -5,50 +5,31 @@ const { test } = require("node:test");
 const { extractFunctions } = require("./frontend-harness.cjs");
 
 function nodes() {
-  const make = () => ({ hidden: true, textContent: "", dataset: {} });
   return {
-    firstThresholdEstimate: make(),
-    firstThresholdEstimateText: make(),
     firstThresholdStoredLabel: { textContent: "LT1 Herzfrequenz (bpm)" },
     firstThresholdPercent: { textContent: "" },
   };
 }
 
-function render(estimate, profile) {
+function render(profile) {
   const elements = nodes();
-  const context = extractFunctions("views.js", ["FIRST_THRESHOLD_QUALITY_LABELS", "firstThresholdEstimateText", "renderFirstThresholdEstimate", "firstThresholdPercentText"], {
+  const context = extractFunctions("views.js", ["renderFirstThresholdStored", "firstThresholdPercentText"], {
     document: { getElementById: (id) => elements[id] },
     state: { data: { performance: { metrics: { run_threshold_hr_bpm: { value: 170 } } } } },
   });
-  context.renderFirstThresholdEstimate(estimate, profile);
+  context.renderFirstThresholdStored(profile);
   return elements;
 }
 
-test("the estimate names bpm, percent of the LTHR, sessions and quality and is labelled as an estimate", () => {
-  const elements = render({ percent_lthr: 90.5, bpm: 153, sessions: 4, quality: "low" }, {});
-  assert.equal(elements.firstThresholdEstimate.hidden, false);
-  assert.equal(elements.firstThresholdEstimate.dataset.percent, "90.5");
-  assert.equal(elements.firstThresholdEstimateText.textContent, "DFA-α1 · 153 bpm · 90,5 % LSHF · 4 Einheiten · Qualität niedrig");
-});
-
-test("without a current threshold the bpm is left out and one session is singular", () => {
-  const elements = render({ percent_lthr: 88, bpm: null, sessions: 1, quality: "good" }, {});
-  assert.equal(elements.firstThresholdEstimateText.textContent, "DFA-α1 · 88 % LSHF · 1 Einheit · Qualität gut");
-});
-
-test("no estimate hides the block", () => {
-  assert.equal(render(null, {}).firstThresholdEstimate.hidden, true);
-});
-
 test("a stored adopted estimate is marked on the stored bpm, the percent is display only (#3915)", () => {
-  const adopted = render(null, { first_threshold_hr: "153", first_threshold_origin: "estimated" });
+  const adopted = render({ first_threshold_hr: "153", first_threshold_origin: "estimated" });
   assert.equal(adopted.firstThresholdStoredLabel.textContent, "LT1 Herzfrequenz (bpm, DFA-α1)");
   // 153 of today's 170 bpm threshold HR.
   assert.equal(adopted.firstThresholdPercent.textContent, "90 % LSHF");
-  const measured = render(null, { first_threshold_hr: "144", first_threshold_origin: "measured" });
+  const measured = render({ first_threshold_hr: "144", first_threshold_origin: "measured" });
   assert.equal(measured.firstThresholdStoredLabel.textContent, "LT1 Herzfrequenz (bpm)");
   assert.equal(measured.firstThresholdPercent.textContent, "84,7 % LSHF");
-  assert.equal(render(null, {}).firstThresholdPercent.textContent, "");
+  assert.equal(render({}).firstThresholdPercent.textContent, "");
 });
 
 test("the plan card names the method of an estimated cap source", () => {
@@ -75,20 +56,20 @@ function adoptContext({ dirty, other = "Ada" }) {
     profileFieldText: (value) => (typeof value === "string" ? value : ""),
     profileFormValues: () => ({ name: other }),
     determineChangedProfileFields: (values, baseline) => Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== baseline[key])),
-    renderFirstThresholdEstimate: (estimate, profile) => rendered.push([estimate, profile.first_threshold_hr]),
+    renderFirstThresholdStored: (profile) => rendered.push(profile.first_threshold_hr),
     setDirtyIndicator: (id, flag) => dirtyFlags.push([id, flag]),
   });
   return { context, lt1Input, rendered, dirtyFlags };
 }
 
-test("an adopted estimate reaches the input and the estimate block while the form holds other edits", () => {
+test("an adopted estimate reaches the input and its label while the form holds other edits", () => {
   const { context, lt1Input, rendered, dirtyFlags } = adoptContext({ dirty: true });
   const estimate = { percent_lthr: 90, sessions: 4, quality: "low" };
   context.applyAdoptedFirstThreshold({ profile: { first_threshold_hr: "153", first_threshold_origin: "estimated", name: "" }, first_threshold_estimate: estimate });
   assert.equal(lt1Input.value, "153");
   assert.deepEqual(context.thresholdEdits.run, {});
   assert.equal(context.state.data.profile.first_threshold_origin, "estimated");
-  assert.deepEqual(rendered, [[estimate, "153"]]);
+  assert.deepEqual(rendered, ["153"]);
   // The unsaved name edit stays, so the form is still dirty.
   assert.equal(context.state.profileDirty, true);
   assert.deepEqual(dirtyFlags, [["profileDirtyIndicator", true]]);
@@ -127,7 +108,8 @@ function adoptSettingsContext(result, { inZoneSettings }) {
   const calls = [];
   const context = extractFunctions("settings.js", ["adoptFirstThresholdPercent", "adoptLt2Value", "mergedLt2Receipt"], {
     state: { data: { profile: {} } },
-    api: async (url) => { calls.push(["api", url]); return result; },
+    api: async (url, options) => { calls.push(["api", url, JSON.parse(options.body)]); return result; },
+    loadThresholdEstimates: async () => { calls.push(["estimates"]); },
     applyAdoptedFirstThreshold: () => {},
     invalidateContextPreview: () => {},
     showZoneReceipt: (...args) => calls.push(["receipt", ...args]),
@@ -155,6 +137,19 @@ test("an adopted LT1 shows the threshold receipt with its undo, prefixed by the 
   await stored.context.adoptFirstThresholdPercent(90, stored.button);
   assert.deepEqual(stored.calls.map(([name]) => name), ["api", "toast"]);
   assert.equal(stored.calls[1][1], "Wert aus DFA-α1 ist bereits übernommen");
+});
+
+test("an estimate row names its window in the adoption request (#4518)", async () => {
+  const lt1 = adoptSettingsContext({ adopted: false }, { inZoneSettings: true });
+  await lt1.context.adoptFirstThresholdPercent(90, lt1.button, 12);
+  assert.deepEqual(JSON.parse(JSON.stringify(lt1.calls[0][2])), { percent_lthr: 90, window_weeks: 12 });
+  // The offers send no window: the 60 days of the profile read.
+  const offer = adoptSettingsContext({ adopted: false }, { inZoneSettings: true });
+  await offer.context.adoptFirstThresholdPercent(90, offer.button);
+  assert.deepEqual(JSON.parse(JSON.stringify(offer.calls[0][2])), { percent_lthr: 90 });
+  const lt2 = adoptSettingsContext({ threshold_receipt: { changes: [], text: "", hints: [], previews: [] } }, { inZoneSettings: true });
+  await lt2.context.adoptLt2Value("run", { source: "step_test", name: "Stufentest", activity_id: "act_1", window_weeks: 6 }, { value: "pace", shown: 256, label: "Pace" }, {});
+  assert.deepEqual(JSON.parse(JSON.stringify(lt2.calls[0][2])), { sport: "run", source: "step_test", value: "pace", shown: 256, activity_id: "act_1", window_weeks: 6 });
 });
 
 test("an adopted LT2 shows the threshold receipt named by its source (#4518)", async () => {

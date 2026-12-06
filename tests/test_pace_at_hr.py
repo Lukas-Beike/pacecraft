@@ -15,6 +15,7 @@ from backend.performance.pace_at_hr import (
     power_at_heart_rate,
     ride_band_coverage,
     session_comparison,
+    steady_output,
 )
 from backend.planning.block_review import _performance
 
@@ -308,6 +309,21 @@ class OutputAtHeartRateTests(unittest.TestCase):
         # No time in the band around 145 bpm, and too few sessions: no value.
         self.assertIsNone(output_at_heart_rate(records, "run", 145, self.TODAY))
         self.assertIsNone(output_at_heart_rate(records[:2], "run", 128, self.TODAY))
+
+    def test_the_window_moves_the_sessions_and_the_basis_names_them(self):
+        # Three runs 70, 75 and 80 days before 2026-11-13: outside the 60 days, inside 84.
+        runs = [_peer(day, speed, hr=128)
+                for day, speed in (("2026-09-04", 3.0), ("2026-08-30", 3.2), ("2026-08-25", 2.9))]  # fmt: skip
+        self.assertIsNone(output_at_heart_rate(runs, "run", 128, self.TODAY))
+        self.assertIsNone(output_at_heart_rate(runs, "run", 128, self.TODAY, 69))
+        self.assertAlmostEqual(
+            333.33, output_at_heart_rate(runs, "run", 128, self.TODAY, 84), places=2
+        )
+        value, sessions, first, last = steady_output(runs, "run", 128, self.TODAY, 84)
+        self.assertAlmostEqual(333.33, value, places=2)
+        self.assertEqual((3, "2026-08-25", "2026-09-04"), (sessions, first, last))
+        # One of them lies inside 75 days: too few for a value.
+        self.assertIsNone(steady_output(runs, "run", 128, self.TODAY, 75))
 
     def test_outdoor_sessions_first_indoor_ones_only_without_enough_outdoor(self):
         indoor = [_peer(f"2026-11-0{day}", 2.5, hr=128, environment="indoor")

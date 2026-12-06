@@ -104,6 +104,7 @@ from backend.http_api.sync_commands import (
 )
 from backend.http_api.sync_commands_post import SyncCommandPostRoute
 from backend.http_api.sync_get import SyncGetRoutes
+from backend.http_api.threshold_estimates_get import ThresholdEstimatesGetRoutes
 from backend.http_api.training_plan_post import TrainingPlanPostRoutes
 from backend.http_api.wahoo import WahooGetRoutes, WahooPostRoutes
 from backend.nutrition.macro_context import body_weight, macro_context
@@ -548,6 +549,25 @@ def _read_routes(
                 ),
             ),
         ),
+        ThresholdEstimatesGetRoutes(
+            lambda: athlete.threshold_estimates(
+                ctx.performance.curve_records,
+                lambda first, last: activity_read().step_tests_between(
+                    first, last, _local_today(ctx)
+                ),
+                # A pending or unavailable state has no thresholds yet: none.
+                lambda: (
+                    (
+                        public.performance_state_service()
+                        .performance_state()
+                        .get("performance", {})
+                        .get("thresholds")
+                        or {}
+                    ).get("first_thresholds")
+                    or {}
+                ),
+            )
+        ),
         HistoryGetRoutes(ctx.history.change_history_service),
         DiagnosticsGetRoutes(
             ctx.diagnostics.recent_log_entries_service,
@@ -828,6 +848,7 @@ def build_http_api(
         sync_get,
         state_events_get,
         athlete_get,
+        threshold_estimates_get,
         history_get,
         diagnostics_get,
         analysis,
@@ -889,6 +910,7 @@ def build_http_api(
                     state_events_get,
                     coach_get,
                     athlete_get,
+                    threshold_estimates_get,
                     history_get,
                     diagnostics_get,
                     privacy_get,

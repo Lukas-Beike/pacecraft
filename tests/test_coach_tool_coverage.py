@@ -2877,7 +2877,7 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
                 "_estimate",
                 autospec=True,
                 return_value=(estimate, lambda _day: 170.0),
-            ),
+            ) as first_estimate,
             patch.object(
                 SecondThresholdService,
                 "estimates",
@@ -2961,11 +2961,13 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             self.assertNotIn("changes", first["threshold_receipt"])
             again = self.run_tool(
                 "save_zones",
-                {"action": "adopt_first_threshold", "shown": 88.0},
+                {"action": "adopt_first_threshold", "shown": 88.0, "window_weeks": 8},
                 ["local_zones"],
                 message="Übernimm die geschätzte erste Schwelle.",
             )
             self.assertEqual("unchanged", again["status"])
+            # The estimates row's window reaches the check: 8 weeks are 56 days (#4518).
+            self.assertEqual(56, first_estimate.call_args.args[1])
         removed = self.run_tool(
             "delete_zones",
             {"key": own["key"]},

@@ -22,8 +22,11 @@ from typing import Any, Final
 
 from backend.canonical.first_threshold import percent_of_lthr
 from backend.canonical.vocabulary import DfaQuality
+from backend.errors import AppError
 
 ESTIMATE_DAYS: Final = 60
+# The windows the athlete picks for every estimate method, in weeks (#4518).
+WINDOW_WEEKS: Final = (6, 8, 12)
 MIN_SESSIONS: Final = 3
 # The estimate is good with this many sessions that agree within this spread
 # (percentage points of the threshold HR); otherwise it is low.
@@ -32,6 +35,13 @@ GOOD_MAX_SPREAD_PCT: Final = 5.0
 SOURCE_LABEL: Final = (
     "Schätzung aus Brustgurt-RR-Intervallen (DFA-α1, Forschungsstand), kein Laborwert"
 )
+
+
+def window_days(weeks: object) -> int:
+    """The days of a window picked in ``WINDOW_WEEKS``; any other value is a 400."""
+    if isinstance(weeks, bool) or weeks not in WINDOW_WEEKS:
+        raise AppError(400, "Das Fenster muss 6, 8 oder 12 Wochen lang sein.")
+    return int(weeks) * 7
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,13 +69,14 @@ def first_threshold_estimate(
     sessions: Iterable[SessionThreshold],
     lthr_on: Callable[[date], float | None],
     today: date,
+    days: int = ESTIMATE_DAYS,
 ) -> FirstThresholdEstimate | None:
-    """The median over the qualifying sessions of the last 60 days, or None.
+    """The median over the qualifying sessions of the last ``days`` (60), or None.
 
     A session qualifies with good quality, a day in the window and a known run
     threshold HR on that day that makes its value a plausible percent.
     """
-    since = today - timedelta(days=ESTIMATE_DAYS - 1)
+    since = today - timedelta(days=days - 1)
     values: list[tuple[date, float]] = []
     for session in sessions:
         if session.quality is not DfaQuality.GOOD or not since <= session.day <= today:

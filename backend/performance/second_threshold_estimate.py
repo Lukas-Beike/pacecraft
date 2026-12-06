@@ -132,13 +132,14 @@ def dfa_second_threshold(
     *,
     first_threshold_bpm: float | None = None,
     max_hr: float | None = None,
+    days: int = ESTIMATE_DAYS,
 ) -> dict[str, Any]:
-    """The athlete-level DFA-a1 LT2 heart rate of the last 60 days, or unknown.
+    """The athlete-level DFA-a1 LT2 heart rate of the last ``days`` (60), or unknown.
 
     ``results`` are one stored result per run session. The value must lie above
     the LT1 heart rate and below the maximum heart rate in effect when known.
     """
-    since = today - timedelta(days=ESTIMATE_DAYS - 1)
+    since = today - timedelta(days=days - 1)
     in_window = [(day, item) for day, item in results if since <= day <= today]
     not_evaluated = sum(1 for _, item in in_window if not item.series_evaluated)
     found = [session_second_threshold(item, day) for day, item in in_window]
@@ -154,7 +155,7 @@ def dfa_second_threshold(
         return _unknown(
             f"nur {len(values)} von {MIN_SESSIONS} nötigen harten Läufen, in denen "
             f"DFA-α1 mit guter Qualität unter 0,5 fällt ({len(in_window)} {runs} "
-            f"mit Brustgurt in {ESTIMATE_DAYS} Tagen{pending})",
+            f"mit Brustgurt in {days} Tagen{pending})",
             len(values),
         )
     bpms = [bpm for _, bpm in values]
@@ -169,7 +170,7 @@ def dfa_second_threshold(
         "status": "ok",
         "heart_rate_bpm": math.floor(median + 0.5),
         "sessions": len(values),
-        "window_days": ESTIMATE_DAYS,
+        "window_days": days,
         "from": min(day for day, _ in values).isoformat(),
         "to": max(day for day, _ in values).isoformat(),
         "spread_pct": round(spread, 1),
@@ -183,9 +184,9 @@ def dfa_second_threshold(
 
 
 def critical_second_threshold(
-    fits: Sequence[Mapping[str, Any]], sport: str
+    fits: Sequence[Mapping[str, Any]], sport: str, days: int = CRITICAL_WINDOW_DAYS
 ) -> dict[str, Any]:
-    """CS pace (s/km) for runs or CP (W) for rides from the 42-day M4 fits, or unknown.
+    """CS pace (s/km) for runs or CP (W) for rides from the M4 fits of ``days`` (42), or unknown.
 
     Rides take the outdoor fit, else the indoor one.
     """
@@ -193,7 +194,7 @@ def critical_second_threshold(
     candidates.sort(key=lambda fit: fit.get("environment") != "outdoor")
     for fit in candidates:
         if fit.get("status") == "ok":
-            return _critical_value(fit, sport)
+            return _critical_value(fit, sport, days)
     reason = next(
         (str(fit["reason"]) for fit in candidates if fit.get("reason")),
         "keine Modellschätzung",
@@ -201,7 +202,7 @@ def critical_second_threshold(
     return _unknown(reason, 0)
 
 
-def _critical_value(fit: Mapping[str, Any], sport: str) -> dict[str, Any]:
+def _critical_value(fit: Mapping[str, Any], sport: str, days: int) -> dict[str, Any]:
     key = "cs_mps" if sport == "run" else "cp_watts"
     value = float(fit[key])
     loo = [
@@ -219,8 +220,12 @@ def _critical_value(fit: Mapping[str, Any], sport: str) -> dict[str, Any]:
         "durations_s": [
             int(effort["duration_seconds"]) for effort in fit.get("efforts", [])
         ],
-        "window_days": CRITICAL_WINDOW_DAYS,
-        # The newest effort's day: the session the value rests on last (#4135).
+        "window_days": days,
+        # The oldest and the newest effort's day: the sessions the value rests on (#4135).
+        "from": min(
+            (str(e["date"]) for e in fit.get("efforts", []) if e.get("date")),
+            default=None,
+        ),
         "to": max(
             (str(e["date"]) for e in fit.get("efforts", []) if e.get("date")),
             default=None,

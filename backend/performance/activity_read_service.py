@@ -19,7 +19,11 @@ from backend.activities.zone_settings import ZoneSettings
 from backend.athlete.local_date import iso_date_prefix
 from backend.athlete.profile import timezone_name
 from backend.calendar.canonical import canonical_planned_workouts
-from backend.canonical.activity_summary import legacy_activity_keys, stored_activity_key
+from backend.canonical.activity_summary import (
+    legacy_activity_keys,
+    stored_activity_key,
+    summary_local_date,
+)
 from backend.canonical.local_time import local_date
 from backend.canonical.planning_fields import TEMPLATE_ID
 from backend.canonical.records import ActivityRecord
@@ -165,10 +169,7 @@ class ActivityAnalysisReadService(ActivityReadService):
             unit is None
             or not isinstance(session, Mapping)
             or session.get("sport") != Sport.RUN.value
-            or (
-                unit.get("test_protocol") != step_test.PROTOCOL
-                and str(unit.get(TEMPLATE_ID) or "") not in self._step_test_templates()
-            )
+            or not self._is_step_test(unit)
         ):
             return None
         try:
@@ -192,6 +193,45 @@ class ActivityAnalysisReadService(ActivityReadService):
             **step_test.evaluate(result, lap_rows or [], day, streams),
             "activity_id": session_id,
         }
+
+    def _is_step_test(self, unit: Mapping[str, Any]) -> bool:
+        """The unit is a step test by its own stamp or by its library template."""
+        return (
+            unit.get("test_protocol") == step_test.PROTOCOL
+            or str(unit.get(TEMPLATE_ID) or "") in self._step_test_templates()
+        )
+
+    def step_tests_between(
+        self, first: date, last: date, today: date
+    ) -> list[dict[str, Any]]:
+        """The step-test results of the runs from ``first`` to ``last`` (#4518).
+
+        A run counts when the calendar pairs it with a step-test unit; each
+        result is ``step_test_for`` with the run's local ``day``, oldest first.
+        """
+        if self._planned_units is None:
+            return []
+        # One day around, as ``paired_planned_unit`` pairs.
+        before, after = first - timedelta(days=1), last + timedelta(days=1)
+        units = [
+            unit
+            for unit in self._planned_units().list_between(before, after)
+            if self._is_step_test(unit)
+        ]
+        runs = {
+            str(summary.get("id")): summary
+            for summary in self.summaries_between(before, after) or []
+            if summary.get("sport") == Sport.RUN.value
+        }
+        results = []
+        for keys in calendar_pairs(units, list(runs.values())).values():
+            summary = runs.get(keys[0])
+            day = "" if summary is None else summary_local_date(summary)
+            if first.isoformat() <= day <= last.isoformat():
+                result = self.step_test_for(keys[0], today)
+                if result is not None:
+                    results.append({**result, "day": day})
+        return sorted(results, key=lambda result: result["day"])
 
     def step_test_for(self, activity_id: str, today: date) -> dict[str, Any] | None:
         """The step-test result of one session by id, read for an adoption."""

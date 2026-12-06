@@ -192,6 +192,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/sync/jobs` | Session + CSRF | after access | Queue a sync job. |
 | GET | `/api/sync/jobs/{id}` | Session | no | Result of one sync job. |
 | GET | `/api/sync/status` | Session | no | Synchronization status. |
+| GET | `/api/thresholds/estimates` | Session | no | The LT1 and LT2 estimates of each sport over one window. |
 | POST | `/api/thresholds/zones` | Session + CSRF | after access | Take the previewed heart-rate zones of a threshold change over (#4524). |
 | POST | `/api/training-plans` | Session + CSRF | after access | Save a new local plan without units. |
 | GET | `/api/training-plans/drafts` | Session | no | The open plan drafts, whoever staged them (the Coach or an MCP client). A read for the shown checks. |
@@ -2563,10 +2564,12 @@ ersten Schwelle ({bpm} bpm) liegen." and the zone errors of `PUT
 
 ### `POST /api/profile/first-threshold/adopt`
 
-Request: JSON body `{"percent_lthr": number, "replace_measured": boolean}`.
-`percent_lthr` is required and must equal the current estimate from
-`GET /api/profile`; `replace_measured: true` is needed to replace a value
-stored with origin `measured`. Or `{"step_test": string, "heart_rate_bpm":
+Request: JSON body `{"percent_lthr": number, "replace_measured": boolean,
+"window_weeks": 6 | 8 | 12}`. `percent_lthr` is required and must equal the
+current estimate from `GET /api/profile`, or with `window_weeks` the one of
+that window from `GET /api/thresholds/estimates` (#4518);
+`replace_measured: true` is needed to replace a value stored with origin
+`measured`. Or `{"step_test": string, "heart_rate_bpm":
 number, "replace_measured": boolean}` adopts the good LT1 of the run step
 test with that session id (#3833) in bpm (#3915);
 `heart_rate_bpm` must equal `step_test.lt1.heart_rate_bpm` of
@@ -2901,6 +2904,31 @@ value pushes.
 
 Errors: none beyond the common ones.
 
+### `GET /api/thresholds/estimates`
+
+Request: query `weeks` (optional): 6, 8 (default) or 12; no body.
+
+Response: 200 with `weeks`, `from` and `to` (the window's first and last
+day) and `sports` (`run`, `ride`), each with `lt1` and `lt2`: a list of
+rows `method` (`dfa_alpha1`, `step_test`, `steady_sessions`,
+`critical_speed`, `critical_power`, `garmin`), `status` (`ok`, `unknown`),
+`reason` (null when ok), `values` (`heart_rate_bpm`,
+`pace_seconds_per_km`, `power_w`; only the known ones), `sessions`,
+`from` and `to` (the sessions the value rests on, null where it has none),
+`quality` (`good`, `low`, null), `spread_pct`, `in_effect` (the value in
+effect comes from this method) and `adopt`, the exact request bodies: for
+`lt1` `{"percent_lthr", "window_weeks"}` or `{"step_test",
+"heart_rate_bpm"}` of `POST /api/profile/first-threshold/adopt`, for `lt2`
+`{"sport", "source", "value", "shown", "window_weeks"}` (with
+`activity_id` for a step test) of `POST /api/zones/lt2/adopt`, one per
+value. Critical speed and power also carry `durations_s` (the best-effort
+durations), DFA-α1 LT2 `range`. Every method reads the same window; the
+step test is the last good one in it, Garmin's value its current one.
+Nothing is stored.
+
+Errors: 400 "Das Fenster muss 6, 8 oder 12 Wochen lang sein." for another
+`weeks`.
+
 ### `POST /api/thresholds/zones`
 
 Request: JSON body `{"sport": "run" | "ride", "environment": null |
@@ -3120,8 +3148,10 @@ The route exists only where zone editing is configured.
 Request: JSON body `{"sport": "run" | "ride", "source": "dfa_alpha1" |
 "critical_speed" | "critical_power" | "step_test" | "garmin", "value": "heart_rate" |
 "pace" | "power", "shown": number, "confirm_deviation": boolean,
-"replace_local": boolean, "activity_id": string}`. `shown` is the number
-`GET /api/profile` showed in `lt2_estimates` (bpm, s/km or W); for
+"replace_local": boolean, "activity_id": string, "window_weeks": 6 | 8 |
+12}`. `shown` is the number `GET /api/profile` showed in `lt2_estimates`
+(bpm, s/km or W), or with `window_weeks` the one `GET
+/api/thresholds/estimates` showed for that window (#4518); for
 `step_test` (runs, #3833) it is `step_test.lt2` of `GET
 /api/activities/{activity_id}`, adopted only when good, with the origin
 `dfa_alpha1`. `garmin` (#4135) adopts Garmin's LT2 value as its entry in
@@ -3134,7 +3164,8 @@ the LT2 from today with its `threshold_origin`, method and window; the
 zones in effect follow as there; `changes` is the undo batch and is
 empty when the value was already in effect.
 
-Errors: 400 for an unknown sport, source or value, or the threshold
+Errors: 400 for an unknown sport, source or value, a `window_weeks` other
+than 6, 8 or 12, or the threshold
 change's own message (for example the LT2 not above the LT1); 409 with reason
 `lt2_unknown` (no estimate), `lt2_changed` (`shown` differs from the
 current estimate), `lt2_replace_local`

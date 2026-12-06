@@ -52,6 +52,7 @@ from backend.performance.report_service import (
     TrainingSeasonReadService,
 )
 from backend.performance.second_threshold_service import SecondThresholdService
+from backend.performance.threshold_estimates import ThresholdEstimates
 from backend.performance.threshold_offers import threshold_values
 from backend.weather.cache import invalidate_for_location_change
 
@@ -226,6 +227,16 @@ class AthleteDataServices:
     second_threshold: Callable[
         [Callable[[int], Sequence[Mapping[str, Any]]]], SecondThresholdService
     ]
+    # The LT1/LT2 estimates of one window over the session curves, the step tests
+    # of a day range and the LT1 values in effect (#4518).
+    threshold_estimates: Callable[
+        [
+            Callable[[int], Sequence[Mapping[str, Any]]],
+            Callable[[date, date], Sequence[Mapping[str, Any]]],
+            Callable[[], Mapping[str, Mapping[str, Any]]],
+        ],
+        ThresholdEstimates,
+    ]
     profile: Callable[[], ProfileService]
     # The LT1 per sport, dated (#4522).
     first_thresholds: Callable[[], FirstThresholdStore]
@@ -380,6 +391,37 @@ def build_athlete_data(
             threshold_previews=lambda: threshold_change().pending_previews(),
         )
 
+    def second_threshold(
+        curve_records: Callable[[int], Sequence[Mapping[str, Any]]],
+    ) -> SecondThresholdService:
+        return SecondThresholdService(
+            database_manager(),
+            profile(),
+            lambda: run_lthr().day_resolver(),
+            curve_records,
+            local_date,
+            zones=zones,
+            key_values=key_values,
+            lt1_estimate=lambda: first_threshold().estimate(),
+            threshold_values=lt2_values,
+            threshold_change=threshold_change,
+        )
+
+    def threshold_estimates(
+        curve_records: Callable[[int], Sequence[Mapping[str, Any]]],
+        step_tests: Callable[[date, date], Sequence[Mapping[str, Any]]],
+        lt1_values: Callable[[], Mapping[str, Mapping[str, Any]]],
+    ) -> ThresholdEstimates:
+        return ThresholdEstimates(
+            first_threshold(),
+            second_threshold(curve_records),
+            curve_records,
+            step_tests,
+            first_thresholds().dated,
+            lt1_values,
+            local_date,
+        )
+
     return AthleteDataServices(
         activity_summaries=activity_summaries,
         session_summaries=session_summaries,
@@ -405,18 +447,8 @@ def build_athlete_data(
         ),
         checkin=lambda: CheckinService(database_manager(), checkins, local_date),
         first_threshold=first_threshold,
-        second_threshold=lambda curve_records: SecondThresholdService(
-            database_manager(),
-            profile(),
-            lambda: run_lthr().day_resolver(),
-            curve_records,
-            local_date,
-            zones=zones,
-            key_values=key_values,
-            lt1_estimate=lambda: first_threshold().estimate(),
-            threshold_values=lt2_values,
-            threshold_change=threshold_change,
-        ),
+        second_threshold=second_threshold,
+        threshold_estimates=threshold_estimates,
         profile=profile,
         profile_for=profile_for,
         first_thresholds=first_thresholds,
