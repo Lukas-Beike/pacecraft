@@ -500,6 +500,15 @@ class TransportRoutingTests(unittest.TestCase):
                 self.assertEqual(
                     client.get_max_metrics_range(DAY, DAY), [{"from": "sdk"}]
                 )
+        # ... and once known not to be served it is not asked again (no paced request).
+        api.maxmet = None
+        NOT_SERVED.clear()
+        client.get_max_metrics_range(DAY, DAY)
+        self.assertIn("get_max_metrics_range", NOT_SERVED)
+        asked = len(api.data_paths())
+        self.assertEqual(client.get_max_metrics_range(DAY, DAY), [{"from": "sdk"}])
+        self.assertEqual(len(api.data_paths()), asked)
+        NOT_SERVED.clear()
         # ... a rate limit does not (the ladder handles it) ...
         api.maxmet = [row]
         limited = provider_http.ProviderHTTPError("garmin", "rate_limited", 429)

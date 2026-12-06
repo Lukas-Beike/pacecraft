@@ -659,7 +659,10 @@ class GarminTransportClient:
         return self._max_metrics
 
     def _max_metrics(self, start: str, end: str) -> Any:
-        if self.personal is not None:
+        # An endpoint known not to be served is not asked again with an SDK at hand.
+        if self.personal is not None and (
+            self.sdk is None or "get_max_metrics_range" not in NOT_SERVED
+        ):
             try:
                 return self.personal.get_max_metrics_range(start, end)
             except (
