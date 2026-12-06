@@ -10,8 +10,9 @@ contract tests and ``mock.patch("backend...")`` targets that imports miss.
 A bare top-level directory name only counts in a module that iterates
 directories. A module whose literals name a changed data file under backend/
 counts as changed. Every change selects the REPOSITORY_WIDE checks of tracked
-files, and a changed backend/*.py the BACKEND_GUARDS (#4706). Imports reached only through ``server.py`` count only when
-``server.py`` or a module under SERVER_WIRED_PATHS changed: app-wide tests then
+files, and a changed backend/*.py the BACKEND_GUARDS (#4706). Imports reached
+only through ``server.py`` count only when ``server.py`` or a module under
+SERVER_WIRED_PATHS changed: app-wide tests then
 stay in CI unless they import the changed module another way. Changes under
 FULL_SUITE_PATHS, a source that cannot be parsed, or a selection of at least
 FULL_SUITE_SHARE of the test modules select the whole suite (returned as
