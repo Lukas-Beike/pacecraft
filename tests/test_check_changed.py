@@ -473,6 +473,24 @@ class FormatChangedTests(unittest.TestCase):
             else:
                 self.assertIn(f"FAILED format (0.0s)\n  {error}", out)
 
+    def test_format_only_refuses_flags_that_would_be_ignored_and_a_bad_base(self):
+        for flags in (["--fix-format"], ["--js"], ["--full"], ["--tests-since", "x"]):
+            with (
+                self.subTest(flags=flags),
+                redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as raised,
+            ):
+                run_main(check_changed, ["--format-only", *flags], FakeRun())
+            self.assertEqual(raised.exception.code, 2)
+        runner = FakeRun()
+        with mock.patch.object(
+            check_changed, "format_changed", side_effect=check_changed.CliError("bad")
+        ):
+            code, _out, err = run_main(check_changed, ["--format-only"], runner)
+        self.assertEqual(code, 2)
+        self.assertIn("error: bad", err)
+        self.assertEqual(runner.calls, [])
+
     def test_a_failed_or_missing_formatter_reports_and_the_steps_still_run(self):
         # Gitar on #3389: no traceback; the steps run, exit 1 or 2 as for a step.
         for error, exit_code in (

@@ -364,6 +364,10 @@ def main(argv: list[str] | None = None) -> int:
         help="run the full suite when the selector falls back to it (#3924)",
     )
     args = parser.parse_args(argv)
+    if args.format_only and (
+        args.fix_format or args.tests_since or args.js or args.full
+    ):
+        parser.error("--format-only runs no checks; use it alone (or with --base)")
     try:
         if args.format_only:
             return format_step(args.base)
