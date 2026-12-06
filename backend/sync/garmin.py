@@ -1400,6 +1400,8 @@ class GarminSyncStateService:
         until = self.rate_limit_until([*paused, *named])
         if until is None and not named:
             return {}
+        # A read the wait held back has no pause of its own: the account's wait counts (#4760).
+        until = until or self.rate_limit_until()
         wait = (
             int((until - self._current_time()).total_seconds())
             if until

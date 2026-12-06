@@ -16,7 +16,11 @@ from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
 from backend.observability import Redactor
 from backend.providers import garmin as garmin_provider
-from backend.providers.garmin_capability import WELLNESS_BACKFILL_PREFIX
+from backend.providers.garmin_capability import (
+    WELLNESS_BACKFILL_PREFIX,
+    GarminRateLimitSkipped,
+    RateLimitGate,
+)
 from backend.providers.garmin_wellness_history import (
     WellnessSourcePaused,
     collect_wellness_history,
@@ -73,6 +77,46 @@ def _write_fixture(root: Path, path: Path, value: object) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value), encoding="utf-8")
     return path
+
+
+_DAY_ANSWERS = {
+    "get_activities_by_date": [],
+    "get_sleep_daily": [],
+    "get_hrv_data_range": [],
+    "get_user_summary": {},
+    "get_heart_rates": {},
+    "get_training_status": {},
+    "get_daily_training_status": {},
+    "get_training_four_week_load_balance": {},
+    "get_training_readiness": {},
+    "get_race_predictions": {},
+    "get_personal_record": {},
+    "get_max_metrics_range": {},
+    "get_heart_rate_zones": {},
+    "get_cycling_ftp": {},
+    "get_weigh_ins": {},
+    "get_sync_timestamp": "2026-09-20T10:00:00",
+}
+
+
+class _DayClient:
+    """Answers the daily reads with empty values; the read named ``failing`` answers 429."""
+
+    def __init__(self, failing=None):
+        self.failing = failing
+        self.calls = []
+
+    def __getattr__(self, name):
+        if name not in _DAY_ANSWERS:
+            raise AttributeError(name)
+
+        def read(*_args, **_kwargs):
+            self.calls.append(name)
+            if name == self.failing:
+                raise AppError(429, "synthetic", reason="rate_limited")
+            return _DAY_ANSWERS[name]
+
+        return read
 
 
 class GarminFixtureLoaderTests(unittest.TestCase):
@@ -916,6 +960,109 @@ class GarminSyncStateServiceTests(unittest.TestCase):
         # Once the wait is over, a run that only found the source paused says nothing of it.
         self.now += timedelta(minutes=16)
         self.assertNotIn("error_code", run([], paused=True))
+
+    def test_the_per_day_reads_follow_the_ladder_after_a_429(self):
+        # #4760: after a 429 no per-day read calls Garmin before the ladder time.
+        service = self.service
+
+        def collect(client):
+            return garmin_provider.collect_garmin_data(
+                client,
+                [(date(2026, 9, 19), date(2026, 9, 20))],
+                start=date(2026, 9, 19),
+                today=date(2026, 9, 20),
+                synced_at=UTC_NOW,
+                external_call=lambda _provider, _source, fetch, _details: fetch(),
+                redact=lambda text: text,
+                capability_allowed=service.capability_allowed,
+                capability_failure=service.record_capability_failure,
+                capability_success=service.record_capability_success,
+                options=garmin_provider.GarminCollectionOptions(
+                    rate_limit_until=service.rate_limit_until
+                ),
+            )
+
+        day_reads = {
+            "get_user_summary",
+            "get_heart_rates",
+            "get_training_status",
+            "get_daily_training_status",
+            "get_training_readiness",
+            "get_weigh_ins",
+            "get_sync_timestamp",
+        }
+
+        def run(failing=None):
+            client = _DayClient(failing)
+            payload = collect(client)
+            return client.calls, payload
+
+        # The first day read answers 429: no other read of the day follows, and the
+        # sources the run held back are named once each.
+        calls, payload = run("get_user_summary")
+        self.assertEqual(calls.count("get_user_summary"), 1)
+        self.assertEqual(day_reads & set(calls), {"get_user_summary"})
+        errors = {error["source"]: error for error in payload["errors"]}
+        self.assertTrue(
+            {"daily_stats", "resting_hr", "training_status", "weight"} <= set(errors)
+        )
+        self.assertEqual(len(errors), len(payload["errors"]))
+        self.assertTrue(
+            all(error["error_code"] == "rate_limited" for error in errors.values())
+        )
+        self.assertEqual(service.rate_limit_until(), self.now + timedelta(minutes=15))
+        self.assertFalse(service.capability_allowed("daily_stats"))
+        partial = service._rate_limit_result(payload, False)
+        self.assertEqual(partial["retry_after_seconds"], 900)
+
+        # Within the wait the run calls no per-day read at all and says when it may again.
+        self.now += timedelta(minutes=5)
+        calls, payload = run()
+        self.assertEqual(day_reads & set(calls), set())
+        self.assertEqual(
+            service._rate_limit_result(payload, False)["retry_after_seconds"], 600
+        )
+
+        # A second 429 after the wait climbs the ladder, a success clears the streak.
+        self.now += timedelta(minutes=11)
+        run("get_user_summary")
+        self.assertEqual(service.rate_limit_until(), self.now + timedelta(hours=1))
+        self.now += timedelta(hours=1, minutes=1)
+        calls, payload = run()
+        self.assertEqual(day_reads - set(calls), set())
+        self.assertEqual(payload["errors"], [])
+        self.assertEqual(service.capability_state("daily_stats"), {})
+        self.assertIsNone(service.rate_limit_until())
+        # A 429 on a later read stops the reads after it, not the ones before.
+        calls, _payload = run("get_training_status")
+        self.assertEqual(
+            day_reads & set(calls),
+            {"get_user_summary", "get_heart_rates", "get_training_status"},
+        )
+        self.assertEqual(service.rate_limit_until(), self.now + timedelta(minutes=15))
+
+    def test_a_read_inside_a_read_records_its_429_once(self):
+        # #4760: the gear read calls two reads of its own; the error passes up.
+        failures = []
+        gate = RateLimitGate(
+            lambda _provider, _source, fetch, _details: fetch(),
+            capability_failure=lambda source, _error: failures.append(source),
+        )
+
+        def inner():
+            raise AppError(429, "synthetic", reason="rate_limited")
+
+        with self.assertRaises(AppError):
+            gate.call(
+                "garmin",
+                "outer",
+                lambda: gate.call("garmin", "inner", inner, None),
+                None,
+            )
+        self.assertEqual(failures, ["inner"])
+        with self.assertRaises(GarminRateLimitSkipped):
+            gate.call("garmin", "later", inner, None)
+        self.assertEqual(failures, ["inner"])
 
     def test_current_refresh_marks_success_timestamp(self):
         payload = {

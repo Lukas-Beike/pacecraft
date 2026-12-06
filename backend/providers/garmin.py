@@ -19,7 +19,12 @@ from typing import Any, Final
 from backend.canonical.garmin_payload import ACTIVITY_RATINGS_SECTION
 from backend.canonical.section_items import answer_days, record_day
 from backend.canonical.vocabulary import GARMIN_ID
-from backend.providers.garmin_capability import RATE_LIMITED, capability_failure_class
+from backend.providers.garmin_capability import (
+    RATE_LIMITED,
+    GarminRateLimitSkipped,
+    RateLimitGate,
+    capability_failure_class,
+)
 from backend.providers.garmin_fields import (
     GARMIN_ACTIVE_KCAL_ALIASES,
     GARMIN_DATE_ALIASES,
@@ -85,6 +90,8 @@ class GarminCollectionOptions:
     history_days: int = HISTORY_READ_DAYS
     # Earlier ISO days whose daily training status and load balance to read (#3729).
     daily_training_days: tuple[str, ...] = ()
+    # Until when a rate limit holds the account, or None; the per-day reads wait for it (#4760).
+    rate_limit_until: Callable[[], Any] | None = None
 
 
 # Garmin serves at most this many days of Body Battery reports per request.
@@ -696,6 +703,11 @@ def _add_error(
     # A rate limit (HTTP 429) is named, so the refresh waits instead of asking for the athlete (#4735).
     if capability_failure_class(exc) == RATE_LIMITED:
         entry["error_code"] = RATE_LIMITED
+        # A source the ladder held back is named once, not for every day it skipped (#4760).
+        if isinstance(exc, GarminRateLimitSkipped) and any(
+            error.get("source") == source for error in payload["errors"]
+        ):
+            return
     payload["errors"].append(entry)
     if warn:
         warn(source, message, exc)
@@ -1905,6 +1917,22 @@ def _reconciles_body_battery(options: GarminCollectionOptions) -> bool:
     )
 
 
+def _rate_limit_gate(
+    external_call: ExternalCall,
+    options: GarminCollectionOptions,
+    capability_failure: CapabilityFailure | None,
+    capability_success: CapabilitySuccess | None,
+) -> RateLimitGate:
+    """The gate of one run; it starts waiting while a rate limit holds the account."""
+    until = options.rate_limit_until
+    return RateLimitGate(
+        external_call,
+        waiting=until is not None and until() is not None,
+        capability_failure=capability_failure,
+        capability_success=capability_success,
+    )
+
+
 def collect_garmin_data(
     client: Any,
     windows: Iterable[tuple[date, date]],
@@ -1921,9 +1949,23 @@ def collect_garmin_data(
     capability_success: CapabilitySuccess | None = None,
     options: GarminCollectionOptions | None = None,
 ) -> dict[str, Any]:
-    """Collect bounded Garmin data through injected application boundaries."""
+    """Collect bounded Garmin data through injected application boundaries.
+
+    The per-day reads without a capability of their own (daily stats, resting heart
+    rate, training status, the current metrics, weight, ratings) skip once a rate
+    limit holds the account (``options.rate_limit_until``) or any read of the run
+    meets a 429 (#4760); they report it as a rate-limited error of their source.
+    """
     windows = list(windows)
     collection_options = options or GarminCollectionOptions()
+    gate = _rate_limit_gate(
+        external_call,
+        collection_options,
+        capability_failure,
+        capability_success,
+    )
+    capability_failure = gate.failure
+    read = gate.call
     payload: dict[str, Any] = {
         "synced_at": synced_at,
         "start": start.isoformat(),
@@ -1947,12 +1989,8 @@ def collect_garmin_data(
         capability_success,
     )
     if collection_options.include_recovery:
-        _collect_daily_stats(
-            client, windows, payload, pagination, external_call, redact, warn
-        )
-        _collect_resting_hr(
-            client, windows, payload, pagination, external_call, redact, warn
-        )
+        _collect_daily_stats(client, windows, payload, pagination, read, redact, warn)
+        _collect_resting_hr(client, windows, payload, pagination, read, redact, warn)
         # Training status is a current-state read: one day, not one call per
         # window day.
         latest = max(window_end for _, window_end in windows)
@@ -1961,7 +1999,7 @@ def collect_garmin_data(
             [(latest, latest)],
             payload,
             pagination,
-            external_call,
+            read,
             redact,
             warn,
             source="training_status",
@@ -1991,7 +2029,7 @@ def collect_garmin_data(
             payload,
             today,
             collection_options.rated_activity_ids,
-            external_call,
+            read,
             redact,
             warn,
         )
@@ -2004,7 +2042,7 @@ def collect_garmin_data(
             client,
             today,
             payload,
-            external_call,
+            read,
             redact,
             warn,
             include_daily=read_daily,
@@ -2040,7 +2078,7 @@ def collect_garmin_data(
             capability_allowed,
         )
     daily_read = _read_daily_training_days(
-        client, payload, collection_options.daily_training_days, external_call
+        client, payload, collection_options.daily_training_days, read
     )
     provider_sync: dict[str, Any] = {
         "pagination": pagination,
@@ -2053,7 +2091,7 @@ def collect_garmin_data(
         client,
         collection_options.include_current_metrics,
         synced_at,
-        external_call,
+        read,
         redact,
         warn,
     )
