@@ -3396,23 +3396,19 @@ function offenRows(briefing) {
   });
 }
 
-// Read with every load of the plan (state-loader.js); the latest answer wins, and a failed read leaves the
-// card as it was.
-let offenSequence = 0;
-
-async function refreshOffen() {
-  const sequence = ++offenSequence;
-  const session = state.sessionGeneration;
-  try {
-    const briefing = await api("/api/briefing");
-    if (sequence === offenSequence && session === state.sessionGeneration) renderOffen(briefing);
-  } catch { /* The card keeps its last rows. */ }
-}
+// Drawn by renderPlanned from the briefing that loads with the plan (state-loader.js), so the card is there
+// with the calendar and never shifts it later; an unchanged answer touches nothing. A "…" menu still open
+// when the card changes is closed, as its anchor would have moved.
+let renderedOffen = "";
 
 function renderOffen(briefing) {
   const root = $("#planOffen");
   if (!root) return;
   const rows = offenRows(briefing);
+  const signature = JSON.stringify(rows);
+  if (signature === renderedOffen) return;
+  renderedOffen = signature;
+  try { document.querySelector(".unit-action-menu:popover-open")?.hidePopover(); } catch { /* No popover support. */ }
   root.replaceChildren(...(rows.length ? [h("section", { className: "library-card offen-card", "aria-labelledby": "planOffenTitle" },
     h("div", null, h("h4", { id: "planOffenTitle" }, "Offen")),
     h("div", "offen-list", rows.map((row) => h("a", { href: row.href },
@@ -3423,6 +3419,7 @@ function renderOffen(briefing) {
 function renderPlanned(trainingCalendar) {
   const root = $("#plannedCalendar");
   if (!root) return;
+  renderOffen(state.data?.briefing);
   if (trainingCalendar !== renderedCalendar) {
     resetOlderSessions();
     plannedSessionReads.clear();

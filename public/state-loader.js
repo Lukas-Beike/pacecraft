@@ -46,7 +46,7 @@ let viewCacheEpoch = 0;
 // calendar renders the bootstrap's planned list until the plan area arrives.
 let stateSnapshotFailedAreas = [];
 const AREA_SNAPSHOT_KEYS = {
-  plan: ["plans", "planned", "training_calendar", "planning_view", "planning_compliance", "weather", "parallel_cycling", "daily_planning_context", "planning"],
+  plan: ["plans", "planned", "training_calendar", "planning_view", "planning_compliance", "weather", "parallel_cycling", "daily_planning_context", "planning", "briefing"],
   weather: ["weather"],
   library: ["library", "library_next_cursor"],
   feedback: ["checkins", "local_feedback", "activity_feedback"],
@@ -174,11 +174,18 @@ function rememberViewCache(path, value, epoch) {
   }
 }
 
+// The Offen list (#4585) arrives with the plan, so its card renders in the same pass as the calendar and
+// never pushes it down afterwards. A failed read never fails the load: the card stays as it was.
+async function readPlan(query) {
+  const plan = api(`/api/plan${query}`);
+  const briefing = api("/api/briefing").catch(() => undefined);
+  const [read, offen] = [await plan, await briefing];
+  return offen === undefined ? read : { ...read, briefing: offen };
+}
+
 function loadStateRequests(areas, query) {
   const requests = [];
-  if (areas.has("plan")) requests.push(["plan", api(`/api/plan${query}`)]);
-  // The Offen list is read beside the plan, outside the areas: a failed read never fails the load (#4585).
-  if (areas.has("plan")) void globalThis.refreshOffen?.();
+  if (areas.has("plan")) requests.push(["plan", readPlan(query)]);
   if (areas.has("weather") && !areas.has("plan")) requests.push(["weather", api(`/api/weather${query}`)]);
   if (areas.has("library")) requests.push(["library", api("/api/library?limit=100")]);
   if (areas.has("performance")) requests.push(["performance", api("/api/performance")]);

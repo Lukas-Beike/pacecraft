@@ -1,13 +1,23 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const { test } = require("node:test");
 const { extractFunctions, fakeDocument, textOf } = require("./frontend-harness.cjs");
 
 // #4585: the "Offen" card on the calendar overview, from the briefing read.
-function offen(api = () => Promise.reject(new Error("offline"))) {
+function offen() {
   const document = fakeDocument();
+  const fakeQuery = document.querySelector;
+  const closed = [];
+  // The open "…" menu, when a test puts one there.
+  const menu = { open: false, hidePopover() { closed.push("menu"); } };
+  document.querySelector = (selector) => {
+    if (selector !== ".unit-action-menu:popover-open") return fakeQuery(selector);
+    return menu.open ? menu : null;
+  };
   const state = { sessionGeneration: 1 };
-  const context = extractFunctions("plan-views.js", ["OFFEN_ROWS", "offenRows", "offenSequence", "refreshOffen", "renderOffen"], { document, state, api, $: (selector) => document.querySelector(selector) });
-  return { context, state, root: document.querySelector("#planOffen") };
+  const context = extractFunctions("plan-views.js", ["OFFEN_ROWS", "offenRows", "renderedOffen", "renderOffen"], { document, state, $: (selector) => document.querySelector(selector) });
+  return { context, state, root: document.querySelector("#planOffen"), menu, closed };
 }
 
 // vm contexts have their own Array/Object prototypes; normalise before deep comparison.
@@ -69,22 +79,37 @@ test("the card lists the rows as links and leaves nothing behind without a row",
   assert.equal(root.children.length, 0);
 });
 
-test("the read shows the latest answer only and a failed read keeps the card", async () => {
-  const pending = [];
-  const { context, state, root } = offen((path) => { assert.equal(path, "/api/briefing"); return new Promise((resolve, reject) => pending.push({ resolve, reject })); });
-  const [first, second, third] = [context.refreshOffen(), context.refreshOffen(), context.refreshOffen()];
-  pending[2].resolve(briefing);
-  await third;
-  assert.equal(root.children[0].descendants().filter((node) => node.tag === "a").length, 7);
-  // An older answer arrives late, and a failed one: neither changes the card.
-  pending[0].resolve({ items: {} });
-  pending[1].reject(new Error("offline"));
-  await Promise.all([first, second]);
-  assert.equal(root.children[0].descendants().filter((node) => node.tag === "a").length, 7);
-  // After a new session the answer of the old one is dropped.
-  const last = context.refreshOffen();
-  state.sessionGeneration += 1;
-  pending[3].resolve({ items: {} });
-  await last;
-  assert.equal(root.children.length, 1);
+test("an unchanged answer leaves the card in place, a changed one replaces it", () => {
+  const { context, root } = offen();
+  context.renderOffen(briefing);
+  const card = root.children[0];
+  context.renderOffen(structuredClone(briefing));
+  assert.equal(root.children[0], card);
+  context.renderOffen({ items: { maintenance_due: open(2, "#more/equipment") } });
+  assert.notEqual(root.children[0], card);
+  assert.equal(root.children[0].descendants().filter((node) => node.tag === "a").length, 1);
+  // The answer is gone (a new session): the card goes with it.
+  context.renderOffen(undefined);
+  assert.equal(root.children.length, 0);
+});
+
+// A "…" menu is positioned once, under its button: a card that changes the calendar's position closes it.
+test("an open menu is closed when the card changes, and left alone when it does not", () => {
+  const { context, menu, closed } = offen();
+  context.renderOffen(briefing);
+  menu.open = true;
+  context.renderOffen(briefing);
+  assert.deepEqual(closed, []);
+  context.renderOffen({ items: {} });
+  assert.deepEqual(closed, ["menu"]);
+});
+
+// #4585: the briefing loads with the plan (state-loader.js), so the card is drawn in the pass of the calendar.
+test("the calendar draws the card first, in its own pass, and nothing else inserts it later", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "public", "plan-views.js"), "utf8");
+  const start = source.indexOf("function renderPlanned(trainingCalendar) {");
+  assert.ok(start > 0);
+  assert.match(source.slice(start, start + 200), /if \(!root\) return;\s+renderOffen\(state\.data\?\.briefing\);/);
+  assert.equal(source.match(/renderOffen\(/g).length, 2);
+  assert.doesNotMatch(source, /refreshOffen/);
 });
