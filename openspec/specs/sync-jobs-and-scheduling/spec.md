@@ -130,8 +130,8 @@ Every provider refresh SHALL write a refresh-history row with its trigger, statu
 - **WHEN** an operation was cancelled, held by a full resync, found the provider busy or was not configured
 - **THEN** its row is `skipped` and neither ends nor extends a failure streak.
 
-#### Scenario: A rate limit's wait is over
-- **WHEN** the latest non-skipped row is a `partial` run with the code `rate_limited` and its retry time has passed
+#### Scenario: A retry time has passed
+- **WHEN** the latest non-skipped row is a failed run, or a `partial` run a rate limit cut short, and the retry time it named has passed (a failure without a retry time is never queued this way)
 - **THEN** the scheduler queues the refresh at once, also when the provider's own due check (the Garmin change check) would wait for a change or noon.
 
 Evidence: `backend/sync/retry_hold.py:ProviderRetryHold`, `backend/sync/refresh.py:retry_at`, `backend/sync/refresh.py:finish_refresh_record`, `backend/sync/scheduler.py:DailySyncScheduler._schedule_provider`; `tests/test_provider_retry_hold.py`, `tests/test_sync_refresh.py`, `tests/test_daily_sync_scheduler.py:test_a_held_provider_gets_no_refresh_until_its_retry_is_due`, `tests/test_daily_sync_scheduler.py:test_a_rate_limited_run_whose_wait_is_over_is_queued_without_the_due_check`.
@@ -155,7 +155,7 @@ The system SHALL keep automatic provider windows distinct. Garmin SHALL initiall
 - **WHEN** a second Wahoo run starts while one holds the lock
 - **THEN** it returns `already_running`; only a waiting Coach refresh waits, up to 120 seconds, for the lock.
 
-Detailed contract: Garmin's slowly changing metric sources SHALL be reread when due, after a new activity, or when retry state requires it. Wahoo SHALL clamp its stored automatic period, including the all sentinel, to its maximum 90-day window.
+Detailed contract: Garmin's slowly changing metric sources and the reads only the SDK serves (training load, training status, daily status, load balance, readiness, the watch's upload time) SHALL be reread on the first current sync of a local day from 05:00, after a new activity, on the athlete's own refresh (manual or Coach), and for a failed source at its rate-limit step or, after another error, hourly at most three times a day; no other sync and no app start reads them, and none runs while a rate limit holds the account. Wahoo SHALL clamp its stored automatic period, including the all sentinel, to its maximum 90-day window.
 
 Evidence: `backend/sync/garmin.py:GarminPayloadService.automatic_sync_window`, `backend/providers/garmin.py:GarminCollectionOptions`, `backend/sync/wahoo_sync.py:sync_window_days`, `backend/sync/wahoo_sync.py:WahooSyncService.sync`, `backend/providers/wahoo_client.py:WahooClient.list_workouts`; `tests/test_sync_garmin_service.py:test_current_refresh_reads_daily_metrics_only_when_due`, `tests/test_sync_garmin_payload.py:test_sdk_only_source_that_stopped_advancing_does_not_freeze_the_window`, `tests/test_wahoo_sync.py:test_all_sentinel_and_zero_mean_the_descriptor_maximum`, `tests/test_wahoo_client.py`.
 

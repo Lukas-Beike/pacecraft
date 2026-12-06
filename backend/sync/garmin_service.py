@@ -21,6 +21,7 @@ from backend.providers import garmin as garmin_adapter
 from backend.providers import garmin_morning
 from backend.providers import http as provider_http
 from backend.providers.garmin import (
+    GARMIN_DAILY_METRIC_SOURCES,
     HISTORY_READ_DAYS,
     WEIGHT_READ_DAYS,
     ExternalCall,
@@ -76,6 +77,9 @@ from backend.sync.windows import split_date_windows
 GARMIN_AUTOMATIC_SYNC_DAYS = 2
 # An app start queues the full refresh only when the last success is older (#4765).
 STARTUP_REFRESH_AFTER = timedelta(hours=2)
+# Refreshes the athlete asks for read everything, SDK included (#4765); the
+# observer's trigger classes for the manual button and a Coach request.
+EXPLICIT_TRIGGERS = frozenset({"manual", "chat"})
 
 GARMIN_SYNC_LOCK = threading.Lock()
 
@@ -245,6 +249,21 @@ def _wellness_hooks(
     )
 
 
+def _sdk_read_wanted(reconcile: bool, retry_due: bool) -> bool:
+    """Whether this current refresh reads the daily metrics and the SDK-only reads
+    (#4765): the day's first one, a retry, and the athlete's own (manual or Coach);
+    an app start never starts it."""
+    trigger = _trigger()
+    if trigger == "startup":
+        return False
+    return reconcile or retry_due or trigger in EXPLICIT_TRIGGERS
+
+
+def _trigger() -> str | None:
+    """The observer's trigger class of the running operation."""
+    return (operation_context() or {}).get("trigger")
+
+
 def _garmin_tokenstore_present(config: Config, garmin_tokens: Any | None) -> bool:
     if garmin_tokens is not None:
         return garmin_tokens.connected()
@@ -404,7 +423,25 @@ class GarminRemoteReader:
             # when a later request fails.
             _persist_garmin_tokens(self._garmin_tokens, client, login_argument)
         self._raise_if_cancelled(cancel_event)
+        if "daily_metrics_on" in payload["provider_sync"] and self._sdk_unavailable(
+            client
+        ):
+            # The SDK login failed or needs MFA: the SDK-only reads did not happen.
+            # They are retried like a failed source, hourly at most three times a day;
+            # the Personal API's daily reads stay done (#4765).
+            payload["provider_sync"].update(
+                daily_metrics_retry=list(GARMIN_DAILY_METRIC_SOURCES[:5]),
+                daily_metrics_retry_other=True,
+            )
         return payload, windows
+
+    def _sdk_unavailable(self, client: Any) -> bool:
+        """Whether an SDK login is set up but this run's client has no SDK."""
+        return (
+            isinstance(client, GarminTransportClient)
+            and client.sdk is None
+            and self._sdk_configured()
+        )
 
     def fetch_activity_details(
         self,
@@ -1519,6 +1556,10 @@ class GarminSyncService:
             self._activity_detail_retry_due and self._activity_detail_retry_due()
         )
 
+    def daily_metrics_retry_due(self) -> bool:
+        """Whether a daily source that failed is read again now (#4765)."""
+        return bool(self._payload_service.daily_metrics_retry_due())
+
     def running(self) -> bool:
         return self._coordination.running()
 
@@ -1660,13 +1701,19 @@ class GarminSyncService:
         # The first current refresh of a local day, whoever starts it, reconciles
         # the recent window and reads the slowly changing metrics. Later runs read
         # them after a new activity or a failed source; historical windows never.
-        reconcile = end_date is None and self._payload_service.daily_metrics_due()
+        # The SDK-only reads follow the same rule, and the athlete's own refresh
+        # (manual or Coach) reads them too (#4765).
+        # An app start neither widens the window nor reads the daily metrics: it would
+        # do the day's work twice (Gitar on #4772).
+        reconcile = (
+            end_date is None
+            and _trigger() != "startup"
+            and self._payload_service.daily_metrics_due()
+        )
         if reconcile:
             days = max(days, GARMIN_RECONCILIATION_DAYS)
-        daily_metrics = (
-            end_date is not None
-            or reconcile
-            or self._payload_service.daily_metrics_retry_due()
+        daily_metrics = end_date is not None or _sdk_read_wanted(
+            reconcile, self._payload_service.daily_metrics_retry_due()
         )
         payload, windows, source, historical_cursor = self._source.read(
             days,

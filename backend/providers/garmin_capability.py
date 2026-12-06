@@ -126,6 +126,14 @@ class RateLimitGate:
         self._recorded: list[BaseException] = []
         self._cleared: set[str] = set()
 
+    def holding(self, allowed: Callable[[str], bool] | None) -> Callable[[str], bool]:
+        """``allowed`` extended so no read starts while a rate limit holds the run."""
+
+        def check(source: str) -> bool:
+            return not self.waiting and (allowed is None or allowed(source))
+
+        return check
+
     def failure(self, source: str, error: BaseException) -> None:
         """Hook for reads with a capability: a rate limit starts the wait."""
         if capability_failure_class(error) == RATE_LIMITED:

@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
-from backend.sync.refresh import RATE_LIMITED_CODE, waits_for_retry
+from backend.sync.refresh import waits_for_retry
 
 # A failure only the athlete can fix; no automatic retry is scheduled for it.
 ATHLETE_ACTION_ERROR_CODES: Final = frozenset({"auth_required"})
@@ -58,16 +58,17 @@ class ProviderRetryHold:
         return self._any_latest(provider, self._row_holds)
 
     def retry_due(self, provider: str) -> bool:
-        """Return whether the provider's latest refresh was a rate-limited partial
-        run whose wait is over: it is queued again at once, whatever else decides
-        its schedule, as the refresh announced its next attempt (#4766)."""
+        """Return whether the provider's latest refresh failed, or a rate limit cut it
+        short, and the retry time it named has passed: it is queued again at once,
+        whatever else decides its schedule (#4766, #4765). A failure without a retry
+        time (an athlete action, a wrong configuration) is never due."""
 
         def due(
             db: Any, provider: str, row: Mapping[str, Any], current: datetime
         ) -> bool:
             return (
-                row["status"] == "partial"
-                and row["error_code"] == RATE_LIMITED_CODE
+                waits_for_retry(row["status"], row["error_code"])
+                and _parse(row["next_retry_at"]) is not None
                 and not self._row_holds(db, provider, row, current)
             )
 
