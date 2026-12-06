@@ -348,6 +348,32 @@ function providerAttentionDetail(entries, labels) {
   return labels.length === 1 ? `${labels[0]} benötigt manuelles Eingreifen.` : `${labels.length} Anbindungen benötigen manuelles Eingreifen.`;
 }
 
+// "Ausblenden" hides the banner on this device for 4 hours (#4736). It covers the problems shown when it was
+// given: provider, error code and state; another or an additional problem shows the banner again.
+const PROVIDER_ACK_KEY = "pacecraft.providerAttentionAck";
+const PROVIDER_ACK_MS = 4 * 60 * 60 * 1000;
+
+// Pure: the problem set an acknowledgement covers.
+function providerAttentionSignature(entries) {
+  return [...new Set(entries.map((entry) => [entry.provider, entry.error_code || "", entry.state || ""].join(":")))].sort().join("|");
+}
+
+// Pure: whether a stored acknowledgement still hides exactly these problems.
+function providerAckHides(ack, signature, now = Date.now()) {
+  return Boolean(ack) && ack.signature === signature && Number(ack.until) > now;
+}
+
+function readProviderAck() {
+  try { return JSON.parse(localStorage.getItem(PROVIDER_ACK_KEY) || "null"); } catch { return null; }
+}
+
+function writeProviderAck(signature) {
+  try {
+    if (signature) localStorage.setItem(PROVIDER_ACK_KEY, JSON.stringify({ signature, until: Date.now() + PROVIDER_ACK_MS }));
+    else localStorage.removeItem(PROVIDER_ACK_KEY);
+  } catch { /* Without storage the banner shows again on the next load. */ }
+}
+
 function renderProviderAttention(data) {
   const providers = (Array.isArray(data.provider_freshness) ? data.provider_freshness : [])
     .filter(providerRequiresManualAttention);
@@ -363,12 +389,18 @@ function renderProviderAttention(data) {
     const hardError = others.some((entry) => entry.state === "error"
       || ["auth_required", "invalid_configuration"].includes(entry.error_code));
     const ids = [...new Set(others.map((entry) => entry.provider))];
-    provider = {
+    const signature = providerAttentionSignature(others);
+    provider = providerAckHides(readProviderAck(), signature) ? null : {
       level: hardError ? "critical" : "warning",
       title: "Anbindung benötigt Aufmerksamkeit",
       detail: providerAttentionDetail(others, labels),
       action: ids.length === 1 ? { ...connections, connection: ids[0] } : connections,
+      dismissLabel: "Ausblenden für 4 Stunden",
+      dismiss: () => { writeProviderAck(signature); renderProviderAttention(data); },
     };
+  } else if (Array.isArray(data.provider_freshness)) {
+    // A problem that is gone and comes back later shows normally.
+    writeProviderAck(null);
   }
   updateStatusSources({
     provider,

@@ -102,3 +102,22 @@ test("an active maintenance mode becomes a critical notice and ends with it", ()
   assert.match(updates[0].detail, /Änderungen sind vorübergehend pausiert/);
   assert.deepEqual(updates.slice(1), [null, null]);
 });
+
+const ack = (signature, until) => ({ signature, until });
+
+test("an acknowledgement hides exactly the problems it was given for, until it expires (#4736)", () => {
+  const { providerAttentionSignature, providerAckHides } = extractFunctions("sync-status.js", ["providerAttentionSignature", "providerAckHides"]);
+  const garmin = { provider: "garmin", error_code: "rate_limited", state: "error" };
+  const wahoo = { provider: "wahoo", error_code: "auth_required", state: "error" };
+  const signature = providerAttentionSignature([garmin]);
+  const now = 1_000_000;
+  assert.equal(providerAckHides(ack(signature, now + 1), signature, now), true);
+  // A new or additional problem, or another code or state, shows the banner again at once.
+  assert.equal(providerAckHides(ack(signature, now + 1), providerAttentionSignature([garmin, wahoo]), now), false);
+  assert.equal(providerAckHides(ack(signature, now + 1), providerAttentionSignature([{ ...garmin, state: "stale" }]), now), false);
+  assert.equal(providerAckHides(ack(signature, now + 1), providerAttentionSignature([{ ...garmin, error_code: "auth_required" }]), now), false);
+  // An expired or missing acknowledgement hides nothing; the order of the problems does not matter.
+  assert.equal(providerAckHides(ack(signature, now), signature, now), false);
+  assert.equal(providerAckHides(null, signature, now), false);
+  assert.equal(providerAttentionSignature([garmin, wahoo]), providerAttentionSignature([wahoo, garmin]));
+});
