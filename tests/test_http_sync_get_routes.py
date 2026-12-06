@@ -256,23 +256,31 @@ class SyncGetRoutesTests(unittest.TestCase):
         self.activities.detail.side_effect = lambda *_a, **_k: {
             "session": {"activity_id": "a1"}
         }
+        # The calendar's plain read never builds the report; only the details ask for it.
         handler = FakeHandler()
         dispatch_route(routes, handler, "/api/activities/a1")
+        tool.session_report.assert_not_called()
+        self.assertNotIn(
+            "session_report", cast(dict[str, Any], handler.responses[0][1])
+        )
+        asked = "/api/activities/a1?include=session_report"
+        handler = FakeHandler(asked)
+        dispatch_route(routes, handler, asked)
         tool.session_report.assert_called_once_with("a1")
         self.assertEqual(
             {"method": "session-report-v1", "checks": []},
             cast(dict[str, Any], handler.responses[0][1])["session_report"],
         )
         tool.session_report.return_value = None
-        handler = FakeHandler()
-        dispatch_route(routes, handler, "/api/activities/a1")
+        handler = FakeHandler(asked)
+        dispatch_route(routes, handler, asked)
         self.assertNotIn(
             "session_report", cast(dict[str, Any], handler.responses[0][1])
         )
         tool.session_report.side_effect = RuntimeError("read")
-        handler = FakeHandler()
+        handler = FakeHandler(asked)
         with self.assertLogs("intervals_coach", "WARNING") as logs:
-            dispatch_route(routes, handler, "/api/activities/a1")
+            dispatch_route(routes, handler, asked)
         self.assertEqual(200, handler.responses[0][0])
         self.assertNotIn(
             "session_report", cast(dict[str, Any], handler.responses[0][1])

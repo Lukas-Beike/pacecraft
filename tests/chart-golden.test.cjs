@@ -122,7 +122,7 @@ test("the activity analysis panel keeps its rendered tree: channel charts with p
   const panel = new FakeElement("div");
   await context.ActivityAnalysis.loadPanel(panel, { activity_id: "a1", sport: "run" });
   await new Promise(setImmediate);
-  assert.deepEqual(reads, ["/api/activities/a1", "/api/analysis/running-dynamics?activity_id=a1"]);
+  assert.deepEqual(reads, ["/api/activities/a1?include=session_report", "/api/analysis/running-dynamics?activity_id=a1"]);
   expectGolden("activity-analysis", panel);
 });
 
@@ -145,6 +145,27 @@ test("the activity details dialog keeps its rendered tree: the inline view's pan
   // The inline view's panel loads after the document (#4221).
   await new Promise((resolve) => setTimeout(resolve, 0));
   expectGolden("activity-details", context.document.body.children[0]);
+});
+
+test("a wide development chart uses up to 800 px and its entries share one info icon at the heading (#4604)", () => {
+  const read = (innerWidth, options) => {
+    const context = chartContext(innerWidth);
+    extractFunctions("views.js", ["dateFromKey", "localDateKey", "addDateKey"], context);
+    loadPublicScript("analysis.js", context);
+    const first = { label: "FTP", color: 0, cadenceDays: 7, points: [{ date: "2026-10-05", value: 250 }, { date: "2026-10-19", value: 255 }] };
+    const second = { label: "LT1", color: 1, cadenceDays: 7, points: [{ date: "2026-10-05", value: 220 }, { date: "2026-10-19", value: 225 }] };
+    return serialize(context.analysisChart("Leistungsschwelle", [first, second], "W", "2026-10-05", "2026-10-19", "Hinweis.", { calendarWeeks: true, ...options }));
+  };
+  const wide = read(1440, { wide: true });
+  assert.match(wide, /viewBox="0 0 800 200"/);
+  assert.match(wide, /data-wide-plot="true"/);
+  assert.match(wide, /class="analysis-chart-legend is-merged"/);
+  assert.equal([...wide.matchAll(/aria-label="Leistungsschwelle: Informationen"/g)].length, 1);
+  assert.doesNotMatch(wide, /Erklärung zu /, "the entries are plain labels");
+  // Without the option, and below the desktop width, the chart is as before.
+  assert.match(read(1440, {}), /viewBox="0 0 460 200"/);
+  assert.match(read(1440, {}), /Erklärung zu FTP/);
+  assert.match(read(900, { wide: true }), /viewBox="0 0 680 200"/);
 });
 
 test("a series without a drawn line leaves the legend and the axis; the table shows an empty cell without a date (#3928)", () => {

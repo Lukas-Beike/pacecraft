@@ -185,7 +185,7 @@ The system SHALL expose the Coach's static coaching knowledge over MCP as prompt
 
 #### Scenario: Skills extension
 - **WHEN** a client calls `skills/list`, `skills/get` or `resources/read` for a `skill://` URI
-- **THEN** it gets the skills `session-analysis`, `week-planning`, `meal-logging`, `morning-checkin`, `progress-review` and `week-adjustment`, each a SKILL.md with `name` and `description` frontmatter plus `coach-rules.md`, every file listed with its `sha256:` digest and byte size and built from the Coach's own texts; an unknown URI answers `-32602`, and no skill changes a guard
+- **THEN** it gets the skills `session-analysis`, `week-planning`, `meal-logging`, `morning-checkin`, `progress-review`, `week-adjustment` and `threshold-estimates` ("Schwellen aus Einheiten"), each a SKILL.md with `name` and `description` frontmatter plus `coach-rules.md`, every file listed with its `sha256:` digest and byte size and built from the Coach's own texts; an unknown URI answers `-32602`, and no skill changes a guard
 
 #### Scenario: No athlete data
 - **WHEN** the coaching texts are built for a seeded athlete
@@ -213,6 +213,10 @@ The system SHALL let an MCP client analyse sessions, read nutrition and read pla
 - **WHEN** a `read` credential reads planning
 - **THEN** it gets the planned units, the library, the training plans, the competitions, the profile and the planning brief
 
+#### Scenario: Threshold estimates read (#4673)
+- **WHEN** a client calls `read_threshold_estimates` with `weeks` 6, 8 (default) or 12
+- **THEN** every scope that reads gets the rows of `GET /api/thresholds/estimates` for that window unchanged, any other `weeks` answers 400, and nothing is stored
+
 #### Scenario: Meal logging
 - **WHEN** a `full` credential logs or edits a meal within the budgets
 - **THEN** it may look up foods within 30 calls per hour, the entry is saved with its receipt, and a delete of a product is denied; an entry or template is removed only as MD19 names it
@@ -230,6 +234,7 @@ Evidence:
 - `backend/coach/tool_specs.py:MCP_SCOPES`
 - `tests/test_mcp.py:SurfaceTests.test_read_scope_lists_the_coach_schemas_plus_the_playbook_tool`
 - `tests/test_mcp_writes.py:McpWriteTests`
+- `backend/coach/read_tools.py:CoachReadToolService.execute`, `tests/test_second_threshold_estimate.py:ThresholdEstimatesTests.test_the_read_tool_returns_the_estimates_of_the_window_unchanged`
 
 ### Requirement: MD4 Guard tiers over MCP
 The system SHALL check every MCP write with the Coach write gate under an authority marked `mcp_origin` with `athlete_started` false, no remote request and no classifier, admitting offered local writes and the #3403/#3559 body push (athlete decision 2026-11-30); deletes, archives, whole-plan and bulk writes, remote writes or syncs, approvals and illness overrides beyond what `MCP_FULL_ALLOWED`, `MCP_FULL_DELETES` and `MCP_FULL_ILLNESS_ACTIONS` name (MD14, MD15, MD19) SHALL be denied.
@@ -485,7 +490,7 @@ Evidence:
 - `tests/test_mcp.py:ResultSizeTests.test_a_session_analysis_reads_every_fact_under_the_cap`
 
 ### Requirement: MD17 MCP-native skills and coaching texts
-The system SHALL serve the skills as version 9 (`metadata.version` in the frontmatter, each file with its sha256 digest), each starting with its context pack, and SHALL keep the skills, prompts and playbooks free of tools MCP does not offer and of the in-app envelope: a Coach rule naming such a tool is left out, or reworded where it still holds over MCP (#4401).
+The system SHALL serve the skills as version 10 (`metadata.version` in the frontmatter, each file with its sha256 digest), each starting with its context pack (`threshold-estimates`: its read tool), and SHALL keep the skills, prompts and playbooks free of tools MCP does not offer and of the in-app envelope: a Coach rule naming such a tool is left out, or reworded where it still holds over MCP (#4401).
 
 #### Scenario: Offered tools only
 - **WHEN** any skill file, prompt or playbook text is read over MCP
@@ -497,7 +502,7 @@ The system SHALL serve the skills as version 9 (`metadata.version` in the frontm
 
 #### Scenario: Pack first
 - **WHEN** a client reads a skill's SKILL.md
-- **THEN** it starts with `read_context_pack` and that skill's task, and the frontmatter carries the current skill version (9)
+- **THEN** it starts with `read_context_pack` and that skill's task (`threshold-estimates`: with its method, whose first step is `read_threshold_estimates`), and the frontmatter carries the current skill version (10)
 
 #### Scenario: Rule kept in MCP wording
 - **WHEN** a playbook rule asks the athlete via the in-app clarification tool

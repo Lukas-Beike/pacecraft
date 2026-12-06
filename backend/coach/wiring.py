@@ -53,12 +53,13 @@ from backend.coach.proposal_read import (
     CoachProposalConfirmationService,
     CoachProposalReadService,
 )
-from backend.coach.read_tools import CoachReadToolService
+from backend.coach.read_tools import CoachReadToolService, DerivedReads
 from backend.coach.request_payload import CoachRequestPayloadService
 from backend.coach.response_transport import CoachResponseTransport
 from backend.db.repositories import ChatRepository
 from backend.history.wiring import HistoryServices
 from backend.performance.canonical_inputs import CanonicalPerformanceSource
+from backend.performance.wiring import threshold_estimates_reader
 from backend.planning.compact_activities import ActivitySummarySource
 from backend.planning.wiring import PlanGuardServices
 from backend.runtime import clock as runtime_clock
@@ -419,7 +420,10 @@ def build_coach_read_tools(
             ctx.nutrition.diary_service,
             ctx.nutrition.meal_library_service,
             ctx.coach_context.structured_context_service,
-            energy_view=ctx.nutrition.energy_view,
+            derived=DerivedReads(
+                energy_view=ctx.nutrition.energy_view,
+                threshold_estimates=threshold_estimates_reader(ctx),
+            ),
         )
 
     return CoachReadToolServices(read_service, activity_read_service)

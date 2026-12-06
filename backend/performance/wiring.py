@@ -29,7 +29,7 @@ from backend.athlete.equipment_history import equipment_history_records
 from backend.athlete.first_threshold_store import FirstThresholdStore
 from backend.athlete.profile import ProfileService
 from backend.athlete.skinfolds import SkinfoldService
-from backend.athlete.threshold_change import ThresholdChange
+from backend.athlete.threshold_change import ThresholdChange, threshold_span
 from backend.athlete.zones import ZoneConfigurationService
 from backend.canonical.activity_summary import ActivitySummary
 from backend.canonical.validation import HEART_RATE_BOUNDS
@@ -160,6 +160,17 @@ def build_performance(
                 block_review=BlockReviewSource(
                     review=block_review,
                     last_test=last_completed_test,
+                    thresholds=lambda start, end: threshold_span(
+                        ctx.athlete.first_thresholds().dated(),
+                        lambda sport, day: (
+                            None
+                            if ctx.run_lthr is None
+                            else ctx.run_lthr.zones_on(sport, day)
+                        ),
+                        start,
+                        end,
+                        ctx.athlete.zones().configurations(),
+                    ),
                 ),
                 strength_sides=strength_sides,
                 training_model=lambda: str(
@@ -526,3 +537,26 @@ def build_activity_reads(
         )
 
     return ActivityReadServices(activity_read)
+
+
+def threshold_estimates_reader(ctx: AppContext) -> Callable[[], ThresholdEstimates]:
+    """Fresh LT1/LT2 estimates over one window (#4518); the GET route and the
+    Coach and MCP read tool share it. The owners the context gets last are read
+    on each call."""
+
+    def lt1_in_effect() -> Mapping[str, Mapping[str, Any]]:
+        # A pending or unavailable state has no thresholds yet: none.
+        state = ctx.public_state.performance_state_service().performance_state()
+        thresholds = state.get("performance", {}).get("thresholds") or {}
+        return thresholds.get("first_thresholds") or {}
+
+    def estimates() -> ThresholdEstimates:
+        return ctx.athlete.threshold_estimates(
+            ctx.performance.curve_records,
+            lambda first, last: ctx.activity_reads.activity_read().step_tests_between(
+                first, last, ctx.clock.now().date()
+            ),
+            lt1_in_effect,
+        )
+
+    return estimates

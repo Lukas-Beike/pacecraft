@@ -450,6 +450,7 @@ every named number the code fixes. A test fails when it is out of date.
 | `LT1_NOT_REACHED` | `'α1 blieb über 0,75. Die Stufen waren nicht schnell genug.'` | `backend/performance/step_test.py` |  |
 | `LT2_NOT_REACHED` | `'α1 blieb über 0,5. Die letzten Stufen waren nicht schnell genug oder wurden abgebrochen.'` | `backend/performance/step_test.py` |  |
 | `NO_CROSSING` | `'keine klare Kreuzung'` | `backend/performance/step_test.py` |  |
+| `DEFAULT_WEEKS` | `8` | `backend/performance/threshold_estimates.py` | The window length read when a request names none. |
 | `DFA` | `'dfa_alpha1'` | `backend/performance/threshold_estimates.py` |  |
 | `STEADY` | `'steady_sessions'` | `backend/performance/threshold_estimates.py` |  |
 | `NO_LT1` | `'keine erste Schwelle bekannt'` | `backend/performance/threshold_estimates.py` |  |

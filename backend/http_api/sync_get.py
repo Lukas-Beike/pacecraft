@@ -82,7 +82,8 @@ class SyncGetRoutes:
 
         Request: path `id`, URL-decoded: the local session id (`act_...`) or the
         provider activity id of one of the session's records, as long as it
-        names one session; no body.
+        names one session; query `include=session_report` (the session
+        details ask for it) adds the report; no body.
 
         Response: 200 with `ok`, the document (`contract`, `session`, `metrics`,
         `streams`, `laps`, `workout_steps`, `device_zones`, `zones`,
@@ -94,7 +95,7 @@ class SyncGetRoutes:
         and `quality`, or `not_reached`/`unknown` with `reason`; `stages`,
         `analysable_stages`, `artifact_share_pct`, `source`, `method`; `status` `no_rr`
         without a stored DFA-α1 window series),
-        `session_report` for a run or ride the report covers (#4606: the
+        `session_report` when asked for, for a run or ride the report covers (#4606: the
         report `get_activity_details` returns, built by the same code: `checks`
         each with `id`, `title`, `value`, `unit`, `rule`, `threshold`, `measure` (the number the threshold judges), `basis`
         `personal`, `plan` or `fixed`, `verdict` `ok`, `notable`, `unknown` or
@@ -142,7 +143,9 @@ class SyncGetRoutes:
         # Performance validation belongs to the Coach's complete context.
         payload.pop("activity_validation", None)
         session_id = (payload.get("session") or {}).get("activity_id")
-        report = self._report(session_id)
+        # Only the session details ask for the report; the calendar's many reads skip its build.
+        asked = "session_report" in request.query.get("include", [])
+        report = self._report(session_id) if asked else None
         if report is not None:
             payload["session_report"] = report
         if self._session_corrections is not None and session_id:

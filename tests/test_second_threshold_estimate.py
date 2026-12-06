@@ -1872,6 +1872,37 @@ class ThresholdEstimatesTests(unittest.TestCase):
         self.estimates().read(12)
         self.assertEqual(self.seen["lt2"], 84)
 
+    def test_the_read_tool_returns_the_estimates_of_the_window_unchanged(self) -> None:
+        from backend.coach.read_tools import CoachReadToolService, DerivedReads
+
+        tools = CoachReadToolService(
+            Mock(),
+            Mock(),
+            Mock(),
+            Mock(),
+            Mock(),
+            Mock(),
+            Mock(),
+            Mock(),
+            366,
+            derived=DerivedReads(threshold_estimates=self.estimates),
+        )
+        for arguments, weeks in (
+            ({"weeks": 6}, 6),
+            ({"weeks": 8}, 8),
+            ({"weeks": 12}, 12),
+            ({}, 8),
+        ):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(
+                    tools.execute("read_threshold_estimates", arguments),
+                    {"ok": True, **self.estimates().read(weeks)},
+                )
+        for other in (7, 52, "8", None):
+            with self.subTest(weeks=other), self.assertRaises(AppError) as raised:
+                tools.execute("read_threshold_estimates", {"weeks": other})
+            self.assertEqual(raised.exception.status, 400)
+
     def test_the_run_lt1_rows_with_their_adoption_bodies(self) -> None:
         stored = (
             142.0,

@@ -1,6 +1,6 @@
 """Run the local checks for a change: affected tests, compile, quality, JS tests.
 
-    python scripts/check_changed.py [--base origin/develop] [--js] [--fix-format]
+    python scripts/check_changed.py [--base origin/develop] [--js] [--fix-format | --format-only | --guards]
         [--tests-since SHA]
 
 A full-suite fallback of the test selection is named and left to CI, which
@@ -12,7 +12,11 @@ compile and quality always cover the whole tree (#3813).
 
 --fix-format first formats the changed Python files with the ratchet's Ruff and
 names them, then the steps run as without it; unchanged files, baselined
-ones included, are never touched (#3382).
+ones included, are never touched (#3382). --format-only does the same
+formatting and stops: no test, compile or quality step, for a host under load
+(#4705). --guards runs only the cheap repository-wide guards and the
+generated-documents check (a stale document is rewritten and named), whatever
+changed, for the same host (#4714).
 A changed file with a format baseline entry is formatted only in its changed
 lines, so its diff and its baseline entry stay as they are (#3526).
 Every step runs even after a failure; stderr names each step, the format
@@ -68,6 +72,19 @@ DOCKER_DOWN = re.compile(
     r"Cannot connect to the Docker daemon|error during connect"
     r"|failed to connect to the docker API",
     re.IGNORECASE,
+)
+# The cheap repository-wide guards `--guards` runs (#4714): the pre-push hook's
+# architecture guards, the repository-wide checks and the frontend design tokens.
+GUARD_MODULES = (
+    "test_provider_coupling_guard",
+    "test_backend_layer_contracts",
+    "test_layering_contracts",
+    "test_server_composition_architecture",
+    "test_server_module_architecture",
+    "test_server_ownership_architecture",
+    "test_line_endings",
+    "test_ai_docs_contract",
+    "test_css_design_tokens",
 )
 TAIL_LINES = 20
 # The unittest lines that name a failed test; they sit far above the tail.
@@ -314,6 +331,31 @@ def build_steps(
     return steps
 
 
+def guard_steps() -> list[tuple[str, list[str]]]:
+    """The generated-documents check, which rewrites a stale document in place and
+    fails naming it, and the cross-cutting guard modules, about a minute together."""
+    python = sys.executable
+    modules = [arg for name in GUARD_MODULES for arg in ("--module", name)]
+    return [
+        ("docs", [python, "scripts/regenerate_docs.py", "--check", str(ROOT)]),
+        ("guards", [python, "tests/run_tests.py", *modules]),
+    ]
+
+
+def run_alone(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    """--format-only and --guards: no test selection, so no other mode flag."""
+    flags = (args.format_only, args.guards, args.fix_format, args.js, args.full)
+    if sum(flags) > 1 or args.tests_since:
+        parser.error("--format-only and --guards run alone (or with --base)")
+    if args.guards:
+        return run_steps(guard_steps())
+    try:
+        return format_step(args.base)
+    except CliError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
 def since_green_run(sha: str, root: Path = ROOT) -> None:
     """Refuse a --tests-since commit this branch was not built on, or HEAD
     itself: after a rebase the earlier green run tested other develop code, and
@@ -345,6 +387,12 @@ def main(argv: list[str] | None = None) -> int:
         help="first format the changed Python files, and only those (#3382)",
     )
     parser.add_argument(
+        "--format-only",
+        action="store_true",
+        help="format the changed Python files like --fix-format, then stop: "
+        "no tests, compile or quality step (#4705)",
+    )
+    parser.add_argument(
         "--tests-since",
         metavar="SHA",
         help="select tests from SHA...HEAD only: the head of a green full run of "
@@ -355,7 +403,15 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="run the full suite when the selector falls back to it (#3924)",
     )
+    parser.add_argument(
+        "--guards",
+        action="store_true",
+        help="run only the cheap repository-wide guards and the generated-documents "
+        "check, whatever changed (#4714)",
+    )
     args = parser.parse_args(argv)
+    if args.format_only or args.guards:
+        return run_alone(parser, args)
     try:
         if args.tests_since:
             since_green_run(args.tests_since)

@@ -628,6 +628,17 @@ def build_structured_tool_schemas(
             "Read the metadata of the locally stored training plans with their IDs. Use it when the athlete asks about existing plans or a plan ID is needed for update_training_plan. Read-only.",
         ),
         _canonical_coach_tool(
+            "read_threshold_estimates",
+            "Read the LT1 and LT2 estimates per sport and method that the athlete's own sessions give over one window, with the value in effect. Read-only; never compute a threshold yourself.",
+            {
+                "weeks": {
+                    "type": "integer",
+                    "enum": [6, 8, 12],
+                    "description": "Window length in weeks; default 8, 6 or 12 only when the athlete names it.",
+                }
+            },
+        ),
+        _canonical_coach_tool(
             "stage_training_plan",
             "Store a complete local training-plan draft. Include only future workouts, no rest-day placeholders or already completed activities. Respect existing calendar conflicts. Correct rejected arguments before committing. Never writes remotely.",
             {

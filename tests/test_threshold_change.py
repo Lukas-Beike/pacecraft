@@ -27,9 +27,18 @@ from backend.activities.zone_settings import (
     ZoneSettings,
     effective_zone_configuration,
 )
-from backend.athlete.first_threshold_store import FirstThresholdStore
+from backend.athlete.first_threshold_store import (
+    DatedFirstThresholds,
+    FirstThreshold,
+    FirstThresholdStore,
+)
 from backend.athlete.profile import ProfileService
-from backend.athlete.threshold_change import ThresholdChange, lt1_hint, scaled_limits
+from backend.athlete.threshold_change import (
+    ThresholdChange,
+    lt1_hint,
+    scaled_limits,
+    threshold_span,
+)
 from backend.athlete.zones import ZoneConfigurationService
 from backend.canonical.first_threshold import ORIGIN_ESTIMATED, ORIGIN_MEASURED
 from backend.canonical.vocabulary import (
@@ -525,6 +534,78 @@ class ThresholdChangeTests(unittest.TestCase):
         self.assertEqual(
             "LT1 bleibt 125 bpm, jetzt 73 % der LT2 – prüfen?",
             lt1_hint(125.0, 170.0, 171.0),
+        )
+
+    def test_the_span_names_each_value_on_both_days(self) -> None:
+        output_zone = {
+            "maximum": None,
+            "resting": None,
+            "limits": None,
+            "percent_limits": (75.0, 90.0, 100.0, 105.0, 120.0),
+            "percent_basis": ZonePercentBasis.THRESHOLD,
+        }
+        # #4674: the run LT1 rose from 142 to 145 bpm on 2026-11-10, the run
+        # LT2 from 168 to 172 bpm and 4:20 to 4:16 /km (1000 / 3.906 m/s =
+        # 256 s/km), the FTP stayed 250 W; the ride has no LT1 of its own.
+        lt1 = DatedFirstThresholds(
+            [
+                (Sport.RUN, FirstThreshold(142.0, ORIGIN_MEASURED, date(2026, 10, 1))),
+                (Sport.RUN, FirstThreshold(145.0, ORIGIN_MEASURED, date(2026, 11, 10))),
+            ]
+        )
+        start, end = date(2026, 11, 2), date(2026, 11, 29)
+        zones = {
+            (Sport.RUN, start): ZoneSettings(lthr=168, threshold_pace=1000 / 260),
+            (Sport.RUN, end): ZoneSettings(lthr=172, threshold_pace=3.906),
+            (Sport.RIDE, start): ZoneSettings(ftp=250, lthr=165),
+            (Sport.RIDE, end): ZoneSettings(ftp=250, lthr=165),
+        }
+        # The run's HR set from 2026-11-10 and pace set from 2026-11-20 lie in
+        # the block; one on its first day or before it does not, and a ride HR
+        # set from 2026-11-15 that kept 165 bpm names no change (Gitar, #4709).
+        configurations = [
+            zone_configuration(
+                sport=Sport.RIDE, valid_from=date(2026, 11, 15), threshold=165.0
+            ),
+            zone_configuration(valid_from=date(2026, 11, 10)),
+            zone_configuration(
+                metric=ZoneConfigurationMetric.PACE,
+                valid_from=date(2026, 11, 20),
+                **output_zone,
+                threshold=3.906,
+            ),
+            zone_configuration(valid_from=start),
+            zone_configuration(
+                sport=Sport.RIDE,
+                metric=ZoneConfigurationMetric.POWER,
+                valid_from=date(2026, 10, 1),
+                **output_zone,
+                threshold=250.0,
+            ),
+        ]
+        span = threshold_span(
+            lt1, lambda sport, day: zones[(sport, day)], start, end, configurations
+        )
+        self.assertEqual(
+            {
+                "run": {
+                    "lt1_hr": {"start": 142, "end": 145, "changed_on": "2026-11-10"},
+                    "lt2_hr": {"start": 168, "end": 172, "changed_on": "2026-11-10"},
+                    "lt2_pace": {"start": 260, "end": 256, "changed_on": "2026-11-20"},
+                },
+                "ride": {
+                    "lt1_hr": {"start": None, "end": None, "changed_on": None},
+                    "lt2_hr": {"start": 165, "end": 165, "changed_on": None},
+                    "ftp": {"start": 250, "end": 250, "changed_on": None},
+                },
+            },
+            span,
+        )
+        # Without resolved thresholds the values are unknown.
+        empty = threshold_span(DatedFirstThresholds(), lambda *_: None, start, end)
+        self.assertEqual(
+            {"start": None, "end": None, "changed_on": None},
+            empty["run"]["lt2_pace"],
         )
 
     def test_the_export_note_needs_a_consented_changed_field(self) -> None:

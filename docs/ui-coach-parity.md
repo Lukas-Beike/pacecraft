@@ -41,6 +41,7 @@ that added a row conflicted on it (#4092).
 | Zones | Remove a local zone configuration | Zonen & Schwellen `PUT /api/zones/remove` | `delete_zones` | delete confirmation, undo | UI only | |
 | Zones | Adopt the first-threshold estimate | Zonen & Schwellen `POST /api/profile/first-threshold/adopt` | `save_zones` (`adopt_first_threshold`) | receipt, undo; replacing a measured value needs a confirmed request (over MCP it stays in the UI) | both | |
 | Zones | Adopt an LT2 estimate | Zonen & Schwellen `POST /api/zones/lt2/adopt` | `save_zones` (`adopt_lt2`) | receipt, undo; replacing an entered value needs a confirmed request (over MCP it stays in the UI) | both | |
+| Zones | Read the LT1 and LT2 estimates of a window of 6, 8 or 12 weeks (#4518) | Zonen & Schwellen "Aus Einheiten schätzen" `GET /api/thresholds/estimates` | `read_threshold_estimates` | read-only | both | |
 | Zones | Change LT1 and LT2 of a sport and take kept zones over (#4524) | Zonen & Schwellen, with the profile save `PUT /api/profile` (`thresholds`); "Übernehmen" `POST /api/thresholds/zones` | `update_profile` (`thresholds`; "Übernehmen" stays in the UI, #4525) | receipt, one batch undo (over MCP the turn's) | both | |
 | Competitions | Create or change a competition | Kalender › Wettkampf `PUT /api/competitions` | `save_competition`, `list_competitions` | receipt, undo | both | |
 | Competitions | Delete a competition | Kalender › Wettkampf `PUT /api/competitions/remove` | `delete_competition` | delete confirmation | both | |

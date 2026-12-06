@@ -871,7 +871,8 @@ const plannedSessionReads = new Map();
 function plannedSessionRead(activityId, fresh = false) {
   let read = fresh ? null : plannedSessionReads.get(activityId);
   if (!read) {
-    read = api(`/api/activities/${encodeURIComponent(activityId)}`, { timeoutMs: DATA_LOAD_TIMEOUT_MS });
+    // Only "Details" reads fresh, and it shows the session report the other readers skip.
+    read = api(`/api/activities/${encodeURIComponent(activityId)}${fresh ? "?include=session_report" : ""}`, { timeoutMs: DATA_LOAD_TIMEOUT_MS });
     // A failed read is not shared: the next opening or retry reads again.
     read.catch(() => { if (plannedSessionReads.get(activityId) === read) plannedSessionReads.delete(activityId); });
     plannedSessionReads.set(activityId, read);

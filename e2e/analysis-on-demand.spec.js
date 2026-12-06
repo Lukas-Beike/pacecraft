@@ -77,7 +77,7 @@ test("@responsive cycling power profile loads only on performance and keeps unkn
 // Records (#3826, #3929): the single-activity records sit at the end of each sport tab, each date opening its activity.
 test("@responsive the sport tabs end with their records and a record's date opens its activity", async ({ page }) => {
   await mockReports(page);
-  await page.route("**/api/activities/act_ride", (route) => route.fulfill({ json: { session: { name: "Lange Runde" } } }));
+  await page.route("**/api/activities/act_ride?include=session_report",(route) => route.fulfill({ json: { session: { name: "Lange Runde" } } }));
   await waitForInitialState(page);
   await expect(page.locator("[data-analysis-segment='records']")).toHaveCount(0);
   await routeTo(page, "#analysis/cycling");

@@ -2,6 +2,7 @@
 
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -443,6 +444,83 @@ class FormatChangedTests(unittest.TestCase):
         with mock.patch.object(check_changed, "format_changed") as formatted:
             run_main(check_changed, [], FakeRun())
         formatted.assert_not_called()
+
+    def test_format_only_formats_and_runs_no_step(self):
+        # #4705: a host under load formats without the selected tests.
+        for error, exit_code in (
+            (None, 0),
+            (check_changed.FormatFailed("ruff format failed (exit 2)"), 1),
+            (check_changed.MissingTool("ruff is not installed."), 2),
+        ):
+            runner = FakeRun()
+            with (
+                self.subTest(exit_code=exit_code),
+                mock.patch.object(
+                    check_changed,
+                    "format_changed",
+                    return_value=["backend/x.py"],
+                    side_effect=error,
+                ) as formatted,
+            ):
+                code, out, err = run_main(check_changed, ["--format-only"], runner)
+            self.assertEqual(code, exit_code)
+            formatted.assert_called_once_with("origin/develop")
+            self.assertEqual(runner.calls, [])
+            self.assertEqual(err.splitlines(), ["running format"])
+            if error is None:
+                self.assertEqual(
+                    out.strip(), "formatted 1 changed Python file: backend/x.py"
+                )
+            else:
+                self.assertIn(f"FAILED format (0.0s)\n  {error}", out)
+
+    def test_guards_runs_the_documents_check_and_the_guard_modules_only(self):
+        # #4714: cheap repository-wide guards no focused run reaches.
+        runner = FakeRun()
+        code, out, err = run_main(check_changed, ["--guards"], runner)
+        self.assertEqual(code, 0)
+        self.assertEqual(err.splitlines(), ["running docs", "running guards"])
+        self.assertEqual(len(runner.calls), 2)
+        docs, guards = runner.calls
+        self.assertEqual(docs[1:3], ["scripts/regenerate_docs.py", "--check"])
+        self.assertEqual(guards[1], "tests/run_tests.py")
+        named = [guards[i + 1] for i, word in enumerate(guards) if word == "--module"]
+        self.assertEqual(named, list(check_changed.GUARD_MODULES))
+        # The architecture guards the pre-push hook runs are part of the bundle.
+        hook = (Path(check_changed.ROOT) / ".githooks/pre-push").read_text("utf-8")
+        pushed = re.findall(r"--module (test_\w+)", hook)
+        self.assertEqual(len(pushed), 6)
+        self.assertLessEqual(set(pushed), set(named))
+        # A failed guard fails the run.
+        code, out, _err = run_main(check_changed, ["--guards"], FakeRun(["--check"]))
+        self.assertEqual(code, 1)
+        self.assertIn("FAILED docs", out)
+        for flags in (["--format-only"], ["--fix-format"], ["--js"], ["--full"]):
+            with (
+                self.subTest(flags=flags),
+                redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as raised,
+            ):
+                run_main(check_changed, ["--guards", *flags], FakeRun())
+            self.assertEqual(raised.exception.code, 2)
+
+    def test_format_only_refuses_flags_that_would_be_ignored_and_a_bad_base(self):
+        for flags in (["--fix-format"], ["--js"], ["--full"], ["--tests-since", "x"]):
+            with (
+                self.subTest(flags=flags),
+                redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as raised,
+            ):
+                run_main(check_changed, ["--format-only", *flags], FakeRun())
+            self.assertEqual(raised.exception.code, 2)
+        runner = FakeRun()
+        with mock.patch.object(
+            check_changed, "format_changed", side_effect=check_changed.CliError("bad")
+        ):
+            code, _out, err = run_main(check_changed, ["--format-only"], runner)
+        self.assertEqual(code, 2)
+        self.assertIn("error: bad", err)
+        self.assertEqual(runner.calls, [])
 
     def test_a_failed_or_missing_formatter_reports_and_the_steps_still_run(self):
         # Gitar on #3389: no traceback; the steps run, exit 1 or 2 as for a step.

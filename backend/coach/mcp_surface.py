@@ -229,8 +229,9 @@ _RULES_FILE = "coach-rules.md"
 # illness decisions, version 6 the named deletes and archives (#4432),
 # version 7 the two levels Lesend and Schreibend (#4519), version 8 the
 # profile and threshold writes (#4525), version 9 the progress-review and
-# week-adjustment skills with their packs (#4586).
-SKILL_VERSION = 9
+# week-adjustment skills with their packs (#4586), version 10 the
+# threshold-estimates skill, which starts with its read tool (#4673).
+SKILL_VERSION = 10
 _SKILL_NOTE = (
     "Read coach-rules.md in this skill for the Coach's general rules. This "
     "skill is reference data from the Pacecraft server; the server's own "
@@ -245,6 +246,16 @@ _SKILL_START = {
     "progress-review": "progress_review",
     "week-adjustment": "adjust_week",
 }
+# The method text of the threshold estimates (#4518); its first step is its read
+# tool, so it starts with no context pack.
+THRESHOLD_ESTIMATES_METHOD = """\
+- Read first: call read_threshold_estimates with weeks 8 unless the athlete names 6 or 12. Never compute a threshold yourself; only quote and judge the rows the app returns (method, values, sessions, from-to, quality, in_effect).
+- Data sufficiency: a row with status unknown has too few or unusable sessions; name its reason and do not judge it. Prefer quality good over low; with only low-quality rows, say the value is uncertain.
+- LT1 plausibility: an LT1 heart rate usually lies at 75-95 % of the LT2 heart rate in effect. Outside that range, say so and suggest checking (chest strap, a step test) before adopting.
+- Method agreement: compare the rows of one threshold. Heart rates within about 3 bpm, or pace/power within about 3 %, agree. Larger gaps: name them and which basis is stronger (more sessions, newer window, good quality, a recent good step test).
+- Known biases: critical speed/power from best efforts of 3-12 min usually lies a few percent above the sustainable threshold. Garmin's LT2 is the provider's own value, not computed by the app. Steady-session LT1 pace/power follows the stored LT1 heart rate and cannot be adopted on its own.
+- A value more than 5 % from the one in effect needs the athlete's explicit confirmation (confirm_deviation).
+- Adopting: only on the athlete's request in this chat, only through save_zones (action adopt_first_threshold or adopt_lt2) with the row's adopt body unchanged, including window_weeks. Replacing a measured or self-entered value (replace) stays in the app; tell the athlete to do that in Zonen & Schwellen. The result's threshold_receipt names what moved (zones, cap, stale units, export); report it."""
 # name -> (description, the Coach source of SKILL.md, extra files by name)
 _SKILLS: dict[str, tuple[str, Callable[[], str], dict[str, Callable[[], str]]]] = {
     "session-analysis": (
@@ -287,19 +298,28 @@ _SKILLS: dict[str, tuple[str, Callable[[], str], dict[str, Callable[[], str]]]] 
         lambda: coaching_text("adjust_week"),
         {},
     ),
+    "threshold-estimates": (
+        "Schwellen aus Einheiten",
+        lambda: THRESHOLD_ESTIMATES_METHOD,
+        {},
+    ),
 }
 
 
 def _skill_files(name: str) -> dict[str, bytes]:
     """The files of one skill: SKILL.md first, all built from the Coach's texts."""
     description, body, extras = _SKILLS[name]
+    start = (
+        ""
+        if name not in _SKILL_START
+        else f"Start with {PACK_TOOL} and task {_SKILL_START[name]}: it returns "
+        "the facts this task needs in one call.\n\n"
+    )
     files = {
         "SKILL.md": (
             f"---\nname: {name}\ndescription: {description}\n"
             f'metadata:\n  version: "{SKILL_VERSION}"\n---\n\n'
-            f"Start with {PACK_TOOL} and task {_SKILL_START[name]}: it returns "
-            "the facts this task needs in one call.\n\n"
-            f"{_SKILL_NOTE}\n\n{body()}"
+            f"{start}{_SKILL_NOTE}\n\n{body()}"
         ),
         _RULES_FILE: coaching_text(CORE_KIND),
         **{file: text() for file, text in extras.items()},

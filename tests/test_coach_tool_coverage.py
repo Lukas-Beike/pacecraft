@@ -672,6 +672,7 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         "list_change_history:success",
         "list_recent_activities:success",
         "get_activity_details:success",
+        "read_threshold_estimates:success",
     )
     def test_read_tools_return_seeded_objects_without_mutating_them(self):
         planned = server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
@@ -704,6 +705,7 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
             ("list_change_history", "entity_type"),
             ("list_recent_activities", "synthetic-run"),
             ("get_activity_details", "Synthetic run"),
+            ("read_threshold_estimates", "steady_sessions"),
         ):
             with self.subTest(tool=tool):
                 arguments = (
