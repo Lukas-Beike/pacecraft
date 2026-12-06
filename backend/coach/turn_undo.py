@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from backend.coach.change_receipts import turn_changes
+from backend.coach.change_receipts import has_untracked_changes, turn_changes
 from backend.coach.mcp_snapshots import McpSnapshotStore, turn_snapshots
 from backend.coach.service import command_receipt
 from backend.db import coach_store, planning_store
@@ -68,7 +68,11 @@ class CoachTurnUndoService:
             steps = receipt.get("command_receipts") or []
             changes = turn_changes(steps)
             snapshots = turn_snapshots(steps)
-            if summary.get("undoable") is not True or not (changes or snapshots):
+            if (
+                summary.get("undoable") is not True
+                or not (changes or snapshots)
+                or has_untracked_changes(steps)
+            ):
                 raise AppError(
                     409,
                     "Diese Coach-Änderungen können nicht gesammelt zurückgenommen werden.",
