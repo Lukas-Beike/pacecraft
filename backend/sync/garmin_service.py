@@ -21,6 +21,7 @@ from backend.providers import garmin as garmin_adapter
 from backend.providers import garmin_morning
 from backend.providers import http as provider_http
 from backend.providers.garmin import (
+    GARMIN_DAILY_METRIC_SOURCES,
     HISTORY_READ_DAYS,
     WEIGHT_READ_DAYS,
     ExternalCall,
@@ -417,10 +418,16 @@ class GarminRemoteReader:
             # when a later request fails.
             _persist_garmin_tokens(self._garmin_tokens, client, login_argument)
         self._raise_if_cancelled(cancel_event)
-        if self._sdk_unavailable(client):
-            # The SDK login failed or needs MFA: the day's SDK read did not happen and
-            # stays due for the next refresh (#4765).
-            payload["provider_sync"].pop("daily_metrics_on", None)
+        if "daily_metrics_on" in payload["provider_sync"] and self._sdk_unavailable(
+            client
+        ):
+            # The SDK login failed or needs MFA: the SDK-only reads did not happen.
+            # They are retried like a failed source, hourly at most three times a day;
+            # the Personal API's daily reads stay done (#4765).
+            payload["provider_sync"].update(
+                daily_metrics_retry=list(GARMIN_DAILY_METRIC_SOURCES[:5]),
+                daily_metrics_retry_other=True,
+            )
         return payload, windows
 
     def _sdk_unavailable(self, client: Any) -> bool:

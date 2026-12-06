@@ -110,6 +110,12 @@ class GarminPayloadServiceTests(unittest.TestCase):
                 lambda hour=hour: datetime(2026, 9, 20, hour, 30, tzinfo=UTC),
             )
             self.assertEqual(service.daily_metrics_due(), due)
+            # The reconciliation window follows the same rule (Gitar on #4772).
+            seed = self.service.prepare_remote(
+                self.collection_payload("2026-06-28", "2026-09-19")
+            )
+            self.store_garmin_snapshot(seed)
+            self.assertEqual(service.automatic_sync_days(2) == 7, due)
 
     def test_skipped_daily_metrics_keep_values_freshness_and_day_marker(self):
         seed_payload = self.collection_payload("2026-06-29", "2026-09-20")

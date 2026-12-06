@@ -403,12 +403,15 @@ class GarminPayloadService:
         Not before 05:00 athlete-local time: the night's values (readiness, training
         status) do not exist yet, and the day's SDK read would run on yesterday's
         (#4765)."""
+        return self._daily_due(self.state())
+
+    def _daily_due(self, state: dict[str, Any]) -> bool:
         if (
             self._local_now is not None
             and self._local_now().hour < DAILY_READ_FROM_HOUR
         ):
             return False
-        return _daily_metrics_due(self.state(), self._local_today())
+        return _daily_metrics_due(state, self._local_today())
 
     def weight_refetch_due(self) -> bool:
         """Return whether the one-off 6-month weigh-in re-read is still due (#3718)."""
@@ -473,7 +476,7 @@ class GarminPayloadService:
         span; later refreshes read from the last covered day.
         """
         snapshot = self.state()
-        if _daily_metrics_due(snapshot, self._local_today()):
+        if self._daily_due(snapshot):
             minimum_days = max(minimum_days, GARMIN_RECONCILIATION_DAYS)
         freshness = snapshot.get("source_freshness") or {}
         optional = set(freshness) & {"daily_stats", "resting_hr", "training_status"}
