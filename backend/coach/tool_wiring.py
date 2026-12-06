@@ -22,6 +22,8 @@ from backend.coach.adaptive_apply import CoachAdaptiveApplyService
 from backend.coach.athlete_record_tools import CoachAthleteRecordToolService
 from backend.coach.library_plan_tools import CoachLibraryPlanToolService
 from backend.coach.mcp_credentials import McpCredentialStore
+from backend.coach.mcp_snapshots import McpSnapshotStore
+from backend.coach.mcp_undo import McpUndoService
 from backend.coach.mcp_writes import (
     McpWriteLimits,
     McpWriteService,
@@ -43,6 +45,7 @@ from backend.coach.tool_replay import CoachStructuredToolReplayService
 from backend.coach.tool_round_journal import CoachStructuredToolRoundJournal
 from backend.coach.training_patch import CoachTrainingPatchService
 from backend.coach.training_template_tools import TrainingTemplateToolService
+from backend.coach.turn_undo import CoachTurnUndoService
 from backend.coach.turn_write_gate import (
     CoachWriteGateService,
     build_impact_classifier,
@@ -241,6 +244,16 @@ def build_coach_tool_dispatch(
                 history.undo_service,
                 ctx.coach_proposals.creation_service,
                 calendar_decisions=lambda: ctx.external_calendar.decisions(),
+                mcp_undo=lambda: McpUndoService(
+                    ctx.database,
+                    history.undo_service,
+                    lambda: CoachTurnUndoService(
+                        ctx.database,
+                        history.undo_service,
+                        snapshots=McpSnapshotStore(ctx.key_values),
+                    ),
+                    McpSnapshotStore(ctx.key_values),
+                ),
             ),
         )
 

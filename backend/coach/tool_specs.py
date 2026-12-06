@@ -744,6 +744,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         done="Rückgängig-Vorschau vorbereitet",
         action="Rückgängig-Vorschau erstellen",
         mutates_profile=True,
+        mcp=MCP_FULL,
         requirements=(
             "change-history-and-undo/HU3",
             "change-history-and-undo/HU4",

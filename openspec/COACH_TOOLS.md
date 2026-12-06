@@ -1095,7 +1095,9 @@ effect `remote_write`; gate domain `remote_intervals`; receipt „Wettkampfsynch
 effect `local_write`; gate domain `undo`; receipt „Rückgängig-Vorschau vorbereitet“; proposal card „Rückgängig-Vorschau erstellen“; not fully tracked (no turn undo).
 
 - `change_id` (string)
+- `turn_id` (string; ≤120 chars)
 - `apply` (boolean)
+- `confirm` (string; ≤128 chars)
 - `_request`* (the envelope above)
 
 ### `update_nutrition_entry`
