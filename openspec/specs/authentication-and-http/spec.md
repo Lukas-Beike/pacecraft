@@ -12,7 +12,6 @@ Owns transport/authentication policy. Domain authorization remains with Coach, p
 
 The application SHALL refuse secure startup and authenticated API use when APP_PASSWORD is absent, shorter than 12 characters, or SQLCipher is unavailable.
 
-
 #### Scenario: Incomplete secure configuration
 - **WHEN** the configured password is missing or short, or SQLCipher is unavailable
 - **THEN** startup is refused and login/protected API access returns an unavailable configuration response
@@ -26,7 +25,6 @@ Evidence: `backend/config.py::security_configuration_error`; `server.py::main`; 
 ### Requirement: Durable session creation and invalidation
 
 The application SHALL verify the submitted password with constant-time comparison, persist only hashes of random session/CSRF tokens with expiry, and invalidate the session on successful logout.
-
 
 #### Scenario: Valid login
 - **WHEN** the athlete submits the correct password
@@ -60,7 +58,6 @@ Evidence: `backend/http_api/auth.py::SessionAuthService.authenticated_session`; 
 
 State-changing authenticated HTTP requests SHALL require the X-CSRF-Token value matching the stored session hash; the session cookie SHALL be HttpOnly (the CSRF cookie stays script-readable) and both cookies SHALL use SameSite=Strict and the configured Secure setting.
 
-
 #### Scenario: Missing or mismatched CSRF token
 - **WHEN** a state-changing request has a session but no matching CSRF header
 - **THEN** the API rejects it with HTTP 403 before the domain mutation
@@ -74,7 +71,6 @@ Evidence: `backend/http_api/auth.py::SessionAuthService.require_csrf`; `backend/
 ### Requirement: Bounded client-specific rate limits
 
 The authentication service SHALL limit login attempts and authenticated API requests by resolved client IP, honoring forwarded chains only through configured trusted proxies.
-
 
 #### Scenario: Exceeded login allowance
 - **WHEN** five login attempts with a wrong password or an invalid body occur in a 900-second client window
@@ -101,7 +97,6 @@ Evidence: `backend/http_api/auth.py::resolve_client_ip`; `backend/http_api/auth.
 ### Requirement: Request body shape and size
 
 The HTTP boundary SHALL enforce configured body-size limits and supported content types, accept object-shaped JSON only, and reject truncated streamed uploads.
-
 
 #### Scenario: Invalid JSON shape or type
 - **WHEN** a JSON route receives malformed JSON, a non-object value, or an unsupported content type
@@ -133,7 +128,6 @@ Evidence: `backend/http_api/requests.py::read_json`; `backend/http_api/requests.
 
 Authenticated ordinary POST mutations SHALL revalidate the current session and CSRF token after entering the maintenance gate so a restore-invalidated session cannot write through an earlier successful check.
 
-
 #### Scenario: Session invalidated during gate entry
 - **WHEN** a restore removes the session after the initial auth check but before an ordinary POST enters the operation gate
 - **THEN** the second session check returns HTTP 401 and no authenticated route mutation runs
@@ -147,7 +141,6 @@ Evidence: `backend/http_api/handler.py::RequestHandler._post`; `backend/http_api
 ### Requirement: Safe classified HTTP errors
 
 The API SHALL expose bounded redacted error text, a safe reason and request correlation where available, map transient database contention to retryable HTTP 503, and keep unexpected internal exceptions out of response bodies.
-
 
 #### Scenario: Busy database
 - **WHEN** a request cannot acquire its bounded database resource
@@ -196,7 +189,6 @@ Evidence: `backend/pagination.py::api_page_limit`; `backend/pagination.py::encod
 ### Requirement: Static and API routing boundaries
 
 The server SHALL return API not-found errors for unmatched API paths, restrict static assets to the owned public target projection, reject traversal separators, and provide no-store/default hardening headers and configured asset-cache policy.
-
 
 #### Scenario: Unknown API route
 - **WHEN** no concrete API route handles an /api/ path
@@ -247,8 +239,8 @@ The request handler SHALL check each method in a fixed order: GET matches its ro
 - **THEN** the answer is HTTP 401, not 404; an authenticated client with a valid CSRF token receives 404
 
 #### Scenario: Ungated POST routes during a restore
-- **WHEN** a restore is draining and an authenticated, CSRF-valid client posts to `/api/chat/cancel`
-- **THEN** the cancel is served although gated POST routes answer HTTP 503; logout enters the gate only to delete the session, and login and the restore itself are not gated
+- **WHEN** a restore is draining and a client logs in, logs out or starts the restore
+- **THEN** gated POST routes answer HTTP 503; logout enters the gate only to delete the session, and login and the restore itself are not gated
 
 #### Scenario: PUT during maintenance
 - **WHEN** a restore is active and a PUT arrives, with or without a session
@@ -258,7 +250,7 @@ The request handler SHALL check each method in a fixed order: GET matches its ro
 - **WHEN** a GET arrives while a restore is active
 - **THEN** the handler does not reject it as maintenance; only the public `GET /api/wahoo/callback` enters the gate inside its handler while it completes the authorization
 
-Evidence: `backend/http_api/handler.py::RequestHandler._get`; `backend/http_api/handler.py::RequestHandler._post`; `backend/http_api/handler.py::RequestHandler._put`; `backend/http_api/route_table.py::Route`; `backend/runtime/maintenance.py::MaintenanceGate.operation`; `backend/http_api/wahoo.py::WahooGetRoutes`. Tests: `tests/test_http_route_dispatch.py::test_authentication_and_the_maintenance_gate_wrap_each_route`; `tests/test_http_post_maintenance_reauth.py::test_pre_gate_routes_still_use_the_first_session_and_skip_the_gate`; `tests/test_http_chat_cancel_post.py::test_success_dispatches_csrf_hash_and_operation_id`.
+Evidence: `backend/http_api/handler.py::RequestHandler._get`; `backend/http_api/handler.py::RequestHandler._post`; `backend/http_api/handler.py::RequestHandler._put`; `backend/http_api/route_table.py::Route`; `backend/runtime/maintenance.py::MaintenanceGate.operation`; `backend/http_api/wahoo.py::WahooGetRoutes`. Tests: `tests/test_http_route_dispatch.py::test_authentication_and_the_maintenance_gate_wrap_each_route`; `tests/test_http_post_maintenance_reauth.py::test_pre_gate_routes_still_use_the_first_session_and_skip_the_gate`.
 
 ### Requirement: Login and cookie wire contract
 
@@ -330,7 +322,7 @@ Evidence: `backend/http_api/public_get.py::PublicGetRoutes`; `backend/http_api/r
 
 ### Requirement: State event stream transport
 
-`GET /api/state/events?since=<id>` SHALL require a session and answer `text/event-stream` with `id:`, `event:` and compact JSON `data:` lines: retained events after `since`, then `ready` with `latest_event_id`, then new events or a `heartbeat` after at most 15 seconds without one. Events are `provider`, `job`, `planning`, `coach`, `sync`, `reset`, `ready` and `heartbeat`.
+`GET /api/state/events?since=<id>` SHALL require a session and answer `text/event-stream` with `id:`, `event:` and compact JSON `data:` lines: retained events after `since`, then `ready` with `latest_event_id`, then new events or a `heartbeat` after at most 15 seconds without one. Events are `provider`, `job`, `planning`, `sync`, `reset`, `ready` and `heartbeat`.
 
 #### Scenario: Invalid cursor
 - **WHEN** `since` is not 1 to 19 ASCII digits

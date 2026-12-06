@@ -7,17 +7,17 @@ import unittest
 from dataclasses import replace
 from io import BytesIO
 from typing import ClassVar
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 
-from server_test_support import ServerTestCase, patch_coach_conversation, server
+from server_test_support import ServerTestCase, server
 
-from backend.coach import streams as coach_streams
 from backend.errors import AppError, ClientDisconnected
 from backend.providers import calendar as calendar_provider
 from backend.providers import http as provider_http
-from backend.providers.model_seam import ModelRequest, ModelTurn
+from backend.providers import model_wiring
+from backend.providers.model_seam import ModelRequest
 from backend.sync import freshness as sync_freshness
 from backend.sync import garmin as garmin_sync
 from backend.sync import garmin_service
@@ -137,7 +137,7 @@ class ServerProvidersTests(ServerTestCase):
                 provider_http, "urlopen", return_value=FakeResponse()
             ) as urlopen,
         ):
-            server.APP.coach_conversation.response_transport().stream_request(
+            server.MODEL_TRANSPORT.stream(
                 ModelRequest(model="foundry-deployment", instructions=""),
                 lambda _: None,
             )
@@ -164,7 +164,7 @@ class ServerProvidersTests(ServerTestCase):
                 side_effect=fake_openai,
             ),
         ):
-            server.APP.coach_conversation.response_transport().request(
+            server.MODEL_TRANSPORT.complete(
                 ModelRequest(model="gpt-6-luna", instructions="", input="test")
             )
         self.assertEqual(captured["reasoning"], {"effort": "low"})
@@ -174,46 +174,10 @@ class ServerProvidersTests(ServerTestCase):
 
         self.assertIs(client.wait, time.sleep)
         self.assertEqual(client.response_timeout_seconds, 180)
-        self.assertEqual(server.OPENAI_RESPONSE_TIMEOUT_SECONDS, 600)
+        self.assertEqual(model_wiring.OPENAI_RESPONSE_TIMEOUT_SECONDS, 600)
         self.assertEqual(
             server.MODEL_TRANSPORT.openai_stream_client().config.timeout, 600
         )
-
-    def test_attached_durable_job_streams_deltas_through_the_provider_stream(self):
-        csrf_hash = "csrf-attached-provider-stream"
-        server.key_value_service().set(
-            "openai_conversation_id", "conv-attached-provider-stream"
-        )
-        server.COACH_BACKGROUND_JOBS.job_submission_service().enqueue(
-            "Wie soll ich heute trainieren?",
-            "turn-attached-provider-stream",
-            csrf_hash,
-            operation_id="operation-attached-provider-stream",
-        )
-        self.assertIsNotNone(server.COACH_BACKGROUND_JOBS.job_store().claim())
-        deltas = []
-
-        def streamed_response(_request, on_delta, _cancel_event, **kwargs):
-            if kwargs.get("on_response_id"):
-                kwargs["on_response_id"]("resp_attached_stream")
-            on_delta("Heute locker.")
-            return ModelTurn(text="Heute locker.", stop_reason="completed")
-
-        with patch_coach_conversation("response_transport") as transport_factory:
-            transport_factory.return_value.stream_request.side_effect = (
-                streamed_response
-            )
-            result = server.COACH_TURNS.chat_turn_service().run(
-                "Wie soll ich heute trainieren?",
-                client_turn_id="turn-attached-provider-stream",
-                session_csrf_hash=csrf_hash,
-                background_job=True,
-                on_text_delta=deltas.append,
-            )
-
-        transport_factory.return_value.stream_request.assert_called_once()
-        self.assertEqual(deltas, ["Heute locker."])
-        self.assertEqual(result["message"]["content"], "Heute locker.")
 
     def test_diagnostics_redact_credentials_from_logs(self):
         server.observability.configure_logging(
@@ -582,7 +546,7 @@ class ServerProvidersTests(ServerTestCase):
         with patch.object(
             provider_http, "urlopen", return_value=FakeResponse()
         ) as urlopen:
-            result = server.APP.coach_conversation.response_transport().stream_request(
+            result = server.MODEL_TRANSPORT.stream(
                 ModelRequest(model="gpt-6-luna", instructions=""), deltas.append
             )
         self.assertEqual("".join(deltas), "Hallo")
@@ -619,7 +583,7 @@ class ServerProvidersTests(ServerTestCase):
             patch.object(provider_http, "urlopen", return_value=OversizedResponse()),
             self.assertRaises(AppError) as raised,
         ):
-            server.APP.coach_conversation.response_transport().stream_request(
+            server.MODEL_TRANSPORT.stream(
                 ModelRequest(model="gpt-6-luna", instructions=""), lambda _: None
             )
 
@@ -646,7 +610,7 @@ class ServerProvidersTests(ServerTestCase):
             patch.object(provider_http, "urlopen") as urlopen,
             self.assertRaises(AppError) as raised,
         ):
-            server.APP.coach_conversation.response_transport().stream_request(
+            server.MODEL_TRANSPORT.stream(
                 ModelRequest(model="gpt-6-luna", instructions=""),
                 lambda _: None,
                 cancel_event,
@@ -676,7 +640,7 @@ class ServerProvidersTests(ServerTestCase):
             patch.object(provider_http, "urlopen", return_value=TimeoutResponse()),
             self.assertRaises(AppError) as raised,
         ):
-            server.APP.coach_conversation.response_transport().stream_request(
+            server.MODEL_TRANSPORT.stream(
                 ModelRequest(model="gpt-6-luna", instructions=""), lambda _: None
             )
         self.assertEqual(raised.exception.reason, "provider_timeout")
@@ -717,7 +681,7 @@ class ServerProvidersTests(ServerTestCase):
             patch.object(provider_http, "urlopen", return_value=DisconnectResponse()),
             self.assertRaises(ClientDisconnected),
         ):
-            server.APP.coach_conversation.response_transport().stream_request(
+            server.MODEL_TRANSPORT.stream(
                 ModelRequest(model="gpt-6-luna", instructions=""),
                 lambda _: (_ for _ in ()).throw(ClientDisconnected()),
             )
@@ -725,40 +689,6 @@ class ServerProvidersTests(ServerTestCase):
             server.provider_state_service().summary("openai")["last_operation"],
             "responses_stream_cancelled",
         )
-
-    def test_background_chat_cancel_closes_the_active_provider_response(self):
-        operation_id = "background-stream-cancel-close"
-        session_key = "session-background-cancel-close"
-        server.COACH_BACKGROUND_JOBS.job_submission_service().enqueue(
-            "Eine Trainingsanfrage",
-            "turn-background-cancel-close",
-            session_key,
-            operation_id=operation_id,
-        )
-        self.assertIsNotNone(server.COACH_BACKGROUND_JOBS.job_store().claim())
-        registry = coach_streams.CHAT_STREAM_REGISTRY
-        cancel_event = registry.get_background_event(operation_id)
-        response = Mock()
-        cancel_event._provider_response = response
-
-        result = server.COACH_BACKGROUND_JOBS.cancellation_service().cancel(
-            session_key, operation_id
-        )
-
-        self.assertEqual(result, {"status": "cancelling", "operation_id": operation_id})
-        self.assertTrue(cancel_event.is_set())
-        response.close.assert_called_once_with()
-        registry.clear_state()
-        restarted_event, response = registry.cancel_background_event(
-            "background-operation"
-        )
-        self.assertTrue(restarted_event.is_set())
-        self.assertIsNone(response)
-        self.assertIs(
-            registry.get_background_event("background-operation"), restarted_event
-        )
-        registry.remove_background_event("background-operation")
-        self.assertIsNone(registry.get_background_event("background-operation"))
 
     def test_openai_request_is_not_blocked_by_local_usage_total(self):
         server.key_value_service().set(

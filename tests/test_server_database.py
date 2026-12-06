@@ -9,7 +9,6 @@ import sqlite3
 import sys
 import tempfile
 import threading
-import time
 import unittest
 import zipfile
 from contextlib import contextmanager
@@ -51,7 +50,6 @@ from backend.http_api.bootstrap_state import (
     PublicBootstrapDependencies,
     PublicBootstrapService,
 )
-from backend.http_api.chat_page import ChatHistoryPageService
 from backend.http_api.export_streams import ExportStreamTransport
 from backend.http_api.readiness import ReadinessService
 from backend.http_api.response_transport import STREAM_CHUNK_BYTES
@@ -252,17 +250,11 @@ class ServerDatabaseTests(ServerTestCase):
             self.assertEqual(tables, {"unexpected_records"})
 
     def test_database_initialization_does_not_recover_jobs(self):
-        with (
-            patch.object(
-                sync_queue.SyncJobQueueService, "resume_interrupted"
-            ) as sync_recovery,
-            patch(
-                "backend.coach.job_store.CoachJobStore.resume_interrupted"
-            ) as coach_recovery,
-        ):
+        with patch.object(
+            sync_queue.SyncJobQueueService, "resume_interrupted"
+        ) as sync_recovery:
             server.initialise_database()
         sync_recovery.assert_not_called()
-        coach_recovery.assert_not_called()
 
     def test_key_value_repository_preserves_get_and_upsert_contract(self):
         repository = server.KeyValueRepository(lambda: "2026-09-01T00:00:00+00:00")
@@ -272,16 +264,6 @@ class ServerDatabaseTests(ServerTestCase):
             self.assertEqual(repository.get(db, "repository-test"), "first")
             repository.set(db, "repository-test", "second")
             self.assertEqual(repository.get(db, "repository-test"), "second")
-
-    def test_chat_repository_preserves_trimmed_insert_and_order_contract(self):
-        repository = server.ChatRepository(lambda: "2026-09-01T00:00:00+00:00")
-        with server.database_manager().unit_of_work() as db:
-            first = repository.add(db, "user", "  first  ")
-            second = repository.add(db, "assistant", "second")
-            self.assertEqual(first["content"], "first")
-            self.assertEqual(
-                [row["id"] for row in repository.list(db)], [first["id"], second["id"]]
-            )
 
     def test_checkin_repository_preserves_upsert_and_date_order_contract(self):
         repository = CheckinRepository(lambda: "2026-09-01T00:00:00+00:00")
@@ -469,13 +451,6 @@ class ServerDatabaseTests(ServerTestCase):
 
         key_values = Mock()
         key_values.get_in_transaction.return_value = ""
-        settings = Mock()
-        settings.selected_model.return_value = ""
-        settings.selected_provider.return_value = "openai"
-        settings.coach_ready.return_value = False
-        settings.available_model_options.return_value = []
-        settings.selected_thinking_level.return_value = ""
-        settings.available_thinking_level_options.return_value = []
         owners = {
             field.name: Mock()
             for field in dataclasses.fields(PublicBootstrapDependencies)
@@ -494,7 +469,6 @@ class ServerDatabaseTests(ServerTestCase):
                     anthropic_api_key="",
                     calendar_ical_url="",
                     wahoo_configured=False,
-                    in_app_coach=True,
                 ),
                 app_name="Pacecraft",
                 app_version="test",
@@ -504,7 +478,6 @@ class ServerDatabaseTests(ServerTestCase):
                 external_calendar_window_days=14,
                 sync_period_defaults={"intervals": 90, "garmin": 30},
                 all_sync_days=3650,
-                settings=settings,
                 local_date=lambda: datetime(2026, 9, 23, tzinfo=UTC).date(),
             )
         )
@@ -1122,9 +1095,11 @@ class ServerDatabaseTests(ServerTestCase):
                 )
 
     def test_privacy_delete_rolls_back_earlier_table_deletes_on_sql_failure(self):
-        server.APP.coach_conversation.message_service().add(
-            "user", "Synthetic private message"
-        )
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "INSERT INTO messages(role, content, created_at) "
+                "VALUES ('user', 'Synthetic private message', '2026-09-01T00:00:00Z')"
+            )
         snapshot_seed.save_snapshot(
             server.SYNC_PERSISTENCE.state_repository(),
             {
@@ -1160,63 +1135,6 @@ class ServerDatabaseTests(ServerTestCase):
                 ],
                 0,
             )
-
-    def test_chat_history_cursor_and_generation_share_database_unit_of_work(self):
-        added = [
-            server.APP.coach_conversation.message_service().add(
-                "user", f"cursor message {index}"
-            )
-            for index in range(5)
-        ]
-        server.key_value_service().set("chat_generation", "synthetic-generation")
-        manager = server.database_manager()
-        page_service = ChatHistoryPageService(
-            server.APP.coach_conversation.history_service(),
-            Mock(current=Mock(return_value=[])),
-            maximum=server.CHAT_PAGE_MAX,
-        )
-        statements = []
-        connections = []
-        original_read_snapshot = manager.read_snapshot
-
-        @contextmanager
-        def traced_read_snapshot():
-            with original_read_snapshot() as db:
-                connections.append(db)
-                db.set_trace_callback(statements.append)
-                try:
-                    yield db
-                finally:
-                    db.set_trace_callback(None)
-
-        with (
-            patch.object(manager, "read_snapshot", side_effect=traced_read_snapshot),
-            patch.object(
-                server.KEY_VALUE_REPOSITORY,
-                "get",
-                wraps=server.KEY_VALUE_REPOSITORY.get,
-            ) as read_key_value,
-        ):
-            first = page_service.page(limit=2)
-        read_key_value.assert_called_once_with(
-            read_key_value.call_args.args[0], "chat_generation"
-        )
-        self.assertEqual(len(connections), 1)
-        self.assertIs(read_key_value.call_args.args[0], connections[0])
-        self.assertIn("FROM messages ORDER BY id DESC LIMIT 3", statements[0])
-        self.assertEqual(
-            statements[1], "SELECT value FROM kv WHERE key = 'chat_generation'"
-        )
-        self.assertEqual(first["generation"], "synthetic-generation")
-
-        second = page_service.page(cursor=first["next_cursor"], limit=2)
-        third = page_service.page(cursor=second["next_cursor"], limit=2)
-        ids = [
-            item["id"] for page in (first, second, third) for item in page["messages"]
-        ]
-        self.assertEqual(set(ids), {item["id"] for item in added})
-        self.assertEqual(len(ids), len(set(ids)))
-        self.assertIsNone(third["next_cursor"])
 
     def test_bootstrap_reuses_one_database_connection_for_local_reads(self):
         with patch.object(server.sqlite3, "connect", wraps=sqlite3.connect) as connect:
@@ -1432,64 +1350,6 @@ class ServerDatabaseTests(ServerTestCase):
         changes = tool["parameters"]["properties"]["changes"]
         self.assertEqual(changes["minItems"], 1)
         self.assertEqual(changes["maxItems"], coach_limits.COACH_TRAINING_CHANGE_LIMIT)
-
-    def test_background_submission_resolves_current_database_manager_per_call(self):
-        service = server.COACH_BACKGROUND_JOBS.job_submission_service()
-        first_manager = server.database_manager()
-        first = service.enqueue(
-            "Eine lange Planung bitte",
-            "turn-background-manager-refresh",
-            "csrf-background-manager-refresh",
-            operation_id="operation-background-manager-refresh",
-        )
-
-        server.database_manager.reset()
-        second_manager = server.database_manager()
-
-        self.assertIsNot(first_manager, second_manager)
-        self.assertEqual(
-            service.active("csrf-background-manager-refresh")["client_turn_id"],
-            "turn-background-manager-refresh",
-        )
-        replay = service.enqueue(
-            "Replay",
-            "turn-background-manager-refresh",
-            "csrf-background-manager-refresh",
-            operation_id="operation-background-manager-replay",
-        )
-        self.assertEqual(replay, first)
-
-    def test_background_worker_restores_session_binding_from_persisted_key(self):
-        auth = server.session_auth_service()
-        csrf_hash = auth.session_token_hash("csrf-background-bound")
-        with (
-            auth.session_lock,
-            server.database_manager().unit_of_work() as db,
-        ):
-            db.execute(
-                "INSERT INTO sessions(token_hash, csrf_hash, expires_at, created_at, last_seen) VALUES (?, ?, ?, ?, ?)",
-                (
-                    auth.session_token_hash("session-background-bound"),
-                    csrf_hash,
-                    time.time() + 3600,
-                    runtime_clock.utc_now(),
-                    runtime_clock.utc_now(),
-                ),
-            )
-        server.COACH_BACKGROUND_JOBS.job_submission_service().enqueue(
-            "Erstelle einen Trainingsplan fuer die naechsten 2 Wochen.",
-            "turn-background-bound",
-            csrf_hash,
-            operation_id="operation-background-bound",
-        )
-        job = server.COACH_BACKGROUND_JOBS.job_store().claim()
-        seen = {}
-        with patch(
-            "backend.coach.chat_turn.CoachChatTurnService.run",
-            side_effect=lambda *args, **kwargs: seen.update(kwargs) or {},
-        ):
-            server.COACH_BACKGROUND_JOBS.background_job_runner().run(job)
-        self.assertEqual(seen["session_csrf_hash"], csrf_hash)
 
     @unittest.skipUnless(
         server.SQLCIPHER_AVAILABLE,

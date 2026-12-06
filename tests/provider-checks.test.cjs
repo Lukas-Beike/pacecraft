@@ -243,9 +243,9 @@ test("an explicit check announces its outcome and a failed request re-reads the 
   assert.ok(calls.some((call) => call.method === "GET"), "state is re-read after an aborted request");
 });
 
-// #2443: the chip of a configured Intervals.icu or Claude card said "Nicht geprüft" after a successful check.
-test("Intervals.icu and Claude chips follow the last explicit check, also after a reload", async () => {
-  for (const [provider, chip] of [["intervals", "#intervalsConnectionStatus"], ["anthropic", "#anthropicConnectionStatus"]]) {
+// #2443: the chip of a configured Intervals.icu card said "Nicht geprüft" after a successful check.
+test("The Intervals.icu chip follows the last explicit check, also after a reload", async () => {
+  for (const [provider, chip] of [["intervals", "#intervalsConnectionStatus"]]) {
     for (const [status, shown] of [["success", "Verbunden"], ["auth_failed", "Fehler"]]) {
       const card = loadChecks(async () => ({ status, checked_at: null }), [provider]);
       card.run(`setConnectionChip("${chip}", "unchecked")`);

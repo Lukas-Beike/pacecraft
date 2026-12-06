@@ -93,7 +93,7 @@ Evidence: `scripts/check_push_secrets.py`; `docs/development.md` (secret checks 
 - **WHEN** `node_modules` has no ESLint, as in CI's `quality` job
 - **THEN** the JavaScript step prints that it was skipped and baseline entries of the ESLint tool are ignored, except under the pre-push hook and `scripts/check_changed.py` (`PACECRAFT_NODE_MODULES` set), where it fails and asks for `npm ci`
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `pyproject.toml`
 - `scripts/check_changed.py` (`quality_env`)
 - `tests/fixtures/quality_baseline.json`
@@ -183,7 +183,7 @@ Evidence: `tests/run_tests.py` (`select_shard`, `assign_classes`, `class_weights
 - **WHEN** no test module is affected (an empty change, or a suite filter that excludes the selected modules), or the base ref cannot be diffed
 - **THEN** the runner prints "No Python tests are affected." and exits 0, or exits non-zero with a message and no traceback
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `docs/testing.md` (Changed-Test Selection)
 - `tests/AGENTS.md`
 - `tests/changed_tests.py` (`FULL_SUITE_PATHS`, `HEAVY_MODULES`, `FIXTURES`, `REPOSITORY_WIDE`, `BACKEND_GUARDS`, `FULL_SUITE_SHARE`, `SERVER_WIRED_PATHS`, `select_modules`, `heavy_skips`)

@@ -21,7 +21,7 @@ The system SHALL assemble saved profile, target competitions, training-plan meta
 - **WHEN** a requested local feedback section has no saved observations
 - **THEN** the system returns its empty local projection rather than manufacturing subjective scores from provider metrics.
 
-Evidence: `backend/coach/context.py:CoachStructuredContextService._selected_sections`, `backend/coach/context.py:CoachPlanningContextReader`, `backend/coach/context.py:CoachPerformanceContextReader.profile`; `backend/athlete/checkins.py:CheckinService.context`; `tests/test_coach_structured_context.py:test_build_uses_snapshot_fallback_and_projects_safe_provider_context`; `tests/test_coach_tool_coverage.py:test_daily_feedback_and_activity_feedback_are_separate_from_profile`.
+Evidence: `backend/coach/context.py:CoachStructuredContextService._selected_sections`, `backend/coach/context.py:CoachPlanningContextReader`, `backend/coach/context.py:CoachPerformanceContextReader.profile`; `backend/athlete/checkins.py:CheckinService.context`; `tests/test_coach_structured_context.py:test_build_uses_snapshot_fallback_and_projects_safe_provider_context`.
 
 ### Requirement: CP2 Request-appropriate context selection
 The system SHALL select context sections, date horizon and recent-activity limits for the current request while retaining conservative fallback context for unresolved or ambiguous continuations.
@@ -54,7 +54,7 @@ The system SHALL select context sections, date horizon and recent-activity limit
 - **WHEN** a turn is built
 - **THEN** the last 24 messages (each cut to 4,000 characters, plus the athlete messages a pending request cites) and the last 12 completed results are loaded and the current message is sent once, separately; a routine turn carries only the last 8 loaded messages and 3 results, while a continuation, a pronoun reference, a resumed turn and a full-context turn keep all loaded entries
 
-Evidence: `backend/coach/context_selection.py:select_coach_context`, `backend/coach/context_selection.py:compact_coach_dialogue`; `tests/test_coach_context_selection.py:test_explicit_dates_without_planning_keywords_use_full_context`, `tests/test_coach_context_selection.py:test_long_range_planning_uses_complete_context`, `tests/test_coach_context_selection.py:test_dialogue_compaction_does_not_mutate_authorization_context`; `tests/test_coach_context_reduction.py:test_scoped_assembly_skips_unnecessary_reads`; `backend/coach/context_selection.py:CONTEXT_SECTIONS`, `backend/coach/context_selection.py:CoachContextSelection`, `backend/coach/dialogue.py:CoachDialogueReadService.context`; `tests/test_coach_context_selection.py`, `tests/test_coach_context_scenarios.py` (scenario catalogue `tests/fixtures/coach_context_scenarios.json`), `tests/test_coach_dialogue_read.py:test_context_limits_messages_and_projects_only_bounded_fields`.
+Evidence: `backend/coach/context_selection.py:select_coach_context`, `backend/coach/context_selection.py:compact_coach_dialogue`; `tests/test_coach_context_selection.py:test_explicit_dates_without_planning_keywords_use_full_context`, `tests/test_coach_context_selection.py:test_long_range_planning_uses_complete_context`, `tests/test_coach_context_selection.py:test_dialogue_compaction_does_not_mutate_authorization_context`; `tests/test_coach_context_reduction.py:test_scoped_assembly_skips_unnecessary_reads`; `backend/coach/context_selection.py:CONTEXT_SECTIONS`, `backend/coach/context_selection.py:CoachContextSelection`; `tests/test_coach_context_selection.py`, `tests/test_coach_context_scenarios.py` (scenario catalogue `tests/fixtures/coach_context_scenarios.json`).
 
 ### Requirement: CP3 Bounded context with visible coverage
 The system SHALL bound per-section and total Coach context, retain valid structured data after clipping, and expose projection metadata describing omitted or truncated sections and item limits.
@@ -91,7 +91,7 @@ The system SHALL bound per-section and total Coach context, retain valid structu
 - **WHEN** the context exceeds 120,000 characters
 - **THEN** the sections are fitted in this order and what no longer fits is truncated or omitted: projection, source_policy, canonical_data_status, recovery, current_performance, daily_planning_context, durable_profile, target_competitions, local_planned_workouts, planning, planning_brief, local_feedback, activity_feedback, training_plans, activities, weather, nutrition_products, calendar, external_calendar; losing one of the first six is logged as a warning, any other loss at info level
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/context.py:bounded_coach_context_sections_by_priority`
 - `backend/coach/context.py:bounded_coach_context_sections`
 - `backend/coach/context.py:coach_context_projection_meta`
@@ -122,7 +122,7 @@ The system SHALL support read-only loading of named local Coach context sections
 - **WHEN** the request contains no sections, more than fifteen, an unknown section, or the context service is unavailable
 - **THEN** it fails explicitly rather than returning invented or raw snapshot data.
 
-Evidence: `backend/coach/read_tools.py:CoachReadToolService._read_coach_context`; `backend/coach/structured_tool_round.py:CoachStructuredToolRoundService`; `tests/test_coach_context_reduction.py:test_detail_read_bounds_output_and_rejects_unknown_sections`; `tests/test_coach_context_selection.py:test_rephrased_requests_offer_required_registered_tools`.
+Evidence: `backend/coach/read_tools.py:CoachReadToolService._read_coach_context`; `tests/test_coach_context_reduction.py:test_detail_read_bounds_output_and_rejects_unknown_sections`.
 
 ### Requirement: CP5 Saved provider evidence and honest freshness
 The system SHALL build ordinary Coach context from saved Garmin, Wahoo and local data, retain available source/sync metadata, and read cached weather without causing an unconditional provider refresh. Intervals.icu is an output target and is never read as a source. The `activities` section SHALL report the activity sync time as `synced_at` and `source.synced_at`, read in the same snapshot as the rows (null without coverage), and SHALL label its source with the providers of its sessions.
@@ -151,7 +151,7 @@ The system SHALL build ordinary Coach context from saved Garmin, Wahoo and local
 - **WHEN** the context includes the activities section and canonical coverage stores a current Garmin or Wahoo activity fetch time
 - **THEN** the section's `synced_at` and `source.synced_at` equal that time regardless of the stored snapshot's `synced_at` or of a duplicate deletion, and are null when no coverage is stored.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/context.py:CoachStructuredContextService.build`
 - `backend/coach/context.py:CoachPlanningContextReader.calendar`
 - `backend/coach/context.py:CoachPlanningContextReader.external_calendar`
@@ -184,7 +184,7 @@ The system SHALL route a requested provider update through the existing provider
 - **WHEN** the Coach calls `start_provider_refresh` (parameters in `openspec/COACH_TOOLS.md`)
 - **THEN** the provider is the `_request.target` among the Coach refresh targets with the scope `<target>_refresh`, the optional `days` is -1 or 1 to 365, and no sync wording is needed because no athlete-authored record changes; the Coach rules (`COACH_PROMPT`, CC9c) allow it only after an explicit request to update a provider and ask for `days` 30 on a Garmin catch-up
 
-Evidence: `backend/coach/sync_tools.py:CoachSyncToolService.execute`; `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService._waits_for_completion`; `tests/test_coach_dialogue.py:test_current_refresh_runs_before_next_model_response_without_trigger_gate`, `tests/test_coach_dialogue.py:test_garmin_refresh_waits_for_completion_without_queueing`, `tests/test_coach_dialogue.py:test_queued_refresh_and_job_read_use_current_tool_results`; `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService.prepare`; `tests/test_coach_tool_preparation.py:StructuredToolPreparationTests.test_get_sync_job_receives_object_scope_without_reclassification`; `tests/test_coach_tool_coverage.py:test_provider_reads_and_job_status_use_correct_provider`; `backend/coach/tool_specs.py:UNGATED_TOOLS`, `backend/sync/provider_registry.py:ProviderRegistry.coach_refresh_targets`, `backend/coach/prompt.py:COACH_PROMPT`; `tests/test_coach_refresh_targets.py`.
+Evidence: `backend/coach/sync_tools.py:CoachSyncToolService.execute`; `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService._waits_for_completion`; `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService.prepare`; `tests/test_coach_tool_preparation.py:StructuredToolPreparationTests.test_get_sync_job_receives_object_scope_without_reclassification`; `backend/coach/tool_specs.py:UNGATED_TOOLS`, `backend/sync/provider_registry.py:ProviderRegistry.coach_refresh_targets`, `backend/coach/prompt.py:COACH_PROMPT`; `tests/test_coach_refresh_targets.py`.
 
 ### Requirement: CP7 Bounded local reads and analysis parity
 The system SHALL provide read-only tools for exact local records and deterministic analysis without treating tool reads as permission to write.
@@ -241,7 +241,7 @@ The system SHALL provide read-only tools for exact local records and determinist
 - **WHEN** the block review derives its lessons
 - **THEN** each lesson has `code`, `text`, `evidence_strength: limited` and `basis`, at most four are kept in this order, and the codes are: `low_compliance` (at least 4 planned units and under 50 % completed), `long_weekday_missed` (at least 2 planned units with the focus `long` on Monday to Friday and under 50 % completed), `distribution_off_model` (a completed intensity band more than 5 percentage points outside the model range in a week that is judged as in CA11), `rpe_rising` (a session-RPE load per rated session that rises over at least 3 consecutive weeks of at least 2 rated sessions each) and `soreness_rising`, `stress_rising` or `motivation_falling` (at least 3 check-ins in each half of the block and a mean shift of at least 2.0 in the concerning direction); the feedback notes are the last 10, cut to 200 characters, under the method `block-review-v1`.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/activity_read_tools.py:CoachActivityReadToolService.execute`
 - `backend/coach/context.py:coach_performance_projection`
 - `backend/coach/read_tools.py:CoachReadToolService._execute_domain_read`
@@ -262,7 +262,6 @@ Evidence:
 - `tests/test_coach_activity_read_tools.py:test_report_can_select_comparisons_and_rejects_unknown_section`
 - `tests/test_coach_read_tools.py:test_dispatches_every_read_tool_and_projects_existing_shapes`
 - `tests/test_coach_read_tools.py:test_invalid_limits_keep_bad_request_reason`
-- `tests/test_coach_tool_coverage.py:test_training_report_returns_same_local_facts_without_mutation`
 - `tests/test_comparable_sessions.py:EqualEffortTrendTests`
 - `tests/test_pace_at_hr.py`
 - `tests/test_performance_coach_ui_parity.py`
@@ -285,24 +284,7 @@ The system SHALL isolate provider, calendar, attachment and stored product text 
 - **WHEN** request/context size telemetry is emitted
 - **THEN** it contains sizes, counts and selection metadata rather than athlete messages or provider payload bodies.
 
-Evidence: `backend/coach/context.py:_defanged`, `backend/coach/context.py:CoachTrainingContextService.build`, `backend/coach/context.py:CoachIntervalsContextService.project`; `backend/coach/request_payload.py:CoachRequestPayloadService`; `tests/test_coach_training_context.py:test_external_text_cannot_reproduce_the_untrusted_data_fence`; `tests/test_coach_structured_context.py:test_build_uses_snapshot_fallback_and_projects_safe_provider_context`; `tests/test_coach_context_reduction.py:test_request_keeps_tools_and_telemetry_contains_no_athlete_content`. Prompt separation is inspected; resistance to every natural-language injection is not proven by these tests.
-
-### Requirement: CP9 Inspectable context preview
-The system SHALL expose an authenticated preview of the full Coach context (not a turn's selection) and conversation continuity information without credentials or inline attachment file data.
-
-#### Scenario: Preview current evidence
-- **WHEN** the athlete opens `/api/context-preview`
-- **THEN** the response includes the current context layout, local snapshot timing, last-message information and relevant bounded projections for inspection.
-
-#### Scenario: Long or private input
-- **WHEN** source sections or messages exceed preview limits or contain transport-only fields
-- **THEN** `context_text` (within the total character budget), `projection` and `local_training_library` are bounded; `structured_athlete_context` and `latest_activities` are the full structured context as built, without the section budgets, and the response excludes prohibited credential/session/raw data while retaining useful source information.
-
-#### Scenario: Conversation explanation
-- **WHEN** preview describes the Responses conversation chain
-- **THEN** it explains dialogue continuity independently from authoritative local profile and competition facts.
-
-Evidence: `backend/http_api/athlete_get.py:AthleteGetRoutes.routes`; `backend/coach/context.py:CoachContextPreviewService.preview`; `tests/test_coach_context_preview.py:test_preview_layout_snapshot_last_message_and_read_calls`, `tests/test_coach_context_preview.py:test_projection_bounds_and_privacy`, `tests/test_coach_context_preview.py:test_conversation_preview_documents_responses_chain`.
+Evidence: `backend/coach/context.py:_defanged`, `backend/coach/context.py:CoachTrainingContextService.build`, `backend/coach/context.py:CoachIntervalsContextService.project`; `tests/test_coach_training_context.py:test_external_text_cannot_reproduce_the_untrusted_data_fence`; `tests/test_coach_structured_context.py:test_build_uses_snapshot_fallback_and_projects_safe_provider_context`. Prompt separation is inspected; resistance to every natural-language injection is not proven by these tests.
 
 ### Requirement: Coach activity context uses neutral activity summaries
 The Coach context SHALL list recent activities from the neutral activity summaries of every provider, one per session, with the local session id, canonical sport and environment, neutral value keys, `load_model` and source labels, and SHALL NOT expose provider field names or type names.
@@ -409,7 +391,7 @@ The system SHALL offer the local read tools in every turn, also an advisory one,
 - **WHEN** `read_nutrition`, `lookup_food` or `calculate_food_nutrition` is called
 - **THEN** `read_nutrition` returns the day's summary for `date`, the summaries of a range of at most 31 days for `start` and `end` (400 `range_too_large` beyond that) or today's summary, always with the meal templates and saved products, and `{ok: false, error}` when the nutrition service is not wired; with `energy` true it returns the energy view of `date` as the diary reads it (default yesterday; today's counts so far with `day_partial`; a future date is refused like the HTTP route, #3755); `lookup_food` takes `query` and `queries` together (1 to 20 distinct terms, no `barcode` beside `queries`) and returns one result per term, failing as a whole only when every term fails; with an explicit source whose external lookup fails it still returns saved matching products with a notice; `calculate_food_nutrition` refuses `components` combined with `ingredients` or `product_id` (400); a missing food database fails with 503 "Lebensmitteldatenbank ist nicht verfügbar."; none of them saves anything, and the two food-database tools run outside the local transaction
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/activity_read_tools.py:_report_sections`
 - `backend/coach/activity_read_tools.py:CoachActivityReadToolService._with_session_context`
 - `backend/coach/activity_read_tools.py:CoachActivityReadToolService.execute`
@@ -423,5 +405,4 @@ Evidence:
 - `tests/test_coach_read_tools.py:test_limit_bounds_saturate_and_optional_filters_are_forwarded`
 - `tests/test_coach_read_tools.py:test_nutrition_range_is_validated_and_bounded`
 - `tests/test_coach_session_checks.py:test_an_e_bike_session_says_it_is_not_compared`
-- `tests/test_coach_tool_coverage.py:test_food_database_read_tools_calculate_without_writing`
 - `tests/test_coach_tool_schemas.py:test_read_limits_declare_server_clamp_bounds`

@@ -18,7 +18,7 @@ The sweat rate SHALL be the median of Garmin's sweat-loss estimate per elapsed h
 - **WHEN** fewer than 3 sessions match the forecast, there is no forecast, or the unit is indoors
 - **THEN** all sessions of the sport and setting count, without a temperature band.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/nutrition/fuelling.py:sweat_rate`
 - `backend/nutrition/session_fuelling.py:sweat_samples`
 - `backend/weather/activity_weather_store.py:session_temperatures`
@@ -49,7 +49,7 @@ For a planned run or ride of at least 60 minutes the recommendation SHALL be the
 - **WHEN** the same unit is rendered more than once in a session, such as the wide calendar opening it on the Coach view at start
 - **THEN** its fuelling is read once per calendar data; a read started while the view still loads goes out only after the view's own reads have finished, and one replaced by a newer render or another session is dropped unsent (#2991).
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/http_api/nutrition.py:NutritionGetRoutes._fuelling`
 - `backend/nutrition/fuelling.py:drinking`
 - `backend/nutrition/session_fuelling.py:read_session_fuelling`
@@ -77,7 +77,7 @@ The intake report of a performed session SHALL count every logged entry with a k
 - **WHEN** the athlete opens the calendar card of a performed run or ride of at least an hour
 - **THEN** its "Verpflegung" block reads the advice and the intake of this session from `/api/nutrition/session-fuelling`, the same facts the Coach reads, and shows the recommended and the drunk litres per hour, the recommended and the eaten grams per hour, and the logged entries behind them (`items`, before, during, after), each with its grams and volume; an unknown value reads "–", never 0 (#4607).
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/nutrition/session_fuelling.py:timed_intake`
 - `backend/nutrition/session_fuelling.py:session_intake`
 - `e2e/calendar-detail-pane.spec.js` (performed long ride)

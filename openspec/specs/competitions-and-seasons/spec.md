@@ -60,7 +60,7 @@ The system SHALL create or edit one local competition with stable identity, pres
 
 Detailed contract: a save returns `status` (`created` or `updated`), `competition`, `competitions` and `created_despite_candidate`; a malformed id is 400 "Ungültige lokale Wettkampf-ID." and an unknown one 404 "Wettkampf nicht gefunden.".
 
-Evidence: `backend/planning/competition_service.py:CompetitionService.save`, `backend/planning/competition_service.py:_coach_payload`, `backend/planning/competition_service.py:_merge_update`, `backend/planning/competition_service.py:_with_derived_event_date`; `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService.execute`; `tests/test_planning_competition_service.py:test_a_start_time_on_another_day_than_the_event_date_is_rejected`, `tests/test_planning_competition_service.py:test_create_and_partial_update_share_one_transaction_with_history`, `tests/test_planning_competition_service.py:test_empty_values_clear_optional_fields_and_absent_ones_keep_them`, `tests/test_planning_competition_service.py:test_failed_history_write_rolls_back_competition`, `tests/test_planning_competition_service.py:test_twenty_past_races_do_not_block_a_new_race`, `tests/test_planning_competition_service.py:test_twenty_upcoming_races_reject_the_next_one_and_keep_the_archive`, `tests/test_planning_competition_service.py:test_full_upcoming_cap_allows_past_race_and_blocks_move_into_future`, `tests/test_planning_competition_service.py:test_a_second_race_of_the_sport_that_day_needs_a_reason`, `tests/test_coach_repair_outcomes.py:UnresolvedCoachStepsTests.test_a_create_refused_for_an_existing_record_completes_the_turn`; `tests/test_coach_tool_coverage.py:test_competition_lifecycle_syncs_only_after_explicit_followup`; `tests/test_coach_dialogue.py:test_competition_edit_uses_resolved_id_without_literal_name`.
+Evidence: `backend/planning/competition_service.py:CompetitionService.save`, `backend/planning/competition_service.py:_coach_payload`, `backend/planning/competition_service.py:_merge_update`, `backend/planning/competition_service.py:_with_derived_event_date`; `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService.execute`; `tests/test_planning_competition_service.py:test_a_start_time_on_another_day_than_the_event_date_is_rejected`, `tests/test_planning_competition_service.py:test_create_and_partial_update_share_one_transaction_with_history`, `tests/test_planning_competition_service.py:test_empty_values_clear_optional_fields_and_absent_ones_keep_them`, `tests/test_planning_competition_service.py:test_failed_history_write_rolls_back_competition`, `tests/test_planning_competition_service.py:test_twenty_past_races_do_not_block_a_new_race`, `tests/test_planning_competition_service.py:test_twenty_upcoming_races_reject_the_next_one_and_keep_the_archive`, `tests/test_planning_competition_service.py:test_full_upcoming_cap_allows_past_race_and_blocks_move_into_future`, `tests/test_planning_competition_service.py:test_a_second_race_of_the_sport_that_day_needs_a_reason`, `tests/test_coach_repair_outcomes.py:UnresolvedCoachStepsTests.test_a_create_refused_for_an_existing_record_completes_the_turn`.
 
 ### Requirement: CS4 Competition removal and remote tombstone retention
 The system SHALL delete a locally selected competition under the applicable authorization, unlink any public-event candidate, and retain remote deletion intent for linked records until an authorized remote sync succeeds.
@@ -270,7 +270,7 @@ A competition SHALL keep an optional free-text location (city or postal code, at
 - **WHEN** the athlete expands a competition with a location
 - **THEN** the card shows it as "Ort" with the other saved details.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/change_history.py:_FIELDS_ADDED_TO_AUDIT`
 - `backend/planning/competition_service.py:_coach_payload`
 - `public/plan-views.js:competitionCard`
@@ -299,7 +299,7 @@ The athlete SHALL add, edit and delete a competition in Kalender → Wettkämpfe
 
 Detailed contract: both routes answer the service result plus `change` (the undo reference `id`, `entity_type`, `action`, `after_hash`, or null); see `docs/api-routes.md`.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/http_api/athlete_put.py:AthletePutRoutes._save_competition`
 - `backend/http_api/athlete_put.py:AthletePutRoutes._remove_competition`
 - `backend/planning/competition_service.py:CompetitionService.save`

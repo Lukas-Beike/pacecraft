@@ -212,7 +212,7 @@ class StateEventTransportTests(unittest.TestCase):
             events.append(event)
             if event[0] == "ready":
                 buffer.publish("planning", {"status": "changed"})
-                buffer.publish("coach", {"status": "running"})
+                buffer.publish("sync", {"status": "running"})
             elif event[0] == "heartbeat":
                 raise ClientDisconnected()
 
@@ -231,7 +231,7 @@ class StateEventTransportTests(unittest.TestCase):
                 ("reset", {"reason": "gap", "latest_event_id": 3}, 3),
                 ("ready", {"latest_event_id": 3}, 3),
                 ("planning", {"status": "changed"}, 4),
-                ("coach", {"status": "running"}, 5),
+                ("sync", {"status": "running"}, 5),
                 ("heartbeat", {"latest_event_id": 5}),
             ],
         )

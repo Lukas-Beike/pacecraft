@@ -8,11 +8,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import test_coach_dialogue as dialogue
+import dialogue_harness as dialogue
 from garmin_support import read_garmin, save_garmin
-from support import store_canonical_snapshot
 
-from backend.activities.feedback import ActivityFeedbackService
 from backend.performance import morning_battery as performance_morning_battery
 from backend.providers import garmin as garmin_provider
 from backend.providers import garmin_morning
@@ -26,23 +24,7 @@ from backend.sync.garmin_service import GarminSyncService
 server = dialogue.server
 
 
-class DiagnosticFollowupTests(unittest.TestCase):
-    setUp = dialogue.CoachDialogueTests.setUp
-    request = dialogue.CoachDialogueTests.request
-    call = dialogue.CoachDialogueTests.call
-    turn = dialogue.CoachDialogueTests.turn
-
-    def test_yesterdays_ready_status_is_not_todays_success(self):
-        server.key_value_service().set("morning_checkin_status", "ready")
-        server.key_value_service().set("morning_checkin_date", "2026-09-06")
-        result = server.PUBLIC_STATE.bootstrap_service().read()["morning_checkin"]
-        self.assertEqual(result["status"], "waiting")
-        self.assertFalse(result["current_for_today"])
-        self.assertEqual(
-            server.DIAGNOSTICS.report_service().report()["morning_checkin"],
-            result,
-        )
-
+class DiagnosticFollowupTests(dialogue.DialogueHarness, unittest.TestCase):
     def test_static_garmin_fixture_sleep_is_normalized_to_simulated_today(self):
         with tempfile.TemporaryDirectory() as temp_root:
             fixture = Path(temp_root) / "garmin.json"
@@ -287,95 +269,3 @@ class DiagnosticFollowupTests(unittest.TestCase):
         )
         self.assertEqual(json.dumps(snapshot, sort_keys=True), original)
         self.assertIn("weight", read_garmin())
-
-    def test_failed_tool_is_diagnosable_without_session_credentials(self):
-        private = "synthetic-private-content-never-export"
-        with patch.object(
-            ActivityFeedbackService,
-            "save_coach",
-            side_effect=RuntimeError(private),
-        ):
-            result, _ = self.turn(
-                f"Feedback: {private}",
-                [
-                    lambda _: self.call(
-                        "save_activity_feedback",
-                        {"payload": {"activity_id": "synthetic", "notes": private}},
-                        ["activity_feedback"],
-                    )
-                ],
-            )
-        self.assertEqual(result["status"], "failed")
-        history = server.DIAGNOSTICS.report_service().report()["coach_commands"]
-        self.assertEqual(history[0]["error"]["type"], "RuntimeError")
-        self.assertTrue(history[0]["error"]["frames"])
-        self.assertNotIn(private, json.dumps(history))
-        self.assertNotIn("synthetic-session", json.dumps(history))
-        self.assertTrue(server.DIAGNOSTIC_CAPTURE.status()["active"])
-
-    def test_rejected_tool_and_incomplete_reply_keep_classified_diagnostics(self):
-        result, _ = self.turn(
-            "Synthetic missing activity feedback",
-            [
-                lambda _: self.call(
-                    "save_activity_feedback",
-                    {"payload": {"activity_id": "missing", "notes": "Synthetic note"}},
-                    ["activity_feedback"],
-                ),
-                {"status": "incomplete", "output_text": "Synthetic unfinished answer"},
-            ],
-        )
-        self.assertEqual(result["status"], "partial")
-        history = server.DIAGNOSTICS.coach_history_service().history()
-        self.assertEqual(history[0]["response_status"], "incomplete")
-        self.assertEqual(history[0]["steps"][0]["error"]["status"], 404)
-        self.assertEqual(history[0]["steps"][0]["tool"], "save_activity_feedback")
-        self.assertNotIn("Synthetic note", json.dumps(history))
-
-    def test_feedback_answer_after_plain_text_morning_question_is_saved_once(self):
-        store_canonical_snapshot(
-            server,
-            {
-                "synced_at": runtime_clock.utc_now(),
-                "recent_activities": [
-                    {
-                        "id": "synthetic-ride",
-                        "name": "Synthetic recovery ride",
-                        "type": "Ride",
-                        "start_date_local": "2026-09-06T10:00:00",
-                    }
-                ],
-            },
-        )
-        self.turn(
-            "Morgen-Check-in",
-            [
-                {
-                    "output_text": "Wie haben sich deine Beine bei der gestrigen Fahrt angefühlt?"
-                }
-            ],
-        )
-        result, _ = self.turn(
-            "Beine fühlten sich gut an, die geringe Leistung war aber zäh und langweilig.",
-            [
-                lambda _: self.call(
-                    "save_activity_feedback",
-                    {
-                        "payload": {
-                            "activity_id": "synthetic-ride",
-                            "notes": "Beine gut; geringe Leistung fühlte sich zäh und langweilig an.",
-                        }
-                    },
-                    ["activity_feedback"],
-                ),
-                {"output_text": "Deine Rückmeldung zur Fahrt ist gespeichert."},
-            ],
-        )
-        self.assertEqual(result["status"], "completed")
-        self.assertEqual(len(server.ATHLETE_DATA.activity_feedback().list()), 1)
-        # The Coach names the provider id; the feedback is stored under the session.
-        self.assertTrue(
-            server.ATHLETE_DATA.activity_feedback()
-            .list()[0]["activity_id"]
-            .startswith("act_")
-        )

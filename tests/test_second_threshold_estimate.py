@@ -453,8 +453,6 @@ class VisibilityTests(unittest.TestCase):
             lambda: profile,
             lambda: competitions,
             Mock,
-            Mock,
-            Mock(),
             second_threshold_service=service,
         )
         self.assertTrue(dispatch_route(routes, handler, "/api/profile"))

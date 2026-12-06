@@ -1073,12 +1073,8 @@ class ServerFrontendTests(ServerTestCase):
             self.assertIn(
                 f'<details id="connection-{provider}" class="connection-card">', index
             )
-        # The model cards stay hidden until the credential routes go (2.3.0).
         for provider in ("openai", "anthropic"):
-            self.assertIn(
-                f'<details id="connection-{provider}" class="connection-card" hidden>',
-                index,
-            )
+            self.assertNotIn(f'id="connection-{provider}"', index)
         # Only the registered providers have freshness and retry entries.
         for provider in ("garmin", "wahoo", "intervals", "calendar", "weather"):
             self.assertIn(f'id="freshness-{provider}"', index)

@@ -16,20 +16,13 @@ from backend.backup.database import MAX_BACKUP_BYTES
 from backend.calendar import local as calendar_local
 from backend.canonical.records import Observation
 from backend.canonical.vocabulary import ProviderId
-from backend.coach import attachments as coach_attachments
-from backend.coach import streams as coach_streams
 from backend.coach.mcp_credentials import McpCredentialStore
 from backend.coach.mcp_packs import McpContextPacks
 from backend.coach.mcp_snapshots import McpSnapshotStore
 from backend.coach.mcp_surface import McpCoachSurface
 from backend.coach.turn_undo import CoachTurnUndoService
 from backend.diagnostics.readiness_probe import ReadinessProbeService
-from backend.errors import (
-    COACH_OFF_ERROR,
-    INTERNAL_SERVER_ERROR,
-    AppError,
-    coach_off_error,
-)
+from backend.errors import INTERNAL_SERVER_ERROR, AppError
 from backend.http_api.activity_route_post import ActivityRoutePostRoutes
 from backend.http_api.adaptive_replan_post import AdaptiveReplanPostRoutes
 from backend.http_api.analysis import AnalysisRoutes
@@ -41,12 +34,6 @@ from backend.http_api.bootstrap_state import (
     PublicBootstrapService,
 )
 from backend.http_api.calendar_decision_post import CalendarDecisionPostRoutes
-from backend.http_api.chat_cancel_post import ChatCancelPostRoutes
-from backend.http_api.chat_page import ChatHistoryPageService
-from backend.http_api.chat_post import ChatPostRoutes
-from backend.http_api.chat_stream import CoachChatStreamTransport
-from backend.http_api.coach_actions_post import CoachActionsPostRoutes
-from backend.http_api.coach_get import CoachGetRoutes
 from backend.http_api.competition_conflict_post import CompetitionConflictPostRoutes
 from backend.http_api.credentials_put import CredentialsPutRoutes
 from backend.http_api.diagnostics_delete_post import DiagnosticsDeletePostRoutes
@@ -91,9 +78,8 @@ from backend.http_api.public_weather import PublicWeatherStateService
 from backend.http_api.push import PushRoutes
 from backend.http_api.readiness import ReadinessService
 from backend.http_api.response_transport import HttpResponseTransport
-from backend.http_api.route_table import RouteTable, guard_routes
+from backend.http_api.route_table import RouteTable
 from backend.http_api.second_threshold_post import SecondThresholdPostRoutes
-from backend.http_api.settings_put import SettingsPutRoutes
 from backend.http_api.state_events_get import StateEventsGetRoutes
 from backend.http_api.state_events_transport import StateEventTransport
 from backend.http_api.state_versions import StateVersionService
@@ -259,7 +245,6 @@ def build_public_state(
                 garmin_sync_service=garmin.sync_service,
                 sync_job_queue_service=ctx.sync_job_queue.service,
                 state_version_service=state_version_service,
-                coach_message_service=ctx.coach_conversation.message_service,
                 local_calendar_events=calendar_local.local_calendar_events,
                 planning_state=planning_season.planning_state,
                 adaptive_replan_preview_service=ctx.planning_workflows.adaptive_replan_preview_service,
@@ -274,11 +259,7 @@ def build_public_state(
                 sync_public_state_service=sync_public_state_service,
                 sync_period_defaults=sync_period_defaults(),
                 all_sync_days=all_sync_days,
-                settings=ctx.settings,
                 local_date=lambda: ctx.clock.now().date(),
-                morning_checkin_state_service=ctx.coach_local.morning_checkin_state_service,
-                coach_quick_actions_service=ctx.coach_local.quick_actions_service,
-                provider_state_service=ctx.provider_state,
                 provider_credentials=provider_credentials,
                 threshold_warnings=lambda: athlete.zones().threshold_warnings(),
             )
@@ -306,7 +287,6 @@ def build_public_state(
                 checkins=athlete.checkin(),
                 competitions=planning.competition(),
                 adaptive_preview=workflows.adaptive_replan_preview_service(),
-                coach_quick_actions=ctx.coach_local.quick_actions_service(),
                 today=lambda: ctx.clock.now().date(),
                 external_calendar_configured=bool(ctx.config().calendar_ical_url),
                 external_calendar_window_days=external_calendar_window_days(),
@@ -355,12 +335,10 @@ class HttpApi:
     planning_get_routes: PlanningGetRoutes
     analysis_routes: AnalysisRoutes
     history_undo_post_routes: HistoryUndoPostRoutes
-    chat_stream_transport: CoachChatStreamTransport
     sync_command_post_route: SyncCommandPostRoute
     readiness_service: Callable[[], ReadinessService]
     export_stream_transport: Callable[[], ExportStreamTransport]
     library_page_service: Callable[[], LibraryPageService]
-    chat_history_page_service: Callable[[], ChatHistoryPageService]
     sync_command_endpoint: Callable[[], SyncCommandEndpoint]
     request_handler_class: Callable[[], type[BaseHTTPRequestHandler]]
 
@@ -429,14 +407,6 @@ def _library_page_service(ctx: Any) -> LibraryPageService:
     )
 
 
-def _chat_history_page_service(ctx: Any, maximum: int) -> ChatHistoryPageService:
-    return ChatHistoryPageService(
-        ctx.coach_conversation.history_service(),
-        ctx.coach_proposals.read_service(),
-        maximum=maximum,
-    )
-
-
 def _sync_command_endpoint(
     ctx: Any,
     provider_configured: Mapping[str, Callable[[], bool]],
@@ -470,38 +440,6 @@ def _garmin_refresh(ctx: Any) -> dict[str, Any]:
 def _competition_manifest(ctx: Any) -> list[dict[str, str]]:
     with ctx.database().reader() as db:
         return competition_push_manifest(db)
-
-
-def _coach_routes(
-    ctx: Any,
-    chat_history_page_service: Callable[[], ChatHistoryPageService],
-    response_timeout_seconds: int,
-) -> tuple[Any, ...]:
-    """Coach chat and proposal routes."""
-    receipts = ctx.coach_turns.command_receipt_service
-    submissions = ctx.coach_background_jobs.job_submission_service
-    max_request_bytes = coach_attachments.MAX_REQUEST_BYTES
-    return (
-        CoachGetRoutes(chat_history_page_service, receipts, submissions),
-        ChatPostRoutes(
-            lambda: ctx.coach_conversation.reset_service(), max_request_bytes
-        ),
-        CoachChatStreamTransport(
-            coach_streams.CHAT_STREAM_REGISTRY,
-            submissions,
-            receipts,
-            ctx.redactor.redact_text,
-            ctx.logger,
-            max_request_bytes=max_request_bytes,
-            response_timeout_seconds=response_timeout_seconds,
-            maintenance_pending=lambda: bool(ctx.maintenance.state()["active"]),
-        ),
-        CoachActionsPostRoutes(
-            ctx.coach_proposals.confirmation_service,
-            ctx.coach_proposals.execution_service,
-        ),
-        ChatCancelPostRoutes(ctx.coach_background_jobs.cancellation_service),
-    )
 
 
 def _read_routes(
@@ -550,8 +488,6 @@ def _read_routes(
             athlete.profile,
             ctx.planning.competition,
             public.feedback_state_service,
-            ctx.coach_context.preview_service,
-            ctx.settings,
             athlete.zones,
             race_results=_race_results_read(ctx),
             first_threshold_service=athlete.first_threshold,
@@ -612,7 +548,6 @@ def _athlete_write_routes(
         return {"remote": body_changed(day), "remote_wahoo": wahoo}
 
     return (
-        SettingsPutRoutes(ctx.settings),
         AthletePutRoutes(
             athlete.profile,
             ctx.database,
@@ -666,11 +601,7 @@ def _athlete_write_routes(
             ),
             ctx.planning_workflows.adaptive_replan_preview_service,
         ),
-        CredentialsPutRoutes(
-            ctx.provider_credential_service,
-            session_auth_service,
-            model_credentials=lambda: ctx.config().in_app_coach,
-        ),
+        CredentialsPutRoutes(ctx.provider_credential_service, session_auth_service),
         EquipmentPostRoutes(athlete.equipment),
         FirstThresholdPostRoutes(
             athlete.first_threshold,
@@ -775,32 +706,6 @@ def _mcp_routes(ctx: Any, session_auth_service: Callable[[], Any]) -> McpRoutes:
     )
 
 
-# The routes of the in-app Coach and its model settings: 409 while it is off (#4404).
-COACH_ONLY_PATHS = frozenset(
-    {
-        "/api/chat/history",
-        "/api/chat/receipt",
-        "/api/chat/status",
-        "/api/chat/reset",
-        "/api/chat/cancel",
-        "/api/chat/stream",
-        "/api/coach/actions/confirm",
-        "/api/coach/actions/cancel",
-        "/api/coach/actions/execute",
-        "/api/context-preview",
-        "/api/settings/model",
-        "/api/settings/service-tier",
-        "/api/settings/thinking-level",
-        "/api/settings/automatic-turns",
-    }
-)
-
-
-def _require_in_app_coach(ctx: Any) -> None:
-    if not ctx.config().in_app_coach:
-        raise coach_off_error()
-
-
 def build_http_api(
     # The application context (backend.app.context.AppContext). This layer may
     # not import backend.app, so the parameter stays untyped here.
@@ -809,8 +714,6 @@ def build_http_api(
     session_auth_service: Callable[[], Any],
     max_body_bytes: int,
     public_dir: Path,
-    chat_page_max: int,
-    response_timeout_seconds: int,
     sync_period_defaults: Any,
     all_sync_days: int,
     provider_configured: Mapping[str, Callable[[], bool]],
@@ -825,7 +728,6 @@ def build_http_api(
     readiness_service = partial(_readiness_service, ctx)
     export_stream_transport = partial(_export_stream_transport, ctx)
     library_page_service = partial(_library_page_service, ctx)
-    chat_history_page_service = partial(_chat_history_page_service, ctx, chat_page_max)
     sync_command_endpoint = partial(
         _sync_command_endpoint,
         ctx,
@@ -833,13 +735,6 @@ def build_http_api(
         sync_period_defaults,
         all_sync_days,
     )
-    (
-        coach_get,
-        chat_post,
-        chat_stream_transport,
-        coach_actions_post,
-        chat_cancel_post,
-    ) = _coach_routes(ctx, chat_history_page_service, response_timeout_seconds)
     (
         public_get,
         planning_get,
@@ -858,7 +753,6 @@ def build_http_api(
         all_sync_days,
     )
     (
-        settings_put,
         athlete_put,
         auth_post,
         feedback_post,
@@ -897,64 +791,53 @@ def build_http_api(
     )
     mcp_routes = _mcp_routes(ctx, session_auth_service)
     route_table = RouteTable(
-        guard_routes(
-            (
-                route
-                for owner in (
-                    mcp_routes,
-                    public_get,
-                    planning_get,
-                    sync_get,
-                    state_events_get,
-                    coach_get,
-                    athlete_get,
-                    threshold_estimates_get,
-                    history_get,
-                    diagnostics_get,
-                    privacy_get,
-                    nutrition_get,
-                    analysis,
-                    settings_put,
-                    athlete_put,
-                    nutrition_put,
-                    auth_post,
-                    privacy_restore_post,
-                    chat_cancel_post,
-                    coach_actions_post,
-                    chat_post,
-                    feedback_post,
-                    chat_stream_transport,
-                    sync_command_post,
-                    history_undo_post,
-                    privacy_delete_post,
-                    diagnostics_delete_post,
-                    nutrition_post,
-                    planned_unit_focus_post,
-                    library_post,
-                    training_plan_post,
-                    adaptive_replan_post,
-                    competition_conflict_post,
-                    credentials_put,
-                    wahoo_get,
-                    wahoo_post,
-                    provider_connection_get,
-                    provider_connection_post,
-                    equipment_post,
-                    metric_export_post,
-                    garmin_post,
-                    garmin_own_workouts,
-                    push_routes,
-                    first_threshold_post,
-                    second_threshold_post,
-                    activity_route_post,
-                    calendar_decision_post,
-                )
-                for route in owner.routes()
-            ),
-            COACH_ONLY_PATHS,
-            partial(_require_in_app_coach, ctx),
-            f'409 "{COACH_OFF_ERROR}" (`coach_off`) while `IN_APP_COACH` is not on.',
-        )
+        [
+            route
+            for owner in (
+                mcp_routes,
+                public_get,
+                planning_get,
+                sync_get,
+                state_events_get,
+                athlete_get,
+                threshold_estimates_get,
+                history_get,
+                diagnostics_get,
+                privacy_get,
+                nutrition_get,
+                analysis,
+                athlete_put,
+                nutrition_put,
+                auth_post,
+                privacy_restore_post,
+                feedback_post,
+                sync_command_post,
+                history_undo_post,
+                privacy_delete_post,
+                diagnostics_delete_post,
+                nutrition_post,
+                planned_unit_focus_post,
+                library_post,
+                training_plan_post,
+                adaptive_replan_post,
+                competition_conflict_post,
+                credentials_put,
+                wahoo_get,
+                wahoo_post,
+                provider_connection_get,
+                provider_connection_post,
+                equipment_post,
+                metric_export_post,
+                garmin_post,
+                garmin_own_workouts,
+                push_routes,
+                first_threshold_post,
+                second_threshold_post,
+                activity_route_post,
+                calendar_decision_post,
+            )
+            for route in owner.routes()
+        ]
     )
     response_transport = HttpResponseTransport()
     idempotency = IdempotencyStore(ctx.database, ctx.key_values)
@@ -985,12 +868,10 @@ def build_http_api(
         planning_get_routes=planning_get,
         analysis_routes=analysis,
         history_undo_post_routes=history_undo_post,
-        chat_stream_transport=chat_stream_transport,
         sync_command_post_route=sync_command_post,
         readiness_service=readiness_service,
         export_stream_transport=export_stream_transport,
         library_page_service=library_page_service,
-        chat_history_page_service=chat_history_page_service,
         sync_command_endpoint=sync_command_endpoint,
         request_handler_class=request_handler_class,
     )

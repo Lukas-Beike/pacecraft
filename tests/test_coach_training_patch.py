@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from test_coach_dialogue import DialogueHarness, server
+from dialogue_harness import DialogueHarness, server
 
 from backend.coach import limits as coach_limits
 from backend.errors import AppError

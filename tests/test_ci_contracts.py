@@ -1103,7 +1103,7 @@ class DiscoveryTests(unittest.TestCase):
             )
         ids = output.splitlines()
         self.assertTrue(
-            any(test_id.startswith("test_coach_dialogue.") for test_id in ids)
+            any(test_id.startswith("test_coach_write_gate.") for test_id in ids)
         )
         self.assertTrue(any(test_id.startswith("test_db_manager.") for test_id in ids))
         self.assertEqual(ids, sorted(set(ids)))

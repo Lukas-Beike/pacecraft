@@ -132,7 +132,7 @@ class TrainingPlanService:
                 db, "training_plan", plan_id, "create", None, plan
             )
             self._revisions.bump(db)
-        self._event_buffer.publish("coach", {"status": "changed"})
+        self._event_buffer.publish("planning", {"status": "changed"})
         return {"status": "created", "plan_id": plan_id, "plan": plan}
 
     def update(self, plan_id: Any, values: Any) -> dict[str, Any]:
@@ -160,7 +160,7 @@ class TrainingPlanService:
                 result = self._update(db, normalized_id, current, values)
             else:
                 raise AppError(400, "Unbekannte Aktion für den Trainingsplan.")
-        self._event_buffer.publish("coach", {"status": "changed"})
+        self._event_buffer.publish("planning", {"status": "changed"})
         return result
 
     def _release_units(self, db: Any, plan_id: str) -> None:

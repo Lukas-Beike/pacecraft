@@ -1,7 +1,7 @@
 """Measure a parallel view burst on the disposable fixture, with its spread (#3052).
 
 Logs in once with the public fixture password, then runs ``--rounds`` rounds of
-the ten view reads of #2966: first one after another, then all at once. It
+the view reads of #2966: first one after another, then all at once. It
 prints per read and per burst the median, minimum and maximum, so a second run
 can be compared against the spread instead of a single number. Without
 ``--right-after-start`` it first waits until the diagnostics report the
@@ -44,11 +44,9 @@ FIXTURE_PASSWORD = (
 )
 READS = (
     "/api/bootstrap",
-    "/api/chat/history?limit=100",
     "/api/analysis/training-records",
     "/api/performance",
     "/api/analysis/power-profiles",
-    "/api/context-preview",
     "/api/activities?limit=100",
     "/api/plan",
     "/api/library?limit=100",
@@ -141,7 +139,7 @@ def wait_until_ready(
 
 
 def read_routes(path: str | None, client: Client) -> tuple[str, ...]:
-    """The default ten view reads, or the routes file with ``{activity_id}`` filled."""
+    """The default view reads, or the routes file with ``{activity_id}`` filled."""
     if path is None:
         return READS
     # Only a file below the working directory: the path is a CLI argument.

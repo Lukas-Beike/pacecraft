@@ -28,8 +28,8 @@ class ProviderConnectionGetRoutes:
 
         Request: no body.
 
-        Response: 200 with `providers`, an object keyed by provider id (`openai`,
-        `anthropic`, `intervals`, `garmin`, `wahoo`, `weather`) whose values hold
+        Response: 200 with `providers`, an object keyed by provider id
+        (`intervals`, `garmin`, `wahoo`, `weather`) whose values hold
         `status`, `checked_at` and `guidance`. `status` is `not_configured`,
         `unchecked`, `checking`, `unknown` or the result of the last check in
         this process (`success`, `auth_failed`, `rate_limited`, `unavailable`,
@@ -56,10 +56,10 @@ class ProviderConnectionPostRoutes:
         ]
 
     def _check(self, handler: Any, request: RouteRequest) -> None:
-        """Explicitly run one bounded read-only connection check for an OpenAI, Claude, Intervals.icu, Garmin, Wahoo or Open-Meteo provider and record an in-memory result.
+        """Explicitly run one bounded read-only connection check for an Intervals.icu, Garmin, Wahoo or Open-Meteo provider and record an in-memory result.
 
-        Request: path `provider` (`openai`, `anthropic`, `intervals`, `garmin`,
-        `wahoo` or `weather`); JSON object body, which is ignored (send `{}`).
+        Request: path `provider` (`intervals`, `garmin`, `wahoo` or `weather`);
+        JSON object body, which is ignored (send `{}`).
 
         Response: 200 with `status`, `checked_at` and `guidance` as in
         `GET /api/providers/connections`. The check waits at most 45 seconds and

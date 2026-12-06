@@ -66,13 +66,13 @@ class ViewBurstTests(unittest.TestCase):
             self.assertEqual(view_burst.main(["--base-url", self.base, *args]), 0)
         return json.loads(output.getvalue())
 
-    def test_rounds_of_the_ten_reads_report_median_and_spread(self) -> None:
+    def test_rounds_of_the_reads_report_median_and_spread(self) -> None:
         result = self.run_script("--rounds", "2")
         self.assertEqual(len(_Stub.logins), 1, "one login: a login is a write")
         self.assertEqual(_Stub.logins[0], {"password": view_burst.FIXTURE_PASSWORD})
         self.assertEqual(result["rounds"], 2)
         self.assertEqual(set(result["reads"]), set(view_burst.READS))
-        self.assertEqual(len(view_burst.READS), 10)
+        self.assertEqual(len(view_burst.READS), 8)
         for key in ("sequential_sum_s", "burst_max_s", "burst_to_sum"):
             self.assertEqual(
                 set(result[key]), {"count", "mean", "median", "p95", "min", "max"}

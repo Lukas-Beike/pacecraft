@@ -6,7 +6,7 @@ from pathlib import Path
 
 from backend.athlete.profile import DEFAULT_PROFILE
 from backend.coach.authorization import dialogue_tools
-from backend.coach.dialogue import INSTRUCTIONS
+from backend.coach.prompt import INSTRUCTIONS
 from backend.coach.tool_registry import build_tool_contracts
 from backend.coach.tool_schemas import build_structured_tool_schemas
 

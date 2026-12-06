@@ -55,7 +55,7 @@ The system SHALL keep `docs/canonical-field-map.md` as the normative field map o
 - **WHEN** stored raw records are re-projected
 - **THEN** each uses the current version of its mapper, keyed `garmin.activity`, `garmin.health`, `wahoo.activity`, `wahoo.power_zones` and `wahoo.user`; the backfill state keeps these versions, so a raised version makes the worker re-project the records of that kind.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/providers/canonical_plans.py:current_mapper_versions`
 - `tests/test_mapper_version_guard.py:NOT_REPLAYED`
 - `tests/test_mapper_version_guard.py:REPLAYED_BY`
@@ -91,7 +91,7 @@ The system SHALL preserve explicit instants, date each activity on the day it wa
 
 Detailed contract: Wahoo's naive `starts` SHALL be interpreted as UTC. The offset is stored as `local_offset_minutes` in the activity record's details; a session uses its primary record's offset, else that of the first record reporting one. A summary carrying an offset keeps its own `started_at_local` date even when a reader converts to the athlete zone.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/activities/detail_contract.py:session_local_start`
 - `backend/canonical/activity_summary.py:summary_local_date`
 - `backend/canonical/local_time.py:localize_wall_time`
@@ -625,7 +625,7 @@ The system SHALL store one observation row per natural key `provider|metric|spor
 
 Detailed contract: retirement of observations that an owner no longer emits runs before the writes of an ingest, so a value that another record still emits is written again instead of staying retired. The plausibility bounds of the current-value rules are in "Metric-specific source priority and local authority"; the stored columns are in `docs/schema-reference.md`.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/db/canonical_domain_store.py:replace_source_rows`
 - `backend/db/canonical_store.py:observation_natural_key`
 - `backend/db/canonical_store.py:upsert_observation`
@@ -674,7 +674,7 @@ One background worker SHALL re-project stored raw records in batches of at most 
 
 Detailed contract: the state is the key-value record `canonical_backfill_state` with the status `pending`, `running`, `complete` or `failed`, the cursor, the mapper versions and zone of the run, `batches`, `completed_once` and per-provider counters `skipped_invalid`, `duplicates`, `reprojected`, `retired` and `added` (re-projected observations whose natural key had no stored row). Record-level counters are added when the record completes and `added` with the committed write of each observation, so an interrupted run reports the same totals. Raw records are visited in row-id order; deleted records, records without a mapper and records already at the current version are passed over, except in a zone-change pass. The follow-up order is local session load, session metrics, activity routes, session analysis, activity weather (when configured), then the one-time stages that `server.py` composes (session rebundle among them). The thread is the daemon thread `canonical-backfill`.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/sync/canonical_backfill.py:CanonicalBackfill.run_batch`
 - `backend/sync/canonical_backfill_worker.py:CanonicalBackfillWorker`
 - `backend/sync/canonical_wiring.py:build_canonical_backfill`
@@ -698,7 +698,7 @@ Source labels SHALL be these exact strings: `Garmin Connect`, `Wahoo` and `Inter
 - **WHEN** a sport or purpose is shown
 - **THEN** sports read Radfahren, Laufen, Schwimmen, Gehen, Wandern, Krafttraining, Rudern, Langlauf, Alpinski, Yoga, Sonstiges and purposes Training, Wettkampf, Pendeln, Einfahren, Ausfahren.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/canonical/labels.py:SPORT_LABELS_DE`
 - `backend/providers/source_labels.py:observation_source_label`
 - `backend/providers/source_labels.py:provider_label`
@@ -716,7 +716,7 @@ Each Garmin and Wahoo ingest SHALL store, in the transaction of that ingest, a c
 - **WHEN** a Garmin write stores a complete activity list read whose window reaches the local day of the fetch
 - **THEN** the summary's activity fetch time moves to that fetch; a historical chunk, a partial read or a write without an activity read keeps the previous time.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/canonical/coverage.py:ProviderCoverage`
 - `backend/sync/canonical_coverage_store.py:CanonicalCoverageStore`
 - `backend/sync/garmin_snapshot_writer.py:_current_activity_read`
@@ -751,7 +751,7 @@ Garmin sections SHALL be stored as one raw record per element (`<section>/<key>`
 - **WHEN** a windowed prune meets a stored element without a day
 - **THEN** the element is kept, unless it is the weight envelope that the kept elements replace.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/db/garmin_store.py:prune_section`
 - `backend/db/garmin_store.py:put_section`
 - `backend/sync/garmin_snapshot_writer.py:GarminSnapshotWriter.write_refresh`
@@ -774,7 +774,7 @@ A Garmin activity whose type key is outside the type table SHALL be classified f
 
 Detailed contract: the groups in order are ride (`ride`, `bike`, `cycling`, `rad`, `velo`, `bicycle`), run (`run`, `lauf`, `jog`), swim (`swim`, `schwimm`), strength (`strength`, `kraft`, `weight`, `gym`), walk (`walk`, `geh`), hike (`hike`, `wander`), row (`row`, `ruder`), nordic ski (`nordic`, `langlauf`, `cross_country`), alpine ski (`alpine`, `resort_ski`) and yoga (`yoga`). A known type whose table environment is unknown takes the environment from the same text.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/canonical/sports.py:classify_environment_text`
 - `backend/canonical/sports.py:classify_sport_text`
 - `backend/providers/garmin_activity_mapping.py:map_garmin_activities`
@@ -798,7 +798,7 @@ Equipment, competitions, workouts and planned units SHALL store a canonical spor
 
 Detailed contract: the tables are `LEGACY_EQUIPMENT_TOKENS`, `LEGACY_COMPETITION_TOKENS`, `LEGACY_COMPETITION_ALIASES`, `WORKOUT_SPORT_ALIASES`, `WORKOUT_SPORT_TOKENS` and `PRIMARY_WORKOUT_TOKENS` of `backend/canonical/stored_sports.py`; aliases match case-folded with whitespace, `_` and `-` collapsed to one space.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/canonical/stored_sports.py:resolve_competition_sport`
 - `backend/canonical/stored_sports.py:resolve_equipment_sport`
 - `backend/canonical/stored_sports.py:resolve_workout_sport`

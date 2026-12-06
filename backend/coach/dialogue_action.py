@@ -9,8 +9,11 @@ from typing import Any
 
 from backend.canonical.labels import provider_name
 from backend.canonical.vocabulary import ProviderId
-from backend.coach.authorization import TRAINING_PLAN_SCOPE_PREFIX, require_coach_scope
-from backend.coach.dialogue import validate_request
+from backend.coach.authorization import (
+    TRAINING_PLAN_SCOPE_PREFIX,
+    require_coach_scope,
+    validate_request,
+)
 from backend.coach.dialogue_plan_scope import CoachDialoguePlanScopeService
 from backend.db import coach_store, planning_store
 from backend.db.manager import DatabaseManager

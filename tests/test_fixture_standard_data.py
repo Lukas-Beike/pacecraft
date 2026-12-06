@@ -3,7 +3,6 @@
 import json
 import os
 import sys
-import threading
 import unittest
 from collections import Counter
 from contextlib import ExitStack, contextmanager
@@ -27,10 +26,8 @@ from server_test_support import server
 from backend.calendar.ical_mapping import calendar_event_constraints
 from backend.canonical.section_items import split_section
 from backend.canonical.vocabulary import StreamChannel
-from backend.coach.response_transport import raise_if_chat_cancelled
 from backend.db import garmin_store
 from backend.db.activity_detail_store import analysis_row_for_record, detail_sets_for
-from backend.errors import AppError
 from backend.http_api import auth as http_auth
 from backend.performance.body import body_history
 from backend.performance.canonical_inputs import EMPTY_PERFORMANCE_INPUTS
@@ -38,7 +35,6 @@ from backend.performance.chart_history import METRIC_KEYS, analysis_history
 from backend.performance.freshness import GarminSyncStatus
 from backend.providers import http as provider_http
 from backend.providers.calendar import parse_ical_calendar
-from backend.providers.model_seam import ModelRequest
 from backend.sync.garmin_performance_history import current_garmin_metrics
 
 # Importing the fixture rewrites os.environ and sys.path and replaces shared server
@@ -46,7 +42,6 @@ from backend.sync.garmin_performance_history import current_garmin_metrics
 # setUp re-apply the replacements for this module's tests only.
 _SERVER_HOOKS = (
     (provider_http.JsonHttpClient, "request"),
-    (server.APP, "coach_conversation"),
     (server, "initialise_database"),
     (server, "HTTP_API"),
     (http_auth.RATE_LIMITER, "allow"),
@@ -692,62 +687,6 @@ class StandardFixtureDataTests(StandardFixtureTestCase):
         self.assertEqual(shoes["lifetime"]["target_km"], 300)
         self.assertGreater(shoes["lifetime"]["percent"], 100)
 
-    def test_slow_stream_cancel_stops_emission_and_matches_real_transport_error(self):
-        cancel_event = threading.Event()
-        emitted = []
-
-        def on_text_delta(chunk):
-            emitted.append(chunk)
-            if len(emitted) == 1:
-                cancel_event.set()
-
-        payload = ModelRequest(
-            model="fixture",
-            instructions="",
-            input=json.dumps({"current_message": "E2E fixture: slow stream"}),
-        )
-        with self.assertRaises(AppError) as fixture_error:
-            fixture_runtime.FixtureResponseTransport().stream_request(
-                payload, on_text_delta, cancel_event=cancel_event
-            )
-        with self.assertRaises(AppError) as transport_error:
-            raise_if_chat_cancelled(cancel_event)
-
-        self.assertEqual(emitted, [fixture_runtime.SLOW_STREAM_CHUNKS[0]])
-        self.assertEqual(fixture_error.exception.status, 499)
-        self.assertEqual(fixture_error.exception.reason, "chat_cancelled")
-        self.assertEqual(
-            (
-                fixture_error.exception.status,
-                fixture_error.exception.message,
-                fixture_error.exception.reason,
-            ),
-            (
-                transport_error.exception.status,
-                transport_error.exception.message,
-                transport_error.exception.reason,
-            ),
-        )
-
-    def test_slow_stream_pre_cancelled_request_emits_nothing(self):
-        cancel_event = threading.Event()
-        cancel_event.set()
-        emitted = []
-        payload = ModelRequest(
-            model="fixture",
-            instructions="",
-            input=json.dumps({"current_message": "E2E fixture: slow stream"}),
-        )
-
-        with self.assertRaises(AppError) as raised:
-            fixture_runtime.FixtureResponseTransport().stream_request(
-                payload, emitted.append, cancel_event=cancel_event
-            )
-
-        self.assertEqual(emitted, [])
-        self.assertEqual(raised.exception.status, 499)
-        self.assertEqual(raised.exception.reason, "chat_cancelled")
-
 
 class StandardFixtureSeedLifecycleTests(StandardFixtureTestCase):
     def test_auto_seeded_restarts_and_explicit_seeds_keep_data_stable(self):
@@ -1140,64 +1079,6 @@ class StandardFixtureSeedLifecycleTests(StandardFixtureTestCase):
         self.assertEqual(len(after["swims"]), 2)
         self.assertEqual(after["unit_name_counts"], {name: 1 for name in V6_UNIT_NAMES})
         self.assertEqual(repeated, after)
-
-    def test_offline_openai_mode_records_network_failure_without_canned_reply(self):
-        server = fixture_runtime.server
-        transport = fixture_runtime.FixtureResponseTransport()
-        state = Mock()
-        calls = [
-            lambda: transport.request(
-                ModelRequest(model="fixture", instructions="", input="{}")
-            ),
-            lambda: transport.stream_request(
-                ModelRequest(model="fixture", instructions="", input="{}"),
-                lambda _delta: None,
-            ),
-        ]
-        with (
-            patch.dict(os.environ, {"FIXTURE_OPENAI_MODE": "offline"}),
-            patch.object(server, "provider_state_service", return_value=state),
-            patch.object(fixture_runtime, "fixture_coach_response") as canned,
-        ):
-            for call in calls:
-                with self.assertRaises(AppError) as raised:
-                    call()
-                self.assertEqual(raised.exception.status, 502)
-                self.assertEqual(raised.exception.reason, "network_error")
-
-        canned.assert_not_called()
-        self.assertEqual(state.record_status.call_count, len(calls))
-        state.record_status.assert_called_with(
-            "openai",
-            state="error",
-            reason="network_error",
-            message=unittest.mock.ANY,
-        )
-
-    def test_default_openai_mode_keeps_canned_coach_replies(self):
-        transport = fixture_runtime.FixtureResponseTransport()
-        with (
-            patch.dict(os.environ),
-            patch.object(
-                fixture_runtime,
-                "fixture_coach_response",
-                return_value={"output_text": "canned"},
-            ) as canned,
-        ):
-            os.environ.pop("FIXTURE_OPENAI_MODE", None)
-            result = transport.request(
-                ModelRequest(model="fixture", instructions="", input="{}")
-            )
-
-        self.assertEqual(result.text, "canned")
-        canned.assert_called_once()
-
-    def test_unknown_openai_mode_is_rejected_at_startup(self):
-        with (
-            patch.dict(os.environ, {"FIXTURE_OPENAI_MODE": "chat"}),
-            self.assertRaises(ValueError),
-        ):
-            fixture_runtime.fixture_openai_mode()
 
     def test_explicit_activity_seed_merges_into_existing_snapshot(self):
         server = fixture_runtime.server

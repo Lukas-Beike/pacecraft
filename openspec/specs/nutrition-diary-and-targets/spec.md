@@ -151,7 +151,7 @@ The system SHALL record every diary create, correction, added product and deleti
 - **WHEN** a Coach turn saved, updated or deleted diary entries or logged a saved meal
 - **THEN** its change summary is marked undoable.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/change_receipts.py::_FULLY_TRACKED_TOOLS`
 - `backend/history/undo_service.py::HistoryUndoService`
 - `backend/nutrition/diary.py::NutritionDiaryService._create`
@@ -440,7 +440,7 @@ The energy read SHALL carry `water_hint` for this morning's weigh-in (today's, r
 - **WHEN** the Coach reads the energy of a day
 - **THEN** it receives the same `water_hint`, which carries `coach_note`: name the cause, give no kilogram figure, and salt binds water only for a short time and never causes tissue or fat gain.
 
-Evidence: `backend/nutrition/water_hint.py`, `backend/nutrition/energy_view.py::read_energy_view`, `public/analysis.js::waterHintText`; `tests/test_water_hint.py`, `tests/test_coach_tool_coverage.py::test_the_energy_read_takes_the_asked_day`, `tests/analysis-presentation.test.cjs::body overview: the newest own body fat with its source, weight with its source, lean mass derived (#3402)`.
+Evidence: `backend/nutrition/water_hint.py`, `backend/nutrition/energy_view.py::read_energy_view`, `public/analysis.js::waterHintText`; `tests/test_water_hint.py`, `tests/analysis-presentation.test.cjs::body overview: the newest own body fat with its source, weight with its source, lean mass derived (#3402)`.
 
 ### Requirement: Correction and meal-extension semantics
 A correction SHALL accept only meal date, time, time knowledge, meal type, description, kcal, macros (and their aliases), `food_ingredients`, `components` and `packaging_label`, SHALL keep the stored source, and SHALL mark hand-edited nutrients with the basis `manual_correction`. Adding a product to a meal SHALL keep the earlier values as the first component.

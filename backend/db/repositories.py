@@ -1037,9 +1037,6 @@ class StateVersionRepository:
     def counters(self, db: Any) -> dict[str, Any]:
         library, planned = planning_store.version_counters(db)
         return {
-            "message": db.execute(
-                "SELECT COUNT(*) AS count, COALESCE(MAX(id), 0) AS latest FROM messages"
-            ).fetchone(),
             "library": library,
             "planned": planned,
             "checkins": db.execute(

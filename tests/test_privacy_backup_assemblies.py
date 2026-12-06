@@ -19,7 +19,6 @@ from backend.backup.database import (
     MIN_EXPORT_FREE_BYTES,
 )
 from backend.backup.wiring import build_backup
-from backend.coach.job_worker import COACH_JOB_WORKER
 from backend.db import row_factory
 from backend.db.repositories import KeyValueRepository
 from backend.db.schema import configure_cipher, database_schema_is_current
@@ -44,7 +43,6 @@ class PrivacyBuilderTests(unittest.TestCase):
             "refresh_credentials": Mock(name="refresh_credentials"),
             "cancel_garmin_login": Mock(name="cancel_garmin_login"),
             "disconnect_wahoo": Mock(name="disconnect_wahoo"),
-            "cancel_coach_turns": Mock(name="cancel_coach_turns"),
             "files_beside_database": Mock(
                 name="files_beside_database",
                 return_value=(Mock(name="log_files"), Mock(name="automatic")),
@@ -78,7 +76,6 @@ class PrivacyBuilderTests(unittest.TestCase):
             "refresh_credentials",
             "cancel_garmin_login",
             "disconnect_wahoo",
-            "cancel_coach_turns",
             "files_beside_database",
         ):
             arguments[name].assert_not_called()
@@ -143,7 +140,6 @@ class PrivacyBuilderTests(unittest.TestCase):
             dependencies.cancel_garmin_login, arguments["cancel_garmin_login"]
         )
         self.assertIs(dependencies.disconnect_wahoo, arguments["disconnect_wahoo"])
-        self.assertIs(dependencies.cancel_coach_turns, arguments["cancel_coach_turns"])
         log_files, automatic = arguments["files_beside_database"].return_value
         self.assertIs(dependencies.log_files, log_files)
         self.assertIs(dependencies.automatic_backups, automatic)
@@ -155,7 +151,6 @@ class PrivacyBuilderTests(unittest.TestCase):
             "refresh_credentials",
             "cancel_garmin_login",
             "disconnect_wahoo",
-            "cancel_coach_turns",
         ):
             arguments[name].assert_not_called()
 
@@ -200,15 +195,7 @@ class BackupBuilderTests(unittest.TestCase):
                 ctx.profile_mutation_coordinator,
             )
             self.assertIs(dependencies.sync_jobs, ctx.sync_job_queue.service())
-            self.assertIs(
-                dependencies.coach_jobs, ctx.coach_background_jobs.job_store()
-            )
-            self.assertIs(
-                dependencies.coach_failures,
-                ctx.coach_background_jobs.turn_failure_service(),
-            )
             self.assertIs(dependencies.sync_wake, shared_sync_job_wake_event())
-            self.assertIs(dependencies.coach_wake, COACH_JOB_WORKER.wake_event)
             self.assertEqual(dependencies.config.database_path, database_path)
             self.assertEqual(dependencies.config.data_dir, data_dir)
             self.assertIs(
@@ -226,16 +213,10 @@ class BackupBuilderTests(unittest.TestCase):
 
         ctx.diagnostic_capture.suspended.assert_not_called()
         ctx.canonical_backfill.worker.start.assert_not_called()
-        ctx.coach_conversation.reset_service.assert_not_called()
         dependencies.diagnostics_suspended()
         dependencies.canonical_backfill_start()
-        cancel = dependencies.cancel_coach_turns
-        assert cancel is not None
-        cancel()
         ctx.diagnostic_capture.suspended.assert_called_once_with()
         ctx.canonical_backfill.worker.start.assert_called_once_with()
-        cancel_turns = ctx.coach_conversation.reset_service().cancel_running_turns
-        cancel_turns.assert_called_once_with()
         self.assertIs(dependencies.refresh_credentials, ctx.refresh_config)
         self.assertIs(dependencies.redact, ctx.redactor.redact_text)
 

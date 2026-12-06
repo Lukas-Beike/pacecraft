@@ -34,7 +34,6 @@ from backend.backup.restore_validation import (
     DatabaseRestoreValidationConfig,
     DatabaseRestoreValidationService,
 )
-from backend.coach.job_worker import COACH_JOB_WORKER
 from backend.db import row_factory
 from backend.db.bootstrap import apply_startup_invariants
 from backend.db.schema import configure_cipher, database_schema_is_current
@@ -111,20 +110,13 @@ def build_backup(ctx: AppContext) -> BackupServices:
                 maintenance_gate=runtime_maintenance.MAINTENANCE_GATE,
                 profile_mutation_coordinator=ctx.profile_mutation_coordinator,
                 sync_jobs=ctx.sync_job_queue.service(),
-                coach_jobs=ctx.coach_background_jobs.job_store(),
-                coach_failures=ctx.coach_background_jobs.turn_failure_service(),
                 sync_wake=shared_sync_job_wake_event(),
-                coach_wake=COACH_JOB_WORKER.wake_event,
                 config=DatabaseRestoreConfig(ctx.data_dir(), ctx.database_path()),
                 redact=ctx.redactor.redact_text,
                 diagnostics_suspended=lambda: ctx.diagnostic_capture.suspended(),
                 canonical_backfill_start=lambda: ctx.canonical_backfill.worker.start(),
                 logger=ctx.logger,
                 refresh_credentials=ctx.refresh_config,
-                cancel_coach_turns=lambda: (
-                    ctx.coach_conversation.reset_service().cancel_running_turns()
-                ),
-                in_app_coach=lambda: ctx.config().in_app_coach,
             )
         )
 

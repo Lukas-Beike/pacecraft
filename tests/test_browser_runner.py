@@ -614,18 +614,6 @@ class BrowserRunnerTests(unittest.TestCase):
         self.assertTrue(fixtures)
         for item in fixtures:
             self.assertEqual(item[item.index("FIXTURE_TODAY=2026-11-15") - 1], "--env")
-            # #4598: a spec without the marker line runs with the Coach off.
-            self.assertNotIn("FIXTURE_COACH_ON=1", item)
-        with tempfile.TemporaryDirectory() as directory:
-            spec = Path(directory) / "x.spec.js"
-            spec.write_text("// Fixture: in-app Coach on (#4598).\n", encoding="utf-8")
-            self.assertTrue(runner.needs_in_app_coach(spec))
-            spec.write_text("// the in-app Coach on (#4598).\n", encoding="utf-8")
-            self.assertFalse(runner.needs_in_app_coach(spec))
-            self.assertFalse(runner.needs_in_app_coach(Path(directory) / "gone.js"))
-        # No spec of the Coach is left: none opts in.
-        for spec in sorted((runner.ROOT / "e2e").glob("*.spec.js")):
-            self.assertFalse(runner.needs_in_app_coach(spec), spec.name)
 
     def test_failed_child_survives_cleanup_failure_and_does_not_save_raw_output(self):
         fake = FakeProcesses(fail_browser=True, cleanup_error=True)

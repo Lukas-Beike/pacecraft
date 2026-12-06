@@ -28,6 +28,12 @@ References (only author and year appear in the model text):
 
 from __future__ import annotations
 
+from typing import Final
+
+MORNING_MESSAGE: Final = (
+    "Automatischer Morgen-Check-in: Die Werte der Nacht sind da. Bewerte Erholung, "
+    "Belastung und die geplante Einheit und sag mir, was heute sinnvoll ist."
+)
 _HEADER = "This turn only."
 
 # Topic blocks. Each has its own word budget (tests/test_coach_playbooks.py);

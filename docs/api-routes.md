@@ -61,22 +61,12 @@ handler's docstring. Regenerate it with
 | POST | `/api/change-history/undo` | Session + CSRF | after access | Apply an undo from the change history. |
 | POST | `/api/change-history/undo-batch` | Session + CSRF | after access | Undo the changes of one write together, as a period replacement returns them. |
 | POST | `/api/change-history/undo-turn` | Session + CSRF | after access | Undo every tracked write of one Coach turn. |
-| POST | `/api/chat/cancel` | Session + CSRF | no | Cancel running Coach work of this session. |
-| GET | `/api/chat/history` | Session | no | Coach conversation history page, optionally searched. |
-| GET | `/api/chat/receipt` | Session | no | Receipt of one Coach turn. |
-| POST | `/api/chat/reset` | Session + CSRF | after access | Reset the Coach conversation. |
-| GET | `/api/chat/status` | Session | no | Status of this session's Coach work. |
-| POST | `/api/chat/stream` | Session + CSRF | after access | Stream one Coach turn as server-sent events. |
 | GET | `/api/checkins` | Session | no | The stored check-in of one day, for the check-in form. |
 | POST | `/api/checkins` | Session + CSRF | after access | Enter or correct the daily check-in of one day. |
-| POST | `/api/coach/actions/cancel` | Session + CSRF | after access | Cancel a Coach proposal. |
-| POST | `/api/coach/actions/confirm` | Session + CSRF | after access | Confirm a Coach proposal. |
-| POST | `/api/coach/actions/execute` | Session + CSRF | after access | Execute a confirmed Coach proposal. |
 | PUT | `/api/competitions` | Session + CSRF | before access | Create or update one local competition the athlete entered. |
 | PUT | `/api/competitions/remove` | Session + CSRF | before access | Delete one local competition. |
 | GET | `/api/competitions/{id}/race-plan` | Session | no | Race plan of one stored competition, computed from local data. |
 | POST | `/api/competitions/{id}/resolve` | Session + CSRF | after access | Keep the local competition or take the Intervals.icu one; nothing is sent. |
-| GET | `/api/context-preview` | Session | no | Preview of the context the Coach receives. |
 | GET | `/api/diagnostics` | Session | no | Diagnostic report. |
 | POST | `/api/diagnostics/delete` | Session + CSRF | after access | Clear the stored diagnostics. |
 | POST | `/api/equipment` | Session + CSRF | after access | Create, edit or retire one piece of equipment, stored locally (#2879). |
@@ -133,7 +123,6 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/products/cleanup` | Session + CSRF | after access | Remove the products not used for `days`, as one undoable run (#3444). |
 | POST | `/api/nutrition/products/database/delete` | Session + CSRF | after access | Forget a food database entry. |
 | POST | `/api/nutrition/products/database/refresh` | Session + CSRF | after access | Re-check one food database entry or own product online now; gaps fill. |
-| POST | `/api/nutrition/products/extract` | Session + CSRF | after access | Extract a product from a label photo; the image is not stored. |
 | POST | `/api/nutrition/products/favorite` | Session + CSRF | after access | Mark or unmark a product as favorite. |
 | POST | `/api/nutrition/products/lookup` | Session + CSRF | after access | Look a product up by barcode or name, local products first. |
 | GET | `/api/nutrition/products/refresh-all` | Session | no | The progress of the current or last run re-checking every product. |
@@ -171,7 +160,7 @@ handler's docstring. Regenerate it with
 | PUT | `/api/profile` | Session + CSRF | before access | Patch only the submitted profile fields. |
 | POST | `/api/profile/first-threshold/adopt` | Session + CSRF | after access | Adopt the shown first threshold estimate into the profile. |
 | GET | `/api/providers/connections` | Session | no | Last local connection check per provider, without contacting any provider. |
-| POST | `/api/providers/{provider}/check` | Session + CSRF | after access | Explicitly run one bounded read-only connection check for an OpenAI, Claude, Intervals.icu, Garmin, Wahoo or Open-Meteo provider and record an in-memory result. |
+| POST | `/api/providers/{provider}/check` | Session + CSRF | after access | Explicitly run one bounded read-only connection check for an Intervals.icu, Garmin, Wahoo or Open-Meteo provider and record an in-memory result. |
 | GET | `/api/push` | Session | no | Read the push switches and whether this device is subscribed. |
 | POST | `/api/push/key` | Session + CSRF | after access | Return the public VAPID key a browser subscribes with. |
 | POST | `/api/push/preferences` | Session + CSRF | after access | Switch notification types on or off. |
@@ -179,14 +168,10 @@ handler's docstring. Regenerate it with
 | POST | `/api/push/unsubscribe` | Session + CSRF | after access | Remove this device's push subscription. |
 | GET | `/api/readiness` | Public | no | Readiness status; 503 while not ready. |
 | POST | `/api/routes/rename` | Session + CSRF | after access | Rename one recognised activity route; nothing is written remotely. |
-| PUT | `/api/settings/automatic-turns` | Session + CSRF | before access | Switch the automatic Coach turns on or off. |
 | PUT | `/api/settings/credentials` | Session + CSRF | before access | Save or clear provider credentials in the encrypted database. |
 | GET | `/api/settings/mcp` | Session | no | List the MCP credentials and whether MCP is enabled. |
 | POST | `/api/settings/mcp` | Session + CSRF | after access | Create an MCP credential and show its token once. |
 | POST | `/api/settings/mcp/{id}/revoke` | Session + CSRF | after access | Revoke an MCP credential; its next request is refused, and the sync and refresh jobs its calls queued that have not started are cancelled. |
-| PUT | `/api/settings/model` | Session + CSRF | before access | Select the Coach model of one task. |
-| PUT | `/api/settings/service-tier` | Session + CSRF | before access | Select the OpenAI service tier. |
-| PUT | `/api/settings/thinking-level` | Session + CSRF | before access | Select the thinking level. |
 | GET | `/api/state/events` | Session | no | Authenticated state event stream. |
 | POST | `/api/sync/jobs` | Session + CSRF | after access | Queue a sync job. |
 | GET | `/api/sync/jobs/{id}` | Session | no | Result of one sync job. |
@@ -801,120 +786,6 @@ zurückgenommen."; 409 "Diese Coach-Änderungen können nicht gesammelt
 zurückgenommen werden."; 409 "Die lokale Änderung wurde inzwischen weiter
 geändert; Undo wurde abgebrochen." when a record changed since the turn.
 
-### `POST /api/chat/cancel`
-
-Request: JSON body `{"operation_id": string}`; `operation_id` is optional
-and names the attached stream or background turn to cancel.
-
-Response: 200 `{"status": "cancelling", "operation_id": string}` when
-running work of this session was signalled, `{"status": "not_running"}`
-when there is none.
-
-Errors: 409 "Die angegebene Coach-Anfrage ist nicht mehr aktiv." when
-`operation_id` differs from the attached stream's.
-
-The route is not held back by maintenance mode. 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
-
-### `GET /api/chat/history`
-
-Request: query `cursor` (optional, the `next_cursor` of the previous page),
-`limit` (optional, default 100, clamped to 1..100) and `q` (optional search
-text, trimmed to 200 characters, substring match on the message content).
-No body.
-
-Response: 200 with `generation` (chat generation, changes on a reset),
-`messages` (one page, oldest first, going back from the cursor; each has
-`id`, `role`, `content`, `created_at` and, when present, `client_turn_id`,
-`attachment_names`, `coach_changes`, `coach_failed`, `coach_cancelled`, `coach_failure_reason`, `coach_request_kind`, `coach_model`),
-`proposed_actions` (this session's open Coach proposals, at most 30),
-`next_cursor` (null on the last page), `limit` and `search`.
-
-Errors: 400 `invalid_page_cursor` "Ungültiger Cursor." when `cursor` is not
-a cursor this route returned. 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
-
-### `GET /api/chat/receipt`
-
-Request: query `client_turn_id` (required, 1 to 120 characters). No body.
-
-Response: 200 with the stored receipt of that turn of this session, without
-its `session_key`: fields such as `status`, `mode`, `phase`, `operation_id`,
-`plan_scope`, `model`, `command_receipts` and `change_summary`, plus
-`client_turn_id` and `proposed_actions` (the turn's proposals as stored now,
-`status` `expired` once past `expires_at`).
-
-Errors: 400 `invalid_client_turn` "Ungültige Coach-Auftragskennung." when
-`client_turn_id` is missing or longer than 120 characters; 404
-`command_not_found` "Coach-Auftrag nicht gefunden."; 403
-`command_scope_denied` "Dieser Coach-Auftrag gehört zu einer anderen
-Sitzung." when another session started the turn. 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
-
-### `POST /api/chat/reset`
-
-Request: JSON body `{"confirmed": true}` (required); body limit 28 000 000
-bytes. Running Coach turns are cancelled first.
-
-Response: 200 `{"status": "ok", "generation": string,
-"remote_conversation_deleted": null | false, "message": string}`; `null`
-means the remote conversation is deleted in the background.
-
-Errors: 400 `confirmation_required` "Das Zurücksetzen muss bestätigt werden."
-unless `confirmed` is `true`; 409 `chat_reset_timeout` "Die laufende
-Coach-Anfrage wird noch beendet. Bitte den Chat gleich erneut
-zurücksetzen." when the running turn does not stop in time. 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
-
-### `GET /api/chat/status`
-
-Request: no query, no body.
-
-Response: 200 `{"status": "idle", "operation_id": null}` without Coach
-work; `{"status": "running", "operation_id": string}` while a stream is
-attached; for a durable background turn also `mode` `background`, `phase`
-and `plan_scope`.
-
-Errors: none beyond the common ones. 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
-
-### `POST /api/chat/stream`
-
-Request: JSON body `{"message": string, "client_turn_id": string,
-"request_kind": string, "attachments": array}`; body limit 28 000 000 bytes.
-`client_turn_id` is required, at most 120 characters; sending the id of a
-turn this session already queued returns that turn instead of a new one.
-`message` is trimmed, 1 to 12 000 characters; it may be empty only with
-`attachments`, then it becomes "Bitte analysiere die angehängten Dateien.".
-`request_kind` is optional: `morning_checkin`, `session_analysis`,
-`progress_review`, `block_review`, `plan_week`, `plan_block` or
-`adjust_week`. `attachments` is optional, up to 4 objects
-`{"name": string, "data": base64 string}` (name 1 to 160 characters without
-`/` or a backslash, at most 5 MB each) of GPX, FIT, PNG, JPEG or WebP files.
-
-Response: 200 `text/event-stream`; the response ends after the final event.
-Events: `started` `{operation_id}`; `delta` `{text}` (a chunk of reply text);
-`heartbeat` `{operation_id}` every 15 s while the turn is queued or running;
-`completed` the turn receipt (as `GET /api/chat/receipt`); `background`
-`{operation_id, ...}` when the turn goes on without this stream (already
-queued, or maintenance is pending); `error` `{reason, message}`. A closed
-connection does not cancel the turn.
-
-Errors: before the stream opens, as JSON: 400 `invalid_client_turn`
-"client_turn_id ist für Coach-Nachrichten erforderlich." and 409
-`chat_already_running` "Für diese Sitzung läuft bereits eine
-Coach-Anfrage." when a stream of this session is attached. Once open, a
-failure is an `error` event: `invalid_request_kind` "Unbekannte
-Coach-Schnellaktion."; `invalid_attachment` "Ungültiger Anhang. Erlaubt: bis
-zu 4 GPX-, FIT-, PNG-, JPEG- oder WebP-Dateien mit je höchstens 5 MB.";
-`attachment_request_too_large` "Die Anhänge sind zusammen zu groß für eine
-Coach-Anfrage. Bitte sende weniger oder kleinere Dateien.";
-`invalid_chat_message` "Die Coach-Nachricht ist leer oder zu lang.";
-`invalid_client_turn`
-"client_turn_id muss eine begrenzte, nicht leere Kennung sein.";
-`chat_already_running` "Für diese Sitzung läuft bereits eine Coach-Anfrage."
-when another turn of the session is queued or running;
-`client_turn_in_progress` "Diese Coach-Nachricht wird bereits verarbeitet.";
-`command_scope_denied` "Dieser Coach-Auftrag gehört zu einer anderen
-Sitzung."; `attachment_storage_quota` "Der lokale Speicher für Chat-Anhänge
-ist ausgeschöpft. Entferne alte Chat-Daten, bevor du weitere Bilder
-sendest."; `internal_error` "Interner Serverfehler.". 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
-
 ### `GET /api/checkins`
 
 Request: query `date` (`YYYY-MM-DD`, required).
@@ -945,60 +816,6 @@ Response: 200 `{"status": "ok", "stored_locally": true, "checkin",
 
 Errors: 400 for a value outside its limits or an unknown field value,
 with the German text of the Coach tool.
-
-### `POST /api/coach/actions/cancel`
-
-Request: JSON body `{"proposal_id": string}`, as for confirming.
-
-Response: 200 `{"status": "cancelled", "proposal_id": string}`; its token,
-if any, stops working.
-
-Errors: 400 "Ungültige Aktionsvorschau." for a malformed id; 409 "Die
-Aktionsvorschau ist nicht mehr offen." when the proposal is not of this
-session or is no longer `preview` or `ready`. 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
-
-### `POST /api/coach/actions/confirm`
-
-Request: JSON body `{"proposal_id": string}`, the `id` of an open proposal
-of this session (36 characters, `0-9`, `a-f`, `-`).
-
-Response: 200 `{"status": "ready", "action_token": string,
-"proposed_action": object}`. The token is shown once and is what
-`POST /api/coach/actions/execute` takes; `proposed_action` has `id`,
-`action_type`, `target_system`, `object_ids`, `diff`, `payload_hash`,
-`expires_at` and `status`. Confirming a `ready` proposal again issues a new
-token.
-
-Errors: 400 "Ungültige Aktionsvorschau." for a malformed id; 404
-`proposal_unavailable` "Aktionsvorschau nicht gefunden."; 409
-`proposal_used` "Die Aktionsvorschau wurde bereits verwendet." or "Die
-Aktionsvorschau wurde bereits bestätigt."; 409 `proposal_expired` "Die
-Aktionsvorschau ist abgelaufen.". 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
-
-### `POST /api/coach/actions/execute`
-
-Request: JSON body `{"action_token": string, "payload_hash": string}`.
-`action_token` is required, the token from the confirmation (at least 32
-characters, single use). `payload_hash` is optional and, when sent, must
-equal the proposal's `payload_hash`.
-
-Response: 200 with the action's result: for `undo_change` the undo result
-(`status` `undone`, ...); for a local Coach write the tool result with `ok`
-`true` and `status` `applied`; for a remote Coach write the tool result,
-with `sync_job_ids` when sync jobs were queued.
-
-Errors: 400 "Ungültiges Coach-Aktionstoken." for a token shorter than 32
-characters; 409 `proposal_invalid` "Das Coach-Aktionstoken ist ungültig,
-abgelaufen oder bereits verwendet."; 409 `proposal_expired` "Das
-Coach-Aktionstoken ist abgelaufen."; 409 `proposal_payload_changed` "Der
-bestätigte Aktions-Payload wurde verändert."; 409 `proposal_used` "Das
-Coach-Aktionstoken wurde bereits verwendet."; 400 `unknown_coach_action`
-"Unbekannte Coach-Aktion."; 409 when the proposal's origin no longer checks
-out, "Der freigegebene Coach-Auftrag ist ungültig.", "Der freigegebene
-Coach-Auftrag ist nicht mehr gültig.", "Der freigegebene Coach-Auftrag
-gehört nicht mehr zu dieser Sitzung." or "Der ursprüngliche Nutzerauftrag
-ist nicht mehr verfügbar."; 503 "Die Coach-Aktionsausführung ist nicht
-verfügbar.". Validation errors of the underlying write are passed through. 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
 
 ### `PUT /api/competitions`
 
@@ -1080,18 +897,6 @@ Errors: 400 "Ungültige Konfliktstrategie." or "Unbekannte Felder: …"; 409
 `adopt_remote` without `confirmed`; 404 "Wettkampf nicht gefunden."; 409
 "Für diesen Wettkampf liegt kein offener Synchronisierungskonflikt vor."; 409
 "Das Remote-Event kann nicht übernommen werden." when the event is gone.
-
-### `GET /api/context-preview`
-
-Request: no query, no body.
-
-Response: 200 with `generated_at`, `snapshot_truncated`,
-`snapshot_compacted`, `assembly`, `conversation`, `chat_prompt`,
-`structured_athlete_context`, `latest_activities`, `projection`,
-`context_text` and `local_training_library` (built by
-`CoachContextPreviewService.preview`). It changes no state.
-
-Errors: none beyond the common ones. 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
 
 ### `GET /api/diagnostics`
 
@@ -1941,28 +1746,6 @@ ist nicht eingerichtet." for a Yazio food without credentials; 502
 `food_database_unavailable` "Der Datenbankeintrag konnte nicht aktualisiert
 werden."
 
-### `POST /api/nutrition/products/extract`
-
-Request: JSON body `{"image_data_url": string}`, a `data:image/jpeg`,
-`image/png` or `image/webp` base64 URL of at most 5 MiB decoded. Without
-`image_data_url` the body is validated as an extraction (`name`, `brand`,
-`barcode`, `basis_amount`, `basis_unit`, `kcal`, `carbs_g`, `protein_g`,
-`fat_g`, `sugar_g`, `fiber_g`, `salt_g`, `confidence`; `name` required). The
-body limit is 7 056 044 bytes.
-
-Response: 200 `{"ok": true, "candidate", "extraction", "provenance":
-"packaging_label", "requires_confirmation": true}`; `extraction` repeats
-`candidate`. Nothing is saved.
-
-Errors: 413 `food_image_too_large` "Das Verpackungsfoto ist zu groß."; 415
-`food_image_type` "Nur JPEG-, PNG- oder WebP-Fotos werden unterstützt." or
-"Dateityp und Bildinhalt stimmen nicht überein."; 400 `invalid_food_image` "Das
-Verpackungsfoto ist ungültig."; 503 `provider_unavailable` "Fotoerkennung ist
-nicht verfügbar." or "Der OpenAI-Dienst ist nicht verfügbar."; 502
-`invalid_provider_response` "Die Nährwerttabelle konnte nicht gelesen werden.";
-400 `invalid_food_extraction` for an invalid candidate (as for the product
-save).
-
 ### `POST /api/nutrition/products/favorite`
 
 Request: JSON body `{"id": string, "favorite": boolean}`.
@@ -2181,9 +1964,8 @@ stored data; any other value or none first refreshes the weather when it is stal
 
 Response: 200 with `plans`, `planned`, `training_calendar`, `calendar`,
 `planning_view`, `planning_compliance`, `parallel_cycling`, `weather`,
-`external_calendar`, `daily_planning_context`, `planning` and
-`coach_quick_actions`, composed by `PublicPlanStateService.read_public`
-from one database snapshot.
+`external_calendar`, `daily_planning_context` and `planning`, composed
+by `PublicPlanStateService.read_public` from one database snapshot.
 
 Errors: none beyond the common ones.
 
@@ -2589,8 +2371,8 @@ liegen." or "... unter der maximalen Herzfrequenz ({bpm} bpm) liegen.";
 
 Request: no body.
 
-Response: 200 with `providers`, an object keyed by provider id (`openai`,
-`anthropic`, `intervals`, `garmin`, `wahoo`, `weather`) whose values hold
+Response: 200 with `providers`, an object keyed by provider id
+(`intervals`, `garmin`, `wahoo`, `weather`) whose values hold
 `status`, `checked_at` and `guidance`. `status` is `not_configured`,
 `unchecked`, `checking`, `unknown` or the result of the last check in
 this process (`success`, `auth_failed`, `rate_limited`, `unavailable`,
@@ -2601,8 +2383,8 @@ Errors: none beyond the common ones.
 
 ### `POST /api/providers/{provider}/check`
 
-Request: path `provider` (`openai`, `anthropic`, `intervals`, `garmin`,
-`wahoo` or `weather`); JSON object body, which is ignored (send `{}`).
+Request: path `provider` (`intervals`, `garmin`, `wahoo` or `weather`);
+JSON object body, which is ignored (send `{}`).
 
 Response: 200 with `status`, `checked_at` and `guidance` as in
 `GET /api/providers/connections`. The check waits at most 45 seconds and
@@ -2689,60 +2471,42 @@ Errors: 400 "Der Name muss aus 1 bis 60 Zeichen ohne Steuerzeichen
 bestehen." for an invalid `name`; 404 "Nicht gefunden." when `route_id`
 names no stored route.
 
-### `PUT /api/settings/automatic-turns`
-
-Request: JSON body with any of `{"morning": bool, "sessions": bool,
-"sports": {"run"|"ride"|"strength"|"other": bool}}`: the morning
-check-in once the night's sleep is stored, and the analysis of each new
-session of a checked sport group (running and cycling preselected). The
-turns only read and propose.
-
-Response: 200 `{"morning": bool, "sessions": bool, "sports": {...}}`,
-every switch.
-
-Errors: 400 "Unbekannte automatische Coach-Einstellung.". 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
-
 ### `PUT /api/settings/credentials`
 
 Request: JSON object whose keys are credential fields and whose values are
 strings (stored after trimming, at most 4096 characters, no control
 characters) or `null` / a blank string (clears the value stored in the app,
-so the environment value applies again). Fields: `openai_api_key`,
-`anthropic_api_key`, `intervals_api_key`, `garmin_personal_api_key`,
-`wahoo_client_secret`, `yazio_password`, `calendar_ical_url` (the shared
-calendar's private ICS address: HTTPS, no user or password, no local host;
-it takes the place of the `CALENDAR_ICAL_URL` setting), `openai_base_url`,
-`anthropic_base_url` (HTTPS, or HTTP on loopback), `intervals_athlete_id`,
-`wahoo_client_id`, `garmin_personal_api_key_expires` (`YYYY-MM-DD`; changing
-the key without it clears the stored date), `garmin_email`, `yazio_email`.
-Fields not sent keep their value; the whole submission is validated before
-anything is written. Setting (not clearing) `openai_base_url`,
-`anthropic_base_url`, `wahoo_client_id` or `wahoo_client_secret` also needs
-`app_password`, the APP_PASSWORD entered again; it is checked in constant
-time before anything is written, rate limited to 10 attempts per 15 minutes
-and client address, and never stored. Saving or clearing
-`garmin_personal_api_key` or `garmin_email` also resets a paused Garmin
-capability.
+so the environment value applies again). Fields: `intervals_api_key`,
+`garmin_personal_api_key`, `wahoo_client_secret`, `yazio_password`,
+`calendar_ical_url` (the shared calendar's private ICS address: HTTPS, no
+user or password, no local host; it takes the place of the
+`CALENDAR_ICAL_URL` setting), `intervals_athlete_id`, `wahoo_client_id`,
+`garmin_personal_api_key_expires` (`YYYY-MM-DD`; changing the key without
+it clears the stored date), `garmin_email`, `yazio_email`. Fields not
+sent keep their value; the whole submission is validated before anything
+is written. Setting (not clearing) `wahoo_client_id` or
+`wahoo_client_secret` also needs `app_password`, the APP_PASSWORD entered
+again; it is checked in constant time before anything is written, rate
+limited to 10 attempts per 15 minutes and client address, and never
+stored. Saving or clearing `garmin_personal_api_key` or `garmin_email`
+also resets a paused Garmin capability.
 
 Response: 200 with the credential status, never a secret value: `fields`
 (per field `source` `db`, `env` or `none`, `configured`, and `value` for
-`openai_base_url`, `anthropic_base_url`, `intervals_athlete_id`,
-`wahoo_client_id` and `garmin_personal_api_key_expires` only),
-`garmin_connected`, `garmin_connection_source`, `openai_configured`,
-`anthropic_configured`, `intervals_configured`, `wahoo_configured`,
+`intervals_athlete_id`, `wahoo_client_id` and
+`garmin_personal_api_key_expires` only), `garmin_connected`,
+`garmin_connection_source`, `intervals_configured`, `wahoo_configured`,
 `yazio_configured` and `garmin_connection` (`connected`, `source`,
 `mfa_pending`). `garmin_email` and `yazio_email` are reported as configured
 only.
 
 Errors: 403 "Das App-Passwort fehlt oder ist falsch. Es wurde nichts
 geändert." when `app_password` is missing or wrong for a field above; 400
-"Unbekanntes Zugangsdatenfeld."; 400 "Ungültiger Wert für {field}." for a
+"Unbekanntes Zugangsdatenfeld." (also for an OpenAI or Anthropic field,
+which the app no longer sets); 400 "Ungültiger Wert für {field}." for a
 non-string value, an over-long one or one with control characters; 400
 "Ungültiges Ablaufdatum."; 400 "Die Kalenderadresse muss eine HTTPS-URL ohne
-Zugangsdaten sein." (also for a local host or a bad port); 400 "OPENAI_BASE_URL muss HTTPS oder HTTP auf
-Loopback verwenden." (`ANTHROPIC_BASE_URL` for the other field); 409
-"Der In-App-Coach ist ausgeschaltet." (`coach_off`) for an OpenAI or Anthropic field while
-`IN_APP_COACH` is not on, before anything is written.
+Zugangsdaten sein." (also for a local host or a bad port).
 
 ### `GET /api/settings/mcp`
 
@@ -2788,44 +2552,6 @@ Response: 200 `{status: "revoked"}`.
 
 Errors: 404 for an unknown id.
 
-### `PUT /api/settings/model`
-
-Request: JSON body `{"model": string, "task": string}`. `task` is
-`conversation` (default), `planning` (the quick actions) or `nutrition`
-(label photo and product web search). `model` is `claude-opus`,
-`claude-sonnet`, `claude-haiku`, the model configured in the environment,
-or, with the default OpenAI base URL, `gpt-6-luna`, `gpt-6-sol`,
-`gpt-6.1-sol` or `gpt-6-astra`.
-
-Response: 200 `{"model": string}`.
-
-Errors: 400 "Nicht unterstützte Modellauswahl."; 400 "Für dieses Modell
-fehlt der API-Schlüssel unter Mehr › Anbindungen." when the model's provider
-has no key; 400 "Unbekannte Coach-Aufgabe.". 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
-
-### `PUT /api/settings/service-tier`
-
-Request: JSON body `{"service_tier": string}`, case-insensitive: `default`,
-`fast` or `ultrafast`, as far as the selected model supports it. `fast` needs
-`gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-sol` or `gpt-6-astra`, `ultrafast`
-`gpt-6.1-sol` or `gpt-6-astra`; with a custom OpenAI base URL or any other
-model only `default`.
-
-Response: 200 `{"service_tier": string}`.
-
-Errors: 400 "Nicht unterstützter Geschwindigkeitsmodus für dieses Modell.". 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
-
-### `PUT /api/settings/thinking-level`
-
-Request: JSON body `{"thinking_level": string, "task": string}`; the level is
-case-insensitive: `low`, `medium` or `high`. `task` is
-optional, as for the model.
-
-Response: 200 `{"thinking_level": string}`.
-
-Errors: 400 "Nicht unterstütztes Thinking Level."; 400 "Unbekannte
-Coach-Aufgabe.". 409 "Der In-App-Coach ist ausgeschaltet." (`coach_off`) while `IN_APP_COACH` is not on.
-
 ### `GET /api/state/events`
 
 Request: query `since` (last seen event id: ASCII digits, at most 19;
@@ -2833,7 +2559,7 @@ default 0).
 
 Response: 200 `text/event-stream`, kept open until the client or its
 session ends. It sends the retained events after `since` as SSE events
-named `provider`, `job`, `planning`, `coach` or `sync` (each with `id:`
+named `provider`, `job`, `planning` or `sync` (each with `id:`
 and a JSON object), then `ready` with `latest_event_id`. A `since` the
 buffer no longer covers, or ahead of it (earlier process), sends `reset`
 with `reason` `gap` and `latest_event_id` instead of the events, then

@@ -437,15 +437,11 @@ def automatic_message_ids(db: Any) -> list[int]:
 
 
 def draft_artifact_refs(db: Any) -> list[Any]:
-    """Drafts whose turn has a local message, with the user message that started it."""
+    """The newest 20 plan drafts, selected by status alone."""
     return db.execute(
         "SELECT a.id, a.status, a.base_revision, a.created_at, "
-        "(SELECT m.id FROM messages m WHERE m.client_turn_id=a.client_turn_id "
-        "AND m.role='user' LIMIT 1) AS source_message_id, "
         "json_extract(a.payload, '$.plan_name') AS name "
         "FROM coach_plan_artifacts a WHERE a.status='draft' "
-        "AND EXISTS (SELECT 1 FROM messages m "
-        "WHERE m.client_turn_id=a.client_turn_id) "
         "ORDER BY a.created_at DESC LIMIT 20"
     ).fetchall()
 

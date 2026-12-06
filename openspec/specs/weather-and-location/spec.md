@@ -144,7 +144,7 @@ The system SHALL store Open-Meteo historical-forecast weather per outdoor ride o
 
 Detailed contract: a session of unknown environment is included only with a stored GPS position and never uses the home location. Each value is the mean of the hourly values weighted by their overlap with the session, where an hourly value at `h` covers `h - 30 min` to `h + 30 min`; precipitation at `h` is the amount of the preceding hour and its value the amount that fell during the session. A session counts at least one minute, and the requested UTC days run from 30 minutes before the start to one hour after the end. The stored metrics are temperature, apparent temperature, relative humidity, wind speed in m/s and precipitation in mm, reduced to two decimals, with method `open-meteo-activity-weather` version 2 and `location_kind` `activity_start` or `home`; version 2 adds the wind direction in degrees and, at the start position only, the headwind component in m/s. The heat note reads "Hitze: gefühlte Temperatur {x} °C (ab 25 °C). Puls, Entkopplung und Tempo nicht als Fitnessänderung lesen.". The stage status (`pending`, `running`, `paused`, `complete`, `retry`, `failed`) and its counts carry no position, value or session id.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/providers/activity_weather.py:activity_weather_params`
 - `backend/sync/activity_weather.py:ActivityWeatherStage`
 - `backend/weather/activity_weather.py:heat_note`
@@ -335,7 +335,7 @@ The weather sync job SHALL fetch the race-day forecast of each upcoming competit
 - **WHEN** a competition is deleted, moved, relocated or past
 - **THEN** its stored entry no longer matches, keeps the job scheduled and is dropped on the next run.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/sync/schedule_policies.py:WeatherSchedulePolicy`
 - `backend/sync/weather.py:WeatherSyncService`
 - `backend/weather/competition_forecast.py:refreshed_cache`

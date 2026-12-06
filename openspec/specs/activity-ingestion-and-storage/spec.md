@@ -369,7 +369,7 @@ A provider activity SHALL be identified by provider and provider activity id and
 - **WHEN** a re-projection of a raw record, or an unusable stored payload, emits no activity for the record it owns
 - **THEN** the record becomes `invalid`, its session keeps its state, readers stop serving it, and a later mapper version that emits it again makes it active with the same session id.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/db/canonical_store.py:_revival_survivor`
 - `backend/db/canonical_store.py:reproject_activity_record`
 - `backend/db/canonical_store.py:retire_unemitted_activity`
@@ -396,7 +396,7 @@ A provider deletion SHALL mark the activity record and its raw record `deleted`,
 - **WHEN** a provider deletion reaches a session the athlete already deleted
 - **THEN** the session row is left as it is and hands over no aliases.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/db/canonical_store.py:_delete_activity`
 - `backend/db/canonical_store.py:_repoint_aliases`
 - `backend/db/canonical_store.py:reset_unbundled_link_kinds`
@@ -422,7 +422,7 @@ After an ingest or a re-projection wrote activities, the system SHALL bundle the
 
 Detailed contract: the ingest counters are `written`, `updated`, `unchanged`, `skipped_invalid`, `deleted`, `linked`, `split` and `retired`.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/activities/session_linking.py:_Sessions.merge`
 - `backend/activities/session_linking.py:link_activity_sessions`
 - `backend/db/canonical_store.py:effective_session_ids`
@@ -455,7 +455,7 @@ An on-demand Garmin detail refresh SHALL accept a local session id or a Garmin a
 
 Detailed contract: backfill statuses are `completed`, `paused`, `rate_limited`, `failed`, `cancelled` and `not_configured`. A record qualifies when it has no detail set, only sets whose summary hash differs from the current raw record, or a set stored by an older Garmin detail mapper version. A record with a current-summary set of an older mapper version is a replay, the others are new or changed. The state is the key-value record `garmin_activity_detail_backfill` (`paused_until`, empty marks, retries, and the replay's UTC day with its fetch count, daily budget and clean flag), pruned to the 90-day window; the result also carries `replayed` and `replay_remaining`. A record deleted or merged during the provider call is not written.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/db/activity_detail_store.py:activity_detail_backfill_candidates`
 - `backend/sync/garmin_activity_details.py:GarminActivityDetailService.backfill`
 - `backend/sync/garmin_activity_details.py:GarminActivityDetailService.refresh`
@@ -487,7 +487,7 @@ Each provider activity SHALL keep at most one detail set per kind (`streams`, `l
 - **WHEN** laps, sets and stream points are stored
 - **THEN** their times are seconds from the start of that provider recording; no absolute or local time is stored in a set.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/canonical/activity_detail.py:MAX_STREAM_POINTS`
 - `backend/canonical/activity_detail.py:clean_series`
 - `backend/db/activity_detail_store.py:MAX_CHANNEL_BLOB_BYTES`
@@ -515,7 +515,7 @@ Activity files and detail responses SHALL NOT be stored raw, so a higher detail 
 
 Detailed contract: Garmin has no replay window; a Garmin detail set older than 90 days keeps the projection of the mapper that stored it.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/db/activity_detail_store.py:activity_detail_backfill_candidates`
 - `backend/sync/stream_backfill.py:StreamBackfillService.rearm`
 - `backend/sync/wahoo_activity_details.py:WahooActivityDetailImport`
@@ -543,7 +543,7 @@ FIT bytes SHALL be treated as untrusted. The decoder SHALL verify the header and
 
 Detailed contract: the byte-level decoder rules, the record and lap fields and the sensor roles are in `docs/canonical-field-map.md`.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/providers/fit_file.py:fit_messages`
 - `backend/providers/fit_rr_mapping.py:rr_intervals_ms`
 - `tests/test_fit_file.py:test_compressed_timestamps_restore_the_last_full_timestamp`
@@ -568,7 +568,7 @@ A follow-up stage of the canonical backfill worker SHALL run the regular session
 
 Detailed contract: the state is the key-value record `session_rebundle_state` (`version`, `status`, `completed_at`, `counts.days`, `counts.linked`); the log event `session_rebundle_completed` and the diagnostics entry `session_rebundle` carry counts only.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/db/canonical_store.py:linkable_dates_with_providers`
 - `backend/sync/session_rebundle.py:SessionRebundle.run_batch`
 - `tests/test_session_rebundle.py:test_a_failure_leaves_the_data_unchanged_and_is_retried`
@@ -600,7 +600,7 @@ The system SHALL store each provider row as one raw record identified by provide
 
 Detailed contract: the key of an element decides the raw record id and through it the owner of observations and domain rows, so another key rule would store every element a second time over an existing database.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/canonical/section_items.py:record_day`
 - `backend/canonical/section_items.py:split_section`
 - `backend/db/canonical_store.py:upsert_provider_record`

@@ -17,8 +17,6 @@ from typing import Any
 from backend.backup.database import DatabaseBackupService
 from backend.backup.recovery_copies import RecoveryCopies
 from backend.backup.restore_validation import DatabaseRestoreValidationService
-from backend.coach.job_store import CoachJobStore
-from backend.coach.turn_failures import CoachTurnFailureService
 from backend.db.manager import DatabaseManager
 from backend.errors import AppError
 from backend.runtime.maintenance import MaintenanceGate
@@ -39,10 +37,7 @@ class RestoreDependencies:
     maintenance_gate: MaintenanceGate
     profile_mutation_coordinator: Any
     sync_jobs: SyncJobQueueService
-    coach_jobs: CoachJobStore
-    coach_failures: CoachTurnFailureService
     sync_wake: Any
-    coach_wake: Any
     config: DatabaseRestoreConfig
     redact: Callable[[str], str]
     diagnostics_suspended: Callable[[], AbstractContextManager[None]]
@@ -50,10 +45,6 @@ class RestoreDependencies:
     logger: logging.Logger
     # Re-derives the runtime configuration from the restored stored credentials.
     refresh_credentials: Callable[[], Any] | None = None
-    # Stops a running Coach turn so the maintenance drain does not wait for it.
-    cancel_coach_turns: Callable[[], None] | None = None
-    # False while the in-app Coach is off: restored open turns end instead (#4404).
-    in_app_coach: Callable[[], bool] = lambda: True
 
 
 class DatabaseRestoreService:
@@ -163,16 +154,11 @@ class DatabaseRestoreService:
             if dependencies.refresh_credentials is not None:
                 dependencies.refresh_credentials()
             dependencies.sync_jobs.resume_interrupted()
-            if dependencies.in_app_coach():
-                dependencies.coach_jobs.resume_interrupted(dependencies.coach_failures)
-            else:
-                dependencies.coach_jobs.end_open_turns(dependencies.coach_failures)
             # Restored canonical backfill state may be unfinished; the worker exits
             # once done or failed, so restart it (idempotent while alive).
             dependencies.canonical_backfill_start()
         finally:
             dependencies.sync_wake.set()
-            dependencies.coach_wake.set()
 
     def _invalid_backup(self, exc: Exception) -> AppError:
         # Damaged pages raise without text; the answer still names a reason (#3927).
@@ -251,9 +237,7 @@ class DatabaseRestoreService:
         temporary_path = self._stage(payload)
         try:
             with (
-                self._dependencies.maintenance_gate.restore(
-                    self._dependencies.cancel_coach_turns
-                ),
+                self._dependencies.maintenance_gate.restore(),
                 self._dependencies.profile_mutation_coordinator,
             ):
                 # Flushes stay blocked from before the swap until the cache is dropped,

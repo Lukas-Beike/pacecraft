@@ -8,7 +8,6 @@ from typing import Any
 from urllib.parse import unquote
 
 from backend.athlete.profile import ProfileService
-from backend.coach.context import CoachContextPreviewService
 from backend.errors import AppError
 from backend.http_api.public_performance import (
     PublicFeedbackStateService,
@@ -16,7 +15,6 @@ from backend.http_api.public_performance import (
 )
 from backend.http_api.route_table import Access, Route, RouteRequest
 from backend.planning.competition_service import CompetitionService
-from backend.settings import SettingsService
 
 ZONES_PATH = "/api/zones"
 SKINFOLDS_PATH = "/api/body/skinfolds"
@@ -33,8 +31,6 @@ class AthleteGetRoutes:
         profile_service: Callable[[], ProfileService],
         competition_service: Callable[[], CompetitionService],
         public_feedback_state_service: Callable[[], PublicFeedbackStateService],
-        coach_context_preview_service: Callable[[], CoachContextPreviewService],
-        settings_service: SettingsService,
         zone_service: Callable[[], Any] | None = None,
         race_results: Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
         | None = None,
@@ -54,8 +50,6 @@ class AthleteGetRoutes:
         self._profile_service = profile_service
         self._competition_service = competition_service
         self._public_feedback_state_service = public_feedback_state_service
-        self._coach_context_preview_service = coach_context_preview_service
-        self._settings_service = settings_service
         self._zone_service = zone_service
 
     def _competitions(self) -> list[dict[str, Any]]:
@@ -93,13 +87,6 @@ class AthleteGetRoutes:
             ),
             Route("GET", "/api/profile", Access.SESSION, self._profile),
             Route("GET", "/api/feedback", Access.SESSION, self._feedback),
-            Route(
-                "GET",
-                "/api/context-preview",
-                Access.SESSION,
-                self._preview,
-                heavy=True,
-            ),
         ]
         if self._zone_service is not None:
             routes.append(Route("GET", ZONES_PATH, Access.SESSION, self._zones))
@@ -424,21 +411,6 @@ class AthleteGetRoutes:
                     days[0] if days else None, periods[0] if periods else None
                 ),
             )
-
-    def _preview(self, handler: Any, _request: RouteRequest) -> None:
-        """Preview of the context the Coach receives.
-
-        Request: no query, no body.
-
-        Response: 200 with `generated_at`, `snapshot_truncated`,
-        `snapshot_compacted`, `assembly`, `conversation`, `chat_prompt`,
-        `structured_athlete_context`, `latest_activities`, `projection`,
-        `context_text` and `local_training_library` (built by
-        `CoachContextPreviewService.preview`). It changes no state.
-
-        Errors: none beyond the common ones.
-        """
-        handler.send_json(200, self._coach_context_preview_service().preview())
 
     def _race_plan_read(self, handler: Any, request: RouteRequest) -> None:
         """Race plan of one stored competition, computed from local data.

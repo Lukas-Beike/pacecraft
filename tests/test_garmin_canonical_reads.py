@@ -9,7 +9,6 @@ selector serves nothing. All storage is temporary.
 
 from __future__ import annotations
 
-import logging
 import unittest
 from datetime import UTC, date, datetime
 from typing import Any
@@ -31,8 +30,6 @@ from backend.canonical.vocabulary import (
     SourceKind,
     Sport,
 )
-from backend.coach.morning import GarminSleepObservations, ManualMorningCheckinService
-from backend.errors import AppError
 from backend.observability import Redactor
 from backend.performance import garmin_metrics, garmin_observations
 from backend.performance.freshness import GarminSyncStatus
@@ -444,63 +441,6 @@ class GarminSleepReadinessTests(GarminReadFixture):
                 day, stale, day.isoformat()
             )
         )
-
-
-class _MorningSync:
-    def configured(self) -> bool:
-        return True
-
-    def sync(self, **_kwargs: Any) -> None:
-        return None
-
-
-class _MorningBattery:
-    def __init__(self) -> None:
-        self.refreshed: list[date] = []
-
-    def refresh(self, day: date) -> None:
-        self.refreshed.append(day)
-
-
-class GarminMorningCheckinTests(GarminReadFixture):
-    def _service(self, today: date) -> tuple[ManualMorningCheckinService, Any]:
-        selector = make_selector(self)
-        battery = _MorningBattery()
-        service = ManualMorningCheckinService(
-            _MorningSync(),  # type: ignore[arg-type]
-            self._payload_service(),
-            battery,  # type: ignore[arg-type]
-            lambda: today,
-            logging.getLogger("test-garmin-morning"),
-            observations=GarminSleepObservations(self.manager, lambda: selector),
-        )
-        return service, battery
-
-    def test_check_in_is_ready_from_sleep_observations_without_the_section(
-        self,
-    ) -> None:
-        populate(self)
-        day = self.read(lambda db: read_garmin_sleep_day(self.table, db))
-        assert day is not None
-        self._strip_canonical_sections()
-
-        service, battery = self._service(day)
-        service.prepare()
-
-        self.assertEqual(battery.refreshed, [day])
-
-    def test_check_in_waits_when_the_sleep_day_is_not_today(self) -> None:
-        populate(self)
-        day = self.read(lambda db: read_garmin_sleep_day(self.table, db))
-        assert day is not None
-        self._strip_canonical_sections()
-
-        service, battery = self._service(date(2026, 10, 12))
-        with self.assertRaises(AppError) as raised:
-            service.prepare()
-
-        self.assertEqual(raised.exception.reason, "garmin_sleep_not_ready")
-        self.assertEqual(battery.refreshed, [])
 
 
 class GarminCanonicalReaderUnitTests(unittest.TestCase):

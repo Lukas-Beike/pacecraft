@@ -18,7 +18,7 @@ The system SHALL compute the race plan of one stored competition on request from
 - **WHEN** the race plan of an id that is not stored is requested
 - **THEN** the answer is 404 `competition_not_found` without a fabricated plan.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/http_api/athlete_get.py:AthleteGetRoutes._race_plan_read`
 - `backend/nutrition/macro_context.py:body_weight`
 - `backend/planning/race_plan.py:read_race_plan`
@@ -41,7 +41,7 @@ Sections SHALL come from course-profile lines `km <from>–<to>` with an optiona
 - **WHEN** the target holds no time but an expected duration is saved
 - **THEN** the plan uses the expected duration and labels it as such; with neither, duration-based parts are unavailable.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/planning/race_plan.py:course_sections`
 - `backend/planning/race_plan.py:target_seconds`
 - `tests/test_planning_race_plan.py` (profile lines, rejection, target time forms)
@@ -61,7 +61,7 @@ Running SHALL split the duration across sections by equal effort using the Minet
 - **WHEN** the sport is neither running nor cycling, or the distance or running duration is unknown
 - **THEN** pacing is unavailable with the reason `sport`, `distance` or `duration`.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/planning/race_plan.py:_run_sections`
 - `backend/planning/race_plan.py:_ride_sections`
 - `tests/test_planning_race_plan.py` (equal effort, power variation, unavailable reasons)
@@ -77,7 +77,7 @@ Carbohydrates SHALL follow Thomas, Erdman and Burke (2016) by duration: under 45
 - **WHEN** no weight is resolved, or the duration is unknown
 - **THEN** amounts before the race stay in g/kg without grams, or the carbohydrate parts are unavailable, never estimated.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/nutrition/fuelling.py:carbohydrate_per_hour`
 - `backend/nutrition/fuelling.py:pre_race_carbohydrates`
 - `tests/test_nutrition_fuelling.py` (duration steps, days before, meal)
@@ -94,7 +94,7 @@ The race plan SHALL include the stored race-day forecast of the competition's lo
 - **WHEN** the job has not run yet, the place was not found, or the forecast failed
 - **THEN** the block shows only "Noch keine Vorhersage", "Ort nicht gefunden" or "Vorhersage nicht verfügbar"; without a location, or while race day is beyond the forecast, there is no block.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/planning/race_plan.py:read_race_plan`
 - `backend/weather/competition_forecast.py:race_day_weather`
 - `public/plan-views.js:racePlanWeather`

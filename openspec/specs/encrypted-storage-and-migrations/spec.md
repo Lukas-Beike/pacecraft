@@ -176,7 +176,7 @@ The database manager SHALL block new leases, wait for active operations and clos
 - **WHEN** the swap completes or fails and the drain context exits
 - **THEN** lease admission resumes without retaining a connection to the replaced file
 
-Evidence: `backend/db/manager.py::DatabaseManager.restore_drain`; `backend/db/manager.py::DatabaseHolder`. Tests: `tests/test_db_manager.py`; `tests/test_database_restore_service.py::test_restores_after_checkpoint_and_drain_then_resumes_both_job_owners`.
+Evidence: `backend/db/manager.py::DatabaseManager.restore_drain`; `backend/db/manager.py::DatabaseHolder`. Tests: `tests/test_db_manager.py`.
 
 ### Requirement: Canonical extension upgrade preservation
 The extended schema SHALL preserve all athlete records, feedback, snapshots, tombstones, plans, sessions, settings, conversations, usage and sync state. Supported populated upgrades, injected-failure rollback, same-build restart and encrypted backup/restore SHALL be verified from the baseline (the frozen v26 fixture, release 2.0.5) and from a database at the released production schema.
@@ -254,7 +254,7 @@ A database of a released later schema, v27 (since 2.1.2), v28 (since 2.1.10), v2
 - **WHEN** the v31 step fails after its DDL ran
 - **THEN** the database keeps version 30, its shape and every row, and a later start upgrades it.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/db/migrations.py:_competition_location`
 - `backend/db/migrations.py:_session_curves`
 - `backend/db/migrations.py:_device_workout`

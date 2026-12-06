@@ -1,6 +1,6 @@
 # Coach context and tools
 
-The in-app Coach described below is switched off by default and runs only with `IN_APP_COACH=on` (#4404). Coaching runs in the athlete's MCP client ([MCP clients](setup.md#mcp-clients)), which shares the Coach's read tools and playbooks with their own checks and context packs:
+The app has no in-app Coach any more (#4404). Coaching runs in the athlete's MCP client ([MCP clients](setup.md#mcp-clients)), which shares the Coach's read tools and playbooks with their own checks and context packs:
 
 - **Context packs**: `read_context_pack` returns one bounded, app-computed read per task (`session_analysis`, `week_planning`, `meals`, `checkin`, `progress_review`, `adjust_week`), under 58,000 characters, naming what it cut and the tools that read more (`backend/coach/mcp_packs.py`, #4640).
 - **Playbooks and skills**: `get_coaching_playbook`, the MCP prompts and seven skills carry the Coach's own texts for session analysis, week planning, meal logging, the morning check-in, the progress review and the week adjustment, plus the skill `threshold-estimates` ("Schwellen aus Einheiten") for the threshold estimates (`backend/coach/mcp_surface.py`).

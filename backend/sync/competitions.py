@@ -428,7 +428,7 @@ class CompetitionSyncService:
             self._set_kv(last_sync_key(INTERVALS_ID), now)
             self._set_kv(last_error_key(INTERVALS_ID), "")
             self._set_kv(FAILURE_KEY, "")
-            self._publisher.publish("coach", {"status": "changed"})
+            self._publisher.publish("planning", {"status": "changed"})
             return {
                 "status": "ok",
                 "synced_at": now,

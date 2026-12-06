@@ -18,7 +18,6 @@ are in the docs.
 
 | Capability | Contract |
 | --- | --- |
-| [coach-conversation](specs/coach-conversation/spec.md) | Stored dialogue, asynchronous turns, streaming, recovery and cancellation |
 | [coach-context-and-provenance](specs/coach-context-and-provenance/spec.md) | Local authority, bounded context, source labels and current-data reads |
 | [coach-tool-authority](specs/coach-tool-authority/spec.md) | Tool catalog, athlete-message authority, impact checks, approvals and receipts |
 | [athlete-profile-and-checkins](specs/athlete-profile-and-checkins/spec.md) | Profile, athlete-local days, check-ins, feedback and equipment |

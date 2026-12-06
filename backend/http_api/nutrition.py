@@ -15,7 +15,6 @@ from backend.nutrition.food_mirror import FOOD_ENTITY_TYPE
 from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.models import validate_iso_date
-from backend.nutrition.photo import PHOTO_REQUEST_MAX_BYTES
 
 NUTRITION_ENTRY_PATH = "/api/nutrition/entry"
 NUTRITION_PRODUCTS_PATH = "/api/nutrition/products"
@@ -327,7 +326,6 @@ class NutritionPostRoutes:
                     (f"{TEMPLATES_PATH}/log", self._log_template),
                     (NUTRITION_PRODUCTS_PATH, self._save_product),
                     (f"{NUTRITION_PRODUCTS_PATH}/lookup", self._lookup_product),
-                    (f"{NUTRITION_PRODUCTS_PATH}/extract", self._extract_product),
                     (f"{NUTRITION_PRODUCTS_PATH}/archive", self._archive_product),
                     (f"{NUTRITION_PRODUCTS_PATH}/favorite", self._favorite_product),
                     (
@@ -908,34 +906,6 @@ class NutritionPostRoutes:
             200, self._meal_library_service().product_catalog.lookup_product(payload)
         )
 
-    def _extract_product(self, handler: Any, _request: RouteRequest) -> None:
-        """Extract a product from a label photo; the image is not stored.
-
-        Request: JSON body `{"image_data_url": string}`, a `data:image/jpeg`,
-        `image/png` or `image/webp` base64 URL of at most 5 MiB decoded. Without
-        `image_data_url` the body is validated as an extraction (`name`, `brand`,
-        `barcode`, `basis_amount`, `basis_unit`, `kcal`, `carbs_g`, `protein_g`,
-        `fat_g`, `sugar_g`, `fiber_g`, `salt_g`, `confidence`; `name` required). The
-        body limit is 7 056 044 bytes.
-
-        Response: 200 `{"ok": true, "candidate", "extraction", "provenance":
-        "packaging_label", "requires_confirmation": true}`; `extraction` repeats
-        `candidate`. Nothing is saved.
-
-        Errors: 413 `food_image_too_large` "Das Verpackungsfoto ist zu groß."; 415
-        `food_image_type` "Nur JPEG-, PNG- oder WebP-Fotos werden unterstützt." or
-        "Dateityp und Bildinhalt stimmen nicht überein."; 400 `invalid_food_image` "Das
-        Verpackungsfoto ist ungültig."; 503 `provider_unavailable` "Fotoerkennung ist
-        nicht verfügbar." or "Der OpenAI-Dienst ist nicht verfügbar."; 502
-        `invalid_provider_response` "Die Nährwerttabelle konnte nicht gelesen werden.";
-        400 `invalid_food_extraction` for an invalid candidate (as for the product
-        save).
-        """
-        payload = _read_object(handler, PHOTO_REQUEST_MAX_BYTES)
-        handler.send_json(
-            200, self._meal_library_service().extract_packaging_photo(payload)
-        )
-
     def _refresh_database_food(self, handler: Any, _request: RouteRequest) -> None:
         """Re-check one food database entry or own product online now; gaps fill.
 
@@ -1107,8 +1077,8 @@ def _change(
     return {"change": matching[-1]} if matching else {}
 
 
-def _read_object(handler: Any, max_bytes: int | None = None) -> dict[str, Any]:
-    payload = handler.read_json(max_bytes)
+def _read_object(handler: Any) -> dict[str, Any]:
+    payload = handler.read_json()
     if not isinstance(payload, dict):
         raise AppError(400, INVALID_BODY)
     return payload

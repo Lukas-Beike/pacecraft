@@ -14,7 +14,10 @@ from backend.coach.service import (
     dialogue_request_binding_key,
     dialogue_scope_repair_key,
 )
-from backend.coach.tool_call_metadata import structured_tool_call_metadata
+from backend.coach.tool_call_metadata import (
+    command_step,
+    structured_tool_call_metadata,
+)
 from backend.errors import AppError
 
 
@@ -138,6 +141,41 @@ class StructuredToolCallMetadataTests(unittest.TestCase):
             structured_tool_call_metadata(self.item(arguments="{"), self.tools, [])
         with self.assertRaisesRegex(ValueError, "arguments_object"):
             structured_tool_call_metadata(self.item(arguments="[]"), self.tools, [])
+
+    def test_command_step_carries_the_keys_result_and_record_counts(self) -> None:
+        metadata = structured_tool_call_metadata(self.item(), self.tools, [])
+        result = {"ok": True}
+        changes = [{"kind": "profile"}]
+
+        step = command_step(metadata, {"request": "r"}, result, changes)
+
+        self.assertEqual(step["call_id"], "call-1")
+        self.assertEqual(step["tool"], "update_profile")
+        self.assertEqual(step["effect_key"], metadata["effect_key"])
+        self.assertEqual(step["request"], "r")
+        self.assertIs(step["result"], result)
+        self.assertIs(step["changes"], changes)
+        self.assertEqual(step["record_count"], 1)
+        self.assertEqual(step["record_ids"], sorted(step["record_ids"]))
+
+    def test_command_step_counts_no_records_for_a_tool_without_a_domain(self) -> None:
+        metadata = {
+            "name": "unlisted_tool",
+            "call_id": "c",
+            "effect_key": "e",
+            "step_key": "s",
+            "repair_key": None,
+            "scope_repair_key": None,
+            "request_binding_key": None,
+            "plan_effect_key": None,
+            "arguments": {"id": "1"},
+        }
+
+        step = command_step(metadata, {}, {}, [])
+
+        self.assertEqual(step["record_count"], 0)
+        self.assertEqual(step["record_ids"], [])
+        self.assertIsNone(step["request"])
 
 
 if __name__ == "__main__":

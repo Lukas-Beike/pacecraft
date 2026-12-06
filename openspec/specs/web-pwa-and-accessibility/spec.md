@@ -229,7 +229,7 @@ The client SHALL expose profile and operational settings and device appearance c
 - **WHEN** the appearance changes in Mehr › App
 - **THEN** it persists on the device with system/light/dark support; the calendar shows a fixed range of one week back and four ahead, with no setting (#3914).
 
-Evidence: `public/settings.js::saveProfile`, `public/plan-views.js::CALENDAR_WEEKS`, `public/shared.js::applyAppearance`, `public/appearance.js` (early theme projection); `e2e/audit-remediation.spec.js::profile edits made while saving remain dirty and visible`, `e2e/contracts.spec.js::appearance choice updates the theme and survives reload on this device`, `tests/test_server_http.py` (no `calendar_display` in the start data), `tests/test_http_settings_put_routes.py::test_the_calendar_range_has_no_route_any_more`.
+Evidence: `public/settings.js::saveProfile`, `public/plan-views.js::CALENDAR_WEEKS`, `public/shared.js::applyAppearance`, `public/appearance.js` (early theme projection); `e2e/audit-remediation.spec.js::profile edits made while saving remain dirty and visible`, `e2e/contracts.spec.js::appearance choice updates the theme and survives reload on this device`, `tests/test_server_http.py` (no `calendar_display` in the start data).
 
 ### Requirement: Diagnostics and destructive operational controls retain reviewable outcomes
 The client SHALL expose operations through their explicit controls, keep downloads and destructive requests visibly pending, request applicable confirmation, and display failures without implying a completed restore/deletion. Diagnostic values SHALL be displayed as inert text.
@@ -338,7 +338,7 @@ The client SHALL present domain-provided planning, performance, activity, and eq
 - **WHEN** equipment is displayed or maintenance is requested
 - **THEN** each item is one collapsible card that starts collapsed on every visit and shows its name (with a Garmin source tag for Garmin-only items), one status chip, one short line (parent bike for components, distance, lifetime percent) and a slim lifetime bar; a screen reader hears the name (and the Garmin source tag), the state and the lifetime percent once, with its meaning and an exceeded target the chip does not name, because the bar is decorative and hidden from the accessibility tree; an open card shows usage, maintenance with its history, Garmin state and status conflict, and the maintenance action with its receipt and undo, which only eligible active local gear offers under the equipment domain contract and whose receipt a background refresh of the list keeps during the same visit, tab and session; archived items appear only in a collapsed "Ausgemustert (n)" group.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `e2e/activity-details.spec.js::@responsive analysis lists sessions whose details failed to load`
 - `e2e/activity-details.spec.js::@responsive calendar details chart running dynamics per second and retry a failed read`
 - `e2e/activity-details.spec.js::@responsive calendar details expand Garmin-style charts`
@@ -459,7 +459,7 @@ The calendar card of a completed session SHALL carry its single-session analysis
 - **WHEN** the athlete pages back to a week before the configured weeks back and before the loaded sessions
 - **THEN** the calendar loads the older completed sessions page by page from the session list, newest first, adds only sessions older than the loaded ones, and shows them with Details and Feedback like any other session.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/activities/detail_contract.py:activity_detail_contract`
 - `backend/coach/activity_read_tools.py:CoachActivityReadToolService`
 - `e2e/activity-details.spec.js::@responsive calendar details chart running dynamics per second and retry a failed read`

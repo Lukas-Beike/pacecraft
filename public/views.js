@@ -255,36 +255,6 @@ function renderReleaseChangelog(releases) {
   return true;
 }
 
-function aiConnectionConfigurationDetail() { return "OpenAI nicht eingerichtet"; }
-
-function aiConnectionErrorDetail(status) {
-  const message = status.message || "OpenAI-Anfrage fehlgeschlagen.";
-  const updated = status.updated_at ? " · " + formatTime(status.updated_at) : "";
-  return message + updated;
-}
-
-function aiConnectionDetail(configured, status) {
-  if (!configured) return aiConnectionConfigurationDetail();
-  if (status.state === "error") return aiConnectionErrorDetail(status);
-  if (status.state === "ok") return "Letzter erfolgreicher API-Aufruf: " + formatTime(status.updated_at);
-  return "OpenAI Responses API";
-}
-
-function renderAiConnection(configured, status) {
-  const activeError = status.state === "error";
-  setConnectionChip("#openaiConnectionStatus", connectionKind({ configured, error: activeError }));
-  const detail = $("#openaiConnectionDetail");
-  if (detail) {
-    detail.classList.toggle("error", Boolean(configured && activeError));
-    detail.textContent = aiConnectionDetail(configured, status);
-  }
-}
-
-// Before a first Claude request a configured key reads as not checked.
-function renderClaudeConnection(configured, status) {
-  setConnectionChip("#anthropicConnectionStatus", connectionKind({ configured, error: status.state === "error", unchecked: !status.state }));
-}
-
 function intervalsConnectionState(data, configured) {
   return data.intervals || {
     configured: Boolean(configured.intervals),
@@ -390,9 +360,6 @@ function renderGarminConnection(data) {
 
 function renderSettings(data) {
   const configured = data.configured || {};
-  const status = data.provider_status?.openai || {};
-  renderAiConnection(configured.openai, status);
-  renderClaudeConnection(Boolean(configured.anthropic), data.provider_status?.anthropic || {});
   renderIntervalsConnection(data, configured);
   renderGarminConnection(data);
   renderWeatherConnection(data.weather || {});

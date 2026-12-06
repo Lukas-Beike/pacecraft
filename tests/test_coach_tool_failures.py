@@ -9,7 +9,11 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
-from backend.coach.tool_failures import CoachStructuredToolFailureService
+from backend.coach.tool_call_metadata import structured_tool_call_metadata
+from backend.coach.tool_failures import (
+    CoachStructuredToolFailureService,
+    coach_error_metadata,
+)
 from backend.errors import AppError
 
 
@@ -126,6 +130,34 @@ class StructuredToolFailureTests(unittest.TestCase):
 
         self.logger.warning.assert_called_once()
         self.assertEqual(len(self.receipts), 1)
+
+
+class CoachErrorMetadataTests(unittest.TestCase):
+    root = Path(__file__).resolve().parents[1]
+
+    def test_backend_call_sites_are_kept_without_exception_text(self) -> None:
+        try:
+            structured_tool_call_metadata({"name": "x", "call_id": ""}, [], [])
+        except AppError as exc:
+            result = coach_error_metadata(exc, self.root)
+
+        self.assertEqual(result["type"], "AppError")
+        self.assertEqual(
+            result["frames"][-1]["file"], "backend/coach/tool_call_metadata.py"
+        )
+        self.assertEqual(
+            result["frames"][-1]["function"], "structured_tool_call_metadata"
+        )
+        self.assertNotIn("Werkzeug", repr(result))
+
+    def test_frames_outside_the_application_are_dropped(self) -> None:
+        try:
+            raise ValueError("secret-token")
+        except ValueError as exc:
+            result = coach_error_metadata(exc, self.root)
+
+        self.assertEqual(result["frames"], [])
+        self.assertNotIn("secret-token", repr(result))
 
 
 if __name__ == "__main__":

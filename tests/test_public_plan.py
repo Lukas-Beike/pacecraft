@@ -41,7 +41,6 @@ class PublicPlanStateServiceTests(unittest.TestCase):
             "checkins": Mock(),
             "competitions": Mock(),
             "adaptive": Mock(),
-            "quick_actions": Mock(),
         }
         services["planned"].list.return_value = planned
         services["feedback"].attach_to_activities.side_effect = lambda rows: rows
@@ -64,7 +63,6 @@ class PublicPlanStateServiceTests(unittest.TestCase):
         services["competitions"].list.return_value = competitions
         services["adaptive"].latest_preview.return_value = None
         services["adaptive"].status.return_value = {"status": "idle"}
-        services["quick_actions"].state.return_value = []
         projection = Mock(return_value={"planned": planned, "training_calendar": []})
         service = PublicPlanStateService(
             PublicPlanDependencies(
@@ -81,7 +79,6 @@ class PublicPlanStateServiceTests(unittest.TestCase):
                 checkins=services["checkins"],
                 competitions=services["competitions"],
                 adaptive_preview=services["adaptive"],
-                coach_quick_actions=services["quick_actions"],
                 today=lambda: date(2026, 1, 1),
                 external_calendar_configured=True,
                 external_calendar_window_days=35,
@@ -161,7 +158,6 @@ class PublicPlanStateServiceTests(unittest.TestCase):
                 services["checkins"].list,
                 services["daily"].build,
                 services["adaptive"].latest_preview,
-                services["quick_actions"].state,
                 services["external"].state,
                 services["external"].list_events_in_window,
                 services["followup"].check,

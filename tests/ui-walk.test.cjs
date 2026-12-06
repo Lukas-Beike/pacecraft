@@ -172,29 +172,6 @@ test("ui walk skips a step whose since is newer than the running release", async
   for (const item of walk.STEPS.filter((entry) => entry.since)) assert.match(item.since, /^\d+\.\d+\.\d+$/, item.name);
 });
 
-test("ui walk leaves out the Coach view and its steps while the in-app Coach is off (#4404)", async () => {
-  const walk = await load();
-  assert.deepEqual(walk.walkViews(false), ["plan", "analysis", "nutrition", "more"]);
-  // On, or a release whose state does not say: the Coach is walked as before.
-  for (const coachOn of [true, null, undefined]) assert.deepEqual(walk.walkViews(coachOn), walk.VIEWS, String(coachOn));
-  const coachSteps = walk.STEPS.filter((step) => walk.coachSkip(step, false)).map((step) => step.name);
-  assert.deepEqual(coachSteps, ["Coach: Verlauf", "Mehr: Morgen-Check-in automatisch", "Mehr: Einheiten automatisch analysieren"]);
-  for (const step of walk.STEPS) assert.equal(walk.coachSkip(step, true), null, step.name);
-  // The Coach view's steps are recorded as skipped; the two Mehr steps skip inside the walked Mehr view.
-  assert.deepEqual(walk.unwalkedSteps("phone", false), { "phone Coach: Verlauf": { status: "skip", ms: 0, why: "coach off", coachOff: true, covers: "Coach history" } });
-  assert.deepEqual(walk.unwalkedSteps("phone", true), {});
-  const skipped = walk.coachSkip(walk.STEPS[0], false);
-  assert.deepEqual(skipped, { status: "skip", ms: 0, why: "coach off", coachOff: true });
-  const lines = walk.reportLines({ loadMs: {}, errors: {}, calendar: {}, marks: null, steps: { "phone Coach: Verlauf": { ...skipped, covers: "Coach history" } } });
-  assert.ok(lines.includes("info phone Coach: Verlauf skipped: coach off"), lines.join("\n"));
-  // Neither a retry wait nor a compare FAIL for a step that passed before the Coach was switched off.
-  let waited = 0;
-  const step = await walk.retriedStep(async () => skipped, { status: "ok" }, async () => { waited += 1; });
-  assert.equal(waited, 0);
-  const compared = walk.compareLines({ marks: { cache: "a" }, measure: walk.LOAD_MEASURE, loadMs: {}, steps: { "phone Coach: Verlauf": step } }, { marks: { cache: "a" }, measure: walk.LOAD_MEASURE, loadMs: {}, steps: { "phone Coach: Verlauf": { status: "ok", ms: 10 } } });
-  assert.ok(!compared.some((line) => line.startsWith("FAIL")), compared.join("\n"));
-});
-
 test("a walk that stops names its stage and the control it waited for", async () => {
   const walk = await load();
   const timeout = () => Object.assign(new Error("private detail"), { name: "TimeoutError" });

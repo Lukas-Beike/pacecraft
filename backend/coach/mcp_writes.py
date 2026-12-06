@@ -58,8 +58,7 @@ from backend.coach.mcp_snapshots import (
     removed_counts,
 )
 from backend.coach.service import command_receipt
-from backend.coach.structured_tool_round import command_step
-from backend.coach.tool_call_metadata import structured_tool_call_metadata
+from backend.coach.tool_call_metadata import command_step, structured_tool_call_metadata
 from backend.coach.tool_execution_service import CoachStructuredToolExecutionService
 from backend.coach.tool_failures import CoachStructuredToolFailureService
 from backend.coach.tool_preparation import CoachStructuredToolPreparationService

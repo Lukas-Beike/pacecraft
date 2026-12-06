@@ -208,7 +208,7 @@ test("a live load records the version it was started for, not one that arrived w
 test("state events replayed before the first ready do not reload the loaded app", async () => {
   const app = frontend();
   app.context.handleStateEvent(event("reset", {}, "1"));
-  app.context.handleStateEvent(event("coach", { status: "changed" }, "2"));
+  app.context.handleStateEvent(event("sync", { status: "changed" }, "2"));
   app.context.handleStateEvent(event("planning", {}, "3"));
   await app.clock.advance(1_000);
   assert.equal(app.calls.length, 0);
@@ -223,6 +223,8 @@ test("state events replayed before the first ready do not reload the loaded app"
   assert.equal(app.count(BOOTSTRAP), 1);
   assert.equal(app.count("/api/plan?local=1"), 1);
   assert.equal(app.count("/api/library?limit=100"), 1);
+  // Competitions and race results come with the profile read.
+  assert.equal(app.count("/api/profile"), 1);
 });
 
 test("a reconnect after the app was loaded replays the events it missed", async () => {

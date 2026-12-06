@@ -107,7 +107,7 @@ class TrainingPlanServiceTests(unittest.TestCase):
         self.assertEqual(self.repository.get(self.db, self.plan_id)["name"], "Updated")
         self.assertEqual(changes[0][0][3], "update")
         self.assertEqual(self.revision(), 1)
-        self.assertEqual(self.events.events, [("coach", {"status": "changed"})])
+        self.assertEqual(self.events.events, [("planning", {"status": "changed"})])
 
     def test_create_stores_the_plan_with_history_revision_and_event(self):
         changes = []
@@ -138,7 +138,7 @@ class TrainingPlanServiceTests(unittest.TestCase):
         self.assertEqual("created", result["status"])
         self.assertEqual(("create", None), (changes[0][0][3], changes[0][0][4]))
         self.assertEqual(self.revision(), 1)
-        self.assertEqual(self.events.events, [("coach", {"status": "changed"})])
+        self.assertEqual(self.events.events, [("planning", {"status": "changed"})])
 
     def test_create_refuses_a_missing_name_and_swapped_dates(self):
         for values in (

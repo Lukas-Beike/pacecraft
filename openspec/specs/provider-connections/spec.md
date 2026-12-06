@@ -92,7 +92,7 @@ The system SHALL store provider credentials from `PUT /api/settings/credentials`
 Evidence: `backend/provider_credentials.py:validated_changes`, `backend/provider_credentials.py:CREDENTIAL_FIELDS`, `backend/provider_credentials.py:ProviderCredentialService.update`, `backend/provider_credentials.py:credential_status`, `backend/http_api/credentials_put.py:CredentialsPutRoutes`, `backend/sync/executor.py:PerJobOwner`; `tests/test_provider_credentials.py`, `tests/test_sync_live_credentials.py:test_builds_a_fresh_owner_for_every_job`.
 
 ### Requirement: Password re-entry for redirecting credentials
-Setting, not clearing, `openai_base_url`, `anthropic_base_url`, `wahoo_client_id` or `wahoo_client_secret` SHALL require the APP_PASSWORD again in the body field `app_password`, compared in constant time before anything is written and never stored. A session alone SHALL NOT redirect a model key or replace the Wahoo application.
+Setting, not clearing, `wahoo_client_id` or `wahoo_client_secret` SHALL require the APP_PASSWORD again in the body field `app_password`, compared in constant time before anything is written and never stored. A session alone SHALL NOT replace the Wahoo application. The model provider fields (`openai_*`, `anthropic_*`) are refused with HTTP 400.
 
 #### Scenario: Wrong or missing password
 - **WHEN** the password is absent or wrong
@@ -193,7 +193,7 @@ The system SHALL read the Garmin families the official Personal API serves throu
 
 Detailed contract (transport): the key is exchanged with `Authorization: ApiKey <key>` for a bearer token that is kept in memory until 600 seconds before its own expiry claim (else 24 hours) and exchanged once more after a 401. A request times out after 45 seconds and an answer above 10 MB is refused; an activity file may reach 50 MB and is a bare FIT file or the first `.fit` member of a zip, and a 404 or another format means no file. Activity lists come in pages of 20 and at most 500 pages, and sleep, daily-summary and Body Battery ranges in requests of at most 31 days. The method table belongs to the provider endpoint reference.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/provider_credentials.py`
 - `backend/providers/garmin_personal.py:fit_from_archive`
 - `backend/providers/garmin_personal.py:GarminPersonalClient`
@@ -345,7 +345,7 @@ The system SHALL export metrics only to a capable target and only automatically;
 - **WHEN** a local zone change or a finished Wahoo refresh asks for the automatic export
 - **THEN** one run starts 5 seconds later off the request thread, a request during a run causes exactly one more run, and the status line "Intervals.icu: <n> Werte gesendet, <n> Konflikte, <n> fehlgeschlagen." is stored.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/performance/canonical_current.py:read_export_thresholds`
 - `backend/sync/garmin_service.py:GarminSyncService._execute`
 - `backend/sync/intervals_metric_export.py:_remote_number`
@@ -385,7 +385,7 @@ The system SHALL write, update or delete the Garmin Connect body-composition ent
 - **WHEN** a body value is saved, changed, removed or put back by the receipt's undo while Garmin or Wahoo is written
 - **THEN** the save answers at once with the push `running`, the sync status lists the running and pending days, and the receipt shows "An Garmin und Wahoo senden…" (only the connected targets) until it reads "✓ In Garmin und Wahoo gespeichert" or the pending text; a push still running two minutes later reads "Wird im Hintergrund weiter übertragen.", and a result after the toast closed shows in a second toast. The saved, removed or restored weight or body fat shows in the body values together with the receipt before the performance re-read answers, and the re-read then replaces it with the server's version.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/sync/garmin_body_push.py:GarminBodyPushService.push`
 - `backend/sync/garmin_body_push.py:push_state`
 - `backend/sync/wahoo_weight_push.py:push_state`
@@ -457,7 +457,7 @@ The system SHALL treat Yazio as an optional read-only food source configured by 
 Evidence: `backend/config.py:Config.yazio_configured`, `backend/provider_credentials.py:CREDENTIAL_FIELDS`; `tests/test_provider_credentials.py:test_yazio_needs_email_and_password_and_never_appears_in_status`, `tests/test_yazio.py`.
 
 ### Requirement: Uniform explicit provider connection checks
-The system SHALL offer an explicit read-only connection check on the OpenAI, Intervals.icu, Garmin, Wahoo and Open-Meteo cards and present its last result in a line separate from configuration and synchronization state. A result SHALL describe the last check rather than promise current availability.
+The system SHALL offer an explicit read-only connection check on the Intervals.icu, Garmin, Wahoo and Open-Meteo cards and present its last result in a line separate from configuration and synchronization state. A result SHALL describe the last check rather than promise current availability.
 
 #### Scenario: Missing configuration
 - **WHEN** the provider is not configured, or Wahoo or Garmin is not connected
@@ -509,7 +509,7 @@ The system SHALL offer an explicit read-only connection check on the OpenAI, Int
 
 #### Scenario: Probe per provider
 - **WHEN** a check runs
-- **THEN** it sends one request with a 15-second timeout: OpenAI and Claude list their models (404, 405 or 501 means `unsupported`), Intervals.icu reads the athlete (404 means `misconfigured`), Wahoo reads the user (a grant without `user_read` means `scope_missing` without a request), and Open-Meteo reads a forecast for fixed public coordinates.
+- **THEN** it sends one request with a 15-second timeout: Intervals.icu reads the athlete (404 means `misconfigured`), Wahoo reads the user (a grant without `user_read` means `scope_missing` without a request), and Open-Meteo reads a forecast for fixed public coordinates.
 
 #### Scenario: Classification
 - **WHEN** the provider answers 429; 401 or 403; another 4xx except 408; or cannot be reached
@@ -529,7 +529,7 @@ The system SHALL offer an explicit read-only connection check on the OpenAI, Int
 
 Detailed contract: the route answers and the twelve statuses are the contract of `docs/api-routes.md`; results live in memory and are bound to a fingerprint of the effective credentials (Garmin: connection, login digest and key; Wahoo: client id, secret and connection time).
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/providers/connection_check_probes.py:build_probes`
 - `backend/providers/connection_checks.py:classify_failure`
 - `backend/providers/connection_checks.py:ProviderConnectionChecks`
@@ -538,7 +538,6 @@ Evidence:
 - `tests/provider-connections.test.cjs`
 - `tests/test_provider_connection_checks.py:test_a_check_past_its_deadline_reports_checking_and_still_stores_its_result`
 - `tests/test_provider_connection_checks.py:test_local_failure_is_not_reported_as_a_provider_outage_and_not_stored`
-- `tests/test_provider_connection_checks.py:test_model_provider_listing_failures_are_classified`
 - `tests/test_provider_connection_checks.py:test_other_provider_404_is_a_misconfiguration_not_unsupported`
 - `tests/test_provider_connection_checks.py:test_a_check_keeps_its_success_only_if_it_rotated_its_own_identity`
 - `tests/test_provider_connection_checks.py:test_running_resync_reports_busy_and_skips_the_login`
@@ -556,7 +555,7 @@ The Coach SHALL run a connection check and start a Garmin or Wahoo full resync t
 - **WHEN** the athlete's own message names Garmin or Wahoo and asks for a full resync
 - **THEN** `start_provider_refresh` with `full_resync: true` starts the background resync the route starts (a run in progress is returned instead), under the named provider's refresh scope; any other provider is refused. The write gate enforces the request (#3960): the athlete's own message must name that provider together with a resync word (resync, vollständig, komplett, full), not negated and not an information question; a plain "aktualisiere Garmin", another provider's name or a turn not started by the athlete is refused with `full_resync_not_requested`.
 
-Evidence: `backend/coach/sync_tools.py:CoachSyncToolService._check_connection`, `backend/coach/sync_tools.py:CoachSyncToolService._start_full_resync`; `tests/test_coach_tool_coverage.py:test_the_coach_checks_connections_and_starts_a_full_resync`.
+Evidence: `backend/coach/sync_tools.py:CoachSyncToolService._check_connection`, `backend/coach/sync_tools.py:CoachSyncToolService._start_full_resync`.
 
 ### Requirement: Yazio connection status and explicit check
 The system SHALL present Yazio on the connections screen, distinguish missing configuration, an unchecked configuration, a successful check, and a safely classified failure, and provide an explicit authenticated connection check. Status SHALL describe the last check rather than promise current availability.
@@ -595,48 +594,6 @@ The system SHALL present Yazio on the connections screen, distinguish missing co
 
 Evidence: `backend/providers/yazio.py::YazioClient.connection_status`, `backend/providers/yazio.py::YazioClient.check_connection`, `backend/http_api/nutrition.py::NutritionGetRoutes.routes`, `backend/http_api/nutrition.py::NutritionPostRoutes._check_yazio`, `public/provider-connections.js::checkYazioConnection`, `public/provider-connections.js::loadYazioStatus`; `tests/test_yazio.py::YazioConnectionTests.test_passive_status_check_and_credential_change`, `tests/test_yazio.py::YazioConnectionTests.test_check_uses_password_grant_and_restart_is_unchecked`, `tests/test_yazio.py::YazioConnectionTests.test_inflight_result_is_discarded_after_credential_replacement`, `tests/test_yazio.py::YazioConnectionTests.test_lookup_outcomes_become_the_last_check_without_a_button_press`, `tests/test_yazio_connection_routes.py`, `tests/provider-connections.test.cjs`, `e2e/yazio-connection.spec.js::@responsive Yazio shows a checked login and refreshes its local status`. The check reports `not_configured`, `unchecked`, `success`, `auth_failed`, `rate_limited` or `unavailable`.
 
-### Requirement: Optional Anthropic configuration
-The system SHALL accept an Anthropic API key and base URL from server-side environment values, overridable from the PWA and stored encrypted. Stored values SHALL take precedence and clearing them SHALL restore the environment value. The base URL SHALL default to the official endpoint and be validated like the OpenAI base URL; setting it SHALL need the app password. Status SHALL report the key's presence and source only, never its value.
-
-#### Scenario: Stored override
-- **WHEN** the athlete saves an Anthropic API key in the Claude (Anthropic) card
-- **THEN** it takes effect without a restart and status reports source "db" and configured without returning the key.
-
-#### Scenario: Default and environment base URL
-- **WHEN** no base URL is stored or set in the environment
-- **THEN** the official Anthropic endpoint is used; an environment value applies when nothing is stored.
-
-#### Scenario: Unsafe base URL
-- **WHEN** a base URL uses plain HTTP to a non-loopback host or carries credentials, a query, a fragment or dot segments
-- **THEN** the save is rejected without writing, and an invalid stored value is ignored at load in favor of the environment value.
-
-#### Scenario: Base URL needs the app password
-- **WHEN** the athlete sets the base URL without the app password
-- **THEN** the save is rejected without writing.
-
-#### Scenario: Secret handling
-- **WHEN** logs, diagnostics, exports, browser state or Coach context are produced
-- **THEN** the Anthropic API key is absent from them.
-
-Evidence: `backend/config.py:load_config`, `backend/config.py:validated_base_url`, `backend/provider_credentials.py:SECRET_FIELDS`, `backend/provider_credentials.py:REAUTH_FIELDS`, `backend/observability.py:config_secret_values`; `tests/test_provider_credentials.py`, `tests/test_config.py`, `tests/test_observability.py`.
-
-### Requirement: Anthropic connection check
-The system SHALL offer the explicit read-only connection check of the uniform provider checks on the Claude (Anthropic) card. The check SHALL send one model-listing request with the configured key and base URL, store nothing from the answer, and report rejected credentials with guidance to check the key and base URL.
-
-#### Scenario: Check without a key
-- **WHEN** no Anthropic API key is configured
-- **THEN** the card reports not configured and a check makes no provider request.
-
-#### Scenario: Check succeeds
-- **WHEN** the athlete checks the card and Anthropic accepts the key
-- **THEN** the card reports success with the check time and nothing from the answer is stored.
-
-#### Scenario: Rejected key or unsupported endpoint
-- **WHEN** the key is rejected, or a compatible endpoint does not implement the model listing
-- **THEN** the card shows the safe failure category with key and base URL guidance, or reports that the endpoint does not support the check.
-
-Evidence: `backend/providers/connection_check_probes.py:build_probes`, `public/index.html` (`connection-anthropic`), `public/provider-connections.js:CREDENTIAL_FORMS`; `tests/test_provider_connection_checks.py`, `tests/provider-connections.test.cjs`.
-
 ### Requirement: Connection status in the PWA
 
 A configured provider SHALL ask for manual attention when its error is `auth_required`, `invalid_configuration` or `approval_stale`, or its state is error, stale or partial without a retry in the future; a busy local database SHALL never count. The freshness list SHALL name each state ("Frisch", "Teilweise erfolgreich", "Veraltet, aber nutzbar", "Wird aktualisiert", "Fehler", "Noch nie geladen", "Nicht eingerichtet").
@@ -657,7 +614,7 @@ Evidence: `public/sync-status.js::providerRequiresManualAttention`; `public/sync
 
 ### Requirement: Credential and connection cards in the PWA
 
-Each credential field SHALL state its source ("In der App gespeichert", "Server-Einstellung", "Nicht eingerichtet"), show its current value only for the base URLs of OpenAI and Anthropic, the Intervals.icu athlete id, the Wahoo client id and the Garmin key expiry, and offer "Entfernen" only for a value stored in the app.
+Each credential field SHALL state its source ("In der App gespeichert", "Server-Einstellung", "Nicht eingerichtet"), show its current value only for the Intervals.icu athlete id, the Wahoo client id and the Garmin key expiry, and offer "Entfernen" only for a value stored in the app.
 
 #### Scenario: MCP card
 - **WHEN** Anbindungen shows the "MCP" card

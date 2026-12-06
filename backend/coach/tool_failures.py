@@ -7,8 +7,36 @@ import re
 from pathlib import Path
 from typing import Any
 
-from backend.coach.turn_failures import coach_error_metadata
+from backend import observability
 from backend.errors import AppError
+
+BACKEND_SOURCE_ROOT = Path(__file__).resolve().parents[1]
+
+
+def coach_error_metadata(exc: BaseException, repository_root: Path) -> dict[str, Any]:
+    """Keep technical call sites, never exception text, source lines or locals."""
+    result = observability.safe_diagnostic_error(exc)
+    frames = []
+    trace = exc.__traceback__
+    while trace is not None:
+        filename = Path(trace.tb_frame.f_code.co_filename).resolve()
+        if filename == repository_root / "server.py":
+            safe_file = "server.py"
+        elif filename.is_relative_to(BACKEND_SOURCE_ROOT):
+            safe_file = filename.relative_to(BACKEND_SOURCE_ROOT.parent).as_posix()
+        else:
+            safe_file = None
+        if safe_file is not None:
+            frames.append(
+                {
+                    "file": safe_file,
+                    "function": trace.tb_frame.f_code.co_name,
+                    "line": trace.tb_lineno,
+                }
+            )
+        trace = trace.tb_next
+    result["frames"] = frames[-8:]
+    return result
 
 
 class CoachStructuredToolFailureService:

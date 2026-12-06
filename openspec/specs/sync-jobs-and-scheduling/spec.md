@@ -264,9 +264,9 @@ The system SHALL walk Garmin history in inclusive chunks of at most 90 days down
 - **WHEN** the canonical backfill worker reaches its `rating_backfill_removal` stage
 - **THEN** it deletes, once per version, the `garmin_rating_backfill_state` key and the `rating_history` cursor, and since version 2 the retired `fit_value_probe` key (#3396), and nothing else; stored jobs of the retired `rating_backfill` type stay as job history and the queue settles a leftover one
 
-Detailed contract: Historical work SHALL yield to non-backfill jobs and active foreground Coach work, and repeated completion SHALL not fork a second continuation chain. Each backfill chain keeps its own cursor (`historical` for activities, `wellness_history` for the Garmin wellness walk, `stream_history` for the FIT stream walk of Garmin and Wahoo).
+Detailed contract: Historical work SHALL yield to non-backfill jobs, and repeated completion SHALL not fork a second continuation chain. Each backfill chain keeps its own cursor (`historical` for activities, `wellness_history` for the Garmin wellness walk, `stream_history` for the FIT stream walk of Garmin and Wahoo).
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/providers/garmin_wellness_history.py:collect_wellness_history`
 - `backend/sync/backfill_resume.py:BackfillChainResumer`
 - `backend/sync/executor.py:GarminJobAdapter`
@@ -287,7 +287,6 @@ Evidence:
 - `tests/test_sync_executor.py:test_a_chunk_that_hands_over_to_a_next_chunk_skips_the_hook`
 - `tests/test_sync_executor.py:test_garmin_morning_refresh_is_limited_to_regular_success_or_partial`
 - `tests/test_sync_jobs.py:test_backfill_continuation_keeps_its_cursor_while_a_chunk_runs`
-- `tests/test_sync_jobs.py:test_claim_holds_backfill_while_foreground_work_runs`
 
 ### Requirement: Worker retries and restart recovery
 The system SHALL conditionally claim due queued jobs and increment attempts once, enforce declared job-state transitions, preserve completed items across retry, and classify complete, partial, failed, and skipped item outcomes. Retryable failures SHALL use bounded backoff and at most three attempts. Restart recovery SHALL treat interrupted work as a lost outcome. Explicit resolution SHALL accept only `action=retry` for failed or partial jobs.

@@ -457,7 +457,7 @@ class ProviderCredentialTests(unittest.TestCase):
         return route, FakeHandler(), seen
 
     def test_route_returns_status_only_and_delegates_to_service(self):
-        route, handler, seen = self.route({"openai_api_key": "route-secret-value"})
+        route, handler, seen = self.route({"intervals_api_key": "route-secret-value"})
         self.assertFalse(
             dispatch_route(route, handler, "/api/settings/model", method="PUT")
         )
@@ -466,15 +466,37 @@ class ProviderCredentialTests(unittest.TestCase):
         )
         self.assertEqual(seen["status"], 200)
         self.assertNotIn("route-secret-value", json.dumps(seen["payload"]))
-        self.assertEqual(self.holder["config"].openai_api_key, "route-secret-value")
+        self.assertEqual(self.holder["config"].intervals_api_key, "route-secret-value")
+
+    def test_the_model_provider_fields_are_refused_and_nothing_changes(self):
+        for body in (
+            {"openai_api_key": "model-key"},
+            {"anthropic_api_key": None},
+            {"openai_base_url": "https://proxy.example.test/v1"},
+            {"anthropic_base_url": "", "intervals_api_key": "same-submission"},
+        ):
+            with self.subTest(fields=sorted(body)):
+                route, handler, seen = self.route(
+                    {**body, "app_password": ENV["APP_PASSWORD"]}
+                )
+                with self.assertRaises(AppError) as caught:
+                    dispatch_route(
+                        route, handler, "/api/settings/credentials", method="PUT"
+                    )
+                self.assertEqual(
+                    (caught.exception.status, caught.exception.message),
+                    (400, "Unbekanntes Zugangsdatenfeld."),
+                )
+                self.assertNotIn("payload", seen)
+                self.assertIsNone(self._stored_row(PROVIDER_CREDENTIALS_KEY))
+                self.assertEqual(self.holder["config"], self.env_config)
 
     def test_protected_fields_need_the_app_password_and_change_nothing_without_it(self):
         protected = (
-            {"openai_base_url": "https://attacker.example.test/v1"},
             {"wahoo_client_id": "other-client"},
             {"wahoo_client_secret": "other-secret"},
             # Another field in the same submission does not change the rule.
-            {"openai_api_key": "mixed-key", "openai_base_url": "https://x.example/v1"},
+            {"intervals_api_key": "mixed-key", "wahoo_client_id": "other-client"},
         )
         for body in protected:
             for password in (None, "", "wrong-password-123", 7):
@@ -496,7 +518,6 @@ class ProviderCredentialTests(unittest.TestCase):
     def test_protected_fields_apply_with_the_correct_app_password(self):
         route, handler, seen = self.route(
             {
-                "openai_base_url": "https://proxy.example.test/v1",
                 "wahoo_client_id": "client-1",
                 "app_password": ENV["APP_PASSWORD"],
             }
@@ -506,7 +527,6 @@ class ProviderCredentialTests(unittest.TestCase):
         )
         self.assertEqual(seen["status"], 200)
         config = self.holder["config"]
-        self.assertEqual(config.openai_base_url, "https://proxy.example.test/v1")
         self.assertEqual(config.wahoo_client_id, "client-1")
         # The password is never stored with the credentials or echoed back.
         self.assertNotIn(
@@ -516,10 +536,8 @@ class ProviderCredentialTests(unittest.TestCase):
 
     def test_other_fields_and_clearing_need_no_password(self):
         for body in (
-            {"openai_api_key": "plain-key", "intervals_athlete_id": "i7"},
+            {"intervals_api_key": "plain-key", "intervals_athlete_id": "i7"},
             {"intervals_api_key": "another-key"},
-            {"openai_base_url": None},
-            {"openai_base_url": "  "},
             {"wahoo_client_secret": None},
         ):
             with self.subTest(body=body):
@@ -530,7 +548,7 @@ class ProviderCredentialTests(unittest.TestCase):
                     )
                 )
                 self.assertEqual(seen["status"], 200)
-        self.assertEqual(self.holder["config"].openai_api_key, "plain-key")
+        self.assertEqual(self.holder["config"].intervals_api_key, "another-key")
         self.assertEqual(self.holder["config"].intervals_athlete_id, "i7")
 
     def test_repeated_wrong_passwords_are_rate_limited(self):
@@ -538,7 +556,7 @@ class ProviderCredentialTests(unittest.TestCase):
         statuses = []
         for _attempt in range(11):
             route, handler, _seen = self.route(
-                {"openai_base_url": "https://x.example/v1", "app_password": "nope"},
+                {"wahoo_client_id": "other-client", "app_password": "nope"},
                 auth=auth,
             )
             with self.assertRaises(AppError) as caught:

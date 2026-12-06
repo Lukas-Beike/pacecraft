@@ -53,15 +53,11 @@ class CoachTurnUndoTests(ServerTestCase):
         turn_id = f"turn-{uuid.uuid4()}"
         receipt = {"command_receipts": steps, "change_summary": change_summary(steps)}
         with server.database_manager().unit_of_work() as db:
-            server.CHAT_REPOSITORY.add(db, "user", message, client_turn_id=turn_id)
             db.execute(
                 "INSERT INTO coach_commands(id, client_turn_id, intent, target_system, "
                 "status, receipt, created_at, updated_at) "
                 "VALUES (?, ?, '{}', 'local', 'completed', ?, 'now', 'now')",
                 (str(uuid.uuid4()), turn_id, json.dumps(receipt)),
-            )
-            server.CHAT_REPOSITORY.add(
-                db, "assistant", "Erledigt.", client_turn_id=turn_id
             )
         return turn_id
 
@@ -76,24 +72,22 @@ class CoachTurnUndoTests(ServerTestCase):
         self.assertEqual(status, 200)
         return payload
 
-    def _messages(self, turn_id: str) -> list[dict]:
+    def _summary(self, turn_id: str) -> dict:
         with server.database_manager().reader() as db:
-            return [
-                message
-                for message in server.CHAT_REPOSITORY.list(db)
-                if message.get("client_turn_id") == turn_id
-            ]
+            row = db.execute(
+                "SELECT receipt FROM coach_commands WHERE client_turn_id=?",
+                (turn_id,),
+            ).fetchone()
+        return json.loads(row["receipt"])["change_summary"]
 
     def _library(self) -> list:
         return server.PLANNING_DATA.workout_library().list(include_archived=True)
 
-    def test_turn_changes_show_on_the_answer_and_undo_together(self) -> None:
+    def test_turn_changes_undo_together(self) -> None:
         turn_id = self._coach_turn()
 
-        user, assistant = self._messages(turn_id)
-        self.assertNotIn("coach_changes", user)
         self.assertEqual(
-            assistant["coach_changes"],
+            self._summary(turn_id),
             {
                 "labels": ["Profil aktualisiert", "Trainingsvorlagen bearbeitet"],
                 "undoable": True,
@@ -109,9 +103,7 @@ class CoachTurnUndoTests(ServerTestCase):
         self.assertTrue(result["coach_changes"]["undone_at"])
         self.assertEqual(server.ATHLETE_DATA.profile().get()["name"], "Ada")
         self.assertFalse(self._library())
-        self.assertEqual(
-            self._messages(turn_id)[1]["coach_changes"], result["coach_changes"]
-        )
+        self.assertEqual(self._summary(turn_id), result["coach_changes"])
         with self.assertRaises(AppError) as repeated:
             self._undo(turn_id)
         self.assertEqual(repeated.exception.status, 409)
@@ -126,7 +118,7 @@ class CoachTurnUndoTests(ServerTestCase):
         self.assertEqual(stale.exception.status, 409)
         self.assertEqual(server.ATHLETE_DATA.profile().get()["name"], "Cleo")
         self.assertEqual(len(self._library()), 1)
-        self.assertIsNone(self._messages(turn_id)[1]["coach_changes"]["undone_at"])
+        self.assertIsNone(self._summary(turn_id)["undone_at"])
         undo_rows = [
             item
             for item in server.HISTORY.change_history_service().list()
@@ -136,7 +128,7 @@ class CoachTurnUndoTests(ServerTestCase):
 
     def test_a_turn_with_untracked_writes_cannot_be_undone(self) -> None:
         turn_id = self._coach_turn(track_library=False)
-        self.assertFalse(self._messages(turn_id)[1]["coach_changes"]["undoable"])
+        self.assertFalse(self._summary(turn_id)["undoable"])
 
         with self.assertRaises(AppError) as refused:
             self._undo(turn_id)
@@ -153,21 +145,6 @@ class CoachTurnUndoTests(ServerTestCase):
             ):
                 self._undo(turn_id)
             self.assertEqual(rejected.exception.status, status)
-
-    def test_a_malformed_turn_receipt_never_breaks_the_chat_list(self) -> None:
-        with server.database_manager().unit_of_work() as db:
-            db.execute(
-                "INSERT INTO coach_commands(id, client_turn_id, intent, target_system, "
-                "status, receipt, created_at, updated_at) "
-                "VALUES ('command-x', 'turn-x', '{}', 'local', 'completed', 'not json', 'now', 'now')"
-            )
-            server.CHAT_REPOSITORY.add(
-                db, "assistant", "Erledigt.", client_turn_id="turn-x"
-            )
-
-        (assistant,) = self._messages("turn-x")
-
-        self.assertNotIn("coach_changes", assistant)
 
     def test_undo_references_are_collected_only_inside_the_block(self) -> None:
         with change_history.collect_changes() as changes:

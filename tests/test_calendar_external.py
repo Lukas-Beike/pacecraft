@@ -490,7 +490,7 @@ class ExternalCalendarTests(unittest.TestCase):
             result,
         )
         followup.check.assert_called_once()
-        events.publish.assert_called_once_with("coach", {"status": "changed"})
+        events.publish.assert_called_once_with("planning", {"status": "changed"})
         service.decide("team", "2026-09-21T09:00:00", "easy")
         self.assertEqual(
             [("team", "2026-09-21T09:00:00", "easy")], self.stored_decisions()

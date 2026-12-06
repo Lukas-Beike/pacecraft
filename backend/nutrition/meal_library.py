@@ -18,11 +18,6 @@ from backend.nutrition.catalog import ProductCatalogService
 from backend.nutrition.components import MealComponentCalculator
 from backend.nutrition.food_database import NUTRIENTS, FoodDatabaseService
 from backend.nutrition.models import SESSION_MEAL_TYPES, normalize_nutrition_entry
-from backend.nutrition.photo import (
-    NutritionPhotoExtractionService,
-    validate_packaging_extraction,
-)
-from backend.nutrition.web_search import NutritionWebSearchService
 
 SAVED_MEAL_NOT_FOUND = "Gespeicherte Mahlzeit nicht gefunden."
 TEMPLATE_ENTITY_TYPE = "nutrition_template"
@@ -50,10 +45,8 @@ class NutritionMealLibraryService:
         utc_now: Callable[[], str],
         local_now: Callable[[], datetime],
         food_database: FoodDatabaseService,
-        photo_extractor: NutritionPhotoExtractionService | None = None,
         product_repository: NutritionProductRepository | None = None,
         template_repository: NutritionTemplateRepository | None = None,
-        web_search: NutritionWebSearchService | None = None,
     ) -> None:
         self._database_manager = database_manager
         self._utc_now = utc_now
@@ -70,9 +63,7 @@ class NutritionMealLibraryService:
             utc_now,
             self.food_database,
             self._component_calculator,
-            web_search.search if web_search else None,
         )
-        self._photo_extractor = photo_extractor
 
     @property
     def product_catalog(self) -> ProductCatalogService:
@@ -102,21 +93,6 @@ class NutritionMealLibraryService:
     def forget_database_food(self, food_id: str) -> dict[str, Any]:
         self.food_database.forget(food_id)
         return {"ok": True, "id": food_id, "status": "removed"}
-
-    def extract_packaging_photo(self, payload: dict[str, Any]) -> dict[str, Any]:
-        if not isinstance(payload, dict):
-            raise AppError(400, "Ungültiger Fotoinhalt.")
-        if payload.get("image_data_url"):
-            if not self._photo_extractor:
-                raise AppError(
-                    503,
-                    "Fotoerkennung ist nicht verfügbar.",
-                    reason="provider_unavailable",
-                )
-            result = self._photo_extractor.extract(payload["image_data_url"])
-        else:
-            result = validate_packaging_extraction(payload)
-        return {**result, "extraction": result["candidate"]}
 
     def prepare_values(
         self,

@@ -29,9 +29,7 @@ from backend.backup.staging_sweep import remove_orphaned_staging_files
 from backend.backup.wiring import build_backup
 from backend.canonical.vocabulary import GARMIN_ID, WAHOO_ID
 from backend.coach import limits as coach_limits
-from backend.coach.conversation_gate import CoachConversationGate
-from backend.coach.dialogue import dialogue_tools
-from backend.coach.job_worker import COACH_JOB_WORKER
+from backend.coach.authorization import dialogue_tools
 from backend.coach.tool_registry import build_tool_contracts
 from backend.coach.tool_wiring import (
     build_coach_command_tools,
@@ -39,20 +37,13 @@ from backend.coach.tool_wiring import (
     build_coach_tool_dispatch,
     build_coach_tool_rounds,
 )
-from backend.coach.turn_wiring import build_coach_background_jobs, build_coach_turns
 from backend.coach.wiring import (
     build_coach_context,
-    build_coach_conversation,
     build_coach_local,
     build_coach_proposals,
     build_coach_read_tools,
 )
-from backend.config import (
-    DEFAULT_ANTHROPIC_BASE_URL,
-    DEFAULT_OPENAI_BASE_URL,
-    ConfigHolder,
-    load_config,
-)
+from backend.config import ConfigHolder, load_config
 from backend.db import row_factory as database_row_factory
 from backend.db.bootstrap import (
     initialize_application_database,
@@ -64,7 +55,6 @@ from backend.db.manager import (
 )
 from backend.db.repositories import (
     ActivityFeedbackRepository,
-    ChatRepository,
     KeyValueRepository,
     PlanAdjustmentRepository,
     PlanningStateRepository,
@@ -134,10 +124,8 @@ from backend.providers.connection_check_probes import (
 )
 from backend.providers.connection_checks import ProviderConnectionChecks
 from backend.providers.model_wiring import (
-    OPENAI_RESPONSE_TIMEOUT_SECONDS,
     ModelTransportServices,
     build_model_transport,
-    coach_off_transport,
 )
 from backend.providers.transport_wiring import (
     ProviderTransportServices,
@@ -245,7 +233,6 @@ LOG_PATH = DATA_DIR / "intervals-coach.log"
 APP_NAME = "Pacecraft"
 APP_VERSION = "2.2.73"
 MAX_BODY_BYTES = 1_000_000
-COACH_CONVERSATION_GATE = CoachConversationGate()
 
 
 ENV_CONFIG = load_config(ROOT, DATA_DIR)
@@ -281,7 +268,6 @@ ATHLETE_SESSION_SERVICE = AthleteSessionService()
 TRAINING_PLAN_REPOSITORY = TrainingPlanRepository()
 PLANNING_STATE_REPOSITORY = PlanningStateRepository()
 PLAN_ADJUSTMENT_REPOSITORY = PlanAdjustmentRepository()
-CHAT_REPOSITORY = ChatRepository(runtime_clock.utc_now)
 ACTIVITY_FEEDBACK_REPOSITORY = ActivityFeedbackRepository(runtime_clock.utc_now)
 
 
@@ -497,17 +483,14 @@ PRIVACY = build_privacy(
         PLANNING_WORKFLOWS.adaptive_replan_preview_service()
     ),
     planning_revision_service=PLANNING_REVISION_SERVICE,
-    # The confirmed purge deletes the remote OpenAI conversation even while the
-    # in-app Coach is off: the athlete's own erasure, not coaching (#4404 D8).
-    openai_client=lambda: PROVIDER_MODEL_TRANSPORT.openai_responses_client(),
+    # The confirmed purge deletes the remote OpenAI conversation: the athlete's
+    # own erasure, not coaching (#4404 D8).
+    openai_client=lambda: MODEL_TRANSPORT.openai_responses_client(),
     local_now=lambda: ATHLETE_CLOCK.now(),
     diagnostics_suspended=lambda: APP.diagnostic_capture.suspended(),
     refresh_credentials=lambda: PROVIDER_CREDENTIAL_SERVICE.refresh(),
     cancel_garmin_login=lambda: GARMIN_LOGIN.cancel(),
     disconnect_wahoo=lambda: WAHOO_CONNECTION.service().disconnect(),
-    cancel_coach_turns=lambda: (
-        APP.coach_conversation.reset_service().cancel_running_turns()
-    ),
     files_beside_database=lambda: (
         DIAGNOSTICS.recent_log_entries_service(),
         BACKUP.automatic_backup_copies(),
@@ -679,7 +662,7 @@ APP.wahoo = WAHOO_SYNC
 APP.settings = SETTINGS
 NUTRITION_SERVICES: NutritionServices = build_nutrition(APP)
 APP.nutrition = NUTRITION_SERVICES
-PROVIDER_MODEL_TRANSPORT: ModelTransportServices = build_model_transport(
+MODEL_TRANSPORT: ModelTransportServices = build_model_transport(
     config=CONFIG_HOLDER,
     selected_thinking_level=SETTINGS.selected_thinking_level,
     service_tier=SETTINGS.service_tier,
@@ -691,17 +674,6 @@ PROVIDER_MODEL_TRANSPORT: ModelTransportServices = build_model_transport(
     diagnostic_capture=DIAGNOSTIC_CAPTURE,
     app_version=APP_VERSION,
 )
-# Off by default: no provider call from any Coach or model path (#4404).
-MODEL_TRANSPORT: ModelTransportServices = (
-    PROVIDER_MODEL_TRANSPORT
-    if ENV_CONFIG.in_app_coach
-    else coach_off_transport(PROVIDER_MODEL_TRANSPORT)
-)
-APP.model_transport = MODEL_TRANSPORT
-COACH_CONVERSATION = build_coach_conversation(
-    APP, chat_repository=CHAT_REPOSITORY, conversation_lock=COACH_CONVERSATION_GATE.lock
-)
-APP.coach_conversation = COACH_CONVERSATION
 COACH_LOCAL = build_coach_local(APP)
 APP.coach_local = COACH_LOCAL
 PLANNED_UNIT_SYNC = build_planned_unit_sync(APP)
@@ -732,11 +704,11 @@ COACH_READ_TOOLS = build_coach_read_tools(
     after_details=lambda job: DERIVED_PASS_HOOK(job),
 )
 APP.coach_read_tools = COACH_READ_TOOLS
-COACH_PROPOSALS = build_coach_proposals(APP, history=HISTORY)
+COACH_PROPOSALS = build_coach_proposals(APP)
 APP.coach_proposals = COACH_PROPOSALS
 
 # Derived passes (local load, canonical backfill, Wahoo metric export) after any
-# provider read: a queued job, a Coach request that waits and a full resync.
+# provider read: a queued job, an MCP refresh that waits and a full resync.
 DERIVED_PASS_HOOK: Callable[[Mapping[str, Any]], None] = chained_after_job(
     refresh_after_job(lambda: CANONICAL_BACKFILL.worker.start()),
     lambda job: METRIC_EXPORT_RUNNER.after_job(job),
@@ -800,9 +772,6 @@ SYNC_COMMANDS = build_sync_commands(
 APP.sync_commands = SYNC_COMMANDS
 
 
-CHAT_PAGE_MAX = 100
-
-
 (
     COACH_CANONICAL_TOOL_NAMES,
     COACH_STRUCTURED_TOOLS,
@@ -851,22 +820,6 @@ COACH_TOOL_ROUNDS = build_coach_tool_rounds(
     sync_commands=SYNC_COMMANDS,
 )
 APP.coach_tool_rounds = COACH_TOOL_ROUNDS
-COACH_BACKGROUND_JOBS = build_coach_background_jobs(
-    APP,
-    chat_repository=CHAT_REPOSITORY,
-    root=ROOT,
-    read_only_tools=STRUCTURED_READ_ONLY_TOOLS,
-    session_auth_service=session_auth_service,
-)
-APP.coach_background_jobs = COACH_BACKGROUND_JOBS
-COACH_TURNS = build_coach_turns(
-    APP,
-    chat_repository=CHAT_REPOSITORY,
-    conversation_gate=COACH_CONVERSATION_GATE,
-    root=ROOT,
-    read_only_tools=STRUCTURED_READ_ONLY_TOOLS,
-)
-APP.coach_turns = COACH_TURNS
 
 
 PUBLIC_STATE = build_public_state(
@@ -995,15 +948,12 @@ PROVIDER_CONNECTION_CHECKS = ProviderConnectionChecks(
         request=lambda *args, **kwargs: PROVIDER_TRANSPORT.json_http_client().request(
             *args, **kwargs
         ),
-        default_openai_base_url=DEFAULT_OPENAI_BASE_URL,
-        default_anthropic_base_url=DEFAULT_ANTHROPIC_BASE_URL,
         intervals_get=lambda path: APP.provider_transport.intervals_client().get(path),
         wahoo_status=lambda: WAHOO_CONNECTION.service().status(),
         wahoo_user=lambda: WAHOO_SYNC.client().user(),
         garmin_connected=lambda: GARMIN_TOKENS.source() == GARMIN_SOURCE_DB,
         garmin_fingerprint=GARMIN_TOKENS.fingerprint,
         garmin_login=lambda: GARMIN_ASSEMBLY.check_stored_login(),
-        model_providers=lambda: ENV_CONFIG.in_app_coach,
     ),
     operation=lambda: runtime_maintenance.MAINTENANCE_GATE.operation(),
 )
@@ -1021,12 +971,7 @@ APP.provider_connection_checks = PROVIDER_CONNECTION_CHECKS
 APP.wahoo_connection = WAHOO_CONNECTION
 APP.metric_export = METRIC_EXPORT
 APP.garmin_login = GARMIN_LOGIN
-APP.push = PushService(
-    APP.database,
-    APP.key_values,
-    lambda: datetime.now(UTC),
-    coach_turns=lambda: ENV_CONFIG.in_app_coach,
-)
+APP.push = PushService(APP.database, APP.key_values, lambda: datetime.now(UTC))
 APP.push_checks = PushChecks(
     APP.push,
     APP.database,
@@ -1056,8 +1001,6 @@ HTTP_API = build_http_api(
     session_auth_service=session_auth_service,
     max_body_bytes=MAX_BODY_BYTES,
     public_dir=PUBLIC_DIR,
-    chat_page_max=CHAT_PAGE_MAX,
-    response_timeout_seconds=OPENAI_RESPONSE_TIMEOUT_SECONDS,
     sync_period_defaults=SYNC_PERIOD_DEFAULTS,
     all_sync_days=ALL_SYNC_DAYS,
     provider_configured=PROVIDER_CONFIGURED,
@@ -1126,33 +1069,12 @@ def main() -> None:
         faulthandler.register(signal.SIGUSR1, all_threads=True)
     try:
         SYNC_JOB_QUEUE.service().resume_interrupted()
-        if ENV_CONFIG.in_app_coach:
-            COACH_BACKGROUND_JOBS.job_store().resume_interrupted(
-                COACH_BACKGROUND_JOBS.turn_failure_service()
-            )
-        else:
-            ended = COACH_BACKGROUND_JOBS.job_store().end_open_turns(
-                COACH_BACKGROUND_JOBS.turn_failure_service()
-            )
-            LOGGER.info(
-                "In-app Coach is off",
-                extra={"event": "coach_off", "context": {"ended_turns": ended}},
-            )
         # The startup writes on this thread come before any worker that can start
         # the canonical backfill (a finished sync job does): a batch holding the
         # writer must not fail startup with DatabaseBusyError (#2287).
         SYNC_SCHEDULERS.startup_scheduler().schedule()
         sync_worker = SYNC_WORKERS.create()
         sync_worker.start()
-        if ENV_CONFIG.in_app_coach:
-            COACH_JOB_WORKER.start(
-                COACH_BACKGROUND_JOBS.job_store,
-                COACH_BACKGROUND_JOBS.background_job_runner,
-                runtime_maintenance.MAINTENANCE_GATE,
-                lambda: COACH_BACKGROUND_JOBS.job_store().resume_interrupted(
-                    COACH_BACKGROUND_JOBS.turn_failure_service()
-                ),
-            )
         CANONICAL_BACKFILL.worker.start()
         # Start the paced all-time curve build now, so the views opened right
         # after a start find their session curves warm (#2783).
@@ -1184,7 +1106,6 @@ def main() -> None:
             daily_loop.stop()
         if sync_worker is not None:
             sync_worker.stop()
-        COACH_JOB_WORKER.stop()
         CANONICAL_BACKFILL.worker.stop()
         METRIC_EXPORT_RUNNER.stop()
         NUTRITION_SERVICES.product_refresh.stop()
@@ -1194,7 +1115,6 @@ def main() -> None:
             daily_thread.join(timeout=5)
         if sync_worker is not None:
             sync_worker.join(timeout=5)
-        COACH_JOB_WORKER.join(timeout=5)
         CANONICAL_BACKFILL.worker.join(timeout=5)
         METRIC_EXPORT_RUNNER.join(timeout=5)
         NUTRITION_SERVICES.product_refresh.join(timeout=5)

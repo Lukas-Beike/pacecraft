@@ -56,10 +56,6 @@ class DiagnosticsBuilderTests(unittest.TestCase):
             deps.external_calendar_reader, ctx.external_calendar.reader.return_value
         )
         self.assertIs(
-            deps.morning_checkin,
-            ctx.coach_local.morning_checkin_state_service.return_value,
-        )
-        self.assertIs(
             deps.workout_library_sync_state,
             ctx.workout_library_sync.sync_state_service.return_value,
         )

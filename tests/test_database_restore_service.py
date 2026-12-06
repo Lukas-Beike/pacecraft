@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import errno
 import itertools
 import os
@@ -44,10 +43,7 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
         self.backup = Mock()
         self.manager = Mock()
         self.sync_jobs = Mock()
-        self.coach_jobs = Mock()
-        self.coach_failures = Mock()
         self.sync_wake = Mock()
-        self.coach_wake = Mock()
         self.diagnostics_suspended = Mock()
         self.canonical_backfill_start = Mock()
         self.logger = Mock()
@@ -89,11 +85,7 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
         self.sync_jobs.resume_interrupted.side_effect = lambda: self.calls.append(
             "sync-resume"
         )
-        self.coach_jobs.resume_interrupted.side_effect = lambda _failures: (
-            self.calls.append("coach-resume")
-        )
         self.sync_wake.set.side_effect = lambda: self.calls.append("sync-wake")
-        self.coach_wake.set.side_effect = lambda: self.calls.append("coach-wake")
 
         @contextmanager
         def suspended() -> Iterator[None]:
@@ -114,10 +106,7 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
                 database_manager=lambda: self.manager,
                 maintenance_gate=self.gate,
                 sync_jobs=self.sync_jobs,
-                coach_jobs=self.coach_jobs,
-                coach_failures=self.coach_failures,
                 sync_wake=self.sync_wake,
-                coach_wake=self.coach_wake,
                 config=DatabaseRestoreConfig(self.data_dir, self.database_path),
                 redact=lambda message: "redacted" if message else "",
                 diagnostics_suspended=self.diagnostics_suspended,
@@ -127,7 +116,7 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
             )
         )
 
-    def test_restores_after_checkpoint_and_drain_then_resumes_both_job_owners(
+    def test_restores_after_checkpoint_and_drain_then_resumes_the_sync_jobs(
         self,
     ) -> None:
         Path(f"{self.database_path}-wal").write_bytes(b"stale wal")
@@ -158,48 +147,11 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
                 "diagnostics-discard",
                 "credentials-refresh",
                 "sync-resume",
-                "coach-resume",
                 "backfill-start",
                 "sync-wake",
-                "coach-wake",
             ],
         )
-        self.coach_jobs.resume_interrupted.assert_called_once_with(self.coach_failures)
         self.assertFalse(self.gate.state()["active"])
-
-    def test_with_the_coach_off_a_restore_ends_the_restored_open_turns(self) -> None:
-        # #4404: no restored turn waits queued for a Coach that is off.
-        self.service._dependencies = dataclasses.replace(
-            self.service._dependencies, in_app_coach=lambda: False
-        )
-
-        self.assertEqual(self.service.restore(b"replacement database")["status"], "ok")
-
-        self.coach_jobs.end_open_turns.assert_called_once_with(self.coach_failures)
-        self.coach_jobs.resume_interrupted.assert_not_called()
-
-    def test_restore_cancels_a_running_coach_turn_before_draining(self) -> None:
-        cancel = threading.Event()
-        entered = threading.Event()
-
-        def coach_turn() -> None:
-            with self.gate.operation():
-                entered.set()
-                cancel.wait(5)
-
-        thread = threading.Thread(target=coach_turn)
-        thread.start()
-        self.assertTrue(entered.wait(1))
-        service = DatabaseRestoreService(
-            replace(self.service._dependencies, cancel_coach_turns=cancel.set)
-        )
-
-        result = service.restore(b"replacement database")
-
-        thread.join(1)
-        self.assertTrue(cancel.is_set())
-        self.assertTrue(result["restored"])
-        self.assertEqual(self.database_path.read_bytes(), b"replacement database")
 
     def test_restore_waits_for_a_running_sync_job_then_swaps_the_database(
         self,
@@ -604,24 +556,7 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
         self.assertNotIn("sensitive resume detail", raised.exception.message)
         self.assertEqual(self.database_path.read_bytes(), b"replacement database")
         self.assertFalse((self.data_dir / "staged.db").exists())
-        self.coach_jobs.resume_interrupted.assert_not_called()
         self.sync_wake.set.assert_called_once_with()
-        self.coach_wake.set.assert_called_once_with()
-        self.assertFalse(self.gate.state()["active"])
-
-    def test_coach_resume_failure_after_replace_still_wakes_both_workers(self) -> None:
-        self.coach_jobs.resume_interrupted.side_effect = RuntimeError(
-            "synthetic coach resume failure"
-        )
-
-        with self.assertRaises(AppError) as raised:
-            self.service.restore(b"replacement database")
-
-        self.assertEqual(raised.exception.status, 500)
-        self.assertEqual(raised.exception.reason, "restored_resume_failed")
-        self.assertEqual(self.database_path.read_bytes(), b"replacement database")
-        self.sync_wake.set.assert_called_once_with()
-        self.coach_wake.set.assert_called_once_with()
         self.assertFalse(self.gate.state()["active"])
 
 

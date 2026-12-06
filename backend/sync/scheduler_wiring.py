@@ -135,8 +135,7 @@ def build_sync_schedulers(
     def housekeeping() -> None:
         """Write the nightly backup when it is due (#3760), first so a failing
         later step never skips it; then prune finished jobs and purge archived
-        library templates (#3141); then send the new push notifications (#3914);
-        last, queue a due automatic Coach turn (#4274)."""
+        library templates (#3141); last, send the new push notifications (#3914)."""
         if ctx.backup is not None:
             with ctx.maintenance.operation():
                 ctx.backup.run_nightly()
@@ -148,10 +147,6 @@ def build_sync_schedulers(
             # database steps only, never around a push service call.
             with background_writer():
                 ctx.push_checks.check()
-        # Only queues the job; the Coach worker runs it. Off with the Coach (#4404).
-        if ctx.coach_background_jobs is not None and ctx.config().in_app_coach:
-            with ctx.maintenance.operation(), background_writer():
-                ctx.coach_background_jobs.automatic_turns().check()
 
     def daily_loop() -> scheduler.DailySyncLoop:
         """The unstarted periodic loop and its stop event."""

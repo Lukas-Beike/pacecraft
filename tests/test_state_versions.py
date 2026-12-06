@@ -75,11 +75,6 @@ class StateVersionServiceTests(unittest.TestCase):
 
     def test_versions_preserve_exact_public_markers_and_read_scope(self) -> None:
         with self.manager.unit_of_work() as db:
-            db.execute(
-                "INSERT INTO messages(id, role, content, created_at) VALUES "
-                "(4, 'user', 'hello', '2026-09-10'), "
-                "(9, 'assistant', 'ready', '2026-09-11')"
-            )
             db.executemany(
                 "INSERT INTO workout_library(id, local_id, payload, updated_at) "
                 "VALUES (?, ?, ?, ?)",
@@ -179,7 +174,6 @@ class StateVersionServiceTests(unittest.TestCase):
                 "activities": "garmin-at:wahoo-at:2",
                 "performance": "garmin-at:wahoo-at:1:" + EMPTY_ZONES,
                 "garmin": "garmin-at",
-                "chat": "9:2",
                 "library": "2026-09-16:2",
                 "checkins": "2026-09-19T08:00:00:2",
                 "activity_feedback": "2026-09-20T09:00:00:1",
@@ -208,9 +202,7 @@ class StateVersionServiceTests(unittest.TestCase):
             lambda db: upsert(db, run, now="2026-09-21T08:00:00+00:00"),
             lambda db: upsert(db, changed, now="2026-09-21T09:00:00+00:00"),
             lambda db: upsert(db, ride, now="2026-09-21T10:00:00+00:00"),
-            lambda db: upsert(
-                db, run, now="2026-09-21T08:00:00+00:00", renew=False
-            ),
+            lambda db: upsert(db, run, now="2026-09-21T08:00:00+00:00", renew=False),
             lambda db: canonical_domain_store.retire_local_zone_configuration(
                 db,
                 canonical_domain_store.zone_configuration_key(ride),
@@ -238,7 +230,6 @@ class StateVersionServiceTests(unittest.TestCase):
                 "activities",
                 "performance",
                 "garmin",
-                "chat",
                 "library",
                 "checkins",
                 "activity_feedback",
@@ -249,7 +240,6 @@ class StateVersionServiceTests(unittest.TestCase):
         self.assertEqual(actual["activities"], "::0")
         self.assertEqual(actual["performance"], "::0:" + EMPTY_ZONES)
         self.assertEqual(actual["garmin"], "")
-        self.assertEqual(actual["chat"], "0:0")
         self.assertEqual(actual["library"], ":0")
         self.assertEqual(actual["checkins"], ":0")
         self.assertEqual(actual["activity_feedback"], ":0")

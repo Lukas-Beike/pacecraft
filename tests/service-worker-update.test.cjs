@@ -68,7 +68,7 @@ function page({ controlled = true } = {}) {
     visibilityState: "visible",
     activeElement: null,
     querySelector: (selector) => nodes[selector] ?? null,
-    querySelectorAll: (selector) => (selector.includes("#cred-form-openai input") ? credentialFields : selector.startsWith("form[data-dirty]") ? dirtyForms.filter((form) => form.dataset.dirty) : selector === "form[data-saving]" ? dirtyForms.filter((form) => form.dataset.saving) : []),
+    querySelectorAll: (selector) => (selector.includes("#cred-form-intervals input") ? credentialFields : selector.startsWith("form[data-dirty]") ? dirtyForms.filter((form) => form.dataset.dirty) : selector === "form[data-saving]" ? dirtyForms.filter((form) => form.dataset.saving) : []),
     addEventListener: (type, handler) => { documentListeners[type] = handler; },
   };
   const reloads = [];
