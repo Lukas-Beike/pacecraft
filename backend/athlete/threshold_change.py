@@ -103,52 +103,81 @@ def threshold_span(
     s/km or W, None when unknown. LT1 is the sport's own dated value; LT2 the
     thresholds ``thresholds_on`` resolves for that day (local configurations
     by their valid-from day, provider values as currently known).
-    ``changed_on`` is the latest day after ``start`` up to ``end`` from which
-    one of the sport's LT2 ``configurations`` (its own or a sport-free one)
-    applies, ISO; None without one.
+    A value that differs carries ``changed_on``: the latest day after
+    ``start`` up to ``end`` from which a value of that field took effect
+    (the dated LT1, or a configuration of the field's metric, the sport's own
+    or a sport-free one), ISO; None when the value did not change or no such
+    day is known.
     """
     configurations = tuple(configurations)
 
-    def changed_on(sport: Sport) -> str | None:
-        metrics = {HR, *(_MAIN_METRIC[field] for field in SPORT_FIELDS[sport][2:])}
-        days = [
-            item.valid_from
-            for item in configurations
-            if item.metric in metrics
-            and item.sport in (sport, None)
-            and item.threshold is not None
-            and item.valid_from is not None
-            and start < item.valid_from <= end
-        ]
-        return max(days).isoformat() if days else None
-
-    def shown(sport: Sport, field: str, day: date) -> int | None:
-        if field == LT1:
-            found = lt1.on(sport, day)
-            return None if found is None or found.bpm is None else round(found.bpm)
-        resolved = thresholds_on(sport, day)
-        value = {
-            LT2_HR: getattr(resolved, "lthr", None),
-            LT2_PACE: getattr(resolved, "threshold_pace", None),
-            FTP: getattr(resolved, "ftp", None),
-        }[field]
-        if not value:
-            return None
-        return round(1000 / value) if field == LT2_PACE else round(value)
+    def span(sport: Sport, field: str) -> dict[str, Any]:
+        first = _span_value(lt1, thresholds_on, sport, field, start)
+        last = _span_value(lt1, thresholds_on, sport, field, end)
+        moved = first is not None and last is not None and first != last
+        return {
+            "start": first,
+            "end": last,
+            "changed_on": (
+                _span_changed_on(lt1, configurations, sport, field, (start, end))
+                if moved
+                else None
+            ),
+        }
 
     return {
-        sport.value: {
-            **{
-                field: {
-                    "start": shown(sport, field, start),
-                    "end": shown(sport, field, end),
-                }
-                for field in fields
-            },
-            "changed_on": changed_on(sport),
-        }
+        sport.value: {field: span(sport, field) for field in fields}
         for sport, fields in SPORT_FIELDS.items()
     }
+
+
+def _span_value(
+    lt1: DatedFirstThresholds,
+    thresholds_on: Callable[[Sport, date], Any],
+    sport: Sport,
+    field: str,
+    day: date,
+) -> int | None:
+    """One field's value in effect on ``day`` as the Schwellen editor shows it."""
+    if field == LT1:
+        found = lt1.on(sport, day)
+        return None if found is None or found.bpm is None else round(found.bpm)
+    resolved = thresholds_on(sport, day)
+    value = {
+        LT2_HR: getattr(resolved, "lthr", None),
+        LT2_PACE: getattr(resolved, "threshold_pace", None),
+        FTP: getattr(resolved, "ftp", None),
+    }[field]
+    if not value:
+        return None
+    return round(1000 / value) if field == LT2_PACE else round(value)
+
+
+def _span_changed_on(
+    lt1: DatedFirstThresholds,
+    configurations: tuple[ZoneConfiguration, ...],
+    sport: Sport,
+    field: str,
+    days: tuple[date, date],
+) -> str | None:
+    """The latest day after the first of ``days`` up to the last from which a
+    value of ``field`` took effect, ISO, or None."""
+    start, end = days
+    if field == LT1:
+        found = lt1.on(sport, end)
+        day = None if found is None else found.valid_from
+        return day.isoformat() if day and start < day <= end else None
+    metric = HR if field == LT2_HR else _MAIN_METRIC[field]
+    taken = [
+        item.valid_from
+        for item in configurations
+        if item.metric is metric
+        and item.sport in (sport, None)
+        and item.threshold is not None
+        and item.valid_from is not None
+        and start < item.valid_from <= end
+    ]
+    return max(taken).isoformat() if taken else None
 
 
 class _SportResult(NamedTuple):

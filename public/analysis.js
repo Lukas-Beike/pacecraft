@@ -1070,17 +1070,18 @@ function blockReviewBests(power) {
 const BLOCK_REVIEW_CHANGES = [["run", [["lt2_hr", "LT2", "bpm"], ["lt2_pace", "LT2", "s/km"]]], ["ride", [["lt2_hr", "LT2", "bpm"], ["ftp", "FTP", "W"]]]];
 
 function blockReviewThreshold(thresholds) {
-  let known = false;
+  let unchanged = null;
   for (const [sport, fields] of BLOCK_REVIEW_CHANGES) {
     for (const [field, label, unit] of fields) {
-      const { start, end } = thresholds?.[sport]?.[field] || {};
+      const { start, end, changed_on: changedOn } = thresholds?.[sport]?.[field] || {};
       if (start == null || end == null) continue;
-      known = true;
+      // The first known value names what stayed: "LT2 unverändert", or "FTP unverändert" for a ride alone.
+      unchanged ??= `${label} unverändert`;
       const change = end - start;
-      if (change) return [`${label} ${change > 0 ? "+" : "−"}${Math.abs(change)} ${unit}`, thresholds[sport].changed_on || null];
+      if (change) return [`${label} ${change > 0 ? "+" : "−"}${Math.abs(change)} ${unit}`, changedOn || null];
     }
   }
-  return known ? ["LT2 unverändert", null] : null;
+  return unchanged ? [unchanged, null] : null;
 }
 
 function blockReviewTiles(review) {

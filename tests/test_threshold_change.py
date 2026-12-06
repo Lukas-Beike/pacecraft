@@ -561,8 +561,12 @@ class ThresholdChangeTests(unittest.TestCase):
             (Sport.RIDE, end): ZoneSettings(ftp=250, lthr=165),
         }
         # The run's HR set from 2026-11-10 and pace set from 2026-11-20 lie in
-        # the block; one on its first day or before it, or a ride HR set, do not.
+        # the block; one on its first day or before it does not, and a ride HR
+        # set from 2026-11-15 that kept 165 bpm names no change (Gitar, #4709).
         configurations = [
+            zone_configuration(
+                sport=Sport.RIDE, valid_from=date(2026, 11, 15), threshold=165.0
+            ),
             zone_configuration(valid_from=date(2026, 11, 10)),
             zone_configuration(
                 metric=ZoneConfigurationMetric.PACE,
@@ -585,23 +589,24 @@ class ThresholdChangeTests(unittest.TestCase):
         self.assertEqual(
             {
                 "run": {
-                    "lt1_hr": {"start": 142, "end": 145},
-                    "lt2_hr": {"start": 168, "end": 172},
-                    "lt2_pace": {"start": 260, "end": 256},
-                    "changed_on": "2026-11-20",
+                    "lt1_hr": {"start": 142, "end": 145, "changed_on": "2026-11-10"},
+                    "lt2_hr": {"start": 168, "end": 172, "changed_on": "2026-11-10"},
+                    "lt2_pace": {"start": 260, "end": 256, "changed_on": "2026-11-20"},
                 },
                 "ride": {
-                    "lt1_hr": {"start": None, "end": None},
-                    "lt2_hr": {"start": 165, "end": 165},
-                    "ftp": {"start": 250, "end": 250},
-                    "changed_on": None,
+                    "lt1_hr": {"start": None, "end": None, "changed_on": None},
+                    "lt2_hr": {"start": 165, "end": 165, "changed_on": None},
+                    "ftp": {"start": 250, "end": 250, "changed_on": None},
                 },
             },
             span,
         )
         # Without resolved thresholds the values are unknown.
         empty = threshold_span(DatedFirstThresholds(), lambda *_: None, start, end)
-        self.assertEqual({"start": None, "end": None}, empty["run"]["lt2_pace"])
+        self.assertEqual(
+            {"start": None, "end": None, "changed_on": None},
+            empty["run"]["lt2_pace"],
+        )
 
     def test_the_export_note_needs_a_consented_changed_field(self) -> None:
         for consent, values, noted in (

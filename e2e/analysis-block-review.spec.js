@@ -7,7 +7,7 @@ test.use({ serviceWorkers: "block" });
 const review = (weeks, changes = {}) => ({
   method: "block-review-v1", start: "2026-09-07", end: "2026-11-01", effective_end: "2026-11-01", weeks,
   plan_available: true, last_test: "2026-10-12",
-  thresholds: { run: { lt1_hr: { start: 142, end: 145 }, lt2_hr: { start: 168, end: 171 }, lt2_pace: { start: 260, end: 256 }, changed_on: "2026-10-12" }, ride: { lt1_hr: { start: null, end: null }, lt2_hr: { start: 165, end: 165 }, ftp: { start: 250, end: 255 }, changed_on: null } },
+  thresholds: { run: { lt1_hr: { start: 142, end: 145, changed_on: "2026-10-20" }, lt2_hr: { start: 168, end: 171, changed_on: "2026-10-12" }, lt2_pace: { start: 260, end: 256, changed_on: "2026-10-26" } }, ride: { lt1_hr: { start: null, end: null, changed_on: null }, lt2_hr: { start: 165, end: 165, changed_on: null }, ftp: { start: 250, end: 255, changed_on: null } } },
   compliance: { planned: 12, completed: 9, missed: 3 },
   volume: {
     run: { completed_sessions: 20, completed_duration_s: 72000 },

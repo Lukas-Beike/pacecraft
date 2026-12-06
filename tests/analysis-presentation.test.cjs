@@ -1539,7 +1539,8 @@ test("the Rückblick tiles read the block review and show a dash for what it doe
   const { blockReviewTiles } = extractFunctions("analysis.js", ["BLOCK_REVIEW_CHANGES", "blockReviewThreshold", "blockReviewBests", "blockReviewTiles"], { AppFormat: require("../public/format.js") });
   const power = { ride: { outdoor: { durations: [{ change_watts: 10 }, { change_watts: -5 }, { change_watts: null }] } }, run: { indoor: { durations: [{ change_speed_mps: 0.1 }] } } };
   // #4674 (approved G6 card): the run's LT2 HR rose 168 → 171 bpm from 2026-10-12.
-  const thresholds = { run: { lt2_pace: { start: 260, end: 256 }, lt2_hr: { start: 168, end: 171 }, changed_on: "2026-10-12" }, ride: { ftp: { start: 250, end: 250 }, changed_on: null } };
+  // The pace's own later day is not the shown change's (Gitar on #4709).
+  const thresholds = { run: { lt2_pace: { start: 260, end: 256, changed_on: "2026-10-26" }, lt2_hr: { start: 168, end: 171, changed_on: "2026-10-12" } }, ride: { ftp: { start: 250, end: 250, changed_on: null } } };
   const known = blockReviewTiles({
     plan_available: true, last_test: "2026-10-12", compliance: { planned: 12, completed: 9 }, thresholds,
     volume: { run: { completed_sessions: 2, completed_duration_s: 7200 }, ride: { completed_sessions: 1, completed_duration_s: 1800 }, other: { completed_sessions: 0, completed_duration_s: null } },
@@ -1554,8 +1555,10 @@ test("the Rückblick tiles read the block review and show a dash for what it doe
   ]));
   const tile = (value) => [...blockReviewTiles({ thresholds: value, compliance: {}, volume: {}, load: {} }).at(-1)];
   // An unchanged heart rate gives way to the run's pace (faster: fewer s/km), then the ride's FTP.
-  assert.deepEqual(tile({ run: { lt2_hr: { start: 170, end: 170 }, lt2_pace: { start: 260, end: 256 }, changed_on: "2026-11-02" } }), ["Schwellen", "LT2 −4 s/km", "seit 02.11.2026"]);
-  assert.deepEqual(tile({ ride: { lt2_hr: { start: 165, end: 165 }, ftp: { start: 250, end: 255 }, changed_on: null } }), ["Schwellen", "FTP +5 W", null]);
+  assert.deepEqual(tile({ run: { lt2_hr: { start: 170, end: 170 }, lt2_pace: { start: 260, end: 256, changed_on: "2026-11-02" } } }), ["Schwellen", "LT2 −4 s/km", "seit 02.11.2026"]);
+  assert.deepEqual(tile({ ride: { lt2_hr: { start: 165, end: 165 }, ftp: { start: 250, end: 255 } } }), ["Schwellen", "FTP +5 W", null]);
+  // A ride with only an unchanged FTP names the FTP, not an LT2 (Gitar on #4709).
+  assert.deepEqual(tile({ ride: { ftp: { start: 250, end: 250 } } }), ["Schwellen", "FTP unverändert", null]);
   // Known but unchanged; unknown is a dash.
   assert.deepEqual(tile({ run: { lt2_hr: { start: 170, end: 170 } } }), ["Schwellen", "LT2 unverändert", null]);
   assert.deepEqual(tile({ run: { lt2_hr: { start: null, end: 170 } } }), ["Schwellen", null, null]);
