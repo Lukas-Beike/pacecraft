@@ -40,9 +40,14 @@ from backend.performance.canonical_inputs import (
     EMPTY_PERFORMANCE_INPUTS,
     CanonicalPerformanceInputs,
     CanonicalPerformanceSource,
+    read_once,
     read_performance_inputs,
     resolve_reader,
     with_read_status,
+)
+from backend.performance.canonical_recovery import (
+    CanonicalRecoveryInputs,
+    read_recovery_inputs,
 )
 from backend.performance.context import current_performance_context
 from backend.performance.current_thresholds import ZoneConfigurationSource
@@ -401,12 +406,16 @@ class ActivityAnalysisReadService(ActivityReadService):
         profile: dict[str, Any],
         today: date,
         validation: bool = True,
+        with_recovery: bool = False,
     ) -> dict[str, Any]:
         """The detail document of one session.
 
         ``validation`` adds ``activity_validation`` against the current
         performance; the calendar's "Details" does not show it, and reading the
         performance inputs for it took most of a detail read (#3017).
+        ``with_recovery`` adds ``recovery_before`` without the validation: the
+        session report reads it, and only the recovery values are read for it
+        (#4623); a read with the validation has it anyway.
         """
         normalized_id = str(activity_id or "").strip()
         if not normalized_id or len(normalized_id) > 200:
@@ -477,13 +486,37 @@ class ActivityAnalysisReadService(ActivityReadService):
             document["weather"] = weather
         if route is not None:
             document["route"] = self._with_route_visits(route, session_id)
-        recovery = _recovery_before(inputs.get("canonical"), document["session"])
+        recovery = _recovery_before(
+            self._recovery_inputs(inputs, today, with_recovery), document["session"]
+        )
         if recovery is not None:
             document["recovery_before"] = recovery
         summary = requested_summary()
         _add_purpose(document["session"], summary)
         document.update(_summary_blocks(summary))
         return {"ok": True, **document, "data_scope": _data_scope(document, records)}
+
+    def _recovery_inputs(
+        self, inputs: Mapping[str, Any], today: date, wanted: bool
+    ) -> CanonicalRecoveryInputs | None:
+        """The recovery values the night-before check reads (#3084 3c G).
+
+        The performance inputs of this read carry them. A read without them
+        (the calendar's, with no validation) has none; the session report asks
+        for them (``wanted``) and gets the recovery values alone, the same ones
+        the performance inputs would hold (#4623).
+        """
+        if "canonical" in inputs:
+            canonical = inputs["canonical"]
+            return None if canonical is None else canonical.recovery
+        if not wanted:
+            return None
+        source = self._canonical
+        if source.activity_summary_reader() is None:
+            return None
+        with source.database_manager().read_snapshot() as db:
+            reader = read_once(resolve_reader(source.observation_reader(), db))
+            return read_recovery_inputs(reader, db, as_of=today)
 
     def _with_route_visits(
         self, route: dict[str, Any], session_id: str
@@ -499,7 +532,7 @@ class ActivityAnalysisReadService(ActivityReadService):
 
 
 def _recovery_before(
-    canonical: CanonicalPerformanceInputs | None, session: Mapping[str, Any]
+    recovery: CanonicalRecoveryInputs | None, session: Mapping[str, Any]
 ) -> list[dict[str, Any]] | None:
     """Sleep, HRV and resting HR of the session's day against the own quartiles.
 
@@ -508,7 +541,6 @@ def _recovery_before(
     value is the latest up to that day, so ``observed_at`` tells whether it is
     that night's. Without the history series. None when nothing was read.
     """
-    recovery = None if canonical is None else canonical.recovery
     day = iso_date_prefix(session.get("started_at_local"))
     if recovery is None or not day:
         return None

@@ -494,7 +494,11 @@ class CoachActivityReadToolService:
         document and the tool share one computation (#4606); None for a session
         the report does not cover.
         """
-        result, _ = self._tool_context(self._read_detail(activity_id))
+        # The report never reads the validation block, whose performance inputs took most of a detail read (#3017).
+        # Without the validation, but with the recovery values its night-before check reads.
+        result, _ = self._tool_context(
+            self._read_detail(activity_id, validation=False, with_recovery=True)
+        )
         report = result.get("session_report")
         return report if isinstance(report, dict) else None
 
@@ -526,12 +530,16 @@ class CoachActivityReadToolService:
             return self._referenced_detail({**arguments, NAMED_ACTIVITY_ID: None})
         return {"detail": detail, "outcome": outcome}
 
-    def _read_detail(self, activity_id: Any) -> dict[str, Any]:
+    def _read_detail(
+        self, activity_id: Any, *, validation: bool = True, with_recovery: bool = False
+    ) -> dict[str, Any]:
         return self._activity_read.detail(
             activity_id,
             garmin_status=self._garmin_payload.sync_status(),
             profile=self._profile.get(),
             today=self._today(),
+            validation=validation,
+            with_recovery=with_recovery,
         )
 
     def _referenced_activity(
