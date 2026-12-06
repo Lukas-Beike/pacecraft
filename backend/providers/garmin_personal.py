@@ -207,15 +207,27 @@ class GarminPersonalClient:
         self._lock = threading.Lock()
         # Told whether each key exchange was accepted (True) or rejected (False).
         self._key_result = key_result
-        # Told ("personal", method) for each read, for the Garmin call counts (#4765).
+        # Told ("personal", method) for each HTTP request, for the Garmin call counts
+        # (#4765); the method is the one this thread is running.
         self._on_call = on_call
+        self._running = threading.local()
 
     def __repr__(self) -> str:
         return "GarminPersonalClient()"
 
     # -- transport -------------------------------------------------------------
 
-    def _open(self, request: Request, max_bytes: int = MAX_RESPONSE_BYTES) -> bytes:
+    def _open(
+        self,
+        request: Request,
+        max_bytes: int = MAX_RESPONSE_BYTES,
+        label: str | None = None,
+    ) -> bytes:
+        tell_call(
+            self._on_call,
+            "personal",
+            label or getattr(self._running, "method", None) or "other",
+        )
         try:
             response = self._opener(request, REQUEST_TIMEOUT_SECONDS)
         except HTTPError as error:
@@ -244,7 +256,6 @@ class GarminPersonalClient:
                 or self._token is None
                 or now >= self._token_expires_at - TOKEN_REFRESH_MARGIN_SECONDS
             ):
-                tell_call(self._on_call, "personal", "api_key_exchange")
                 request = Request(
                     self._base_url + TOKEN_PATH,
                     data=b"",
@@ -256,7 +267,9 @@ class GarminPersonalClient:
                     },
                 )
                 try:
-                    raw = self._open(request).decode("utf-8", "replace")
+                    raw = self._open(request, label="api_key_exchange").decode(
+                        "utf-8", "replace"
+                    )
                 except provider_http.ProviderHTTPError as error:
                     if error.status in {401, 403} and self._key_result is not None:
                         self._key_result(False)
@@ -507,8 +520,13 @@ class GarminPersonalClient:
 def _counted(name: str, method: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(method)
     def counted(self: GarminPersonalClient, *args: Any, **kwargs: Any) -> Any:
-        tell_call(self._on_call, "personal", name)
-        return method(self, *args, **kwargs)
+        # Names the method for the requests it makes (``_open`` counts them).
+        outer = getattr(self._running, "method", None)
+        self._running.method = name
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            self._running.method = outer
 
     return counted
 

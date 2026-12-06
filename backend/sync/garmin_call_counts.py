@@ -2,9 +2,11 @@
 
 Every read of the Personal API and of the unofficial SDK reports its transport and
 method name to ``GarminCallCounts.record``, which adds one to a 15-minute bucket.
-The buckets are written to the key/value store (``garmin_calls_<UTC minute>``) at
-most once a minute, so a call never waits for the database and the writes do not
-keep the read caches from holding; a restart loses at most the last minute. Buckets
+The buckets are written to the key/value store (``garmin_calls_<UTC minute>``) by a
+timer a minute after the first uncounted call, so a call never waits for the
+database and the writes do not keep the read caches from holding; a restart loses
+at most the last minute. A read through the Personal API counts each HTTP request
+under its method, an SDK method counts once per call. Buckets
 older than a day are dropped, so the diagnostics can say how many requests the last
 hour and the last 24 hours held. Counts only: no parameters, no answers.
 """
@@ -23,7 +25,7 @@ from backend.db.repositories import KeyValueRepository
 
 PREFIX: Final = "garmin_calls_"
 BUCKET_MINUTES: Final = 15
-FLUSH_EVERY: Final = timedelta(minutes=1)
+FLUSH_SECONDS: Final = 60.0
 HOUR: Final = timedelta(hours=1)
 DAY: Final = timedelta(hours=24)
 _WORD: Final = re.compile(r"[a-z][a-z0-9_]{0,39}")
@@ -56,26 +58,40 @@ class GarminCallCounts:
         self._now = now
         self._lock = threading.Lock()
         self._pending: dict[str, Counter[str]] = {}
-        self._flushed_at: datetime | None = None
+        self._timer: threading.Timer | None = None
 
     def record(self, transport: str, name: str) -> None:
         """Count one call of method ``name`` over ``transport``."""
         if transport not in TRANSPORTS:
             return
         label = f"{transport}.{name if _WORD.fullmatch(name) else 'other'}"
-        moment = self._now()
         with self._lock:
-            self._pending.setdefault(bucket_stamp(moment), Counter())[label] += 1
-            if self._flushed_at is None or moment - self._flushed_at >= FLUSH_EVERY:
-                self._flush(moment)
+            self._pending.setdefault(bucket_stamp(self._now()), Counter())[label] += 1
+            self._schedule_flush()
 
     def flush(self) -> None:
         """Write the counted calls now; a busy database keeps them for later."""
         with self._lock:
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
             self._flush(self._now())
+            self._schedule_flush()
+
+    def _schedule_flush(self) -> None:
+        """Write the pending counts a minute from now (the lock is held)."""
+        if self._timer is None and self._pending:
+            self._timer = threading.Timer(FLUSH_SECONDS, self._timed_flush)
+            self._timer.daemon = True
+            self._timer.start()
+
+    def _timed_flush(self) -> None:
+        with self._lock:
+            self._timer = None
+            self._flush(self._now())
+            self._schedule_flush()
 
     def _flush(self, moment: datetime) -> None:
-        self._flushed_at = moment
         if not self._pending:
             return
         try:

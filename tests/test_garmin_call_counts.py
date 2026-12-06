@@ -60,26 +60,28 @@ class GarminCallCountsTests(unittest.TestCase):
         self.assertEqual(report["last_24h"]["personal"]["total"], 0)
         self.assertEqual(report["last_24h"]["sdk"]["by_source"], {"other": 1})
 
-    def test_calls_are_written_once_a_minute_and_a_busy_database_keeps_them(self):
-        self.counts.record("sdk", "get_sync_timestamp")
-        for _ in range(5):
+    def test_calls_wait_for_the_timer_and_a_busy_database_keeps_them(self):
+        for _ in range(6):
             self.counts.record("sdk", "get_sync_timestamp")
         with self.manager.reader() as db:
-            first = summarize_calls(db, self.clock)["last_24h"]["sdk"]["total"]
-        # Only the first call wrote; the rest wait for the minute to pass.
-        self.assertEqual(first, 1)
-        self.clock = NOW + timedelta(minutes=1)
-        self.counts.record("sdk", "get_sync_timestamp")
+            written = summarize_calls(db, self.clock)["last_24h"]["sdk"]["total"]
+        # No call writes; the minute's timer does.
+        self.assertEqual(written, 0)
+        self.assertIsNotNone(self.counts._timer)
+        self.counts._timed_flush()
         with self.manager.reader() as db:
             self.assertEqual(
-                summarize_calls(db, self.clock)["last_24h"]["sdk"]["total"], 7
+                summarize_calls(db, self.clock)["last_24h"]["sdk"]["total"], 6
             )
+        self.assertEqual(self.counts._pending, {})
 
-        # A closed database loses nothing: the calls stay pending until it works.
+        # A closed database loses nothing: the calls stay pending, the timer retries.
         self.manager.close()
-        self.clock = NOW + timedelta(minutes=3)
         self.counts.record("sdk", "get_sync_timestamp")
+        self.counts._timed_flush()
         self.assertEqual(sum(self.counts._pending["202612061830"].values()), 1)
+        self.assertIsNotNone(self.counts._timer)
+        self.counts._timer.cancel()
 
     def test_buckets_older_than_a_day_go_when_the_next_flush_writes(self):
         self.clock = NOW - timedelta(hours=30)

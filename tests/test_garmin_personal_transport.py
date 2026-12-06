@@ -451,8 +451,10 @@ class TransportRoutingTests(unittest.TestCase):
         self.assertEqual(
             calls,
             [
-                ("personal", "get_activities_by_date"),
+                # One request per HTTP call, the key exchange first, the list as pages.
                 ("personal", "api_key_exchange"),
+                ("personal", "get_activities_by_date"),
+                ("personal", "get_activities_by_date"),
                 ("personal", "get_user_summary"),
                 ("sdk", "get_training_readiness"),
                 ("sdk", "get_training_readiness"),
