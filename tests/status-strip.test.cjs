@@ -105,6 +105,16 @@ test("an active maintenance mode becomes a critical notice and ends with it", ()
 
 const ack = (signature, until) => ({ signature, until });
 
+test("a scheduled retry or the Garmin key line does not resolve the problem an acknowledgement covers (#4736)", () => {
+  const { providerProblemsResolved } = extractFunctions("sync-status.js", ["providerProblemsResolved"]);
+  const retrying = { provider: "garmin", configured: true, state: "error", error_code: "rate_limited", next_retry_at: "2999-01-01T00:00:00Z" };
+  assert.equal(providerProblemsResolved([retrying]), false);
+  assert.equal(providerProblemsResolved([{ ...retrying, state: "stale" }, { provider: "wahoo", configured: true, state: "fresh" }]), false);
+  assert.equal(providerProblemsResolved([{ ...retrying, state: "fresh" }, { provider: "wahoo", configured: false, state: "error" }]), true);
+  // No read of the freshness is not a resolved problem.
+  assert.equal(providerProblemsResolved(undefined), false);
+});
+
 test("an acknowledgement hides exactly the problems it was given for, until it expires (#4736)", () => {
   const { providerAttentionSignature, providerAckHides } = extractFunctions("sync-status.js", ["providerAttentionSignature", "providerAckHides"]);
   const garmin = { provider: "garmin", error_code: "rate_limited", state: "error" };

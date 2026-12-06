@@ -363,6 +363,12 @@ function providerAckHides(ack, signature, now = Date.now()) {
   return Boolean(ack) && ack.signature === signature && Number(ack.until) > now;
 }
 
+// Pure: whether no configured provider is failing any more, whatever its retry timing. Only then the
+// acknowledgement is dropped; a scheduled retry hides the entry from the banner, not the problem.
+function providerProblemsResolved(entries) {
+  return Array.isArray(entries) && !entries.some((entry) => entry?.configured && ["error", "stale", "partial"].includes(entry.state));
+}
+
 function readProviderAck() {
   try { return JSON.parse(localStorage.getItem(PROVIDER_ACK_KEY) || "null"); } catch { return null; }
 }
@@ -398,7 +404,7 @@ function renderProviderAttention(data) {
       dismissLabel: "Ausblenden für 4 Stunden",
       dismiss: () => { writeProviderAck(signature); renderProviderAttention(data); },
     };
-  } else if (Array.isArray(data.provider_freshness)) {
+  } else if (providerProblemsResolved(data.provider_freshness)) {
     // A problem that is gone and comes back later shows normally.
     writeProviderAck(null);
   }
