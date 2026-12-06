@@ -150,7 +150,9 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
         )
     ),
     # The stored Garmin error entries of the last sync by source and code, counts only (#4735).
-    "garmin_errors": re.compile(r"total|by_(source|code)\.[a-z][a-z0-9_]{0,39}"),
+    "garmin_errors": re.compile(
+        r"total|skipped|by_(source|code)\.[a-z][a-z0-9_]{0,39}"
+    ),
     "recovery_copies": re.compile(
         r"status|available|count|newest_age_hours|total_bytes"
     ),

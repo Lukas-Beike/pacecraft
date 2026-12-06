@@ -382,6 +382,7 @@ class GarminRemoteReader:
                     weight_days=weight_days,
                     history_days=history_days,
                     daily_training_days=daily_training_days,
+                    rate_limit_until=self._state_service.rate_limit_until,
                 ),
             )
         finally:
