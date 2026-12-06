@@ -226,6 +226,51 @@ class CanonicalDetailReaderTests(unittest.TestCase):
             doc["detail_data"]["providers"],
         )
 
+    def test_a_provider_whose_details_are_still_loading_says_what_is_missing(
+        self,
+    ) -> None:
+        # #4755: no silent gap: the entry names the missing kinds and the next try.
+        self.add_session("act_4")
+        self.add_record(GARMIN, "g-new-1", "act_4")
+        self.store_streams(GARMIN, "g-new-1", {HR: heart_rate()})
+        asked = []
+
+        def completeness(_db, provider, provider_activity_id):
+            asked.append((provider, provider_activity_id))
+            return {
+                "complete": False,
+                "missing": ["laps"],
+                "next_try_at": "2026-10-18T09:15:00+00:00",
+            }
+
+        reader = CanonicalDetailReader(
+            CanonicalTableReader().session_activities,
+            refreshable=lambda: frozenset({GARMIN}),
+            completeness=completeness,
+        )
+
+        def first_entry(source: CanonicalDetailReader) -> dict:
+            document = source.read(self.db, "act_4")
+            self.assertIsNotNone(document)
+            return document["detail_data"]["providers"][0] if document else {}
+
+        entry = first_entry(reader)
+
+        self.assertEqual(asked, [("garmin", "g-new-1")])
+        self.assertEqual(
+            entry["pending"],
+            {"missing": ["laps"], "next_try_at": "2026-10-18T09:15:00+00:00"},
+        )
+        # Complete details, a provider that loads none and no reader add nothing.
+        for answer in ({"complete": True, "missing": [], "next_try_at": None}, None):
+            quiet = CanonicalDetailReader(
+                CanonicalTableReader().session_activities,
+                refreshable=lambda: frozenset({GARMIN}),
+                completeness=lambda *_args, answer=answer: answer,
+            )
+            self.assertNotIn("pending", first_entry(quiet))
+        self.assertNotIn("pending", first_entry(self.reader))
+
     def test_garmin_only_session_gets_zone_times_from_its_stream(self) -> None:
         # #1724: the Personal API serves no zone times; LTHR 160 with default limits.
         self.add_session("act_3")

@@ -295,6 +295,21 @@
     return facts;
   }
 
+  const PENDING_KINDS = { streams: "Verlaufsdaten", laps: "Runden", strength_sets: "Sätze" };
+
+  // Pure: the one line of a provider whose details are still being loaded (#4755): what is missing and
+  // when the app tries again on its own; without a time the next Garmin sync reads them.
+  function pendingDetailsLine(entry, { timeZone, now = Date.now() } = {}) {
+    const label = entry.label || entry.provider;
+    const missing = (entry.pending?.missing || []).map((kind) => PENDING_KINDS[kind] || kind).join(", ");
+    const at = entry.pending?.next_try_at;
+    const when = Number.isFinite(Date.parse(at)) ? new Date(at) : null;
+    let next = "beim nächsten Abruf";
+    if (when) next = AppFormat.date(when, { timeZone }) === AppFormat.date(new Date(now), { timeZone }) ? `um ${AppFormat.time(when, { timeZone })}` : AppFormat.dateTime(when, { timeZone });
+    const gap = missing ? " (es fehlen " + missing + ")" : "";
+    return `${label}: Detaildaten werden noch geladen${gap} – nächster Versuch ${next}.`;
+  }
+
   // Warnings and load errors stay visible; the provenance is one muted source line with the details folded away.
   // Each contributing provider reports its own load state; provider text is shown as plain text only.
   function providerNotes(payload) {
@@ -309,6 +324,7 @@
     }
     for (const entry of providers) {
       const label = entry.label || entry.provider;
+      if (entry.pending) notes.push(h("p", { className: "muted", dataset: { detailsPending: entry.provider } }, pendingDetailsLine(entry, { timeZone: state.data?.profile?.timezone })));
       if (entry.stale) notes.push(h("p", "muted", `${label}: Die Zusammenfassung hat sich seit dem Laden geändert. Aktualisiere die Detaildaten vor einer neuen Bewertung.`));
       if (entry.load_error?.message) notes.push(h("p", "activity-analysis-error", `${label}: ${entry.load_error.message} Automatischer Ladeversuch: ${formatTime(entry.load_error.observed_at)}`));
       facts.push(...providerFacts(entry));

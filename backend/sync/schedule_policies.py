@@ -111,7 +111,10 @@ class GarminSchedulePolicy:
         self._change_check = change_check
 
     def refresh_due(self, marker_due: Callable[[], bool]) -> bool:
-        """The change check's answer, or the hourly marker without one."""
+        """The change check's answer, or the hourly marker without one; new activities
+        a rate limit left without details are read as soon as the ladder allows (#4755)."""
+        if self._garmin.details_retry_due():
+            return True
         if self._change_check is None or not self._change_check.active():
             return marker_due()
         return self._change_check.refresh_due(marker_due)
