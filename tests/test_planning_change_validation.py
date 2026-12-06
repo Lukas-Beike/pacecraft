@@ -214,16 +214,16 @@ class StructuredTrainingChangeValidatorTests(unittest.TestCase):
             reason="plan_date_conflict",
         )
 
-    def test_moved_and_restored_dates_check_calendar_and_exclude_batch_ids(
+    def test_moved_dates_check_calendar_and_exclude_batch_ids(
         self,
     ) -> None:
         self._add_unit("move-me", date="2031-06-01")
-        self._add_unit("restore-me", date="2031-06-02", archived=True)
+        self._add_unit("move-too", date="2031-06-01")
 
         revision = self.validator.validate(
             [
                 {"action": "update", "local_id": "move-me", "date": "2031-06-03"},
-                {"action": "restore", "local_id": "restore-me"},
+                {"action": "update", "local_id": "move-too", "date": "2031-06-02"},
             ],
             {},
             self.db,
@@ -234,8 +234,8 @@ class StructuredTrainingChangeValidatorTests(unittest.TestCase):
         self.assertEqual(
             {(call[0]["date"], frozenset(call[1])) for call in self.calendar.calls},
             {
-                ("2031-06-03", frozenset({"move-me", "restore-me"})),
-                ("2031-06-02", frozenset({"move-me", "restore-me"})),
+                ("2031-06-03", frozenset({"move-me", "move-too"})),
+                ("2031-06-02", frozenset({"move-me", "move-too"})),
             },
         )
 
@@ -284,8 +284,8 @@ class StructuredTrainingChangeValidatorTests(unittest.TestCase):
                 {"action": "update", "local_id": "unit", "date": "2031-06-04"},
             ],
             [
-                {"action": "archive", "local_id": "unit"},
-                {"action": "update", "local_id": "unit", "name": "Still archived"},
+                {"action": "delete", "local_id": "unit"},
+                {"action": "update", "local_id": "unit", "name": "Still deleted"},
             ],
         ):
             with self.subTest(changes=changes):
@@ -349,15 +349,11 @@ class StructuredTrainingChangeValidatorTests(unittest.TestCase):
             ["Hard intervals"],
         )
 
-    def test_delete_and_archive_make_existing_rows_inactive(self) -> None:
+    def test_delete_makes_an_existing_row_inactive(self) -> None:
         self._add_unit("delete-me", date="2031-06-03")
-        self._add_unit("archive-me", date="2031-06-03")
 
         revision = self.validator.validate(
-            [
-                {"action": "delete", "local_id": "delete-me"},
-                {"action": "archive", "local_id": "archive-me"},
-            ],
+            [{"action": "delete", "local_id": "delete-me"}],
             {},
             self.db,
             False,
@@ -366,14 +362,14 @@ class StructuredTrainingChangeValidatorTests(unittest.TestCase):
         self.assertEqual(revision, 7)
         self.assertEqual(self.calendar.calls, [])
 
-    def test_missing_rows_are_ignored_even_for_restore(self) -> None:
+    def test_missing_rows_are_ignored_even_for_delete(self) -> None:
         self._add_unit("corrupt", raw_payload="{")
         self._add_unit("non-dict", raw_payload="[]")
         revision = self.validator.validate(
             [
-                {"action": "restore", "local_id": "missing"},
-                {"action": "restore", "local_id": "corrupt"},
-                {"action": "restore", "local_id": "non-dict"},
+                {"action": "delete", "local_id": "missing"},
+                {"action": "delete", "local_id": "corrupt"},
+                {"action": "delete", "local_id": "non-dict"},
             ],
             {},
             self.db,

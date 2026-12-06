@@ -1,4 +1,4 @@
-"""The athlete's own scheduling, edit, archive, restore and period replacement of planned units (#3950).
+"""The athlete's own scheduling, edit and period replacement of planned units (#3950).
 
 The same batch the Coach's ``apply_training_patch`` applies (validation, calendar
 conflicts, change history for undo), plus the plan checks as notes: the athlete
@@ -254,19 +254,6 @@ class PlannedUnitEditService:
                 **{key: fields[key] for key in UNIT_FIELDS if key in fields},
             },
             accept,
-        )
-
-    def set_archived(
-        self, local_id: str, archived: bool, expected_hash: Any
-    ) -> dict[str, Any]:
-        """Archive a unit out of the calendar, or restore it."""
-        return self._apply(
-            lambda: {
-                "action": "archive" if archived else "restore",
-                "local_id": local_id,
-                "expected_payload_hash": self._hash(expected_hash),
-            },
-            None,
         )
 
     @staticmethod

@@ -196,7 +196,7 @@ class PlanningChangePreparationTests(unittest.TestCase):
 
     def test_batch_preserves_order_identity_and_arguments(self) -> None:
         first = {"action": "update", "local_id": "local-1"}
-        second = {"action": "archive", "local_id": "local-2"}
+        second = {"action": "delete", "local_id": "local-2"}
         arguments = {"changes": [first, second]}
         original = copy.deepcopy(arguments)
 
@@ -208,6 +208,26 @@ class PlanningChangePreparationTests(unittest.TestCase):
         self.assertIs(prepared[0], first)
         self.assertIs(prepared[1], second)
         self.assertEqual(arguments, original)
+
+    def test_archive_and_restore_are_refused_before_any_validation(self) -> None:
+        # #4647: a dated unit is deleted with undo, never archived or restored.
+        for action in ("archive", "restore", " Archive "):
+            with self.subTest(action=action):
+                with self.assertRaises(AppError) as raised:
+                    changes.prepare_structured_training_changes(
+                        {
+                            "changes": [
+                                {"action": "update", "local_id": "local-1"},
+                                {"action": action, "local_id": "local-2"},
+                            ]
+                        },
+                        today=self.today,
+                        max_changes=2,
+                    )
+                self.assertEqual(
+                    (400, "planned_unit_archive_retired"),
+                    (raised.exception.status, raised.exception.reason),
+                )
 
     def test_batch_rejects_missing_empty_non_list_and_oversized_changes(self) -> None:
         message = "Ein Coach-Kommando darf höchstens 2 Änderungen enthalten."

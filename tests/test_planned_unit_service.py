@@ -594,7 +594,7 @@ class PlannedUnitServiceTests(unittest.TestCase):
             ("local", 1), (planned[0]["sync_state"], planned[0]["sync_dirty"])
         )
         self.assertEqual("update", history[-1]["action"])
-        self.service.update(str(self.id), {"action": "archive"})
+        self.service.update(str(self.id), {"action": "delete"})
         archived = self.service.list(include_archived=True, push_state=True)[0]
         with self.assertRaises(AppError) as caught:
             self.service.move(str(self.id), "2026-09-22", archived["payload_hash"])
@@ -615,7 +615,7 @@ class PlannedUnitServiceTests(unittest.TestCase):
         self.calendar_conflicts.results = []
         self.assertEqual({}, self.service.blocked_days(str(self.id), ["2026-09-22"]))
         self.assertEqual({}, self.service.blocked_days(str(self.id), "2026-09-22"))
-        self.service.update(str(self.id), {"action": "archive"})
+        self.service.update(str(self.id), {"action": "delete"})
         with self.assertRaises(AppError) as caught:
             self.service.blocked_days(str(self.id), ["2026-09-22"])
         self.assertEqual(404, caught.exception.status)
@@ -1227,42 +1227,20 @@ class PlannedUnitServiceTests(unittest.TestCase):
             (hr_cap(90.0, "measured"), ("synced", 0)), (payload["hr_cap"], state)
         )
 
-    def test_archive_and_restore_are_dirty_local_updates(self):
+    def test_archive_and_restore_are_refused_and_write_nothing(self):
+        # #4647: a dated unit is deleted with undo, never archived or restored.
         self.service.create(self.workout())
+        before = self.state()
 
-        archived = self.service.update(str(self.id), {"action": "archive"})
-        planned, history, revision = self.state()
-        payload = json.loads(planned[0]["payload"])
-        self.assertTrue(archived["library_entry"]["archived"])
-        self.assertTrue(payload["archived"])
-        self.assertEqual(planned[0]["sync_dirty"], 1)
-        self.assertEqual(planned[0]["sync_state"], "local")
-        self.assertIsNone(planned[0]["sync_error"])
-        self.assertEqual(planned[0]["sync_conflict"], "")
-        self.assertEqual(history[-1]["action"], "update")
-        self.assertEqual(revision, 2)
-
-        with self.manager.unit_of_work() as db:
-            db.execute(
-                "UPDATE planned_units SET sync_error='stale', sync_conflict='stale' "
-                "WHERE local_id=?",
-                (str(self.id),),
-            )
-        restored = self.service.update(str(self.id), {"action": "restore"})
-
-        planned, history, revision = self.state()
-        payload = json.loads(planned[0]["payload"])
-        self.assertFalse(restored["library_entry"]["archived"])
-        self.assertFalse(payload["archived"])
-        self.assertFalse(payload.get("local_deleted", False))
-        self.assertEqual(planned[0]["sync_dirty"], 1)
-        self.assertEqual(planned[0]["sync_state"], "local")
-        self.assertIsNone(planned[0]["sync_error"])
-        self.assertEqual(planned[0]["sync_conflict"], "")
-        self.assertEqual(
-            [row["action"] for row in history], ["create", "update", "update"]
-        )
-        self.assertEqual(revision, 3)
+        for action in ("archive", "restore"):
+            with self.subTest(action=action):
+                with self.assertRaises(AppError) as caught:
+                    self.service.update(str(self.id), {"action": action})
+                self.assertEqual(
+                    (400, "planned_unit_archive_retired"),
+                    (caught.exception.status, caught.exception.reason),
+                )
+                self.assertEqual(before, self.state())
 
     def test_delete_keeps_audited_tombstone_and_does_not_physically_delete(self):
         self.service.create(self.workout())

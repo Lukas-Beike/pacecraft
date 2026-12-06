@@ -21,10 +21,7 @@ from backend.coach import limits as coach_limits
 from backend.errors import AppError
 from backend.http_api import server as http_server_module
 from backend.planning import adaptive as planning_adaptive
-from backend.planning import (
-    calendar_service,
-    local_plan_creation_service,
-)
+from backend.planning import local_plan_creation_service
 from backend.planning import workouts as planning_workouts
 from backend.providers import intervals_client as intervals_client_module
 from backend.runtime import clock as runtime_clock
@@ -349,21 +346,19 @@ class ServerPlanningTests(ServerTestCase):
         self.assertEqual(updated["library_entry"]["name"], "Verschoben")
         self.assertEqual(updated["library_entry"]["date"], day_after)
         self.assertEqual(updated["library_entry"]["sync_status"], "local")
-        archived = server.PLANNING_DATA.planned_unit().update(
-            local["id"], {"action": "archive"}
-        )
-        self.assertTrue(archived["library_entry"]["archived"])
-        restored = server.PLANNING_DATA.planned_unit().update(
-            local["id"], {"action": "restore"}
-        )
-        self.assertFalse(restored["library_entry"]["archived"])
+        for action in ("archive", "restore"):
+            with self.assertRaises(AppError) as refused:
+                server.PLANNING_DATA.planned_unit().update(
+                    local["id"], {"action": action}
+                )
+            self.assertEqual(refused.exception.reason, "planned_unit_archive_retired")
         removed = server.PLANNING_DATA.planned_unit().update(
             local["id"], {"action": "delete"}
         )
         self.assertEqual(removed["status"], "deleted")
         self.assertEqual(server.PLANNING_DATA.planned_unit().list(), [])
 
-    def test_deleting_archived_planned_workout_records_recoverable_history(self):
+    def test_deleting_a_planned_workout_records_recoverable_history(self):
         local = server.PLANNING_DATA.planned_unit().create(
             {
                 "date": (
@@ -377,7 +372,6 @@ class ServerPlanningTests(ServerTestCase):
                 "rationale": "Test",
             }
         )
-        server.PLANNING_DATA.planned_unit().update(local["id"], {"action": "archive"})
 
         server.PLANNING_DATA.planned_unit().update(local["id"], {"action": "delete"})
 
@@ -747,35 +741,33 @@ class ServerPlanningTests(ServerTestCase):
             server.PLANNING_DATA.planned_unit().list()[0]["name"], "Second update"
         )
 
-    def test_structured_training_restore_rechecks_original_calendar_date(self):
+    def test_structured_training_archive_and_restore_are_refused_and_write_nothing(
+        self,
+    ):
+        # #4647: a dated unit is deleted with undo, never archived or restored.
         workout = server.PLANNING_DATA.planned_unit().create(
             {
                 "date": (
                     server.ATHLETE_CLOCK.now().date() + timedelta(days=25)
                 ).isoformat(),
                 "sport": "Run",
-                "name": "Restore conflict",
+                "name": "Archive refused",
                 "description": "- 30m 60% easy",
                 "duration_minutes": 30,
                 "target": "AUTO",
             }
         )
-        server.PLANNING_DATA.planned_unit().update(workout["id"], {"action": "archive"})
-        with (
-            patch.object(
-                calendar_service.CalendarConflictService,
-                "conflicts",
-                return_value=[{"name": "Occupied"}],
-            ) as conflicts,
-            self.assertRaises(AppError) as raised,
-        ):
-            server.PLANNING_WORKFLOWS.structured_training_change_service().apply(
-                {
-                    "changes": [{"local_id": workout["id"], "action": "restore"}],
-                }
-            )
-        self.assertEqual(raised.exception.reason, "plan_date_conflict")
-        conflicts.assert_called_once()
+        before = server.PLANNING_DATA.planned_unit().list(include_archived=True)
+        revision = server.PLANNING_WORKFLOWS.structured_training_change_service()
+        for action in ("archive", "restore"):
+            with self.subTest(action=action), self.assertRaises(AppError) as raised:
+                revision.apply(
+                    {"changes": [{"local_id": workout["id"], "action": action}]}
+                )
+            self.assertEqual(raised.exception.reason, "planned_unit_archive_retired")
+        self.assertEqual(
+            before, server.PLANNING_DATA.planned_unit().list(include_archived=True)
+        )
 
     def test_named_plan_scope_assigns_create_without_unit_reference(self):
         plan_id = "named-create-plan"

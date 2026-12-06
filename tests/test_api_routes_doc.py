@@ -28,7 +28,7 @@ PARITY_DOC = DOC.with_name("ui-coach-parity.md")
 PARITY_VALUES = ("both", "UI only", "MCP only", "neither", "UI by rule")
 GAPS = {"MCP only", "neither"}
 # The only gaps that may stay open: each waits for the athlete's decision (#4404).
-OPEN_GAPS = {"Archive or restore a planned unit": "G1"}
+OPEN_GAPS: dict[str, str] = {}
 COACH_TOOL_SOURCES = ("backend/coach/tool_schemas.py", "backend/coach/tool_specs.py")
 PROSE_ROUTE = re.compile(r"`(GET|POST|PUT) (/api/[^`\s]+)`")
 # Former aliases the document names as no longer registered.
