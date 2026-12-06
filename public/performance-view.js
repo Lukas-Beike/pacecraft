@@ -22,7 +22,7 @@ function garminPerformanceSources(garmin) {
 }
 
 // Only a read that stopped early is worth a line; the windows it was split into are not.
-const GARMIN_PAGINATION_LABELS = { activities: "Aktivitäten", body_battery: "Body Battery", resting_hr: "Ruheherzfrequenz", sleep: "Schlaf", hrv: "HRV", weight: "Gewicht" };
+const GARMIN_PAGINATION_LABELS = { activities: "Aktivitäten", body_battery: "Body Battery", resting_hr: "Ruhepuls", sleep: "Schlaf", hrv: "HRV", weight: "Gewicht" };
 
 function garminPaginationDetail(garmin) {
   return Object.entries(garmin.pagination || {})

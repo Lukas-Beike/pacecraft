@@ -42,7 +42,7 @@ RANGE_MARGIN: Final = 0.5
 # minimum is a share of its median.
 SIGNALS: Final = (
     (MetricKind.RESPIRATION_RATE, "respiration", "sleep", "Atemfrequenz", 1, 1.0),
-    (MetricKind.RESTING_HR, "resting_hr", "resting", "Ruheherzfrequenz", 1, 3.0),
+    (MetricKind.RESTING_HR, "resting_hr", "resting", "Ruhepuls", 1, 3.0),
     (MetricKind.HRV_RMSSD, "hrv", "RMSSD", "HRV", -1, 0.10),
 )
 MIN_UNUSUAL: Final = 2

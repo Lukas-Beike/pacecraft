@@ -2609,7 +2609,7 @@ def _recovery_before(
     ``explains`` names notable heart-rate checks only when a value of that very
     night lies on its unfavourable side: less sleep, lower HRV, higher resting HR.
     """
-    title = "Die Nacht davor (Schlaf, HRV, Ruheherzfrequenz)"
+    title = "Die Nacht davor (Schlaf, HRV, Ruhepuls)"
     day = str(_mapping(facts.session).get("started_at_local") or "")[:10]
     nights = []
     for baseline in baselines:
@@ -2638,7 +2638,7 @@ def _recovery_before(
         return _unknown(
             "recovery_before",
             title,
-            "Keine Werte zu Schlaf, HRV oder Ruheherzfrequenz.",
+            "Keine Werte zu Schlaf, HRV oder Ruhepuls.",
         )
     unfavourable = any(
         night["that_night"]

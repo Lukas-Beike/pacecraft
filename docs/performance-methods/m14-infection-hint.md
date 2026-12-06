@@ -2,7 +2,7 @@
 
 - **Card:** M14
 - **Card version:** 5
-- **Method ID:** infection-hint-v2 (#3762; v2 names the resting heart rate Ruheherzfrequenz, term list #3981)
+- **Method ID:** infection-hint-v2 (#3762; v2 names the resting heart rate Ruhepuls, term list #3981)
 - **Status:** implemented (`backend/performance/infection_hint.py`), awaiting athlete review
 - **Classification:** descriptive statistic
 - **Literature checked:** 2026-11-22
@@ -48,7 +48,7 @@ an infection, illness, recovery or readiness state.
   labelled as derived, plus the limits below, in the daily planning context the
   Coach reads and in the planning brief. The note on today's calendar day shows
   only the unusual values with their usual range, for example "Infekt-Hinweis:
-  Atemfrequenz 16,8/min (üblich 14,2–15) · Ruheherzfrequenz 58 bpm (üblich 49–52)"
+  Atemfrequenz 16,8/min (üblich 14,2–15) · Ruhepuls 58 bpm (üblich 49–52)"
   (athlete decision); the limits stay with this card and the Coach. The hint is
   computed on read.
 - Answers on the note (#3821, athlete decision): "Ich bin krank" records illness
