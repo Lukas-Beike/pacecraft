@@ -129,8 +129,10 @@ test.describe("critical browser states", { tag: "@responsive" }, () => {
 
     await page.screenshot({ path: testInfo.outputPath("calendar-core.png"), fullPage: true });
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-    await page.getByRole("heading", { name: "Kalender", exact: true }).scrollIntoViewIfNeeded();
-    await expect(page.getByRole("heading", { name: "Kalender", exact: true })).toBeInViewport();
+    // The panel's own "Kalender" heading is screen-reader-only; the first visible control stays reachable.
+    const planSegment = page.locator("#workoutsPanel .plan-segment-nav").getByRole("link", { name: "Übersicht", exact: true });
+    await planSegment.scrollIntoViewIfNeeded();
+    await expect(planSegment).toBeInViewport();
     await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.getByRole("link", { name: "Kalender", exact: true }).focus();

@@ -86,6 +86,9 @@ test("fresh service worker keeps the current shell available offline", async ({ 
     return { refs: refs.length, missing: refs.filter((ref) => !cached.has(ref)) };
   }, cacheName)).toEqual({ refs: expect.any(Number), missing: [] });
   await expect.poll(() => page.evaluate(() => Boolean(localStorage.getItem("coach-state-snapshot")))).toBe(true);
+  // Offline means no API at all: the read fixture's routes answer without the network, so the calendar
+  // route's start load would succeed, end the snapshot start and store the state again on reload.
+  await page.unroute("**/api/**");
   await page.context().setOffline(true);
   try {
     // The device snapshot starts the cached shell without the server.
