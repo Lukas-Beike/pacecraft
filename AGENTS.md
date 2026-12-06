@@ -131,8 +131,8 @@ Overview, setup and operations: `README.md`.
   changes require a PR, never a direct protected-`main` push; publishing rejects
   version mismatches.
 - Keep credentials and external request payloads out of logs; redact structured
-  logs. Diagnostics may keep sanitized MCP request logs but never
-  credentials, keys, tokens, session data, or raw provider error text.
+  logs. Diagnostics never keep credentials, keys, tokens, session data, or raw
+  provider error text.
 - Cut taglines, helper texts and secondary labels. If the screen needs them to
   make sense, fix the layout.
 
