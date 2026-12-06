@@ -355,7 +355,7 @@ const PROVIDER_ACK_MS = 4 * 60 * 60 * 1000;
 
 // Pure: the problem set an acknowledgement covers.
 function providerAttentionSignature(entries) {
-  return [...new Set(entries.map((entry) => [entry.provider, entry.error_code || "", entry.state || ""].join(":")))].sort().join("|");
+  return [...new Set(entries.map((entry) => [entry.provider, entry.error_code || "", entry.state || ""].join(":")))].sort((a, b) => a.localeCompare(b)).join("|");
 }
 
 // Pure: whether a stored acknowledgement still hides exactly these problems.
