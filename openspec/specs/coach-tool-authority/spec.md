@@ -21,7 +21,7 @@ The system SHALL classify every offered Coach tool by its schema, concrete owner
 - **WHEN** dialogue tools are assembled
 - **THEN** the catalog distinguishes canonical-only `apply_training_changes`, dialogue-only atomic `apply_training_patch`, clarification/cancellation, and tools shared by both surfaces.
 
-Evidence: `backend/coach/capabilities.py:build_capability_catalog`, `backend/coach/tool_specs.py:TOOL_SPECS`; `backend/coach/tool_registry.py:build_tool_contracts`; `backend/coach/tool_schemas.py:build_structured_tool_schemas`; `backend/coach/tool_call_metadata.py:structured_tool_call_metadata`. `openspec/COACH_TOOLS.md` (generated from the registry) lists every tool with its surface, effect, gate domain, owner, requirements, parameters, receipt label and turn-undo flag, including the session tools `confirm_activity_session`, `split_activity_session` and `merge_activity_sessions` and `push_strength_to_garmin`; catalog test inspection is not a claim of live model coverage.
+Evidence: `backend/coach/capabilities.py:build_capability_catalog`, `backend/coach/tool_specs.py:TOOL_SPECS`; `backend/coach/tool_registry.py:build_tool_contracts`; `backend/coach/tool_schemas.py:build_structured_tool_schemas`; `backend/coach/tool_call_metadata.py:structured_tool_call_metadata`. `openspec/COACH_TOOLS.md` (generated from the registry) lists every tool with its surface, effect, gate domain, owner, requirements, parameters, receipt label and turn-undo flag, including the session tools `confirm_activity_session`, `split_activity_session` and `merge_activity_sessions` and `push_strength_to_garmin`; catalog test inspection is not a claim of live model coverage; `tests/test_coach_tool_coverage.py:test_capability_catalog_covers_each_schema_dispatch_owner_and_effect_policy`; `tests/test_coach_tool_coverage.py:test_matrix_has_observed_success_case_for_every_available_tool_and_variant`.
 
 ### Requirement: CA2 Athlete-message provenance and exact effect scope
 The system SHALL require each mutating dialogue step to reference stored athlete messages including the current message and carry validated target, object/domain scope, bounded period, constraints and remote-write declaration.
@@ -143,6 +143,8 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_coach_write_gate.py:test_the_classifier_never_grants_the_illness_sync_to_intervals`
 - `tests/test_coach_write_gate.py:test_unnamed_negated_or_asked_syncs_are_denied`
 - `tests/test_coach_write_gate.py:test_without_negates_only_a_phrase_that_names_the_sync`
+- `tests/test_coach_tool_coverage.py:test_competition_lifecycle_syncs_only_after_explicit_followup`
+- `tests/test_coach_tool_coverage.py:test_garmin_strength_push_is_bound_to_the_stored_units`
 
 ### Requirement: CA6 Session-bound immutable approval contents
 The system SHALL bind a proposal to its session, bounded lifetime and stored payload identity, reject a supplied mismatching payload hash, consume its approval token once, and validate original athlete provenance and frozen remote selections before dispatch.
@@ -226,6 +228,7 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_coach_tool_replay.py:test_replays_matching_call_id_and_rejects_changed_effect`
 - `tests/test_coach_tool_replay.py:test_replays_successful_mutating_effect_with_different_call_id`
 - `tests/test_coach_tool_round_journal.py`
+- `tests/test_coach_tool_coverage.py:test_nutrition_entries_can_be_saved_read_and_deleted`
 
 ### Requirement: CA8 Bounded execution and cancellation boundaries
 The system SHALL bound tool calls and rounds, count allowed mutations across resumed receipts, stop further writes on clarification/cancellation, and preserve completed effects when stopping.
@@ -338,6 +341,8 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_coach_planning_action_tools.py:CoachUndoToolPersistenceTests.test_update_undo_with_apply_still_runs_directly`
 - `tests/test_coach_repair_outcomes.py:test_same_tool_success_only_repairs_same_target_scope_and_period`
 - `tests/test_coach_tool_preparation.py:test_remote_write_is_blocked_by_unresolved_local_failure`
+- `tests/test_coach_tool_coverage.py:test_confirmed_product_is_saved_locally_through_authorized_coach_receipt`
+- `tests/test_coach_tool_coverage.py:test_saved_meals_run_through_authorized_coach_and_receipts`
 
 ### Requirement: CA11 Server-side plan checks before Coach plan writes
 The system SHALL check the resulting future plan of every Coach tool write that creates or moves planned units against the plan rules, roll back a write that adds a new or riskier illness_hard finding the athlete did not accept, or a new strength_incomplete, focus_missing, hr_cap_invalid, template_missing or template_mismatch finding (which can never be accepted), and return the other new findings as notes with their evidence strength. Explicit athlete UI/API edits are not checked.

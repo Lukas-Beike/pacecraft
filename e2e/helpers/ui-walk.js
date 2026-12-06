@@ -27,11 +27,10 @@ const FIXTURE_SKIPS = {
   "Mehr: Wettkämpfe senden": /^skip \(not found \(no competition send button\)\)$/,
 };
 
-// Walks the fixture app's UI walk steps with the in-app Coach on or off (the fixture's runtime says which) and
-// expects every step to pass, a named one to skip for its reason, and with the Coach off its steps to skip as
-// "coach off", as the real walk does (#4404). `only` limits the walk to the steps it accepts.
-async function expectFixtureWalk(page, request, { coachOn, only = () => true }) {
-  const { VIEWS, STEPS, runStep, walkViews, coachSkip } = await import(pathToFileURL(path.join(__dirname, "..", "..", "scripts", "ui_walk.mjs")).href);
+// Walks the fixture app's UI walk steps and expects every step to pass and a named one to skip for its
+// reason. `only` limits the walk to the steps it accepts.
+async function expectFixtureWalk(page, request, { only = () => true } = {}) {
+  const { VIEWS, STEPS, runStep } = await import(pathToFileURL(path.join(__dirname, "..", "..", "scripts", "ui_walk.mjs")).href);
   // Every step of every view runs in one test, so its time grows with STEPS: with the step test steps
   // (#3833) it took 52 to 61 s in six local runs, so at least 90 s (the slowest plus half again), and
   // a budget per step keeps the margin as steps are added (#3866).
@@ -70,15 +69,9 @@ async function expectFixtureWalk(page, request, { coachOn, only = () => true }) 
   await page.goto("/");
   await expect(page.locator("#appShell")).toBeVisible();
   await page.waitForFunction(() => AppState.state.initialStateLoaded);
-  expect(await page.evaluate(() => state.data?.coach?.in_app), "the fixture runs with the Coach on or off as the spec expects").toBe(coachOn);
   const steps = STEPS.filter(only);
   const outcomes = new Map();
-  for (const step of steps) {
-    // A step of a view the walk leaves out skips as "coach off" without a visit.
-    const skipped = coachSkip(step, coachOn);
-    if (skipped) outcomes.set(step.name, `skip (${skipped.why})`);
-  }
-  for (const route of walkViews(coachOn).filter((view) => VIEWS.includes(view))) {
+  for (const route of VIEWS) {
     await page.evaluate((next) => new Promise((resolve) => {
       document.addEventListener("app:route-rendered", resolve, { once: true });
       setTimeout(resolve, 15000);
@@ -92,8 +85,7 @@ async function expectFixtureWalk(page, request, { coachOn, only = () => true }) 
     }
   }
   // A named step must skip for its reason, every other step must pass; an unexpected pass fails too.
-  const expectedPlain = (step) => (coachSkip(step, coachOn) ? "skip (coach off)" : "ok");
-  const differs = (step, outcome) => (FIXTURE_SKIPS[step.name] ? !FIXTURE_SKIPS[step.name].test(outcome) : outcome !== expectedPlain(step));
+  const differs = (step, outcome) => (FIXTURE_SKIPS[step.name] ? !FIXTURE_SKIPS[step.name].test(outcome) : outcome !== "ok");
   const differing = steps
     .map((step) => [step, outcomes.get(step.name)])
     .filter(([step, outcome]) => differs(step, outcome))

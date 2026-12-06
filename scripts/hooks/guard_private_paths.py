@@ -68,7 +68,7 @@ SECRET_RUN = tuple(
             0,
         ),
         (
-            NODE_RUN + r"(?:ui_walk|ui_explore|post_release_actions)\.mjs(?=\s)",
+            NODE_RUN + r"(?:ui_walk|ui_explore)\.mjs(?=\s)",
             PASSWORD_FILE,
             0,
         ),
@@ -174,7 +174,9 @@ SERVER = tuple(
 VALUE = r"[\"']?([^\s\"';&|]+)[\"']?"
 START_OF_COMMAND = r"(?:^|[;&|(\n])\s*"
 DATA_DIR_PREFIX = re.compile(
-    START_OF_COMMAND + r"(?:[A-Za-z_]\w*=\S*\s+)*DATA_DIR=" + VALUE
+    START_OF_COMMAND
+    + r"(?:[A-Za-z_]\w*=\S*\s+)*DATA_DIR="
+    + VALUE
     + r"\s+(?:[A-Za-z_]\w*=\S*\s+)*(?:py|python[\d.]*)(?:\.exe)?\s"
 )
 # A session assignment counts only as a plain statement, never after && || | (.
@@ -210,7 +212,9 @@ def bound_data_dir(command: str) -> str | None:
     if prefix is not None:
         return prefix.group(1)
     session = [
-        match for match in DATA_DIR_SESSION.finditer(command) if match.end() <= runs[0].start()
+        match
+        for match in DATA_DIR_SESSION.finditer(command)
+        if match.end() <= runs[0].start()
     ]
     return session[-1].group(1) if session else None
 
@@ -258,7 +262,7 @@ def main() -> int:
             "Blocked: the command names T3's secret folder, which holds the app "
             "password and database key (#3758). Pass its file only as --password-file "
             "to scripts/prod_diagnostics.py, prod_guards.py, prod_logs.py, "
-            "ui_walk.mjs, ui_explore.mjs or post_release_actions.mjs, or as --key-file "
+            "ui_walk.mjs or ui_explore.mjs, or as --key-file "
             "to tests/coach_live_eval.py. If you only mention the path "
             "(for example in a commit message), pass the text through a file.",
             file=sys.stderr,

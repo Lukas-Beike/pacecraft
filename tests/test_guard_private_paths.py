@@ -93,8 +93,8 @@ class GuardPrivatePathsTests(unittest.TestCase):
             f'cat "{posix}"',
             f"head -1 {posix}",
             f'Get-Content -Raw "{secret}"',
-            f'Get-Content -Raw "{secret}" | node scripts/post_release_actions.mjs --url u',
-            f'node scripts/post_release_actions.mjs --url u < "{posix}"',
+            f'Get-Content -Raw "{secret}" | node scripts/ui_walk.mjs --url u',
+            f'node scripts/ui_walk.mjs --url u < "{posix}"',
             f'gh pr comment 1 --body-file "{secret}"',
             f"ls ~/.t3/user{'data'}/secrets",
             f"cd ~/.t3 && cat user{'data'}/secrets/files/abc",
@@ -169,7 +169,7 @@ class GuardPrivatePathsTests(unittest.TestCase):
         runs = [
             "python scripts/prod_diagnostics.py", "python scripts/prod_guards.py",
             "python scripts/prod_logs.py", "node scripts/ui_walk.mjs",
-            "node scripts/ui_explore.mjs", "node scripts/post_release_actions.mjs",
+            "node scripts/ui_explore.mjs",
             "python tests/coach_live_eval.py",
         ]  # fmt: skip
         before = [
@@ -224,8 +224,8 @@ class GuardPrivatePathsTests(unittest.TestCase):
             f'node scripts/ui_walk.mjs --url u --password-file "{secret}" --out-dir t',
             f'node scripts/ui_explore.mjs --url u --password-file "{secret}" --out-dir t --plan - < p.json',
             f"Get-Content p.json | node .\\scripts\\ui_explore.mjs --url u --password-file={posix} --plan -",
-            f'& node scripts/post_release_actions.mjs --url u --password-file "{secret}"',
-            f'git status && node scripts/post_release_actions.mjs --password-file "{secret}" --url u',
+            f'& node scripts/ui_walk.mjs --url u --password-file "{secret}"',
+            f'git status && node scripts/ui_walk.mjs --password-file "{secret}" --url u',
             f"cat p.json | node scripts/ui_explore.mjs --url u --password-file={posix} --plan -",
             # A later segment cannot change what already ran.
             f'node scripts/ui_walk.mjs --password-file "{secret}" --url u; cd x',

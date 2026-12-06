@@ -314,6 +314,12 @@
     },
     {
       "tool": "cognitive",
+      "path": "tests/test_coach_tool_coverage.py",
+      "code": "S3776",
+      "message_sha256": "b9647b22970df8d1d882566605398be5118ad6e3dda46c06e0dc2dfc1d1b82c1"
+    },
+    {
+      "tool": "cognitive",
       "path": "tests/test_browser_runner.py",
       "code": "S3776",
       "message_sha256": "bcfaac240dc542fb4c261ce8b7087e46505556fbc6a94c79cfd6b0cc7fb3c486"
@@ -365,6 +371,12 @@
       "path": "scripts/run_browser_tests.py",
       "code": "S3776",
       "message_sha256": "d85f525ac8131252b31eab5744f57249fae1b5e8867a78af08a28eb81ff3b67f"
+    },
+    {
+      "tool": "cognitive",
+      "path": "tests/test_coach_tool_coverage.py",
+      "code": "S3776",
+      "message_sha256": "e7c924f391f25509150f46cc95b5a1c3efe8d77a2916641f9ef29d06aea92b23"
     },
     {
       "tool": "cognitive",
@@ -890,12 +902,6 @@
     },
     {
       "tool": "format",
-      "path": "scripts/hooks/guard_private_paths.py",
-      "code": "format",
-      "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
-    },
-    {
-      "tool": "format",
       "path": "tests/test_browser_aggregation.py",
       "code": "format",
       "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
@@ -903,12 +909,6 @@
     {
       "tool": "format",
       "path": "tests/test_equipment_history.py",
-      "code": "format",
-      "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
-    },
-    {
-      "tool": "format",
-      "path": "tests/test_http_coach_get_routes.py",
       "code": "format",
       "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
     },

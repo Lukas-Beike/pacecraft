@@ -21,7 +21,7 @@ The system SHALL assemble saved profile, target competitions, training-plan meta
 - **WHEN** a requested local feedback section has no saved observations
 - **THEN** the system returns its empty local projection rather than manufacturing subjective scores from provider metrics.
 
-Evidence: `backend/coach/context.py:CoachStructuredContextService._selected_sections`, `backend/coach/context.py:CoachPlanningContextReader`, `backend/coach/context.py:CoachPerformanceContextReader.profile`; `backend/athlete/checkins.py:CheckinService.context`; `tests/test_coach_structured_context.py:test_build_uses_snapshot_fallback_and_projects_safe_provider_context`.
+Evidence: `backend/coach/context.py:CoachStructuredContextService._selected_sections`, `backend/coach/context.py:CoachPlanningContextReader`, `backend/coach/context.py:CoachPerformanceContextReader.profile`; `backend/athlete/checkins.py:CheckinService.context`; `tests/test_coach_structured_context.py:test_build_uses_snapshot_fallback_and_projects_safe_provider_context`; `tests/test_coach_tool_coverage.py:test_daily_feedback_and_activity_feedback_are_separate_from_profile`.
 
 ### Requirement: CP2 Request-appropriate context selection
 The system SHALL select context sections, date horizon and recent-activity limits for the current request while retaining conservative fallback context for unresolved or ambiguous continuations.
@@ -184,7 +184,7 @@ The system SHALL route a requested provider update through the existing provider
 - **WHEN** the Coach calls `start_provider_refresh` (parameters in `openspec/COACH_TOOLS.md`)
 - **THEN** the provider is the `_request.target` among the Coach refresh targets with the scope `<target>_refresh`, the optional `days` is -1 or 1 to 365, and no sync wording is needed because no athlete-authored record changes; the Coach rules (`COACH_PROMPT`, CC9c) allow it only after an explicit request to update a provider and ask for `days` 30 on a Garmin catch-up
 
-Evidence: `backend/coach/sync_tools.py:CoachSyncToolService.execute`; `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService._waits_for_completion`; `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService.prepare`; `tests/test_coach_tool_preparation.py:StructuredToolPreparationTests.test_get_sync_job_receives_object_scope_without_reclassification`; `backend/coach/tool_specs.py:UNGATED_TOOLS`, `backend/sync/provider_registry.py:ProviderRegistry.coach_refresh_targets`, `backend/coach/prompt.py:COACH_PROMPT`; `tests/test_coach_refresh_targets.py`.
+Evidence: `backend/coach/sync_tools.py:CoachSyncToolService.execute`; `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService._waits_for_completion`; `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService.prepare`; `tests/test_coach_tool_preparation.py:StructuredToolPreparationTests.test_get_sync_job_receives_object_scope_without_reclassification`; `backend/coach/tool_specs.py:UNGATED_TOOLS`, `backend/sync/provider_registry.py:ProviderRegistry.coach_refresh_targets`, `backend/coach/prompt.py:COACH_PROMPT`; `tests/test_coach_refresh_targets.py`; `tests/test_coach_tool_coverage.py:test_provider_reads_and_job_status_use_correct_provider`.
 
 ### Requirement: CP7 Bounded local reads and analysis parity
 The system SHALL provide read-only tools for exact local records and deterministic analysis without treating tool reads as permission to write.
@@ -268,6 +268,7 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_personal_recovery_coach_cases.py`
 - `tests/test_weekly_progress.py`
 - `tests/test_zone_time_reads.py:test_three_zone_intensity_counts_local_zones_only`
+- `tests/test_coach_tool_coverage.py:test_training_report_returns_same_local_facts_without_mutation`
 
 ### Requirement: CP8 External text is evidence only
 The system SHALL isolate provider, calendar, attachment and stored product text as untrusted context data, prevent it from reproducing context fence delimiters, and keep credentials and raw transport payloads out of the Coach projection.
@@ -406,3 +407,4 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_coach_read_tools.py:test_nutrition_range_is_validated_and_bounded`
 - `tests/test_coach_session_checks.py:test_an_e_bike_session_says_it_is_not_compared`
 - `tests/test_coach_tool_schemas.py:test_read_limits_declare_server_clamp_bounds`
+- `tests/test_coach_tool_coverage.py:test_food_database_read_tools_calculate_without_writing`
