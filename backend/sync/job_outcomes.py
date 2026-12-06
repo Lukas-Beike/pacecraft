@@ -12,7 +12,7 @@ from typing import Any
 from backend.errors import AppError
 from backend.runtime.events import StateEventBuffer
 from backend.sync.jobs import SyncJobInvalidOperationError, SyncJobStore, retry_delay
-from backend.sync.refresh import sync_job_error_class
+from backend.sync.refresh import RATE_LIMITED_CODE, sync_job_error_class
 
 # A job that meets a busy provider lock retries soon and keeps its attempts. A
 # lock held for longer than the age limit fails the job as before.
@@ -30,6 +30,10 @@ _CONTENTION_LOCK = threading.Lock()
 def _clear_contention(job_id: str) -> None:
     with _CONTENTION_LOCK:
         _CONTENDED_SINCE.pop(job_id, None)
+
+
+def _rate_limited(result: Any) -> bool:
+    return isinstance(result, dict) and result.get("error_code") == RATE_LIMITED_CODE
 
 
 class SyncJobOutcomeService:
@@ -80,11 +84,21 @@ class SyncJobOutcomeService:
             fallback_status = "failed"
         else:
             fallback_status = "completed"
-        snapshot = self._job_store.update_from_result(
+        self._publish(self._store_result(job_id, result, fallback_status))
+        return fallback_status
+
+    def _store_result(
+        self, job_id: str, result: Any, fallback_status: str
+    ) -> dict[str, Any] | None:
+        if fallback_status == "partial" and _rate_limited(result):
+            # A partial run a rate limit cut short keeps its reason on the job (#4735).
+            detail = self._redactor(str(result.get("error_detail") or ""))[:500]
+            return self._job_store.update(
+                job_id, "partial", RATE_LIMITED_CODE, detail or None
+            )
+        return self._job_store.update_from_result(
             job_id, result, fallback_status, self._redactor
         )
-        self._publish(snapshot)
-        return fallback_status
 
     def _defer_contended(self, job: Mapping[str, Any]) -> bool:
         current_time = self._utc(self._current_time())

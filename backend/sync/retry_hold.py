@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
+from backend.sync.refresh import waits_for_retry
 
 # A failure only the athlete can fix; no automatic retry is scheduled for it.
 ATHLETE_ACTION_ERROR_CODES: Final = frozenset({"auth_required"})
@@ -79,7 +80,7 @@ class ProviderRetryHold:
     def _row_holds(
         self, db: Any, provider: str, row: Mapping[str, Any], current: datetime
     ) -> bool:
-        if row["status"] != "error":
+        if not waits_for_retry(row["status"], row["error_code"]):
             return False
         retry_at = _parse(row["next_retry_at"])
         if retry_at is not None:

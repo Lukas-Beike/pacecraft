@@ -19,6 +19,7 @@ from typing import Any, Final
 from backend.canonical.garmin_payload import ACTIVITY_RATINGS_SECTION
 from backend.canonical.section_items import answer_days, record_day
 from backend.canonical.vocabulary import GARMIN_ID
+from backend.providers.garmin_capability import RATE_LIMITED, capability_failure_class
 from backend.providers.garmin_fields import (
     GARMIN_ACTIVE_KCAL_ALIASES,
     GARMIN_DATE_ALIASES,
@@ -688,7 +689,11 @@ def _add_error(
     warn: WarningLogger | None,
 ) -> None:
     message = redact(str(exc))[:500]
-    payload["errors"].append({"source": source, "message": message})
+    entry = {"source": source, "message": message}
+    # A rate limit (HTTP 429) is named, so the refresh waits instead of asking for the athlete (#4735).
+    if capability_failure_class(exc) == RATE_LIMITED:
+        entry["error_code"] = RATE_LIMITED
+    payload["errors"].append(entry)
     if warn:
         warn(source, message, exc)
 

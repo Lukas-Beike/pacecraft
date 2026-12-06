@@ -15,6 +15,7 @@ from backend.db import garmin_store
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
 from backend.observability import Redactor
+from backend.providers import garmin as garmin_provider
 from backend.providers.garmin_capability import WELLNESS_BACKFILL_PREFIX
 from backend.providers.garmin_wellness_history import (
     WellnessSourcePaused,
@@ -527,9 +528,33 @@ class GarminSyncStateServiceTests(unittest.TestCase):
                     self.assertEqual(self.service.capability_state(source), {})
                     self.assertIsNone(self._get(f"garmin_capability_{source}"))
 
-    def test_rate_limited_not_found_and_unsupported_failures_pause(self):
+    def test_a_rate_limit_pauses_at_once_and_backs_off(self):
+        # #4735: Garmin limits the account, so the first limit waits 15 minutes, the second an
+        # hour, the third a day; the end is remembered for the refresh's message.
+        limited = AppError(429, "synthetic", reason="rate_limited")
+        self.assertIsNone(self.service.rate_limit_until())
+        for wait in (timedelta(minutes=15), timedelta(hours=1), timedelta(hours=24)):
+            self._record("activities", limited)
+            self.assertFalse(self.service.capability_allowed("activities"))
+            self.assertEqual(self.service.rate_limit_until(), self.now + wait)
+        self.now += timedelta(hours=24, seconds=1)
+        self.assertTrue(self.service.capability_allowed("activities"))
+        self.assertIsNone(self.service.rate_limit_until())
+        # A new key, login or reconnect clears it with the pauses.
+        self._record("activities", limited)
+        self.service.clear_capability_state()
+        self.assertIsNone(self.service.rate_limit_until())
+
+    def test_a_backfill_rate_limit_does_not_hold_the_regular_sync(self):
+        limited = AppError(429, "synthetic", reason="rate_limited")
+        self._record(WELLNESS_BACKFILL_PREFIX + "sleep", limited)
+        self.assertIsNone(self.service.rate_limit_until())
+        self.assertTrue(
+            self.service.capability_allowed(WELLNESS_BACKFILL_PREFIX + "sleep")
+        )
+
+    def test_not_found_and_unsupported_failures_pause_after_three(self):
         cases = {
-            "activities": AppError(429, "synthetic", reason="rate_limited"),
             "sleep": ProviderHTTPError("garmin", "http", 404),
             "hrv": NotImplementedError("Unsupported Garmin hrv range"),
         }
@@ -578,7 +603,7 @@ class GarminSyncStateServiceTests(unittest.TestCase):
         self.assertEqual(self.service.last_rate_limit(), self.now)
 
     def test_one_failure_after_an_expired_pause_does_not_pause_again(self):
-        limited = AppError(429, "synthetic", reason="rate_limited")
+        limited = ProviderHTTPError("garmin", "http", 404)
         self._record("sleep", limited, 3)
         self.assertFalse(self.service.capability_allowed("sleep"))
 
@@ -792,6 +817,37 @@ class GarminSyncStateServiceTests(unittest.TestCase):
         )
         self.assertIsNone(self._get("sync_garmin_last_success_at"))
 
+    def test_a_partial_payload_a_rate_limit_cut_short_names_the_code(self):
+        # #4735: the result says so, so the refresh waits; another partial run says nothing.
+        def run(errors):
+            return self.service.persist_payload(
+                {
+                    "synced_at": UTC_NOW,
+                    "errors": errors,
+                    "activities": [],
+                    "provider_sync": {
+                        "pagination": {"activities": {"complete": False}}
+                    },
+                },
+                date(2026, 8, 1),
+                date(2026, 9, 20),
+                source="fixture",
+            )
+
+        self.assertNotIn("error_code", run([{"source": "sleep", "message": "x"}]))
+        self._record("activities", AppError(429, "synthetic", reason="rate_limited"))
+        limited = run([])
+        self.assertEqual(limited["status"], "partial")
+        self.assertEqual(limited["error_code"], "rate_limited")
+        self.assertEqual(
+            limited["error_detail"], "Garmin bremst Abrufe gerade (zu viele Anfragen)."
+        )
+        # The wait the first limit sets: 15 minutes.
+        self.assertEqual(limited["retry_after_seconds"], 900)
+        # Once the wait is over, a partial run says nothing of it.
+        self.now += timedelta(minutes=16)
+        self.assertNotIn("error_code", run([]))
+
     def test_current_refresh_marks_success_timestamp(self):
         payload = {
             "synced_at": UTC_NOW,
@@ -854,6 +910,40 @@ class GarminSyncStateServiceTests(unittest.TestCase):
         self.assertIsNone(self._get("sync_garmin_last_success_at"))
         self.assertIsNone(self.sync_state.cursor("garmin", "data")["cursor"])
         self.assertIsNone(self.sync_state.cursor("garmin", "historical")["cursor"])
+
+
+class GarminErrorEntryTests(unittest.TestCase):
+    def test_a_rate_limited_read_names_its_code_and_others_do_not(self):
+        # #4735: the HTTP 429 is found through the cause chain external_call leaves.
+        def failed(error):
+            payload = {"errors": []}
+            garmin_provider._add_error(
+                payload, "activities", error, lambda text: text, None
+            )
+            return payload["errors"][0]
+
+        limited = AppError(502, "Garmin failed")
+        limited.__cause__ = ProviderHTTPError("garmin", "rate_limited", 429)
+        self.assertEqual(
+            failed(limited),
+            {
+                "source": "activities",
+                "message": "Garmin failed",
+                "error_code": "rate_limited",
+            },
+        )
+        self.assertEqual(
+            failed(AppError(429, "Slow down")),
+            {
+                "source": "activities",
+                "message": "Slow down",
+                "error_code": "rate_limited",
+            },
+        )
+        self.assertEqual(
+            failed(AppError(500, "Boom")),
+            {"source": "activities", "message": "Boom"},
+        )
 
 
 if __name__ == "__main__":

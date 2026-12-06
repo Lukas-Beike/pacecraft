@@ -272,6 +272,18 @@ const PROVIDER_FRESHNESS_ERRORS = {
 };
 
 
+// Pure: what the athlete reads while a provider's rate limit holds the reads, and when the app tries
+// again (#4735): "Garmin bremst Abrufe gerade (zu viele Anfragen) – nächster Versuch um 15:42."
+function rateLimitedLine(label, until, { timeZone, now = Date.now() } = {}) {
+  const base = `${label || "Der Anbieter"} bremst Abrufe gerade (zu viele Anfragen)`;
+  const when = Number.isFinite(Date.parse(until)) ? new Date(until) : null;
+  if (!when) return `${base}.`;
+  const sameDay = AppFormat.date(when, { timeZone }) === AppFormat.date(new Date(now), { timeZone });
+  const next = sameDay ? "um " + AppFormat.time(when, { timeZone }) : AppFormat.dateTime(when, { timeZone });
+  return `${base} – nächster Versuch ${next}.`;
+}
+
+
 // Provider ids and labels come from the bootstrap JSON, never from literals here.
 function providerIds() {
   return state.data?.provider_ids || {};
@@ -507,7 +519,8 @@ function renderProviderFreshness(data) {
     if (entry.error_code) {
       const error = document.createElement("span");
       error.className = "error";
-      error.textContent = PROVIDER_FRESHNESS_ERRORS[entry.error_code] || "Providerfehler";
+      // The next attempt stands in the line above it, so the rate limit names only the reason (#4735).
+      error.textContent = entry.error_code === "rate_limited" ? rateLimitedLine(entry.label, null) : PROVIDER_FRESHNESS_ERRORS[entry.error_code] || "Providerfehler";
       item.append(error);
     }
     if (entry.read_only && entry.configured && ["error", "stale"].includes(entry.state)) {

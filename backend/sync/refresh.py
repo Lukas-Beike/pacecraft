@@ -28,6 +28,16 @@ _NO_RETRY_CODES = frozenset(
 # The status a full resync gate rejection records: the provider is deliberately
 # held, which is not a provider error.
 SKIPPED_OPERATION_REASONS = frozenset({"provider_resync_running"})
+# A partial run a provider rate limit cut short: it waits like a failed one (#4735).
+RATE_LIMITED_CODE = "rate_limited"
+
+
+def waits_for_retry(status: Any, error_code: Any) -> bool:
+    """Whether a refresh outcome schedules the next automatic attempt: a failed
+    run, or a partial one a rate limit cut short."""
+    return status == "error" or (
+        status == "partial" and error_code == RATE_LIMITED_CODE
+    )
 
 
 def sync_job_error_class(error: BaseException) -> str:
@@ -83,13 +93,12 @@ def retry_at(
             # A hold or lock contention is no outcome: it neither ends nor adds
             # to the failure streak of the runs around it.
             continue
-        if row["status"] in {"success", "partial"}:
+        if waits_for_retry(row["status"], row["error_code"]):
+            if row["error_code"] in _NO_RETRY_CODES:
+                return None
+            failures += 1
+        elif row["status"] in {"success", "partial"}:
             break
-        if row["status"] != "error":
-            continue
-        if row["error_code"] in _NO_RETRY_CODES:
-            return None
-        failures += 1
     if not failures:
         return None
     delay = min(base_seconds * (2 ** min(failures - 1, 5)), max_seconds)
@@ -148,7 +157,7 @@ def finish_refresh_record(
             max_seconds=max_seconds,
             retry_after_seconds=retry_after_seconds,
         )
-        if status == "error"
+        if waits_for_retry(status, error_code)
         else None
     )
     db.execute(

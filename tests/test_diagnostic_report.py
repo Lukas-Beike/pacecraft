@@ -175,7 +175,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 redactor=self.redactor,
                 provider_freshness=self.freshness,
                 profile=self.profile,
-                garmin_sync_state=SimpleNamespace(core_error_entries=list),
+                garmin_sync_state=SimpleNamespace(
+                    core_error_entries=list, error_entries=list
+                ),
                 external_calendar_sync=SimpleNamespace(running=lambda: False),
                 external_calendar_reader=self.calendar_reader,
                 morning_checkin=SimpleNamespace(state=lambda: {"status": "waiting"}),
@@ -236,6 +238,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "sync",
                 "garmin",
                 "provider_freshness",
+                "garmin_errors",
                 "external_calendar",
                 "morning_checkin",
                 "database",

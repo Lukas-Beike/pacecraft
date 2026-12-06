@@ -16,6 +16,14 @@ GARMIN_CAPABILITY_KEY_PREFIX: Final = "garmin_capability_"
 # backfill pauses a day from it (#2220). Not a pause itself, so it survives a
 # new key or login.
 GARMIN_LAST_RATE_LIMIT_KEY: Final = "garmin_last_rate_limit_at"
+# Until when a rate limit keeps every Garmin read of the sync waiting (#4735). Under the
+# capability prefix, so a new key, a login or a reconnect clears it with the pauses.
+GARMIN_RATE_LIMIT_UNTIL_KEY: Final = (
+    f"{GARMIN_CAPABILITY_KEY_PREFIX}_rate_limited_until"
+)
+# The wait after the first, the second and every further rate limit in a row: Garmin
+# limits the account, so one more call would only extend it.
+RATE_LIMIT_BACKOFF_SECONDS: Final = (15 * 60, 60 * 60, 24 * 60 * 60)
 # Prefix of the source name the wellness history backfill pauses under.
 WELLNESS_BACKFILL_PREFIX: Final = "wellness_backfill_"
 

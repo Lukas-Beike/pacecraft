@@ -11,6 +11,7 @@ from backend.sync.observation import (
     operation_error_code,
     operation_result_count,
     operation_trigger,
+    partial_error_code,
     refresh_status,
 )
 
@@ -73,6 +74,29 @@ class SyncOperationObserverTests(unittest.TestCase):
             ["operation_started", "operation_count", "operation_completed"],
         )
         self.assertEqual(logger.records[1][2]["context"]["count"], 4)
+
+    def test_a_partial_run_a_rate_limit_cut_short_records_its_code(self):
+        # #4735: only a partial result that names the rate limit carries the code.
+        observer, tracker, _ = self.make_observer()
+
+        with observer.observe("garmin", "data", "background") as scope:
+            scope.result = {
+                "status": "partial",
+                "error_code": "rate_limited",
+                "retry_after_seconds": 900,
+            }
+
+        tracker.finish.assert_called_once_with(
+            "refresh-1",
+            "partial",
+            "complete",
+            error_code="rate_limited",
+            retry_after_seconds=900,
+        )
+        self.assertEqual(
+            partial_error_code({"error_code": "rate_limited"}, "success"), None
+        )
+        self.assertEqual(partial_error_code({"error_code": "x"}, "partial"), None)
 
     def test_lock_contention_records_a_skipped_row_not_a_success(self):
         observer, tracker, _ = self.make_observer()

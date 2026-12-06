@@ -57,6 +57,31 @@ test("waits for a queued job and reports partial completion after reloading", as
   assert.equal(c.status.textContent, "Teilweise aktualisiert.");
 });
 
+test("a rate limit that held a read back is named with the next attempt, never reported as done (#4735)", async () => {
+  const until = "2026-12-06T14:00:00+00:00";
+  const lines = [];
+  for (const status of ["failed", "partial"]) {
+    const c = setup({ response: { status, rate_limited_until: until } });
+    c.refresh = context.AppViewRefresh.create({
+      api: async () => ({ status, rate_limited_until: until }),
+      waitForJob: async () => ({}),
+      getRoute: () => "nutrition/diary",
+      getRequest: () => ({ path: "/api/nutrition/refresh", body: {} }),
+      reload: async (...args) => c.calls.push(["reload", ...args]),
+      button: c.button,
+      status: c.status,
+      limitLine: (value) => `Garmin bremst bis ${value}`,
+    });
+    await c.refresh();
+    lines.push([status, c.status.textContent, c.calls.some((call) => call[0] === "reload")]);
+  }
+  assert.deepEqual(lines, [["failed", `Garmin bremst bis ${until}`, false], ["partial", `Garmin bremst bis ${until}`, true]]);
+  // A complete refresh says so, whatever the limit; without a limit line the result reads as before.
+  const done = setup({ response: { status: "ok", rate_limited_until: until } });
+  await done.refresh();
+  assert.equal(done.status.textContent, "Aktualisiert.");
+});
+
 test("does not announce or reload when the route or selected request changed", async () => {
   const c = setup({ response: () => new Promise((resolve) => { c.resolve = resolve; }) });
   c.status.textContent = "";

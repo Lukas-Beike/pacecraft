@@ -69,6 +69,16 @@ test("a stale threshold becomes one warning line that points to the profile", ()
   assert.equal(many.detail, "2 Werte sind veraltet.");
 });
 
+test("a rate limit names its reason and the next attempt in plain German (#4735)", () => {
+  const { rateLimitedLine } = extractFunctions("sync-status.js", ["rateLimitedLine"], { AppFormat: require("../public/format.js") });
+  const options = { timeZone: "Europe/Berlin", now: Date.parse("2026-12-06T10:00:00Z") };
+  // The same day reads as a time; another day with its date; without a time only the reason.
+  assert.equal(rateLimitedLine("Garmin", "2026-12-06T14:42:00+00:00", options), "Garmin bremst Abrufe gerade (zu viele Anfragen) – nächster Versuch um 15:42.");
+  assert.match(rateLimitedLine("Garmin", "2026-12-07T14:42:00+00:00", options), /^Garmin bremst Abrufe gerade \(zu viele Anfragen\) – nächster Versuch 07\.12\.2026, 15:42\.$/);
+  assert.equal(rateLimitedLine("Garmin", null, options), "Garmin bremst Abrufe gerade (zu viele Anfragen).");
+  assert.equal(rateLimitedLine("", "nonsense", options), "Der Anbieter bremst Abrufe gerade (zu viele Anfragen).");
+});
+
 test("an active maintenance mode becomes a critical notice and ends with it", () => {
   const updates = [];
   const { renderSyncStatus } = extractFunctions("sync-status.js", ["renderSyncStatus", "renderMaintenanceStatus"], {

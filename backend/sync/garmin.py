@@ -33,7 +33,10 @@ from backend.providers.garmin import (
 )
 from backend.providers.garmin_capability import (
     GARMIN_LAST_RATE_LIMIT_KEY,
+    GARMIN_RATE_LIMIT_UNTIL_KEY,
+    RATE_LIMIT_BACKOFF_SECONDS,
     RATE_LIMITED,
+    WELLNESS_BACKFILL_PREFIX,
     capability_failure_class,
     capability_key,
     clear_capability_state,
@@ -61,6 +64,8 @@ from backend.sync.garmin_snapshot_writer import (
 from backend.sync.state import SyncStateRepository, last_error_key, last_sync_key
 
 GARMIN_CAPABILITY_FAILURE_LIMIT = 3
+# What a refresh the Garmin rate limit cut short tells the athlete; the card adds the next attempt (#4735).
+RATE_LIMIT_DETAIL = "Garmin bremst Abrufe gerade (zu viele Anfragen)."
 GARMIN_CAPABILITY_PAUSE_SECONDS = 24 * 60 * 60
 # SDK-only families that carry the Garmin FTP and lactate threshold, and the
 # count of syncs in a row whose reads of them failed (#1768).
@@ -1087,17 +1092,42 @@ class GarminSyncStateService:
         count = int(state.get("count") or 0) + 1
         state["count"] = count
         state["last_failed_at"] = self._utc_now()
-        if count >= GARMIN_CAPABILITY_FAILURE_LIMIT:
+        now = self._current_time()
+        # The wellness backfill keeps its own rows and never holds the regular sync.
+        regular_limit = error_class == RATE_LIMITED and not source.startswith(
+            WELLNESS_BACKFILL_PREFIX
+        )
+        if regular_limit:
+            # Garmin limits the account: the first limit already waits, so a refresh
+            # the athlete presses next does not extend it (#4735).
+            wait = RATE_LIMIT_BACKOFF_SECONDS[
+                min(count, len(RATE_LIMIT_BACKOFF_SECONDS)) - 1
+            ]
+            state["paused_until"] = (now + timedelta(seconds=wait)).isoformat()
+        elif count >= GARMIN_CAPABILITY_FAILURE_LIMIT:
             state["paused_until"] = (
-                self._current_time()
-                + timedelta(seconds=GARMIN_CAPABILITY_PAUSE_SECONDS)
+                now + timedelta(seconds=GARMIN_CAPABILITY_PAUSE_SECONDS)
             ).isoformat()
         self._set(
             capability_key(source),
             json.dumps(state, ensure_ascii=False, separators=(",", ":")),
         )
         if error_class == RATE_LIMITED:
-            self._set(GARMIN_LAST_RATE_LIMIT_KEY, self._current_time().isoformat())
+            self._set(GARMIN_LAST_RATE_LIMIT_KEY, now.isoformat())
+        if regular_limit:
+            until = datetime.fromisoformat(state["paused_until"])
+            kept = self.rate_limit_until()
+            self._set(
+                GARMIN_RATE_LIMIT_UNTIL_KEY, max(until, kept or until).isoformat()
+            )
+
+    def rate_limit_until(self) -> datetime | None:
+        """Until when a Garmin rate limit keeps the reads waiting, or None (#4735)."""
+        try:
+            until = datetime.fromisoformat(str(self._get(GARMIN_RATE_LIMIT_UNTIL_KEY)))
+        except TypeError, ValueError:
+            return None
+        return until if until > self._current_time() else None
 
     def last_rate_limit(self) -> datetime | None:
         """When Garmin last answered any call with a rate limit, or None."""
@@ -1273,7 +1303,23 @@ class GarminSyncStateService:
         }
         if source is not None:
             result["source"] = source
+        result.update(self._rate_limit_result(complete))
         return result
+
+    def _rate_limit_result(self, complete: bool) -> dict[str, Any]:
+        """A partial run a Garmin rate limit cut short (or kept from reading) is named
+        with its wait, so the card and the refresh say why and when, and the next
+        attempt waits (#4735)."""
+        until = None if complete else self.rate_limit_until()
+        if until is None:
+            return {}
+        return {
+            "error_code": RATE_LIMITED,
+            "error_detail": RATE_LIMIT_DETAIL,
+            "retry_after_seconds": max(
+                1, int((until - self._current_time()).total_seconds())
+            ),
+        }
 
 
 class GarminFixtureLoader:

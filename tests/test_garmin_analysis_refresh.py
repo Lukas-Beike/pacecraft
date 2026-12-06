@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 from contextlib import nullcontext
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
@@ -187,6 +187,7 @@ class GarminAnalysisRefreshTests(unittest.TestCase):
             },
             {"training_load_balance": True, "daily_training_status": False},
         )
+        reader.rate_limit_until.return_value = None
         manager = Mock()
         manager.unit_of_work.return_value = nullcontext(object())
         writer = Mock()
@@ -279,6 +280,33 @@ class GarminAnalysisRefreshTests(unittest.TestCase):
             writer.write_refresh.call_args.kwargs["sections"],
             {"activities": [activity]},
         )
+
+    def test_a_refresh_that_did_not_complete_names_the_rate_limit_that_holds_the_reads(
+        self,
+    ) -> None:
+        # #4735: a partial or failed read says until when Garmin limits, a complete one says nothing.
+        service, reader, _writer, _coordination = self.make_service()
+        until = datetime(2026, 12, 6, 14, 0, tzinfo=UTC)
+        reader.rate_limit_until.return_value = until
+        reader.fetch_analysis_data.side_effect = RuntimeError("Garmin limits")
+
+        failed = service.refresh_analysis(
+            "sessions", date(2026, 8, 14), date(2026, 9, 24)
+        )
+
+        self.assertEqual(failed["status"], "partial")
+        self.assertEqual(failed["rate_limited_until"], until.isoformat())
+
+        reader.fetch_analysis_data.side_effect = None
+        reader.fetch_analysis_data.return_value = (
+            {"activities": []},
+            {"activities": True},
+        )
+        done = service.refresh_analysis(
+            "sessions", date(2026, 8, 14), date(2026, 9, 24)
+        )
+        self.assertEqual(done["status"], "ok")
+        self.assertNotIn("rate_limited_until", done)
 
     def test_refresh_rejects_ranges_over_ninety_days(self) -> None:
         service, reader, writer, _coordination = self.make_service()

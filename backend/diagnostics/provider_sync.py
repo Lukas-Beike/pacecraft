@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Final
 
 from backend.canonical.vocabulary import GARMIN_ID, INTERVALS_ID, WAHOO_ID
@@ -9,6 +10,27 @@ from backend.sync.jobs import last_completed_jobs
 
 _INPUT_PROVIDERS: Final = (GARMIN_ID, WAHOO_ID)
 _PLAN_PUSH: Final = "plan_push"
+_WORD: Final = re.compile(r"[a-z][a-z0-9_]{0,39}")
+
+
+def summarize_garmin_errors(entries: Any) -> dict[str, Any]:
+    """The stored Garmin error entries of the last sync by source and by code,
+    counts only: never the message text (#4735). A name outside the known
+    word shape counts as ``other``."""
+    by_source: dict[str, int] = {}
+    by_code: dict[str, int] = {}
+    kept = [entry for entry in entries or () if isinstance(entry, dict)]
+    for entry in kept:
+        source = _word(entry.get("source"))
+        by_source[source] = by_source.get(source, 0) + 1
+        code = _word(entry.get("error_code") or "unclassified")
+        by_code[code] = by_code.get(code, 0) + 1
+    return {"total": len(kept), "by_source": by_source, "by_code": by_code}
+
+
+def _word(value: Any) -> str:
+    text = str(value or "")
+    return text if _WORD.fullmatch(text) else "other"
 
 
 def summarize_provider_sync(db: Any) -> dict[str, dict[str, str | None]]:

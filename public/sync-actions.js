@@ -39,8 +39,18 @@ function syncGarmin() {
     $("#garminSyncDays")?.removeAttribute?.("data-dirty");
     const days = $("#garminSyncDays")?.value || state.data?.sync_settings?.garmin_days || 84;
     const job = await runSyncJob("/api/garmin/sync", JSON.stringify({ days }), "Garmin-Synchronisierung fehlgeschlagen.");
+    // A rate limit that cut the run short is named with the next attempt, never reported as synced (#4735).
+    if (job.status === "partial" && job.error_class === "rate_limited") return await garminRateLimitLine();
     return `Garmin ${partially(job)}synchronisiert`;
   }, { lock: { garmin: true }, busyText: "Garmin wird synchronisiert…", idleText: "Garmin synchronisieren", invalidate: true });
+}
+
+// The retry time stands in the freshness the app reads next; the line follows it.
+async function garminRateLimitLine() {
+  await load();
+  const garmin = providerIds().garmin;
+  const entry = (state.data?.provider_freshness || []).find((item) => item.provider === garmin && item.error_code === "rate_limited" && item.next_retry_at);
+  return rateLimitedLine(coachProviderLabel(garmin), entry?.next_retry_at, { timeZone: state.data?.profile?.timezone });
 }
 
 function syncExternalCalendar() {
