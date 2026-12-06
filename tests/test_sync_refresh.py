@@ -173,38 +173,20 @@ class SyncRefreshTests(unittest.TestCase):
         # Three failures before the success; the skipped rows count for nothing.
         self.assertEqual(retry, "2026-01-01T00:00:40+00:00")
 
-    def test_a_partial_run_a_rate_limit_cut_short_waits_and_backs_off(self):
-        # #4735: it schedules the next attempt like a failed run, and repeats lengthen the wait.
-        now = datetime(2026, 1, 1, tzinfo=UTC)
-        limited = {"status": "partial", "error_code": "rate_limited"}
-        arguments = {
-            "current_error_code": "rate_limited",
-            "now": now,
-            "base_seconds": 10,
-            "max_seconds": 1000,
-        }
-        self.assertEqual(retry_at([], **arguments), "2026-01-01T00:00:10+00:00")
-        self.assertEqual(
-            retry_at(
-                [limited, limited, {"status": "success", "error_code": None}],
-                **arguments,
-            ),
-            # This run and two before it: three in a row.
-            "2026-01-01T00:00:40+00:00",
-        )
-        # Any other partial run ends the streak, as a success does.
-        self.assertEqual(
-            retry_at([{"status": "partial", "error_code": None}, limited], **arguments),
-            "2026-01-01T00:00:10+00:00",
-        )
-
-    def test_tracker_stores_the_retry_of_a_rate_limited_partial_run_only(self):
+    def test_tracker_stores_the_named_wait_of_a_rate_limited_partial_run_only(self):
+        # #4735: the wait the limit names, alone (runs pressed meanwhile add none), at least the
+        # base and at most a day; another partial run stores no retry.
         now = [datetime(2026, 1, 1, tzinfo=UTC)]
         manager, _, tracker = self.make_tracker(now)
-        limited = tracker.start("garmin", "data", "op-1", "background")
-        tracker.finish(limited, "partial", "complete", error_code="rate_limited")
-        plain = tracker.start("garmin", "data", "op-2", "background")
-        now[0] += timedelta(minutes=1)
+        waits = {"unnamed": None, "named": 3600, "long": 10 * 24 * 3600}
+        ids = {}
+        for index, (name, wait) in enumerate(waits.items()):
+            ids[name] = tracker.start("garmin", "data", f"op-{index}", "background")
+            extra = {} if wait is None else {"retry_after_seconds": wait}
+            tracker.finish(
+                ids[name], "partial", "complete", error_code="rate_limited", **extra
+            )
+        plain = tracker.start("garmin", "data", "op-plain", "background")
         tracker.finish(plain, "partial", "complete")
         stored = {
             row[0]: row[1]
@@ -212,7 +194,9 @@ class SyncRefreshTests(unittest.TestCase):
                 "SELECT id, next_retry_at FROM provider_refresh_history"
             )
         }
-        self.assertEqual(stored[limited], "2026-01-01T00:15:00+00:00")
+        self.assertEqual(stored[ids["unnamed"]], "2026-01-01T00:15:00+00:00")
+        self.assertEqual(stored[ids["named"]], "2026-01-01T01:00:00+00:00")
+        self.assertEqual(stored[ids["long"]], "2026-01-02T00:00:00+00:00")
         self.assertIsNone(stored[plain])
 
     def test_refresh_records_use_caller_owned_connection(self):

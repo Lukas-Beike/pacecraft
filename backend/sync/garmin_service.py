@@ -468,9 +468,10 @@ class GarminRemoteReader:
             raise RuntimeError("Garmin activity detail batch produced no payload.")
         return item[1]
 
-    def rate_limit_until(self) -> datetime | None:
-        """Until when a Garmin rate limit keeps the reads waiting, or None (#4735)."""
-        return self._state_service.rate_limit_until()
+    def rate_limit_until(self, sources: Sequence[str] | None = None) -> datetime | None:
+        """Until when a Garmin rate limit keeps the reads (of ``sources``) waiting,
+        or None (#4735)."""
+        return self._state_service.rate_limit_until(sources)
 
     def fetch_nutrition_data(
         self, source: str, start: date, end: date
@@ -898,9 +899,14 @@ class GarminTargetedRefreshService:
     def _with_rate_limit(self, result: dict[str, Any]) -> dict[str, Any]:
         """A refresh that did not complete names the Garmin rate limit that holds
         the reads, with its end, so the view says why and when (#4735)."""
-        until = (
-            None if result.get("status") == "ok" else self._reader.rate_limit_until()
-        )
+        if result.get("status") == "ok":
+            return result
+        # Only the sources that stayed incomplete count; a read that failed outright
+        # names none, so the account-wide limit stands for it.
+        incomplete = [
+            name for name, done in (result.get("sources") or {}).items() if not done
+        ]
+        until = self._reader.rate_limit_until(incomplete or None)
         if until is None:
             return result
         return {**result, "rate_limited_until": until.isoformat()}

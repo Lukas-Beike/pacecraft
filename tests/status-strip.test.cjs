@@ -79,6 +79,15 @@ test("a rate limit names its reason and the next attempt in plain German (#4735)
   assert.equal(rateLimitedLine("", "nonsense", options), "Der Anbieter bremst Abrufe gerade (zu viele Anfragen).");
 });
 
+test("a rate limit never raises the manual-attention banner, a rejected login does (#4735)", () => {
+  const { providerRequiresManualAttention } = extractFunctions("sync-status.js", ["NON_RETRYABLE_PROVIDER_ERRORS", "TRANSIENT_LOCAL_PROVIDER_ERRORS", "providerErrorIsNonRetryable", "providerRequiresManualAttention"]);
+  const entry = { configured: true, state: "partial" };
+  assert.equal(providerRequiresManualAttention({ ...entry, error_code: "provider_error" }), true);
+  assert.equal(providerRequiresManualAttention({ ...entry, error_code: "rate_limited" }), false);
+  assert.equal(providerRequiresManualAttention({ ...entry, state: "error", error_code: "rate_limited" }), false);
+  assert.equal(providerRequiresManualAttention({ ...entry, state: "error", error_code: "auth_required" }), true);
+});
+
 test("an active maintenance mode becomes a critical notice and ends with it", () => {
   const updates = [];
   const { renderSyncStatus } = extractFunctions("sync-status.js", ["renderSyncStatus", "renderMaintenanceStatus"], {

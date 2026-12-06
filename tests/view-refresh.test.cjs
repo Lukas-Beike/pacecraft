@@ -78,6 +78,16 @@ test("a rate limit that held a read back is named with the next attempt, never r
   assert.deepEqual(lines, [["failed", `Garmin bremst bis ${until}`, false], ["partial", `Garmin bremst bis ${until}`, true]]);
   // A complete refresh says so, whatever the limit; without a limit line the result reads as before.
   const done = setup({ response: { status: "ok", rate_limited_until: until } });
+  done.refresh = context.AppViewRefresh.create({
+    api: async () => ({ status: "ok", rate_limited_until: until }),
+    waitForJob: async () => ({}),
+    getRoute: () => "nutrition/diary",
+    getRequest: () => ({ path: "/api/nutrition/refresh", body: {} }),
+    reload: async () => {},
+    button: done.button,
+    status: done.status,
+    limitLine: (value) => `Garmin bremst bis ${value}`,
+  });
   await done.refresh();
   assert.equal(done.status.textContent, "Aktualisiert.");
 });

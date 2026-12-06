@@ -1014,6 +1014,19 @@ def collection_complete(payload: dict[str, Any]) -> bool:
     )
 
 
+def _parse_time(stamp: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(stamp))
+    except TypeError, ValueError:
+        return None
+
+
+def _recent(stamp: Any, now: datetime) -> bool:
+    """Whether a stored failure time lies within two days of ``now``."""
+    parsed = _parse_time(stamp)
+    return parsed is not None and now - parsed <= timedelta(days=2)
+
+
 class GarminSyncStateService:
     """Persist Garmin sync state without depending on application globals."""
 
@@ -1064,7 +1077,42 @@ class GarminSyncStateService:
             value = json.loads(self._get(capability_key(source)) or "{}")
         except TypeError, ValueError:
             value = {}
-        return value if isinstance(value, dict) else {}
+        if not isinstance(value, dict):
+            return {}
+        if self._is_legacy_rate_limit(source, value):
+            return self._migrate_legacy_rate_limit(source, value)
+        return value
+
+    @staticmethod
+    def _is_legacy_rate_limit(source: str, state: dict[str, Any]) -> bool:
+        """A rate-limit state the old rule wrote (three failures, a pause of 24 hours)
+        carries no ``ladder`` mark; the wellness backfill keeps the old rule."""
+        return (
+            state.get("error_class") == RATE_LIMITED
+            and "ladder" not in state
+            and not source.startswith(WELLNESS_BACKFILL_PREFIX)
+        )
+
+    def _migrate_legacy_rate_limit(
+        self, source: str, state: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Map an old 24-hour rate-limit pause onto the ladder (#4735): one last
+        failed longer than 15 minutes ago is released, so the source is read once
+        after the update; a younger one becomes the first step."""
+        failed = _parse_time(state.get("last_failed_at"))
+        if failed is None or self._current_time() - failed > timedelta(
+            seconds=RATE_LIMIT_BACKOFF_SECONDS[0]
+        ):
+            self._set(capability_key(source), "")
+            return {}
+        until = failed + timedelta(seconds=RATE_LIMIT_BACKOFF_SECONDS[0])
+        migrated = {**state, "count": 1, "paused_until": until.isoformat(), "ladder": 1}
+        self._set(
+            capability_key(source),
+            json.dumps(migrated, ensure_ascii=False, separators=(",", ":")),
+        )
+        self._extend_rate_limit(until)
+        return migrated
 
     def capability_allowed(self, source: str) -> bool:
         state = self.capability_state(source)
@@ -1085,19 +1133,23 @@ class GarminSyncStateService:
         error_class = capability_failure_class(error)
         if error_class is None:
             return
-        state = self.capability_state(source)
-        expired = bool(state.get("paused_until")) and self.capability_allowed(source)
-        if expired or state.get("error_class") != error_class:
-            state = {"error_class": error_class, "count": 0}
-        count = int(state.get("count") or 0) + 1
-        state["count"] = count
-        state["last_failed_at"] = self._utc_now()
         now = self._current_time()
         # The wellness backfill keeps its own rows and never holds the regular sync.
         regular_limit = error_class == RATE_LIMITED and not source.startswith(
             WELLNESS_BACKFILL_PREFIX
         )
+        state = self.capability_state(source)
+        expired = bool(state.get("paused_until")) and self.capability_allowed(source)
+        # A rate limit's streak outlives its pause (a read can only fail again once the
+        # pause is over), so the waits grow; a success clears it (#4735).
+        kept = regular_limit and _recent(state.get("last_failed_at"), now)
+        if (expired and not kept) or state.get("error_class") != error_class:
+            state = {"error_class": error_class, "count": 0}
+        count = int(state.get("count") or 0) + 1
+        state["count"] = count
+        state["last_failed_at"] = self._utc_now()
         if regular_limit:
+            state["ladder"] = 1
             # Garmin limits the account: the first limit already waits, so a refresh
             # the athlete presses next does not extend it (#4735).
             wait = RATE_LIMIT_BACKOFF_SECONDS[
@@ -1115,19 +1167,36 @@ class GarminSyncStateService:
         if error_class == RATE_LIMITED:
             self._set(GARMIN_LAST_RATE_LIMIT_KEY, now.isoformat())
         if regular_limit:
-            until = datetime.fromisoformat(state["paused_until"])
-            kept = self.rate_limit_until()
-            self._set(
-                GARMIN_RATE_LIMIT_UNTIL_KEY, max(until, kept or until).isoformat()
-            )
+            self._extend_rate_limit(datetime.fromisoformat(state["paused_until"]))
 
-    def rate_limit_until(self) -> datetime | None:
-        """Until when a Garmin rate limit keeps the reads waiting, or None (#4735)."""
-        try:
-            until = datetime.fromisoformat(str(self._get(GARMIN_RATE_LIMIT_UNTIL_KEY)))
-        except TypeError, ValueError:
-            return None
-        return until if until > self._current_time() else None
+    def _extend_rate_limit(self, until: datetime) -> None:
+        held = self.rate_limit_until()
+        self._set(GARMIN_RATE_LIMIT_UNTIL_KEY, max(until, held or until).isoformat())
+
+    def rate_limit_until(self, sources: Iterable[str] | None = None) -> datetime | None:
+        """Until when a Garmin rate limit keeps the reads waiting, or None (#4735).
+
+        Without ``sources`` the account-wide end; with them only the end of the
+        pauses a rate limit set on these sources, so a run that is incomplete for
+        another reason is not named after a limit it did not meet.
+        """
+        if sources is None:
+            stamps = [self._get(GARMIN_RATE_LIMIT_UNTIL_KEY)]
+        else:
+            stamps = [
+                state.get("paused_until")
+                for state in map(self.capability_state, set(sources))
+                if state.get("error_class") == RATE_LIMITED
+            ]
+        now = self._current_time()
+        ends = []
+        for stamp in stamps:
+            try:
+                ends.append(datetime.fromisoformat(str(stamp)))
+            except ValueError:
+                continue
+        future = [end for end in ends if end > now]
+        return max(future) if future else None
 
     def last_rate_limit(self) -> datetime | None:
         """When Garmin last answered any call with a rate limit, or None."""
@@ -1254,6 +1323,7 @@ class GarminSyncStateService:
     ) -> dict[str, Any]:
         synced_at = payload["synced_at"]
         complete = collection_complete(payload)
+        limited = self._rate_limit_result(payload, complete)
         # Canonical rows and the Garmin state commit together; cursors come later.
         with self._database_manager.unit_of_work() as db:
             counters = self._snapshot_writer.write(
@@ -1266,8 +1336,7 @@ class GarminSyncStateService:
             # only the gear's sync freshness.
             self._sync_equipment(payload)
         self._set(last_sync_key(GARMIN_ID), synced_at)
-        if end_date is None:
-            self._daily_sync_marker_service.mark(GARMIN_ID)
+        self._mark_daily(end_date, limited)
         self._set(
             last_error_key(GARMIN_ID),
             ""
@@ -1303,22 +1372,43 @@ class GarminSyncStateService:
         }
         if source is not None:
             result["source"] = source
-        result.update(self._rate_limit_result(complete))
+        result.update(limited)
         return result
 
-    def _rate_limit_result(self, complete: bool) -> dict[str, Any]:
+    def _mark_daily(self, end_date: date | None, limited: dict[str, Any]) -> None:
+        """A run a rate limit cut short is no success of the day: it is due again
+        once the wait is over (#4735)."""
+        if end_date is None and not limited:
+            self._daily_sync_marker_service.mark(GARMIN_ID)
+
+    def _rate_limit_result(
+        self, payload: dict[str, Any], complete: bool
+    ) -> dict[str, Any]:
         """A partial run a Garmin rate limit cut short (or kept from reading) is named
         with its wait, so the card and the refresh say why and when, and the next
-        attempt waits (#4735)."""
-        until = None if complete else self.rate_limit_until()
-        if until is None:
+        attempt waits (#4735). The run's own evidence names it: an error entry with
+        the code, or a source paused by a rate limit; any other partial run is not."""
+        if complete:
             return {}
+        stats = (payload.get("provider_sync") or {}).get("pagination") or {}
+        paused = [name for name, item in stats.items() if (item or {}).get("paused")]
+        named = [
+            str(entry.get("source"))
+            for entry in payload.get("errors") or ()
+            if isinstance(entry, dict) and entry.get("error_code") == RATE_LIMITED
+        ]
+        until = self.rate_limit_until([*paused, *named])
+        if until is None and not named:
+            return {}
+        wait = (
+            int((until - self._current_time()).total_seconds())
+            if until
+            else RATE_LIMIT_BACKOFF_SECONDS[0]
+        )
         return {
             "error_code": RATE_LIMITED,
             "error_detail": RATE_LIMIT_DETAIL,
-            "retry_after_seconds": max(
-                1, int((until - self._current_time()).total_seconds())
-            ),
+            "retry_after_seconds": max(1, wait),
         }
 
 

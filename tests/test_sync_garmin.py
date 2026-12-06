@@ -533,17 +533,76 @@ class GarminSyncStateServiceTests(unittest.TestCase):
         # hour, the third a day; the end is remembered for the refresh's message.
         limited = AppError(429, "synthetic", reason="rate_limited")
         self.assertIsNone(self.service.rate_limit_until())
+        # A read can only fail again once its pause is over: the streak outlives the pause.
         for wait in (timedelta(minutes=15), timedelta(hours=1), timedelta(hours=24)):
             self._record("activities", limited)
             self.assertFalse(self.service.capability_allowed("activities"))
             self.assertEqual(self.service.rate_limit_until(), self.now + wait)
-        self.now += timedelta(hours=24, seconds=1)
-        self.assertTrue(self.service.capability_allowed("activities"))
+            self.assertEqual(
+                self.service.rate_limit_until(["activities", "sleep"]), self.now + wait
+            )
+            self.assertIsNone(self.service.rate_limit_until(["sleep"]))
+            self.now += wait + timedelta(seconds=1)
+            self.assertTrue(self.service.capability_allowed("activities"))
         self.assertIsNone(self.service.rate_limit_until())
-        # A new key, login or reconnect clears it with the pauses.
+        # A success clears the streak: the next limit starts at 15 minutes again.
+        self.service.record_capability_success("activities")
         self._record("activities", limited)
+        self.assertEqual(
+            self.service.rate_limit_until(), self.now + timedelta(minutes=15)
+        )
+        # A new key, login or reconnect clears it with the pauses.
         self.service.clear_capability_state()
         self.assertIsNone(self.service.rate_limit_until())
+        # An old streak does not carry on: two days later it starts again.
+        self._record("activities", limited)
+        self.now += timedelta(days=3)
+        self._record("activities", limited)
+        self.assertEqual(
+            self.service.rate_limit_until(), self.now + timedelta(minutes=15)
+        )
+
+    def test_an_old_24_hour_rate_limit_pause_is_mapped_onto_the_ladder(self):
+        # #4735: three failures and a pause of a day, as the old rule stored them.
+        def legacy(source, failed_ago, error_class="rate_limited"):
+            failed = self.now - failed_ago
+            self.service._set(
+                f"garmin_capability_{source}",
+                json.dumps(
+                    {
+                        "error_class": error_class,
+                        "count": 3,
+                        "last_failed_at": failed.isoformat(),
+                        "paused_until": (failed + timedelta(hours=24)).isoformat(),
+                    }
+                ),
+            )
+
+        # Older than 15 minutes: released, so the source is read once after the update.
+        legacy("activities", timedelta(hours=4, minutes=40))
+        self.assertTrue(self.service.capability_allowed("activities"))
+        self.assertEqual(self.service.capability_state("activities"), {})
+        self.assertIsNone(self.service.rate_limit_until())
+        # The next limit starts at the first step again.
+        self._record("activities", AppError(429, "synthetic", reason="rate_limited"))
+        self.assertEqual(
+            self.service.rate_limit_until(), self.now + timedelta(minutes=15)
+        )
+        self.service.record_capability_success("activities")
+        # Younger: the first step, ending 15 minutes after its failure.
+        legacy("sleep", timedelta(minutes=5))
+        self.assertFalse(self.service.capability_allowed("sleep"))
+        state = self.service.capability_state("sleep")
+        self.assertEqual((state["count"], state["ladder"]), (1, 1))
+        self.assertEqual(
+            self.service.rate_limit_until(["sleep"]), self.now + timedelta(minutes=10)
+        )
+        # Other classes and the wellness backfill keep the old rule.
+        legacy("hrv", timedelta(hours=5), "not_found")
+        self.assertFalse(self.service.capability_allowed("hrv"))
+        backfill = WELLNESS_BACKFILL_PREFIX + "sleep"
+        legacy(backfill, timedelta(hours=5))
+        self.assertFalse(self.service.capability_allowed(backfill))
 
     def test_a_backfill_rate_limit_does_not_hold_the_regular_sync(self):
         limited = AppError(429, "synthetic", reason="rate_limited")
@@ -819,14 +878,14 @@ class GarminSyncStateServiceTests(unittest.TestCase):
 
     def test_a_partial_payload_a_rate_limit_cut_short_names_the_code(self):
         # #4735: the result says so, so the refresh waits; another partial run says nothing.
-        def run(errors):
+        def run(errors, **stats):
             return self.service.persist_payload(
                 {
                     "synced_at": UTC_NOW,
                     "errors": errors,
                     "activities": [],
                     "provider_sync": {
-                        "pagination": {"activities": {"complete": False}}
+                        "pagination": {"activities": {"complete": False, **stats}}
                     },
                 },
                 date(2026, 8, 1),
@@ -834,9 +893,11 @@ class GarminSyncStateServiceTests(unittest.TestCase):
                 source="fixture",
             )
 
+        # The run's own evidence names it, not a limit that happens to be active elsewhere.
+        self._record("body_push", AppError(429, "synthetic", reason="rate_limited"))
         self.assertNotIn("error_code", run([{"source": "sleep", "message": "x"}]))
         self._record("activities", AppError(429, "synthetic", reason="rate_limited"))
-        limited = run([])
+        limited = run([], paused=True)
         self.assertEqual(limited["status"], "partial")
         self.assertEqual(limited["error_code"], "rate_limited")
         self.assertEqual(
@@ -844,9 +905,14 @@ class GarminSyncStateServiceTests(unittest.TestCase):
         )
         # The wait the first limit sets: 15 minutes.
         self.assertEqual(limited["retry_after_seconds"], 900)
-        # Once the wait is over, a partial run says nothing of it.
+        # A source without a pause that failed with the code is named too, at the first wait.
+        named = run(
+            [{"source": "daily_stats", "message": "x", "error_code": "rate_limited"}]
+        )
+        self.assertEqual(named["error_code"], "rate_limited")
+        # Once the wait is over, a run that only found the source paused says nothing of it.
         self.now += timedelta(minutes=16)
-        self.assertNotIn("error_code", run([]))
+        self.assertNotIn("error_code", run([], paused=True))
 
     def test_current_refresh_marks_success_timestamp(self):
         payload = {

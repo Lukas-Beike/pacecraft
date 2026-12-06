@@ -552,6 +552,9 @@ def _fetch_resting_hr_days(
             failed = True
             capability_failure(source, exc)
             warn(source, "Garmin analysis source failed", exc)
+            # The days after a rate limit would only meet it again (#4735).
+            if capability_failure_class(exc) == RATE_LIMITED:
+                break
     if not failed:
         capability_success(source)
     return rows, not failed

@@ -30,6 +30,8 @@ _NO_RETRY_CODES = frozenset(
 SKIPPED_OPERATION_REASONS = frozenset({"provider_resync_running"})
 # A partial run a provider rate limit cut short: it waits like a failed one (#4735).
 RATE_LIMITED_CODE = "rate_limited"
+# The longest wait such a run names: the 24 hours of the third rate limit in a row.
+RATE_LIMIT_MAX_SECONDS = 24 * 3600
 
 
 def waits_for_retry(status: Any, error_code: Any) -> bool:
@@ -93,12 +95,13 @@ def retry_at(
             # A hold or lock contention is no outcome: it neither ends nor adds
             # to the failure streak of the runs around it.
             continue
-        if waits_for_retry(row["status"], row["error_code"]):
-            if row["error_code"] in _NO_RETRY_CODES:
-                return None
-            failures += 1
-        elif row["status"] in {"success", "partial"}:
+        if row["status"] in {"success", "partial"}:
             break
+        if row["status"] != "error":
+            continue
+        if row["error_code"] in _NO_RETRY_CODES:
+            return None
+        failures += 1
     if not failures:
         return None
     delay = min(base_seconds * (2 ** min(failures - 1, 5)), max_seconds)
@@ -148,18 +151,26 @@ def finish_refresh_record(
         "WHERE provider=? AND area=? ORDER BY started_at DESC LIMIT 20",
         (row["provider"], row["area"]),
     ).fetchall()
-    next_retry = (
-        retry_at(
-            rows,
-            current_error_code=error_code,
-            now=now,
-            base_seconds=base_seconds,
-            max_seconds=max_seconds,
-            retry_after_seconds=retry_after_seconds,
+    if status == "partial" and waits_for_retry(status, error_code):
+        # The wait the rate limit names, alone: runs pressed meanwhile read nothing and add none.
+        wait = retry_after_seconds if type(retry_after_seconds) is int else 0
+        next_retry: str | None = (
+            now
+            + timedelta(seconds=min(max(wait, base_seconds), RATE_LIMIT_MAX_SECONDS))
+        ).isoformat()
+    else:
+        next_retry = (
+            retry_at(
+                rows,
+                current_error_code=error_code,
+                now=now,
+                base_seconds=base_seconds,
+                max_seconds=max_seconds,
+                retry_after_seconds=retry_after_seconds,
+            )
+            if status == "error"
+            else None
         )
-        if waits_for_retry(status, error_code)
-        else None
-    )
     db.execute(
         "UPDATE provider_refresh_history SET finished_at=?, phase=?, status=?, error_code=?, next_retry_at=? WHERE id=?",
         (finished_at, phase, status, error_code, next_retry, refresh_id),

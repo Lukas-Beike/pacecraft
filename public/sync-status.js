@@ -311,6 +311,8 @@ function providerErrorIsNonRetryable(errorCode) {
 function providerRequiresManualAttention(entry) {
   if (!entry?.configured) return false;
   if (providerErrorIsNonRetryable(entry.error_code)) return true;
+  // The athlete cannot act on a rate limit: the card names it and the next attempt (#4735).
+  if (entry.error_code === "rate_limited") return false;
   if (TRANSIENT_LOCAL_PROVIDER_ERRORS.includes(entry.error_code)) return false;
   const hasFutureRetry = entry.next_retry_at && Date.parse(entry.next_retry_at) > Date.now();
   return ["error", "stale", "partial"].includes(entry.state) && !hasFutureRetry;
@@ -520,7 +522,8 @@ function renderProviderFreshness(data) {
       const error = document.createElement("span");
       error.className = "error";
       // The next attempt stands in the line above it, so the rate limit names only the reason (#4735).
-      error.textContent = entry.error_code === "rate_limited" ? rateLimitedLine(entry.label, null) : PROVIDER_FRESHNESS_ERRORS[entry.error_code] || "Providerfehler";
+      const limited = entry.error_code === "rate_limited" && entry.read_only;
+      error.textContent = limited ? rateLimitedLine(entry.label, null) : PROVIDER_FRESHNESS_ERRORS[entry.error_code] || "Providerfehler";
       item.append(error);
     }
     if (entry.read_only && entry.configured && ["error", "stale"].includes(entry.state)) {
