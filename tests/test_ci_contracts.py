@@ -196,6 +196,8 @@ class WorkflowSourceTests(unittest.TestCase):
         self.assertNotIn("Run lint baseline", quality)
         # #4718: the ratchet's ESLint part needs node_modules before it runs.
         self.assertIn("bash .github/scripts/npm_ci_retry.sh", quality)
+        # Node 22 cannot parse the `(?i:...)` patterns the ratchet reads (#4718).
+        self.assertIn("node-version: '24'", quality)
         self.assertLess(
             quality.index("npm_ci_retry.sh"),
             quality.index("python tools/quality_baseline.py"),
