@@ -184,8 +184,8 @@ only its own globals; only a file with the Node-test export guard
 (`typeof module !== "undefined"`) may use `module`. It uses the
 clone's `node_modules` (`npm ci`). In the pre-push hook and in
 `scripts/check_changed.py` a clone without ESLint fails the ratchet (run
-`npm ci`, #2832); elsewhere, as in CI's `quality` job, it prints that it
-skipped the check. A `NOSONAR` comment on the reported line
+`npm ci`, #2832); CI's `quality` job runs `npm ci` first (#4718), and a run
+without `node_modules` prints that it skipped the check. A `NOSONAR` comment on the reported line
 suppresses a finding as it does in Sonar. Beside the ratchet, in the same
 export, `python scripts/regenerate_docs.py --check` reruns the generators of
 `docs/performance-methods/`, `docs/api-routes.md`, `docs/kv-catalogue.md` and

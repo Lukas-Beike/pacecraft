@@ -194,6 +194,12 @@ class WorkflowSourceTests(unittest.TestCase):
         self.assertNotIn("ruff format", quality)
         self.assertIn("python tools/quality_baseline.py", quality)
         self.assertNotIn("Run lint baseline", quality)
+        # #4718: the ratchet's ESLint part needs node_modules before it runs.
+        self.assertIn("bash .github/scripts/npm_ci_retry.sh", quality)
+        self.assertLess(
+            quality.index("npm_ci_retry.sh"),
+            quality.index("python tools/quality_baseline.py"),
+        )
         self.assertIn("/review/pyproject.toml:ro", workflow)
         self.assertIn("/app/tools:ro", workflow)
 
@@ -723,8 +729,9 @@ class WorkflowSourceTests(unittest.TestCase):
                     re.compile(r"^\s*(run: +)?npm (ci|install)\b", re.MULTILINE),
                 )
                 installs += workflow.count("run: bash .github/scripts/npm_ci_retry.sh")
-        # The pinned weekdays' own job (#4210) and the calendar edge days' (#4291).
-        self.assertEqual(installs, 6)
+        # The pinned weekdays' own job (#4210), the calendar edge days' (#4291)
+        # and the quality job's ESLint dependencies (#4718).
+        self.assertEqual(installs, 7)
         script = (root / ".github/scripts/npm_ci_retry.sh").read_text(encoding="utf-8")
         self.assertIn("ci --ignore-scripts", script)
         self.assertIn('attempts="${NPM_CI_ATTEMPTS:-3}"', script)
