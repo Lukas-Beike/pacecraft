@@ -231,6 +231,20 @@ class GarminActivityDetailService:
             )
             now = self._utc_now()
             mapped = _map_collected(collected, recorded_by=recorded_by, now=now)
+            # Stored and settled under the sync lock, so no backfill of a sync interleaves
+            # with the retry entry's read-modify-write (#4755).
+            return self._store_fetched(provider_activity_id, collected, mapped, now=now)
+
+    def _store_fetched(
+        self,
+        provider_activity_id: str,
+        collected: dict[str, Any],
+        mapped: MappingResult[Any],
+        *,
+        now: str,
+    ) -> dict[str, Any]:
+        """Store one on-demand fetch and name its outcome; a complete one settles the
+        retry entry an earlier incomplete fetch left."""
         self._count_fit(provider_activity_id, collected)
         self._count_issues(mapped)
         keep_file_sets = self._keeps_file_sets(provider_activity_id, mapped)
@@ -254,7 +268,6 @@ class GarminActivityDetailService:
         ):
             raise _not_found()
         if not incomplete:
-            # A complete fetch settles what an earlier incomplete one left as a retry.
             self._clear_retry(provider_activity_id)
         return {
             "status": "partial" if incomplete else "completed",
