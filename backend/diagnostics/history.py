@@ -7,7 +7,6 @@ import re
 from collections.abc import Callable, Collection
 from typing import Any
 
-from backend import observability
 from backend.coach.read_tools import LOOKUP_OUTCOMES
 from backend.db import coach_store
 
@@ -122,12 +121,6 @@ class CoachDiagnosticHistoryService:
             item = value.get(key)
             if isinstance(item, str) and re.fullmatch(r"(?a:[A-Za-z_]{1,80})", item):
                 result[key] = item
-        provider_code = value.get("provider_error_code")
-        if (
-            isinstance(provider_code, str)
-            and provider_code in observability.OPENAI_RESPONSE_ERROR_CODES
-        ):
-            result["provider_error_code"] = provider_code
         status = value.get("status")
         if isinstance(status, int) and 100 <= status <= 599:
             result["status"] = status

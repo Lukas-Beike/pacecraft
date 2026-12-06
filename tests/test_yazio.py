@@ -292,7 +292,7 @@ class YazioConnectionTests(unittest.TestCase):
         holder = {"config": config()}
         client = YazioClient(lambda: holder["config"], opener=Script(tokens=[token()]))
         result = client.check_connection()
-        holder["config"] = config(openai_api_key="other-synthetic-key")
+        holder["config"] = config(intervals_api_key="other-synthetic-key")
         self.assertEqual(client.connection_status(), result)
 
     def test_rejection_and_backoff_are_safe(self):

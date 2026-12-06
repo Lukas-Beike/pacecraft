@@ -284,11 +284,6 @@ class _PlanningRevision:
         return None
 
 
-class _OpenAI:
-    def delete_conversation(self, _conversation_id):
-        raise AssertionError("no conversation was stored")
-
-
 def provenance(provider: ProviderId | None, **overrides) -> Provenance:
     values = {
         "provider": provider,
@@ -578,7 +573,6 @@ class DataKindFixture(unittest.TestCase):
                 maintenance_gate=cast(Any, _Gate()),
                 profile_mutation_coordinator=threading.RLock(),
                 planning_revision_service=cast(Any, _PlanningRevision()),
-                openai_client=cast(Any, _OpenAI()),
                 logger=Mock(),
                 diagnostics_suspended=nullcontext,
             )

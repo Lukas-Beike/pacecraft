@@ -26,7 +26,7 @@ except ImportError:
     from architecture_registry import BACKEND_ROOT
 
 NOT_CONFIGURED_CONSTANTS = frozenset(
-    {"INTERVALS_API_KEY_ERROR", "OPENAI_API_KEY_ERROR", "GARMIN_NOT_CONFIGURED_MESSAGE"}
+    {"INTERVALS_API_KEY_ERROR", "GARMIN_NOT_CONFIGURED_MESSAGE"}
 )
 NOW = datetime(2026, 10, 9, 12, 0, tzinfo=UTC)
 

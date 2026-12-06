@@ -141,6 +141,7 @@ class CoachDiagnosticHistoryServiceTests(unittest.TestCase):
         self.assertTrue(entry["tool_budget_exhausted"])
         self.assertEqual(entry["error"]["reason"], "[REDACTED]")
         self.assertEqual(entry["error"]["status"], 503)
+        self.assertNotIn("provider_error_code", entry["error"])
         self.assertEqual(
             entry["error"]["frames"],
             [

@@ -76,7 +76,7 @@ class DiagnosticsGetRoutes:
 
         Response: 200 with the redacted report of `DiagnosticReportService.report`,
         read from one database snapshot. Top-level keys include `generated_at`,
-        `app`, `runtime`, `configuration`, `openai`, `coach_commands`, `sync`,
+        `app`, `runtime`, `configuration`, `coach_commands`, `sync`,
         `garmin`, `wahoo`, `provider_freshness`, `external_calendar`, `database`,
         `recovery_copies`, `curve_build`, `plan_sync`, `garmin_strength_push`, the `canonical_*` sections, `logs` (recent warnings, errors
         and INFO entries), `debug_capture` (status and captured request and

@@ -822,7 +822,6 @@ class SyncStateReaderTests(OrchestrationCase):
                 utc_now=NOW.isoformat,
                 redactor=Mock(redact_text=lambda text: text),
                 diagnostic_capture=Mock(status=dict, entries=list),
-                settings=Mock(available_model_options=list),
                 canonical_backfill=None,
                 canonical_read=None,
                 garmin_change_check=None,

@@ -11,8 +11,7 @@ a test fails when it is out of date. The producing code is
   (athlete decision 2026-11-13, #2115): they keep the shape of the stored device
   snapshot, so an update never reuses outdated stored area data. Each is
   filled by its own area route (`docs/api-routes.md`).
-- The start data carries the newest 100 chat messages, the local planned units
-  (`planned`, at most 250), the profile, up to 100 competitions and `calendar`,
+- The start data carries the local planned units (`planned`, at most 250), the profile, up to 100 competitions and `calendar`,
   which merges the planned units, the competitions and up to 250
   training-relevant external calendar events; no further copy of the planned
   units is sent (#2115 removed `training_calendar`).
@@ -29,7 +28,6 @@ when its marker changes. Each marker is built from local durable state
 - `performance`: the last Garmin and Wahoo sync times, the observation count
   and a hash of the zone configurations.
 - `garmin`: the last Garmin sync time.
-- `chat`: the newest message and the message count.
 - `library`: the newest library change and the library count.
 - `checkins`: the newest check-in and the check-in count.
 - `activity_feedback`: the newest activity feedback and its count.
@@ -50,7 +48,7 @@ when its marker changes. Each marker is built from local durable state
 | `checkins` | list | always empty here; its area route loads it |
 | `competitions` | list |  |
 | `configured` | object | `external_calendar`, `intervals`, `weather` |
-| `credentials` | object | `anthropic_configured`, `fields`, `garmin_connected`, `garmin_connection`, `garmin_connection_source`, `intervals_configured`, `openai_configured`, `wahoo_configured`, `yazio_configured` |
+| `credentials` | object | `fields`, `garmin_connected`, `garmin_connection`, `garmin_connection_source`, `intervals_configured`, `wahoo_configured`, `yazio_configured` |
 | `daily_planning_context` | list | always empty here; its area route loads it |
 | `diagnostic_capture` | object | `active`, `bytes`, `entries`, `maximum_age_days`, `maximum_bytes`, `maximum_entries`, `maximum_entry_bytes` |
 | `external_calendar` | object | `configured`, `events`, `last_error`, `last_sync_at`, `provider`, `read_only`, `running`, `skipped_events`, `undecided_upcoming`, `window_days` |

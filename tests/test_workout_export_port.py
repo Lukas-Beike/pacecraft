@@ -143,9 +143,6 @@ class WorkoutExportPortOrchestrationTests(unittest.TestCase):
         )
         self.config = Config(
             port=8090,
-            openai_api_key="",
-            openai_base_url="https://api.openai.com/v1",
-            openai_model="test",
             intervals_api_key="api-key",
             intervals_athlete_id="athlete/1",
             garmin_email="",

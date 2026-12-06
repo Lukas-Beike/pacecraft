@@ -164,7 +164,7 @@ The API SHALL expose bounded redacted error text, a safe reason and request corr
 
 #### Scenario: Provider failure without a status
 - **WHEN** a provider call fails without an upstream status
-- **THEN** the answer is HTTP 502 with reason `provider_network_error`, `provider_http_error` or `provider_client_error` (`network_error`, `http_error` or `client_error` for OpenAI) and a German message that names only the service and the failure class
+- **THEN** the answer is HTTP 502 with reason `provider_network_error`, `provider_http_error` or `provider_client_error` and a German message that names only the service and the failure class
 
 #### Scenario: Other upstream statuses
 - **WHEN** a provider answers 404, 429, 408 or 5xx, or another error status

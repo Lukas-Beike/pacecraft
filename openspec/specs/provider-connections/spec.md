@@ -92,7 +92,7 @@ The system SHALL store provider credentials from `PUT /api/settings/credentials`
 Evidence: `backend/provider_credentials.py:validated_changes`, `backend/provider_credentials.py:CREDENTIAL_FIELDS`, `backend/provider_credentials.py:ProviderCredentialService.update`, `backend/provider_credentials.py:credential_status`, `backend/http_api/credentials_put.py:CredentialsPutRoutes`, `backend/sync/executor.py:PerJobOwner`; `tests/test_provider_credentials.py`, `tests/test_sync_live_credentials.py:test_builds_a_fresh_owner_for_every_job`.
 
 ### Requirement: Password re-entry for redirecting credentials
-Setting, not clearing, `wahoo_client_id` or `wahoo_client_secret` SHALL require the APP_PASSWORD again in the body field `app_password`, compared in constant time before anything is written and never stored. A session alone SHALL NOT replace the Wahoo application. The model provider fields (`openai_*`, `anthropic_*`) are refused with HTTP 400.
+Setting, not clearing, `wahoo_client_id` or `wahoo_client_secret` SHALL require the APP_PASSWORD again in the body field `app_password`, compared in constant time before anything is written and never stored. A session alone SHALL NOT replace the Wahoo application. The retired model provider fields (`openai_*`, `anthropic_*`) are refused with HTTP 400 as unknown fields.
 
 #### Scenario: Wrong or missing password
 - **WHEN** the password is absent or wrong

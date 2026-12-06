@@ -807,8 +807,6 @@ class RemoteReaderTransportTests(unittest.TestCase):
         from backend.sync.garmin_service import GarminRemoteReader
 
         settings: dict[str, Any] = {
-            "openai_base_url": "",
-            "openai_model": "",
             "intervals_athlete_id": "",
             "data_retention_days": 30,
             "garmin_email": "athlete@example.invalid",

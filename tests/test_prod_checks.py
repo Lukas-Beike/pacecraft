@@ -1700,7 +1700,6 @@ NOT_SECTIONED: dict[str, str] = {
             "local_load",
             "logs",
             "lt1_ride_coverage",
-            "openai",
             "session_analysis",
             "session_metrics",
             "session_rebundle",

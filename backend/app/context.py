@@ -44,11 +44,9 @@ from backend.observability import (
     SessionReportCounts,
 )
 from backend.providers.observed_opener import Opener
-from backend.providers.state import ProviderStateService
 from backend.providers.transport_wiring import ProviderTransportServices
 from backend.runtime.heavy_reads import HeavyReadGate
 from backend.runtime.maintenance import MaintenanceGate
-from backend.settings import SettingsService
 
 
 @dataclass
@@ -78,15 +76,12 @@ class AppContext:
     log_path: Callable[[], Path]
     app_name: str
     app_version: str
-    # The provider observability state bound to the active database.
-    provider_state: Callable[[], ProviderStateService]
     athlete: Any
     athlete_profile: ProfileService
     planning_revision: Any
     # Returns the cached morning body battery service of the active database.
     morning_body_battery_service: Any
     provider_transport: ProviderTransportServices = field(init=False, repr=False)
-    settings: SettingsService = field(init=False, repr=False)
     diagnostic_capture: DiagnosticCapture = field(init=False, repr=False)
     # API response times per route pattern since start, for the diagnostics (#3017).
     route_timings: RouteTimings = field(default_factory=RouteTimings, repr=False)

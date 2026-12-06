@@ -35,10 +35,7 @@ from backend.http_api.rate_limit import RateLimiter
 from backend.http_api.readiness import ReadinessService
 from backend.http_api.route_table import PUBLIC_API_ROUTES, Access, RouteTable
 from backend.providers import http as provider_http
-from backend.providers import openai_requests, openai_stream
 from backend.providers import weather as weather_provider
-from backend.providers.model_seam import ModelRequest
-from backend.providers.openai_responses_adapter import request_payload
 from backend.runtime import clock as runtime_clock
 from backend.runtime import events as runtime_events
 from backend.runtime import maintenance as runtime_maintenance
@@ -1274,130 +1271,6 @@ class ServerHttpTests(ServerTestCase):
         rate_limit.assert_called_once_with(
             http_auth.RATE_LIMITER, "api:203.0.113.7", 180, 60
         )
-
-    def test_openai_rate_limit_headers_are_exposed_without_local_limits(self):
-        class FakeResponse:
-            status = 200
-            headers: ClassVar = {
-                "x-ratelimit-remaining-requests": "19",
-                "x-ratelimit-remaining-tokens": "12000",
-                "x-ratelimit-reset-requests": "30s",
-            }
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                return False
-
-            def read(self, *args):
-                return b"{}"
-
-        with patch.object(
-            server.PROVIDER_TRANSPORT.json_http_client(),
-            "opener",
-            return_value=FakeResponse(),
-        ):
-            server.PROVIDER_TRANSPORT.json_http_client().request(
-                "POST",
-                "https://api.openai.com/v1/responses",
-                payload={},
-                service="openai",
-            )
-        summary = server.provider_state_service().summary("openai")
-        self.assertNotIn("request_limit", summary)
-        self.assertNotIn("token_limit", summary)
-        self.assertEqual(summary["rate_limits"]["remaining_requests"], "19")
-        self.assertEqual(summary["rate_limits"]["remaining_tokens"], "12000")
-        self.assertEqual(summary["status"]["state"], "ok")
-
-    def test_responses_request_routes_openai_to_provider_client(self):
-        request = ModelRequest(model="gpt-6-luna", instructions="")
-        with patch.object(
-            openai_requests.OpenAIResponsesClient,
-            "responses",
-            return_value={"output_text": "ok"},
-        ) as responses:
-            result = server.MODEL_TRANSPORT.complete(request)
-        self.assertEqual(result.text, "ok")
-        responses.assert_called_once_with(request_payload(request))
-
-    def test_responses_stream_request_routes_openai_to_provider_client(self):
-        request = ModelRequest(model="gpt-6-luna", instructions="")
-        cancel_event = threading.Event()
-        on_delta = Mock()
-        on_response_id = Mock()
-
-        with patch.object(
-            openai_stream.OpenAIStreamClient,
-            "stream",
-            return_value={"status": "completed"},
-        ) as stream:
-            result = server.MODEL_TRANSPORT.stream(
-                request, on_delta, cancel_event, on_response_id
-            )
-
-        self.assertEqual(result.stop_reason, "completed")
-        stream.assert_called_once_with(
-            request_payload(request),
-            on_delta,
-            cancel_event=cancel_event,
-            on_response_id=on_response_id,
-        )
-
-    def test_public_state_and_usage_workers_do_not_deadlock(self):
-        # A state request owns the writer while a worker starts reading/updating
-        # usage, then the request reads the state: the read must not queue
-        # behind the worker, and the worker finishes once the writer is free.
-        gate = server.database_manager()._writer_lock
-        for update in (False, True):
-            with self.subTest(update=update):
-                errors = []
-
-                with patch.object(
-                    provider_http,
-                    "urlopen",
-                    side_effect=AssertionError("State must stay local"),
-                ):
-                    state = server.provider_state_service()
-
-                    def worker(update=update, state=state, errors=errors):
-                        try:
-                            if update:
-                                state.record_usage(
-                                    "openai", {"usage": {"output_tokens": 2}}, "test"
-                                )
-                            else:
-                                state.summary("openai")
-                        except Exception as exc:  # noqa: BLE001 - Collect every worker-thread failure for the main-thread assertion.
-                            errors.append(exc)
-
-                    thread = threading.Thread(target=worker)
-                    try:
-                        with server.database_manager().unit_of_work():
-                            thread.start()
-                            if update:
-                                deadline = time.monotonic() + 3
-                                while (
-                                    gate._foreground_waiting == 0
-                                    and time.monotonic() < deadline
-                                ):
-                                    time.sleep(0.005)
-                                self.assertEqual(gate._foreground_waiting, 1)
-                            else:
-                                # The usage summary is a pure reader read: it
-                                # finishes while this thread owns the writer,
-                                # never queueing.
-                                thread.join(timeout=3)
-                                self.assertFalse(thread.is_alive())
-                                self.assertEqual(gate._foreground_waiting, 0)
-                            self.assertIn(
-                                "app", server.PUBLIC_STATE.bootstrap_service().read()
-                            )
-                    finally:
-                        thread.join(timeout=5)
-                    self.assertFalse(thread.is_alive())
-                    self.assertEqual(errors, [])
 
     def test_activity_pagination_has_stable_cursor_without_duplicates(self):
         today = server.ATHLETE_CLOCK.now().date()

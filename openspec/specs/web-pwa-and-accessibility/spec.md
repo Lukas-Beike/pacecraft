@@ -173,7 +173,7 @@ The client SHALL show the settings areas under the fixed title "Mehr" as one swi
 
 #### Scenario: Status without colour
 - **WHEN** the athlete opens Anbindungen
-- **THEN** the seven cards (Garmin, Wahoo, Intervals.icu, OpenAI, Yazio, Gemeinsamer Kalender, Open-Meteo) are collapsed and each shows only its name and a text chip with a coloured dot, and the Garmin card names the Personal API key and the SDK login in words once one is set up (an unset card shows its chip alone).
+- **THEN** the six cards (Garmin, Wahoo, Intervals.icu, Yazio, Gemeinsamer Kalender, Open-Meteo) are collapsed and each shows only its name and a text chip with a coloured dot, and the Garmin card names the Personal API key and the SDK login in words once one is set up (an unset card shows its chip alone).
 
 #### Scenario: One card per connection
 - **WHEN** the athlete opens a card or follows a setup link for one provider
@@ -731,7 +731,7 @@ Betrieb & Diagnose SHALL read the newest 250 log entries and show each as "[time
 
 #### Scenario: Privacy deletion result
 - **WHEN** the deletion succeeded
-- **THEN** a failed remote OpenAI conversation delete or Wahoo revocation is named, and so are recovery copies, automatic backups and server log files that could not be removed
+- **THEN** a failed Wahoo revocation is named, and so are recovery copies, automatic backups and server log files that could not be removed
 
 Evidence: `public/views.js::renderReleaseChangelog`, `public/views.js::releaseChangeGroups`, `e2e/navigation.spec.js::@responsive Betrieb & Diagnose lists the release changes from the image as plain text, a build without them keeps the version line`, `tests/copy-labels.test.cjs::release changes are grouped as Neu, Verbessert, Behoben and the rest, without type and pull request number`; `public/diagnostics.js::loadLogs`; `public/diagnostics.js::formatLogEntry`; `public/diagnostics.js::downloadServerLogs`; `public/settings.js::downloadDatabaseBackup`; `public/settings.js::saveGpsTracks`; `public/settings.js::deleteGpsTracks`; `public/settings.js::deletePrivacyData`. Tests: `e2e/downloads.spec.js::settings and diagnostics downloads carry the Pacecraft name`; `e2e/first-threshold-gps.spec.js::the GPS-tracks switch takes clicks once loaded and a failed save restores the confirmed state`; `e2e/history-undo.spec.js::history panel is absent while diagnosis and logs remain available`.
 

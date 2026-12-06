@@ -639,9 +639,6 @@ class WorkoutLibrarySyncServiceTests(unittest.TestCase):
             )
         self.config = Config(
             port=8090,
-            openai_api_key="",
-            openai_base_url="",
-            openai_model="",
             intervals_api_key="fake-key",
             intervals_athlete_id="0",
             garmin_email="",

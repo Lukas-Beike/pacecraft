@@ -11,19 +11,16 @@ class PublicStateWiringTests(unittest.TestCase):
     def make_services(self):
         manager = Mock(name="manager")
         config = SimpleNamespace(calendar_ical_url="https://calendar.invalid/test.ics")
-        settings = Mock(name="settings")
         gate = Mock(name="maintenance_gate")
         ctx = SimpleNamespace(
             database=Mock(name="database", return_value=manager),
             config=Mock(name="config", return_value=config),
-            settings=settings,
             maintenance=gate,
             app_name="Synthetic Coach",
             app_version="test-version",
             key_values=Mock(name="key_values"),
             clock=Mock(name="clock"),
             logger=Mock(name="logger"),
-            provider_state=Mock(name="provider_state"),
             athlete=Mock(name="athlete"),
             planning=Mock(name="planning"),
             planning_workflows=Mock(name="planning_workflows"),
@@ -54,7 +51,6 @@ class PublicStateWiringTests(unittest.TestCase):
             {
                 "manager": manager,
                 "config": config,
-                "settings": settings,
                 "gate": gate,
                 "key_value_service": key_value_service,
             },

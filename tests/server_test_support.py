@@ -29,9 +29,6 @@ if _early and _early.ENV_CONFIG.intervals_api_key != "test-intervals-key":
 os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="intervals-coach-test-")
 os.environ.update(
     {
-        "OPENAI_API_KEY": "test-openai-key",
-        "OPENAI_BASE_URL": "https://api.openai.com/v1",
-        "OPENAI_MODEL": "gpt-6-luna",
         "INTERVALS_API_KEY": "test-intervals-key",
         "INTERVALS_ATHLETE_ID": "0",
         "GARMIN_EMAIL": "test-garmin@example.invalid",

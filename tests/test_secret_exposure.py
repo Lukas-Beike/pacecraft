@@ -66,7 +66,6 @@ STAMP = "2026-10-01T08:00:00+00:00"
 # Distinctive, never a real value; none contains another.
 SENTINEL_NAMES = (
     "personal_api_key",
-    "openai_api_key",
     "intervals_api_key",
     "wahoo_client_secret",
     "yazio_password",
@@ -102,9 +101,6 @@ def make_config() -> Config:
             values[field.name] = False
     values.update(
         port=8090,
-        openai_api_key=SENTINELS["openai_api_key"],
-        openai_base_url="https://api.openai.invalid/v1",
-        openai_model="model-test",
         intervals_api_key=SENTINELS["intervals_api_key"],
         garmin_password=SENTINELS["garmin_password"],
         garmin_personal_api_key=SENTINELS["personal_api_key"],
@@ -173,7 +169,6 @@ class SecretFixture(unittest.TestCase):
             self.config,
             garmin_personal_api_key="",
             garmin_personal_api_key_expires="",
-            openai_api_key="",
             intervals_api_key="",
             wahoo_client_secret="",
             yazio_password="",
@@ -193,7 +188,6 @@ class SecretFixture(unittest.TestCase):
             {
                 PERSONAL_KEY_FIELD: SENTINELS["personal_api_key"],
                 PERSONAL_KEY_EXPIRES_FIELD: PERSONAL_KEY_EXPIRY,
-                "openai_api_key": SENTINELS["openai_api_key"],
                 "intervals_api_key": SENTINELS["intervals_api_key"],
                 "wahoo_client_secret": SENTINELS["wahoo_client_secret"],
                 "yazio_password": SENTINELS["yazio_password"],
@@ -385,7 +379,7 @@ class DiagnosticsAndLogSecretTests(SecretFixture):
         log_path, _stream = self.log_everywhere()
         redactor = self._redactor()
         values = {
-            "last_sync_error": f"failed with {SENTINELS['openai_api_key']}",
+            "last_sync_error": f"failed with {SENTINELS['yazio_password']}",
             "last_external_calendar_sync_error": SENTINELS["intervals_api_key"],
             PROVIDER_CREDENTIALS_KEY: self.key_values.get(
                 self.db, PROVIDER_CREDENTIALS_KEY
@@ -423,20 +417,12 @@ class DiagnosticsAndLogSecretTests(SecretFixture):
                 database_manager=manager,
                 key_values=key_values,
                 config=self.live_config,
-                settings=SimpleNamespace(
-                    selected_model=lambda: "model-test",
-                    selected_thinking_level=lambda: "medium",
-                    available_model_options=lambda: [{"id": "model-test"}],
-                ),
                 app_name="Test Coach",
                 app_version="0.0.0",
                 utc_now=lambda: STAMP,
                 garmin_projection=garmin_projection,
                 garmin_client_factory=SimpleNamespace(available=lambda: True),
                 garmin_fixture_loader=SimpleNamespace(path=lambda: None),
-                provider_state=SimpleNamespace(
-                    summary=lambda provider: {"provider": provider}
-                ),
                 coach_history=SimpleNamespace(history=list),
                 redactor=redactor,
                 provider_freshness=freshness,

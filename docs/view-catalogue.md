@@ -11,7 +11,7 @@ it is out of date. An unknown route opens the default route.
 The router's tables in `public/navigation.js` (`NAV_ROUTES`, `NAV_LINK_ROUTES`,
 the segment lists and `ROUTE_ALIASES`) give the routes. `NAV_VIEWS` holds one
 descriptor per route, for documentation only: `Loads` are the API reads the
-view relies on, the areas of the start load (chat, plan, library, performance,
+view relies on, the areas of the start load (plan, library, performance,
 feedback, profile) included; the zones of Profil and the GPS tracks of Betrieb &
 Diagnose are read when their section is opened. `Actions` the German labels
 of its main controls as rendered, and `States` the states it can show
@@ -159,14 +159,12 @@ fails when the client source holds a word on the right.
 | Resting heart rate | Ruhepuls (athlete decision 2026-12-06, #4725; was Ruheherzfrequenz) | Ruheherzfrequenz |
 | Garmin training readiness | Trainingsbereitschaft | Readiness |
 | Pace (running, also in server sentences) | Pace | Tempo |
-| Coach thinking level and speed tiers | Denktiefe; Standard, Schnell, Sehr schnell | Thinking; Fast, Ultrafast |
 | Garmin key and login | API-Schlüssel, Garmin-Anmeldung | Personal API, SDK-Login |
 | Negative number | Minus sign "−" (U+2212) | Hyphen |
 | Session-RPE metric | RPE-Belastung, in RPE-Punkten | Session-RPE-Last, Kurzzeitbelastung, Langzeitbelastung, AU |
 | Value the athlete entered | Eingetragen | Lokal |
 | Strength | Kraft | Krafttraining |
 | Profile | Profil, Profil speichern | Athletenkontext |
-| Hand-over to the Coach | Mit Coach besprechen | Mit Coach lösen, Mit Coach strukturieren, Mit dem Coach analysieren |
 | Not set up | Nicht eingerichtet (setup), Nicht verbunden (connection), Nicht geprüft (check) | nicht konfiguriert, Nicht gesetzt, Noch nicht getestet |
 
 ## Copy deck

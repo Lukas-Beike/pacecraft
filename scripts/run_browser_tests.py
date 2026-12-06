@@ -42,8 +42,6 @@ LOCK_DIR = Path(tempfile.gettempdir()) / "pacecraft-browser-runs"
 # file and not locked it yet never loses it to a parallel sweep.
 LOCK_GRACE_SECONDS = 120
 FAKE_PASSWORD = "e2e-fixture-password-1234"
-# The fixture's other fake credential (e2e/fixture_runtime.py); redacted like the password.
-FAKE_OPENAI_KEY = "e2e-fixture-openai-key"
 MAX_JOBS = 2
 # Chromium's error when the host ran out of socket buffers (seen on Windows Docker
 # hosts). A child whose every failing test names it hit the machine's limits, not a
@@ -374,9 +372,8 @@ class Processes:
 
 
 def _tail(text, lines=10):
-    """The last lines of a stream, each cut short, with the fixture credentials hidden."""
-    for secret in (FAKE_PASSWORD, FAKE_OPENAI_KEY):
-        text = text.replace(secret, "[redacted]")
+    """The last lines of a stream, each cut short, with the fixture password hidden."""
+    text = text.replace(FAKE_PASSWORD, "[redacted]")
     return [line[:300] for line in text.strip().splitlines()[-lines:]]
 
 

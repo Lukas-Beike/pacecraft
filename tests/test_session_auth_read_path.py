@@ -21,9 +21,6 @@ from backend.http_api.rate_limit import RateLimiter
 
 CONFIG = Config(
     port=8090,
-    openai_api_key="",
-    openai_base_url="",
-    openai_model="gpt-6-luna",
     intervals_api_key="",
     intervals_athlete_id="",
     garmin_email="",

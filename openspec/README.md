@@ -25,7 +25,6 @@ are in the docs.
 | [training-library](specs/training-library/spec.md) | Reusable workouts, scheduled copies, guarded explicit calendar exports and repair |
 | [training-plans-and-adaptation](specs/training-plans-and-adaptation/spec.md) | Drafts, local plan transactions, patches and approved adaptation |
 | [change-history-and-undo](specs/change-history-and-undo/spec.md) | Bounded local history, optimistic restore and complete-turn undo |
-| [model-selection-and-usage](specs/model-selection-and-usage/spec.md) | Selected model/thinking/speed, Responses lifecycle and daily token counts |
 | [sync-jobs-and-scheduling](specs/sync-jobs-and-scheduling/spec.md) | Queue, provider cadence/windows, retries and historical work |
 | [provider-connections](specs/provider-connections/spec.md) | Intervals, Garmin, Wahoo, credential lifecycle and explicit metric/library export |
 | [garmin-strength-workout-push](specs/garmin-strength-workout-push/spec.md) | Strength units sent to the Garmin watch as structured workouts on explicit action |

@@ -48,8 +48,6 @@ TODAY = date(2026, 11, 6)
 
 def _config(**changes: Any) -> Any:
     settings: dict[str, Any] = {
-        "openai_base_url": "",
-        "openai_model": "",
         "intervals_athlete_id": "",
         "data_retention_days": 30,
         "garmin_email": "",

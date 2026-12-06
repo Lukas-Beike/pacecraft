@@ -32,7 +32,6 @@ test("@responsive the app opens on the Kalender, shows no Coach surface and call
   await expect(page).toHaveURL(/#more\/connections$/);
   await expect(page.locator('[data-more-segment="coach"]')).toBeHidden();
   await expect(page.locator('[data-more-segment="connections"]')).toBeVisible();
-  for (const card of ["#connection-openai", "#connection-anthropic"]) await expect(page.locator(card)).toHaveCount(0);
   await page.goto("/#more/app");
   await expect(page.locator("#coachAutomaticTurns")).toBeHidden();
   await page.goto("/#nutrition/products");

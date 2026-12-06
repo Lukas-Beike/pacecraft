@@ -9,9 +9,6 @@ INTERVALS_API_KEY_ERROR = (
     "Intervals.icu ist nicht eingerichtet. "
     "Zugangsdaten unter Mehr → Anbindungen hinterlegen."
 )
-OPENAI_API_KEY_ERROR = (
-    "OpenAI ist nicht eingerichtet. Zugangsdaten unter Mehr → Anbindungen hinterlegen."
-)
 NOT_FOUND_ERROR = "Nicht gefunden."
 INTERNAL_SERVER_ERROR = "Interner Serverfehler."
 COMPETITION_NOT_FOUND_ERROR = "Wettkampf nicht gefunden."
@@ -144,19 +141,16 @@ def provider_error(
     service_key = str(service or "").casefold()
     label = {
         **PROVIDER_ERROR_LABELS,
-        "openai": "OpenAI",
         "calendar": "Der externe Kalender",
     }.get(service_key, "Der externe Dienst")
     if category == "network":
         message = f"{label} ist nicht erreichbar."
-        reason = (
-            "network_error" if service_key == "openai" else "provider_network_error"
-        )
+        reason = "provider_network_error"
     elif category == "http":
         suffix = f" (HTTP {status})" if status else ""
         message = f"{label} konnte die Anfrage nicht verarbeiten{suffix}."
-        reason = "http_error" if service_key == "openai" else "provider_http_error"
+        reason = "provider_http_error"
     else:
         message = f"Die Antwort von {label} konnte nicht verarbeitet werden."
-        reason = "client_error" if service_key == "openai" else "provider_client_error"
+        reason = "provider_client_error"
     return AppError(502, message, reason=reason)

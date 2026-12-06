@@ -25,7 +25,6 @@ from backend.providers.http import (
     request_body,
     request_json,
 )
-from backend.providers.openai_error_classifier import OpenAIErrorClassifier
 
 
 class _CallLogger:
@@ -52,20 +51,6 @@ class _DiagnosticCapture:
     def capture(self, event, details):
         redactor = Redactor(lambda: SimpleNamespace())
         self.entries.append((event, redactor.sanitize_diagnostic_value(details)))
-
-
-class _ProviderState:
-    def __init__(self):
-        self.calls = []
-
-    def record_rate_limits(self, headers):
-        self.calls.append(("rate_limits", headers))
-
-    def record_success(self, provider, status):
-        self.calls.append(("success", provider, status))
-
-    def record_status(self, provider, **details):
-        self.calls.append(("status", provider, details))
 
 
 class _JSONResponse:
@@ -95,10 +80,7 @@ class _JSONResponse:
 
 
 class ProviderHTTPTests(unittest.TestCase):
-    def _client(
-        self, opener, *, state=None, max_bytes=100, redact=None, operation_context=None
-    ):
-        active_state = state or _ProviderState()
+    def _client(self, opener, *, max_bytes=100, redact=None, operation_context=None):
         return JsonHttpClient(
             "1.2.3",
             max_bytes,
@@ -111,9 +93,6 @@ class ProviderHTTPTests(unittest.TestCase):
                 if str(key).casefold() in {"content-type", "retry-after"}
             },
             operation_context or (lambda: {"operation_id": "op-1", "trigger": "test"}),
-            provider_error_details=OpenAIErrorClassifier(
-                lambda: active_state, lambda: "2026-09-19T00:00:00+00:00"
-            ),
             opener=opener,
             monotonic=lambda: 1.0,
         )
@@ -123,44 +102,31 @@ class ProviderHTTPTests(unittest.TestCase):
         self.capture = _DiagnosticCapture()
 
     def test_json_http_client_passes_a_busy_local_database_through_unchanged(self):
-        class BusyState(_ProviderState):
-            def record_success(self, provider, status):
-                raise DatabaseBusyError("writer")
+        class BusyCapture(_DiagnosticCapture):
+            def capture(self, event, details):
+                if event == "external_http_completed":
+                    raise DatabaseBusyError("writer")
+                super().capture(event, details)
 
-        state = BusyState()
+        self.capture = BusyCapture()
         response = _JSONResponse(b'{"ok": true}', status=200)
-        client = self._client(lambda _request, *, timeout: response, state=state)
+        client = self._client(lambda _request, *, timeout: response)
 
         with self.assertRaises(DatabaseBusyError):
-            client.request(
-                "GET", "https://example.test/api/v1/resource", service="openai"
-            )
-        self.assertNotIn("status", [call[0] for call in state.calls])
+            client.request("GET", "https://example.test/api/v1/resource")
         self.assertNotIn(
             "upstream_network_error",
             [call[2].get("extra", {}).get("event") for call in self.logger.records],
         )
 
     def test_json_http_client_success_empty_body_and_observation(self):
-        state = _ProviderState()
         response = _JSONResponse(
             b"", status=204, headers={"Content-Type": "application/json"}
         )
-        client = self._client(lambda _request, *, timeout: response, state=state)
+        client = self._client(lambda _request, *, timeout: response)
 
-        self.assertIsNone(
-            client.request(
-                "GET", "https://example.test/api/v1/resource", service="openai"
-            )
-        )
+        self.assertIsNone(client.request("GET", "https://example.test/api/v1/resource"))
         self.assertTrue(response.closed)
-        self.assertEqual(
-            state.calls,
-            [
-                ("rate_limits", response.headers),
-                ("success", "openai", 204),
-            ],
-        )
         self.assertEqual(
             [entry[0] for entry in self.capture.entries],
             [
@@ -173,9 +139,9 @@ class ProviderHTTPTests(unittest.TestCase):
             ["external_request_started", "external_request_completed"],
         )
 
-    def test_json_http_client_cache_uses_null_classifier_by_default(self):
+    def test_json_http_client_cache_keeps_the_client_until_an_owner_is_replaced(self):
         cache = JsonHttpClientCache()
-        first = cache.get(
+        owners = (
             "1.2.3",
             100,
             self.logger,
@@ -183,20 +149,18 @@ class ProviderHTTPTests(unittest.TestCase):
             str,
             lambda headers: headers,
             lambda: {"operation_id": "op-1", "trigger": "test"},
-            opener=lambda _request, *, timeout: _JSONResponse(b"{}"),
-        )
-        second = cache.get(
-            "1.2.3",
-            100,
-            self.logger,
-            self.capture,
-            str,
-            lambda headers: headers,
-            lambda: {"operation_id": "op-1", "trigger": "test"},
-            opener=lambda _request, *, timeout: _JSONResponse(b"{}"),
         )
 
-        self.assertIs(first, second)
+        def opener(_request, *, timeout):
+            return _JSONResponse(b"{}")
+
+        first = cache.get(*owners, opener=opener)
+
+        self.assertIs(cache.get(*owners, opener=opener), first)
+        replaced = _DiagnosticCapture()
+        self.assertIsNot(
+            cache.get(*owners[:3], replaced, *owners[4:], opener=opener), first
+        )
 
     def test_json_http_client_reads_current_operation_context_for_each_request(self):
         context = {"operation_id": "op-1", "trigger": "first"}
@@ -247,56 +211,6 @@ class ProviderHTTPTests(unittest.TestCase):
         shape = started[0]["request"]["shape"]
         self.assertEqual(shape["type"], "object")
         self.assertEqual(shape["fields"], ["weight", "notes", "plan"])
-
-    def test_capture_keeps_the_sanitized_openai_request_body(self):
-        client = self._client(lambda _request, *, timeout: _JSONResponse(b"{}"))
-
-        client.request(
-            "POST",
-            "https://api.openai.com/v1/responses",
-            payload={"input": "Wie war mein Training?", "api_key": "sk-synthetic"},
-            service="openai",
-        )
-
-        (details,) = [
-            details
-            for event, details in self.capture.entries
-            if event == "external_http_started"
-        ]
-        self.assertEqual(details["request"]["input"], "Wie war mein Training?")
-        self.assertNotIn("sk-synthetic", repr(self.capture.entries))
-
-    def test_json_http_client_classifies_openai_http_error_and_retry_after(self):
-        state = _ProviderState()
-        body = _JSONResponse(b'{"error":{"code":"rate_limit_exceeded"}}')
-        error = HTTPError(
-            "https://api.openai.com/v1/responses",
-            429,
-            "secret provider text",
-            {"retry-after": "7"},
-            body,
-        )
-        client = self._client(
-            lambda _request, *, timeout: (_ for _ in ()).throw(error), state=state
-        )
-
-        with self.assertRaises(AppError) as raised:
-            client.request(
-                "POST",
-                "https://api.openai.com/v1/responses",
-                payload={"secret": "payload"},
-                service="openai",
-            )
-        self.assertEqual(
-            (raised.exception.status, raised.exception.reason),
-            (429, "rate_limit_exceeded"),
-        )
-        self.assertEqual(raised.exception.retry_after_seconds, 7)
-        self.assertIs(raised.exception.__cause__, error)
-        self.assertTrue(body.closed)
-        self.assertIn(("rate_limits", error.headers), state.calls)
-        self.assertNotIn("secret provider text", repr(self.logger.records))
-        self.assertNotIn("payload", repr(self.capture.entries))
 
     def test_shared_transport_does_not_import_a_concrete_provider(self):
         transport_path = Path(http_module.__file__).resolve()

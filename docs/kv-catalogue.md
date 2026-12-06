@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-110 keys and 28 key patterns; `<value>` stands for a value the code computes.
+96 keys and 28 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -28,8 +28,6 @@ read. A new key needs no entry: it appears here when its write is added.
 | `activity_routes` | backend/activities/route_store.py:save_index | backend/activities/route_store.py:clear_routes | yes | - | - |
 | `activity_routes_state` | backend/sync/activity_routes.py:ActivityRoutesStage._save | backend/activities/route_store.py:clear_routes | yes | - | - |
 | `activity_weather_state` | backend/sync/activity_weather.py:ActivityWeatherStage._save | - | yes | - | - |
-| `anthropic_status` | backend/providers/state.py:ProviderStateService._record_status_unlocked | - | no | - | - |
-| `anthropic_usage` | backend/providers/state.py:ProviderStateService.record_usage | - | yes | - | - |
 | `calendar_weather_history` | backend/weather/service.py:WeatherCacheStore.store_refresh | - | yes | - | - |
 | `canonical_backfill_state` | backend/sync/canonical_backfill.py:CanonicalBackfill._save | - | yes | - | - |
 | `canonical_coverage:<value>` | backend/sync/canonical_coverage_store.py:CanonicalCoverageStore.persist | - | yes | - | - |
@@ -38,8 +36,6 @@ read. A new key needs no entry: it appears here when its write is added.
 | `checkin_day_status:<value>` | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | yes | - | - |
 | `checkin_symptoms:<value>` | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | yes | - | - |
 | `checkin_tags:<value>` | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | yes | - | - |
-| `claude_models` | backend/providers/model_wiring.py:build_model_transport | - | yes | - | - |
-| `coach_automatic_turns` | backend/settings.py:SettingsService.save_automatic_turns | - | yes | - | - |
 | `coach_plan_constraints:<value>` | backend/coach/training_patch.py:CoachTrainingPatchService._store_constraints<br>backend/planning/replacement_service.py:StructuredTrainingPlanReplacementService._copy_constraints | - | yes | - | - |
 | `competition_tombstone:<value>` | backend/db/repositories.py:CompetitionRepository.add_tombstone<br>backend/db/repositories.py:CompetitionRepository.clear_tombstone_label | backend/db/repositories.py:CompetitionRepository.clear_tombstone_label<br>backend/db/snapshot_rows.py:drop_unnamed_labels | yes | - | - |
 | `competition_weather` | backend/weather/competition_forecast.py:CompetitionWeather.refresh | - | yes | - | - |
@@ -112,9 +108,6 @@ read. A new key needs no entry: it appears here when its write is added.
 | `metric_export_baseline:intervals:<value>` | backend/sync/metric_export.py:MetricExportService._record | - | yes | - | - |
 | `morning_body_battery_history` | backend/performance/morning_battery_service.py:MorningBatteryStore.persist | - | yes | - | - |
 | `nutrition_product_cleanup:<value>` | backend/nutrition/product_cleanup.py:ProductCleanupService.run | backend/nutrition/product_cleanup.py:ProductCleanupService._prune_runs<br>backend/nutrition/product_cleanup.py:ProductCleanupService.restore_in_transaction | yes | - | - |
-| `openai_rate_limits` | backend/providers/state.py:ProviderStateService.record_rate_limits | - | yes | - | - |
-| `openai_status` | backend/providers/state.py:ProviderStateService._record_status_unlocked | - | no | - | - |
-| `openai_usage` | backend/providers/state.py:ProviderStateService.record_usage | - | yes | - | - |
 | `profile` | backend/db/bootstrap.py:apply_startup_invariants<br>backend/db/repositories.py:ProfileRepository.set<br>backend/privacy.py:PrivacyDeleteService.delete | - | no | yes | rewritten |
 | `provider_credentials` | backend/provider_credentials.py:ProviderCredentialService.update | backend/provider_credentials.py:ProviderCredentialService.update | no | - | - |
 | `push_counts` | backend/push/service.py:PushService.settle | - | yes | - | - |
@@ -124,13 +117,6 @@ read. A new key needs no entry: it appears here when its write is added.
 | `push_subscriptions` | backend/push/service.py:PushService.settle<br>backend/push/service.py:PushService.subscribe<br>backend/push/service.py:PushService.unsubscribe | - | no | - | - |
 | `push_vapid_private_key` | backend/push/service.py:PushService._private_key | - | no | - | - |
 | `rating_backfill_removal_state` | backend/sync/rating_backfill_removal.py:RatingBackfillRemoval._save | - | yes | - | - |
-| `selected_model_nutrition` | backend/settings.py:SettingsService.save_model | - | yes | - | - |
-| `selected_model_openai` | backend/settings.py:SettingsService.save_model | - | yes | - | - |
-| `selected_model_planning` | backend/settings.py:SettingsService.save_model | - | yes | - | - |
-| `selected_service_tier` | backend/settings.py:SettingsService.save_service_tier | - | yes | - | - |
-| `selected_thinking_level` | backend/settings.py:SettingsService.save_thinking_level | - | yes | - | - |
-| `selected_thinking_level_nutrition` | backend/settings.py:SettingsService.save_thinking_level | - | yes | - | - |
-| `selected_thinking_level_planning` | backend/settings.py:SettingsService.save_thinking_level | - | yes | - | - |
 | `session_analysis_state` | backend/sync/session_analysis_stage.py:SessionAnalysisStage._save | - | yes | - | - |
 | `session_metrics_state` | backend/sync/session_metrics.py:SessionMetricsStage._save | - | yes | - | - |
 | `session_rebundle_state` | backend/sync/session_rebundle.py:SessionRebundle._save | - | yes | - | - |
