@@ -8,12 +8,13 @@ resolved body weight. It reads only; nothing is fetched or stored.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date, datetime, timedelta
 from typing import Any, Final
 
 from backend import change_history
 from backend.canonical.activity_summary import summary_duration_s, summary_is_indoor
+from backend.canonical.stored_sports import workout_sport_from_record
 from backend.canonical.vocabulary import ActivitySessionState
 from backend.db import canonical_store
 from backend.db.repositories import NutritionRepository
@@ -132,6 +133,49 @@ def read_session_fuelling(
     samples = [(rate, temperatures.get(sid)) for sid, rate in rates]
     forecast_c = None if indoor else forecast_temperature(forecast_days(), day)
     return session_fuelling(indoor, duration_s, samples, forecast_c, body_weight())
+
+
+def _known_start(value: Any) -> datetime | None:
+    """The local start, None when missing or a synthetic midnight (planning's
+    known_start rule; nutrition may not import planning)."""
+    try:
+        start = datetime.fromisoformat(str(value or "")).replace(tzinfo=None)
+    except ValueError:
+        return None
+    return None if start.time() == datetime.min.time() else start
+
+
+def first_long_query(
+    units: Iterable[Mapping[str, Any]], day: str
+) -> dict[str, list[str]] | None:
+    """The query of the first planned run or ride of ``day`` that lasts an hour
+    or more, by its start (a unit without one last), for ``read_session_fuelling``
+    (#4591); None without such a unit."""
+    found = []
+    for unit in units:
+        sport = workout_sport_from_record(unit).sport.value
+        minutes = unit.get("duration_minutes")
+        seconds = unit.get("planned_duration_s") or (
+            minutes * 60 if isinstance(minutes, (int, float)) else None
+        )
+        if (
+            not unit.get("local_deleted")
+            and sport in SPORTS
+            and isinstance(seconds, (int, float))
+            and seconds >= LONG_SESSION_S
+        ):
+            start = _known_start(unit.get("starts_at_local"))
+            order = (start is None, start.isoformat() if start else "")
+            found.append((order, sport, str(unit.get("environment") or ""), seconds))
+    if not found:
+        return None
+    _, sport, environment, seconds = min(found)
+    return {
+        "sport": [sport],
+        "environment": [environment],
+        "date": [day],
+        "duration_s": [str(seconds)],
+    }
 
 
 # --- Intake that belongs to a session (#3234) --------------------------------

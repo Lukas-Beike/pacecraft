@@ -312,7 +312,8 @@ def pack_schema() -> dict[str, Any]:
                 **day,
                 "description": (
                     "session_analysis: the session's local day (none: the newest "
-                    "session); meals: the day (none: today); checkin: today only; "
+                    "session); meals: the day (none: today; tomorrow carries its expected "
+                    "energy, carbohydrate range and fuelling); checkin: today only; "
                     "week_planning: any day of the week (none: next Monday's "
                     "week), whose planned units it lists; its other context is as "
                     "of today; adjust_week: a day of the current week only; "
@@ -573,12 +574,12 @@ class McpContextPacks:
         return pack
 
     def _energy(self, reads: CoachReadToolService, day: date) -> dict[str, Any]:
-        """The energy view of ``day``; its window_basis (12 windows) stays with
-        read_nutrition."""
+        """The energy view of ``day``, or for tomorrow its expected part (#4591);
+        its window_basis (12 windows) stays with read_nutrition."""
+        today = self._today()
+        asked = day if day == today + timedelta(days=1) else min(day, today)
         energy = _read(
-            reads,
-            "read_nutrition",
-            {"energy": True, "date": min(day, self._today()).isoformat()},
+            reads, "read_nutrition", {"energy": True, "date": asked.isoformat()}
         )
         if isinstance(energy.get("energy"), dict):
             energy = {

@@ -13,6 +13,7 @@ from backend.http_api.nutrition import NutritionPostRoutes
 from backend.http_api.route_table import Access
 from backend.nutrition.models import meal_type_from_hour, normalize_nutrition_entry
 from backend.nutrition.session_fuelling import (
+    first_long_query,
     forecast_temperature,
     read_session_fuelling,
     reattach_entries,
@@ -148,6 +149,65 @@ class SessionFuellingTests(unittest.TestCase):
         )
         self.assertEqual({"generic_l_per_h": [0.4, 0.8]}, generic["drinking"])
         self.assertIsNone(generic["sweat_rate"])
+
+    def test_the_first_long_run_or_ride_of_a_day_names_its_query(self):
+        # #4591: by its start, a unit without one last; short, other-sport and
+        # deleted units never; the minutes count when no seconds are stored.
+        def unit(sport, start=None, **fields):
+            return {
+                "sport": sport,
+                "starts_at_local": start,
+                "environment": "",
+                **fields,
+            }
+
+        early = unit("Run", "2026-11-20T07:00:00", planned_duration_s=3600)
+        late = unit(
+            "Ride", "2026-11-20T16:00:00", environment="outdoor", duration_minutes=180
+        )
+        noise = [
+            unit("Ride", "2026-11-20T05:00:00", planned_duration_s=3599),
+            unit("WeightTraining", "2026-11-20T06:00:00", planned_duration_s=7200),
+            unit(
+                "Ride",
+                "2026-11-20T06:30:00",
+                planned_duration_s=7200,
+                local_deleted=True,
+            ),
+        ]
+        self.assertEqual(
+            {
+                "sport": ["run"],
+                "environment": [""],
+                "date": ["2026-11-20"],
+                "duration_s": ["3600"],
+            },
+            first_long_query([late, *noise, early], "2026-11-20"),
+        )
+        self.assertEqual(
+            {
+                "sport": ["ride"],
+                "environment": ["outdoor"],
+                "date": ["2026-11-20"],
+                "duration_s": ["10800"],
+            },
+            first_long_query(
+                [late, *noise, unit("Ride", planned_duration_s=7200)], "2026-11-20"
+            ),
+        )
+        self.assertIsNone(first_long_query(noise, "2026-11-20"))
+        # A synthetic midnight (a date move or an import stores it) is no start:
+        # it sorts after the unit with a real one, not before it.
+        placeholder = unit("Run", "2026-11-20T00:00:00", planned_duration_s=7200)
+        self.assertEqual(
+            ["ride"],
+            first_long_query([placeholder, late], "2026-11-20")["sport"],
+        )
+        # A start without seconds is a real start and sorts by its time.
+        early = unit("Run", "2026-11-20T07:30", planned_duration_s=7200)
+        self.assertEqual(
+            ["run"], first_long_query([late, early], "2026-11-20")["sport"]
+        )
 
     def test_invalid_queries_are_rejected(self):
         for bad in (

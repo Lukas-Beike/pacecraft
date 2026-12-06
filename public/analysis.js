@@ -2811,7 +2811,21 @@ function energyUsage(read) {
   // Today's total with the usual steps and digestion and the planned units (#3917); it only informs.
   const expected = read.day_partial && read.expected_total_kcal != null
     ? [h("li", { className: "energy-expected" }, h("span", null, "Tag inkl. Plan"), h("span", null, `≈ ${formatWhole(read.expected_total_kcal)}`))] : [];
-  return h("div", { className: "energy-usage" }, head, bar, h("ul", "energy-parts", ...items, total, ...expected), energySourceLine(row), ...energyGuardNotes(read));
+  return h("div", { className: "energy-usage" }, head, bar, h("ul", "energy-parts", ...items, total, ...expected, ...(read.day_partial ? energyTomorrowLine(read.tomorrow) : [])), energySourceLine(row), ...energyGuardNotes(read));
+}
+
+// Tomorrow as "Tag inkl. Plan" is for today (#4591): one collapsed line with its expected total; opened, the
+// day's carbohydrate range and the advice for its first long run or ride, as the planned unit shows it.
+function energyTomorrowLine(plan) {
+  if (plan?.expected_total_kcal == null) return [];
+  const advice = plan.fuelling;
+  const rows = [
+    plan.carbs_g ? ["Kohlenhydrate", `${plan.carbs_g.map(formatWhole).join("–")} g`] : null,
+    advice ? ["Trinken", plannedFuellingRows(advice.drinking || {}).filter(Boolean).map(([label, value]) => `${label} ${value}`).join(" · ")] : null,
+    advice ? ["Kohlenhydrate unterwegs", racePlanDuring(advice.carbohydrates) || "–"] : null,
+  ].filter(Boolean);
+  const summary = h("summary", null, h("span", null, "Morgen inkl. Plan"), h("span", null, `≈ ${formatWhole(plan.expected_total_kcal)}`));
+  return [h("li", { className: "energy-expected energy-tomorrow" }, h("details", null, summary, ...rows.map(([label, value]) => h("div", null, h("span", null, label), h("span", null, value)))))];
 }
 
 // Energy availability and the weight's loss rate, shown only past their line (#3917); neither blocks anything.

@@ -2518,11 +2518,12 @@ class SelectedDayTests(unittest.TestCase):
         self.assertEqual((1745, 3120), (past["resting_kcal"], past["total_kcal"]))
         self.assertNotIn("resting_from", past)
 
-    def test_the_selected_day_is_an_iso_date_up_to_today(self) -> None:
+    def test_the_selected_day_is_an_iso_date_up_to_tomorrow(self) -> None:
         today = date(2026, 11, 17)
         self.assertEqual(today, selected_day("2026-11-17", today))
+        self.assertEqual(date(2026, 11, 18), selected_day("2026-11-18", today))
         self.assertIsNone(selected_day(None, today))
-        for text in ("2026-11-18", "17.11.2026"):
+        for text in ("2026-11-19", "17.11.2026"):
             with self.subTest(text=text), self.assertRaises(AppError) as error:
                 selected_day(text, today)
             self.assertEqual(400, error.exception.status)
@@ -2929,13 +2930,18 @@ class ExpectedTotalTests(unittest.TestCase):
 
     TODAY = END + timedelta(days=1)
 
-    def view(self, planned: float | None, day: date | None = None) -> Any:
+    def view(
+        self,
+        planned: float | None,
+        day: date | None = None,
+        ahead: float | None = None,
+    ) -> Any:
         return energy_view(
             inputs(),
             [window(END, 2700.0, 1850.0)],
             garmin(),
             day=day or self.TODAY,
-            planned_kcal=planned,
+            planned_kcal=(planned, ahead),
         )
 
     def test_it_adds_the_usual_steps_digestion_and_the_planned_units(self) -> None:
@@ -2948,6 +2954,24 @@ class ExpectedTotalTests(unittest.TestCase):
         self.assertEqual(1847, km["total_kcal"], "so far: rest and learned only")
         # A rest day expects the usual steps and digestion alone.
         self.assertEqual(2347, self.view(0.0)["expected_total_kcal"])
+
+    def test_tomorrow_is_priced_with_its_own_units_and_no_part_so_far(self) -> None:
+        # #4591: tomorrow's row is today's rest and learned term plus the usual
+        # steps and digestion and ITS planned units: the same 2,524 for 177 kcal
+        # and 2,347 on a rest day, whatever today plans or has counted.
+        view = self.view(900.0, ahead=177.0)
+        self.assertEqual(2524, view["tomorrow_expected_total_kcal"])
+        self.assertNotEqual(
+            view["expected_total_kcal"], view["tomorrow_expected_total_kcal"]
+        )
+        self.assertEqual(
+            2347, self.view(None, ahead=0.0)["tomorrow_expected_total_kcal"]
+        )
+        # Unknown while its units cannot be costed; none on a day that is over.
+        self.assertIsNone(self.view(0.0)["tomorrow_expected_total_kcal"])
+        self.assertIsNone(
+            self.view(177.0, END, ahead=177.0)["tomorrow_expected_total_kcal"]
+        )
 
     def test_it_never_lies_below_what_the_day_counts_so_far(self) -> None:
         latest = window(END, 2700.0, 1850.0)
@@ -2976,7 +3000,7 @@ class ExpectedTotalTests(unittest.TestCase):
         self.assertIsNone(self.view(177.0, END)["expected_total_kcal"])
         no_means = replace(window(END, 2700.0, 1850.0), neat_kcal_raw=None)
         view = energy_view(
-            inputs(), [no_means], garmin(), day=self.TODAY, planned_kcal=177.0
+            inputs(), [no_means], garmin(), day=self.TODAY, planned_kcal=(177.0, None)
         )
         self.assertIsNone(view["expected_total_kcal"])
 
@@ -2984,14 +3008,23 @@ class ExpectedTotalTests(unittest.TestCase):
         # Through the reader: a rest day, then a planned hour of strength at the
         # 1,700 kcal/day resting rate, 177 kcal more; a unit without a way to
         # cost its sport leaves the total unknown.
-        def expected(units: list[dict[str, Any]], day: date = SCENARIO_TODAY) -> Any:
+        def read(
+            units: list[dict[str, Any]],
+            day: date = SCENARIO_TODAY,
+            tomorrow: list[dict[str, Any]] | None = None,
+        ) -> Any:
             source = replace(
                 scenario_sources({"resting_kcal": 300.0}, [], 0),
-                planned=lambda _db, _day: units,
+                planned=lambda _db, planned_day: (
+                    tomorrow
+                    if tomorrow is not None and planned_day > SCENARIO_TODAY
+                    else units
+                ),
             )
-            return read_energy_view(None, source, SCENARIO_END, day)[
-                "expected_total_kcal"
-            ]
+            return read_energy_view(None, source, SCENARIO_END, day)
+
+        def expected(units: list[dict[str, Any]], day: date = SCENARIO_TODAY) -> Any:
+            return read(units, day)["expected_total_kcal"]
 
         rest = expected([])
         self.assertIsNotNone(rest)
@@ -2999,13 +3032,27 @@ class ExpectedTotalTests(unittest.TestCase):
         self.assertAlmostEqual(177, expected([hour]) - rest, delta=1)
         self.assertIsNone(expected([{"sport": "ride", "duration_s": 3600.0}]))
         self.assertIsNone(expected([hour], SCENARIO_END), "yesterday has none")
+        # Today's read prices tomorrow's units with the same rates (#4591): the
+        # same 177 kcal for the hour, and today's own total is not moved by them.
+        ahead_rest = read([], tomorrow=[])["tomorrow_expected_total_kcal"]
+        planned = read([], tomorrow=[hour])
+        self.assertAlmostEqual(
+            177, planned["tomorrow_expected_total_kcal"] - ahead_rest, delta=1
+        )
+        self.assertEqual(rest, planned["expected_total_kcal"])
+        self.assertIsNone(
+            read([], tomorrow=[{"sport": "ride", "duration_s": 3600.0}])[
+                "tomorrow_expected_total_kcal"
+            ]
+        )
+        self.assertIsNone(read([], SCENARIO_END)["tomorrow_expected_total_kcal"])
 
     def test_the_goal_stays_on_the_total_so_far(self) -> None:
         goal = {"energy_goal": "lose", "energy_goal_kcal": "500"}
         before = self.view(None)
         after = energy_view(
             inputs(), [window(END, 2700.0, 1850.0)], garmin(), day=self.TODAY,
-            goal=goal, planned_kcal=177.0,
+            goal=goal, planned_kcal=(177.0, None),
         )  # fmt: skip
         target = after["goal"]["target_kcal"]
         self.assertEqual(row(before, "katch_mcardle")["total_kcal"] - 500, target)

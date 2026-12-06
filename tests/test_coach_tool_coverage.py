@@ -2171,13 +2171,27 @@ class CoachToolCoverageTests(DialogueHarness, unittest.TestCase):
         # #4047: the card and the Coach read the one water flag of the weigh-in step.
         self.assertIn("water_hint", energy_today)
         self.assertEqual(diary["water_hint"], energy_today["water_hint"])
+        # #4591: tomorrow answers its expected part only.
         tomorrow = (today + timedelta(days=1)).isoformat()
+        ahead = self.run_tool("read_nutrition", {"energy": True, "date": tomorrow})[
+            "energy"
+        ]
+        self.assertEqual(
+            {"day", "day_partial", "expected_total_kcal", "carbs_g", "fuelling"},
+            set(ahead),
+        )
+        self.assertEqual((tomorrow, True), (ahead["day"], ahead["day_partial"]))
+        # Today's read carries the same part, and no loose internal key.
+        self.assertEqual(
+            {k: v for k, v in ahead.items() if k != "day_partial"},
+            energy_today["tomorrow"],
+        )
+        self.assertNotIn("tomorrow_expected_total_kcal", energy_today)
+        after = (today + timedelta(days=2)).isoformat()
         future, _ = self.turn(
             message_for("read_nutrition"),
             [
-                lambda _: self.call(
-                    "read_nutrition", {"energy": True, "date": tomorrow}
-                ),
+                lambda _: self.call("read_nutrition", {"energy": True, "date": after}),
                 {"output_text": "Synthetischer Ergebnistext."},
             ],
         )
