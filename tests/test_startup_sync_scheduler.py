@@ -42,6 +42,9 @@ class _Garmin:
         self.checks += 1
         return self.is_configured
 
+    def startup_refresh_due(self, change_due) -> bool:
+        return True
+
     def automatic_sync_days(self, minimum_days):
         return getattr(self, "refresh_days", minimum_days)
 

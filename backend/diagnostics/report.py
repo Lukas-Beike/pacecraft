@@ -85,6 +85,7 @@ from backend.sync.garmin_activity_details import (
     detail_replay_size,
 )
 from backend.sync.garmin_body_push import summarize_body_push
+from backend.sync.garmin_call_counts import summarize_calls
 from backend.sync.garmin_projection_service import GarminProjectionService
 from backend.sync.garmin_sleep_keys import (
     summarize_sleep_temperature_keys,
@@ -642,6 +643,11 @@ class DiagnosticReportService:
                     lambda: detail_pending_counts(
                         db, key_values, datetime.fromisoformat(deps.utc_now())
                     ),
+                ),
+                # Garmin calls of the last hour and day, by transport and method (#4765).
+                "garmin_calls": section(
+                    "garmin_calls",
+                    lambda: summarize_calls(db, datetime.fromisoformat(deps.utc_now())),
                 ),
                 # What the next detail mapper bump would download again (#2220).
                 "mapper_replay": section(

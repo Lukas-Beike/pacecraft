@@ -72,7 +72,11 @@ The system SHALL schedule configured startup refreshes in calendar, Garmin, weat
 - **WHEN** a provider already has an active refresh or historical-backfill job
 - **THEN** startup does not duplicate that operation; disabled or unconnected providers are skipped.
 
-Evidence: `backend/sync/scheduler.py:StartupSyncScheduler.schedule`, `backend/sync/provider_table.py:DEFAULT_PROVIDER_DESCRIPTORS`; `tests/test_startup_sync_scheduler.py:test_enqueues_all_provider_jobs_in_contract_order_with_exact_payloads`, `tests/test_wahoo_runtime_acceptance.py:test_connected_account_flows_from_the_scheduler_to_the_status`.
+#### Scenario: Garmin restart within two hours
+- **WHEN** the app starts and the last successful Garmin refresh is less than two hours old
+- **THEN** the Garmin start refresh is queued only when the change check finds a new activity or night; while a rate limit holds the activity list it is never queued.
+
+Evidence: `backend/sync/scheduler.py:StartupSyncScheduler.schedule`, `backend/sync/provider_table.py:DEFAULT_PROVIDER_DESCRIPTORS`, `backend/sync/garmin_service.py:GarminSyncService.startup_refresh_due`; `tests/test_startup_sync_scheduler.py:test_enqueues_all_provider_jobs_in_contract_order_with_exact_payloads`, `tests/test_wahoo_runtime_acceptance.py:test_connected_account_flows_from_the_scheduler_to_the_status`, `tests/test_sync_garmin_service.py:test_an_app_start_refreshes_garmin_only_when_due`.
 
 ### Requirement: Automatic cadence and eligibility
 The system SHALL wait 300 seconds before each automatic loop pass, schedule eligible providers in weather, calendar, Garmin, Wahoo order, and then attempt the morning Body Battery refresh. Calendar, Wahoo, and Garmin without a Personal API key SHALL use the latest parseable attempt or success marker with a 3600-second due interval. With a key, Garmin SHALL follow its change check. Weather SHALL use forecast cache expiry and retry backoff instead of a daily marker.

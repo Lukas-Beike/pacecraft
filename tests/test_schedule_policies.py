@@ -73,6 +73,9 @@ class _Garmin:
     def details_retry_due(self) -> bool:
         return self.details_due
 
+    def startup_refresh_due(self, change_due) -> bool:
+        return True
+
     def automatic_sync_window(self, minimum_days: int) -> tuple[int, date | None]:
         self.window_requests.append(minimum_days)
         return 9, self.end_date
@@ -203,6 +206,40 @@ class GarminSchedulePolicyTests(unittest.TestCase):
         garmin.details_due = True
         self.assertTrue(policy.refresh_due(lambda: False))
         check.refresh_due.assert_called_once()
+
+    def test_an_app_start_asks_the_service_with_the_cheap_change_check(self) -> None:
+        # #4765: the service decides on the last success and a rate-limit hold; the
+        # change check is its fallback and never asks the hourly marker.
+        garmin = Mock(details_retry_due=Mock(return_value=False))
+        garmin.startup_refresh_due = lambda change_due: change_due()
+        check = Mock(
+            active=Mock(return_value=True), refresh_due=Mock(return_value=True)
+        )
+        self.assertTrue(
+            GarminSchedulePolicy(garmin, 7, change_check=check).startup_due()
+        )
+        self.assertFalse(check.refresh_due.call_args.args[0]())
+        check.refresh_due.return_value = False
+        self.assertFalse(
+            GarminSchedulePolicy(garmin, 7, change_check=check).startup_due()
+        )
+        self.assertFalse(GarminSchedulePolicy(garmin, 7).startup_due())
+        garmin.details_retry_due.return_value = True
+        self.assertTrue(GarminSchedulePolicy(garmin, 7).startup_due())
+
+    def test_a_policy_not_due_at_start_queues_no_start_refresh(self) -> None:
+        class StartupGated(_FakePolicy):
+            due = False
+
+            def startup_due(self) -> bool:
+                return self.due
+
+        queue = _ScheduleQueue()
+        policy = StartupGated()
+        for due, queued in ((False, 0), (True, 1)):
+            policy.due = due
+            _startup({GARMIN_ID: policy}, queue).schedule()
+            self.assertEqual(queue.refresh_providers().count(GARMIN_ID), queued)
 
     def test_during_a_refresh_only_an_active_change_check_reads_the_day(self) -> None:
         # #4507: without a Personal API key there is no light read to keep.

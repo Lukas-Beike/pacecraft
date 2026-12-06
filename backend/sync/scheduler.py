@@ -275,7 +275,11 @@ class StartupSyncScheduler:
     ) -> None:
         if not policy.configured():
             return
-        if not self._queue.active(provider_id, "refresh"):
+        # A policy may hold the start refresh back until it is due (#4765).
+        startup_due = getattr(policy, "startup_due", None)
+        if not self._queue.active(provider_id, "refresh") and (
+            startup_due is None or startup_due()
+        ):
             self._queue.enqueue(
                 provider_id,
                 "refresh",

@@ -7,7 +7,7 @@ import threading
 import unittest
 from collections.abc import Callable
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
@@ -140,6 +140,10 @@ class _PayloadService:
 class _StateService:
     def __init__(self) -> None:
         self.errors = []
+        self.held = None
+
+    def rate_limit_until(self, sources=None):
+        return self.held
 
     def persist_payload(self, payload, end_date, fallback_end, **kwargs):
         self.persisted = (payload, end_date, fallback_end, kwargs)
@@ -224,6 +228,8 @@ class GarminSyncServiceTests(unittest.TestCase):
         local_today: Callable[[], date] | None = None,
         metric_export=None,
         activity_detail_backfill=None,
+        last_success=None,
+        now=None,
     ):
         self.database = _Database()
         self.key_values = _KeyValues()
@@ -260,7 +266,29 @@ class GarminSyncServiceTests(unittest.TestCase):
             self.lifecycle_state,
             metric_export=metric_export,
             activity_detail_backfill=activity_detail_backfill,
+            last_success=last_success,
+            now=now,
         )
+
+    def test_an_app_start_refreshes_garmin_only_when_due(self):
+        # #4765: a restart 10 minutes after a success asks the cheap change check only.
+        now = datetime(2026, 9, 20, 12, 0, tzinfo=UTC)
+        state = _StateService()
+
+        def due(last, change=False):
+            service = self.make_service(
+                state=state, last_success=lambda: last, now=lambda: now
+            )
+            return service.startup_refresh_due(lambda: change)
+
+        self.assertFalse(due(now - timedelta(minutes=10)))
+        self.assertTrue(due(now - timedelta(minutes=10), change=True))
+        self.assertTrue(due(now - timedelta(hours=3)))
+        self.assertTrue(due(None))
+        # A rate limit that holds the activity list wins over everything.
+        state.held = now + timedelta(minutes=30)
+        self.assertFalse(due(now - timedelta(hours=3), change=True))
+        self.assertFalse(due(None))
 
     def test_successful_current_sync_exports_and_reports_metrics(self):
         export = Mock(return_value={"exported": 2, "failed": 0, "conflicts": 1})

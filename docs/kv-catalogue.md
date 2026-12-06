@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-110 keys and 27 key patterns; `<value>` stands for a value the code computes.
+110 keys and 28 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -60,6 +60,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `garmin_auto_off` | backend/sync/garmin_strength_push.py:GarminStrengthPushService._prune_left_off<br>backend/sync/garmin_strength_push.py:_mark_left_off | - | yes | - | - |
 | `garmin_auto_send` | backend/sync/garmin_strength_push.py:GarminStrengthPushService._save_auto | - | yes | - | - |
 | `garmin_body_push_counts` | backend/sync/garmin_body_push.py:GarminBodyPushService._count | - | yes | - | - |
+| `garmin_calls_<value>` | backend/sync/garmin_call_counts.py:GarminCallCounts.record | backend/sync/garmin_call_counts.py:GarminCallCounts.record | yes | - | - |
 | `garmin_capability_<value>` | backend/sync/garmin.py:GarminSyncStateService._migrate_legacy_rate_limit<br>backend/sync/garmin.py:GarminSyncStateService.record_capability_failure | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability__rate_limited_until` | backend/sync/garmin.py:GarminSyncStateService._extend_rate_limit | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_body_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
@@ -163,6 +164,7 @@ read. A new key needs no entry: it appears here when its write is added.
 - `mcp_snapshot:` is deleted by prefix by `backend/coach/mcp_snapshots.py:McpSnapshotStore.store`
 - `idempotency:` is deleted by prefix by `backend/http_api/idempotency.py:IdempotencyStore.store`
 - `nutrition_product_cleanup:` is deleted by prefix by `backend/nutrition/product_cleanup.py:ProductCleanupService._prune_runs`
+- `garmin_calls_` is deleted by prefix by `backend/sync/garmin_call_counts.py:GarminCallCounts.record`
 - `garmin_snapshot` is left out of the export; nothing writes it
 - `garmin_snapshot_legacy` is left out of the export; nothing writes it
 <!-- END GENERATED KEYS -->

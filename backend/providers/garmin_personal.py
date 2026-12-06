@@ -16,6 +16,7 @@ no refresh token. Neither the key nor the token is logged, returned or stored.
 from __future__ import annotations
 
 import base64
+import functools
 import io
 import json
 import threading
@@ -86,6 +87,18 @@ PERSONAL_METHODS: Final = frozenset(
 )
 
 Opener = Callable[[Request, float], Any]
+# Told the transport ("personal" or "sdk") and the method name of each Garmin read.
+CallCounter = Callable[[str, str], None]
+
+
+def tell_call(on_call: CallCounter | None, transport: str, name: str) -> None:
+    """Report one Garmin read; counting never fails or delays it."""
+    if on_call is None:
+        return
+    try:
+        on_call(transport, name)
+    except Exception:  # noqa: BLE001 - a counter must not break a Garmin read.
+        return
 
 
 def _windows(start: str, end: str, days: int) -> Iterator[tuple[str, str]]:
@@ -180,6 +193,7 @@ class GarminPersonalClient:
         clock: Callable[[], float] = time.time,
         user_agent: str = "Pacecraft",
         key_result: Callable[[bool], None] | None = None,
+        on_call: CallCounter | None = None,
     ) -> None:
         if not api_key.strip():
             raise ValueError("The Garmin Personal API key is empty.")
@@ -193,6 +207,8 @@ class GarminPersonalClient:
         self._lock = threading.Lock()
         # Told whether each key exchange was accepted (True) or rejected (False).
         self._key_result = key_result
+        # Told ("personal", method) for each read, for the Garmin call counts (#4765).
+        self._on_call = on_call
 
     def __repr__(self) -> str:
         return "GarminPersonalClient()"
@@ -487,6 +503,23 @@ class GarminPersonalClient:
         )
 
 
+def _counted(name: str, method: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(method)
+    def counted(self: GarminPersonalClient, *args: Any, **kwargs: Any) -> Any:
+        tell_call(self._on_call, "personal", name)
+        return method(self, *args, **kwargs)
+
+    return counted
+
+
+for _name in PERSONAL_METHODS:
+    setattr(
+        GarminPersonalClient,
+        _name,
+        _counted(_name, getattr(GarminPersonalClient, _name)),
+    )
+
+
 class GarminTransportClient:
     """Route each SDK method to the Personal API or the unofficial SDK.
 
@@ -495,11 +528,18 @@ class GarminTransportClient:
     otherwise it is absent, so collectors treat it as an unsupported capability.
     """
 
-    def __init__(self, personal: GarminPersonalClient | None, sdk: Any | None) -> None:
+    def __init__(
+        self,
+        personal: GarminPersonalClient | None,
+        sdk: Any | None,
+        on_call: CallCounter | None = None,
+    ) -> None:
         if personal is None and sdk is None:
             raise ValueError("A Garmin transport needs the Personal API or the SDK.")
         self.personal = personal
         self.sdk = sdk
+        # The Personal client counts its own reads; the SDK's are counted here.
+        self._on_call = on_call
 
     def __repr__(self) -> str:
         return (
@@ -519,5 +559,16 @@ class GarminTransportClient:
         if self.personal is not None and name in PERSONAL_METHODS:
             return getattr(self.personal, name)
         if self.sdk is not None:
-            return getattr(self.sdk, name)
+            target = getattr(self.sdk, name)
+            if callable(target) and self._on_call is not None:
+                return self._counted_sdk(name, target)
+            return target
         raise AttributeError(name)
+
+    def _counted_sdk(self, name: str, target: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(target)
+        def counted(*args: Any, **kwargs: Any) -> Any:
+            tell_call(self._on_call, "sdk", name)
+            return target(*args, **kwargs)
+
+        return counted

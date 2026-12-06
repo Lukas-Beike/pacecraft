@@ -429,6 +429,44 @@ class TransportRoutingTests(unittest.TestCase):
         self.assertEqual(client.login("synthetic"), (None, None))
         self.assertEqual(sdk.calls[-1], "login")
 
+    def test_every_read_is_counted_once_under_its_transport(self) -> None:
+        # #4765: the diagnostics tell how many calls each transport makes.
+        calls: list[tuple[str, str]] = []
+        api, sdk = FakePersonalApi(), FakeSdk()
+        personal = GarminPersonalClient(
+            SYNTHETIC_KEY,
+            opener=api,
+            clock=lambda: 1_000.0,
+            on_call=lambda transport, name: calls.append((transport, name)),
+        )
+        client = GarminTransportClient(
+            personal, sdk, lambda transport, name: calls.append((transport, name))
+        )
+
+        client.get_activities_by_date(DAY, DAY)
+        client.get_user_summary(DAY)
+        client.get_training_readiness(DAY)
+        client.get_training_readiness(DAY)
+
+        self.assertEqual(
+            calls,
+            [
+                ("personal", "get_activities_by_date"),
+                ("personal", "get_user_summary"),
+                ("sdk", "get_training_readiness"),
+                ("sdk", "get_training_readiness"),
+            ],
+        )
+
+        def failing(transport: str, name: str) -> None:
+            raise RuntimeError("counter down")
+
+        # A broken counter never fails a Garmin read.
+        quiet = GarminPersonalClient(
+            SYNTHETIC_KEY, opener=api, clock=lambda: 1_000.0, on_call=failing
+        )
+        self.assertIsNotNone(GarminTransportClient(quiet, None).get_user_summary(DAY))
+
     def test_heart_rate_zones_use_the_personal_api_when_a_key_exists(self) -> None:
         api = FakePersonalApi()
         sdk = FakeSdk()
