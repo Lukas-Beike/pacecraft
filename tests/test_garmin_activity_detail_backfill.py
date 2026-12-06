@@ -978,6 +978,31 @@ class BackfillBatchTests(_Base):
         self.assertNotIn("retry_at", result)
         self.assertNotIn("fresh_retry_at", _stored_state(self.key_values))
 
+    def test_a_replay_limit_with_more_new_activities_than_one_batch_schedules_no_retry(
+        self,
+    ) -> None:
+        # The rest of the new activities waits for the next regular run (Gitar, #4755).
+        _seed_outdated(self, [("2002", "2026-10-02 07:00:00")])
+        count = BACKFILL_BATCH_SIZE + 3
+        _seed(
+            self.manager,
+            [
+                (f"3{index:03d}", f"2026-10-0{1 + index % 9} 07:00:00")
+                for index in range(count)
+            ],
+        )
+        responses: dict[str, Any] = {
+            f"3{index:03d}": _payload(f"3{index:03d}") for index in range(count)
+        }
+        responses["2002"] = _payload("2002", rate_limited=True)
+
+        result = self.service(_Details(responses)).backfill()
+
+        self.assertEqual(result["status"], "rate_limited")
+        self.assertEqual(result["remaining"], 3)
+        self.assertNotIn("retry_at", result)
+        self.assertNotIn("fresh_retry_at", _stored_state(self.key_values))
+
     def test_a_rate_limit_ladder_step_holds_new_activities_and_names_its_end(
         self,
     ) -> None:

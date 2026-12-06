@@ -322,7 +322,9 @@ class GarminActivityDetailService:
         if outcome.status == "completed" and _is_set(cancel_event):
             outcome.status = "cancelled"
         remaining = len(fresh) - outcome.done
-        retry_at = self._fresh_retry_at(outcome, outcome.limited_fresh or remaining > 0)
+        # Only a 429 that hit a new activity schedules the retry; a replay's 429 leaves the rest
+        # of the new activities to the next regular run.
+        retry_at = self._fresh_retry_at(outcome, outcome.limited_fresh)
         self._save_backfill_state(
             paused_until=outcome.paused_until,
             empty=outcome.empty,
