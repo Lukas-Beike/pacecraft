@@ -17,6 +17,7 @@ from typing import Any
 from backend.backup.database import DatabaseBackupService
 from backend.backup.recovery_copies import RecoveryCopies
 from backend.backup.restore_validation import DatabaseRestoreValidationService
+from backend.db import coach_store
 from backend.db.manager import DatabaseManager
 from backend.errors import AppError
 from backend.runtime.maintenance import MaintenanceGate
@@ -154,6 +155,9 @@ class DatabaseRestoreService:
             if dependencies.refresh_credentials is not None:
                 dependencies.refresh_credentials()
             dependencies.sync_jobs.resume_interrupted()
+            # No worker runs a restored open in-app turn any more (#4404).
+            with dependencies.database_manager().unit_of_work() as db:
+                coach_store.end_open_turns(db, datetime.now(UTC).isoformat())
             # Restored canonical backfill state may be unfinished; the worker exits
             # once done or failed, so restart it (idempotent while alive).
             dependencies.canonical_backfill_start()

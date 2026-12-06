@@ -256,6 +256,48 @@ class ServerDatabaseTests(ServerTestCase):
             server.initialise_database()
         sync_recovery.assert_not_called()
 
+    def test_startup_ends_the_open_in_app_turns_an_earlier_release_left(self):
+        # #4404: no worker runs them; an MCP turn is stored completed and stays.
+        receipt = json.dumps({"change_summary": ["kept"], "pending_tool_calls": [1]})
+        rows = (
+            ("open-queued", "queued", receipt),
+            ("open-running", "running", "not json"),
+            ("done", "completed", receipt),
+            ("mcp:a1", "completed", receipt),
+            ("mcp:a2", "running", receipt),
+        )
+        with server.database_manager().unit_of_work() as db:
+            for turn_id, status, stored in rows:
+                db.execute(
+                    "INSERT INTO coach_commands(id, client_turn_id, intent, "
+                    "target_system, status, receipt, created_at, updated_at) "
+                    "VALUES (?, ?, '{}', 'local', ?, ?, 't0', 't0')",
+                    (turn_id, turn_id, status, stored),
+                )
+
+        server.initialise_database()
+
+        with server.database_manager().unit_of_work() as db:
+            stored = {
+                row["client_turn_id"]: row
+                for row in db.execute(
+                    "SELECT client_turn_id, status, receipt FROM coach_commands"
+                ).fetchall()
+            }
+        for turn_id in ("open-queued", "open-running"):
+            self.assertEqual(stored[turn_id]["status"], "completed")
+            ended = json.loads(stored[turn_id]["receipt"])
+            self.assertEqual(ended["status"], "failed")
+            self.assertFalse(ended["awaiting_clarification"])
+            self.assertTrue(ended["error"])
+            self.assertNotIn("pending_tool_calls", ended)
+        self.assertEqual(
+            json.loads(stored["open-queued"]["receipt"])["change_summary"], ["kept"]
+        )
+        self.assertEqual(stored["done"]["receipt"], receipt)
+        self.assertEqual(stored["mcp:a1"]["receipt"], receipt)
+        self.assertEqual(stored["mcp:a2"]["status"], "running")
+
     def test_key_value_repository_preserves_get_and_upsert_contract(self):
         repository = server.KeyValueRepository(lambda: "2026-09-01T00:00:00+00:00")
         with server.database_manager().unit_of_work() as db:

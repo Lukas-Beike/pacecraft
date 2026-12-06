@@ -53,8 +53,6 @@ SEGMENTS = re.compile(r"&&|\|\||[;|&\n]")
 # A literal value only: no expansion, substitution or redirection inside it.
 FILE_VALUE = r"(?:=|\s+)(?:\"[^\"$`]*\"|'[^']*'|[^\s\"'$`()<>]+)(?=\s|$)"
 PASSWORD_FILE = re.compile(r"\s--password-file" + FILE_VALUE)
-# The live Coach eval takes its key as one --key-file value (#4329); only that script.
-KEY_FILE = re.compile(r"\s--key-file" + FILE_VALUE)
 PYTHON_RUN = r"py(?:thon\d*(?:\.\d+)*)?(?:\.exe)?(?:\s+-[\w.]+)*\s+(?:\.[/\\])?"
 NODE_RUN = r"node(?:\.exe)?\s+(?:\.[/\\])?scripts[/\\]"
 # Each script that may read a secret file, with the one flag whose value it is and how
@@ -72,7 +70,6 @@ SECRET_RUN = tuple(
             PASSWORD_FILE,
             0,
         ),
-        (PYTHON_RUN + r"tests[/\\]coach_live_eval\.py(?=\s)", KEY_FILE, 1),
     )
 )
 
@@ -262,8 +259,7 @@ def main() -> int:
             "Blocked: the command names T3's secret folder, which holds the app "
             "password and database key (#3758). Pass its file only as --password-file "
             "to scripts/prod_diagnostics.py, prod_guards.py, prod_logs.py, "
-            "ui_walk.mjs or ui_explore.mjs, or as --key-file "
-            "to tests/coach_live_eval.py. If you only mention the path "
+            "ui_walk.mjs or ui_explore.mjs. If you only mention the path "
             "(for example in a commit message), pass the text through a file.",
             file=sys.stderr,
         )

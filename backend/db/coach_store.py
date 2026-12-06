@@ -14,6 +14,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 ACTIVE = ("queued", "running")
+OPEN_TURN_ENDED = "Der Coach in der App ist entfernt; dieser offene Zug wurde beendet."
 # Statuses, roles and column lists are written into the statement text; only
 # these values and plain column names pass.
 _STATUSES = frozenset({"queued", "running", "completed"})
@@ -289,6 +290,24 @@ def claim_command(db: Any, client_turn_id: str, now: str) -> bool:
         ).rowcount
         == 1
     )
+
+
+def end_open_turns(db: Any, now: str) -> int:
+    """Complete every queued or running in-app turn with a failed receipt (#4404).
+
+    No worker runs them any more, and a turn resumed later would act on stale
+    context. Each keeps its receipt, tracked changes included. MCP turns
+    (``mcp:`` ids) are stored completed and never match.
+    """
+    return db.execute(
+        "UPDATE coach_commands SET status='completed', receipt=json_remove("
+        "json_set(CASE WHEN json_valid(receipt) AND json_type(receipt)='object' "
+        "THEN receipt ELSE '{}' END, '$.status', 'failed', '$.error', ?, "
+        "'$.awaiting_clarification', json('false')), "
+        "'$.pending_tool_calls', '$.openai_reached'), updated_at=? "
+        f"WHERE {_status(ACTIVE)} AND client_turn_id NOT LIKE 'mcp:%'",
+        (OPEN_TURN_ENDED, now),
+    ).rowcount
 
 
 def resume_command(

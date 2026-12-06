@@ -41,7 +41,7 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
         self.gate = MaintenanceGate()
         self.validation = Mock()
         self.backup = Mock()
-        self.manager = Mock()
+        self.manager = MagicMock()
         self.sync_jobs = Mock()
         self.sync_wake = Mock()
         self.diagnostics_suspended = Mock()
@@ -153,6 +153,26 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
         )
         self.assertFalse(self.gate.state()["active"])
 
+    def test_a_restore_ends_the_restored_open_in_app_turns(self) -> None:
+        # #4404: no worker runs a restored queued or running turn any more.
+        db = self.manager.unit_of_work.return_value.__enter__.return_value
+
+        def execute(sql: str, _args: object) -> Mock:
+            self.calls.append("coach-end")
+            return Mock(rowcount=1)
+
+        db.execute.side_effect = execute
+
+        self.assertEqual(self.service.restore(b"replacement database")["status"], "ok")
+
+        resumed = self.calls.index("sync-resume")
+        self.assertEqual(
+            self.calls[resumed + 1 : resumed + 3], ["coach-end", "backfill-start"]
+        )
+        sql = db.execute.call_args.args[0]
+        self.assertIn("status IN ('queued', 'running')", sql)
+        self.assertIn("NOT LIKE 'mcp:%'", sql)
+
     def test_restore_waits_for_a_running_sync_job_then_swaps_the_database(
         self,
     ) -> None:
@@ -186,8 +206,12 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
         worker = SyncJobWorker(store, WritingRunner(), self.gate, 5)
         self.addCleanup(worker.join, 2)
         self.addCleanup(worker.stop)
+        # The swapped-in bytes are no database: only the drain is the real one.
+        restoring_manager = MagicMock(restore_drain=manager.restore_drain)
         service = DatabaseRestoreService(
-            replace(self.service._dependencies, database_manager=lambda: manager)
+            replace(
+                self.service._dependencies, database_manager=lambda: restoring_manager
+            )
         )
         results: list[dict[str, object]] = []
         restoring = threading.Thread(
