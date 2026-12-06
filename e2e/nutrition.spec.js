@@ -78,12 +78,26 @@ test("@responsive nutrition product library supports review, local save and favo
   expect((await page.locator("#nutritionProductUseMeal option").allTextContents()).slice(0, 4)).toEqual(["Neues Frühstück", "Neues Mittagessen", "Neues Abendessen", "Neuer Snack"]);
   await expect(page.locator("#nutritionProductUseMeal")).toHaveValue("");
   await page.locator("#nutritionProductUseMeal").selectOption("new:breakfast");
+  // The time of a new meal is entered with it, prefilled with now; an existing meal keeps its own (#4741).
+  const time = page.locator("#nutritionProductUseDialog").getByLabel("Uhrzeit");
+  await expect(time).toBeVisible();
+  await expect(time).toHaveValue(/^\d{2}:\d{2}$/);
+  await time.fill("07:30");
   const posted = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/nutrition/entry");
   await page.locator("#nutritionProductUseAdd").click();
-  expect((await posted).postDataJSON().meal_type).toBe("breakfast");
+  const body = (await posted).postDataJSON();
+  expect([body.meal_type, body.meal_time]).toEqual(["breakfast", "07:30"]);
   await expect(page.locator("#nutritionProductStatus")).toContainText("als Frühstück erfasst");
   await page.goto("/#nutrition/diary");
-  await expect(page.locator("#nutritionEntries .nutrition-card").filter({ hasText: "Frühstück" }).filter({ hasText: productName })).toHaveCount(1);
+  await expect(page.locator("#nutritionEntries .nutrition-card").filter({ hasText: "07:30 · Frühstück" }).filter({ hasText: productName })).toHaveCount(1);
+  await page.goto("/#nutrition/products");
+  await page.reload();
+  await openProductSection(page, "all");
+  await card.getByRole("button", { name: "Verwenden" }).click();
+  await expect(page.locator("#nutritionProductUseMeal option").nth(4)).toBeAttached();
+  await page.locator("#nutritionProductUseMeal").selectOption({ index: 4 });
+  await expect(page.locator("#nutritionProductUseDialog").getByLabel("Uhrzeit")).toBeHidden();
+  await page.locator("#nutritionProductUseCancel").click();
   await page.goto("/#nutrition/products");
   await page.reload();
   await openProductSection(page, "all");
