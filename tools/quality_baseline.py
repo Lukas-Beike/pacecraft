@@ -621,8 +621,8 @@ def python_regex_diagnostics(root: Path, files: list[str]) -> list[dict] | None:
             # A parse or plugin error is no finding; it must not become debt.
             raise RuntimeError(f"ESLint regex check failed: {code or 'no rule'}")
         message = f"{REGEX_RULES[code]} {text}"
-        # ESLint's finding, so the step is skipped like ESLint where Node is not
-        # installed (CI's quality job), and so are its baseline entries.
+        # ESLint's finding, so the step is skipped like ESLint where node_modules
+        # are missing (a clone without `npm ci`), and so are its baseline entries.
         diagnostics.append(
             {
                 "tool": "eslint",
