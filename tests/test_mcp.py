@@ -114,6 +114,7 @@ _LOCAL_READS = {
     "list_training_plans",
     "read_nutrition",
     "list_incomplete_nutrition_products",
+    "read_threshold_estimates",
 }
 
 
@@ -627,7 +628,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "9"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "10"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
@@ -647,7 +648,7 @@ class SurfaceTests(unittest.TestCase):
             with self.subTest(skill=name):
                 text = mcp_surface.read_skill_file(f"skill://{name}/SKILL.md")["text"]
                 self.assertTrue(text.startswith(f"---\nname: {name}\ndescription: "))
-                self.assertIn('metadata:\n  version: "9"\n---', text)
+                self.assertIn('metadata:\n  version: "10"\n---', text)
                 self.assertIn("Start with read_context_pack and task ", text)
                 self.assertIn(source, text)
                 rules = mcp_surface.read_skill_file(f"skill://{name}/coach-rules.md")[
@@ -661,6 +662,34 @@ class SurfaceTests(unittest.TestCase):
             + mcp_surface.MCP_NOTE
             + mcp_surface.MCP_SIZE_NOTE,
         )
+
+    def test_the_threshold_skill_starts_with_its_read_tool_and_holds_the_method(
+        self,
+    ) -> None:
+        text = mcp_surface.read_skill_file("skill://threshold-estimates/SKILL.md")[
+            "text"
+        ]
+        self.assertTrue(
+            text.startswith(
+                "---\nname: threshold-estimates\ndescription: Schwellen aus Einheiten\n"
+            )
+        )
+        self.assertNotIn("read_context_pack", text)
+        self.assertNotIn("Start with", text)
+        # The method of #4518, word for word.
+        self.assertTrue(
+            text.endswith(
+                "- Read first: call read_threshold_estimates with weeks 8 unless the athlete names 6 or 12. Never compute a threshold yourself; only quote and judge the rows the app returns (method, values, sessions, from-to, quality, in_effect).\n"
+                "- Data sufficiency: a row with status unknown has too few or unusable sessions; name its reason and do not judge it. Prefer quality good over low; with only low-quality rows, say the value is uncertain.\n"
+                "- LT1 plausibility: an LT1 heart rate usually lies at 75-95 % of the LT2 heart rate in effect. Outside that range, say so and suggest checking (chest strap, a step test) before adopting.\n"
+                "- Method agreement: compare the rows of one threshold. Heart rates within about 3 bpm, or pace/power within about 3 %, agree. Larger gaps: name them and which basis is stronger (more sessions, newer window, good quality, a recent good step test).\n"
+                "- Known biases: critical speed/power from best efforts of 3-12 min usually lies a few percent above the sustainable threshold. Garmin's LT2 is the provider's own value, not computed by the app. Steady-session LT1 pace/power follows the stored LT1 heart rate and cannot be adopted on its own.\n"
+                "- A value more than 5 % from the one in effect needs the athlete's explicit confirmation (confirm_deviation).\n"
+                "- Adopting: only on the athlete's request in this chat, only through save_zones (action adopt_first_threshold or adopt_lt2) with the row's adopt body unchanged, including window_weeks. Replacing a measured or self-entered value (replace) stays in the app; tell the athlete to do that in Zonen & Schwellen. The result's threshold_receipt names what moved (zones, cap, stale units, export); report it."
+            )
+        )
+        entry = mcp_surface.skill("skill://threshold-estimates/SKILL.md")
+        self.assertEqual(entry["frontmatter"]["name"], "threshold-estimates")
 
 
 class Headers(dict):
@@ -992,6 +1021,7 @@ class EndpointTests(unittest.TestCase):
                 "morning-checkin",
                 "progress-review",
                 "week-adjustment",
+                "threshold-estimates",
             },
         )
         for name, entry in listed.items():

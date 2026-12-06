@@ -29,6 +29,8 @@ from backend.performance.second_threshold_service import (
 from backend.performance.threshold_evidence import EFFORT_WINDOW_DAYS
 from backend.performance.threshold_offers import GARMIN_SOURCE
 
+# The window length read when a request names none.
+DEFAULT_WEEKS: Final = 8
 DFA: Final = "dfa_alpha1"
 STEADY: Final = "steady_sessions"
 # The value names of a row and the adoption's names of them, heart rate first.

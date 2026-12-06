@@ -115,6 +115,7 @@ from backend.performance.canonical_inputs import (
     resolve_reader,
 )
 from backend.performance.season_inputs import SeasonSource
+from backend.performance.wiring import threshold_estimates_reader
 from backend.planning import season as planning_season
 from backend.planning.adaptive_replan_action import AdaptiveReplanActionService
 from backend.planning.compact_activities import ActivitySummarySource
@@ -549,25 +550,7 @@ def _read_routes(
                 ),
             ),
         ),
-        ThresholdEstimatesGetRoutes(
-            lambda: athlete.threshold_estimates(
-                ctx.performance.curve_records,
-                lambda first, last: activity_read().step_tests_between(
-                    first, last, _local_today(ctx)
-                ),
-                # A pending or unavailable state has no thresholds yet: none.
-                lambda: (
-                    (
-                        public.performance_state_service()
-                        .performance_state()
-                        .get("performance", {})
-                        .get("thresholds")
-                        or {}
-                    ).get("first_thresholds")
-                    or {}
-                ),
-            )
-        ),
+        ThresholdEstimatesGetRoutes(threshold_estimates_reader(ctx)),
         HistoryGetRoutes(ctx.history.change_history_service),
         DiagnosticsGetRoutes(
             ctx.diagnostics.recent_log_entries_service,
