@@ -74,7 +74,7 @@ The system SHALL schedule configured startup refreshes in calendar, Garmin, weat
 
 #### Scenario: Garmin restart within two hours
 - **WHEN** the app starts and the last successful Garmin refresh is less than two hours old
-- **THEN** the Garmin start refresh is queued only when the change check finds a new activity or night; while a rate limit holds the activity list it is never queued.
+- **THEN** the Garmin start refresh is queued only when the change check finds a new activity or night; while a rate limit holds the account it is never queued.
 
 Evidence: `backend/sync/scheduler.py:StartupSyncScheduler.schedule`, `backend/sync/provider_table.py:DEFAULT_PROVIDER_DESCRIPTORS`, `backend/sync/garmin_service.py:GarminSyncService.startup_refresh_due`; `tests/test_startup_sync_scheduler.py:test_enqueues_all_provider_jobs_in_contract_order_with_exact_payloads`, `tests/test_wahoo_runtime_acceptance.py:test_connected_account_flows_from_the_scheduler_to_the_status`, `tests/test_sync_garmin_service.py:test_an_app_start_refreshes_garmin_only_when_due`.
 

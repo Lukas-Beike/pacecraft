@@ -244,6 +244,7 @@ class GarminPersonalClient:
                 or self._token is None
                 or now >= self._token_expires_at - TOKEN_REFRESH_MARGIN_SECONDS
             ):
+                tell_call(self._on_call, "personal", "api_key_exchange")
                 request = Request(
                     self._base_url + TOKEN_PATH,
                     data=b"",
@@ -512,7 +513,7 @@ def _counted(name: str, method: Callable[..., Any]) -> Callable[..., Any]:
     return counted
 
 
-for _name in PERSONAL_METHODS:
+for _name in (*PERSONAL_METHODS, "newest_activity_ids"):
     setattr(
         GarminPersonalClient,
         _name,

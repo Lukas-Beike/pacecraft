@@ -256,11 +256,9 @@ def build_garmin(
             _datetime_now,
         )
 
-    def record_call(transport: str, name: str) -> None:
-        """Count one Garmin call for the diagnostics (#4765)."""
-        GarminCallCounts(ctx.database(), ctx.key_values, _datetime_now).record(
-            transport, name
-        )
+    # One counter for the process: it adds in memory and writes once a minute.
+    call_counts = GarminCallCounts(ctx.database, ctx.key_values, _datetime_now)
+    record_call = call_counts.record
 
     def remote_reader() -> GarminRemoteReader:
         """Authenticated Garmin SDK reads, without contacting Garmin."""

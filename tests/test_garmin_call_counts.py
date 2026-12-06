@@ -18,12 +18,13 @@ class GarminCallCountsTests(unittest.TestCase):
         self.manager = temp_database(self, "calls.db", schema=True)
         self.clock = NOW
         self.counts = GarminCallCounts(
-            self.manager,
+            lambda: self.manager,
             KeyValueRepository(lambda: NOW.isoformat()),
             lambda: self.clock,
         )
 
     def summary(self) -> dict:
+        self.counts.flush()
         with self.manager.reader() as db:
             return summarize_calls(db, self.clock)
 
@@ -59,11 +60,36 @@ class GarminCallCountsTests(unittest.TestCase):
         self.assertEqual(report["last_24h"]["personal"]["total"], 0)
         self.assertEqual(report["last_24h"]["sdk"]["by_source"], {"other": 1})
 
-    def test_buckets_older_than_a_day_go_when_a_new_one_starts(self):
+    def test_calls_are_written_once_a_minute_and_a_busy_database_keeps_them(self):
+        self.counts.record("sdk", "get_sync_timestamp")
+        for _ in range(5):
+            self.counts.record("sdk", "get_sync_timestamp")
+        with self.manager.reader() as db:
+            first = summarize_calls(db, self.clock)["last_24h"]["sdk"]["total"]
+        # Only the first call wrote; the rest wait for the minute to pass.
+        self.assertEqual(first, 1)
+        self.clock = NOW + timedelta(minutes=1)
+        self.counts.record("sdk", "get_sync_timestamp")
+        with self.manager.reader() as db:
+            self.assertEqual(
+                summarize_calls(db, self.clock)["last_24h"]["sdk"]["total"], 7
+            )
+
+        # A closed database loses nothing: the calls stay pending until it works.
+        self.manager.close()
+        self.clock = NOW + timedelta(minutes=3)
+        self.counts.record("sdk", "get_sync_timestamp")
+        self.assertEqual(
+            sum(self.counts._pending["202612061830"].values()), 1
+        )
+
+    def test_buckets_older_than_a_day_go_when_the_next_flush_writes(self):
         self.clock = NOW - timedelta(hours=30)
         self.counts.record("sdk", "get_sync_timestamp")
+        self.counts.flush()
         self.clock = NOW
         self.counts.record("sdk", "get_sync_timestamp")
+        self.counts.flush()
 
         with self.manager.reader() as db:
             keys = [

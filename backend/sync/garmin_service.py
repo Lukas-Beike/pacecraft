@@ -45,7 +45,6 @@ from backend.providers.garmin_personal import (
     CallCounter,
     GarminPersonalClient,
     GarminTransportClient,
-    tell_call,
 )
 from backend.providers.garmin_rating_history import RatingReadHooks
 from backend.providers.garmin_wellness_history import (
@@ -701,7 +700,6 @@ class GarminRemoteReader:
                 GarminTransportClient(personal, None, self._on_call),
                 login_argument,
             )
-        tell_call(self._on_call, "sdk", "login")
         try:
             sdk, mfa_status = garmin_adapter.authenticate_client(
                 self._client_factory,
@@ -1230,8 +1228,6 @@ class GarminMorningRemoteReader:
         # Sleep and Body Battery are Personal API families; the SDK (and its
         # login) is used only without a Personal API key.
         personal = _personal_client(self._config, on_call=self._on_call)
-        if personal is None:
-            tell_call(self._on_call, "sdk", "login")
         client: Any = (
             GarminTransportClient(personal, None, self._on_call)
             if personal is not None
@@ -1501,16 +1497,19 @@ class GarminSyncService:
     def startup_refresh_due(self, change_due: Callable[[], bool]) -> bool:
         """Whether an app start queues the full Garmin refresh (#4765).
 
-        Never while a rate limit holds the activity list. Otherwise when no refresh
+        Never while a rate limit holds the account. Otherwise when no refresh
         succeeded or the last one is over two hours old; within that window only
         when the cheap change check (``change_due``) finds something new.
         """
-        if self._state_service.rate_limit_until(["activities"]) is not None:
+        if self._state_service.rate_limit_until() is not None:
             return False
         last = self._last_success() if self._last_success else None
         if last is None or self._now is None:
             return True
-        if self._now() - last > STARTUP_REFRESH_AFTER:
+        now = self._now()
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=now.tzinfo)
+        if now - last > STARTUP_REFRESH_AFTER:
             return True
         return change_due()
 

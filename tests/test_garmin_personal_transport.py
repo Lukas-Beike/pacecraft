@@ -452,6 +452,7 @@ class TransportRoutingTests(unittest.TestCase):
             calls,
             [
                 ("personal", "get_activities_by_date"),
+                ("personal", "api_key_exchange"),
                 ("personal", "get_user_summary"),
                 ("sdk", "get_training_readiness"),
                 ("sdk", "get_training_readiness"),

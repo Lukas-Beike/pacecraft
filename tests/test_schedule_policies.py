@@ -241,6 +241,15 @@ class GarminSchedulePolicyTests(unittest.TestCase):
             _startup({GARMIN_ID: policy}, queue).schedule()
             self.assertEqual(queue.refresh_providers().count(GARMIN_ID), queued)
 
+        # A check that fails never stops the start: the refresh is queued as before.
+        class Failing(_FakePolicy):
+            def startup_due(self) -> bool:
+                raise RuntimeError("synthetic")
+
+        queue = _ScheduleQueue()
+        _startup({GARMIN_ID: Failing()}, queue).schedule()
+        self.assertEqual(queue.refresh_providers().count(GARMIN_ID), 1)
+
     def test_during_a_refresh_only_an_active_change_check_reads_the_day(self) -> None:
         # #4507: without a Personal API key there is no light read to keep.
         for active in (True, False):
