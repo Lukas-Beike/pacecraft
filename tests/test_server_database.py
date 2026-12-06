@@ -1386,11 +1386,11 @@ class ServerDatabaseTests(ServerTestCase):
     def test_training_change_tool_schema_exposes_complete_plan_limit(self):
         tool = next(
             tool
-            for tool in server.COACH_STRUCTURED_TOOLS
-            if tool["name"] == "apply_training_changes"
+            for tool in server.COACH_DIALOGUE_TOOLS
+            if tool["name"] == "apply_training_patch"
         )
         changes = tool["parameters"]["properties"]["changes"]
-        self.assertEqual(changes["minItems"], 1)
+        self.assertEqual(changes["minItems"], 0)
         self.assertEqual(changes["maxItems"], coach_limits.COACH_TRAINING_CHANGE_LIMIT)
 
     @unittest.skipUnless(

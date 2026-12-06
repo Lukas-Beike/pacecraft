@@ -87,8 +87,6 @@ generated from the `covers` declarations; regenerate it with
 | `update_nutrition_entry` | `success` | `test_nutrition_correction_preserves_fields` |
 | `update_profile` | `success` | `test_permanent_profile_acceptance_reads_and_preserves_existing_facts` |
 | `update_training_plan` | `archive`, `update` | `test_requested_draft_commit_and_metadata_lifecycle` |
-
-Without an MCP scope, so no success case (a test asserts the surface offers and runs none of them): `apply_training_changes`, `cancel_coach_request`, `check_provider_connection`, `clarify_coach_request`, `delete_activity_feedback`, `delete_activity_session`, `delete_body_entry`, `delete_skinfolds`, `delete_zones`, `refresh_nutrition_products`, `resolve_training_sync_conflict`, `search_web_for_product_values`, `set_equipment_rule`.
 <!-- END GENERATED TOOL TABLE -->
 
 `get_activity_details` returns a recognised route as `route` with `label`,

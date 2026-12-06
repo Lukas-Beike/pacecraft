@@ -322,7 +322,7 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_timezone_change_never_resets_the_daily_budgets`
 
 ### Requirement: MD21 Profile, thresholds and zones over MCP
-The system SHALL offer `update_profile` and `save_zones` (`save`, `adopt_first_threshold`, `adopt_lt2`) to `full` credentials only (#4525, athlete 2026-12-04): `update_profile` takes the optional `thresholds` of `PUT /api/profile` and runs them through the one threshold change use case, which the in-app Coach is refused (`thresholds_mcp_only`); `delete_zones` and `replace: true` stay in the app, and a zone preview waits in Zonen & Schwellen, where the athlete applies it.
+The system SHALL offer `update_profile` and `save_zones` (`save`, `adopt_first_threshold`, `adopt_lt2`) to `full` credentials only (#4525, athlete 2026-12-04): `update_profile` takes the optional `thresholds` of `PUT /api/profile` and runs them through the one threshold change use case, which the in-app Coach is refused (`thresholds_mcp_only`); removing zones and `replace: true` stay in the app, and a zone preview waits in Zonen & Schwellen, where the athlete applies it.
 
 #### Scenario: Thresholds as one profile write
 - **WHEN** a `full` credential changes the profile and the run LT1 and LT2 in one `update_profile` call
@@ -354,7 +354,7 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_coach_profile_update.py:CoachProfileUpdateTests.test_thresholds_come_only_from_a_schreibend_mcp_call`
 
 ### Requirement: MD22 Further local writes over MCP
-The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4594), each as one budgeted write of its tool's domain with receipt and undo and never a delete: `save_equipment` (create and edit), `assign_activity_equipment` and `log_equipment_maintenance`. Retiring equipment (`status` archived, `action` delete) is a delete no MCP credential confirms, and `set_equipment_rule` stays in the app.
+The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4594), each as one budgeted write of its tool's domain with receipt and undo and never a delete: `save_equipment` (create and edit), `assign_activity_equipment` and `log_equipment_maintenance`. Retiring equipment (`status` archived, `action` delete) is a delete no MCP credential confirms, and a kind's default rule stays in the app.
 
 #### Scenario: Equipment over MCP
 - **WHEN** a `full` credential creates or edits equipment, assigns it to a session or planned unit, or logs maintenance
@@ -406,7 +406,7 @@ The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4595) `f
 
 #### Scenario: Favourite and other actions
 - **WHEN** a `full` credential marks a product as favourite
-- **THEN** it is saved with a receipt (no undo: the flag is no history record), while archive, forget, clean-up, any new action, `refresh_nutrition_products` and the web search stay without effect or MCP scope and nothing is written
+- **THEN** it is saved with a receipt (no undo: the flag is no history record), while archive, forget, clean-up, any new action stay without effect and nothing is written
 
 Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/write_gate.py:MCP_FULL_ACTIONS`
@@ -415,7 +415,7 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_mcp_writes.py:McpWriteTests.test_only_the_favorite_action_of_the_product_tool_is_offered`
 
 ### Requirement: MD24 Unit refinement over MCP
-The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4596) `classify_calendar_event`, `split_activity_session`, `merge_activity_sessions` and `rename_activity_route`, each as one budgeted write of its tool's domain with a receipt and never a delete: `delete_activity_session` stays in the app, and a classification that removes decisions is denied (`MCP_FULL_NO_CLEAR`).
+The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4596) `classify_calendar_event`, `split_activity_session`, `merge_activity_sessions` and `rename_activity_route`, each as one budgeted write of its tool's domain with a receipt and never a delete: deleting a session stays in the app, and a classification that removes decisions is denied (`MCP_FULL_NO_CLEAR`).
 
 #### Scenario: Classification
 - **WHEN** a `full` credential classifies one occurrence of an event with `impact` block, short, easy or none

@@ -558,38 +558,17 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_coach_tool_coverage.py::CoachToolCoverageTests.test_incomplete_products_are_listed_and_filled_by_authorized_coach_turn`
 
 ### Requirement: Coach product management
-The Coach SHALL do Produkte's card and list actions through the same use cases as their routes (#3949, #3958): `manage_nutrition_products` marks a favourite, archives an own product, forgets a database food, and previews or runs the clean-up; `refresh_nutrition_products` re-checks one product or starts the run over every product. Both run only in a turn started by the athlete's own message, under scope `local_nutrition` and write-gate domain `nutrition`.
+The Coach SHALL do Produkte's card and list actions through the same use cases as their routes (#3949, #3958): `manage_nutrition_products` marks a favourite, archives an own product, forgets a database food, and previews or runs the clean-up. It runs only in a turn started by the athlete's own message, under scope `local_nutrition` and write-gate domain `nutrition`.
 
 #### Scenario: Deletes and the clean-up
 - **WHEN** the call archives, forgets or cleans up
 - **THEN** the write gate needs the athlete's confirmed delete request in `nutrition`, the clean-up also a confirmed bulk request, and the clean-up stays one undoable run; its preview and a run that finds nothing change nothing and show no receipt.
 
 #### Scenario: Re-check
-- **WHEN** the athlete asks the Coach to re-check a product or every product online
-- **THEN** only empty values fill as with "Aktualisieren" or "Alle aktualisieren", and the call holds no write transaction while the food database answers.
+- **WHEN** the athlete wants a product or every product re-checked online
+- **THEN** "Aktualisieren" or "Alle aktualisieren" in Produkte does it; no tool does
 
 Evidence: `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService._execute_products`, `backend/coach/write_gate.py:_removes_records`.
-
-### Requirement: Coach web search for missing product values
-The Coach SHALL be able to search the web for the still-empty core values of up to five named products through one Responses API request with the `web_search` tool, sending only product name, brand, EAN, basis and missing field names. Only finite, plausible values whose source page the search read or cited SHALL be returned, with origin `web`, the source page and an untrusted-data notice.
-
-#### Scenario: Value found and cited
-- **WHEN** the search returns salt per the product's basis with a source page it cited
-- **THEN** the result names the product, salt, the value, origin `web` and the source page, with the untrusted-data notice.
-
-#### Scenario: Uncited or implausible value
-- **WHEN** a returned value's source page was neither read nor cited, or is not a finite number in range, or is for a field that is not empty
-- **THEN** that value is dropped.
-
-#### Scenario: Only product data leaves the app
-- **WHEN** the search request is built
-- **THEN** it contains only the products' name, brand, EAN, basis and missing field names, and no athlete record, message or other context.
-
-#### Scenario: Endpoint without web search
-- **WHEN** the configured endpoint rejects the `web_search` tool, or the request fails
-- **THEN** the result says web search is not available, nothing is written, and the Coach turn continues.
-
-Evidence: `backend/nutrition/catalog.py::ProductCatalogService.search_web_values`, `backend/coach/read_tools.py` (`search_web_for_product_values`) (`search_web_for_product_values:success`).
 
 ### Requirement: One product list with equal actions
 The product API SHALL list own products and stored database foods together, sorted by name, with origin, fetch date, favourite flag and missing core fields, searchable by name, brand and EAN. Every product SHALL be usable, editable, re-checkable and removable, and SHALL be markable as favourite.

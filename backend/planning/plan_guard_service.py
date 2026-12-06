@@ -92,8 +92,8 @@ class IllnessNotConfirmedError(PlanCheckError):
             message=(
                 "Nicht gespeichert: Die Nachricht verlangt nicht ausdrücklich "
                 "hartes oder langes Training trotz der gemeldeten Krankheit. "
-                "accept_plan_findings nicht setzen. Mit clarify_coach_request "
-                "einmal knapp fragen, ob wirklich so trainiert werden soll, "
+                "accept_plan_findings nicht setzen. Einmal knapp fragen, "
+                "ob wirklich so trainiert werden soll, "
                 "oder einen leichteren Plan speichern."
             ),
             reason="illness_not_confirmed",

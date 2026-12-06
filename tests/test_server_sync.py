@@ -521,27 +521,15 @@ class ServerSyncTests(ServerTestCase):
                 "description": "- 20m 60% easy",
             }
         )
-        intent = {
-            "intent": "local_action",
-            "operation": "apply_training_changes",
-            "target_system": "local",
-            "artifact_id": None,
-            "ambiguities": [],
-            "authorization_scope": ["local_plan"],
-        }
-        result = server.COACH_TOOL_DISPATCH.service().execute(
-            "apply_training_changes",
+        result = server.PLANNING_WORKFLOWS.structured_training_change_service().apply(
             {
                 "changes": [
                     {"local_id": planned["id"], "action": "update", "name": "First"},
                     {"local_id": planned["id"], "action": "update", "name": "Second"},
                 ]
             },
-            intent=intent,
-            conversation_id="conversation-dedup",
-            client_turn_id="turn-dedup",
-            session_csrf_hash="",
-            sync_job_ids=[],
+            require_revision=False,
+            authorized_plan_id=None,
         )
         self.assertEqual(result["library_entry_ids"], [planned["id"]])
 

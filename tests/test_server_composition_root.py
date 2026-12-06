@@ -22,7 +22,6 @@ from backend.backup.restore_validation import DatabaseRestoreValidationService
 from backend.calendar.external import ExternalCalendarReader
 from backend.coach.adaptive_apply import CoachAdaptiveApplyService
 from backend.coach.athlete_record_tools import CoachAthleteRecordToolService
-from backend.coach.clarification import CoachClarificationService
 from backend.coach.context import (
     CoachStructuredContextService,
     CoachTrainingContextService,
@@ -502,7 +501,6 @@ class CompositionRootTests(ServerTestCase):
         commands = server.COACH_COMMAND_TOOLS
         for factory, kind in (
             (local.dialogue_action_service, CoachDialogueActionService),
-            (local.clarification_service, CoachClarificationService),
             (context.structured_context_service, CoachStructuredContextService),
             (context.training_context_service, CoachTrainingContextService),
             (server.COACH_READ_TOOLS.read_service, CoachReadToolService),

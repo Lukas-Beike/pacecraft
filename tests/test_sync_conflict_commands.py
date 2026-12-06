@@ -1,4 +1,4 @@
-"""Focused tests for Coach sync-conflict command orchestration."""
+"""Focused tests for the competition conflict command."""
 
 from __future__ import annotations
 
@@ -11,8 +11,7 @@ from backend.sync.conflict_commands import SyncConflictCommandService
 class SyncConflictCommandServiceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.competitions = Mock()
-        self.job_queue = Mock()
-        self.service = SyncConflictCommandService(self.competitions, self.job_queue)
+        self.service = SyncConflictCommandService(self.competitions)
 
     def test_resolves_competition_with_normalized_strategy(self) -> None:
         self.competitions.resolve_conflict.return_value = {
@@ -37,38 +36,6 @@ class SyncConflictCommandServiceTests(unittest.TestCase):
 
         self.competitions.resolve_conflict.assert_called_once_with(
             "missing-local-id", "keep_local"
-        )
-
-    def test_job_state_is_queue_owned(self) -> None:
-        expected = {"id": "job-1", "provider": "garmin", "type": "refresh"}
-        self.job_queue.state.return_value = expected
-
-        result = self.service.job_state(" job-1 ")
-
-        self.job_queue.state.assert_called_once_with("job-1")
-        self.assertIs(result, expected)
-
-    def test_preserves_push_and_refresh_job_classification(self) -> None:
-        self.assertTrue(SyncConflictCommandService.is_push_job({"type": "plan_push"}))
-        self.assertTrue(
-            SyncConflictCommandService.is_push_job({"type": "competition_push"})
-        )
-        # Nutrition is never sent (#4031): a stale job is no push to retry.
-        self.assertFalse(
-            SyncConflictCommandService.is_push_job({"type": "nutrition_sync"})
-        )
-        self.assertFalse(SyncConflictCommandService.is_push_job({"type": "refresh"}))
-
-    def test_retry_uses_explicit_queue_retry_action_and_preserves_result(self) -> None:
-        queued = {"id": "job-1", "status": "queued"}
-        self.job_queue.resolve.return_value = queued
-
-        result = self.service.retry_job(" job-1 ")
-
-        self.job_queue.resolve.assert_called_once_with("job-1", {"action": "retry"})
-        self.assertEqual(
-            result,
-            {"ok": True, "status": "queued", "job": queued},
         )
 
 

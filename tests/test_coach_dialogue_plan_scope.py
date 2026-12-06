@@ -75,7 +75,7 @@ class CoachDialoguePlanScopeServiceTests(unittest.TestCase):
             self.action(),
         )
         self.service.validate(
-            "apply_training_changes",
+            "apply_training_patch",
             {"changes": [{"local_id": "unit-1", "date": "2026-09-26"}]},
             self.action(),
         )
@@ -91,7 +91,7 @@ class CoachDialoguePlanScopeServiceTests(unittest.TestCase):
         for name, arguments in (
             ("stage_training_plan", {"workouts": [{"date": "2026-10-11"}]}),
             (
-                "apply_training_changes",
+                "apply_training_patch",
                 {"changes": [{"local_id": "unit-1", "date": "2026-10-11"}]},
             ),
             ("apply_workout_library_plan", {"entries": [{"date": "2026-10-11"}]}),
@@ -108,7 +108,7 @@ class CoachDialoguePlanScopeServiceTests(unittest.TestCase):
 
         with self.assertRaises(AppError) as raised:
             self.service.validate(
-                "apply_training_changes", {"changes": [{"local_id": "unit-1"}]}, action
+                "apply_training_patch", {"changes": [{"local_id": "unit-1"}]}, action
             )
 
         self.assertEqual(
@@ -125,7 +125,7 @@ class CoachDialoguePlanScopeServiceTests(unittest.TestCase):
     def test_rejects_missing_planned_unit(self) -> None:
         with self.assertRaises(AppError) as raised:
             self.service.validate(
-                "apply_training_changes",
+                "apply_training_patch",
                 {"changes": [{"local_id": "unit-missing"}]},
                 self.action(scopes=["planned_unit:unit-missing"]),
             )
@@ -145,7 +145,7 @@ class CoachDialoguePlanScopeServiceTests(unittest.TestCase):
 
         with self.assertRaises(AppError) as raised:
             self.service.validate(
-                "apply_training_changes",
+                "apply_training_patch",
                 {"changes": [{"local_id": "unit-1"}]},
                 self.action(),
             )
@@ -222,7 +222,7 @@ class CoachDialoguePlanScopeServiceTests(unittest.TestCase):
 
     def test_scope_validation_performs_reads_only(self) -> None:
         self.service.validate(
-            "apply_training_changes",
+            "apply_training_patch",
             {"changes": [{"local_id": "unit-1", "date": "2026-09-26"}]},
             self.action(),
         )

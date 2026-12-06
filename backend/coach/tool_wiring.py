@@ -140,15 +140,10 @@ def build_coach_command_tools(
         return CoachSyncToolService(
             ctx.sync_job_queue.service(),
             sync_commands.authority(),
-            sync_commands.conflicts(),
             sync_commands.structured_plan_sync(),
             sync_commands.repair_manifest(),
             sync_commands.plan_push(),
             sync_commands.provider_refresh(),
-            connection_checks=ctx.provider_connection_checks,
-            yazio_check=lambda: (
-                ctx.nutrition.meal_library_service().food_database.check_yazio_connection()
-            ),
             full_resync=ctx.provider_resync.full_resync_service(),
             operation_id=ctx.ids,
         )
@@ -220,8 +215,7 @@ def build_coach_tool_dispatch(
             ctx.coach_command_tools.athlete_record_tool_service,
             CoachPlanArtifactToolService(planning_tools.training_plan_artifact_service),
             CoachPlanningChangeToolService(
-                workflows.structured_training_plan_replacement_service,
-                workflows.structured_training_change_service,
+                workflows.structured_training_plan_replacement_service
             ),
             TrainingTemplateToolService(ctx.database, planning.workout_library),
             planning_tools.library_plan_tool_service,
@@ -263,8 +257,6 @@ def build_coach_tool_rounds(
     def execution_service() -> CoachStructuredToolExecutionService:
         return CoachStructuredToolExecutionService(
             ctx.database(),
-            ctx.key_values,
-            ctx.coach_local.clarification_service(),
             ctx.coach_planning_tools.training_patch_service(),
             ctx.coach_proposals.creation_service(),
             ctx.coach_tool_dispatch.service(),

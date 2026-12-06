@@ -26,12 +26,9 @@ _FULLY_TRACKED_TOOLS = frozenset(
         "save_competition",
         "manage_training_templates",
         "save_activity_feedback",
-        "delete_activity_feedback",
         "confirm_activity_session",
         "split_activity_session",
         "merge_activity_sessions",
-        "delete_activity_session",
-        "set_equipment_rule",
         "save_nutrition_entry",
         "update_nutrition_entry",
         "delete_nutrition_entry",
@@ -46,10 +43,8 @@ _FULLY_TRACKED_TOOLS = frozenset(
         "log_equipment_maintenance",
         # Their Garmin and Wahoo writes follow the local value (#3640).
         "save_body_entry",
-        "delete_body_entry",
         # Zone saves and the first threshold's profile save (#3956).
         "save_zones",
-        "delete_zones",
     }
 )
 

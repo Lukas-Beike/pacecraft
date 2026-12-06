@@ -6,13 +6,11 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-from backend.canonical.labels import provider_name
 from backend.canonical.vocabulary import ProviderId
 from backend.coach.authorization import authorized_operations, require_coach_scope
 from backend.errors import STRUCTURED_AUTHORIZATION_ERROR, AppError
 from backend.sync.authority import PlanningAuthorityService
 from backend.sync.commands import ProviderRefreshCommandService
-from backend.sync.conflict_commands import SyncConflictCommandService
 from backend.sync.plan_commands import PlanPushCommandService
 from backend.sync.plan_repair import PlanRepairManifestService
 from backend.sync.plan_selection import StructuredPlanSyncService
@@ -32,25 +30,19 @@ class CoachSyncToolService:
         self,
         queue: SyncJobQueueService,
         authority: PlanningAuthorityService,
-        conflicts: SyncConflictCommandService,
         plan_sync: StructuredPlanSyncService,
         plan_repair: PlanRepairManifestService,
         plan_push: PlanPushCommandService,
         provider_refresh: ProviderRefreshCommandService,
         *,
-        connection_checks: Any = None,
-        yazio_check: Callable[[], dict[str, Any]] | None = None,
         full_resync: Any = None,
         operation_id: Callable[[], str] = lambda: "",
     ) -> None:
-        # Anbindungen's checks and full resync (#3960).
-        self._connection_checks = connection_checks
-        self._yazio_check = yazio_check
+        # Anbindungen's full resync (#3960).
         self._full_resync = full_resync
         self._operation_id = operation_id
         self._queue = queue
         self._authority = authority
-        self._conflicts = conflicts
         self._plan_sync = plan_sync
         self._plan_repair = plan_repair
         self._plan_push = plan_push
@@ -69,8 +61,6 @@ class CoachSyncToolService:
             return self._start_plan_sync(arguments, intent, sync_job_ids)
         if name == "push_strength_to_garmin":
             return self._push_strength_to_garmin(arguments, intent, sync_job_ids)
-        if name == "check_provider_connection":
-            return self._check_connection(arguments, intent)
         if name == "get_sync_job":
             job_id = str(arguments.get("job_id") or "").strip()
             if job_id not in sync_job_ids:
@@ -78,8 +68,6 @@ class CoachSyncToolService:
             return {"ok": True, "job": self._queue.state(job_id)}
         if name == "sync_competitions":
             return self._sync_competitions(arguments, intent, sync_job_ids)
-        if name == "resolve_training_sync_conflict":
-            return self._resolve_conflict(arguments, intent, sync_job_ids)
         if name == "start_provider_refresh":
             return self._start_provider_refresh(
                 arguments, intent, sync_job_ids, cancel_event
@@ -122,22 +110,6 @@ class CoachSyncToolService:
             )
         result = self._full_resync.start(provider, self._operation_id())
         return {"ok": True, **result}
-
-    def _check_connection(
-        self, arguments: dict[str, Any], intent: dict[str, Any]
-    ) -> dict[str, Any]:
-        """One read-only connection check of Anbindungen (#3960)."""
-        if "check_provider_connection" not in authorized_operations(intent):
-            raise AppError(
-                403, STRUCTURED_AUTHORIZATION_ERROR, reason="intent_scope_denied"
-            )
-        provider = str(arguments.get("provider") or "")
-        if provider == "yazio" and self._yazio_check is not None:
-            return {"ok": True, "provider": provider, **self._yazio_check()}
-        checks = self._connection_checks
-        if checks is None or provider not in checks.providers():
-            raise AppError(404, "Unbekannter Anbieter.", reason="unknown_provider")
-        return {"ok": True, "provider": provider, **checks.check(provider)}
 
     def _start_plan_sync(
         self, arguments: dict[str, Any], intent: dict[str, Any], sync_job_ids: list[str]
@@ -241,38 +213,3 @@ class CoachSyncToolService:
         )
         sync_job_ids.append(job["id"])
         return {"ok": True, "status": "queued", "sync_job_id": job["id"]}
-
-    def _resolve_conflict(
-        self, arguments: dict[str, Any], intent: dict[str, Any], sync_job_ids: list[str]
-    ) -> dict[str, Any]:
-        if "resolve_training_sync_conflict" not in authorized_operations(intent):
-            raise AppError(
-                403, STRUCTURED_AUTHORIZATION_ERROR, reason="intent_scope_denied"
-            )
-        local_id = str(arguments.get("local_id") or "").strip()
-        if local_id:
-            require_coach_scope(intent, f"competition:{local_id}")
-            return self._conflicts.resolve_local(
-                local_id,
-                str(arguments.get("strategy") or "keep_local").strip().casefold(),
-            )
-        job_id = str(arguments.get("job_id") or "").strip()
-        require_coach_scope(intent, f"sync_job:{job_id}")
-        previous_job = self._conflicts.job_state(job_id)
-        provider = previous_job["provider"]
-        push = self._conflicts.is_push_job(previous_job)
-        require_coach_scope(
-            intent, f"{provider}_sync" if push else f"{provider}_refresh"
-        )
-        if (
-            intent.get("target_system") != provider
-            or bool((intent.get("request") or {}).get("remote_write")) != push
-        ):
-            raise AppError(
-                403,
-                f"Die Wiederholung benötigt den {provider_name(provider)}-Auftrag des ursprünglichen Jobs.",
-                reason="request_target",
-            )
-        result = self._conflicts.retry_job(job_id)
-        sync_job_ids.append(job_id)
-        return result

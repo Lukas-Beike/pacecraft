@@ -6,7 +6,7 @@ from backend.coach.authorization import request_target_enum
 from backend.coach.playbooks import _TASKS, nutrition_playbook, playbook_for
 from backend.coach.prompt import COACH_PROMPT, INSTRUCTIONS
 
-EXPECTED_SHA256 = "c9dde30c29983d4dc511759af86aece92dd169bb8ae2bba3eb9479e209c3cc92"
+EXPECTED_SHA256 = "da948bca03fa4134c8e27436e7416b6f21141462083522a665dcc25e9147d329"
 
 
 class CoachPromptTests(unittest.TestCase):
@@ -55,15 +55,13 @@ class CoachPromptTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIn(text, rule_2a)
 
-    def test_plan_calendar_repair_requires_explicit_named_sync(self):
+    def test_plan_calendar_repair_is_never_run_unasked(self):
+        # The repair sync is the athlete's own in the app; the prompt does not offer it.
         self.assertNotIn(
             "start_intervals_plan_sync with repair=true for plan calendar repair",
             COACH_PROMPT,
         )
-        self.assertIn(
-            "running start_intervals_plan_sync with repair=true only when the athlete explicitly asks for that named sync",
-            COACH_PROMPT,
-        )
+        self.assertNotIn("repair=true", COACH_PROMPT)
 
     def test_clarification_is_conversational_and_negation_is_not_authority(self):
         for marker in (
@@ -128,11 +126,8 @@ class CoachInstructionConsistencyTests(unittest.TestCase):
             with self.subTest(stale=stale):
                 self.assertNotIn(stale, text)
 
-    def test_plan_repair_is_offered_and_run_only_on_a_named_sync(self):
+    def test_plan_repair_is_never_run_by_a_proactive_rule(self):
         text = self.all_instruction_text()
-        self.assertEqual(
-            1, text.count("only when the athlete explicitly asks for that named sync")
-        )
         self.assertNotIn("repair using start_intervals_plan_sync", text)
         self.assertNotIn("proactively resolve all operations", text)
 

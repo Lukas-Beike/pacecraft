@@ -135,7 +135,7 @@ def _offered_rules(text: str) -> str:
     """``text`` without the sentences that name a tool MCP does not offer.
 
     The Coach's rules were written for the in-app turn; a sentence about
-    clarify_coach_request, a sync tool or the stored-message envelope does not
+    a sync tool or the stored-message envelope does not
     apply over MCP and is left out, every other rule stays word for word. A
     rule that still holds over MCP is reworded instead. Sentences run across
     the prompt's wrapped lines, so the text is split at sentence ends only.
@@ -155,7 +155,6 @@ def _offered_rules(text: str) -> str:
 
 # Rules that hold over MCP once the in-app tool is not named (#4401).
 _MCP_WORDING = {
-    "ask via clarify_coach_request (grouped)": "ask the athlete (grouped)",
     # Follow-ups of a dropped sentence about a tool MCP does not offer: the
     # adaptive replan (rule 6e).
     "Only the athlete's very next Coach Chat message after the preview, if it "

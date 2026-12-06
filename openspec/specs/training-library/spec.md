@@ -360,7 +360,6 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_sync_plan_repair.py`
 - `tests/test_sync_plan_selection.py`
 - `tests/test_coach_sync_tools.py:test_plan_repair_checks_object_scopes_before_mutation`
-- `tests/test_coach_sync_tools.py:test_retry_requires_matching_provider_and_remote_write_intent`
 - `tests/test_coach_tool_preparation.py:test_all_pending_captures_a_concrete_manifest_for_approval`
 - `tests/test_coach_tool_preparation.py:test_created_plan_sync_projects_exact_ids_and_scopes`
 - `tests/test_coach_tool_preparation.py:test_selected_sync_requires_entries_unless_repairing`

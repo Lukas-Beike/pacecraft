@@ -187,17 +187,7 @@ class ServerFrontendTests(ServerTestCase):
         target = next(
             item for item in state["planned_units"] if item["local_id"] == planned["id"]
         )
-        intent = {
-            "intent": "local_action",
-            "operation": "apply_training_changes",
-            "target_system": "local",
-            "artifact_id": None,
-            "ambiguities": [],
-            "authorization_scope": ["local_plan"],
-        }
-
-        result = server.COACH_TOOL_DISPATCH.service().execute(
-            "apply_training_changes",
+        result = server.PLANNING_WORKFLOWS.structured_training_change_service().apply(
             {
                 "expected_revision": state["planning_revision"],
                 "changes": [
@@ -208,11 +198,8 @@ class ServerFrontendTests(ServerTestCase):
                     }
                 ],
             },
-            intent=intent,
-            conversation_id="conversation-delete",
-            client_turn_id="turn-delete",
-            session_csrf_hash="",
-            sync_job_ids=[],
+            require_revision=False,
+            authorized_plan_id=None,
         )
 
         self.assertEqual(result["status"], "applied")

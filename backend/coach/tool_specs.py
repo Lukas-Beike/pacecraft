@@ -13,7 +13,6 @@ from dataclasses import dataclass
 
 # Effect classes (backend/coach/capabilities.py).
 READ = "read"
-CONTROL = "control"
 # The MCP credential scope that offers a tool (#4389); a tool without one is
 # never offered over MCP, so a new tool stays excluded until reviewed. Two
 # levels (#4519): "Lesend" reads, "Schreibend" (the former Vollzugriff,
@@ -48,8 +47,6 @@ TEMPLATES = "TrainingTemplateToolService"
 LIBRARY_PLANS = "CoachLibraryPlanToolService"
 SYNC = "CoachSyncToolService"
 PLANNING_ACTIONS = "CoachPlanningActionToolService"
-CLARIFICATION = "CoachClarificationService"
-EXECUTION = "CoachStructuredToolExecutionService"
 
 
 # Requirements several tools serve.
@@ -186,16 +183,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         mcp=MCP_FULL,
         requirements=("coach-context-and-provenance/CP6",),
     ),
-    # It contacts the provider (a Garmin check logs in), so it is no plain read:
-    # only a turn started by the athlete's own message offers it.
-    ToolSpec(
-        "check_provider_connection",
-        SYNC,
-        PROVIDER_READ_JOB,
-        done="Verbindung geprüft",
-        action="Verbindung prüfen",
-        requirements=("provider-connections/Coach connection checks and full resync",),
-    ),
     _read(
         "read_nutrition",
         mcp=MCP_READ,
@@ -206,14 +193,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         mcp=MCP_READ,
         requirements=(
             "food-catalog-and-meal-library/Coach fills empty product fields",
-            CA1,
-        ),
-    ),
-    _read(
-        "search_web_for_product_values",
-        external_food_lookup=True,
-        requirements=(
-            "food-catalog-and-meal-library/Coach web search for missing product values",
             CA1,
         ),
     ),
@@ -263,15 +242,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         requirements=("athlete-profile-and-checkins/AP7",),
     ),
     ToolSpec(
-        "delete_activity_feedback",
-        ATHLETE_RECORDS,
-        domain=CHECKIN,
-        done="Aktivitätsfeedback entfernt",
-        action="Aktivitätsfeedback entfernen",
-        deletes=True,
-        requirements=("athlete-profile-and-checkins/AP7", CA4),
-    ),
-    ToolSpec(
         "save_competition",
         ATHLETE_RECORDS,
         domain=COMPETITION,
@@ -319,16 +289,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         # Over MCP only the favourite (write_gate.MCP_FULL_ACTIONS, #4595).
         mcp=MCP_FULL,
         requirements=("food-catalog-and-meal-library/Coach product management", CA4),
-    ),
-    ToolSpec(
-        "refresh_nutrition_products",
-        ATHLETE_RECORDS,
-        domain=NUTRITION,
-        done="Produkte aktualisiert",
-        action="Produkte aktualisieren",
-        # The food database answers outside the turn's write transaction.
-        external_food_lookup=True,
-        requirements=("food-catalog-and-meal-library/Coach product management",),
     ),
     ToolSpec(
         "fill_nutrition_product_gaps",
@@ -407,15 +367,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         requirements=(BODY_ENTRIES,),
     ),
     ToolSpec(
-        "delete_body_entry",
-        ATHLETE_RECORDS,
-        domain=BODY,
-        done="Körperwert entfernt",
-        action="Körperwert entfernen",
-        deletes=True,
-        requirements=(BODY_ENTRIES, CA4),
-    ),
-    ToolSpec(
         "save_skinfolds",
         ATHLETE_RECORDS,
         domain=BODY,
@@ -425,15 +376,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         requirements=(BODY_ENTRIES,),
     ),
     ToolSpec(
-        "delete_skinfolds",
-        ATHLETE_RECORDS,
-        domain=BODY,
-        done="Hautfalten entfernt",
-        action="Hautfalten entfernen",
-        deletes=True,
-        requirements=(BODY_ENTRIES, CA4),
-    ),
-    ToolSpec(
         "save_zones",
         ATHLETE_RECORDS,
         domain=PROFILE,
@@ -441,18 +383,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         action="Zonen speichern",
         # Adopting the first threshold saves the profile: its lock comes first.
         mutates_profile=True,
-        # Its replace stays a delete MCP never confirms; delete_zones stays off.
+        # Its replace stays a delete MCP never confirms.
         mcp=MCP_FULL,
         requirements=("athlete-profile-and-checkins/Coach zone changes",),
-    ),
-    ToolSpec(
-        "delete_zones",
-        ATHLETE_RECORDS,
-        domain=PROFILE,
-        done="Zonen entfernt",
-        action="Zonen entfernen",
-        deletes=True,
-        requirements=("athlete-profile-and-checkins/Coach zone changes", CA4),
     ),
     ToolSpec(
         "classify_calendar_event",
@@ -518,15 +451,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ),
     ),
     ToolSpec(
-        "delete_activity_session",
-        ATHLETE_RECORDS,
-        domain=PROFILE,
-        done="Aktivität gelöscht",
-        action="Aktivität löschen",
-        deletes=True,
-        requirements=(ATHLETE_SESSION_CORRECTIONS, CA4),
-    ),
-    ToolSpec(
         "rename_activity_route",
         ATHLETE_RECORDS,
         domain=PROFILE,
@@ -537,14 +461,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "activity-analysis-and-feedback/Recognised routes of outdoor sessions",
             CA2,
         ),
-    ),
-    ToolSpec(
-        "set_equipment_rule",
-        ATHLETE_RECORDS,
-        domain=PROFILE,
-        done="Ausrüstungsregel gespeichert",
-        action="Ausrüstungsregel speichern",
-        requirements=(AP9, CA4),
     ),
     ToolSpec(
         "log_equipment_maintenance",
@@ -586,16 +502,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         plan_checked=True,
         mcp=MCP_FULL,
         requirements=("training-plans-and-adaptation/TP6", CA4),
-    ),
-    ToolSpec(
-        "apply_training_changes",
-        PLANNING_CHANGES,
-        domain=PLANNING,
-        done="Geplante Einheiten bearbeitet",
-        action="Geplante Einheiten bearbeiten",
-        record_lists=("changes",),
-        plan_checked=True,
-        requirements=("training-plans-and-adaptation/TP5", CA2),
     ),
     ToolSpec(
         "apply_training_patch",
@@ -689,15 +595,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ),
     ),
     ToolSpec(
-        "resolve_training_sync_conflict",
-        SYNC,
-        CONDITIONAL_REMOTE_WRITE,
-        REMOTE_INTERVALS,
-        done="Synchronisierungskonflikt bearbeitet",
-        action="Synchronisierungskonflikt bearbeiten",
-        requirements=("training-library/TL10", CA5),
-    ),
-    ToolSpec(
         "preview_adaptive_replan",
         PLANNING_ACTIONS,
         domain=PLANNING,
@@ -751,18 +648,6 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "change-history-and-undo/HU6",
         ),
     ),
-    ToolSpec(
-        "clarify_coach_request",
-        CLARIFICATION,
-        CONTROL,
-        requirements=("coach-conversation/CC6", "coach-tool-authority/CA8"),
-    ),
-    ToolSpec(
-        "cancel_coach_request",
-        EXECUTION,
-        CONTROL,
-        requirements=("coach-conversation/CC6", "coach-tool-authority/CA8"),
-    ),
 )
 SPECS = {spec.name: spec for spec in TOOL_SPECS}
 
@@ -772,13 +657,12 @@ def _names(predicate: Callable[[ToolSpec], bool]) -> frozenset[str]:
 
 
 READ_ONLY_TOOLS = _names(lambda spec: spec.effect == READ)
-CONTROL_TOOLS = _names(lambda spec: spec.effect == CONTROL)
 PROVIDER_READ_JOB_TOOLS = _names(lambda spec: spec.effect == PROVIDER_READ_JOB)
 REMOTE_WRITE_TOOLS = _names(lambda spec: spec.effect == REMOTE_WRITE)
 CONDITIONAL_REMOTE_WRITE_TOOLS = _names(
     lambda spec: spec.effect == CONDITIONAL_REMOTE_WRITE
 )
-UNGATED_TOOLS = CONTROL_TOOLS | PROVIDER_READ_JOB_TOOLS
+UNGATED_TOOLS = PROVIDER_READ_JOB_TOOLS
 TOOL_DOMAIN = {spec.name: spec.domain for spec in TOOL_SPECS if spec.domain}
 DELETE_TOOLS = _names(lambda spec: spec.deletes)
 WHOLE_PLAN_TOOLS = _names(lambda spec: spec.whole_plan)

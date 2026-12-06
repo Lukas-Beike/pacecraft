@@ -105,8 +105,6 @@ class PlanGuardWriteTests(unittest.TestCase):
             self.manager,
             Mock(),
             Mock(),
-            Mock(),
-            Mock(),
             self.dispatch,
             threading.RLock(),
             lambda: self.guard,
@@ -561,7 +559,7 @@ class PlanGuardWriteTests(unittest.TestCase):
                 with self.assertRaises(PlanCheckError) as raised:
                     # Never acceptable: it is data, not a training deviation.
                     self.run_tool(
-                        "apply_training_changes", accept_plan_findings=["illness_hard"]
+                        "replace_training_plan", accept_plan_findings=["illness_hard"]
                     )
                 self.assertEqual(
                     ["strength_incomplete"],
@@ -574,7 +572,7 @@ class PlanGuardWriteTests(unittest.TestCase):
             [free_text],
             [free_text, {**complete, "local_id": "c"}],
         )
-        self.run_tool("apply_training_changes")
+        self.run_tool("replace_training_plan")
         self.assertEqual(1, self.stored())
 
     def test_coach_run_and_ride_units_need_a_session_focus(self) -> None:
@@ -599,7 +597,7 @@ class PlanGuardWriteTests(unittest.TestCase):
                 with self.assertRaises(PlanCheckError) as raised:
                     # Data, not a training deviation: it can never be accepted.
                     self.run_tool(
-                        "apply_training_changes", accept_plan_findings=["illness_hard"]
+                        "replace_training_plan", accept_plan_findings=["illness_hard"]
                     )
                 self.assertEqual(
                     ["focus_missing"],
@@ -623,7 +621,7 @@ class PlanGuardWriteTests(unittest.TestCase):
                 },
             ],
         )
-        self.run_tool("apply_training_changes")
+        self.run_tool("replace_training_plan")
         self.assertEqual(1, self.stored())
 
     def test_waived_codes_neither_block_nor_report(self) -> None:

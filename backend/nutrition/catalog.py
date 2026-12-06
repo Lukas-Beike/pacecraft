@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 import re
 import uuid
-from collections.abc import Callable
 from typing import Any
 
 from backend import change_history
@@ -52,7 +51,6 @@ MAX_GAP_KCAL = 9000
 MAX_GAP_GRAMS = 1000
 # The source page of a web value: an http(s) address without whitespace.
 SOURCE_URL = re.compile(r"https?://\S{1,490}")
-MAX_WEB_SEARCH_PRODUCTS = 5
 
 
 class ProductCatalogService:
@@ -63,9 +61,7 @@ class ProductCatalogService:
         utc_now: Any,
         food_database: FoodDatabaseService,
         component_calculator: MealComponentCalculator,
-        web_search: Callable[[list[dict[str, Any]]], dict[str, Any]] | None = None,
     ) -> None:
-        self._web_search = web_search
         self._database_manager = database_manager
         self._products = products
         self._utc_now = utc_now
@@ -158,59 +154,6 @@ class ProductCatalogService:
     def list_incomplete_products(self, limit: int = 50) -> list[dict[str, Any]]:
         with self._database_manager.reader() as db:
             return self._products.list_incomplete(db, limit)
-
-    def search_web_values(self, ids: Any) -> dict[str, Any]:
-        """Web values for the empty core fields of up to five named products."""
-        wanted = (
-            list(dict.fromkeys(str(item).strip() for item in ids))
-            if isinstance(ids, list) and all(isinstance(item, str) for item in ids)
-            else []
-        )
-        if not 1 <= len(wanted) <= MAX_WEB_SEARCH_PRODUCTS or "" in wanted:
-            raise AppError(
-                400,
-                f"products muss 1 bis {MAX_WEB_SEARCH_PRODUCTS} Produkt-IDs enthalten.",
-                reason="tool_arguments_invalid",
-            )
-        if self._web_search is None:
-            raise AppError(503, "Die Websuche ist nicht verfügbar.")
-        with self._database_manager.reader() as db:
-            found = self._products.list_incomplete(db, ids=wanted)
-        known = {product["id"] for product in found}
-        # The search runs after the read: no writer or reader is held for the request.
-        result = (
-            self._web_search(found)
-            if found
-            else {
-                "ok": True,
-                "products": [],
-                "notice": "Keines der Produkte hat leere Kernwerte.",
-            }
-        )
-        self._remember_web_values(found, result)
-        skipped = [item for item in wanted if item not in known]
-        return {**result, **({"skipped": skipped} if skipped else {})}
-
-    def _remember_web_values(
-        self, searched: list[dict[str, Any]], result: dict[str, Any]
-    ) -> None:
-        """Keep the web values shown to the Coach so a write can name them."""
-        bases = {product["id"]: product for product in searched}
-        for found in result.get("products") or []:
-            basis = bases.get(found.get("id")) or {}
-            self.food_database.remember_found(
-                "web",
-                [
-                    (
-                        item["field"],
-                        item["value"],
-                        basis.get("basis_amount"),
-                        basis.get("basis_unit"),
-                        item["source_url"],
-                    )
-                    for item in found.get("values") or []
-                ],
-            )
 
     def get_product(self, product_id: str) -> dict[str, Any]:
         """An own product, else a stored database food."""
