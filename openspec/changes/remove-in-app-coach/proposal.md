@@ -35,9 +35,9 @@ None.
 
 - `model-selection-and-usage`: every requirement is removed (phase 6).
 - `coach-conversation`: every requirement is removed (phase 6).
-- `notifications`: the Coach answer event and the Coach links go (phase 6).
-- `mcp-desktop-interface`: MD22, MCP is the only coaching path and the app
-  works without it; parity is checked (phase 4).
+- `notifications`, `mcp-desktop-interface` (MD22) and the chat-UI requirements
+  of `web-pwa-and-accessibility`: done and archived with the first slice of
+  phase 6 (change `remove-coach-chat-ui`).
 - `backup-restore-and-privacy`: BR-R1, the deletion migration (phase 7); the
   privacy export, purge and diagnostics requirements that name OpenAI or the
   chat are changed in phase 6.

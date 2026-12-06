@@ -1,4 +1,3 @@
-// Fixture: in-app Coach on (#4598).
 const { test, expect } = require("./helpers/today");
 const { captureReadFixture, installReadFixture } = require("./read-fixture");
 const { contrastRatio, showCalendarDay } = require("./helpers/ui");
@@ -15,7 +14,6 @@ async function ready(page) {
   await expect(page.locator("#appShell")).toBeVisible();
   await expect.poll(() => page.evaluate(() => state.loadPromise === null)).toBe(true);
   await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
-  await expect.poll(() => page.evaluate(() => !state.chatProposalRefreshInFlight)).toBe(true);
   await page.evaluate(() => {
     if (state.stateEventSource) {
       state.stateEventSource.onmessage = null;
@@ -23,104 +21,13 @@ async function ready(page) {
       state.stateEventSource.close();
       state.stateEventSource = null;
     }
-    clearTimeout(state.chatStatusTimer);
-    state.data.messages = [];
-    renderMessages([]);
   });
-  await expect.poll(() => page.evaluate(() => state.chatStatusPollInFlight === null)).toBe(true);
   await page.evaluate(async () => {
     await state.loadPromise?.catch(() => {});
     state.pendingLoads.clear();
   });
   await expect.poll(() => page.evaluate(() => state.loadPromise === null)).toBe(true);
 }
-
-async function controlled(page) {
-  await page.evaluate(() => {
-    const original = fetch.bind(window);
-    const fixture = { histories: [], historyCallStacks: [], planCalls: 0, libraryCalls: 0, streamCalls: 0, proposedActions: null };
-    const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-    fixture.push = (event, payload) => fixture.controller.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`));
-    window.__contract = fixture;
-    // The caller assertions need frames beyond V8's default ten-frame stack.
-    Error.stackTraceLimit = 50;
-    window.fetch = (path, options) => {
-      if (path === "/api/chat/stream") {
-        fixture.streamCalls++;
-        fixture.turn = JSON.parse(options.body).client_turn_id;
-        return Promise.resolve(new Response(new ReadableStream({ start(controller) {
-          fixture.controller = controller;
-          fixture.push("started", { operation_id: "fixture-operation" });
-        } }), { status: 200 }));
-      }
-      if (path.startsWith("/api/chat/history")) {
-        fixture.historyCallStacks.push(new Error().stack);
-        return new Promise((resolve) => fixture.histories.push((messages) => resolve(json({ messages, generation: state.data.messages_generation, next_cursor: null, ...(fixture.proposedActions ? { proposed_actions: fixture.proposedActions } : {}) }))));
-      }
-      if (path.startsWith("/api/plan")) fixture.planCalls++;
-      if (path.startsWith("/api/library")) fixture.libraryCalls++;
-      return original(path, options);
-    };
-  });
-}
-
-test("Markdown links preserve URLs and format labels without interpreting markup", async ({ page }) => {
-  await ready(page);
-  const urls = [
-    "https://example.invalid/a_b_c",
-    "https://example.invalid/a__b__c?first=a*b*c&second=__value__",
-    "https://example.invalid/code_path",
-  ];
-  await page.evaluate((urls) => renderMessages([{
-    id: 900001,
-    role: "assistant",
-    content: `[**Strong label**](${urls[0]}) [_Emphasis label_](${urls[1]}) [\`Code label\`](${urls[2]})\n\n<script id="markdown-injection">window.markdownInjection = true</script>\n\n[Unsafe](javascript:alert(1))`,
-  }]), urls);
-  const message = page.locator('[data-message-id="900001"]');
-  for (const [index, label] of ["Strong label", "Emphasis label", "Code label"].entries()) {
-    const link = message.getByRole("link", { name: label, exact: true });
-    await expect(link).toHaveAttribute("href", urls[index]);
-    await expect(link).toHaveAttribute("rel", "noopener noreferrer");
-    await expect(link).toHaveAttribute("target", "_blank");
-  }
-  await expect(message.locator("a strong")).toHaveText("Strong label");
-  await expect(message.locator("a em")).toHaveText("Emphasis label");
-  await expect(message.locator("a code")).toHaveText("Code label");
-  await expect(message.getByRole("link")).toHaveCount(3);
-  await expect(page.locator("#markdown-injection")).toHaveCount(0);
-  expect(await page.evaluate(() => window.markdownInjection)).toBeUndefined();
-});
-
-test("@responsive Coach links are underlined, keep their contrast in both themes and show a differing host", async ({ page }) => {
-  await ready(page);
-  await page.evaluate(() => renderMessages([{
-    id: 900002,
-    role: "assistant",
-    content: "Siehe [die Quelle](https://www.example.invalid/a) oder [example.invalid/b](https://example.invalid/b) für Details.",
-  }]));
-  const message = page.locator('[data-message-id="900002"]');
-  const link = message.getByRole("link", { name: "die Quelle", exact: true });
-  await expect(message.locator(".link-host")).toHaveCount(1);
-  await expect(message.locator(".link-host")).toHaveText("(example.invalid)");
-  await expect(message.getByRole("link", { name: "example.invalid/b", exact: true })).toBeVisible();
-  for (const theme of ["dark", "light"]) {
-    await page.evaluate((selected) => { document.documentElement.dataset.theme = selected; }, theme);
-    const colors = await link.evaluate((anchor) => {
-      const paragraph = anchor.closest("p");
-      return {
-        decoration: getComputedStyle(anchor).textDecorationLine,
-        link: getComputedStyle(anchor).color,
-        text: getComputedStyle(paragraph).color,
-        host: getComputedStyle(paragraph.querySelector(".link-host")).color,
-        background: getComputedStyle(document.body).backgroundColor,
-      };
-    });
-    expect(colors.decoration, theme).toContain("underline");
-    expect(contrastRatio(colors.link, colors.text), `${theme} link against text`).toBeGreaterThanOrEqual(3);
-    expect(contrastRatio(colors.link, colors.background), `${theme} link against background`).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(colors.host, colors.background), `${theme} host against background`).toBeGreaterThanOrEqual(4.5);
-  }
-});
 
 test("appearance choice updates the theme and survives reload on this device", { tag: "@responsive" }, async ({ page }) => {
   await ready(page);
@@ -134,32 +41,6 @@ test("appearance choice updates the theme and survives reload on this device", {
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
-test("a prior user message can be copied or edited as a regular draft", { tag: "@responsive" }, async ({ page }) => {
-  await ready(page);
-  await page.evaluate(() => {
-    state.data.messages = [{ id: 9001, role: "user", content: "Review this interval session", attachment_names: "[]" }];
-    renderMessages(state.data.messages);
-    $("#messageInput").dataset.requestKind = "morning";
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText: async (text) => { window.__copiedMessage = text; } },
-    });
-  });
-  await page.getByRole("button", { name: "Nachricht kopieren" }).click();
-  await expect.poll(() => page.evaluate(() => window.__copiedMessage)).toBe("Review this interval session");
-  await page.getByRole("button", { name: "Als Entwurf bearbeiten" }).click();
-  await expect(page.locator("#messageInput")).toHaveValue("Review this interval session");
-  expect(await page.locator("#messageInput").evaluate((input) => input.dataset.requestKind || null)).toBe(null);
-  await page.locator("#messageInput").fill("Current unsent draft");
-  await page.evaluate(() => {
-    state.chatAttachments = [{ name: "current.gpx", data: "fixture" }];
-    renderChatAttachments();
-  });
-  await page.getByRole("button", { name: "Als Entwurf bearbeiten" }).click();
-  await expect(page.locator("#messageInput")).toHaveValue("Current unsent draft");
-  await expect(page.locator("#chatAttachments")).toContainText("current.gpx");
-});
-
 test("light mode keeps performance source badges readable", { tag: "@responsive" }, async ({ page }) => {
   await ready(page);
   await page.evaluate(() => {
@@ -171,226 +52,6 @@ test("light mode keeps performance source badges readable", { tag: "@responsive"
     renderPerformance(state.data.performance);
   });
   await expect(page.locator("#performanceSummary")).toBeHidden();
-});
-
-test("chat reset detaches a delayed status poll without releasing its successor", async ({ page }) => {
-  await ready(page);
-  await expect(page.locator("#coachChatResetButton")).toHaveCount(1);
-  await expect(page.locator("#chatResetButton, #aiProviderSelect")).toHaveCount(0);
-  await page.evaluate(() => {
-    const original = fetch.bind(window);
-    window.__statusCalls = [];
-    window.fetch = (path, options) => {
-      if (path === "/api/chat/status") return new Promise((resolve) => __statusCalls.push((status) => resolve(new Response(JSON.stringify(status), { headers: { "Content-Type": "application/json" } }))));
-      if (path === "/api/chat/reset") return Promise.resolve(new Response(JSON.stringify({ status: 'ok', generation: state.data.messages_generation }), { headers: { "Content-Type": "application/json" } }));
-      return original(path, options);
-    };
-    requestConfirmation = async () => true;
-    window.__oldPoll = pollChatStatus();
-  });
-  await expect.poll(() => page.evaluate(() => __statusCalls.length)).toBe(1);
-  await page.evaluate(() => resetCoachChat());
-  await expect.poll(() => page.evaluate(() => __statusCalls.length)).toBe(2);
-  await page.evaluate(async () => {
-    window.__newPoll = state.chatStatusPollInFlight;
-    __statusCalls[0]({ status: "running", operation_id: "obsolete-operation" });
-    await __oldPoll;
-  });
-  expect(await page.evaluate(() => state.chatStatusPollInFlight === __newPoll)).toBe(true);
-  expect(await page.evaluate(() => state.chatServerOperationId)).toBe(null);
-  await page.evaluate(() => __statusCalls[1]({ status: "idle" }));
-  await expect.poll(() => page.evaluate(() => state.chatStatusPollInFlight)).toBe(null);
-  await page.evaluate(() => { clearTimeout(state.chatStatusTimer); void pollChatStatus(); });
-  await expect.poll(() => page.evaluate(() => __statusCalls.length)).toBe(3);
-  await page.evaluate(() => __statusCalls[2]({ status: "running", operation_id: "current-operation" }));
-  await expect.poll(() => page.evaluate(() => state.chatServerOperationId)).toBe("current-operation");
-});
-
-for (const provider of ["openai", "anthropic"]) {
-  test(`chat reset sits with the Coach model and resets with ${provider} selected @responsive`, async ({ page }) => {
-    await ready(page);
-    const resets = [];
-    await page.route("**/api/chat/reset", async (route) => {
-      const request = route.request();
-      resets.push({ body: request.postDataJSON(), csrf: request.headers()["x-csrf-token"] });
-      await route.fulfill({ json: { status: "ok", generation: "fixture-generation" } });
-    });
-    await page.evaluate((selected) => renderModel({
-      provider: selected,
-      selected: `${selected}-fixture`,
-      options: [
-        { id: "openai-fixture", provider: "openai", label: "OpenAI Fixture", model: "openai-fixture" },
-        { id: "anthropic-fixture", provider: "anthropic", label: "Claude Fixture", model: "anthropic-fixture" },
-      ],
-    }), provider);
-    await page.goto("/#more/coach");
-    const section = page.locator("details", { has: page.locator("#modelSelect") });
-    await section.locator("summary").click();
-    await expect(page.locator("#modelSelect")).toHaveValue(`${provider}-fixture`);
-    // Claude hides the OpenAI-only speed row; the reset stays, in its own section "Gespräch" (#3936 M-04).
-    await expect(page.locator("#serviceTierRow")).toHaveJSProperty("hidden", provider === "anthropic");
-    const button = page.locator("details", { has: page.locator("#coachChatResetButton") }).getByRole("button", { name: "Chat zurücksetzen", exact: true });
-    await expect(button).toBeVisible();
-    await expect(page.locator("#connection-openai").getByRole("button", { name: "Chat zurücksetzen" })).toHaveCount(0);
-    await button.click();
-    await expect(page.locator("#confirmationDialog")).toBeVisible();
-    await page.locator("#confirmationDialogAccept").click();
-    await expect.poll(() => resets.length).toBe(1);
-    expect(resets[0].body).toEqual({ confirmed: true });
-    expect(resets[0].csrf).toBeTruthy();
-    await expect(button).toHaveText("Chat zurücksetzen");
-    await expect(button).toBeEnabled();
-  });
-}
-
-test("history barriers preserve optimistic and completed messages through navigation", async ({ page }) => {
-  await ready(page);
-  await controlled(page);
-  await page.evaluate(() => { void load("/api/bootstrap?local=1", ["chat"]); });
-  await expect.poll(() => page.evaluate(() => __contract.histories.length)).toBe(1);
-  const caller = await page.evaluate(() => __contract.historyCallStacks[0]);
-  expect(caller).toContain("loadStateRequests");
-  await page.locator("#messageInput").fill("Fixture Run plan");
-  await page.locator("#sendButton").click();
-  await page.evaluate(() => __contract.histories.shift()([]));
-  await expect(page.locator(".message.user")).toContainText("Fixture Run plan");
-  await page.evaluate(() => { void load("/api/bootstrap?local=1", ["chat"]); });
-  await expect.poll(() => page.evaluate(() => __contract.histories.length)).toBe(1);
-  await page.getByRole("link", { name: "Kalender", exact: true }).click();
-  await page.evaluate(() => {
-    __contract.push("completed", { message: { id: 102, content: "Run plan saved", client_turn_id: __contract.turn }, proposed_actions: [], command_receipts: [] });
-    __contract.controller.close();
-    __contract.histories.shift()([]);
-  });
-  // The calendar and library already loaded with the start.
-  await expect.poll(() => page.evaluate(() => state.loadedAreas.has("plan") && state.loadedAreas.has("library"))).toBe(true);
-  await page.getByRole("link", { name: "Coach", exact: true }).click();
-  await expect(page.locator(".message.user")).toHaveCount(1);
-  await expect(page.locator(".message.assistant")).toHaveCount(1);
-  await expect(page.locator(".message.assistant")).toContainText("Run plan saved");
-});
-
-test("a completed answer accepts an immediate follow-up without showing a queue", async ({ page }) => {
-  await ready(page);
-  await controlled(page);
-  await page.locator("#messageInput").fill("First question");
-  await page.locator("#sendButton").click();
-  await page.evaluate(() => {
-    __contract.push("completed", { message: { id: 201, content: "First answer", client_turn_id: __contract.turn }, proposed_actions: [], command_receipts: [] });
-  });
-  await expect(page.locator(".message.assistant")).toContainText("First answer");
-  await expect.poll(() => page.evaluate(() => state.chatRequest)).toBe(null);
-
-  await page.locator("#messageInput").fill("Immediate follow-up");
-  await page.locator("#messageInput").press("Enter");
-
-  await expect.poll(() => page.evaluate(() => __contract.streamCalls)).toBe(2);
-  await expect(page.locator(".message.pending")).toHaveCount(0);
-  await expect(page.locator("#chatQueueStatus")).toBeHidden();
-});
-
-test("completed answers refresh outstanding action proposals asynchronously", async ({ page }) => {
-  await ready(page);
-  await controlled(page);
-  await page.evaluate(() => {
-    state.coachActionProposals = [{ id: "active-proposal", action_type: "undo_change", status: "preview", diff: [] }];
-    renderCoachActionReview();
-    __contract.proposedActions = [{ id: "active-proposal", action_type: "undo_change", status: "preview", diff: [] }];
-  });
-  await page.locator("#messageInput").fill("Question with completed answer");
-  await page.locator("#sendButton").click();
-  await page.evaluate(() => {
-    __contract.push("completed", { message: { id: 202, content: "Answer", client_turn_id: __contract.turn }, proposed_actions: [], command_receipts: [] });
-    __contract.controller.close();
-  });
-  await expect.poll(() => page.evaluate(() => state.chatRequest)).toBe(null);
-  await expect.poll(() => page.evaluate(() => __contract.histories.length)).toBe(1);
-  const caller = await page.evaluate(() => __contract.historyCallStacks[0]);
-  expect(caller).toContain("refreshChatProposalsInBackground");
-  await page.evaluate(() => __contract.histories.shift()([]));
-  await expect.poll(() => page.evaluate(() => ({
-    ids: state.coachActionProposals.map((proposal) => proposal.id),
-    contentVersion: state.chatContentVersion,
-    loadSequence: state.loadSequence,
-    caller: __contract.historyCallStacks[0],
-  })), { timeout: 5_000 }).toEqual({
-    ids: ["active-proposal"],
-    contentVersion: 1,
-    loadSequence: await page.evaluate(() => state.loadSequence),
-    caller,
-  });
-});
-
-test("every definite HTTP rejection retains the draft and concrete error", async ({ page }) => {
-  await ready(page);
-  for (const status of [400, 403, 404, 409, 413, 422, 429, 500, 502, 503, 504]) {
-    await page.route("**/api/chat/stream", (route) => route.fulfill({ status, headers: status === 429 ? { "Retry-After": "19" } : {}, json: { error: `Fixture rejection ${status}`, reason: "fixture_rejection" } }));
-    await page.locator("#messageInput").fill(`Fixture draft ${status}`);
-    await page.locator("#sendButton").click();
-    await expect(page.locator("#messageInput")).toHaveValue(`Fixture draft ${status}`);
-    await expect(page.locator("#toast")).toContainText(`Fixture rejection ${status}`);
-    if (status === 429) await expect(page.locator("#toast")).toContainText("19 Sekunden");
-    await expect.poll(() => page.evaluate(() => state.chatRequest)).toBe(null);
-    await page.unroute("**/api/chat/stream");
-  }
-});
-
-test("rejection preserves a newer draft separately from the rejected message", async ({ page }) => {
-  await ready(page);
-  let reject;
-  await page.route("**/api/chat/stream", (route) => new Promise((resolve) => {
-    reject = async () => { await route.fulfill({ status: 422, json: { error: "Fixture invalid request" } }); resolve(); };
-  }));
-  await page.locator("#messageInput").fill("Rejected original");
-  await page.locator("#sendButton").click();
-  await page.evaluate(() => jumpToLatestMessages());
-  await page.locator("#messageInput").fill("New independent draft");
-  await reject();
-  await expect(page.locator("#messageInput")).toHaveValue("New independent draft");
-  await expect(page.locator(".message.user")).toContainText("Rejected original");
-  await expect(page.locator(".message-error")).toHaveText("Fixture invalid request");
-});
-
-test("a delayed old-session 401 cannot log out the new session", async ({ page }) => {
-  await ready(page);
-  await page.evaluate(() => {
-    const original = fetch.bind(window);
-    window.fetch = (path, options) => path === "/api/chat/stream"
-      ? new Promise((resolve) => { window.__releaseOld = () => resolve(new Response('{"error":"old session"}', { status: 401 })); })
-      : original(path, options);
-    void requestCoachResponse("Previous session request");
-  });
-  await page.evaluate(() => {
-    const data = state.data;
-    showLogin();
-    document.querySelector("#loginDialog").close();
-    document.querySelector("#appShell").hidden = false;
-    state.data = { ...data, messages: [] };
-    document.querySelector("#messageInput").value = "New session draft";
-    window.__releaseOld();
-  });
-  await expect(page.locator("#loginDialog")).toBeHidden();
-  await expect(page.locator("#messageInput")).toHaveValue("New session draft");
-  await expect.poll(() => page.evaluate(() => state.chatRequest)).toBe(null);
-});
-
-test("new session loads are independent of a delayed previous session load", async ({ page }) => {
-  await ready(page);
-  await controlled(page);
-  await page.evaluate(() => { void load("/api/bootstrap?local=1", ["chat"]); });
-  await expect.poll(() => page.evaluate(() => __contract.histories.length)).toBe(1);
-  await page.evaluate(() => {
-    const data = state.data;
-    showLogin();
-    document.querySelector("#loginDialog").close();
-    document.querySelector("#appShell").hidden = false;
-    state.data = { ...data, messages: [] };
-    void load("/api/bootstrap?local=1", ["plan", "library"]);
-  });
-  await expect.poll(() => page.evaluate(() => __contract.planCalls)).toBe(1);
-  await expect.poll(() => page.evaluate(() => state.loadedAreas.has("plan"))).toBe(true);
-  await page.evaluate(() => __contract.histories.shift()([{ id: 99, role: "assistant", content: "Previous session data" }]));
-  await expect(page.locator("#messages")).not.toContainText("Previous session data");
 });
 
 test("profile invalid JSON and incomplete success preserve the dirty draft", async ({ page }) => {
@@ -410,95 +71,6 @@ test("profile invalid JSON and incomplete success preserve the dirty draft", asy
   }
 });
 
-test("reload recovers a partial write receipt and executable undo proposal", async ({ page }) => {
-  await ready(page);
-  // Store the turn only for the reloaded page: the unloading page would otherwise
-  // recover the receipt itself and clear the turn before the reload starts.
-  await page.addInitScript(() => sessionStorage.setItem("coachPendingTurn", "fixture-persisted-turn"));
-  const undo = { id: "fixture-undo", action_type: "undo_change", status: "preview", target_system: "local", diff: [] };
-  let receiptServed = false;
-  await page.route("**/api/chat/receipt?*", (route) => {
-    receiptServed = true;
-    return route.fulfill({ json: {
-      client_turn_id: "fixture-persisted-turn", status: "partial",
-      message: { id: 501, client_turn_id: "fixture-persisted-turn", content: "Check-in saved; summary unavailable." },
-      command_receipts: [{ tool: "save_checkin", result: { ok: true, status: "saved" } }],
-      proposed_actions: [undo],
-    } });
-  });
-  // The server keeps the proposal its receipt names, so a history read after the receipt lists it
-  // too, newest first (#3777). Such a read is authoritative and replaces the proposals; without it
-  // the mocked one vanished whenever start-up loaded the chat after the receipt applied. Earlier
-  // reads stay the frozen fixture's, so the button still has to come from the receipt.
-  await page.route("**/api/chat/history?*", (route) => {
-    const history = fixture.get("/api/chat/history");
-    const proposals = (history.proposed_actions || []).filter((item) => item.id !== undo.id);
-    return route.fulfill({ json: receiptServed ? { ...history, proposed_actions: [undo, ...proposals] } : history });
-  });
-  await page.reload();
-  await expect(page.locator(".message.assistant").filter({ hasText: "Check-in saved; summary unavailable." })).toBeVisible();
-  await expect(page.locator("#toast")).toContainText("Tages-Check-in gespeichert");
-  await expect(page.getByRole("button", { name: "Änderung zurücknehmen", exact: true })).toBeVisible();
-  expect(await page.evaluate(() => sessionStorage.getItem("coachPendingTurn"))).toBe(null);
-});
-
-test("progress and cancel remain reachable while the composer is hidden", { tag: "@responsive" }, async ({ page }) => {
-  await ready(page);
-  await controlled(page);
-  await page.locator("#messageInput").fill("Long fixture task");
-  await page.locator("#sendButton").click();
-  await page.evaluate(() => {
-    __contract.push("delta", { text: "Long fixture analysis\n\n".repeat(100) });
-    document.querySelector("#messageInput").blur();
-    window.scrollTo(0, 0);
-    updateChatComposerVisibility();
-  });
-  await expect(page.locator("#chatOperationStatus")).toBeVisible();
-  await expect(page.locator("#cancelChatButton")).toBeVisible();
-  await expect(page.locator("#cancelChatButton")).toBeEnabled();
-});
-
-test("the chat has no microphone control and no transcription route (#3045)", async ({ page }) => {
-  await ready(page);
-  await expect(page.locator("#chatForm")).toBeVisible();
-  await expect(page.locator("#voiceButton, #voiceStatus, #icon-microphone")).toHaveCount(0);
-  await expect(page.locator("#chatForm button").filter({ hasText: /Sprach|Mikrofon/ })).toHaveCount(0);
-  expect(await page.locator("#chatForm [aria-label*='Sprach'], #chatForm [title*='Sprach']").count()).toBe(0);
-  const status = await page.evaluate(async () => {
-    try { await AppApi.request("/api/transcribe", { method: "POST", body: "{}" }); return 200; }
-    catch (error) { return error.status; }
-  });
-  expect(status).toBe(404);
-});
-
-test("a delayed receipt cannot alter a new session", async ({ page }) => {
-  await ready(page);
-  await page.evaluate(() => {
-    const original = fetch.bind(window);
-    window.fetch = (path, options) => {
-      if (path.startsWith("/api/chat/receipt")) return new Promise((resolve) => {
-        window.__oldReceipt = () => resolve(new Response('{"error":"previous session"}', { status: 403 }));
-      });
-      return original(path, options);
-    };
-    rememberChatTurn("previous-turn");
-    void pollChatStatus();
-  });
-  await expect.poll(() => page.evaluate(() => Boolean(window.__oldReceipt))).toBe(true);
-  await page.evaluate(() => {
-    const data = state.data;
-    showLogin();
-    document.querySelector("#loginDialog").close();
-    document.querySelector("#appShell").hidden = false;
-    state.data = data;
-    document.querySelector("#messageInput").value = "New session draft";
-    rememberChatTurn("new-turn");
-    window.__oldReceipt();
-  });
-  await expect(page.locator("#messageInput")).toHaveValue("New session draft");
-  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("coachPendingTurn"))).toBe("new-turn");
-});
-
 test("fresh service worker keeps the current shell available offline", async ({ page }) => {
   await ready(page);
   await page.evaluate(() => navigator.serviceWorker.ready);
@@ -514,6 +86,9 @@ test("fresh service worker keeps the current shell available offline", async ({ 
     return { refs: refs.length, missing: refs.filter((ref) => !cached.has(ref)) };
   }, cacheName)).toEqual({ refs: expect.any(Number), missing: [] });
   await expect.poll(() => page.evaluate(() => Boolean(localStorage.getItem("coach-state-snapshot")))).toBe(true);
+  // Offline means no API at all: the read fixture's routes answer without the network, so the calendar
+  // route's start load would succeed, end the snapshot start and store the state again on reload.
+  await page.unroute("**/api/**");
   await page.context().setOffline(true);
   try {
     // The device snapshot starts the cached shell without the server.
@@ -689,32 +264,12 @@ test("planned agenda prioritizes dates and sessions with compact weather and exp
     expect(contrasts.every((ratio) => ratio >= 4.5), `${theme} completed session contrast`).toBe(true);
   }
   if (!(await completed.evaluate((element) => element.open))) await completed.locator(":scope > summary").click();
-  // Every value once with German labels; the Coach button names the session, never its stored name.
+  // Every value once with German labels.
   const facts = completed.locator(".planned-actual-facts");
   await expect(facts).toContainText("Belastung 42");
   await expect(facts).not.toContainText("Trainingsload");
   await expect(completed.locator(".planned-entry-details")).not.toContainText(/Belastung 42.*Belastung 42/);
-  const analyse = completed.getByRole("button", { name: "Mit Coach besprechen" });
-  const [sent, kind] = await analyse.evaluate((button) => {
-    let text = null;
-    let requestKind = null;
-    const original = globalThis.askCoach;
-    globalThis.askCoach = (message, options) => { text = message; requestKind = options?.requestKind; };
-    button.click();
-    globalThis.askCoach = original;
-    return [text, requestKind];
-  });
-  expect(sent).toMatch(/^Analysiere meine Einheit vom .+ \(Radfahren, 07:15, .+\)\.$/);
-  // It runs as a session analysis on the planning model and is off without a planning key (#2744).
-  expect(kind).toBe("session_analysis");
-  expect(await page.evaluate(() => {
-    const planning = state.data.model?.tasks?.planning;
-    state.data.model = { ...state.data.model, tasks: { ...state.data.model?.tasks, planning: { ...planning, ready: false } } };
-    const off = plannedCoachButton("Mit Coach besprechen", "x", "secondary-button", "session_analysis").disabled;
-    const discuss = plannedCoachButton("Mit Coach besprechen", "x").disabled;
-    state.data.model = { ...state.data.model, tasks: { ...state.data.model.tasks, planning } };
-    return [off, discuss];
-  })).toEqual([true, false]);
+  await expect(completed.getByRole("button", { name: "Mit Coach besprechen" })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
@@ -735,23 +290,6 @@ test("JSON errors retain status, reason and retry delay", async ({ page }) => {
     expect(error.message).toContain("7 Sekunden");
   }
 });
-
-test("only current pending proposals expose an explicit confirmation action", async ({ page }) => {
-  await ready(page);
-  for (const status of ["preview", "ready", "used", "expired"]) {
-    await page.evaluate((proposalStatus) => {
-      state.coachActionProposals = [{ id: "fixture-status", action_type: "undo_change", status: proposalStatus, diff: [] }];
-      renderCoachActionReview();
-    }, status);
-    const button = page.getByRole("button", { name: "Änderung zurücknehmen", exact: true });
-    if (["preview", "ready"].includes(status)) await expect(button).toBeVisible();
-    else {
-      await expect(button).toHaveCount(0);
-      await expect(page.locator("#coachActionReview")).toContainText(status === "used" ? "Freigabe bereits verwendet" : "abgelaufen");
-    }
-  }
-});
-
 
 test("analysis charts preserve sources, gaps and dated values", { tag: "@responsive" }, async ({ page }) => {
   const history = (() => {

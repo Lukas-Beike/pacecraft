@@ -7,8 +7,6 @@ async function replaceWorker(page) {
   await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new Event("controllerchange")));
 }
 
-// The typed Coach draft survives an update in coach-update-reload.spec.js; the fixture runs with the Coach off (#4598),
-// so the app opens on the Kalender here.
 test("a service worker update reloads an idle page once", async ({ page }) => {
   await controlledApp(page);
   const reloaded = page.waitForEvent("load");

@@ -69,19 +69,6 @@ function analysisCoverageText(count, total, unitWord) {
 
 let analysisInfoId = 0;
 
-// The quick-action menu of the Coach still opens as a positioned popover, kept inside the viewport.
-function analysisPopoverPosition(anchor, popover, viewport) {
-  const margin = 12, gap = 8;
-  const width = Math.min(popover.width, viewport.width - margin * 2);
-  const height = Math.min(popover.height, viewport.height - margin * 2);
-  const left = Math.max(margin, Math.min(anchor.left, viewport.width - width - margin));
-  const below = anchor.bottom + gap;
-  const above = anchor.top - gap - height;
-  const fitsBelow = below + height <= viewport.height - margin;
-  const top = fitsBelow || above < margin ? Math.max(margin, Math.min(below, viewport.height - height - margin)) : above;
-  return { left, top };
-}
-
 // An explanation opens in place under its button and pushes the rest down, so it covers nothing and needs no
 // positioning (athlete decision, #3929 A-08). Escape closes it again.
 function bindAnalysisPopover(button, info) {
@@ -3919,7 +3906,7 @@ function equipmentNoticeState() {
 
 // The equipment read takes seconds on a long history (#2809), so the notice reads it, through the cache the
 // Ausrüstung view shares, only when the browser is idle on a visible page and only once per session and
-// activity or Garmin state; a chat turn does not read it again. A failed read keeps the last notice and
+// activity or Garmin state. A failed read keeps the last notice and
 // waits for the next state; a hidden page leaves the read to the next status render. The device snapshot
 // shown before the fresh state reads nothing, and without an idle callback (Safari) the read waits 2 s.
 function refreshEquipmentNotice() {
@@ -3942,7 +3929,7 @@ function refreshEquipmentNotice() {
   }));
 }
 
-// A Coach turn that changed equipment makes the next status render read it again (#2809).
+// A change of equipment makes the next status render read it again (#2809).
 function invalidateEquipmentNotice() {
   equipmentNoticeKey = null;
   invalidateAnalysisReport("/api/analysis/training-records");

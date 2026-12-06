@@ -36,7 +36,7 @@ test("a wrong password, a timeout and a missing connection keep their own text",
   assert.equal(context.loginErrorMessage(failure(401, "Ungültiges Passwort.")), "Ungültiges Passwort.");
   const timeout = new Error("Der Server antwortet nicht innerhalb von 25 Sekunden.");
   assert.equal(context.loginErrorMessage(timeout), timeout.message);
-  assert.equal(context.loginErrorMessage(failure(0, "Keine Verbindung zum Coach-Server.")), "Keine Verbindung zum Coach-Server.");
+  assert.equal(context.loginErrorMessage(failure(0, "Keine Verbindung zum Server.")), "Keine Verbindung zum Server.");
 });
 
 test("the loading screen names the start with a real ellipsis, or the processed update", () => {

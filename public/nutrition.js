@@ -1,65 +1,8 @@
-// Read-only nutrition views; every write remains an explicit Coach request.
 let nutritionLoadSequence = 0;
 let nutritionHistoryPeriod = "28d";
 
 function restoreNutritionPeriod() {
   nutritionHistoryPeriod = storedAnalysisPeriod("nutrition", nutritionHistoryPeriod);
-}
-
-const MAX_NUTRITION_IMAGE_EDGE = 1600;
-const MAX_NUTRITION_IMAGE_BYTES = 1_200_000;
-
-async function nutritionImageDataUrl(blob, mime) {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-    binary += String.fromCodePoint(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
-  }
-  return `data:${mime};base64,${btoa(binary)}`;
-}
-
-async function resizeNutritionImage(bitmap, maxEdge, maxBytes) {
-  const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  const context = canvas.getContext("2d", { alpha: false });
-  if (!context) throw new Error("Die Bildverarbeitung ist auf diesem Gerät nicht verfügbar.");
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  let blob;
-  for (const quality of [0.84, 0.72, 0.6, 0.48]) {
-    blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-    if (blob && blob.size <= maxBytes) break;
-  }
-  if (!blob || blob.size > maxBytes) throw new Error("Das Foto ließ sich nicht ausreichend verkleinern. Bitte ein kleineres Bild wählen.");
-  return { dataUrl: await nutritionImageDataUrl(blob, "image/jpeg"), blob, width: canvas.width, height: canvas.height, mime: "image/jpeg" };
-}
-
-async function prepareNutritionImage(file, { maxEdge = MAX_NUTRITION_IMAGE_EDGE, maxBytes = MAX_NUTRITION_IMAGE_BYTES } = {}) {
-  if (!file || !/^image\/(png|jpe?g|webp)$/i.test(file.type)) throw new Error("Bitte ein JPEG-, PNG- oder WebP-Bild auswählen.");
-  if (!file.size || file.size > 15_000_000) throw new Error("Das Foto darf höchstens 15 MB groß sein.");
-  const normalizedMime = String(file.type || "").toLowerCase() === "image/jpg" ? "image/jpeg" : String(file.type || "").toLowerCase();
-  let bitmap;
-  let objectUrl;
-  try {
-    if (typeof createImageBitmap === "function") bitmap = await createImageBitmap(file, { imageOrientation: "from-image", resizeWidth: maxEdge, resizeQuality: "high" });
-    else {
-      objectUrl = URL.createObjectURL(file);
-      bitmap = await new Promise((resolve, reject) => {
-        const image = new Image();
-        image.onload = () => resolve(image);
-        image.onerror = () => reject(new Error("Das Foto konnte nicht dekodiert werden."));
-        image.src = objectUrl;
-      });
-    }
-    if (bitmap.width <= maxEdge && bitmap.height <= maxEdge && file.size <= maxBytes) {
-      return { dataUrl: await nutritionImageDataUrl(file, normalizedMime), blob: file, width: bitmap.width, height: bitmap.height, mime: normalizedMime };
-    }
-    return await resizeNutritionImage(bitmap, maxEdge, maxBytes);
-  } finally {
-    bitmap?.close?.();
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
-  }
 }
 
 function renderNutritionSegments(route) {
@@ -1301,9 +1244,8 @@ async function useNutritionProduct(product, edit = null) {
   // A save still running from an earlier open keeps no spinner on the reopened dialog (#4268).
   setSaving(addButton, false);
   select.replaceChildren(...NUTRITION_NEW_MEALS.map(([type, label]) => h("option", { value: type ? `new:${type}` : "", selected: !type }, label))); status.textContent = "";
-  // A queued meal keeps its stored type: no choice of a new or an existing meal, no Coach draft.
+  // A queued meal keeps its stored type: no choice of a new or an existing meal.
   select.closest("label").hidden = Boolean(edit);
-  document.querySelector("#nutritionProductUseCoach").hidden = Boolean(edit);
   // A new meal of today takes the time now, one of another day none (the server's type default); a queued meal keeps its stored one.
   const diaryDay = document.querySelector("#nutritionDate").value || todayIso();
   const now = diaryDay === todayIso() ? nutritionClockNow() : "";
@@ -1375,22 +1317,6 @@ function nutritionProductUseAmount() {
 function closeNutritionProductUse() {
   document.querySelector("#nutritionProductUseDialog")?.close();
   nutritionProductForUse = null;
-}
-
-function addNutritionProductToCoachDraft() {
-  const use = nutritionProductUseAmount();
-  const input = document.querySelector("#messageInput");
-  if (!use || !input) return;
-  const { product, unit, amount } = use;
-  const draft = input.value.trimEnd();
-  input.value = draft
-    ? `${draft}\nDazu ${amount} ${unit} (Produkt-ID: ${product.id}).`
-    : `Erfasse ${amount} ${unit} als Mahlzeit (Produkt-ID: ${product.id}).`;
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-  state.chatDraftDirty = true;
-  closeNutritionProductUse();
-  void AppRouter.navigate("coach", { historyMode: "push" });
-  jumpToLatestMessages();
 }
 
 // A snack of today that waits in the outbox keeps the time it was entered, not the later
@@ -1547,25 +1473,6 @@ async function saveNutritionProduct(product) {
   form.querySelector("[data-product-cancel]").addEventListener("click", () => { editor.hidden = true; editor.replaceChildren(); });
 }
 
-async function extractNutritionProduct(file) {
-  const generation = state.sessionGeneration;
-  const status = document.querySelector("#nutritionProductStatus");
-  try {
-    status.textContent = "Nährwerttabelle wird gelesen …";
-    const prepared = await prepareNutritionImage(file);
-    if (generation !== state.sessionGeneration) return;
-    const result = await api("/api/nutrition/products/extract", { method: "POST", body: JSON.stringify({ image_data_url: prepared.dataUrl }) });
-    if (generation !== state.sessionGeneration) return;
-    const extraction = {};
-    const candidate = result.candidate || result.extraction;
-    if (candidate && typeof candidate === "object") Object.assign(extraction, candidate);
-    extraction.provenance = result.provenance || "packaging_label";
-    extraction.source = "packaging_label";
-    await saveNutritionProduct(extraction);
-    status.textContent = "Bitte erkannte Werte prüfen und ausdrücklich speichern.";
-  } catch (error) { if (generation === state.sessionGeneration) status.textContent = `Foto konnte nicht verarbeitet werden: ${error.message}`; }
-}
-
 async function lookupNutritionProduct(barcode) {
   const generation = state.sessionGeneration;
   const clean = String(barcode || "").replace(/\D/g, "");
@@ -1625,14 +1532,12 @@ async function scanNutritionBarcode() {
 }
 
 document.querySelector("#nutritionProductSearch")?.addEventListener("submit", (event) => { event.preventDefault(); void loadNutritionProducts(document.querySelector("#nutritionProductQuery").value.trim()); });
-document.querySelector("#nutritionLabelButton")?.addEventListener("click", () => document.querySelector("#nutritionLabelInput").click());
 document.querySelector("#nutritionRefreshAllButton")?.addEventListener("click", () => void pollNutritionRefreshAll(true, true));
 document.querySelector("#nutritionCleanupButton")?.addEventListener("click", () => void openNutritionCleanup());
 document.querySelector("#nutritionCleanupDays")?.addEventListener("change", () => void loadNutritionCleanup());
 document.querySelector("#nutritionCleanupCancel")?.addEventListener("click", () => document.querySelector("#nutritionCleanupDialog").close());
 document.querySelector("#nutritionCleanupForm")?.addEventListener("submit", (event) => { event.preventDefault(); void runNutritionCleanup(); });
 document.querySelector("#nutritionProductManual")?.addEventListener("click", () => saveNutritionProduct({ source: "manual", basis_amount: 100, basis_unit: "g" }));
-document.querySelector("#nutritionLabelInput")?.addEventListener("change", (event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void extractNutritionProduct(file); });
 document.querySelector("#nutritionBarcodeButton")?.addEventListener("click", () => void scanNutritionBarcode());
 document.querySelector("#nutritionBarcodeCancel")?.addEventListener("click", () => document.querySelector("#nutritionBarcodeDialog")?.close());
 document.querySelector("#nutritionBarcodeDialog")?.addEventListener("close", stopNutritionBarcode);
@@ -1642,7 +1547,6 @@ document.querySelector("#nutritionProductUseDialog")?.addEventListener("close", 
 document.querySelector("#nutritionProductUseForm")?.addEventListener("submit", (event) => { event.preventDefault(); void addNutritionProductToMeal(); });
 document.querySelector("#nutritionProductUseForm")?.addEventListener("input", selectNutritionProductUseSize);
 document.querySelector("#nutritionProductUseMeal")?.addEventListener("change", syncNutritionProductUseTime);
-document.querySelector("#nutritionProductUseCoach")?.addEventListener("click", addNutritionProductToCoachDraft);
 function handleNutritionRoute(route) {
   if (route === "nutrition/products") return;
   nutritionProductSectionsOpen.favorites = nutritionProductSectionsOpen.all = false;

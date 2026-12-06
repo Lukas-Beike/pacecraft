@@ -1,7 +1,6 @@
 (() => {
   const REQUEST_TIMEOUT_MS = 25_000;
-  const REMOTE_ACTION_TIMEOUT_MS = 55_000;
-  const NETWORK_ERROR_MESSAGE = "Keine Verbindung zum Coach-Server. Prüfe dein Netzwerk und versuche es erneut.";
+  const NETWORK_ERROR_MESSAGE = "Keine Verbindung zum Server. Prüfe dein Netzwerk und versuche es erneut.";
   const UPSTREAM_MESSAGES = Object.freeze({
     upstream_auth: "Die Anmeldung beim externen Dienst ist fehlgeschlagen. Bitte die Verbindungseinstellungen prüfen.",
     upstream_rate_limited: "Der externe Dienst ist gerade ausgelastet. Bitte später erneut versuchen.",
@@ -123,7 +122,7 @@
   }
 
   async function requestOnce(path, options, onUnauthorized) {
-    const { timeoutMs = path === "/api/coach/actions/execute" ? REMOTE_ACTION_TIMEOUT_MS : REQUEST_TIMEOUT_MS, ...fetchOptions } = options || {};
+    const { timeoutMs = REQUEST_TIMEOUT_MS, ...fetchOptions } = options || {};
     const method = fetchOptions.method;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -178,11 +177,5 @@
     }
   }
 
-  async function stream(path, options = {}, onUnauthorized) {
-    const response = await send(path, options, onUnauthorized);
-    if (!response.ok) await readResponse(response, onUnauthorized);
-    return response;
-  }
-
-  globalThis.AppApi = Object.freeze({ download, messageForReason, request, responseError, settled, stream });
+  globalThis.AppApi = Object.freeze({ download, messageForReason, request, responseError, settled });
 })();

@@ -24,7 +24,6 @@ async function coachOffWithProducts(page, products = []) {
   });
   await page.goto("/#nutrition/products");
   await expect(page.locator("#appShell")).toBeVisible();
-  await expect(page.locator("html")).toHaveClass(/coach-off/);
   return requests;
 }
 

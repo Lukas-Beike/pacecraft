@@ -1,30 +1,20 @@
 // A load renders once per arriving area; only its first render reloads the open nutrition view.
 // The reload follows the state update because the diary keys "today" by the profile's zone.
 function render(data, { reloadRoute = true } = {}) {
-  const firstRender = !state.data;
   state.data = data;
-  globalThis.applyCoachSwitch?.(data);
   if (reloadRoute && AppRouter.baseRoute() === "nutrition") { if (state.route === "nutrition/products") void reloadNutritionProducts({ background: true }); else void loadNutrition(); }
   renderAppVersion(data.app);
-  renderCoachOverview(data);
-  renderQuickMessageTemplates();
   renderStatus(data);
-  renderMessages(data.messages, firstRender);
   renderPlanned(data.training_calendar || data.planned || []);
   renderLibrary(data.library || []);
   renderPlans();
   renderProfile(data.profile);
   renderCompetitions(data.competitions);
   renderGarmin(data.garmin);
-  renderAdaptivePlanning(data);
   renderExternalCalendar(data);
   renderPerformance(data.performance);
-  renderModel(data.model);
-  renderThinkingLevel(data.thinking_level, data.model?.tasks);
-  renderServiceTier(data.service_tier);
   renderDiagnosticCapture(data.diagnostic_capture);
   renderSettings(data);
-  updateChatControls();
 }
 
 // Path key for an area-only refresh: it reads live provider-backed areas such as
@@ -36,6 +26,8 @@ const LIVE_AREA_REFRESH = "live-areas";
 // privacy deletion. A snapshot from other assets marks a pending update.
 const STATE_SNAPSHOT_KEY = "coach-state-snapshot";
 const VIEW_CACHE_KEY = "coach-view-cache";
+// Earlier versions stored the latest Coach messages here; no message stays on the device.
+try { localStorage.removeItem("coach-chat-cache"); } catch { }
 const VIEW_CACHE_LIMIT = 24;
 const STATE_SNAPSHOT_SAVE_DELAY_MS = 1000;
 // Bump when the key shape of a stored area changes, so a snapshot of the older
@@ -49,8 +41,8 @@ let viewCacheEpoch = 0;
 // A load with failed areas still stores the loaded areas and keeps the previous
 // snapshot's values for the failed ones, so a slow area does not hold back the
 // next start. The bootstrap sends placeholders for these keys, so each failed
-// area takes exactly its own keys from the previous snapshot. Chat and profile
-// come with the bootstrap itself; training_calendar only with /api/plan, so the
+// area takes exactly its own keys from the previous snapshot. The profile
+// comes with the bootstrap itself; training_calendar only with /api/plan, so the
 // calendar renders the bootstrap's planned list until the plan area arrives.
 let stateSnapshotFailedAreas = [];
 const AREA_SNAPSHOT_KEYS = {
@@ -125,8 +117,7 @@ function writeStateSnapshot(snapshot) {
   try {
     localStorage.setItem(STATE_SNAPSHOT_KEY, snapshot);
   } catch {
-    // The view cache gives way to the state snapshot when storage is full; the
-    // separately stored messages stay.
+    // The view cache gives way to the state snapshot when storage is full.
     try {
       localStorage.removeItem(VIEW_CACHE_KEY);
       localStorage.setItem(STATE_SNAPSHOT_KEY, snapshot);
@@ -140,54 +131,11 @@ function scheduleStateSnapshotSave() {
   if (stateSnapshotSaveTimer === null) stateSnapshotSaveTimer = setTimeout(saveStateSnapshot, STATE_SNAPSHOT_SAVE_DELAY_MS);
 }
 
-// The latest stored Coach messages, written as soon as loaded messages are shown.
-// The state snapshot waits for the area loads, so a start takes its messages
-// from here; older messages load page by page when scrolling up.
-const CHAT_CACHE_KEY = "coach-chat-cache";
-const CHAT_CACHE_LIMIT = 20;
-let chatCacheValue = null;
-
-// Same encoding as the server's chat history cursor: the oldest kept message id.
-function chatHistoryCursor(messageId) {
-  return btoa(JSON.stringify(Number(messageId))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-}
-
-function rememberChatCache(data) {
-  if (!data || state.replaceDataOnLoad || !Array.isArray(data.messages)) return;
-  const stored = data.messages.filter((message) => message?.id != null && Number.isSafeInteger(Number(message.id)));
-  const messages = stored.slice(-CHAT_CACHE_LIMIT);
-  const value = JSON.stringify({
-    generation: data.messages_generation ?? null,
-    messages,
-    next_cursor: stored.length > messages.length ? chatHistoryCursor(messages[0].id) : data.messages_next_cursor ?? null,
-  });
-  if (value === chatCacheValue) return;
-  try {
-    localStorage.setItem(CHAT_CACHE_KEY, value);
-  } catch {
-    // The messages take precedence over the view cache when storage is full.
-    try {
-      localStorage.removeItem(VIEW_CACHE_KEY);
-      localStorage.setItem(CHAT_CACHE_KEY, value);
-    } catch { return; }
-  }
-  chatCacheValue = value;
-}
-
-function readChatCache() {
-  try {
-    const cache = JSON.parse(localStorage.getItem(CHAT_CACHE_KEY) || "null");
-    return Array.isArray(cache?.messages) ? cache : null;
-  } catch { return null; }
-}
-
 function readStateSnapshot() {
   try {
     const snapshot = JSON.parse(localStorage.getItem(STATE_SNAPSHOT_KEY) || "null");
     if (!snapshot?.data || typeof snapshot.data !== "object" || !snapshotContractFits(snapshot)) return null;
-    const chat = readChatCache();
-    const data = chat ? { ...snapshot.data, messages: chat.messages, messages_next_cursor: chat.next_cursor, messages_generation: chat.generation } : snapshot.data;
-    return { data, updated: snapshot.asset !== STATE_SNAPSHOT_ASSET, savedAt: Number(snapshot.saved_at) || null };
+    return { data: snapshot.data, updated: snapshot.asset !== STATE_SNAPSHOT_ASSET, savedAt: Number(snapshot.saved_at) || null };
   } catch { return null; }
 }
 
@@ -198,11 +146,9 @@ function clearStateSnapshot() {
   state.dataStandAt = null;
   clearTimeout(stateSnapshotSaveTimer);
   stateSnapshotSaveTimer = null;
-  chatCacheValue = null;
   try {
     localStorage.removeItem(STATE_SNAPSHOT_KEY);
     localStorage.removeItem(VIEW_CACHE_KEY);
-    localStorage.removeItem(CHAT_CACHE_KEY);
   } catch { }
 }
 
@@ -230,7 +176,6 @@ function rememberViewCache(path, value, epoch) {
 
 function loadStateRequests(areas, query) {
   const requests = [];
-  if (areas.has("chat")) requests.push(["chat", api("/api/chat/history?limit=100")]);
   if (areas.has("plan")) requests.push(["plan", api(`/api/plan${query}`)]);
   if (areas.has("weather") && !areas.has("plan")) requests.push(["weather", api(`/api/weather${query}`)]);
   if (areas.has("library")) requests.push(["library", api("/api/library?limit=100")]);
@@ -244,12 +189,8 @@ function loadStateRequests(areas, query) {
   });
 }
 
-function applyLoadedArea(payload, area, result, error, bootstrap, chatGeneration, chatContentVersion) {
-  if (area === "chat" && chatGeneration !== state.chatGeneration) return { applied: false };
-  // A cold start reads the chat before the state says the Coach is off (#4404): its refusal is no failure.
-  if (area === "chat" && error?.reason === "coach_off") return { applied: false };
+function applyLoadedArea(payload, area, result, error, bootstrap) {
   if (error) return { applied: false, error: `${area}: ${error.message}` };
-  if (area === "chat") applyChatResult(payload, result, chatContentVersion);
   if (area === "plan") Object.assign(payload, result);
   if (area === "weather") Object.assign(payload, { weather: result });
   if (area === "library") Object.assign(payload, { library: result.workouts || [], library_next_cursor: result.next_cursor });
@@ -260,21 +201,20 @@ function applyLoadedArea(payload, area, result, error, bootstrap, chatGeneration
   return { applied: true, area };
 }
 
-function mergeLoadedResults(payload, results, bootstrap, chatGeneration, chatContentVersion) {
+function mergeLoadedResults(payload, results, bootstrap) {
   const failures = [];
   const appliedAreas = [];
   results.forEach(([area, result, error]) => {
-    const outcome = applyLoadedArea(payload, area, result, error, bootstrap, chatGeneration, chatContentVersion);
+    const outcome = applyLoadedArea(payload, area, result, error, bootstrap);
     if (outcome.error) failures.push(outcome.error);
     if (outcome.applied) appliedAreas.push(outcome.area);
   });
   return { failures, appliedAreas };
 }
 
-function applyLoadedStateVersions(payload, appliedAreas, bootstrap, chatGeneration, liveVersions) {
+function applyLoadedStateVersions(payload, appliedAreas, bootstrap, liveVersions) {
   payload.state_versions = { ...state.data?.state_versions };
   for (const area of appliedAreas) {
-    if (area === "chat" && chatGeneration !== state.chatGeneration) continue;
     const versionKeys = { feedback: ["checkins", "activity_feedback"], performance: ["performance", providerIds().garmin, "activities"].filter(Boolean) }[area] || [area];
     for (const key of versionKeys) {
       // A live load has no bootstrap; it read at least the versions requested before it started.
@@ -290,7 +230,7 @@ function applyLoadedStateVersions(payload, appliedAreas, bootstrap, chatGenerati
 function bootstrapPayload(bootstrap, liveAreasOnly) {
   const existing = state.replaceDataOnLoad && !liveAreasOnly ? {} : state.data || {};
   const payload = { ...existing, ...bootstrap };
-  ["messages", "messages_next_cursor", "library", "library_next_cursor", "plans", "planned", "training_calendar", "planning_view", "planning_compliance", "weather", "parallel_cycling", "daily_planning_context", "planning", "performance", providerIds().garmin, "checkins", "local_feedback", "activity_feedback"].filter(Boolean).forEach((key) => {
+  ["library", "library_next_cursor", "plans", "planned", "training_calendar", "planning_view", "planning_compliance", "weather", "parallel_cycling", "daily_planning_context", "planning", "performance", providerIds().garmin, "checkins", "local_feedback", "activity_feedback"].filter(Boolean).forEach((key) => {
     if (existing[key] !== undefined) payload[key] = existing[key];
   });
   if (Array.isArray(bootstrap.competitions)) payload.competitions = withLoadedRaceResults(bootstrap.competitions, existing.competitions);
@@ -346,16 +286,8 @@ function showStateLoadFailure(error, requestedAreas = [], bootstrapRead = true) 
 
 function stateLoadRequest(path, requestedAreas) {
   const liveAreasOnly = path === LIVE_AREA_REFRESH;
-  const areas = new Set(requestedAreas || ["chat", "plan", "library", "performance", "feedback", "profile"]);
-  // The chat history is read only while the state says the in-app Coach is on (#4404): a read while it is off
-  // is a 409 the browser logs. A state that does not say yet (a cold start) reads it after the bootstrap,
-  // and only if the bootstrap says the Coach is on. An unread chat area is no pending area, so it neither
-  // holds back the Stand time nor counts as failed.
-  const known = state.data?.coach?.in_app;
-  const deferChat = areas.has("chat") && typeof known !== "boolean";
-  if (known !== true) areas.delete("chat");
+  const areas = new Set(requestedAreas || ["plan", "library", "performance", "feedback", "profile"]);
   return {
-    deferChat,
     liveAreasOnly,
     // A version requested after this point is read by the follow-up load, not this one.
     liveVersions: liveAreasOnly ? { ...state.requestedStateVersions } : null,
@@ -364,16 +296,9 @@ function stateLoadRequest(path, requestedAreas) {
   };
 }
 
-// A cold start's chat read, once its bootstrap says the in-app Coach is on (#4404); none otherwise.
-function deferredChatRequests(deferChat, bootstrap, areas, query) {
-  if (!deferChat || bootstrap.coach?.in_app !== true) return [];
-  areas.add("chat");
-  return loadStateRequests(new Set(["chat"]), query);
-}
-
 // Each area is rendered and stored as soon as it arrives, not when the slowest one does.
 async function renderAreasAsTheyArrive(domainData, areas, load) {
-  const { current, payload, bootstrap, chatGeneration, chatContentVersion, liveVersions, liveAreasOnly } = load;
+  const { current, payload, bootstrap, liveVersions, liveAreasOnly } = load;
   const failures = [];
   // Areas without loaded data yet, still pending or failed, keep their stored values;
   // a failed area stays so until a later load brings its data.
@@ -384,17 +309,13 @@ async function renderAreasAsTheyArrive(domainData, areas, load) {
     const result = await request;
     if (current() && result[0] === "profile") renderCompetitionReadStatus(result[2] ? "error" : "ready");
     if (!current()) return;
-    // Incorporate changes that arrived while these requests were in flight.
-    payload.messages = state.data?.messages || [];
-    const outcome = mergeLoadedResults(payload, [result], bootstrap, chatGeneration, chatContentVersion);
+    const outcome = mergeLoadedResults(payload, [result], bootstrap);
     failures.push(...outcome.failures);
     if (!outcome.appliedAreas.length) return;
     outcome.appliedAreas.forEach((area) => unsettled.delete(area));
-    applyLoadedStateVersions(payload, outcome.appliedAreas, bootstrap, chatGeneration, liveVersions);
+    applyLoadedStateVersions(payload, outcome.appliedAreas, bootstrap, liveVersions);
     renderCompletedState(payload, liveAreasOnly, [...unsettled], { reloadRoute: !rendered });
     rendered = true;
-    // The fresh messages are shown; slower areas need not hold the sync note.
-    if (state.chatCacheSyncing && outcome.appliedAreas.includes("chat")) setChatCacheSyncing(false);
   }));
   return { failures, unsettled, rendered };
 }
@@ -403,11 +324,9 @@ async function loadState(path = "/api/bootstrap", requestedAreas = null) {
   let bootstrapRead = false;
   const requestSequence = ++state.loadSequence;
   const sessionGeneration = state.sessionGeneration;
-  const chatGeneration = state.chatGeneration;
-  const chatContentVersion = state.chatContentVersion;
   const initialLoad = $("#appShell").classList.contains("is-loading");
   try {
-    const { liveAreasOnly, liveVersions, query, areas, deferChat } = stateLoadRequest(path, requestedAreas);
+    const { liveAreasOnly, liveVersions, query, areas } = stateLoadRequest(path, requestedAreas);
     // The area reads do not depend on the bootstrap, so they run alongside it.
     if (areas.has("profile")) renderCompetitionReadStatus("loading");
     const domainData = loadStateRequests(areas, query);
@@ -415,7 +334,6 @@ async function loadState(path = "/api/bootstrap", requestedAreas = null) {
     const bootstrap = liveAreasOnly ? {} : await api(path, { timeoutMs: 90_000 });
     if (sessionGeneration !== state.sessionGeneration) return;
     bootstrapRead = true;
-    domainData.push(...deferredChatRequests(deferChat, bootstrap, areas, query));
     const payload = bootstrapPayload(bootstrap, liveAreasOnly);
     if (initialLoad && requestSequence === state.loadSequence) {
       renderLoadedState(payload, liveAreasOnly);
@@ -426,7 +344,7 @@ async function loadState(path = "/api/bootstrap", requestedAreas = null) {
     }
     const current = () => sessionGeneration === state.sessionGeneration && requestSequence === state.loadSequence;
     const { failures, unsettled, rendered } = await renderAreasAsTheyArrive(domainData, areas, {
-      current, payload, bootstrap, chatGeneration, chatContentVersion, liveVersions, liveAreasOnly,
+      current, payload, bootstrap, liveVersions, liveAreasOnly,
     });
     if (!current()) return;
     if (!rendered) renderCompletedState(payload, liveAreasOnly, [...unsettled]);
@@ -438,16 +356,12 @@ async function loadState(path = "/api/bootstrap", requestedAreas = null) {
   } catch (error) {
     if (sessionGeneration === state.sessionGeneration) showStateLoadFailure(error, requestedAreas, bootstrapRead);
   } finally {
-    if (sessionGeneration === state.sessionGeneration) finishStateLoad(path, requestedAreas);
+    if (sessionGeneration === state.sessionGeneration) finishStateLoad();
   }
 }
 
-function finishStateLoad(path, requestedAreas) {
+function finishStateLoad() {
   if ($("#appShell").classList.contains("is-loading")) finishAppShellLoading();
-  // The fresh chat load ended, with messages or with an error shown by showStateLoadFailure.
-  // A load without the chat area, such as a plan route's, leaves the note to the chat load.
-  const chatLoad = path !== LIVE_AREA_REFRESH && (!requestedAreas || requestedAreas.includes("chat"));
-  if (state.chatCacheSyncing && chatLoad) setChatCacheSyncing(false);
 }
 
 function areaLoading(area) {
@@ -473,57 +387,29 @@ function load(path = "/api/bootstrap", requestedAreas = null) {
     if (state.loadPromise !== tracked) return;
     state.loadPromise = null;
     // Versions are only "already requested" while their load chain is open.
-    if (!state.pendingLoads.size && !state.deferredLoad) state.requestedStateVersions = {};
+    if (!state.pendingLoads.size) state.requestedStateVersions = {};
     reloadForUpdateWhenSafe();
   });
   state.loadPromise = tracked;
   return tracked;
 }
 
-// Background reloads (sync status, state events) wait while a Coach turn works,
-// so the turn is not slowed by bootstrap, plan and performance reads. A turn that
-// runs long cannot hold them back for more than this.
-const BACKGROUND_LOAD_DEFER_MAX_MS = 60_000;
-const BACKGROUND_LOAD_CHECK_MS = 1_000;
-// The transcript and profile follow the Coach turn live, so they never wait.
-const LIVE_WHILE_BUSY_AREAS = new Set(["chat", "profile"]);
-
-function cancelDeferredLoads() {
-  const deferred = state.deferredLoad;
-  state.deferredLoad = null;
-  if (!deferred) return null;
-  clearInterval(deferred.checkTimer);
-  clearTimeout(deferred.capTimer);
-  return deferred;
-}
-
-// Runs the waiting reloads once, merged into one load per path.
-function flushDeferredLoads() {
-  const deferred = cancelDeferredLoads();
-  let promise = Promise.resolve();
-  deferred?.loads.forEach((areas, path) => { promise = load(path, [...areas]); });
-  return promise;
-}
-
-function deferBackgroundLoad(path, areas) {
-  const deferred = state.deferredLoad || (state.deferredLoad = { loads: new Map(), checkTimer: null, capTimer: null });
-  const waiting = deferred.loads.get(path) || new Set();
-  areas.forEach((area) => waiting.add(area));
-  deferred.loads.set(path, waiting);
-  if (!deferred.checkTimer) {
-    deferred.checkTimer = setInterval(() => { if (!state.busy) void flushDeferredLoads().catch(() => {}); }, BACKGROUND_LOAD_CHECK_MS);
-    deferred.capTimer = setTimeout(() => { void flushDeferredLoads().catch(() => {}); }, BACKGROUND_LOAD_DEFER_MAX_MS);
+async function loadInitialState() {
+  const sessionGeneration = state.sessionGeneration;
+  state.initialStateLoaded = false;
+  const route = AppRouter.routeFromHash();
+  AppState.setPlanSegment(AppRouter.planSegmentFromRoute(route));
+  // The calendar and library load with the start, so opening them shows data at once.
+  await load("/api/bootstrap?local=1", ["performance", "feedback", "profile", "plan", "library"]);
+  if (sessionGeneration !== state.sessionGeneration) return;
+  // An update start whose fresh data failed shows the stored data and retries.
+  if (!state.data && showStateSnapshot(readStateSnapshot())) { retryBootstrapAuth(); return; }
+  state.initialStateLoaded = true;
+  scheduleStateSnapshotSave();
+  void syncPushSubscription();
+  // Refresh stale weather in the background; the local bootstrap is already current.
+  if (state.data?.profile?.weather_location) {
+    void load(LIVE_AREA_REFRESH, AppRouter.baseRoute() === "plan" ? ["plan"] : ["weather"]);
   }
-}
-
-// Entry point for reloads the athlete did not ask for. Athlete actions and the
-// receipts of their own Coach turn call load() directly and are never deferred.
-function requestBackgroundLoad(path, areas) {
-  const requested = [...new Set(areas || [])];
-  if (!requested.length) return Promise.resolve();
-  if (!state.busy) return load(path, requested);
-  const later = requested.filter((area) => !LIVE_WHILE_BUSY_AREAS.has(area));
-  const live = requested.filter((area) => LIVE_WHILE_BUSY_AREAS.has(area));
-  if (later.length) deferBackgroundLoad(path, later);
-  return live.length ? load(LIVE_AREA_REFRESH, live) : Promise.resolve();
+  connectStateEvents();
 }
