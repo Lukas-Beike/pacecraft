@@ -386,6 +386,8 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     "wahoo_weight_push": re.compile(r"status|sent|failed|retried|pending|last_outcome"),
     # MCP use, budgets and skill version, counts only (#4401).
     "mcp": re.compile("|".join(MCP_FIELDS)),
+    # The Offen list's last counts per kind: counts and state words (#4678).
+    "offen": re.compile(r"computed_hours|kinds\.[a-z_]+\.(count|status)"),
     # The competition sync's current failure: its step and kind as a count (#3838).
     "competition_sync": re.compile(
         r"status|failures|failed_hours|last_success_hours"
@@ -444,6 +446,8 @@ STATES = {
     # The canonical backfill's pass (#3595); pending and failed are above.
     "running",
     "complete",
+    # A kind of the Offen list no source answers (#4678); ok and unavailable are above.
+    "not_covered",
 }
 # The energy table's codes (#3100, #3336, #3362): its basis gap, the resting
 # reference, why the formula rows lack a body and where their body fat came from.

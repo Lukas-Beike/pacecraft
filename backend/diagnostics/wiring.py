@@ -71,6 +71,7 @@ def build_diagnostics(ctx: AppContext) -> DiagnosticsServices:
                 slowest_routes=ctx.route_timings.summary,
                 session_reports=ctx.session_report_counts.summary,
                 mcp_usage=ctx.mcp_usage.summary,
+                offen_counts=ctx.briefing_counts.summary,
                 mcp_budget_use=lambda db: ctx.coach_tool_rounds.mcp_writes().budget_use(
                     db
                 ),
