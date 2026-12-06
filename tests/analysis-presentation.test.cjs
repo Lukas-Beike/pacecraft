@@ -12,6 +12,20 @@ test("h() applies a style object to the element's own style instead of replacing
   assert.equal(h("span", { style: "color: red" }).style, "color: red");
 });
 
+test("the unit menu popover stays inside the viewport and arrow keys wrap", () => {
+  const { popoverPosition, quickMenuTarget } = extractFunctions("plan-views.js", ["popoverPosition", "quickMenuTarget"]);
+  const viewport = { width: 360, height: 640 };
+  const popover = { width: 340, height: 200 };
+  const below = popoverPosition({ left: 300, top: 80, bottom: 100 }, popover, viewport);
+  assert.deepEqual([below.left, below.top], [12, 108]);
+  assert.equal(popoverPosition({ left: 20, top: 600, bottom: 620 }, popover, viewport).top, 392, "flips above near the bottom");
+  const short = popoverPosition({ left: 20, top: 100, bottom: 120 }, { width: 200, height: 280 }, { width: 360, height: 300 });
+  assert.ok(short.top >= 12 && short.top + 280 <= 300);
+  assert.equal(popoverPosition({ left: 350, top: 80, bottom: 100 }, { width: 200, height: 100 }, viewport).left, 148);
+  const items = [1, 2, 3];
+  assert.deepEqual(["ArrowDown", "ArrowUp", "Home", "End"].map((key) => quickMenuTarget(items, 2, key)), [0, 1, 0, 2]);
+});
+
 test("an explanation opens in place under its button and closes again (A-08)", () => {
   const { bindAnalysisPopover } = extractFunctions("analysis.js", ["bindAnalysisPopover"]);
   const listeners = { button: {}, info: {} };

@@ -1681,6 +1681,50 @@ function plannedGarminRemoval(entry, back) {
   return [open, ask, status];
 }
 
+// The unit's "…" menu opens as a positioned popover kept inside the viewport.
+function popoverPosition(anchor, popover, viewport) {
+  const margin = 12, gap = 8;
+  const width = Math.min(popover.width, viewport.width - margin * 2);
+  const height = Math.min(popover.height, viewport.height - margin * 2);
+  const left = Math.max(margin, Math.min(anchor.left, viewport.width - width - margin));
+  const below = anchor.bottom + gap;
+  const above = anchor.top - gap - height;
+  const fitsBelow = below + height <= viewport.height - margin;
+  const top = fitsBelow || above < margin ? Math.max(margin, Math.min(below, viewport.height - height - margin)) : above;
+  return { left, top };
+}
+
+function quickMenuTarget(items, current, key) {
+  const last = items.length - 1;
+  if (key === "Home") return 0;
+  if (key === "End") return last;
+  const step = key === "ArrowDown" || key === "ArrowRight" ? 1 : -1;
+  return (current + step + items.length) % items.length;
+}
+
+function setupQuickActionMenu(button, menu) {
+  const items = () => [...menu.querySelectorAll("[role=menuitem]")];
+  menu.addEventListener("toggle", (event) => {
+    const open = event.newState === "open";
+    button.setAttribute("aria-expanded", String(open));
+    if (!open) return;
+    const rect = button.getBoundingClientRect();
+    const { left, top } = popoverPosition(
+      { left: rect.left, top: rect.top, bottom: rect.bottom },
+      { width: menu.offsetWidth, height: menu.offsetHeight },
+      { width: innerWidth, height: innerHeight });
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+    items()[0]?.focus();
+  });
+  menu.addEventListener("keydown", (event) => {
+    if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const list = items();
+    list[quickMenuTarget(list, list.indexOf(document.activeElement), event.key)].focus();
+  });
+}
+
 // "Verschieben" (#2194): the next seven days from today with the unit's own day dimmed, and "…" for a
 // later date. One tap moves the local unit; its open card follows it to the new week with the receipt.
 function plannedUnitActions(entry, dateKey, todayKey) {
