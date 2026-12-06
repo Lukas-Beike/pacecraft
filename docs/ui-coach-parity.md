@@ -23,7 +23,8 @@ case on both sides, so the guards match.
 `tests/test_api_routes_doc.py` keeps this file honest: every tool spec and every
 athlete write route appears here, every named tool and route exists, every UI
 cell names its route, every parity value is one of the five above and matches
-the two columns keyed on the tools' MCP scopes, and only the gaps the test
+the two columns keyed on the tools' MCP scopes, a `both` row names only tools
+MCP offers (#4600), and only the gaps the test
 lists as waiting for the athlete's decision may stay open, each with its issue.
 A new MCP tool without a UI row fails the test. No hand-kept count: every PR
 that added a row conflicted on it (#4092).
@@ -49,15 +50,18 @@ that added a row conflicted on it (#4092).
 | Planning | Change a planned unit's content | Kalender card "Bearbeiten" `POST /api/planned-units/{id}/update` | `apply_training_patch` (`update`) | receipt, undo, plan checks | both | |
 | Planning | Move a planned unit to another day | Kalender card `POST /api/planned-units/{id}/date` | `apply_training_patch` (`update` with `date`) | receipt, undo | both | |
 | Planning | Delete a planned unit | Kalender card `POST /api/planned-units/{id}/delete` | `apply_training_patch` (`delete`) | delete confirmation | both | |
-| Planning | Archive or restore a planned unit (`POST /api/planned-units/{id}/archive` stays for the tool on purpose: the athlete chose "only Löschen with Rückgängig" for dated units on 2026-11-27, and archived planned units have no UI list) | — | `apply_training_patch` (`archive`, `restore`) | confirmed request, undo | MCP only | #4307 |
+| Planning | Archive or restore a planned unit (`POST /api/planned-units/{id}/archive` stays for the tool on purpose: the athlete chose "only Löschen with Rückgängig" for dated units on 2026-11-27, and archived planned units have no UI list; a UI list or dropping the archive over MCP is the athlete's decision G1) | — | `apply_training_patch` (`archive`, `restore`) | confirmed request, undo | MCP only | #4404 |
 | Planning | Set a planned unit's focus | Kalender card `POST /api/planned-units/{id}/focus` | `apply_training_patch` (`session_focus`, `strength_intensity`) | receipt | both | |
 | Planning | Choose a strength exercise's Garmin exercise | Kalender card `POST /api/planned-units/{id}/garmin-exercise` | `apply_training_patch` (`garmin_exercise`) | receipt | both | |
 | Planning | Read multi-week training plans | Kalender › Pläne `GET /api/plan` | `list_training_plans` | — | both | |
 | Planning | Create a multi-week training plan | Kalender › Pläne "+ Plan" `POST /api/training-plans`, its units in the unit editor | `stage_training_plan`, `commit_training_plan` | receipt, plan checks | both | |
+| Planning | Approve or discard a staged plan draft | Kalender › Pläne card "Entwurf" `GET /api/training-plans/drafts`, "Übernehmen" `POST /api/training-plans/drafts/{id}/approve`, "Verwerfen" `POST /api/training-plans/drafts/{id}/discard` | `commit_training_plan` | receipt, plan checks, undo | both | |
 | Planning | Replace a period of the plan | Kalender › Pläne "Zeitraum ersetzen" `POST /api/training-plans/{id}/replace`, receipt "Rückgängig" `POST /api/change-history/undo-batch` | `replace_training_plan` | confirmation, receipt, plan checks, undo | both | |
 | Planning | Change, archive or delete a training plan | Kalender › Pläne `POST /api/training-plans/{id}/update`, `POST /api/training-plans/{id}/delete` | `update_training_plan` | confirmed request, undo | both | |
 | Planning | Preview and apply an adaptive replan | Kalender card "Plananpassung" shows the stored preview, "Plan prüfen" or "Neu prüfen" `POST /api/planning/replan/preview`, "Übernehmen" `POST /api/planning/replan/apply` | `preview_adaptive_replan`, `apply_adaptive_replan` | approved preview, undo | both | |
+| Planning | Send an illness pause to Intervals.icu with the replan | Kalender card "Plananpassung" of an illness pause, switch "Auch an Intervals.icu senden" (off by default) before "Übernehmen" `POST /api/planning/replan/apply` with `sync_illness_to_intervals` | `apply_adaptive_replan` (`sync_illness_to_intervals`) | the named sync after the local apply committed, receipt names the days sent | both | |
 | Planning | Read the week review and training report | Analyse `GET /api/analysis/week-review` | `get_training_report` | — | both | |
+| Planning | Read the block review (4, 8, 12 weeks or since the last test) | Analyse › Belastung "Rückblick" `GET /api/analysis/block-review` | `get_training_report` (`block_review`) | — | both | |
 | History | Undo a change | receipt "Rückgängig" `POST /api/change-history/undo`, `POST /api/change-history/undo-turn`, `POST /api/change-history/undo-batch` | `undo_training_change` | bound preview, confirmation | UI only | |
 | History | Read the change history | Mehr › Betrieb "Verlauf der Änderungen" `GET /api/change-history` | `list_change_history` | — | both | |
 | Library | List library workouts | Bibliothek `GET /api/library` | `list_workout_library` | — | both | |
@@ -68,12 +72,15 @@ that added a row conflicted on it (#4092).
 | Library | Restore an archived library workout | Bibliothek › Archiviert `GET /api/library` (`archived=1`), "Wiederherstellen" `POST /api/library/{id}/restore` | `manage_training_templates` (`restore`) | receipt, undo | both | |
 | Library | Delete a library workout | Bibliothek › Archiviert "Löschen" (red, final) `POST /api/library/{id}/delete` | `manage_training_templates` (`delete`) | confirmed request, undo | both | |
 | Activities | Read sessions and session details | Kalender `GET /api/activities`, `GET /api/activities/{id}` | `list_recent_activities`, `get_activity_details` | — | both | |
-| Activities | Read analyses, trends and records | Analyse `GET /api/analysis/trends`, `GET /api/analysis/training-records` | `read_training_records` | — | both | |
-| Activities | Save or edit activity feedback and purpose | Session details `POST /api/activities/{id}/feedback` | `save_activity_feedback` | receipt, undo | both | `feel` (#4199): route and Coach; its session-details control follows |
+| Activities | Read the session report (Befunde) | Kalender › Session details "Befunde" `GET /api/activities/{id}` (`session_report`, #4606) | `get_activity_details` | same computation as the tool | both | |
+| Activities | Read analyses, trends and records | Analyse › Laufen "Pace bei Puls" and recurring sessions `GET /api/analysis/trends`, Analyse `GET /api/analysis/power-profiles` | `get_training_report` | — | both | |
+| Activities | Save or edit activity feedback and purpose | Session details `POST /api/activities/{id}/feedback` | `save_activity_feedback` | receipt, undo | both | |
 | Activities | Clear activity feedback | Session details `POST /api/activities/{id}/feedback` | `delete_activity_feedback` | receipt, undo | UI only | |
-| Activities | Confirm, split or merge a session bundle | Session details `POST /api/activities/{id}/session` | `confirm_activity_session`, `split_activity_session`, `merge_activity_sessions` | receipt, undo | both | |
+| Activities | Confirm a session bundle | Session details `POST /api/activities/{id}/session` | `confirm_activity_session` | receipt, undo | both | |
+| Activities | Split or merge a session bundle | Session details `POST /api/activities/{id}/session` | `split_activity_session`, `merge_activity_sessions` | receipt, undo | both | |
 | Activities | Delete a session bundle | Session details `POST /api/activities/{id}/session` (`delete`) | `delete_activity_session` | delete confirmation, undo | UI only | |
-| Activities | Rename a recognised route | Session details `POST /api/routes/rename` | `rename_activity_route` | receipt | UI only | |
+| Activities | Rename a recognised route | Session details `POST /api/routes/rename` | `rename_activity_route` | receipt (no undo: the route index is no history record) | both | |
+| Equipment | Read equipment, usage, rules and sensors | Mehr › Ausrüstung `GET /api/analysis/training-records` | `read_training_records` | — | both | |
 | Equipment | Create, edit or retire equipment | Mehr › Ausrüstung `POST /api/equipment` | `save_equipment` | receipt, undo; retiring needs a confirmed request (over MCP it stays in the UI) | both | |
 | Equipment | Record maintenance | Mehr › Ausrüstung `POST /api/equipment/maintenance` | `log_equipment_maintenance` | receipt, undo | both | |
 | Equipment | Assign equipment to a session | Session details `POST /api/equipment/assignment` | `assign_activity_equipment` | receipt, undo | both | |
@@ -81,8 +88,9 @@ that added a row conflicted on it (#4092).
 | Equipment | Set a default equipment rule | Mehr › Ausrüstung `POST /api/equipment/rules` | `set_equipment_rule` (`set`) | receipt, undo | UI only | |
 | Equipment | Apply a rule to earlier sessions | Mehr › Ausrüstung `GET /api/equipment/rules/preview`, `POST /api/equipment/rules/apply` | `set_equipment_rule` (`preview`, `apply`) | preview count, confirmed bulk request | UI only | |
 | Nutrition | Read the diary day, week and energy | Ernährung `GET /api/nutrition/day`, `GET /api/nutrition/week`, `GET /api/body/energy` | `read_nutrition` | — | both | |
+| Nutrition | Read a long run or ride's fuelling advice, for a performed one against the intake logged around it (G3 in #4404, #4607) | Kalender card "Verpflegung" `GET /api/nutrition/session-fuelling` (`sport`, `duration_s` for the advice, `session_id` for the intake) | `read_nutrition` (`session_intake`), `get_activity_details` (`fuelling_advice`) | — | both | |
 | Nutrition | Log a saved product as a meal | Produkt dialog `POST /api/nutrition/entry` | `save_nutrition_entry` | receipt, undo | both | |
-| Nutrition | Log a composed meal from several foods | Produkte "Mahlzeit zusammenstellen" `POST /api/nutrition/entry` | `save_nutrition_entry` | receipt, undo | both | |
+| Nutrition | Log a composed meal from several foods, with an estimated component ("Schätzung hinzufügen": name, kcal, macros, "Mengen nur geschätzt") | Produkte "Mahlzeit zusammenstellen" `POST /api/nutrition/entry` (`estimate` component, `estimate_uncertain`) | `save_nutrition_entry` | receipt, undo | both | |
 | Nutrition | Add a saved product to a meal | Tagebuch card `POST /api/nutrition/entry/add-product` | `update_nutrition_entry` (`components`) | receipt, undo | both | |
 | Nutrition | Remove, resize, swap or add a meal component | Tagebuch card pencil `GET /api/nutrition/entry/components`, `POST /api/nutrition/entry/components` (`add`, #4270) | `update_nutrition_entry` (`components`, all of the meal's components with the new one) | receipt, undo | both | |
 | Nutrition | Change a meal's date, time or type | Tagebuch card pencil `POST /api/nutrition/entry/components` (`meal`) | `update_nutrition_entry` | receipt, undo | both | |
@@ -92,33 +100,36 @@ that added a row conflicted on it (#4092).
 | Nutrition | Create, edit or delete a saved meal | Produkte "Gespeicherte Mahlzeiten" `GET /api/nutrition/templates`, `POST /api/nutrition/templates`, `POST /api/nutrition/templates/from-entry`, `POST /api/nutrition/templates/delete` | `save_nutrition_template`, `delete_nutrition_template` | receipt, undo | both | |
 | Nutrition | Log a saved meal | Produkte "Eintragen" `POST /api/nutrition/templates/log` | `log_nutrition_template` | receipt, undo | both | |
 | Products | Search foods and products | Produkte `GET /api/nutrition/products`, `POST /api/nutrition/products/lookup` | `lookup_food`, `calculate_food_nutrition` | — | both | |
-| Products | Save a confirmed product, also from a label photo | Produkte `POST /api/nutrition/products`, `POST /api/nutrition/products/extract` | `save_nutrition_product` | receipt | both | |
-| Products | Edit a product (own or stored database product: nutrients, portion and package size) or fill its missing values | Produkte `PUT /api/nutrition/products` | `save_nutrition_product`, `list_incomplete_nutrition_products`, `fill_nutrition_product_gaps`, `search_web_for_product_values` | receipt, undo | both | |
-| Products | Mark a product as favourite | Produkte `POST /api/nutrition/products/favorite` | `manage_nutrition_products` (`favorite`) | receipt | UI only | |
-| Products | Archive a product | Produkte `POST /api/nutrition/products/archive` | `manage_nutrition_products` (`archive`) | delete confirmation | UI only | |
-| Products | Clean up unused products | Produkte `GET /api/nutrition/products/cleanup`, `POST /api/nutrition/products/cleanup` | `manage_nutrition_products` (`cleanup_preview`, `cleanup`) | preview, confirmed delete and bulk request, undo | UI only | |
-| Products | Forget a food-database entry | Produkte `POST /api/nutrition/products/database/delete` | `manage_nutrition_products` (`forget`) | delete confirmation | UI only | |
+| Products | Save a confirmed product, also from a label photo (the photo only with `IN_APP_COACH=on`, G13 in #4404) | Produkte `POST /api/nutrition/products`, `POST /api/nutrition/products/extract` | `save_nutrition_product` | receipt | both | |
+| Products | Edit a product (own or stored database product: nutrients, portion and package size) or fill its missing values one by one | Produkte `PUT /api/nutrition/products` | `save_nutrition_product`, `list_incomplete_nutrition_products` | receipt, undo | both | |
+| Products | Fill missing product values in bulk | Produkte `PUT /api/nutrition/products`, one product at a time | `fill_nutrition_product_gaps` | receipt, undo; over MCP two or more products in a call, or a second one in the open MCP turn, fill as one capped bulk | both | |
+| Products | Fill missing product values from a web search | Produkte `PUT /api/nutrition/products`, one product at a time | `search_web_for_product_values` | only with `IN_APP_COACH=on` (G12 in #4404) | UI only | |
+| Products | Mark a product as favourite | Produkte `POST /api/nutrition/products/favorite` | `manage_nutrition_products` (`favorite`) | receipt (no undo: the flag is no history record) | both | |
+| Products | Archive a product | Produkte `POST /api/nutrition/products/archive` | `manage_nutrition_products` (`archive`) | delete confirmation (over MCP it stays in the UI) | both | |
+| Products | Clean up unused products | Produkte `GET /api/nutrition/products/cleanup`, `POST /api/nutrition/products/cleanup` | `manage_nutrition_products` (`cleanup_preview`, `cleanup`) | preview, confirmed delete and bulk request, undo (over MCP they stay in the UI) | both | |
+| Products | Forget a food-database entry | Produkte `POST /api/nutrition/products/database/delete` | `manage_nutrition_products` (`forget`) | delete confirmation (over MCP it stays in the UI) | both | |
 | Products | Re-check products online | Produkte `POST /api/nutrition/products/database/refresh`, `POST /api/nutrition/products/refresh-all` | `refresh_nutrition_products` | receipt | UI only | |
 | Body | Save or change weight | Körper `PUT /api/body/weight` | `save_body_entry` (`weight`) | receipt; writes Garmin and Wahoo | both | |
 | Body | Save or change body fat | Körper `PUT /api/body/body-fat` | `save_body_entry` (`body_fat`) | receipt; writes Garmin | both | |
 | Body | Remove weight or body fat | Körper `PUT /api/body/weight/remove`, `PUT /api/body/body-fat/remove` | `delete_body_entry` | confirmation | UI only | |
-| Body | Save or remove a skinfold measurement | Körper `PUT /api/body/skinfolds`, `PUT /api/body/skinfolds/remove` | `save_skinfolds`, `delete_skinfolds` | receipt; writes Garmin; delete confirmation | both | |
+| Body | Save a skinfold measurement | Körper `PUT /api/body/skinfolds` | `save_skinfolds` | receipt; writes Garmin | both | |
+| Body | Remove a skinfold measurement | Körper `PUT /api/body/skinfolds/remove` | `delete_skinfolds` | delete confirmation | UI only | |
 | Check-ins | Enter or correct the daily check-in | Kalender today "Check-in" `GET /api/checkins`, `POST /api/checkins` | `save_checkin` | receipt, undo | both | |
 | Check-ins | Report illness or wellness from the infection hint | Kalender day `POST /api/infection-hint/ill`, `POST /api/infection-hint/well` | `save_checkin` | receipt, undo | both | |
-| Calendar | Classify an external calendar event | Kalender "Einordnen" `POST /api/external-calendar/decisions` | `classify_calendar_event` | receipt | UI only | |
+| Calendar | Classify an external calendar event | Kalender "Einordnen" `POST /api/external-calendar/decisions` | `classify_calendar_event` | receipt (no undo: a decision is no history record); removing a decision (`impact` null) and a series decision stay in the UI | both | |
 | Syncs | Refresh calendars, Garmin, Wahoo and weather | Sync buttons `POST /api/external-calendar/sync`, `POST /api/garmin/sync`, `POST /api/wahoo/sync`, `POST /api/weather/sync`, `POST /api/analysis/refresh`, `POST /api/nutrition/refresh` | `start_provider_refresh` | — | both | |
-| Syncs | Read sync state and job results | Status strip `GET /api/sync/status`, `GET /api/sync/jobs/{id}` | `get_sync_job` | — | both | |
+| Syncs | Read sync state and job results | Status strip `GET /api/sync/status`, `GET /api/sync/jobs/{id}` | `get_sync_job` | over MCP only at "Schreibend" and only the jobs an MCP call queued | both | |
 | Syncs | Send planned units to Intervals.icu or Garmin | Kalender week sync `POST /api/sync/jobs` (`plan_push`) | `start_intervals_plan_sync`, `push_strength_to_garmin` (`push`) | named sync | both | |
-| Syncs | Remove the app's own Garmin workouts of a unit | Kalender card "Aus Garmin entfernen" `POST /api/sync/jobs` (`plan_push` with `remove`) | `push_strength_to_garmin` (`remove`) | Garmin removal card | both | |
+| Syncs | Remove the app's own Garmin workouts of a unit | Kalender card "…" menu "Aus Garmin entfernen" `POST /api/sync/jobs` (`plan_push` with `remove`) | `push_strength_to_garmin` (`remove`) | Garmin removal card | both | |
 | Syncs | Resolve a training sync conflict | Kalender › Wettkämpfe card `POST /api/competitions/{id}/resolve`; a failed job runs again from its sync button | `resolve_training_sync_conflict` | confirmation for taking the remote values | UI only | |
-| Syncs | Start a full Garmin or Wahoo resync | Anbindungen `POST /api/garmin/full-resync`, `POST /api/wahoo/full-resync` | `start_provider_refresh` (`full_resync`) | confirmation; the Coach: the athlete's own request naming the provider | both | |
+| Syncs | Start a full Garmin or Wahoo resync | Anbindungen `POST /api/garmin/full-resync`, `POST /api/wahoo/full-resync` | — | confirmation; the in-app Coach: the athlete's own request naming the provider; `start_provider_refresh` never runs it over MCP | UI by rule | |
 | Syncs | Check a provider connection | Anbindungen `POST /api/providers/{provider}/check`, `POST /api/nutrition/yazio/check` | `check_provider_connection` | read-only | UI only | |
 | Syncs | Switch the automatic metric export | Anbindungen `POST /api/metric-export/automatic` | — | consent per field; athlete decision #3960 | UI by rule | |
-| Settings | Select model, thinking level and service tier | Coach & Modell `PUT /api/settings/model`, `PUT /api/settings/thinking-level`, `PUT /api/settings/service-tier` | — | athlete decision #3960 | UI by rule | |
-| Settings | Switch the automatic Coach turns | Mehr › App `PUT /api/settings/automatic-turns` | — | athlete decision #4274 | UI by rule | |
+| Settings | Select model, thinking level and service tier | Coach & Modell `PUT /api/settings/model`, `PUT /api/settings/thinking-level`, `PUT /api/settings/service-tier` | — | athlete decision #3960; in-app Coach only (409 while it is off), goes in 2.3.0 | UI by rule | |
+| Settings | Switch the automatic Coach turns | Mehr › App `PUT /api/settings/automatic-turns` | — | athlete decision #4274; in-app Coach only (409 while it is off), goes in 2.3.0 | UI by rule | |
 | Settings | Switch a notification type on or off | App `POST /api/push/preferences` | — | athlete decision #3960 | UI by rule | |
 | Settings | Turn GPS-track storage on or off | Datenschutz `POST /api/privacy/gps` | — | athlete decision #3960 | UI by rule | |
-| Settings | Reset the Coach conversation | Coach & Modell `POST /api/chat/reset` | — | confirmation; athlete decision #3960 | UI by rule | |
+| Settings | Reset the Coach conversation | Coach & Modell `POST /api/chat/reset` | — | confirmation; athlete decision #3960; in-app Coach only (409 while it is off), goes in 2.3.0 | UI by rule | |
 | Settings | Save or clear provider credentials | Anbindungen `PUT /api/settings/credentials` | — | secrets stay server-side | UI by rule | |
 | Settings | Create, list or revoke MCP credentials | Anbindungen › MCP `POST /api/settings/mcp`, `POST /api/settings/mcp/{id}/revoke` | — | APP_PASSWORD re-entry; the token is shown once | UI by rule | |
 | Settings | Connect or disconnect Garmin | Anbindungen `POST /api/garmin/login`, `POST /api/garmin/login/mfa`, `POST /api/garmin/disconnect` | — | credentials | UI by rule | |

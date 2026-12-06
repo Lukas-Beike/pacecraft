@@ -7,7 +7,7 @@ Describe the private athlete-facing PWA shell, navigation, accessible controls, 
 ## Requirements
 
 ### Requirement: Hash navigation selects one semantic active view
-The client SHALL provide Coach, plan, nutrition, analysis, and more navigation with supported subroutes, an active-page indication, browser history, and focus transfer. Unknown hashes SHALL resolve to the Coach route.
+The client SHALL provide Coach, plan, nutrition, analysis, and more navigation with supported subroutes, an active-page indication, browser history, and focus transfer. Unknown hashes SHALL resolve to the Coach route with `IN_APP_COACH=on`, else to the Kalender, where `#coach` and `#more/coach` also open the Kalender and the connections (coach-conversation CC16).
 
 #### Scenario: Direct or back navigation
 - **WHEN** the athlete selects or returns to a recognized hash
@@ -15,7 +15,7 @@ The client SHALL provide Coach, plan, nutrition, analysis, and more navigation w
 
 #### Scenario: Keyboard shortcuts for the main views
 - **WHEN** the athlete presses Alt+1 to Alt+5 while no text field has focus and no dialog or popover menu is open
-- **THEN** Coach, Kalender, Analyse, Ernährung or Mehr opens as if its navigation item were selected; with Ctrl or AltGr, while typing or behind a dialog or menu nothing changes; the navigation items name their key in `aria-keyshortcuts`, and Mehr › App lists the keys in a collapsed "Tastenkürzel" section on screens at least 768 px wide.
+- **THEN** Coach (only with `IN_APP_COACH=on`; off, Alt+1 does nothing), Kalender, Analyse, Ernährung or Mehr opens as if its navigation item were selected; with Ctrl or AltGr, while typing or behind a dialog or menu nothing changes; the navigation items name their key in `aria-keyshortcuts`, and Mehr › App lists the keys in a collapsed "Tastenkürzel" section on screens at least 768 px wide.
 
 #### Scenario: Unsaved profile form
 - **WHEN** navigation would leave a dirty profile panel
@@ -70,7 +70,7 @@ The client SHALL escape untrusted content before rendering its supported Markdow
 Evidence: `public/views.js::inlineMarkdown`, `public/views.js::replaceMarkdownLinks`, `public/views.js::markdownToHtml`, `public/activity-details.js::node`; `tests/markdown-table.test.cjs::table cells are escaped and never pass raw HTML through`, `tests/markdown-table.test.cjs::a table inside a code fence is rendered as code, not as a table`, `e2e/contracts.spec.js::Markdown links preserve URLs and format labels without interpreting markup`.
 
 ### Requirement: Installable shell has a coherent offline asset set
-The PWA SHALL advertise a standalone manifest named "Pacecraft · AI Coach" (short name "Pacecraft") and precache the current shell asset set. The server SHALL stamp the `?v=` asset versions and the service worker cache name `pacecraft-<hash>` from the content of the shell assets when serving; source files carry no versions. API requests and non-GET mutations SHALL NOT be cached.
+The PWA SHALL advertise a standalone manifest named "Pacecraft" (short name "Pacecraft") and precache the current shell asset set. The server SHALL stamp the `?v=` asset versions and the service worker cache name `pacecraft-<hash>` from the content of the shell assets when serving; source files carry no versions. API requests and non-GET mutations SHALL NOT be cached.
 
 #### Scenario: Fresh installation
 - **WHEN** the service worker installs successfully
@@ -383,7 +383,11 @@ The client SHALL present domain-provided planning, performance, activity, and eq
 
 #### Scenario: Apply a shown replan preview
 - **WHEN** a stored adaptive preview with changes exists
-- **THEN** a card "Plananpassung" above the week lists each changed unit with its day and before and after ("Grundlage 60 min → 40 min") and, for an illness pause, that applying records today's check-in as ill; "Übernehmen" posts `confirmed` and the preview id to `POST /api/planning/replan/apply`, the Coach's local apply under the plan checks (an illness check offers "Trotzdem übernehmen"), and the receipt "Angepasst: n Einheiten" offers "Rückgängig" for all changes at once (`POST /api/change-history/undo-batch`); "Verwerfen" hides it until a newer preview; nothing is written remotely, the Intervals.icu entry of an illness pause stays with the named sync.
+- **THEN** a card "Plananpassung" above the week lists each changed unit with its day and before and after ("Grundlage 60 min → 40 min") and, for an illness pause, that applying records today's check-in as ill; "Übernehmen" posts `confirmed` and the preview id to `POST /api/planning/replan/apply`, the Coach's local apply under the plan checks (an illness check offers "Trotzdem übernehmen"), and the receipt "Angepasst: n Einheiten" offers "Rückgängig" for all changes at once (`POST /api/change-history/undo-batch`); "Verwerfen" hides it until a newer preview; nothing is written remotely unless the switch of an illness pause is on (next scenario).
+
+#### Scenario: Send an illness pause to Intervals.icu with the replan
+- **WHEN** the shown replan pauses for illness (an illness pause not yet approved)
+- **THEN** the card offers the switch "Auch an Intervals.icu senden" above "Übernehmen", off by default and absent without such a pause; with it on, "Übernehmen" adds `sync_illness_to_intervals: true` (a boolean, anything else is 400) to `POST /api/planning/replan/apply`, which writes the pause days as SICK events through the same illness-pause sync the MCP `apply_adaptive_replan` uses, once, after the local apply committed (a failed write keeps the apply and the receipt says the send failed); the receipt names the days sent ("Krankheitspause an Intervals.icu gesendet: 3 Tage (07.12.–09.12.)"); with the switch off no request to Intervals.icu is made (#4646)
 
 #### Scenario: Ask for a fresh replan preview
 - **WHEN** the athlete taps "Plan prüfen" on the card "Plananpassung" under the calendar while no preview is open, or "Neu prüfen" beside "Übernehmen" on a shown preview
@@ -454,6 +458,7 @@ Evidence:
 - `e2e/calendar-detail-pane.spec.js::@responsive Mit Coach besprechen puts the planned unit into the Coach field without sending`
 - `e2e/unit-editor.spec.js::@responsive the calendar edits and archives a unit`
 - `e2e/unit-editor.spec.js::@responsive the calendar applies a shown replan preview and Rückgängig takes it back as one batch`
+- `e2e/unit-editor.spec.js::@responsive the replan card of an illness pause sends it to Intervals.icu only with its switch`
 - `e2e/calendar-detail-pane.spec.js::@responsive Verschieben moves a planned unit to a tapped day and Rückgängig puts it back`
 - `e2e/calendar-week-compact.spec.js::@responsive compact calendar week shows one week, groups repeats and keeps one conflict style`
 - `e2e/calendar-week-compact.spec.js::@responsive the Monat switch shows the month grid and the calendar returns to the week`

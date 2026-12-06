@@ -1034,3 +1034,49 @@ def session_loads(
             else calibrations.on(day, rating.rpe),
         )
     return result
+
+
+def _calibration_shortfall(
+    pairs: Sequence[CalibrationPair], day: date, rpe: float
+) -> dict[str, Any]:
+    """Why no calibration exists on ``day`` at ``rpe``, with the pairs found.
+
+    Fewer than ``CALIBRATION_MIN_PAIRS`` pairs in the window: ``not_calibrated``
+    with the window's pairs. Enough pairs but none of the RPE bands has enough:
+    ``no_comparable_rpe_band`` with the pairs of the widest band.
+    """
+    start = day - timedelta(days=CALIBRATION_WINDOW_DAYS - 1)
+    window = [pair for pair in pairs if start <= pair.day <= day]
+    base = {"required_pairs": CALIBRATION_MIN_PAIRS, "rpe": rpe}
+    if len(window) < CALIBRATION_MIN_PAIRS:
+        return {"reason": "not_calibrated", "pairs": len(window), **base}
+    band = _band(window, rpe, CALIBRATION_RPE_BANDS[-1])
+    return {"reason": "no_comparable_rpe_band", "pairs": len(band), **base}
+
+
+def strength_gaps(
+    summaries: Sequence[Mapping[str, Any]],
+    loads: Mapping[str, LocalLoad | str],
+    feedback: Mapping[str, Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """The reason each strength session of ``loads`` has no local load, by session id.
+
+    An uncalibrated session also carries the calibration pairs found, the
+    ``required_pairs`` and its ``rpe`` (see ``_calibration_shortfall``).
+    """
+    gaps: dict[str, dict[str, Any]] = {}
+    pairs: list[CalibrationPair] | None = None
+    for summary in summaries:
+        session_id = str(summary.get("id"))
+        reason = loads.get(session_id)
+        if _sport(summary) not in SESSION_RPE_SPORTS or not isinstance(reason, str):
+            continue
+        gap: dict[str, Any] = {"reason": reason}
+        rating = _rating(summary, feedback.get(stored_activity_key(summary)))
+        day = _session_day(summary)
+        if reason == "not_calibrated" and day and isinstance(rating, SessionRating):
+            if pairs is None:
+                pairs = calibration_pairs(summaries, loads, feedback)
+            gap = _calibration_shortfall(pairs, day, rating.rpe)
+        gaps[session_id] = gap
+    return gaps

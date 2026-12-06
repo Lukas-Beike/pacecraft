@@ -8,13 +8,12 @@ from dataclasses import replace
 from datetime import date, timedelta
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from backend.athlete import body_records
 from backend.athlete.body_composition import Sex
 from backend.athlete.body_records import skinfold_body_fats, weight_trend
 from backend.athlete.skinfolds import SkinfoldMeasurement
-from backend.canonical.activity_detail import ActivityStreamSet
 from backend.canonical.vocabulary import ProviderId, StreamChannel
 from backend.nutrition import energy_inputs
 from backend.nutrition.energy_balance import (
@@ -777,20 +776,67 @@ class StoreAdapterTests(unittest.TestCase):
             energy_inputs.underlog_counts(steady, energy_windows(steady, end, weeks=8)),
         )  # fmt: skip
 
-    def test_session_streams_take_the_first_stream_set(self) -> None:
-        laps = SimpleNamespace(detail=object())
-        streams = SimpleNamespace(
-            detail=Mock(spec=ActivityStreamSet, channels={"d": (1.0,)})
+    def test_grade_segments_are_kept_by_the_streams_identity_not_the_commit(
+        self,
+    ) -> None:
+        reads: list[str] = []
+        identity = {"a1": ("garmin", "g1", "h1")}
+
+        def streams(_db: Any, activity_id: str) -> dict[Any, Any]:
+            reads.append(activity_id)
+            return {
+                StreamChannel.DISTANCE_M: [0.0, 100.0, 200.0],
+                StreamChannel.ALTITUDE_M: [0.0, 5.0, 10.0],
+            }
+
+        kept = replace(
+            sources(),
+            streams=streams,
+            stream_key=lambda _db, activity_id: ("grade-test", identity[activity_id]),
         )
+        energy_inputs.GRADE_SEGMENTS.put(("grade-test", ("stale",)), [(1.0, 0.0)])
+        first = energy_inputs._graded(kept, None, {"id": "a1"})
+        # Any number of calls with the same identity read the streams once.
+        self.assertEqual(energy_inputs._graded(kept, None, {"id": "a1"}), first)
+        self.assertEqual(energy_inputs._graded(kept, None, {"id": "a1"}), first)
+        self.assertEqual(reads, ["a1"])
+        self.assertTrue(first)
+        # A changed stream set (another content hash) is read again.
+        identity["a1"] = ("garmin", "g1", "h2")
+        energy_inputs._graded(kept, None, {"id": "a1"})
+        self.assertEqual(reads, ["a1", "a1"])
+        # Without a key nothing is kept; the caller gets its own list.
+        plain = replace(kept, stream_key=lambda _db, _id: None)
+        energy_inputs._graded(plain, None, {"id": "a1"})
+        energy_inputs._graded(plain, None, {"id": "a1"})
+        self.assertEqual(len(reads), 4)
+        mutated = energy_inputs._graded(kept, None, {"id": "a1"})
+        mutated.clear()
+        self.assertTrue(energy_inputs._graded(kept, None, {"id": "a1"}))
+
+    def test_the_grade_cache_is_bounded_and_drops_the_least_recently_used(self) -> None:
+        cache = energy_inputs.GradeSegmentCache()
+        for index in range(cache.SIZE):
+            cache.put(index, [(float(index), 0.0)])
+        self.assertEqual(cache.get(0), ((0.0, 0.0),))  # 0 is now the newest
+        cache.put("new", [])
+        self.assertIsNone(cache.get(1))
+        self.assertEqual(cache.get(0), ((0.0, 0.0),))
+        self.assertEqual(cache.get("new"), ())
+
+    def test_session_streams_read_only_the_distance_and_altitude(self) -> None:
         with patch.object(
-            energy_inputs, "detail_sets_for_session", return_value=[laps, streams]
+            energy_inputs,
+            "stream_channels_for_session",
+            return_value={StreamChannel.DISTANCE_M: (1.0,)},
         ) as read:
-            self.assertEqual(energy_inputs.session_streams("db", "a1"), {"d": (1.0,)})
-        read.assert_called_once_with("db", "a1")
-        with patch.object(
-            energy_inputs, "detail_sets_for_session", return_value=[laps]
-        ):
-            self.assertEqual(energy_inputs.session_streams("db", "a1"), {})
+            self.assertEqual(
+                energy_inputs.session_streams("db", "a1"),
+                {StreamChannel.DISTANCE_M: (1.0,)},
+            )
+        read.assert_called_once_with(
+            "db", "a1", (StreamChannel.DISTANCE_M, StreamChannel.ALTITUDE_M)
+        )
 
 
 FOLDS = {"chest": 10.0, "abdomen": 20.0, "thigh": 15.0}

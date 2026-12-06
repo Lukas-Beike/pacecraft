@@ -177,7 +177,9 @@ effect `local_write`; gate domain `planning`; plan checked; records counted from
 - `changes[].hr_cap.percent_lthr`* (number; ≥20; ≤120)
 - `changes[].hr_cap.low_percent_lthr`* (number; ≥20; ≤120)
 - `changes[].hr_cap.source`* (string; one of `"default"`, `"measured"`, `"estimated"`)
+- `changes[].key_session` (boolean/null)
 - `changes[].template_id` (string/null)
+- `changes[].tags` (array of string; ≤10 items; each ≥1 chars; each ≤40 chars)
 - `expected_revision` (integer)
 
 ### `apply_training_patch`
@@ -223,7 +225,9 @@ effect `local_write`; gate domain `planning`; plan checked; records counted from
 - `changes[].hr_cap.percent_lthr`* (number; ≥20; ≤120)
 - `changes[].hr_cap.low_percent_lthr`* (number; ≥20; ≤120)
 - `changes[].hr_cap.source`* (string; one of `"default"`, `"measured"`, `"estimated"`)
+- `changes[].key_session` (boolean/null)
 - `changes[].template_id` (string/null)
+- `changes[].tags` (array of string; ≤10 items; each ≥1 chars; each ≤40 chars)
 - `workouts` (array; ≥0 items; ≤366 items)
 - `workouts[].date`* (string)
 - `workouts[].starts_at_local`* (string/null)
@@ -256,6 +260,7 @@ effect `local_write`; gate domain `planning`; plan checked; records counted from
 - `workouts[].hr_cap.percent_lthr`* (number; ≥20; ≤120)
 - `workouts[].hr_cap.low_percent_lthr`* (number; ≥20; ≤120)
 - `workouts[].hr_cap.source`* (string; one of `"default"`, `"measured"`, `"estimated"`)
+- `workouts[].key_session`* (boolean/null)
 - `workouts[].template_id`* (string/null)
 - `expected_revision` (integer)
 - `accept_plan_findings` (array of string; ≤1 items; each one of `"illness_hard"`)
@@ -466,7 +471,7 @@ effect `read`.
 - `days` (integer; one of `7`, `28`, `42`, `56`, `84`)
 - `since_last_test` (boolean)
 - `sport` (string; ≤40 chars)
-- `sections` (array of string; ≥1 items; ≤10 items; unique items; each one of `"report"`, `"progress"`, `"block_review"`, `"endurance"`, `"power_profiles"`, `"records"`, `"tag_impact"`, `"season"`, `"comparisons"`, `"body_history"`, `"sleep_timing_variability"`)
+- `sections` (array of string; ≥1 items; ≤10 items; unique items; each one of `"report"`, `"progress"`, `"block_review"`, `"endurance"`, `"power_profiles"`, `"records"`, `"tag_impact"`, `"season"`, `"comparisons"`, `"body_history"`, `"sleep_timing_variability"`, `"control_runs"`)
 
 ### `list_change_history`
 
@@ -593,6 +598,7 @@ effect `local_write`; gate domain `planning`; records counted from `templates`; 
 - `templates[].hr_cap.percent_lthr`* (number; ≥20; ≤120)
 - `templates[].hr_cap.low_percent_lthr`* (number; ≥20; ≤120)
 - `templates[].hr_cap.source`* (string; one of `"default"`, `"measured"`, `"estimated"`)
+- `templates[].key_session` (boolean/null)
 - `templates[].step_test` (object/null)
 - `templates[].step_test.lt1_pace_seconds_per_km`* (number/null)
 - `templates[].step_test.lt2_pace_seconds_per_km`* (number/null)
@@ -717,6 +723,7 @@ effect `local_write`; gate domain `planning`; whole-plan change; plan checked; r
 - `payload.workouts[].hr_cap.percent_lthr`* (number; ≥20; ≤120)
 - `payload.workouts[].hr_cap.low_percent_lthr`* (number; ≥20; ≤120)
 - `payload.workouts[].hr_cap.source`* (string; one of `"default"`, `"measured"`, `"estimated"`)
+- `payload.workouts[].key_session`* (boolean/null)
 - `payload.workouts[].template_id`* (string/null)
 - `expected_revision`* (integer)
 - `accept_plan_findings`* (array of string; ≤1 items; each one of `"illness_hard"`)
@@ -974,6 +981,7 @@ effect `local_write`; gate domain `profile`; receipt „Zonen gespeichert“; pr
 - `value` (string; one of `"heart_rate"`, `"pace"`, `"power"`)
 - `shown` (number)
 - `activity_id` (string; ≥1 chars)
+- `window_weeks` (integer; one of `6`, `8`, `12`)
 - `confirm_deviation` (boolean)
 - `replace` (boolean)
 - `_request`* (the envelope above)
@@ -1043,6 +1051,7 @@ effect `local_write`; gate domain `planning`; counts no records toward the bulk 
 - `payload.workouts[].hr_cap.percent_lthr`* (number; ≥20; ≤120)
 - `payload.workouts[].hr_cap.low_percent_lthr`* (number; ≥20; ≤120)
 - `payload.workouts[].hr_cap.source`* (string; one of `"default"`, `"measured"`, `"estimated"`)
+- `payload.workouts[].key_session`* (boolean/null)
 - `payload.workouts[].template_id`* (string/null)
 - `_request`* (the envelope above)
 

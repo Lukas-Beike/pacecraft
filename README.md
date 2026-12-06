@@ -1,4 +1,4 @@
-# Pacecraft · AI Coach
+# Pacecraft
 
 Pace and power, planned and analysed by your AI coach. Pacecraft is a private, mobile-first PWA for a single athlete. It reads completed training and health data from Garmin and Wahoo, keeps plans, workouts and history in an encrypted local database, and coaches through the athlete's MCP client; with `IN_APP_COACH=on` an in-app Coach uses a selected model: OpenAI Responses (or a compatible endpoint) or Claude through the Anthropic Messages API, without fallback ([privacy](docs/operations.md)). Intervals.icu is an output target only: the app writes indoor ride workouts (for Zwift), competitions and thresholds there when the athlete asks, and never reads activities or wellness history from it; its only reads are the read-backs of what an explicit export wrote, the one-day wellness and threshold values a metric export compares, the calendar window of a competition push and the connection check ([every call](docs/provider-endpoints.md)).
 
@@ -11,9 +11,9 @@ It is standalone software for a trusted LAN or private VPN (WireGuard, Tailscale
 3. Garmin (official Personal API key plus optional unofficial login) and Wahoo as data sources, bundled into one session per workout.
 4. Intervals.icu as an explicit, output-only target for workouts, competitions (the "Wettkämpfe senden" button) and thresholds; nutrition is never sent.
 5. Structured strength and run workouts, sent to the Garmin watch on request.
-6. Local performance methods M1-M14 (load, fitness/fatigue/form, critical power/speed, HRV, sleep, energy, early infection hint, running step test) with evidence cards.
+6. Local performance methods M1-M15 (load, fitness/fatigue/form, critical power/speed, HRV, sleep, energy, early infection hint, running step test) with evidence cards.
 7. Analysis of running, cycling (each with its all-time records), strength, load and recovery over one period selector, with the history of each recurring route.
-8. Weather, air quality, pollen and external calendars shape what the Coach plans; the weather during each outdoor session adds a heat note to its analysis.
+8. Weather, air quality, pollen and external calendars enter adaptive replanning, plan notes and the context your MCP client reads; the weather during each outdoor session adds a heat note to its analysis.
 9. Nutrition diary with local food databases, saved meals and products with default times by meal type, direct editing of a meal's components, and Garmin energy use; weight and body fat are entered under Ernährung › Körper, not in the profile.
 10. Private by design: SQLCipher encryption, one athlete, installable and offline-capable PWA with an outbox for your own entries, privacy export and automatic verified backups.
 
@@ -31,7 +31,7 @@ docker run -d --name pacecraft --restart unless-stopped \
   ghcr.io/lukas-beike/pacecraft:latest
 ```
 
-Open `http://localhost:8090`, log in with `APP_PASSWORD`, and add the OpenAI key and providers in their cards under **Mehr > Anbindungen**. Browsers need HTTPS for installation. Compose, Unraid and reverse-proxy examples: [docs/setup.md](docs/setup.md). Never run `docker rm -v`: `/data` holds the encrypted database.
+Open `http://localhost:8090`, log in with `APP_PASSWORD`, and add the providers in their cards under **Mehr > Anbindungen**. To coach, set `MCP_ALLOWED_NETWORKS` to your MCP client's address, restart, and create an access under **Mehr > Anbindungen > MCP** ([MCP clients](docs/setup.md#mcp-clients)); the OpenAI and Claude cards and the Coach tab appear only with `IN_APP_COACH=on`. Browsers need HTTPS for installation. Compose, Unraid and reverse-proxy examples: [docs/setup.md](docs/setup.md). Never run `docker rm -v`: `/data` holds the encrypted database.
 
 ## Configuration
 
@@ -74,10 +74,10 @@ Set variables in the container environment or a root `.env`; `DATA_DIR` and `TZ`
 | Garmin | Input: activities, details, sleep, HRV, daily health, thresholds. Personal API key plus optional login for the rest; planned strength and run workouts can be sent to the watch. | [Garmin](docs/setup.md#garmin-authentication--mfa-setup) |
 | Wahoo | Input: activities and FIT files, cycling FTP, weight; plan export on request. | [Wahoo](docs/setup.md#wahoo-connection) |
 | Intervals.icu | Output target only, on explicit synchronization. | [Credentials](docs/setup.md#provider-credentials-in-the-app) |
-| OpenAI | Coach (Responses API). | [Configuration](docs/configuration.md) |
-| Claude (Anthropic) | Coach as the selected alternative (Messages API). | [Configuration](docs/configuration.md) |
+| OpenAI | In-app Coach (Responses API), only with `IN_APP_COACH=on`. | [Configuration](docs/configuration.md) |
+| Claude (Anthropic) | In-app Coach as the selected alternative (Messages API), only with `IN_APP_COACH=on`. | [Configuration](docs/configuration.md) |
 | Open-Meteo, DWD, ICS feeds | Weather, air quality, pollen, calendar constraints. | [Synchronization](docs/synchronization.md) |
-| MCP clients | The Coach's read and local write tools, playbooks and skills for Claude Desktop, Claude Code or any MCP client on the private network; deletes and syncs stay in the app. | [MCP clients](docs/setup.md#mcp-clients) |
+| MCP clients | The Coach's read and local write tools, playbooks and skills for Claude Desktop, Claude Code or any MCP client on the private network. "Lesend" reads; "Schreibend" adds local writes, the named deletes and archives and bounded syncs; every other delete, conflict resolution and full resync stay in the app. | [MCP clients](docs/setup.md#mcp-clients) |
 
 Text and records from providers are untrusted data, never instructions.
 
@@ -87,7 +87,7 @@ Provider payloads are stored raw and projected into provider-neutral records: ac
 
 ## Performance methods
 
-Load, fitness/fatigue/form, critical power and speed, session efficiency, HRV, sleep, thresholds, activity energy, body composition and an early infection hint are computed locally by methods M1-M14. Each has an evidence card with its limits, backed by the literature register R1-R89: [docs/performance-methods/README.md](docs/performance-methods/README.md).
+Load, fitness/fatigue/form, critical power and speed, session efficiency, HRV, sleep, thresholds, activity energy, body composition, weekly strength hard sets and an early infection hint are computed locally by methods M1-M15. Each has an evidence card with its limits, backed by the literature register R1-R91: [docs/performance-methods/README.md](docs/performance-methods/README.md).
 
 ## Backup, restore and upgrades
 
@@ -102,7 +102,7 @@ Releases keep the athlete's encrypted database. Schema v26 (release 2.0.5, the f
 
 ## Medical disclaimer
 
-Pacecraft is a personal planning assistant, not a medical device. Recommendations and analytics come from AI models and heuristics. Stop at sharp pain, dizziness or signs of overtraining, and consult a physician before high-intensity training or when recovering from illness or injury.
+Pacecraft is a personal planning assistant, not a medical device. The app's own analytics are local methods; recommendations come from the AI model of your MCP client, or of the in-app Coach when it is on. Stop at sharp pain, dizziness or signs of overtraining, and consult a physician before high-intensity training or when recovering from illness or injury.
 
 ## License
 

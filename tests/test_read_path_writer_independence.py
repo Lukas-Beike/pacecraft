@@ -124,6 +124,8 @@ class ReadPathWriterIndependenceTests(ServerTestCase):
             # reports (#2848); every other field must stay equal.
             live = {"process_memory", "uptime_s", "file_bytes", "wal_bytes"}
             live.add("data_dir_free_bytes")
+            # The read caches count every read since start, the report's own included (#4623).
+            live.add("read_caches")
 
             def stable(section: dict[str, Any]) -> dict[str, Any]:
                 return {key: value for key, value in section.items() if key not in live}

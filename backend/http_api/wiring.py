@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -103,10 +104,10 @@ from backend.http_api.sync_commands import (
 )
 from backend.http_api.sync_commands_post import SyncCommandPostRoute
 from backend.http_api.sync_get import SyncGetRoutes
+from backend.http_api.threshold_estimates_get import ThresholdEstimatesGetRoutes
 from backend.http_api.training_plan_post import TrainingPlanPostRoutes
 from backend.http_api.wahoo import WahooGetRoutes, WahooPostRoutes
 from backend.nutrition.macro_context import body_weight, macro_context
-from backend.nutrition.session_fuelling import read_session_fuelling
 from backend.performance import step_test
 from backend.performance.canonical_current import read_zone_thresholds
 from backend.performance.canonical_inputs import (
@@ -120,6 +121,8 @@ from backend.planning.compact_activities import ActivitySummarySource
 from backend.planning.planned_unit_edit_service import PlannedUnitEditService
 from backend.planning.race_plan import read_race_plan
 from backend.planning.race_results import with_race_results
+from backend.planning.training_plan_artifact_service import TrainingPlanArtifactService
+from backend.runtime import clock as runtime_clock
 from backend.runtime import events as runtime_events
 from backend.runtime import maintenance as runtime_maintenance
 from backend.sync import intervals_state
@@ -129,7 +132,6 @@ from backend.sync.authority import competition_push_manifest
 from backend.sync.library import workout_library_sync_running
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
 from backend.sync.status import SyncPublicStateService
-from backend.weather.activity_weather_store import session_temperatures
 from backend.weather.recommendations import PLANNED_WORKOUT_LABEL
 
 
@@ -366,11 +368,6 @@ def _local_today(ctx: Any) -> Any:
     return ctx.clock.now().date()
 
 
-def _session_temperatures(ctx: Any, session_ids: list[str]) -> dict[str, float]:
-    with ctx.database().reader() as db:
-        return session_temperatures(db, session_ids)
-
-
 def _step_test(ctx: Any, activity_id: str) -> Any:
     """The run step test result of one session (#3833), for an adoption."""
     return ctx.activity_reads.activity_read().step_test_for(
@@ -518,6 +515,7 @@ def _read_routes(
             athlete.session_corrections,
             ctx.provider_resync.full_resync_service,
             dict(DEFAULT_PROVIDER_REGISTRY.full_resync_routes()),
+            lambda: ctx.coach_read_tools.activity_read_service(),
         ),
         StateEventsGetRoutes(
             session_auth_service,
@@ -550,6 +548,25 @@ def _read_routes(
                     competition
                 ),
             ),
+        ),
+        ThresholdEstimatesGetRoutes(
+            lambda: athlete.threshold_estimates(
+                ctx.performance.curve_records,
+                lambda first, last: activity_read().step_tests_between(
+                    first, last, _local_today(ctx)
+                ),
+                # A pending or unavailable state has no thresholds yet: none.
+                lambda: (
+                    (
+                        public.performance_state_service()
+                        .performance_state()
+                        .get("performance", {})
+                        .get("thresholds")
+                        or {}
+                    ).get("first_thresholds")
+                    or {}
+                ),
+            )
         ),
         HistoryGetRoutes(ctx.history.change_history_service),
         DiagnosticsGetRoutes(
@@ -632,7 +649,18 @@ def _athlete_write_routes(
             _unit_edit_service(ctx),
         ),
         LibraryPostRoutes(ctx.planning.workout_library, _unit_edit_service(ctx)),
-        TrainingPlanPostRoutes(ctx.planning.training_plan, _unit_edit_service(ctx)),
+        TrainingPlanPostRoutes(
+            ctx.planning.training_plan,
+            _unit_edit_service(ctx),
+            lambda: TrainingPlanArtifactService(
+                ctx.database(),
+                ctx.planning_workflows.local_plan_creation_service(),
+                lambda: _local_today(ctx),
+                runtime_clock.utc_now,
+                uuid.uuid4,
+                ctx.plan_guard.plan_guard_service,
+            ),
+        ),
         CompetitionConflictPostRoutes(lambda: ctx.sync_commands.conflicts()),
         AdaptiveReplanPostRoutes(
             lambda: AdaptiveReplanActionService(
@@ -684,16 +712,7 @@ def _domain_routes(
                 public.performance_state_service,
                 public.plan_state_service,
             ),
-            partial(
-                read_session_fuelling,
-                lambda start, end: ctx.activity_reads.activity_read().summaries_between(
-                    start, end
-                ),
-                partial(_session_temperatures, ctx),
-                lambda: ctx.weather.service().state(refresh=False).get("days") or [],
-                partial(body_weight, public.performance_state_service),
-                lambda: _local_today(ctx),
-            ),
+            nutrition.session_fuelling,
             lambda: ctx.athlete_profile.get().get("energy_goal", ""),
         ),
         NutritionPutRoutes(nutrition.meal_library_service),
@@ -829,6 +848,7 @@ def build_http_api(
         sync_get,
         state_events_get,
         athlete_get,
+        threshold_estimates_get,
         history_get,
         diagnostics_get,
         analysis,
@@ -890,6 +910,7 @@ def build_http_api(
                     state_events_get,
                     coach_get,
                     athlete_get,
+                    threshold_estimates_get,
                     history_get,
                     diagnostics_get,
                     privacy_get,

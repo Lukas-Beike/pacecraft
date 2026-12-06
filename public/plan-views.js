@@ -887,6 +887,7 @@ const plannedFocusStatuses = new Map();
 const plannedMoveReceipts = new Map();
 // The receipt of a deleted unit by its day (#3027): the day shows it once the card is gone.
 const plannedDeleteReceipts = new Map();
+let plannedUnitMenuCount = 0;
 const MOVE_DAY_FORMAT = new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" });
 const MOVE_WEEKDAY_FORMAT = new Intl.DateTimeFormat("de-DE", { weekday: "short" });
 
@@ -902,6 +903,26 @@ function refreshFocusChip(card, entry) {
 function focusSelect(label, name, options, selected) {
   const select = h("select", { name }, [["", "–"], ...options].map(([value, text]) => h("option", { value, selected: value === (selected || "") }, text)));
   return { field: h("label", "planned-focus-field", label, select), select };
+}
+
+// The key session override of a run or ride (#4580): `null` leaves it to the app's rule.
+const KEY_SESSION_CHOICES = [["auto", "Automatisch", null], ["yes", "Ja", true], ["no", "Nein", false]];
+
+function keySessionChoice(entry) {
+  return (KEY_SESSION_CHOICES.find(([, , value]) => value === (entry?.key_session ?? null)) || KEY_SESSION_CHOICES[0])[0];
+}
+
+function keySessionControl(entry) {
+  const name = `key_session_${entry.local_id}`;
+  const current = keySessionChoice(entry);
+  const radios = KEY_SESSION_CHOICES.map(([key]) => h("input", { type: "radio", name, value: key, checked: key === current }));
+  const field = h("fieldset", "appearance-control", h("legend", null, "Schlüsseleinheit"), h("div", "segmented-control", KEY_SESSION_CHOICES.map(([, label], index) =>
+    h("label", null, radios[index], label))));
+  return {
+    field,
+    choice: () => radios.find((radio) => radio.checked)?.value || "auto",
+    set: (key) => radios.forEach((radio) => { radio.checked = radio.value === key; }),
+  };
 }
 
 // A planned unit's load; a completed one shows its values in the facts.
@@ -992,7 +1013,8 @@ function announcePlanChange(message) {
 
 // The adaptive replan preview as a card above the week (#4020): every changed unit before and after, "Übernehmen" applies
 // it to the future local units (an illness pause names the check-in it writes), "Verwerfen" hides it until a newer
-// preview. The receipt offers "Rückgängig" for the whole change; nothing goes to a provider.
+// preview. The receipt offers "Rückgängig" for the whole change; nothing goes to a provider unless an illness pause's
+// switch "Auch an Intervals.icu senden" is on.
 let dismissedReplanId = "";
 let replanReceipt = null;
 // The id of a preview the athlete asked for that changed nothing, so its card says so.
@@ -1016,15 +1038,35 @@ function replanRow(change) {
   return h("li", "replan-row", h("strong", null, day), h("span", null, [`${change.name || "Einheit"} ${replanMinutes(change.before?.duration_minutes)} → ${replanMinutes(change.after?.duration_minutes)}`, reason].filter(Boolean).join(" · ")));
 }
 
-async function applyReplan(preview, button, status, accept = false) {
+// The apply request; the Intervals.icu field is sent only with the athlete's switch (#4646).
+function replanApplyBody(preview, accept, sendIllness) {
+  const body = { adjustment_id: preview.id, confirmed: true };
+  if (accept) body.accept_plan_findings = ["illness_hard"];
+  if (sendIllness) body.sync_illness_to_intervals = true;
+  return body;
+}
+
+// What the receipt says of the illness pause the switch sent: the days, or that the send failed while the apply stands.
+function replanSyncNote(result) {
+  const sync = result.intervals_sync;
+  if (!sync) return "";
+  if (sync.status !== "ok") return " · Senden an Intervals.icu fehlgeschlagen";
+  const days = Number(sync.synced) || 0;
+  const range = `${dateLabel(result.illness_pause?.start_date)}–${dateLabel(result.illness_pause?.end_date)}`;
+  return ` · Krankheitspause an Intervals.icu gesendet: ${days} Tag${days === 1 ? "" : "e"} (${range})`;
+}
+
+async function applyReplan(preview, button, status, accept = false, sendIllness = false) {
   setSaving(button, true);
   status.textContent = "";
   try {
-    const body = { adjustment_id: preview.id, confirmed: true, ...(accept ? { accept_plan_findings: ["illness_hard"] } : {}) };
-    const result = await api("/api/planning/replan/apply", { method: "POST", body: JSON.stringify(body) });
+    // The send to Intervals.icu runs inside the request; give it the server's provider time (#4646).
+    const options = { method: "POST", body: JSON.stringify(replanApplyBody(preview, accept, sendIllness)) };
+    if (sendIllness) options.timeoutMs = 55_000;
+    const result = await api("/api/planning/replan/apply", options);
     // Units that changed since the preview stay as they are; the receipt says how many.
     const skipped = result.stale?.length ? ` · ${result.stale.length} unverändert, da inzwischen geändert` : "";
-    replanReceipt = { previewId: preview.id, text: `Angepasst: ${result.updated ?? 0} Einheit${result.updated === 1 ? "" : "en"}${skipped}`, changes: result.changes || [], notes: result.plan_check_notes };
+    replanReceipt = { previewId: preview.id, text: `Angepasst: ${result.updated ?? 0} Einheit${result.updated === 1 ? "" : "en"}${skipped}${replanSyncNote(result)}`, changes: result.changes || [], notes: result.plan_check_notes, sentPause: result.intervals_sync?.status === "ok" };
     await globalThis.load?.();
     announcePlanChange(replanReceipt.text);
   } catch (error) {
@@ -1054,7 +1096,9 @@ function batchUndoButton(changes, status, undone) {
 function replanReceiptLine() {
   const receipt = replanReceipt;
   const status = h("p", { className: "planned-move-status", role: "status" }, receipt.text);
-  if (receipt.changes.length) status.append(" ", batchUndoButton(receipt.changes, status, () => { replanReceipt = { previewId: receipt.previewId, text: "Zurückgenommen.", changes: [] }; }));
+  // Undo takes back the local changes only; a pause already sent stays at Intervals.icu (#4646).
+  const undoneText = receipt.sentPause ? "Zurückgenommen. Die Krankheitspause bleibt in Intervals.icu." : "Zurückgenommen.";
+  if (receipt.changes.length) status.append(" ", batchUndoButton(receipt.changes, status, () => { replanReceipt = { previewId: receipt.previewId, text: undoneText, changes: [] }; }));
   appendPlanNotes(status, receipt.notes);
   return status;
 }
@@ -1108,7 +1152,11 @@ function plannedReplanCard() {
   const discard = h("button", { type: "button", className: "secondary-button" }, "Verwerfen");
   const status = h("p", { className: "planned-delete-note", role: "status" });
   const recheck = replanCheckButton("Neu prüfen", status);
-  apply.addEventListener("click", () => void applyReplan(preview, apply, status, apply.dataset.accept === "1"));
+  // Off by default: an illness pause reaches Intervals.icu only when the athlete switches it on (#4646).
+  // Without an Intervals.icu key the send could only fail, so the switch is not offered.
+  const intervalsReady = Boolean(state.data?.configured?.[providerIds().intervals]);
+  const send = pause && intervalsReady ? h("input", { type: "checkbox", name: "intervalsSend" }) : null;
+  apply.addEventListener("click", () => void applyReplan(preview, apply, status, apply.dataset.accept === "1", send?.checked === true));
   discard.addEventListener("click", () => {
     dismissedReplanId = preview.id;
     try { localStorage.setItem(REPLAN_UNDO_KEY, preview.id); } catch { /* The choice then holds until the next load. */ }
@@ -1118,6 +1166,7 @@ function plannedReplanCard() {
     h("div", null, h("h4", null, "Plananpassung"), h("span", null, `${changes.length} Einheit${changes.length === 1 ? "" : "en"}`)),
     h("ul", "replan-rows", changes.map(replanRow)),
     pause ? h("p", null, `Krankheitspause bis ${dateLabel(pause.end_date)}: Übernehmen trägt den heutigen Check-in als krank ein.`) : null,
+    send ? h("label", "chip", send, h("span", null, "Auch an Intervals.icu senden")) : null,
     h("div", "planned-activity-actions", apply, recheck, discard), status);
 }
 
@@ -1424,11 +1473,12 @@ function plannedFocusForm(entry, dateKey) {
   const status = h("span", { className: "planned-focus-status", textContent: plannedFocusStatuses.get(statusKey) || "" });
   status.setAttribute("role", "status");
   const previous = parts.map((part) => part.select.value);
-  const save = async () => {
+  const key = sport === "strength" ? null : keySessionControl(entry);
+  const save = async (extra = {}) => {
     status.textContent = "";
     plannedFocusStatuses.delete(statusKey);
     try {
-      const body = { session_focus: focus.select.value || null, strength_intensity: parts[1]?.select.value || null };
+      const body = { session_focus: focus.select.value || null, strength_intensity: parts[1]?.select.value || null, ...extra };
       await api(`/api/planned-units/${encodeURIComponent(entry.local_id)}/focus`, { method: "POST", body: JSON.stringify(body) });
       previous.splice(0, previous.length, ...parts.map((part) => part.select.value));
       status.textContent = "Gespeichert";
@@ -1446,8 +1496,21 @@ function plannedFocusForm(entry, dateKey) {
       return false;
     }
   };
-  for (const part of parts) part.select.addEventListener("change", save);
-  form.append(...parts.map((part) => part.field), status);
+  for (const part of parts) part.select.addEventListener("change", () => save());
+  if (key) {
+    let saved = key.choice();
+    key.field.addEventListener("change", async () => {
+      const next = key.choice();
+      const value = KEY_SESSION_CHOICES.find(([choice]) => choice === next)[2];
+      if (await save({ key_session: value })) {
+        saved = next;
+        entry.key_session = value;
+        // The diary's energy read holds the week's protected days (#4580).
+        if (typeof resetEnergy === "function") resetEnergy();
+      } else key.set(saved);
+    });
+  }
+  form.append(...parts.map((part) => part.field), ...(key ? [key.field] : []), status);
   // A derived value is offered next to its empty field; one tap sets it.
   const derived = [
     [focus, entry.focus_origin === "derived" ? entry.session_focus : "", FOCUS_LABELS],
@@ -1559,7 +1622,7 @@ function plannedConflictMove(button) {
   const card = button.closest(".planned-card")?.querySelector("details");
   if (!card) return;
   const openStrip = () => requestAnimationFrame(() => {
-    const toggle = [...card.querySelectorAll(".planned-move-group > button")].find((item) => item.getAttribute("aria-expanded") === "false");
+    const toggle = [...card.querySelectorAll(".planned-move-toggle")].find((item) => item.getAttribute("aria-expanded") === "false");
     toggle?.click();
     toggle?.focus();
   });
@@ -1654,10 +1717,10 @@ function plannedActivityActions(actual, dateKey, title) {
 // "Aus Garmin entfernen" (#4022): the Garmin workouts the app made for this unit go after a confirmation card; the unit
 // stays. It is the athlete's own Garmin sync job, the one the week sync runs for a leftover, so it asks first and
 // writes nothing else. Null: the unit has no copy there or Garmin cannot write.
-function plannedGarminRemoval(entry) {
+function plannedGarminRemoval(entry, back) {
   const garmin = providerIds().garmin;
   if (!entry.remote_copies?.includes(garmin) || !plannedProviderConfiguration()[garmin]) return null;
-  const open = h("button", { type: "button", className: "secondary-button planned-garmin-remove" }, "Aus Garmin entfernen");
+  const open = h("button", { type: "button", role: "menuitem", className: "planned-garmin-remove" }, "Aus Garmin entfernen");
   const confirm = h("button", { type: "button", className: "secondary-button danger-button" }, "Entfernen");
   const cancel = h("button", { type: "button", className: "secondary-button" }, "Abbrechen");
   const status = h("p", { className: "planned-delete-note", role: "status" });
@@ -1665,7 +1728,7 @@ function plannedGarminRemoval(entry) {
     h("h4", null, "Aus Garmin entfernen"), h("p", null, `Die Garmin-Trainings von „${entry.name || "Einheit"}“ werden entfernt.\nDie Einheit bleibt in Pacecraft.`),
     h("div", "planned-activity-actions", confirm, cancel));
   open.addEventListener("click", () => { ask.hidden = false; confirm.focus(); });
-  cancel.addEventListener("click", () => { ask.hidden = true; open.focus(); });
+  cancel.addEventListener("click", () => { ask.hidden = true; back.focus(); });
   confirm.addEventListener("click", async () => {
     cancel.disabled = true;
     setSaving(confirm, true);
@@ -1696,7 +1759,10 @@ function plannedUnitActions(entry, dateKey, todayKey) {
   const coach = plannedDiscussButton(entry, dateKey);
   if (!entry.payload_hash) return [h("div", "planned-activity-actions", coach)];
   const key = plannedEntryKey(entry, dateKey);
-  const toggle = h("button", { type: "button", className: "secondary-button", "aria-expanded": "false" }, "Verschieben");
+  const name = entry.name || "Trainingseinheit";
+  const toggle = messageActionButton("move", `Einheit verschieben: ${name}`);
+  toggle.classList.add("planned-move-toggle");
+  toggle.setAttribute("aria-expanded", "false");
   const days = plannedDayStrip(todayKey, dateKey, "Neuer Tag", (day) => void move(day));
   const status = h("p", { className: "planned-move-status", role: "status" });
   toggle.addEventListener("click", () => {
@@ -1727,13 +1793,27 @@ function plannedUnitActions(entry, dateKey, todayKey) {
   const receipt = plannedMoveReceipts.get(key);
   if (receipt) status.append(receipt.text, ...(receipt.change?.id ? plannedMoveUndo(key, receipt, status) : []));
   if (receipt) appendPlanNotes(status, receipt.notes);
-  const [remove, confirm] = plannedDeleteControls(entry, dateKey, key);
-  const edit = messageActionButton("edit", `Einheit bearbeiten: ${entry.name || "Trainingseinheit"}`);
+  const edit = messageActionButton("edit", `Einheit bearbeiten: ${name}`);
   edit.addEventListener("click", () => openUnitEditor({ kind: "unit", entry, onSaved: plannedUnitSaved }));
-  // The day strip opens right under "Verschieben", not below "Löschen" (#3932 K-11).
-  const [garminOpen, garminAsk, garminStatus] = plannedGarminRemoval(entry) || [null, null, null];
+  // "Aus Garmin entfernen" and "Löschen" sit in the "…" menu, a native popover; the Garmin question and the
+  // delete failure stay in the card, so a closed menu leaves the focus on "…".
+  const menuId = `planned-unit-menu-${++plannedUnitMenuCount}`;
+  const more = messageActionButton("more", `Weitere Aktionen: ${name}`);
+  more.classList.add("planned-unit-more");
+  more.setAttribute("aria-haspopup", "menu");
+  more.setAttribute("aria-expanded", "false");
+  more.setAttribute("aria-controls", menuId);
+  more.setAttribute("popovertarget", menuId);
+  const [garminOpen, garminAsk, garminStatus] = plannedGarminRemoval(entry, more) || [null, null, null];
+  const [remove, confirm] = plannedDeleteControls(entry, dateKey, key, more);
+  const menu = h("div", { className: "quick-action-menu unit-action-menu", id: menuId, popover: "auto", role: "menu", "aria-label": `Weitere Aktionen: ${name}` }, garminOpen, remove);
+  // The menu closes before the chosen action runs, so a focus it sets is not taken back to "…".
+  menu.addEventListener("click", (event) => { if (event.target.closest("button")) menu.hidePopover(); }, true);
+  // Tab leaves the menu: it closes, so focus never moves on beside an open menu with "…" still expanded.
+  menu.addEventListener("keydown", (event) => { if (event.key === "Tab" && menu.matches(":popover-open")) menu.hidePopover(); });
+  setupQuickActionMenu(more, menu);
   // Without a Garmin copy the removal parts are null, and `append(null)` would write the text "null" (#4285).
-  return [h("div", "planned-activity-actions", edit, h("div", "planned-move-group", toggle, days), coach, garminOpen, remove), confirm, garminAsk, garminStatus, status].filter(Boolean);
+  return [h("div", "planned-activity-actions", coach, edit, toggle, more, menu), days, confirm, garminAsk, garminStatus, status].filter(Boolean);
 }
 
 // The pencil (#3950): the unit editor over the Coach's change batch; the card shows the receipt
@@ -1802,20 +1882,20 @@ function plannedDayStrip(todayKey, skip, label, pick) {
 // "Löschen" acts at once (athlete decision, #3934 G-03): the card's undo line at its place takes the
 // question's place. `remove` runs on the tap and its error shows beside the button.
 function inCardDelete(remove, label) {
-  return inCardAction(messageActionButton("trash", label), remove, true);
+  return inCardAction(messageActionButton("trash", label), remove);
 }
 
 // The button of an in-card action that waits for its request and names a failure under it; an icon button
-// shows the spinner alone.
-function inCardAction(button, remove, icon = false) {
+// shows the spinner alone. `busy` is the button that shows the wait when the action sits in a menu.
+function inCardAction(button, remove, busy = button) {
   const failure = h("p", { className: "planned-delete-note", role: "status" });
   button.addEventListener("click", async () => {
-    setSaving(button, true, icon ? "" : undefined);
+    setSaving(busy, true);
     failure.textContent = "";
     try {
       await remove();
     } catch (error) {
-      setSaving(button, false);
+      setSaving(busy, false);
       failure.textContent = error.message;
     }
   });
@@ -1823,11 +1903,11 @@ function inCardAction(button, remove, icon = false) {
 }
 
 // A planned unit goes through the Coach's delete path; a copy at a provider goes with the next explicit sync.
-function plannedDeleteControls(entry, dateKey, key) {
+function plannedDeleteControls(entry, dateKey, key, more) {
   const copies = (Array.isArray(entry.remote_copies) ? entry.remote_copies : []).map((provider) => state.data?.provider_labels?.[provider]).filter(Boolean);
   const name = entry.name || "Trainingseinheit";
   const copyNote = copies.length ? ` · ${copies.join(", ")}: weg beim nächsten Sync` : "";
-  return inCardDelete(async () => {
+  return inCardAction(h("button", { type: "button", role: "menuitem", className: "danger-button" }, "Löschen"), async () => {
     try {
       const result = await api(`/api/planned-units/${encodeURIComponent(entry.local_id)}/delete`, { method: "POST", body: JSON.stringify({ confirmed: true, expected_payload_hash: entry.payload_hash }) });
       plannedDeleteReceipts.set(String(entry.local_id), { day: dateKey, text: `Gelöscht: ${name}${copyNote}`, change: result.change, from: dateKey });
@@ -1841,7 +1921,7 @@ function plannedDeleteControls(entry, dateKey, key) {
     }
     await globalThis.load?.();
     announcePlanChange(`Gelöscht: ${name}`);
-  }, `Einheit löschen: ${name}`);
+  }, more);
 }
 
 // "Mit Coach besprechen" (#2193) opens the Coach with the unit named by date, sport, start, duration and
@@ -2047,6 +2127,45 @@ function plannedFuellingBlock(plan) {
   ];
 }
 
+// A performed run or ride of at least an hour: the same advice and the intake the athlete logged around it (#4607).
+function performedFuellingQueries(actual, dateKey) {
+  const day = String(actual.started_at_local || "").slice(0, 10) || dateKey;
+  const query = plannedFuellingQuery({ sport: actual.sport, environment: actual.environment, planned_duration_s: AppFormat.sessionSeconds(actual) }, day);
+  const sessionId = String(actual.activity_id || actual.id || "");
+  return query && sessionId ? { query, intakeQuery: new URLSearchParams({ session_id: sessionId, date: day }).toString() } : null;
+}
+
+const PERFORMED_INTAKE_SIDES = { before: " · vorher", during: "", after: " · danach" };
+
+function performedFuellingBlock(plan, intake) {
+  const rate = plan.sweat_rate;
+  const band = rate?.similar && Array.isArray(rate.temperature_c) ? ` bei ${AppFormat.number(rate.temperature_c[0], { digits: 1 })}–${AppFormat.number(rate.temperature_c[1], { digits: 1 })} °C` : "";
+  const basis = rate ? `Schweißrate ${FUELLING_LITRES.format(rate.l_per_h)} l/h · ${AppFormat.plural(rate.sessions, "Einheit", "Einheiten")}${band}` : "Startwert ohne eigene Daten";
+  const rows = (items) => h("div", "race-plan-rows", items.map(([label, value]) => h("div", null, h("span", null, label), h("strong", null, value))));
+  const advised = (plannedFuellingRows(plan.drinking || {}).find((row) => row?.[0] === "Pro Stunde") || [])[1];
+  const during = intake.during || {};
+  const known = (value, format) => (value == null ? "–" : format(value));
+  const grams = (value) => known(value, (number) => `${AppFormat.number(number, { digits: 0 })} g`);
+  const items = (intake.items || []).map((item) => {
+    const volume = item.volume_ml > 0 ? ` · ${FUELLING_LITRES.format(item.volume_ml / 1000)} l` : "";
+    return [`${item.description || "Eintrag"}${volume}${PERFORMED_INTAKE_SIDES[item.side] || ""}`, grams(item.carbs_g)];
+  });
+  return [
+    h("h4", null, "Verpflegung"),
+    racePlanHeading("Trinken", basis),
+    rows([
+      ["Empfohlen", advised ? advised.replace(/ l$/, " l/h") : "–"],
+      ["Getrunken", known(during.ml_per_h, (ml) => `${FUELLING_LITRES.format(ml / 1000)} l/h`)],
+    ]),
+    racePlanHeading("Kohlenhydrate", `Einheit von ${AppFormat.duration(intake.duration_s)}`),
+    rows([
+      ["Empfohlen", racePlanDuring(plan.carbohydrates) || "–"],
+      ["Gegessen", known(during.carbs_g_per_h, (value) => `${AppFormat.number(value, { digits: 0 })} g/h`)],
+    ]),
+    ...(items.length ? [h("h5", null, "Eingetragen"), rows(items)] : []),
+  ];
+}
+
 // One fuelling read per query and calendar data, cleared with the session reads in renderPlanned
 // (#2991). A read started while the view still loads waits out its reads instead of joining their
 // burst (as #2979); one a newer render or another session replaced meanwhile is dropped unsent.
@@ -2068,23 +2187,30 @@ function plannedFuellingRead(query) {
   return read;
 }
 
-function loadPlannedFuelling(section, query) {
+function loadPlannedFuelling(section, query, intakeQuery = null) {
   if (section.dataset.state === "loading" || section.dataset.state === "ready") return;
   section.dataset.state = "loading";
   const status = h("output", null, "Verpflegung wird berechnet …");
   section.replaceChildren(h("h4", null, "Verpflegung"), status);
-  const read = plannedFuellingRead(query);
-  read.then((plan) => {
+  // A performed session reads its logged intake beside the advice (#4607).
+  const keys = intakeQuery ? [query, intakeQuery] : [query];
+  const reads = keys.map(plannedFuellingRead);
+  // A failed intake read keeps the advice: the intake rows show "–" and the next opening reads it again.
+  const intakeRead = intakeQuery ? reads[1].catch(() => {
+    if (plannedFuellingReads.get(intakeQuery) === reads[1]) plannedFuellingReads.delete(intakeQuery);
+    return {};
+  }) : null;
+  Promise.all([reads[0], intakeRead]).then(([plan, intake]) => {
     section.dataset.state = "ready";
-    if (plan?.status === "ready") section.replaceChildren(...plannedFuellingBlock(plan));
+    if (plan?.status === "ready") section.replaceChildren(...(intake ? performedFuellingBlock(plan, intake) : plannedFuellingBlock(plan)));
     // Keep the empty section marked ready, so reopening does not read again.
     else section.hidden = true;
   }).catch(() => {
     // A plan that could not be shown is not kept either, so "Erneut laden" reads again.
-    if (plannedFuellingReads.get(query) === read) plannedFuellingReads.delete(query);
+    keys.forEach((key, index) => { if (plannedFuellingReads.get(key) === reads[index]) plannedFuellingReads.delete(key); });
     section.dataset.state = "failed";
     const retry = h("button", { type: "button", className: "secondary-button" }, "Erneut laden");
-    retry.addEventListener("click", () => loadPlannedFuelling(section, query));
+    retry.addEventListener("click", () => loadPlannedFuelling(section, query, intakeQuery));
     status.textContent = "Verpflegung konnte nicht geladen werden.";
     section.append(retry);
   });
@@ -2100,16 +2226,19 @@ function appendOpenedPlannedFrame(details, head, entry, actual) {
 function appendOpenedPlannedParts(details, head, entry, actual) {
   appendOpenedPlannedFrame(details, head, entry, actual);
   const upcoming = details.dataset.dateKey >= timezoneDateKey(state.data?.profile?.timezone, new Date());
-  const fuellingQuery = actual || !upcoming ? null : plannedFuellingQuery(entry, details.dataset.dateKey);
+  const performed = actual ? performedFuellingQueries(actual, details.dataset.dateKey) : null;
+  let fuellingQuery = null;
+  if (actual) fuellingQuery = performed?.query;
+  else if (upcoming) fuellingQuery = plannedFuellingQuery(entry, details.dataset.dateKey);
   if (fuellingQuery) {
     let section = details.querySelector(".planned-fuelling");
     if (!section) {
       section = h("section", "race-plan planned-fuelling");
-      const steps = details.querySelector(".planned-steps");
-      if (steps) steps.after(section);
+      const anchor = details.querySelector(".planned-steps, .planned-actual-facts");
+      if (anchor) anchor.after(section);
       else details.append(section);
     }
-    loadPlannedFuelling(section, fuellingQuery);
+    loadPlannedFuelling(section, fuellingQuery, performed?.intakeQuery);
   }
   const activityId = actual ? String(actual.activity_id || actual.id || "") : "";
   if (activityId && !details.querySelector(".planned-zone-time")) {
@@ -3163,9 +3292,13 @@ const PANE_STICKY_TOP = 24;
 
 function syncPlannedDetailHeight() {
   const root = $("#plannedCalendar");
-  if (!root?.getClientRects().length) return;
-  const card = wideCalendar?.matches ? shownPlannedEntry(root) : null;
+  if (!root) return;
+  // The month view keeps the open card's body inline in its card, so only the week has a pane.
+  const card = wideCalendar?.matches && !root.querySelector(":scope > .planned-month") ? shownPlannedEntry(root) : null;
   const body = card?.querySelector(":scope > .planned-entry-details");
+  // Without an open card the week takes the full width; with one the area splits in half.
+  root.classList.toggle("has-detail", Boolean(body));
+  if (!root.getClientRects().length) return;
   if (!body) {
     root.style.minHeight = "";
     return;
@@ -3538,6 +3671,72 @@ function planReceiptLine(status, id, receipt) {
   return status;
 }
 
+// The open plan drafts (#4645): whoever staged one, the Coach or an MCP client, it shows as an "Entwurf" card with the
+// findings the approval would raise; "Übernehmen" saves it as a plan with the receipt and "Rückgängig", "Verwerfen" closes
+// it. One read per loaded plan list; the server trial-commits each draft, so it is not repeated on every redraw.
+let planDrafts = { source: null, list: [] };
+
+function loadPlanDrafts() {
+  const source = state.data?.plans;
+  if (!source || planDrafts.source === source) return;
+  planDrafts = { source, list: planDrafts.list };
+  const session = state.sessionGeneration;
+  api("/api/training-plans/drafts").then((result) => {
+    if (session !== state.sessionGeneration || planDrafts.source !== source) return;
+    planDrafts.list = Array.isArray(result?.drafts) ? result.drafts : [];
+    renderPlans();
+  }, () => {
+    if (session === state.sessionGeneration && planDrafts.source === source) planDrafts.list = [];
+  });
+}
+
+function planDraftChecks(draft, index) {
+  const notes = h("p", "plan-check-notes");
+  appendPlanNotes(notes, draft.plan_check_notes);
+  if (draft.check_error) notes.append(h("span", "message-plan-note is-warning", draft.check_error));
+  if (!notes.childElementCount) return null;
+  const titleId = `planDraftCheckTitle${index}`;
+  return h("section", { className: "plan-check", "aria-labelledby": titleId }, h("header", "week-review-head", h("h5", { id: titleId }, "Plan-Prüfung")), notes);
+}
+
+function planDraftCard(draft, index) {
+  const id = String(draft.id);
+  const status = h("p", { className: "planned-move-status", role: "status" });
+  const apply = h("button", { type: "button", className: "push-button" }, "Übernehmen");
+  const discard = h("button", { type: "button", className: "secondary-button" }, "Verwerfen");
+  const settle = async (text, result) => {
+    planDrafts = { source: null, list: planDrafts.list.filter((item) => String(item.id) !== id) };
+    planReceipts.clear();
+    if (result.plan_id) planReceipts.set(String(result.plan_id), { text, changes: result.changes, notes: result.plan_check_notes });
+    await globalThis.load?.();
+    announcePlanChange(text);
+  };
+  const run = (button, action, text) => async () => {
+    for (const item of [apply, discard]) item.disabled = true;
+    setSaving(button, true);
+    status.textContent = "";
+    try {
+      const accept = action === "approve" && apply.dataset.accept ? { accept_plan_findings: ["illness_hard"] } : {};
+      const result = await api(`/api/training-plans/drafts/${encodeURIComponent(id)}/${action}`, { method: "POST", body: JSON.stringify(accept) });
+      await settle(text, result);
+    } catch (error) {
+      setSaving(button, false);
+      for (const item of [apply, discard]) item.disabled = false;
+      status.textContent = error.message;
+      if (error.reason === "illness_hard") { apply.textContent = "Trotzdem übernehmen"; apply.dataset.accept = "1"; }
+    }
+  };
+  apply.addEventListener("click", run(apply, "approve", `Übernommen: ${draft.name}`));
+  discard.addEventListener("click", run(discard, "discard", `Verworfen: ${draft.name}`));
+  const range = [draft.start_date, draft.end_date].filter(Boolean).map((day) => dateLabel(day)).join(" – ");
+  const units = `${draft.unit_count} ${draft.unit_count === 1 ? "Einheit" : "Einheiten"}`;
+  return h("article", { className: "library-card", dataset: { planStatus: "draft" } },
+    h("div", null, h("h4", null, draft.name), h("span", null, PLAN_STATUS_LABELS.draft)),
+    h("p", null, [range, units].filter(Boolean).join("\n")),
+    planDraftChecks(draft, index),
+    h("div", "planned-activity-actions", apply, discard), status);
+}
+
 function planCard(plan) {
   const id = String(plan.id);
   const status = h("p", { className: "planned-move-status", role: "status" });
@@ -3598,7 +3797,10 @@ function renderPlans() {
   const shown = new Set(plans.map((plan) => String(plan.id)));
   // A deleted plan's card is gone, so its receipt leads the plans.
   const lost = [...planReceipts].filter(([id]) => !shown.has(id)).map(([id, receipt]) => planReceiptLine(h("p", { className: "planned-move-status", role: "status" }), id, receipt));
-  root.replaceChildren(plansToolbar(), ...lost, ...(plans.length ? plans.map(planCard) : [h("p", "context-empty", archivedView ? "Keine archivierten Pläne." : "Noch kein Plan.")]));
+  loadPlanDrafts();
+  const drafts = archivedView ? [] : planDrafts.list;
+  const empty = plans.length || drafts.length ? [] : [h("p", "context-empty", archivedView ? "Keine archivierten Pläne." : "Noch kein Plan.")];
+  root.replaceChildren(plansToolbar(), ...lost, ...drafts.map((draft, index) => planDraftCard(draft, index)), ...plans.map(planCard), ...empty);
 }
 
 function libraryToolbar() {

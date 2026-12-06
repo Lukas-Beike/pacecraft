@@ -151,6 +151,57 @@ class TrainingPlanPostRoutesTests(unittest.TestCase):
                 method="POST",
             )
 
+    def test_plan_drafts_are_listed_approved_with_an_undo_batch_and_discarded(
+        self,
+    ) -> None:
+        drafts = Mock()
+        change = {"id": "c1", "entity_type": "training_plan", "after_hash": "h1"}
+
+        def approved(*_args, **_kwargs):
+            change_history._collected_changes.get().append(change)
+            return {"ok": True, "status": "committed", "plan_id": PLAN_ID}
+
+        drafts.drafts.return_value = [{"id": "d1", "name": "Aufbau"}]
+        drafts.approve.side_effect = approved
+        drafts.discard.return_value = {"ok": True, "status": "discarded"}
+        routes = TrainingPlanPostRoutes(lambda: self.service, drafts=lambda: drafts)
+
+        handler = self.handler({})
+        dispatch_route(routes, handler, "/api/training-plans/drafts")
+        self.assertEqual(
+            (200, {"drafts": [{"id": "d1", "name": "Aufbau"}]}),
+            handler.send_json.call_args.args,
+        )
+
+        handler = self.handler({"accept_plan_findings": ["illness_hard"]})
+        dispatch_route(
+            routes, handler, "/api/training-plans/drafts/d1/approve", method="POST"
+        )
+        drafts.approve.assert_called_once_with("d1", accept=["illness_hard"])
+        status, body = handler.send_json.call_args.args
+        self.assertEqual((200, "committed"), (status, body["status"]))
+        self.assertEqual([{"id": "c1", "after_hash": "h1"}], body["changes"])
+
+        handler = self.handler({})
+        dispatch_route(
+            routes, handler, "/api/training-plans/drafts/d1/discard", method="POST"
+        )
+        drafts.discard.assert_called_once_with("d1")
+        self.assertEqual("discarded", handler.send_json.call_args.args[1]["status"])
+
+        with self.assertRaises(AppError):
+            dispatch_route(
+                routes,
+                self.handler({"confirmed": True}),
+                "/api/training-plans/drafts/d1/discard",
+                method="POST",
+            )
+
+    def test_no_draft_route_without_the_draft_service(self) -> None:
+        self.assertFalse(
+            dispatch_route(self.routes, self.handler({}), "/api/training-plans/drafts")
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

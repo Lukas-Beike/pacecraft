@@ -3,7 +3,7 @@
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-INTAKE_FIELDS = ("sugar_g", "salt_g")
+INTAKE_FIELDS = ("sugar_g", "fiber_g", "salt_g")
 
 
 def _snapshot_values(basis: dict[str, Any], key: str) -> list[float | None]:

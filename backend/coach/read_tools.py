@@ -421,8 +421,8 @@ class CoachReadToolService:
 
     def _read_nutrition(self, arguments: dict[str, Any]) -> dict[str, Any]:
         if arguments.get("energy") is True and self._energy_view is not None:
-            # The view of the asked day, as the diary reads it (#3755); without
-            # a date, yesterday.
+            # The view of the asked day, as the diary reads it (#3755), for
+            # tomorrow its expected part only (#4591); without a date, yesterday.
             return {"ok": True, "energy": self._energy_view(arguments.get("date"))}
         if not self._nutrition_diary or not self._nutrition_meal_library:
             return {"ok": False, "error": "NutritionService ist nicht verfügbar."}

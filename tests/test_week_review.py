@@ -420,6 +420,29 @@ class WeekReviewHttpTests(ServerTestCase):
         status, _ = self.get("/api/analysis/strength?weeks=5")
         self.assertEqual(status, 400)
 
+    def test_the_block_review_route_serves_the_report_service_windows(self) -> None:
+        # Analyse › Belastung › Rückblick: the Coach tool's block review, 4, 8 or 12 weeks
+        # or since the last test; an empty store leaves every fact unknown.
+        for given, weeks in (
+            ("", 8),
+            ("?window=4", 4),
+            ("?window=8", 8),
+            ("?window=12", 12),
+            ("?window=test", 8),
+        ):
+            with self.subTest(given):
+                status, review = self.get(f"/api/analysis/block-review{given}")
+                self.assertEqual((status, review["weeks"]), (200, weeks))
+                self.assertEqual(review["method"], "block-review-v1")
+                self.assertIsNone(review["last_test"])
+                self.assertIsNone(review["load"]["value"])
+                self.assertEqual(review["compliance"]["planned"], 0)
+        for given in ("5", "x", "test2"):
+            with self.subTest(given):
+                status, error = self.get(f"/api/analysis/block-review?window={given}")
+                self.assertEqual(status, 400)
+                self.assertEqual(error["error"], "Ungültiger Rückblickzeitraum.")
+
     def test_a_longer_trend_period_reads_its_own_span_on_demand(self) -> None:
         # #3839: 91, 182 or 365 days of history shaped like the performance state's;
         # another span is refused.

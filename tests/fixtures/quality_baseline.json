@@ -1040,18 +1040,6 @@
     },
     {
       "tool": "format",
-      "path": "tests/test_guard_private_paths.py",
-      "code": "format",
-      "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
-    },
-    {
-      "tool": "format",
-      "path": "tests/test_http_athlete_get_routes.py",
-      "code": "format",
-      "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
-    },
-    {
-      "tool": "format",
       "path": "tests/test_http_coach_get_routes.py",
       "code": "format",
       "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
@@ -2156,7 +2144,7 @@
     ".agents/skills/pacecraft-navigator/SKILL.md": 215,
     ".agents/skills/pacecraft-orchestrator/SKILL.md": 1921,
     ".agents/skills/pacecraft-ponytail/SKILL.md": 416,
-    ".agents/skills/pacecraft-post-release-actions/SKILL.md": 390,
+    ".agents/skills/pacecraft-post-release-actions/SKILL.md": 386,
     ".agents/skills/pacecraft-post-release-check/SKILL.md": 1215,
     ".agents/skills/pacecraft-pr-merge/SKILL.md": 619,
     ".agents/skills/pacecraft-pr-state/SKILL.md": 465,

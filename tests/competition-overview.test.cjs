@@ -179,6 +179,22 @@ test("a planned unit's fuelling is read once per query and only after the view's
   await tick();
   assert.equal(calls.length, 3, "the retry reads again");
 
+  // #4607: a failed intake read keeps the advice of a performed session; the intake is read again next time.
+  const advice = "sport=ride&environment=outdoor&date=2026-11-19&duration_s=7200";
+  const intakeQuery = "session_id=act_9&date=2026-11-19";
+  replies.push(Promise.resolve({ status: "ready", drinking: {}, carbohydrates: {} }), Promise.reject(new Error("offline")));
+  const performed = views.h("section");
+  views.loadPlannedFuelling(performed, advice, intakeQuery);
+  await tick();
+  await tick();
+  assert.equal(performed.dataset.state, "ready");
+  assert.match(textOf(performed), /Verpflegung/);
+  assert.match(textOf(performed), /Getrunken–/);
+  views.loadPlannedFuelling(views.h("section"), advice, intakeQuery);
+  await tick();
+  assert.equal(calls.filter((path) => path.includes(intakeQuery)).length, 2, "the failed intake is read again");
+  calls.length = 3;
+
   // A read that waited across a logout is dropped unsent.
   state.loadPromise = Promise.resolve();
   let release;
@@ -190,6 +206,65 @@ test("a planned unit's fuelling is read once per query and only after the view's
   release();
   await tick();
   assert.equal(calls.length, 3, "a read from an ended session is not sent");
+});
+
+test("a performed long session reads its advice and its logged intake", async () => {
+  // #4607: the same two reads as the Coach's, the intake of this session beside the advice.
+  const ride = { id: "act_7", sport: "ride", environment: "outdoor", started_at_local: "2026-11-20T08:15:00", moving_duration_s: 7500, elapsed_duration_s: 7500 };
+  assert.deepEqual({ ...rendered.performedFuellingQueries(ride, "2026-11-21") }, {
+    query: "sport=ride&environment=outdoor&date=2026-11-20&duration_s=7500",
+    intakeQuery: "session_id=act_7&date=2026-11-20",
+  });
+  for (const actual of [{ ...ride, moving_duration_s: 3599, elapsed_duration_s: null }, { ...ride, sport: "swim" }, { ...ride, id: "" }]) {
+    assert.equal(rendered.performedFuellingQueries(actual, "2026-11-20"), null);
+  }
+  const plan = {
+    status: "ready",
+    sweat_rate: { l_per_h: 0.8, sessions: 6, similar: true, temperature_c: [8, 12] },
+    drinking: { l_per_h: 0.6, total_l: 1.25, max_l_per_h: 0.8, sodium_g_per_l: [0.5, 0.7] },
+    carbohydrates: { step: "high", low_g: 60, high_g: 120 },
+  };
+  const intake = {
+    duration_s: 7500,
+    during: { entries: 3, carbs_g: 87.5, carbs_g_per_h: 42, ml_per_h: 500 },
+    items: [
+      { side: "before", description: "Haferbrei", carbs_g: 60, volume_ml: null },
+      { side: "during", description: "Gel", carbs_g: 40, volume_ml: null },
+      { side: "during", description: "Sportgetränk", carbs_g: 25, volume_ml: 400 },
+      { side: "after", description: "Riegel", carbs_g: null, volume_ml: null },
+    ],
+  };
+  const block = rendered.performedFuellingBlock(plan, intake).map(textOf).join("|");
+  assert.match(block, /Schweißrate 0,8 l\/h · 6 Einheiten bei 8–12 °C/);
+  assert.match(block, /Empfohlen0,6 l\/h\|?Getrunken0,5 l\/h/);
+  assert.match(block, /Einheit von 2 h 5 min/);
+  assert.match(block, /Empfohlen60–120 g\/hGegessen42 g\/h/);
+  assert.match(block, /Haferbrei · vorher60 g.*Gel40 g.*Sportgetränk · 0,4 l25 g.*Riegel · danach–/);
+  // Nothing logged: the values stay unknown, never 0, and no list of entries.
+  const none = rendered.performedFuellingBlock(plan, { duration_s: 7500, during: { entries: 0, carbs_g: null, carbs_g_per_h: null, ml_per_h: null }, items: [] }).map(textOf).join("|");
+  assert.match(none, /Getrunken–/);
+  assert.match(none, /Gegessen–/);
+  assert.doesNotMatch(none, /Eingetragen/);
+
+  const calls = [];
+  const views = loadPublicScript("plan-views.js", {
+    AppFormat: require("../public/format.js"),
+    document: fakeDocument(),
+    URLSearchParams,
+    state: { sessionGeneration: 1, initialStateLoaded: true, loadPromise: null },
+    DATA_LOAD_TIMEOUT_MS: 15_000,
+    AppApi: { settled: () => Promise.resolve() },
+    api: (path) => { calls.push(path); return Promise.resolve(path.includes("session_id=") ? intake : plan); },
+  });
+  const section = views.h("section");
+  views.loadPlannedFuelling(section, "sport=ride&environment=outdoor&date=2026-11-20&duration_s=7500", "session_id=act_7&date=2026-11-20");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, [
+    "/api/nutrition/session-fuelling?sport=ride&environment=outdoor&date=2026-11-20&duration_s=7500",
+    "/api/nutrition/session-fuelling?session_id=act_7&date=2026-11-20",
+  ]);
+  assert.equal(section.dataset.state, "ready");
+  assert.match(section.children.map(textOf).join("|"), /Getrunken0,5 l\/h/);
 });
 
 test("race plan weather shows the race-day forecast or names what is missing", () => {

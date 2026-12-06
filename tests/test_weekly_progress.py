@@ -220,6 +220,26 @@ class WeeklyProgressTests(unittest.TestCase):
         # Without stored local load there is no fitness, whatever Intervals holds.
         self.assertEqual(self._progress()["ctl"]["status"], "insufficient_data")
 
+    def test_the_progress_names_strength_sessions_without_load(self):
+        rows = [
+            _summary("ride", "2026-09-29", moving_duration_s=3600, training_load=80.0),
+            _summary(
+                "gym",
+                "2026-09-30",
+                sport="strength",
+                elapsed_duration_s=2700,
+                load_gap={"reason": "not_calibrated", "pairs": 7, "required_pairs": 20},
+            ),
+        ]
+        result = self._progress({"days": 28}, rows=rows)
+        coverage = result["strength_load_coverage"]
+        self.assertEqual((coverage["sessions"], coverage["with_load"]), (1, 0))
+        self.assertEqual(coverage["reason_counts"], {"not_calibrated": 1})
+        self.assertEqual(coverage["missing"][0]["pairs"], 7)
+        share = result["unloaded_duration_share"]
+        # 2700 of 6300 s without load.
+        self.assertEqual((share["window"], share["above_threshold"]), (0.429, True))
+
     def test_sport_filter_limits_buckets(self):
         rows = [
             _summary("a", "2026-09-29", sport="ride", moving_duration_s=600),

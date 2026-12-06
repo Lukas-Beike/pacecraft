@@ -1,6 +1,6 @@
 ## 1. Decisions before phase 4
 
-- [ ] 1.1 Record the athlete's decisions on G1, G8, G11, G12, G13, G16, G19, G21, G23, G25 and the remote OpenAI conversation in this design and in #4404
+- [x] 1.1 Record the athlete's decisions on G1, G8, G11, G12, G13, G16, G19, G21, G23, G25 and the remote OpenAI conversation in this design and in #4404
 - [ ] 1.2 Record the orchestrator's decision on dropping `coach_action_proposals` in phase 7
 - [ ] 1.3 Add counts-only diagnostics of archived planned units, plan drafts, stored messages and in-app receipts
 

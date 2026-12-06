@@ -13,6 +13,7 @@ from backend.http_api.nutrition import NutritionPostRoutes
 from backend.http_api.route_table import Access
 from backend.nutrition.models import meal_type_from_hour, normalize_nutrition_entry
 from backend.nutrition.session_fuelling import (
+    first_long_query,
     forecast_temperature,
     read_session_fuelling,
     reattach_entries,
@@ -148,6 +149,65 @@ class SessionFuellingTests(unittest.TestCase):
         )
         self.assertEqual({"generic_l_per_h": [0.4, 0.8]}, generic["drinking"])
         self.assertIsNone(generic["sweat_rate"])
+
+    def test_the_first_long_run_or_ride_of_a_day_names_its_query(self):
+        # #4591: by its start, a unit without one last; short, other-sport and
+        # deleted units never; the minutes count when no seconds are stored.
+        def unit(sport, start=None, **fields):
+            return {
+                "sport": sport,
+                "starts_at_local": start,
+                "environment": "",
+                **fields,
+            }
+
+        early = unit("Run", "2026-11-20T07:00:00", planned_duration_s=3600)
+        late = unit(
+            "Ride", "2026-11-20T16:00:00", environment="outdoor", duration_minutes=180
+        )
+        noise = [
+            unit("Ride", "2026-11-20T05:00:00", planned_duration_s=3599),
+            unit("WeightTraining", "2026-11-20T06:00:00", planned_duration_s=7200),
+            unit(
+                "Ride",
+                "2026-11-20T06:30:00",
+                planned_duration_s=7200,
+                local_deleted=True,
+            ),
+        ]
+        self.assertEqual(
+            {
+                "sport": ["run"],
+                "environment": [""],
+                "date": ["2026-11-20"],
+                "duration_s": ["3600"],
+            },
+            first_long_query([late, *noise, early], "2026-11-20"),
+        )
+        self.assertEqual(
+            {
+                "sport": ["ride"],
+                "environment": ["outdoor"],
+                "date": ["2026-11-20"],
+                "duration_s": ["10800"],
+            },
+            first_long_query(
+                [late, *noise, unit("Ride", planned_duration_s=7200)], "2026-11-20"
+            ),
+        )
+        self.assertIsNone(first_long_query(noise, "2026-11-20"))
+        # A synthetic midnight (a date move or an import stores it) is no start:
+        # it sorts after the unit with a real one, not before it.
+        placeholder = unit("Run", "2026-11-20T00:00:00", planned_duration_s=7200)
+        self.assertEqual(
+            ["ride"],
+            first_long_query([placeholder, late], "2026-11-20")["sport"],
+        )
+        # A start without seconds is a real start and sorts by its time.
+        early = unit("Run", "2026-11-20T07:30", planned_duration_s=7200)
+        self.assertEqual(
+            ["run"], first_long_query([late, early], "2026-11-20")["sport"]
+        )
 
     def test_invalid_queries_are_rejected(self):
         for bad in (
@@ -551,6 +611,29 @@ class SessionIntakeTests(unittest.TestCase):
             self.log(meal_type, "12:00")
         self.log("snack", None)
         self.assertEqual(4, len(self.intake("act_c")["before"]))
+
+    def test_the_report_lists_the_entries_behind_its_sums(self):
+        # #4607: a performed session's card shows what was logged around it.
+        self.store(RIDE)  # 09:15 to 12:25
+        self.log("during_session", "11:00", description="Sportgetränk", volume_ml=400)
+        self.log("pre_session", "08:45", description="Haferbrei", carbs_g=60)
+        self.log("during_session", "10:00", description="Gel", carbs_g=40)
+        self.log("snack", "12:45", description="Riegel", carbs_g=None)
+        items = self.intake("act_a")["items"]
+        self.assertEqual(
+            [
+                ("before", "Haferbrei", 60, None),
+                ("during", "Gel", 40, None),
+                ("during", "Sportgetränk", 25, 400),
+                ("after", "Riegel", None, None),
+            ],
+            [
+                (i["side"], i["description"], i["carbs_g"], i["volume_ml"])
+                for i in items
+            ],
+        )
+        self.store(brief("act_z", "2026-11-14T20:00:00", 3600))
+        self.assertEqual([], self.intake("act_z")["items"])
 
     def test_the_time_decides_during_and_after_whatever_the_meal_type(self):
         self.store(brief("act_c", "2026-11-14T12:31:00", 3000, "run"))

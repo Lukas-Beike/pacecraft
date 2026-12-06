@@ -5,7 +5,7 @@ from __future__ import annotations
 import builtins
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date
 from typing import Any
 
@@ -16,8 +16,10 @@ from backend.calendar.canonical import canonical_planned_workouts
 from backend.canonical.planning_fields import (
     FOCUS_ONLY_KEYS,
     HR_CAP,
+    KEY_SESSION,
     STRENGTH_STRUCTURE,
     STRENGTH_STRUCTURE_VERSIONS,
+    TAGS,
     TEMPLATE_ID,
 )
 from backend.canonical.planning_fields import SESSION_FOCUS_KEYS as FOCUS_KEYS
@@ -27,7 +29,7 @@ from backend.db.remote_links import RemoteLinkRepository
 from backend.db.repositories import TrainingPlanRepository
 from backend.errors import CORRUPT_PLANNING_ERROR, INVALID_PLANNING_DATE_ERROR, AppError
 from backend.planning import calendar as planning_calendar
-from backend.planning import planned_units, workouts
+from backend.planning import plan_checks, planned_units, workouts
 from backend.planning.conflicts import (
     calendar_item_window,
     conflict_names,
@@ -46,8 +48,9 @@ _PLANS = TrainingPlanRepository()
 _LOGGER = logging.getLogger("intervals_coach")
 
 
-# Local keys no provider receives: the classification and the template link.
-_LOCAL_LINK_KEYS = {*FOCUS_ONLY_KEYS, TEMPLATE_ID}
+# Local keys no provider receives: the classification, the key session override
+# (#4580), the template link and the tags (#4590).
+_LOCAL_LINK_KEYS = {*FOCUS_ONLY_KEYS, KEY_SESSION, TEMPLATE_ID, TAGS}
 
 
 def _move_refusal(conflicts: list[dict[str, Any]]) -> AppError:
@@ -61,10 +64,20 @@ def _move_refusal(conflicts: list[dict[str, Any]]) -> AppError:
     return AppError(409, message, reason=open_event_reason(conflicts))
 
 
+# The keys that name or guard a change, or that an update never applies, without
+# changing content.
+_ENVELOPE_KEYS = {
+    "action",
+    "local_id",
+    "expected_payload_hash",
+    "rationale",
+    "plan_id",
+}
+
+
 def _is_focus_only(values: dict[str, Any]) -> bool:
-    return set(values) - {"action"} <= _LOCAL_LINK_KEYS and bool(
-        set(values) & _LOCAL_LINK_KEYS
-    )
+    content = set(values) - _ENVELOPE_KEYS
+    return content <= _LOCAL_LINK_KEYS and bool(content)
 
 
 def _without_unset_focus(
@@ -78,7 +91,8 @@ def _without_unset_focus(
     return {
         key: value
         for key, value in current.items()
-        if key not in {*FOCUS_KEYS, TEMPLATE_ID} or target.get(key, value) is not None
+        if key not in {*FOCUS_KEYS, TEMPLATE_ID, TAGS}
+        or target.get(key, value) is not None
     }
 
 
@@ -89,7 +103,7 @@ def _differs_only_in_focus(restored: dict[str, Any], current: dict[str, Any]) ->
     effective heart-rate cap changes the exported text; the cap's origin alone
     does not (#4523).
     """
-    ignored = {*FOCUS_KEYS, TEMPLATE_ID, "sync_status", "plan_id", "plan_name"}
+    ignored = {*FOCUS_KEYS, TEMPLATE_ID, TAGS, "sync_status", "plan_id", "plan_name"}
 
     def comparable(payload: dict[str, Any]) -> dict[str, Any]:
         result = {key: value for key, value in payload.items() if key not in ignored}
@@ -354,7 +368,7 @@ class PlannedUnitService:
         restored_target = {
             key: value
             for key, value in target.items()
-            if value is not None or key not in {*FOCUS_KEYS, TEMPLATE_ID}
+            if value is not None or key not in {*FOCUS_KEYS, TEMPLATE_ID, TAGS}
         }
         if restore_date:
             suffix = (
@@ -573,6 +587,13 @@ class PlannedUnitService:
             if trained_versions:
                 with_structure_versions(db, payloads)
         return payloads
+
+    def key_units_between(
+        self, start: date, end: date
+    ) -> builtins.list[Mapping[str, Any]]:
+        """The key sessions among the units from ``start`` to ``end``, longest
+        first; each week's longest session is judged among those read."""
+        return plan_checks.key_units(self.list_between(start, end))
 
     def list_for_coach(self, limit: int = 250) -> dict[str, Any]:
         """Return the future local planned units in the Coach calendar shape,

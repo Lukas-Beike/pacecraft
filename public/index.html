@@ -13,7 +13,7 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
   <link rel="stylesheet" href="/styles.css">
-  <title>Pacecraft · AI Coach</title>
+  <title>Pacecraft</title>
   <meta name="apple-mobile-web-app-title" content="Pacecraft">
 </head>
 <body>
@@ -29,6 +29,7 @@
       <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4L4 9M4 5v4h4M4 13a8 8 0 0 0 14.5 4L20 15m0 4v-4h-4"/></symbol>
       <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/></symbol>
       <symbol id="icon-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
+      <symbol id="icon-move" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4M9 15h6m-2-2 2 2-2 2"/></symbol>
       <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13M10 11v6M14 11v6"/></symbol>
     </svg>
     <aside class="desktop-nav" aria-label="Hauptnavigation">
@@ -144,6 +145,7 @@
         <div id="strengthPeriod" hidden></div>
         <section id="strengthAnalysis" class="analysis-history-charts" aria-label="Kraft" hidden></section>
         <section id="analysisLoadCharts" class="analysis-history-charts" aria-label="Belastung und Trainingszeit" hidden></section>
+        <section id="blockReview" class="analysis-chart-card analysis-chart-stack" aria-label="Rückblick" hidden></section>
         <div id="analysisThresholdOffers"></div>
         <section id="currentPerformance" class="analysis-chart-card" aria-label="Aktuelle Werte" hidden></section>
         <section id="performanceEnduranceCharts" class="analysis-history-charts" aria-label="Ausdauer-Score" hidden></section>
@@ -152,7 +154,9 @@
         <section id="performancePredictions" class="analysis-chart-card" aria-label="Laufprognosen" data-analysis-sport="run" hidden></section>
         <section id="runningCriticalSpeed" class="analysis-subchart" aria-label="Critical Speed Laufen" data-analysis-sport="run"></section>
         <section id="cyclingCriticalPower" class="analysis-subchart" aria-label="Critical Power Rad" data-analysis-sport="ride"></section>
+        <div id="runningPaceAtHeartRate" data-analysis-sport="run" data-analysis-empty="true"></div>
         <section id="runningRecurringSessions" class="analysis-chart-card" aria-label="Wiederkehrende Einheiten Laufen" data-analysis-sport="run" data-analysis-empty="true"></section>
+        <section id="runningControlRuns" class="analysis-chart-card" aria-label="Kontrollläufe Laufen" data-analysis-sport="run" data-analysis-empty="true"></section>
         <section id="cyclingRecurringSessions" class="analysis-chart-card" aria-label="Wiederkehrende Einheiten Rad" data-analysis-sport="ride" data-analysis-empty="true"></section>
         <section id="runRecordsCard" class="analysis-chart-card" aria-labelledby="runRecordsTitle" data-analysis-sport="run"><h3 id="runRecordsTitle">Rekorde</h3>
           <section id="runActivityRecords" class="analysis-subchart"></section>
@@ -241,7 +245,9 @@
             <label>Größe (cm)<input name="height_cm" type="number" min="50" max="250" step="0.1"></label>
             <label>Geschlecht<select name="sex"><option value="">Keine Angabe (männlich angenommen)</option><option value="male">Männlich</option><option value="female">Weiblich</option></select></label>
             <label>Geburtsjahr<input name="birth_year" type="number" min="1920" max="2010" step="1" inputmode="numeric"></label>
+            <label>Persönliches Schlafziel (Stunden)<input name="sleep_target_hours" type="number" min="4" max="12" step="0.25" placeholder="Optional, zum Beispiel 8"></label>
             </div>
+            <label>Coaching-Stil<input name="coaching_style" placeholder="Unterstützend, direkt und evidenzbasiert"></label>
             <fieldset class="profile-subsection"><legend>Standort</legend>
               <div class="form-grid">
               <label>Zeitzone<select name="timezone" autocomplete="off"><option value="Europe/Berlin">Europe/Berlin</option><option value="Europe/London">Europe/London</option><option value="Europe/Paris">Europe/Paris</option><option value="Europe/Zurich">Europe/Zurich</option><option value="America/New_York">America/New_York</option><option value="America/Chicago">America/Chicago</option><option value="America/Los_Angeles">America/Los_Angeles</option><option value="Asia/Tokyo">Asia/Tokyo</option><option value="Australia/Sydney">Australia/Sydney</option><option value="UTC">UTC</option></select></label>
@@ -270,7 +276,6 @@
               <label data-threshold-sport="ride">FTP (W)<input data-threshold-field="ftp" type="number" min="50" max="1000" step="1" inputmode="numeric"></label>
               </div>
               <output id="firstThresholdPercent" class="fine-print"></output>
-              <div id="firstThresholdEstimate" class="profile-estimate" hidden><output id="firstThresholdEstimateText"></output><button id="firstThresholdAdopt" type="button" class="push-button">Übernehmen</button></div>
             </fieldset>
             <div id="zoneEditor" class="zone-editor" hidden>
               <div class="form-grid" hidden>
@@ -300,11 +305,6 @@
               <label>Trainingsmodell<select name="training_model"><option value="pyramidal">Pyramidal</option><option value="polarized">Polarisiert</option><option value="threshold">Schwellenbetont</option><option value="sweet_spot">Sweet Spot</option></select></label>
             </fieldset>
             <label>Manuelle Leistungsnotizen<textarea name="performance_notes" rows="3" placeholder="Nur Fakten, die nicht in Garmin oder Wahoo stehen…"></textarea></label>
-          </details>
-          <details class="profile-section collapsible-section">
-            <summary class="collapsible-summary"><span class="collapsible-summary-title">Quellen &amp; Coach</span><span id="profileSourcesSummary" class="collapsible-summary-meta">Noch nicht ausgefüllt</span></summary>
-            <label>Persönliches Schlafziel (Stunden)<input name="sleep_target_hours" type="number" min="4" max="12" step="0.25" placeholder="Optional, zum Beispiel 8"></label>
-            <label>Coaching-Stil<input name="coaching_style" placeholder="Unterstützend, direkt und evidenzbasiert"></label>
           </details>
           <div class="save-bar"><span id="profileDirtyIndicator" class="dirty-indicator" hidden>Ungespeichert</span><button type="submit" class="push-button">Profil speichern</button></div>
         </form>
@@ -768,7 +768,7 @@
   <div id="authLoading" class="auth-loading" aria-live="polite">Trainingsbereich wird gepr&uuml;ft&hellip;</div>
   <dialog id="loginDialog" aria-labelledby="loginTitle">
     <form id="loginForm" method="dialog">
-      <p class="login-brand">Pacecraft · AI Coach</p>
+      <p class="login-brand">Pacecraft</p>
       <h2 id="loginTitle">Anmelden</h2>
       <div class="login-field">
         <label for="loginPassword">Passwort</label>

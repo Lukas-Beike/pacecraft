@@ -55,12 +55,17 @@ _LOCAL_WRITES = {
     "apply_workout_library_plan",
     "assign_activity_equipment",
     "calculate_food_nutrition",
+    "classify_calendar_event",
     "confirm_activity_session",
+    "fill_nutrition_product_gaps",
     "get_sync_job",
     "log_equipment_maintenance",
     "log_nutrition_template",
     "lookup_food",
+    "manage_nutrition_products",
     "manage_training_templates",
+    "merge_activity_sessions",
+    "rename_activity_route",
     "save_activity_feedback",
     "save_body_entry",
     "save_checkin",
@@ -70,6 +75,7 @@ _LOCAL_WRITES = {
     "save_nutrition_product",
     "save_nutrition_template",
     "save_skinfolds",
+    "split_activity_session",
     "update_nutrition_entry",
     "update_training_plan",
 }
@@ -1444,6 +1450,7 @@ _REVIEW_FACTS = {
         "threshold_changes",
         "power_meter_changes",
         "body",
+        "control_runs",
         "energy",
         "tests",
     ),
@@ -1504,6 +1511,7 @@ def _review_reads(bulk: int) -> Any:
             }
         },
         "body_history": {"weight": {"latest_kg": 81.2}, **pad},
+        "control_runs": {"routes": [{"route_id": "r1", "points": []}], **pad},
         "power_profiles": {
             "power_meter_changes": [
                 {"sport": "ride", "date": "2026-08-30"},
@@ -1921,6 +1929,34 @@ class ResultSizeTests(unittest.TestCase):
         self.assertEqual(300, len(facts["diary"]["products"][0]["notes"]))
         self.assertNotIn("z" * 300, json.dumps(facts["last_7_days"]))
 
+    def test_the_meals_pack_of_tomorrow_carries_its_expected_energy(self) -> None:
+        # #4591: tomorrow asks the energy read for tomorrow (its expected part);
+        # a later day still takes today's, a past day its own.
+        energy_days = []
+
+        def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+            if arguments.get("energy"):
+                energy_days.append(arguments["date"])
+                return {"ok": True, "energy": {"expected_total_kcal": 3120}}
+            return {"ok": True, "entries": [], "summaries": []}
+
+        reads: Any = SimpleNamespace(
+            execute=execute,
+            context_sections=lambda sections: (sections, {k: {} for k in sections}),
+        )
+        packs = McpContextPacks(lambda: reads, lambda: _PACK_TODAY)
+        for offset in (1, 2, -3):
+            pack = packs.build(
+                {
+                    "task": "meals",
+                    "date": (_PACK_TODAY + timedelta(days=offset)).isoformat(),
+                }
+            )
+            self.assertEqual(
+                {"expected_total_kcal": 3120}, pack["facts"]["energy"]["energy"]
+            )
+        self.assertEqual(["2026-09-08", "2026-09-07", "2026-09-04"], energy_days)
+
     def test_the_review_and_week_packs_have_every_fact_and_name_a_cut(self) -> None:
         # #4586: a client that composed these reads missed a threshold change in
         # the middle of a block; one pack holds them all, in the budget.
@@ -1982,6 +2018,8 @@ class ResultSizeTests(unittest.TestCase):
             [{"sport": "ride", "date": "2026-08-30"}], facts["power_meter_changes"]
         )
         self.assertEqual(81.2, facts["body"]["weight"]["latest_kg"])
+        self.assertIn({"sections": ["control_runs"]}, reads.calls)
+        self.assertEqual("r1", facts["control_runs"]["routes"][0]["route_id"])
         energy = facts["energy"]["energy"]
         self.assertEqual(
             {"deficit_kcal": 310, "availability_kcal_per_kg_ffm": 38}, energy

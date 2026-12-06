@@ -54,7 +54,9 @@ from backend.db.activity_detail_store import (
     encode_series,
     replace_detail_set,
     save_analysis,
+    stream_channels_for_session,
     stream_export_rows,
+    stream_set_keys,
 )
 from backend.db.canonical_store import WriteOutcome
 from backend.db.schema import initialize_schema
@@ -872,6 +874,92 @@ class ActivityDetailStoreTests(unittest.TestCase):
         )
         self.assertEqual(
             detail_sets_for_session(self.db, "act_2")[0].provider, "garmin"
+        )
+
+    def test_stream_channels_for_session_match_the_first_stream_set_of_the_full_read(
+        self,
+    ):
+        # A session bundling a laps set and two providers' stream sets (#4623).
+        self.add_session("act_2", state="duplicate", merged_into="act_1")
+        self.add_record(GARMIN, "g1", "act_2")
+        self.store(lap_set())
+        self.store(stream_set())
+        graded = dataclasses.replace(
+            stream_set("g1", GARMIN),
+            channels={
+                StreamChannel.TIME_S: (0.0, 1.0, 2.0),
+                StreamChannel.DISTANCE_M: (0.0, 3.0, 6.5),
+                StreamChannel.ALTITUDE_M: (100.0, 100.5, 101.0),
+                StreamChannel.HEART_RATE_BPM: (120.0, 121.0, 122.5),
+            },
+        )
+        self.store(graded)
+        wanted = (StreamChannel.DISTANCE_M, StreamChannel.ALTITUDE_M)
+        full = next(
+            item.detail
+            for item in detail_sets_for_session(self.db, "act_1")
+            if isinstance(item.detail, ActivityStreamSet)
+        )
+        # Garmin's set comes first by provider; its two wanted channels and nothing else.
+        self.assertEqual(
+            stream_channels_for_session(self.db, "act_1", wanted),
+            {channel: full.channels[channel] for channel in wanted},
+        )
+        self.assertEqual(
+            set(stream_channels_for_session(self.db, "act_1", wanted)), set(wanted)
+        )
+        # A wanted channel the first set lacks stays out; the set is still the first one.
+        self.assertEqual(
+            stream_channels_for_session(
+                self.db, "act_1", (StreamChannel.POWER_W, StreamChannel.DISTANCE_M)
+            ),
+            {StreamChannel.DISTANCE_M: full.channels[StreamChannel.DISTANCE_M]},
+        )
+        # A session without a stream set, and an unknown one, read nothing.
+        self.assertEqual(stream_channels_for_session(self.db, "act_9", wanted), {})
+        # Hidden sessions read nothing, as in the full read.
+        self.db.execute(
+            "UPDATE activity_sessions SET state = 'deleted' WHERE activity_id = 'act_1'"
+        )
+        self.assertEqual(stream_channels_for_session(self.db, "act_1", wanted), {})
+
+    def test_stream_set_keys_follow_the_stored_streams_and_nothing_else(self):
+        # Headers only; ordered like the stream read; a changed set changes its hash (#4623).
+        self.add_session("act_2", state="duplicate", merged_into="act_1")
+        self.add_record(GARMIN, "g1", "act_2")
+        self.assertEqual(stream_set_keys(self.db, "act_1"), ())
+        self.store(lap_set())
+        self.assertEqual(stream_set_keys(self.db, "act_1"), ())
+        self.store(stream_set())
+        self.store(stream_set("g1", GARMIN))
+        first = stream_set_keys(self.db, "act_1")
+        self.assertEqual(
+            [key[:2] for key in first], [("garmin", "g1"), ("intervals", "i1")]
+        )
+        self.assertTrue(all(len(key[2]) == 64 for key in first))
+        self.assertEqual(stream_set_keys(self.db, "act_1"), first)
+        # Another content for the same record: its hash moves, the other's does not.
+        self.store(stream_set(power=(101.0, None, 125.0)))
+        second = stream_set_keys(self.db, "act_1")
+        self.assertEqual(second[0], first[0])
+        self.assertNotEqual(second[1][2], first[1][2])
+        # A hidden session has no keys.
+        self.db.execute(
+            "UPDATE activity_sessions SET state = 'deleted' WHERE activity_id = 'act_1'"
+        )
+        self.assertEqual(stream_set_keys(self.db, "act_1"), ())
+
+    def test_stream_channels_for_session_rebuild_a_set_without_a_wanted_channel_in_full(
+        self,
+    ):
+        # Only power and heart rate stored: the narrow read cannot build a set from
+        # time_s alone, so the full rebuild answers, with no wanted channel (#4623).
+        self.store(stream_set())
+        self.assertEqual(
+            stream_channels_for_session(
+                self.db, "act_1", (StreamChannel.DISTANCE_M, StreamChannel.ALTITUDE_M)
+            ),
+            {},
         )
 
     def test_tombstoned_records_and_sessions_hide_details_without_deleting(self):

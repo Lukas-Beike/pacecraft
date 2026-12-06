@@ -119,7 +119,7 @@ test("weekly chart averages observed days independently and preserves empty week
 const BALANCE = ["NUTRITION_WEEK_MACROS", "nutritionStatTile", "nutritionMacroCard", "nutritionGoalText", "nutritionBalanceCard", "nutritionPeriodText", "nutritionDayLabel", "nutritionWeekShown", "nutritionWeekValue", "nutritionChartSeries", "nutritionChartBalance", "nutritionRowLabel", "nutritionChartDayRow"];
 
 // #3704: the Bilanz card's hero is the mean balance per day, coloured by its distance to the goal.
-test("the Bilanz and Makros cards: hero by goal distance, three tiles, no empty Zucker or Salz tile", () => {
+test("the Bilanz and Makros cards: hero by goal distance, three tiles, no empty Zucker, Ballaststoffe or Salz tile", () => {
   const markValueMissing = (node, text = "nicht erfasst") => { node.textContent = text; node.missing = true; return node; };
   const setValueWithUnit = (node, text) => { node.textContent = text; };
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
@@ -129,7 +129,7 @@ test("the Bilanz and Makros cards: hero by goal distance, three tiles, no empty 
     AppFormat: { number: (value) => Math.round(value).toLocaleString("de-DE") }, formatWhole: (value) => String(value),
     verlaufPeriod: verlauf.verlaufPeriod, verlaufHead: verlauf.verlaufHead, verlaufGoalDistance: verlauf.verlaufGoalDistance,
   });
-  const averages = (days) => ({ intake_kcal: { value: 2200, days }, expenditure_kcal: { value: 2500, days }, carbs_g: { value: 250, days }, protein_g: { value: 120, days }, fat_g: { value: 70, days }, sugar_g: { value: null, days: 0 }, salt_g: { value: 5.5, days: 3 } });
+  const averages = (days) => ({ intake_kcal: { value: 2200, days }, expenditure_kcal: { value: 2500, days }, carbs_g: { value: 250, days }, protein_g: { value: 120, days }, fat_g: { value: 70, days }, sugar_g: { value: null, days: 0 }, fiber_g: { value: 28.4, days: 2 }, salt_g: { value: 5.5, days: 3 } });
   const week = (balance, paired) => ({ days: Array(28).fill({ date: "2026-01-01" }), start_date: "2026-10-22", end_date: "2026-11-18", balance_kcal: balance, balance_days: paired, averages: averages(paired), expenditure_source: "own" });
   const lose = { goal: "lose", goal_kcal: 300 };
   // −8,400 over 28 days is −300 a day: the goal itself, "near".
@@ -149,11 +149,15 @@ test("the Bilanz and Makros cards: hero by goal distance, three tiles, no empty 
   assert.equal(textOf(free.children[1]), "-200 kcalØ pro Tag");
   assert.match(textOf(free.children[0]), /Bilanz an 3 von 28 Tagen$/);
   assert.equal(ctx.nutritionBalanceCard(week(null, 0), lose).children[1].children[0].missing, true);
-  // Zucker and Salz show only when logged on any day of the period: no empty tile.
+  // Zucker, Ballaststoffe and Salz show only when logged on any day of the period: no empty tile.
   const macros = ctx.nutritionMacroCard(week(-8400, 28));
   assert.equal(textOf(macros.children[0]), "Makros4 Wochen · Ø pro Tag");
-  assert.deepEqual(macros.children[1].children.map((tile) => textOf(tile.children[0])), ["Kohlenhydrate", "Protein", "Fett", "Salz"]);
+  assert.deepEqual(macros.children[1].children.map((tile) => textOf(tile.children[0])), ["Kohlenhydrate", "Protein", "Fett", "Ballaststoffe", "Salz"]);
   assert.equal(macros.children[1].children.some((tile) => tile.children[1].missing), false);
+  // A cached period without a fibre average (an older payload) shows no tile and does not throw.
+  const { fiber_g: _fiber, ...older } = week(-8400, 28).averages;
+  const olderTiles = ctx.nutritionMacroCard({ ...week(-8400, 28), averages: older }).children[1].children;
+  assert.deepEqual(olderTiles.map((tile) => textOf(tile.children[0])), ["Kohlenhydrate", "Protein", "Fett", "Salz"]);
   // A Tagesverlauf row: its two bars and the balance on the right, coloured by the goal distance.
   const day = { date: "2026-10-22", intake_kcal: 2000, expenditure_kcal: 2300, balance_kcal: -300 };
   const row = ctx.nutritionChartDayRow(day, 2300, lose);
@@ -161,6 +165,19 @@ test("the Bilanz and Makros cards: hero by goal distance, three tiles, no empty 
   assert.equal(row.children[2].dataset.goalDistance, "near");
   assert.equal(textOf(row.children[2]), "-300");
   assert.deepEqual(ctx.nutritionChartDayRow({ ...day, balance_kcal: null }, 2300, lose).children[2].dataset, {});
+  // #4580: a period is compared with its own aim (`aim_kcal`, the 28 days' effective mean), and a day of
+  // today's week with its own deficit: a protected day (0) that met its target is "near", not "mid".
+  const scheduled = { ...lose, aim_kcal: 100, day_aims: { "2026-10-22": 0 } };
+  const aimed = ctx.nutritionBalanceCard(week(-8400, 28), scheduled).children[1];
+  assert.equal(aimed.dataset.goalDistance, "mid");
+  assert.equal(textOf(aimed), "-300 kcalØ pro TagZiel −100");
+  const rest = { ...day, balance_kcal: 0 };
+  assert.equal(ctx.nutritionChartDayRow(rest, 2300, scheduled).children[2].dataset.goalDistance, "near");
+  assert.equal(ctx.nutritionChartDayRow(rest, 2300, lose).children[2].dataset.goalDistance, "mid");
+  // A day outside the schedule keeps the set goal; a week row (no date) takes the period's aim.
+  assert.equal(ctx.nutritionChartDayRow({ ...rest, date: "2026-10-01" }, 2300, scheduled).children[2].dataset.goalDistance, "mid");
+  assert.equal(ctx.nutritionChartBalance(-300, scheduled).dataset.goalDistance, "mid");
+  assert.equal(ctx.nutritionChartBalance(-300, lose).dataset.goalDistance, "near");
 });
 
 // #3852: the energy read follows every change of the day's entries the read consumes, not only kcal.

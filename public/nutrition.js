@@ -318,15 +318,15 @@ function appendNutritionTotals(totals, day) {
   totals.append(nutritionMinorLine(day, hasEntries));
 }
 
-// Zucker and Salz as one slim line (#4300); each value keeps its own "nicht erfasst", and "unvollständig" stands
-// once on the right when either value is only a partial sum.
+// Zucker, Ballaststoffe and Salz as one slim line (#4300); each value keeps its own "nicht erfasst", and "unvollständig" stands
+// once on the right when any value is only a partial sum.
 function nutritionMinorLine(day, hasEntries) {
   const line = h("div", "nutrition-minor-line");
   let partial = false;
-  for (const [label, key] of [["Zucker", "sugar_g"], ["Salz", "salt_g"]]) {
+  for (const [index, [label, key]] of [["Zucker", "sugar_g"], ["Ballaststoffe", "fiber_g"], ["Salz", "salt_g"]].entries()) {
     const read = nutritionTotalValue(key, "g", day, hasEntries);
     partial ||= read.partial;
-    line.append(h("span", null, `${key === "salt_g" ? " · " : ""}${label} `, read.value));
+    line.append(h("span", null, `${index ? " · " : ""}${label} `, read.value));
   }
   if (partial) line.append(h("span", "nutrition-minor-partial", "unvollständig"));
   return line;
@@ -460,9 +460,10 @@ function nutritionChartSeries(day, [key, label, kind], scale) {
     track, h("span", null, amountText, coverage ? [h("br"), h("small", null, coverage)] : null));
 }
 
-// The day's balance, coloured by its distance to the energy goal (#3704).
-function nutritionChartBalance(balance, goal) {
-  const distance = verlaufGoalDistance(balance, goal);
+// The day's balance, coloured by its distance to the energy goal (#3704); a day of today's week
+// is compared with its own deficit (#4580).
+function nutritionChartBalance(balance, goal, date = null) {
+  const distance = verlaufGoalDistance(balance, goal, date);
   const text = balance == null ? "keine Daten" : nutritionWeekValue(balance, "kcal", true);
   return h("span", { className: "nutrition-week-chart-balance", "aria-label": `Bilanz: ${text}`, dataset: distance ? { goalDistance: distance } : {} },
     balance == null ? "–" : nutritionWeekValue(balance, "", true));
@@ -488,10 +489,10 @@ function nutritionChartDayRow(day, scale, goal = null) {
     ...[["intake_kcal", "Aufnahme", "intake"], ["expenditure_kcal", "Verbrauch", "expenditure"]].map((series) => nutritionChartSeries(day, series, scale)));
   return h("div", "nutrition-week-chart-day",
     h("strong", { "aria-label": (day.end_date && `${nutritionExpenditureDate(day.date)} bis ${nutritionExpenditureDate(day.end_date)}`) || null }, nutritionRowLabel(day)),
-    bars, nutritionChartBalance(day.balance_kcal, goal));
+    bars, nutritionChartBalance(day.balance_kcal, goal, day.end_date ? null : day.date));
 }
 
-const NUTRITION_WEEK_MACROS = [["Kohlenhydrate", "carbs_g"], ["Protein", "protein_g"], ["Fett", "fat_g"], ["Zucker", "sugar_g"], ["Salz", "salt_g"]];
+const NUTRITION_WEEK_MACROS = [["Kohlenhydrate", "carbs_g"], ["Protein", "protein_g"], ["Fett", "fat_g"], ["Zucker", "sugar_g"], ["Ballaststoffe", "fiber_g"], ["Salz", "salt_g"]];
 
 // One stat tile of Verlauf's cards: label, value, a small line; a missing value says so.
 function nutritionStatTile(label, value, unit, note, signed = false) {
@@ -500,19 +501,20 @@ function nutritionStatTile(label, value, unit, note, signed = false) {
   return h("div", "stat-tile", h("span", null, label), number, note ? h("small", null, note) : null);
 }
 
-// "Makros" as tiles; Zucker and Salz only when logged on any day of the period (#3704).
+// "Makros" as tiles; Zucker, Ballaststoffe and Salz only when logged on any day of the period (#3704).
 function nutritionMacroCard(week) {
   const tiles = NUTRITION_WEEK_MACROS
-    .filter(([, key]) => !["sugar_g", "salt_g"].includes(key) || week.averages[key].days > 0)
+    .filter(([, key]) => !["sugar_g", "fiber_g", "salt_g"].includes(key) || week.averages[key]?.days > 0)
     .map(([label, key]) => nutritionStatTile(label, week.averages[key].value, "g", `an ${week.averages[key].days} von ${week.days.length} Tagen`));
   return h("section", { className: "analysis-chart-card", dataset: { verlaufCard: "macros" } }, verlaufHead("Makros", `${verlaufPeriod().label} · Ø pro Tag`), h("div", "stat-tiles", tiles));
 }
 
 // The goal as a balance per day: "Ziel −300" for a deficit, "Ziel +300" for a surplus, "Ziel 0" to hold.
+// A period shows its own aim (`aim_kcal`, from its fit scale, #4580), else the set goal.
 function nutritionGoalText(goal) {
   if (!goal) return null;
   if (goal.goal === "hold") return "Ziel 0";
-  return `Ziel ${goal.goal === "build" ? "+" : "−"}${formatWhole(goal.goal_kcal)}`;
+  return `Ziel ${goal.goal === "build" ? "+" : "−"}${formatWhole(goal.aim_kcal ?? goal.goal_kcal)}`;
 }
 
 // "Bilanz": the mean balance per day as the hero, coloured by its distance to the goal (#3606),
@@ -537,7 +539,9 @@ function nutritionBalanceCard(week, goal) {
 
 // The parts that depend on the energy goal, drawn again when the read that holds it arrives.
 function renderNutritionGoalParts(week) {
-  const goal = energyRead?.goal || null;
+  // The period's aim and, for the 28 days, each day of today's week's own deficit come from its fit scale (#4580).
+  const fit = energyRead?.fit_scale?.[verlaufPeriod().key];
+  const goal = energyRead?.goal ? { ...energyRead.goal, aim_kcal: fit?.goal_aim_kcal, day_aims: fit?.goal_days } : null;
   document.querySelector("#nutritionWeekBalance").replaceChildren(nutritionBalanceCard(week, goal));
   const chartDays = nutritionChartDays(week.days);
   const scale = Math.max(1, ...chartDays.flatMap((day) => [day.intake_kcal, day.expenditure_kcal].filter((value) => Number.isFinite(value) && value >= 0)));

@@ -761,6 +761,53 @@ class PlannedUnitServiceTests(unittest.TestCase):
         planned, _history, _revision = self.state()
         self.assertEqual(planned[0]["sync_state"], "local")
 
+    def test_tags_are_set_cleared_undone_and_stay_local(self):
+        self.service.create(self.workout())
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "UPDATE planned_units SET sync_state='synced', sync_dirty=0 "
+                "WHERE local_id=?",
+                (str(self.id),),
+            )
+        before_hash = planned_units.planned_unit_payload_hash(
+            json.loads(self.state()[0][0]["payload"])
+        )
+
+        self.service.update(str(self.id), {"tags": [" control_run ", "control_run"]})
+
+        planned, _history, _revision = self.state()
+        payload = json.loads(planned[0]["payload"])
+        self.assertEqual(["control_run"], payload["tags"])
+        # A tag is local: the sync state and the exported hash stay.
+        self.assertEqual(
+            (planned[0]["sync_state"], planned[0]["sync_dirty"]), ("synced", 0)
+        )
+        self.assertEqual(before_hash, planned_units.planned_unit_payload_hash(payload))
+        with self.manager.reader() as db:
+            current = db.execute(
+                "SELECT * FROM planned_units WHERE local_id=?", (str(self.id),)
+            ).fetchone()
+            row = db.execute(
+                "SELECT * FROM change_history ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+        target, _ = ChangeHistoryService.target(dict(row))
+        self.assertEqual({"tags": None}, target)
+        with self.manager.unit_of_work() as db:
+            self.service.restore_in_transaction(
+                db, str(self.id), dict(current), target, "undo"
+            )
+        self.assertNotIn("tags", json.loads(self.state()[0][0]["payload"]))
+
+        self.service.update(str(self.id), {"tags": ["control_run"]})
+        self.service.update(str(self.id), {"tags": []})
+        self.assertNotIn("tags", json.loads(self.state()[0][0]["payload"]))
+        self.service.update(str(self.id), {"tags": ["control_run"]})
+        self.service.update(str(self.id), {"tags": None})
+        self.assertNotIn("tags", json.loads(self.state()[0][0]["payload"]))
+        for invalid in ("control_run", [1], [""], ["x" * 41], ["a"] * 11):
+            with self.subTest(invalid=invalid), self.assertRaises(AppError):
+                self.service.update(str(self.id), {"tags": invalid})
+
     def test_an_edited_adaptive_replacement_is_coach_content_again(self):
         # Only the untouched generic replacement is exempt from the template
         # rule; once the Coach changes it, the rule applies (#2379).
@@ -773,6 +820,62 @@ class PlannedUnitServiceTests(unittest.TestCase):
         )
         planned, _history, _revision = self.state()
         self.assertEqual(json.loads(planned[0]["payload"])["source"], "coach")
+
+    def test_the_key_session_override_is_local_recorded_and_undoable(self):
+        # #4580: yes or no is stored in the unit; null leaves it to the app's rule.
+        self.service.create(self.workout())
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "UPDATE planned_units SET sync_state='synced', sync_dirty=0 "
+                "WHERE local_id=?",
+                (str(self.id),),
+            )
+
+        self.service.update(str(self.id), {"key_session": False})
+        planned, _history, _revision = self.state()
+        self.assertIs(json.loads(planned[0]["payload"])["key_session"], False)
+        # No provider holds it, so the unit stays synced.
+        self.assertEqual(
+            (planned[0]["sync_state"], planned[0]["sync_dirty"]), ("synced", 0)
+        )
+        with self.manager.reader() as db:
+            current = db.execute(
+                "SELECT * FROM planned_units WHERE local_id=?", (str(self.id),)
+            ).fetchone()
+            row = db.execute(
+                "SELECT * FROM change_history ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+        target, _ = ChangeHistoryService.target(dict(row))
+        self.assertEqual({"key_session": None}, target)
+        with self.manager.unit_of_work() as db:
+            self.service.restore_in_transaction(
+                db, str(self.id), dict(current), target, "undo"
+            )
+        planned, _history, _revision = self.state()
+        self.assertNotIn("key_session", json.loads(planned[0]["payload"]))
+        self.assertEqual(planned[0]["sync_dirty"], 0)
+
+        self.service.update(str(self.id), {"key_session": True})
+        self.service.update(str(self.id), {"key_session": None})
+        planned, _history, _revision = self.state()
+        self.assertNotIn("key_session", json.loads(planned[0]["payload"]))
+        for bad in ("yes", 1):
+            with self.assertRaises(AppError):
+                self.service.update(str(self.id), {"key_session": bad})
+        with self.assertRaises(AppError):
+            self.service.update(
+                str(self.id), {"sport": "strength", "key_session": True}
+            )
+
+    def test_key_units_follow_the_rule_and_the_override(self):
+        self.service.create(self.workout(session_focus="vo2max"))
+        week = (date(2026, 9, 21), date(2026, 9, 27))
+        self.assertEqual(
+            ["Äußerst lockerer Lauf"],
+            [unit["name"] for unit in self.service.key_units_between(*week)],
+        )
+        self.service.update(str(self.id), {"key_session": False})
+        self.assertEqual([], self.service.key_units_between(*week))
 
     def test_undoing_a_focus_edit_keeps_the_sync_state(self):
         self.service.create(self.workout())

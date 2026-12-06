@@ -150,6 +150,22 @@ class NutritionHttpApiTests(unittest.TestCase):
         reader.assert_called_once_with({"sport": ["ride"], "duration_s": ["7200"]})
         self.handler.send_json.assert_called_once_with(200, {"status": "not_long"})
 
+    def test_session_fuelling_route_reads_the_intake_of_a_past_session(self):
+        # #4607: the card of a performed session asks for the advice and for this.
+        path = "/api/nutrition/session-fuelling?session_id=act_7&date=2026-09-20"
+        reader = Mock()
+        routes = NutritionGetRoutes(
+            lambda: self.diary_service,
+            lambda: self.meal_library_service,
+            self.local_now,
+            session_fuelling=reader,
+        )
+        self.diary_service.session_intake.return_value = {"session_id": "act_7"}
+        self.assertTrue(dispatch_route(routes, self.handler, path))
+        self.diary_service.session_intake.assert_called_once_with("act_7", "2026-09-20")
+        reader.assert_not_called()
+        self.handler.send_json.assert_called_once_with(200, {"session_id": "act_7"})
+
     def test_day_reference_failure_preserves_diary(self) -> None:
         self.handler.path = "/api/nutrition/day?date=2026-09-24"
         self.diary_service.sync_status.get_day_summary.return_value = {

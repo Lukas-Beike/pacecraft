@@ -27,7 +27,7 @@ The system SHALL persist the known profile fields with normalized bounded text, 
 
 #### Scenario: Retired weekly plan
 - **WHEN** a stored profile, or a database restored from an older backup, still carries the retired `weekly_plan` field
-- **THEN** profile reads and saves ignore it, and a one-time versioned stage of the canonical backfill worker deletes that one key from the stored profile (status only in diagnostics); a restored older backup runs the stage again.
+- **THEN** profile reads and saves ignore it, and the next profile save stores the profile without it (#4639).
 
 #### Scenario: Default values
 - **WHEN** no profile is stored
@@ -57,7 +57,6 @@ Evidence:
 - `backend/athlete/profile.py:ProfileService.get_from_db`
 - `backend/athlete/profile.py:timezone_name`
 - `backend/performance/local_tss.py:trimp_sex`
-- `backend/sync/profile_weekly_plan_removal.py`
 - `tests/test_athlete_clock.py:test_invalid_profile_timezone_uses_existing_default`
 - `tests/test_athlete_clock.py:test_local_date_advances_across_dst_midnight`
 - `tests/test_athlete_clock.py:test_local_date_is_stable_across_utc_midnight`
@@ -76,7 +75,6 @@ Evidence:
 - `tests/test_characterization_recovery.py:test_sleep_target_bounds_and_falsy_zero_target`
 - `tests/test_local_date.py:test_iso_date_prefix_parses_dates_timestamps_and_legacy_values`
 - `tests/test_local_tss.py:test_unknown_sex_takes_the_assumed_male_constants`
-- `tests/test_profile_weekly_plan_removal.py`
 
 ### Requirement: AP2 Partial profile edits and optimistic Coach conflicts
 The system SHALL preserve unsubmitted profile fields on the profile patch API and require exact expected field values for a Coach batch, with atomic rejection of stale or invalid batches.
@@ -480,11 +478,17 @@ Evidence:
 Backup/restore of local zones has no dedicated test.
 
 ### Requirement: Zones and thresholds on one page per sport
-Profil SHALL order its closed sections Person, Ziele & Woche, Zonen & Schwellen, Training, Quellen & Coach. Zonen & Schwellen SHALL show one page per sport with LT1 and LT2 on top and every zone kind of the sport below, each with its source and a "Bearbeiten" that opens the editor prefilled with the values in effect today; saving stores local values only.
+Profil SHALL order its closed sections Person, Ziele & Woche, Zonen & Schwellen, Training; the former section Quellen & Coach is dissolved, so Person holds the Schlafziel and the Coaching-Stil (same fields, same save, #4649). Zonen & Schwellen SHALL show one page per sport with LT1 and LT2 on top and every zone kind of the sport below, each with its source and a "Bearbeiten" that opens the editor prefilled with the values in effect today; saving stores local values only.
 
 #### Scenario: Thresholds
 - **WHEN** the athlete opens a sport's page
 - **THEN** the rows "Aerob (LT1)" and "Anaerob (LT2)" ("Anaerob (LT2) / FTP" for cycling) show the power or pace and the heart rate, LT2 from the current performance values with the date they apply from, LT1 from the performance thresholds; a small yellow "i" on each row opens its origin (LT2's provider, per value when they differ; LT1's "gemessen", "aus der Herzfrequenzvariabilität", "aus eigenen Einheiten" or "Standardwert" per value), and the box offers "Bearbeiten"; a missing value shows "—".
+
+#### Scenario: Aus Einheiten schätzen (#4518)
+- **WHEN** Zonen & Schwellen shows a sport's thresholds
+- **THEN** under the grid "Aus Einheiten schätzen" holds one switch "6 Wochen", "8 Wochen" (default) and "12 Wochen" for every method, then the list "Aerob (LT1)" and the list "Anaerob (LT2)" read from `GET /api/thresholds/estimates?weeks=`: run LT1 DFA-α1 0,75, the last good step test and the pace of steady runs at the LT1 heart rate; ride LT1 the power of steady rides at it; run LT2 Garmin, DFA-α1 0,5, critical speed and the last good step test; ride LT2 Garmin and critical power; each row shows the method, its quality chip or the reason of an unknown value, "gilt" when its value is in effect, its values and its basis (runs, best efforts or test with their days, "vom" for Garmin)
+- **WHEN** the athlete taps "Übernehmen" on a row that is not in effect
+- **THEN** its values go through the existing adoption with `window_weeks`, which checks the shown value against the estimate of that window, with the confirmations, the threshold receipt and its undo; the steady sessions have no "Übernehmen", and changing the window reads the rows again.
 
 #### Scenario: Notes from the recordings and the cited range (#3920)
 - **WHEN** the FTP in effect exceeds the best 20-minute power of the last 90 days, or the run threshold pace is faster than the best 5 km pace of the same window
@@ -507,7 +511,7 @@ Profil SHALL order its closed sections Person, Ziele & Woche, Zonen & Schwellen,
 
 #### Scenario: Schwellen editor (#4524)
 - **WHEN** the athlete taps "Bearbeiten" on the thresholds of a sport
-- **THEN** the Schwellen editor opens there, prefilled with the values in effect: run LT1 HR, LT2 HR and LT2 pace (min/km, with the run LT1's estimate to adopt), ride LT1 HR, LT2 HR and FTP; its edits mark the profile unsaved, the profile save sends the changed ones as `thresholds` and stores them from today in one transaction with the profile, and the editor closes; a refused value keeps it open with the error. Quellen & Coach no longer holds the LT1.
+- **THEN** the Schwellen editor opens there, prefilled with the values in effect: run LT1 HR, LT2 HR and LT2 pace (min/km), ride LT1 HR, LT2 HR and FTP; its edits mark the profile unsaved, the profile save sends the changed ones as `thresholds` and stores them from today in one transaction with the profile, and the editor closes; a refused value keeps it open with the error. No profile section holds the first LT1 field any more.
 
 #### Scenario: Threshold receipt (#4524)
 - **WHEN** the save changed thresholds
@@ -521,7 +525,11 @@ Profil SHALL order its closed sections Person, Ziele & Woche, Zonen & Schwellen,
 - **WHEN** the athlete opens Profil, also with a stale-threshold warning
 - **THEN** every section starts closed.
 
-Evidence: `public/settings.js::renderZoneOverview`, `public/settings.js::openZoneEditor`, `public/settings.js::renderZoneWarnings`, `public/settings.js::thresholdRows`, `public/performance-view.js::withFirstThresholds`, `public/index.html`; `tests/zone-overview.test.cjs`, `tests/analysis-presentation.test.cjs`, `e2e/zones-thresholds.spec.js`. Added evidence (#4524): `backend/athlete/threshold_change.py:ThresholdChange`, `public/settings.js::openThresholdEditor`, `public/settings.js::thresholdChanges`, `public/settings.js::showZoneReceipt`; `tests/test_threshold_change.py:test_own_percent_zones_follow_and_the_receipt_reads_as_approved`, `tests/test_threshold_change.py:test_each_heart_rate_zone_kind_moves_or_stays_by_its_rule`, `tests/test_threshold_change.py:test_taking_the_preview_over_joins_one_undo_with_the_threshold`, `tests/test_threshold_change.py:test_an_own_indoor_bpm_set_gets_a_preview_and_one_undo`, `tests/zone-overview.test.cjs`, `e2e/first-threshold-gps.spec.js`. Added evidence (#4525): `backend/athlete/threshold_change.py:ThresholdChange.pending_previews`, `backend/http_api/athlete_get.py:AthleteGetRoutes._zones`, `public/settings.js::thresholdPreviewBox`, `public/settings.js::zonePreviewLine`; `tests/test_mcp_writes.py:McpWriteTests.test_a_kept_zone_preview_waits_in_zonen_und_schwellen_until_taken_over`.
+#### Scenario: Schlafziel and Coaching-Stil in Person (#4649)
+- **WHEN** the athlete opens Person
+- **THEN** it shows "Persönliches Schlafziel (Stunden)" (`sleep_target_hours`) and "Coaching-Stil" (`coaching_style`) beside the other personal fields, its one-line summary names a set Schlafziel and Coaching-Stil, and `PUT /api/profile` sends both exactly as before; no section "Quellen & Coach" exists.
+
+Evidence: `public/settings.js::renderZoneOverview`, `public/settings.js::openZoneEditor`, `public/settings.js::renderZoneWarnings`, `public/settings.js::thresholdRows`, `public/performance-view.js::withFirstThresholds`, `public/index.html`; `tests/zone-overview.test.cjs`, `tests/analysis-presentation.test.cjs`, `e2e/zones-thresholds.spec.js`. Added evidence (#4524): `backend/athlete/threshold_change.py:ThresholdChange`, `public/settings.js::openThresholdEditor`, `public/settings.js::thresholdChanges`, `public/settings.js::showZoneReceipt`; `tests/test_threshold_change.py:test_own_percent_zones_follow_and_the_receipt_reads_as_approved`, `tests/test_threshold_change.py:test_each_heart_rate_zone_kind_moves_or_stays_by_its_rule`, `tests/test_threshold_change.py:test_taking_the_preview_over_joins_one_undo_with_the_threshold`, `tests/test_threshold_change.py:test_an_own_indoor_bpm_set_gets_a_preview_and_one_undo`, `tests/zone-overview.test.cjs`, `e2e/first-threshold-gps.spec.js`. Added evidence (#4525): `backend/athlete/threshold_change.py:ThresholdChange.pending_previews`, `backend/http_api/athlete_get.py:AthleteGetRoutes._zones`, `public/settings.js::thresholdPreviewBox`, `public/settings.js::zonePreviewLine`; `tests/test_mcp_writes.py:McpWriteTests.test_a_kept_zone_preview_waits_in_zonen_und_schwellen_until_taken_over`. Added evidence (#4649): `public/views.js::profileSummaries`; `tests/settings-hub.test.cjs`, `e2e/settings-hub.spec.js`. Added evidence (#4518): `backend/performance/threshold_estimates.py:ThresholdEstimates.read`, `backend/http_api/threshold_estimates_get.py:ThresholdEstimatesGetRoutes`, `public/settings.js::thresholdEstimateArea`, `public/settings.js::thresholdEstimateRow`; `tests/test_second_threshold_estimate.py:ThresholdEstimatesTests`, `tests/test_second_threshold_estimate.py:AdoptTests.test_the_shown_value_is_checked_against_the_window_it_was_shown_for`, `tests/test_first_threshold_estimate.py:AdoptFlowTests.test_an_adoption_checks_the_estimate_of_the_window_it_was_shown_for`, `tests/test_step_test.py:test_the_step_tests_of_a_window_are_the_paired_runs_oldest_first`, `tests/lt2-sources.test.cjs`, `e2e/lt2-sources.spec.js`.
 
 ### Requirement: Coach body entries
 
@@ -587,7 +595,7 @@ A profile save SHALL send only the fields whose text differs from the values the
 - **WHEN** a cached client, the Coach or an undo of an older profile change writes the whole profile
 - **THEN** the stored LT1 fields of the profile stay as they are, whatever the payload holds; only a changed `first_threshold_hr` or origin in a PATCH becomes a dated run LT1 (through the threshold change use case, #4524), and its response may add `first_threshold_hint`; the form sends `thresholds` instead and its response adds `threshold_receipt`; the undo of an older profile change whose LT1 differs from the profile's own puts that LT1 back as the run LT1 from today, unchecked
 
-Evidence: `public/settings.js::determineChangedProfileFields`; `public/settings.js::profileSaveConfirmed`; `public/settings.js::adoptFirstThreshold`; `public/index.html` (profile form). Tests: `tests/frontend-write-safety.test.cjs::profile save sends only the fields the athlete edited`; `tests/frontend-write-safety.test.cjs::a profile save sends no Garmin export and reports its own failure`; `e2e/body-analysis.spec.js::the profile holds no weight or body fat and Körper still enters both`; `tests/first-threshold-estimate.test.cjs::the form is clean again when the adopted value was its only edit`; `backend/athlete/profile.py:ProfileService.patch`; `tests/test_first_threshold_estimate.py:test_no_profile_save_or_restore_rewrites_the_first_threshold`; `tests/test_first_threshold_estimate.py:test_the_profile_put_route_stores_the_run_lt1_from_today`.
+Evidence: `public/settings.js::determineChangedProfileFields`; `public/settings.js::profileSaveConfirmed`; `public/settings.js::adoptFirstThresholdPercent`; `public/index.html` (profile form). Tests: `tests/frontend-write-safety.test.cjs::profile save sends only the fields the athlete edited`; `tests/frontend-write-safety.test.cjs::a profile save sends no Garmin export and reports its own failure`; `e2e/body-analysis.spec.js::the profile holds no weight or body fat and Körper still enters both`; `tests/first-threshold-estimate.test.cjs::the form is clean again when the adopted value was its only edit`; `backend/athlete/profile.py:ProfileService.patch`; `tests/test_first_threshold_estimate.py:test_no_profile_save_or_restore_rewrites_the_first_threshold`; `tests/test_first_threshold_estimate.py:test_the_profile_put_route_stores_the_run_lt1_from_today`.
 
 ### Requirement: Zone save and removal
 

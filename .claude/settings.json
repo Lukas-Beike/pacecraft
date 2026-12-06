@@ -15,12 +15,14 @@
       "Read(./data/**)",
       "Read(//**/ai-coach/data/**)",
       "Read(//**/pacecraft/data/**)",
+      "Read(//**/worktrees/pacecraft/*/data/**)",
       "Edit(//**/.env)",
       "Edit(//**/.env.local)",
       "Edit(//**/.env.*.local)",
       "Edit(./data/**)",
       "Edit(//**/ai-coach/data/**)",
       "Edit(//**/pacecraft/data/**)",
+      "Edit(//**/worktrees/pacecraft/*/data/**)",
       "Read(//**/.t3/userdata/secrets/**)",
       "Edit(//**/.t3/userdata/secrets/**)",
       "Bash(git reset --soft origin/*)",
@@ -77,7 +79,7 @@
         ]
       },
       {
-        "matcher": "mcp__t3-code__t3_thread_launch|mcp__t3-code__create_threads",
+        "matcher": "mcp__t3-code__t3_thread_launch|mcp__t3-code__create_threads|mcp__t3-code__delegate_task|mcp__t3-code__t3_thread_configure|mcp__t3-code__t3_project_create|mcp__t3-code__t3_project_update|Agent",
         "hooks": [
           {
             "type": "command",

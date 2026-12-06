@@ -39,6 +39,7 @@ from backend.observability import (
     http_access_log_level,
     redact_request_query,
 )
+from backend.runtime import request_wait
 from backend.runtime.heavy_reads import HeavyReadGate
 from backend.runtime.socket_deadline import SocketDeadline
 
@@ -127,8 +128,10 @@ class RequestHandler(BaseHTTPRequestHandler):
             else round((time.perf_counter() - started) * 1000, 1)
         )
         key = self._route_key()
+        # Taken for every request, so a wait never carries over to the next one on this thread.
+        waited_ms = request_wait.take_ms()
         if key is not None and duration_ms is not None:
-            self.dependencies.route_timings.record(key, duration_ms)
+            self.dependencies.route_timings.record(key, duration_ms, waited_ms)
         self._write_access_log(
             level,
             '"%s" %s %s',
@@ -265,6 +268,7 @@ class RequestHandler(BaseHTTPRequestHandler):
     def _dispatch(self, method: str, route: Callable[[str], None]) -> None:
         self.request_id = uuid.uuid4().hex[:12]
         self._dispatch_started_at = time.perf_counter()
+        request_wait.start()
         try:
             route(urlparse(self.path).path)
         except AppError as exc:

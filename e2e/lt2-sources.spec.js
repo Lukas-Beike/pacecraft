@@ -5,8 +5,8 @@ const AxeBuilder = require("@axe-core/playwright").default;
 // does not test the worker, so it is blocked and every route applies (#3842).
 test.use({ serviceWorkers: "block" });
 
-// #3273: LT2 from the provider beside the local estimates, adoption per value (F8), the
-// second step above 5 % (F9) and the offers of a new LT1 or LT2 (#4135).
+// #3273, #4518: LT1 and LT2 estimated from the sessions of a window beside Garmin's, adoption per
+// value (F8), the second step above 5 % (F9) and the offers of a new LT1 or LT2 (#4135).
 const PROVIDER_HR = { key: "garmin|heart_rate|run||2026-11-09", source: "garmin", label: "Garmin", sport: "run", metric: "heart_rate", environment: null, valid_from: "2026-11-09", valid_until: null, threshold: 158, maximum: 186, limits: [130, 145, 155, 158, 186], percent_limits: null, percent_basis: null, threshold_origin: null };
 const ZONES = {
   sports: ["ride", "run", "swim"],
@@ -14,11 +14,31 @@ const ZONES = {
   configurations: [PROVIDER_HR],
   effective: [{ sport: "run", metric: "heart_rate", environment: null, key: PROVIDER_HR.key }],
 };
-// The run only: the ride has no estimates here, so its notice values stay unknown.
-const ESTIMATES = { run: {
-  critical_speed: { status: "unknown", sessions: 0, reason: "Keine unabhängigen 3, 7, 12-Minuten-Belastungen in 42 Tagen." },
-  dfa_alpha1: { status: "ok", quality: "good", sessions: 6, window_days: 60, heart_rate_bpm: 169, pace_seconds_per_km: 256 },
-} };
+// GET /api/thresholds/estimates for the run: the ride has no rows here.
+const row = (fields) => ({ status: "ok", reason: null, values: {}, sessions: null, from: null, to: null, quality: null, spread_pct: null, in_effect: false, adopt: [], ...fields });
+const lt2Adopt = (source, value, shown, weeks) => ({ sport: "run", source, value, shown, window_weeks: weeks });
+function estimatesFor(weeks, { dfa = {} } = {}) {
+  return {
+    weeks,
+    from: "2026-10-10",
+    to: "2026-12-05",
+    sports: {
+      run: {
+        lt1: [
+          row({ method: "dfa_alpha1", values: { heart_rate_bpm: 142 }, sessions: 7, from: "2026-10-10", to: "2026-12-03", quality: "good", in_effect: true, adopt: [{ percent_lthr: 88, window_weeks: weeks }] }),
+          row({ method: "step_test", values: { heart_rate_bpm: 145, pace_seconds_per_km: 312 }, sessions: 1, from: "2026-11-21", to: "2026-11-21", quality: "good", adopt: [{ step_test: "act_1", heart_rate_bpm: 145 }] }),
+          row({ method: "steady_sessions", values: { pace_seconds_per_km: 320 }, sessions: 5, from: "2026-10-14", to: "2026-12-02" }),
+        ],
+        lt2: [
+          row({ method: "garmin", values: { heart_rate_bpm: 158, pace_seconds_per_km: 252 }, to: "2026-11-28", in_effect: true, adopt: [lt2Adopt("garmin", "heart_rate", 158, weeks), lt2Adopt("garmin", "pace", 252, weeks)] }),
+          row({ method: "dfa_alpha1", values: { heart_rate_bpm: 169, pace_seconds_per_km: 256 }, sessions: 6, from: "2026-10-18", to: "2026-11-30", quality: "good", adopt: [lt2Adopt("dfa_alpha1", "heart_rate", 169, weeks), lt2Adopt("dfa_alpha1", "pace", 256, weeks)], ...dfa }),
+          row({ method: "critical_speed", status: "unknown", reason: "Keine unabhängigen 3, 7, 12-Minuten-Belastungen in 42 Tagen.", sessions: 0 }),
+        ],
+      },
+      ride: { lt1: [], lt2: [] },
+    },
+  };
+}
 const METRICS = {
   run_threshold_pace_seconds_per_km: { value: 252, unit: "s/km", source: "Garmin", source_provider: "garmin", observed_at: "2026-11-03" },
   run_threshold_hr_bpm: { value: 158, unit: "bpm", source: "Garmin", source_provider: "garmin", observed_at: "2026-11-03" },
@@ -40,42 +60,87 @@ async function routeOffers(page, offers) {
   return served;
 }
 
-async function openRunThresholds(page, { estimates = ESTIMATES, thresholds = {}, offers = [] } = {}) {
+async function openRunThresholds(page, { estimates = estimatesFor, thresholds = {}, offers = [] } = {}) {
   await page.route("**/api/zones", (route) => (route.request().method() === "GET" ? route.fulfill({ json: ZONES }) : route.fallback()));
+  const asked = [];
+  await page.route("**/api/thresholds/estimates*", (route) => {
+    const weeks = Number(new URL(route.request().url()).searchParams.get("weeks"));
+    asked.push(weeks);
+    return route.fulfill({ json: estimates(weeks) });
+  });
   const served = await routeOffers(page, offers);
+  served.asked = asked;
   await page.goto("/#more/profile");
   await expect(page.locator("#appShell")).toBeVisible();
   await page.waitForFunction(() => state.initialStateLoaded);
-  await page.evaluate(({ estimates: shown, metrics, thresholds: extra }) => {
+  await page.evaluate(({ metrics, thresholds: extra }) => {
     const performance = state.data.performance;
     state.data.performance = { ...performance, metrics: { ...performance?.metrics, ...metrics }, thresholds: { ...performance?.thresholds, ...extra } };
-    state.data.lt2_estimates = shown;
-  }, { estimates, metrics: METRICS, thresholds });
+  }, { metrics: METRICS, thresholds });
   await page.locator("#zoneSettings > summary").click();
   await page.locator('#zoneSportTabs [data-zone-sport="run"]').click();
   return served;
 }
 
-test("@responsive Schwellen lists the provider, DFA-α1 and CS with their basis or reason", async ({ page }) => {
+test("@responsive Schwellen lists LT1 and LT2 per method with value, basis or reason (#4518)", async ({ page }) => {
   await openRunThresholds(page);
-  const sources = page.locator('[data-zone-box="thresholds"] .lt2-source');
-  await expect(sources).toHaveCount(3);
-  await expect(sources.nth(0)).toContainText("Garmin");
-  await expect(sources.nth(0)).toContainText("4:12 /km · 158 bpm");
-  await expect(sources.nth(0)).toContainText("gilt");
+  const area = page.locator('[data-zone-box="thresholds"] [data-threshold-estimates="run"]');
+  await expect(area.locator("h4")).toHaveText("Aus Einheiten schätzen");
+  await expect(area.locator("[data-threshold-weeks]")).toHaveText(["6 Wochen", "8 Wochen", "12 Wochen"]);
+  await expect(area.locator('[data-threshold-weeks="8"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(area.locator("h5")).toHaveText(["Aerob (LT1)", "Anaerob (LT2)"]);
+  const lt1 = area.locator('[data-threshold-list="lt1"] .lt2-source');
+  await expect(lt1).toHaveCount(3);
+  await expect(lt1.nth(0)).toContainText("DFA-α1 0,75");
+  await expect(lt1.nth(0)).toContainText("142 bpm");
+  await expect(lt1.nth(0)).toContainText("7 Läufe · 10.10.–03.12.");
+  await expect(lt1.nth(0)).toContainText("gilt");
+  await expect(lt1.nth(0).getByRole("button", { name: "Übernehmen" })).toHaveCount(0);
+  await expect(lt1.nth(1)).toContainText("145 bpm · 5:12 /km");
+  await expect(lt1.nth(1)).toContainText("1 Test · 21.11.");
+  await expect(lt1.nth(1).getByRole("button", { name: "Übernehmen" })).toHaveCount(1);
+  await expect(lt1.nth(2)).toContainText("5:20 /km");
+  await expect(lt1.nth(2).getByRole("button", { name: "Übernehmen" })).toHaveCount(0);
+  const lt2 = area.locator('[data-threshold-list="lt2"] .lt2-source');
+  await expect(lt2).toHaveCount(3);
+  await expect(lt2.nth(0)).toContainText("Garmin");
+  await expect(lt2.nth(0)).toContainText("158 bpm · 4:12 /km");
+  await expect(lt2.nth(0)).toContainText("vom 28.11.");
+  await expect(lt2.nth(0)).toContainText("gilt");
   // #3297: the quality without the word "Schätzung"; the method name stays.
-  await expect(sources.nth(1)).toContainText("Qualität gut");
-  await expect(page.locator('[data-zone-box="thresholds"] .lt2-sources')).not.toContainText("Schätzung");
-  await expect(sources.nth(1)).toContainText("169 bpm · 4:16 /km");
-  await expect(sources.nth(1)).toContainText("aus 6 Läufen der letzten 60 Tage");
-  await expect(sources.nth(2)).toContainText("unbekannt");
-  await expect(sources.nth(2).getByRole("button", { name: "Übernehmen" })).toHaveCount(0);
+  await expect(lt2.nth(1)).toContainText("Qualität gut");
+  await expect(area).not.toContainText("Schätzung");
+  await expect(lt2.nth(1)).toContainText("169 bpm · 4:16 /km");
+  await expect(lt2.nth(1)).toContainText("6 harte Läufe · 18.10.–30.11.");
+  await expect(lt2.nth(2)).toContainText("unbekannt");
+  await expect(lt2.nth(2).getByRole("button", { name: "Übernehmen" })).toHaveCount(0);
   const results = await new AxeBuilder({ page }).include('[data-zone-box="thresholds"]').analyze();
   expect(results.violations).toEqual([]);
 });
 
+test("the window switch reads the estimates again and the adoption names that window (#4518)", async ({ page }) => {
+  const served = await openRunThresholds(page);
+  const area = page.locator('[data-zone-box="thresholds"] [data-threshold-estimates="run"]');
+  await expect(area.locator('[data-threshold-list="lt2"] .lt2-source')).toHaveCount(3);
+  await area.locator('[data-threshold-weeks="12"]').click();
+  await expect(area.locator('[data-threshold-weeks="12"]')).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => served.asked.at(-1)).toBe(12);
+  await expect(area.locator('[data-threshold-list="lt2"] .lt2-source')).toHaveCount(3);
+  const requests = [];
+  await page.route("**/api/zones/lt2/adopt", async (route) => {
+    requests.push(route.request().postDataJSON());
+    await route.fulfill({ json: { threshold_receipt: { changes: [], text: "", hints: [], previews: [] } } });
+  });
+  await area.locator('[data-threshold-list="lt2"] [data-lt2-source="dfa_alpha1"]').getByRole("button", { name: "Übernehmen" }).click();
+  const dialog = page.locator("#lt2AdoptDialog");
+  await dialog.getByRole("checkbox", { name: "Pace 4:16 /km" }).uncheck();
+  await dialog.getByRole("button", { name: "Übernehmen" }).click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]).toEqual({ sport: "run", source: "dfa_alpha1", value: "heart_rate", shown: 169, window_weeks: 12 });
+});
+
 test("@responsive the notes sit under the value they concern (#3920)", async ({ page }) => {
-  const estimates = { run: { ...ESTIMATES.run, dfa_alpha1: { ...ESTIMATES.run.dfa_alpha1, range: { heart_rate_bpm: [-24, 16], basis: "Limits of Agreement gegen VT2, Rogers et al. 2021 (R76)" } } } };
+  const estimates = (weeks) => estimatesFor(weeks, { dfa: { range: { heart_rate_bpm: [-24, 16], basis: "Limits of Agreement gegen VT2, Rogers et al. 2021 (R76)" } } });
   const thresholds = {
     unsupported_by_recent_effort: { run: { threshold_pace_seconds_per_km: 252, best_pace_seconds_per_km: 278, distance_meters: 5000, window_days: 90, date: "2026-11-01" } },
     recorded_max_hr_above: { value: 191, date: "2026-09-14", stored_max_hr: 186, window_days: 365 },
@@ -83,8 +148,9 @@ test("@responsive the notes sit under the value they concern (#3920)", async ({ 
   await openRunThresholds(page, { estimates, thresholds });
   const box = page.locator('[data-zone-box="thresholds"]');
   await expect(box.locator('[data-threshold-note="effort"]')).toHaveText("5-km-Bestwert 4:38 /km (90 T.) · Test empfohlen");
-  await expect(box.locator('[data-lt2-source="dfa_alpha1"] .lt2-source-values')).toHaveText("169 bpm (−24/+16) · 4:16 /km");
-  await expect(box.locator('[data-lt2-source="critical_speed"] .lt2-source-values')).toHaveText("unbekannt");
+  const lt2 = box.locator('[data-threshold-list="lt2"]');
+  await expect(lt2.locator('[data-lt2-source="dfa_alpha1"] .lt2-source-values')).toHaveText("169 bpm (−24/+16) · 4:16 /km");
+  await expect(lt2.locator('[data-lt2-source="critical_speed"] .lt2-source-values')).toHaveText("unbekannt");
   await expect(page.locator('[data-zone-box="heart_rate"] [data-zone-note="max-hr"]')).toContainText("Brustgurt 191 bpm am ");
   const results = await new AxeBuilder({ page }).include("#zoneOverview").analyze();
   expect(results.violations).toEqual([]);
@@ -102,7 +168,7 @@ test("adopting DFA-α1 offers each value and asks once more above 5 %", async ({
     }
     await route.fulfill({ json: { threshold_receipt: { changes: [{ id: "change-1", entity_type: "zone_configuration", action: "create", after_hash: "x" }], text: "LT2 169 bpm · HF-Zonen angepasst", hints: [], previews: [] } } });
   });
-  await page.locator('[data-lt2-source="dfa_alpha1"]').getByRole("button", { name: "Übernehmen" }).click();
+  await page.locator('[data-threshold-list="lt2"] [data-lt2-source="dfa_alpha1"]').getByRole("button", { name: "Übernehmen" }).click();
   const dialog = page.locator("#lt2AdoptDialog");
   await expect(dialog).toBeVisible();
   await expect(dialog.locator(".chip")).toHaveText(["Herzfrequenz 169 bpm", "Pace 4:16 /km"]);

@@ -119,6 +119,7 @@ function ensureRouteData(route = state.route) {
     void renderCyclingPowerProfile();
   }
   if (route === "analysis/strength") void renderStrengthAnalysis();
+  if (route === "analysis/load") void renderBlockReview();
 }
 
 // The period of each analysis tab is remembered on this device across reloads; a tab keeps its own

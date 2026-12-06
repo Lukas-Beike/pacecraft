@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from backend import change_history
-from backend.canonical.planning_fields import FOCUS_ONLY_KEYS
+from backend.canonical.planning_fields import FOCUS_ONLY_KEYS, KEY_SESSION
 from backend.errors import AppError
 from backend.http_api.route_table import Access, Route, RouteRequest
 from backend.planning.plan_guard_service import PlanCheckError
@@ -72,7 +72,9 @@ class PlannedUnitFocusPostRoutes:
         """Change a unit's content or day without a remote write.
 
         Request: path `{id}`; JSON body with the fields of the create route (a
-        missing field keeps its stored value), `expected_payload_hash` (the unit's
+        missing field keeps its stored value; `key_session` true or false makes a
+        run or ride a key session or not, null leaves it to the app's rule and
+        reaches no provider, #4580), `expected_payload_hash` (the unit's
         hash from the read the form came from) and `accept_plan_findings`.
 
         Response: 200 `{"status": "local", "local_id", "plan_check_notes",
@@ -267,7 +269,9 @@ class PlannedUnitFocusPostRoutes:
         string|null, "strength_intensity": string|null}`. Both fields are always
         applied: an omitted or `null` field is cleared. `session_focus` must be a
         focus of the unit's sport; `strength_intensity` is `light`, `moderate` or
-        `heavy` and only for strength units.
+        `heavy` and only for strength units. A present `key_session` (`true`,
+        `false` or `null` for the app's own rule, run and ride only, #4580) is
+        applied too; an omitted one keeps the stored override.
 
         Response: 200 `{"status": "local", "local_id", "library_entry"}` with the
         updated unit. A focus-only change keeps the Intervals.icu sync state.
@@ -281,6 +285,8 @@ class PlannedUnitFocusPostRoutes:
         """
         payload = _read_object(handler)
         values = {key: payload.get(key) for key in FOCUS_ONLY_KEYS}
+        if KEY_SESSION in payload:
+            values[KEY_SESSION] = payload[KEY_SESSION]
         with self._database_manager().unit_of_work():
             result = self._planned_unit_service().update(request.params["id"], values)
         handler.send_json(200, result)

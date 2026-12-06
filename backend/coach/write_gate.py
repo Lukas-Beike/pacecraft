@@ -114,6 +114,13 @@ MCP_FULL_ALLOWED: dict[str, frozenset[str]] = {
     ),
     # Its illness pause sync to Intervals.icu is a remote sync (#4432).
     "apply_adaptive_replan": frozenset({APPROVAL, REMOTE}),
+    # Two or more products at once: one capped bulk with an undo snapshot (#4595).
+    "fill_nutrition_product_gaps": frozenset({BULK}),
+}
+# The actions of a multi-action tool a full credential may name (#4595): any
+# other action, a new one included, is denied.
+MCP_FULL_ACTIONS: dict[str, frozenset[str]] = {
+    "manage_nutrition_products": frozenset({"favorite"}),
 }
 # The illness decisions a full credential may name with illness_action, per
 # tool (#4432); the MCP write path derives each from the stored state.
@@ -128,6 +135,10 @@ MCP_FULL_ILLNESS_ACTIONS: dict[str, frozenset[str]] = {
 # A full credential's plan sync names the units it sends: no all_pending sweep
 # and no calendar repair (#4402).
 MCP_SYNC_SCOPES = frozenset({"created", "selected"})
+# A field a full credential may not leave null (#4596): null removes the stored
+# calendar decision, and a series decision (series true) the occurrence
+# decisions of its event; both stay in the app.
+MCP_FULL_NO_CLEAR: dict[str, str] = {"classify_calendar_event": "impact"}
 _PLAN_SCOPE = "training_plan:"
 # The removing spellings a full credential may use, by tool (#4432): a delete
 # change of a planned unit in a training patch, a library archive, a plan
@@ -949,6 +960,9 @@ def _mcp_full_denial(
     a plan sync names its units.
     """
     allowed = MCP_FULL_ALLOWED.get(tool_name, frozenset())
+    actions = MCP_FULL_ACTIONS.get(tool_name)
+    if actions is not None and _payload_action(arguments) not in actions:
+        return "impact_not_confirmed"
     if DELETE in impact and not _named_removal(tool_name, arguments):
         return "impact_not_confirmed"
     if BULK in impact and BULK not in allowed:
@@ -959,7 +973,17 @@ def _mcp_full_denial(
         return "impact_not_confirmed"
     if tool_name == "start_intervals_plan_sync" and not _names_its_units(arguments):
         return "mcp_sync_scope"
-    return None
+    return "impact_not_confirmed" if _clears_decisions(tool_name, arguments) else None
+
+
+def _clears_decisions(tool_name: str, arguments: Mapping[str, Any] | None) -> bool:
+    """Whether a full call would remove stored decisions (#4596): its field is
+    null, or a series decision deletes the occurrence decisions of its event."""
+    field = MCP_FULL_NO_CLEAR.get(tool_name)
+    if field is None:
+        return False
+    values = arguments or {}
+    return values.get(field) is None or values.get("series") is True
 
 
 def _named_removal(tool_name: str, arguments: Mapping[str, Any] | None) -> bool:

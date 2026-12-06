@@ -8,12 +8,15 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from typing import cast
+from unittest import mock
 
 from support import temp_database
 
 from backend.db import row_factory
 from backend.db.schema import initialize_schema
 from backend.errors import AppError
+from backend.planning.plan_guard_service import PlanCheckError, PlanGuardService
 from backend.planning.training_plan_artifact_service import (
     TrainingPlanArtifactService,
 )
@@ -71,7 +74,39 @@ class LocalPlanCreationStub:
         )
         if self.fail_after_writes:
             raise RuntimeError("late local plan failure")
-        return [{"id": unit_id}]
+        return [{"id": unit_id, "plan_id": plan_id}]
+
+
+NOTE = {
+    "code": "run_spike",
+    "blocking": False,
+    "dates": ["2026-09-22"],
+    "message": "Laufsprung",
+    "evidence_strength": "medium",
+    "evidence": {},
+}
+
+
+class GuardStub:
+    """The plan checks: findings appear once a plan exists; a blocked rule raises."""
+
+    def __init__(self, database_manager) -> None:
+        self.database_manager = database_manager
+        self.block: list[str] = []
+        self.accepted: list[str] = []
+
+    def findings(self):
+        with self.database_manager.unit_of_work() as db:
+            units = db.execute("SELECT COUNT(*) AS n FROM planned_units").fetchone()
+        return [dict(NOTE)] if units["n"] else []
+
+    def verify(self, before, accepted, **_kwargs):
+        self.accepted = list(accepted)
+        if self.block and not set(self.block) <= set(accepted):
+            raise PlanCheckError(
+                [{**NOTE, "code": code, "blocking": True} for code in self.block]
+            )
+        return [item for item in self.findings() if item not in before]
 
 
 class TrainingPlanArtifactServiceTests(unittest.TestCase):
@@ -96,6 +131,7 @@ class TrainingPlanArtifactServiceTests(unittest.TestCase):
             persist_connections=False,
         )
         self.local_plan = LocalPlanCreationStub()
+        self.guard = GuardStub(self.database_manager)
         self.ids = iter([ARTIFACT_ID, "00000000-0000-0000-0000-000000000002"])
         self.service = TrainingPlanArtifactService(
             self.database_manager,
@@ -103,6 +139,7 @@ class TrainingPlanArtifactServiceTests(unittest.TestCase):
             lambda: TODAY,
             lambda: NOW,
             lambda: next(self.ids),
+            lambda: cast(PlanGuardService, self.guard),
         )
 
     @staticmethod
@@ -337,6 +374,216 @@ class TrainingPlanArtifactServiceTests(unittest.TestCase):
             )["status"],
             "draft",
         )
+
+    def test_commit_names_the_plan_it_created(self) -> None:
+        self.stage()
+
+        result = self.service.commit(ARTIFACT_ID, "conversation-a")
+
+        self.assertEqual(result["plan_id"], "00000000-0000-0000-0000-000000000010")
+
+    # The athlete's approval of a draft by its status alone, whoever staged it (#4645).
+
+    def test_lists_a_draft_staged_over_mcp_without_a_message_row(self) -> None:
+        self.stage(conversation_id="mcp:credential-1")
+        self.assertEqual(self.count("messages"), 0)
+
+        drafts = self.service.drafts()
+
+        self.assertEqual(len(drafts), 1)
+        self.assertEqual(
+            {key: drafts[0][key] for key in drafts[0] if key != "plan_check_notes"},
+            {
+                "id": ARTIFACT_ID,
+                "name": "Plan für Läufer",
+                "goal": "10-km-Ziel",
+                "start_date": "2026-09-22",
+                "end_date": "2026-09-22",
+                "unit_count": 1,
+                "stale": False,
+                "created_at": NOW,
+            },
+        )
+        # The trial commit shows the findings and leaves nothing behind.
+        self.assertEqual(
+            [item["code"] for item in drafts[0]["plan_check_notes"]], ["run_spike"]
+        )
+        self.assertEqual(self.count("training_plans"), 0)
+        self.assertEqual(self.count("planned_units"), 0)
+        revision = self.row("SELECT revision FROM planning_state WHERE id=1") or {}
+        self.assertEqual(revision["revision"], 7)
+
+    def test_list_leaves_out_closed_drafts_and_marks_a_stale_one(self) -> None:
+        self.stage()
+        with self.database_manager.unit_of_work() as db:
+            db.execute("UPDATE planning_state SET revision=revision+1 WHERE id=1")
+
+        [draft] = self.service.drafts()
+
+        self.assertEqual((draft["stale"], draft["plan_check_notes"]), (True, []))
+        # The card says why it cannot be approved instead of looking checked.
+        self.assertEqual(
+            draft["check_error"], "Der lokale Plan wurde inzwischen geändert."
+        )
+        self.service.discard(ARTIFACT_ID)
+        self.assertEqual(self.service.drafts(), [])
+
+    def test_an_unexpected_trial_failure_marks_only_its_own_draft(
+        self,
+    ) -> None:
+        self.stage()
+        calls = []
+
+        def broken(*_args, **_kwargs):
+            calls.append(1)
+            raise RuntimeError("late failure")
+
+        self.enterContext(mock.patch.object(self.local_plan, "save", broken))
+        with self.assertLogs("intervals_coach", "WARNING"):
+            [draft] = self.service.drafts()
+
+        # One broken draft shows its own message instead of failing the list.
+        self.assertEqual(
+            draft["check_error"], "Die Plan-Prüfung ist gerade nicht möglich."
+        )
+        self.assertEqual(len(calls), 1)
+
+    def test_list_runs_no_trial_while_the_revision_row_is_missing(self) -> None:
+        # After a confirmed purge the first write recreates the revision row once;
+        # a rolled-back trial would take that reset with it (Fable on #4645).
+        with self.database_manager.unit_of_work() as db:
+            db.execute("DELETE FROM planning_state")
+        self.stage()
+        self.enterContext(
+            mock.patch.object(
+                self.local_plan, "save", side_effect=AssertionError("no trial commit")
+            )
+        )
+
+        [draft] = self.service.drafts()
+
+        self.assertEqual((draft["stale"], draft["plan_check_notes"]), (False, []))
+        self.assertNotIn("check_error", draft)
+
+    def test_list_reports_a_refusal_the_approval_would_give(self) -> None:
+        self.stage()
+        self.local_plan.calendar_error = None
+
+        def refuse(*_args, **_kwargs):
+            raise AppError(409, "Kalender belegt.", reason="plan_date_conflict")
+
+        self.enterContext(mock.patch.object(self.local_plan, "save", refuse))
+        [draft] = self.service.drafts()
+
+        self.assertEqual(draft["check_error"], "Kalender belegt.")
+        self.assertEqual(draft["plan_check_notes"], [])
+
+    def test_list_returns_the_blocking_findings_of_the_trial(self) -> None:
+        self.stage()
+        self.guard.block = ["strength_incomplete"]
+
+        [draft] = self.service.drafts()
+
+        self.assertEqual(
+            [item["code"] for item in draft["plan_check_notes"]],
+            ["strength_incomplete"],
+        )
+        self.assertIn("strength_incomplete", draft["check_error"])
+        self.assertEqual(self.count("training_plans"), 0)
+
+        self.guard.block = ["illness_hard"]
+        [draft] = self.service.drafts()
+        self.assertTrue(draft["check_error"].startswith("Krankheit gemeldet"))
+
+    def test_approve_commits_an_mcp_draft_with_notes_under_the_same_checks(
+        self,
+    ) -> None:
+        self.stage(conversation_id="mcp:credential-1")
+
+        result = self.service.approve(ARTIFACT_ID)
+
+        self.assertEqual(result["status"], "committed")
+        self.assertEqual(result["plan_id"], "00000000-0000-0000-0000-000000000010")
+        self.assertEqual(
+            [item["code"] for item in result["plan_check_notes"]], ["run_spike"]
+        )
+        self.assertEqual(self.count("planned_units"), 1)
+        self.assertEqual(
+            (self.row("SELECT conversation_id FROM coach_plan_artifacts") or {})[
+                "conversation_id"
+            ],
+            "mcp:credential-1",
+        )
+        replay = self.service.approve(ARTIFACT_ID)
+        self.assertEqual(replay["status"], "already_applied")
+        self.assertEqual(self.count("training_plans"), 1)
+
+    def test_approve_refuses_a_stale_draft_and_keeps_it_open(self) -> None:
+        self.stage()
+        with self.database_manager.unit_of_work() as db:
+            db.execute("UPDATE planning_state SET revision=revision+1 WHERE id=1")
+
+        with self.assertRaises(AppError) as raised:
+            self.service.approve(ARTIFACT_ID)
+
+        self.assertEqual(
+            (raised.exception.status, raised.exception.reason),
+            (409, "planning_revision_conflict"),
+        )
+        self.assertEqual(
+            raised.exception.message, "Der lokale Plan wurde inzwischen geändert."
+        )
+        self.assertEqual(self.count("training_plans"), 0)
+        self.assertEqual(len(self.service.drafts()), 1)
+
+    def test_approve_rolls_back_on_a_blocking_finding_and_asks_a_second_tap_for_illness(
+        self,
+    ) -> None:
+        self.stage()
+        self.guard.block = ["strength_incomplete"]
+        with self.assertRaises(PlanCheckError):
+            self.service.approve(ARTIFACT_ID)
+        self.assertEqual(self.count("planned_units"), 0)
+
+        self.guard.block = ["illness_hard"]
+        with self.assertRaises(AppError) as raised:
+            self.service.approve(ARTIFACT_ID)
+        self.assertEqual(raised.exception.reason, "illness_hard")
+        self.assertEqual(self.count("planned_units"), 0)
+
+        result = self.service.approve(ARTIFACT_ID, accept=["illness_hard"])
+
+        self.assertEqual(result["status"], "committed")
+        self.assertEqual(self.guard.accepted, ["illness_hard"])
+
+    def test_approve_of_an_unknown_draft_is_not_found(self) -> None:
+        with self.assertRaises(AppError) as raised:
+            self.service.approve("missing")
+
+        self.assertEqual(raised.exception.reason, "artifact_not_found")
+
+    def test_discard_closes_the_draft_without_a_plan(self) -> None:
+        self.stage(conversation_id="mcp:credential-1")
+
+        result = self.service.discard(ARTIFACT_ID)
+
+        self.assertEqual(
+            result, {"ok": True, "status": "discarded", "artifact_id": ARTIFACT_ID}
+        )
+        self.assertEqual(
+            (self.row("SELECT status FROM coach_plan_artifacts") or {})["status"],
+            "superseded",
+        )
+        self.assertEqual(self.count("training_plans"), 0)
+        with self.assertRaises(AppError) as again:
+            self.service.discard(ARTIFACT_ID)
+        self.assertEqual(again.exception.reason, "artifact_not_available")
+        with self.assertRaises(AppError) as unknown:
+            self.service.discard("missing")
+        self.assertEqual(unknown.exception.reason, "artifact_not_found")
+        with self.assertRaises(AppError) as approved:
+            self.service.approve(ARTIFACT_ID)
+        self.assertEqual(approved.exception.reason, "artifact_not_available")
 
 
 if __name__ == "__main__":

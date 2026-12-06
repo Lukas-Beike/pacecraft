@@ -78,6 +78,9 @@ every named number the code fixes. A test fails when it is out of date.
 | `PENDING_STATUS` | `'Daten werden vorbereitet'` | `backend/performance/context.py` |  |
 | `STORED_PROVIDERS_SOURCE` | `'Gespeicherte Provider-Daten'` | `backend/performance/context.py` | The source of a context built from the stored provider values. |
 | `LT1_HISTORY_WEEKS` | `12` | `backend/performance/context.py` | The threshold charts' twelve calendar weeks (#2693). |
+| `METHOD` | `'control-run-series-v1'` | `backend/performance/control_runs.py` |  |
+| `SERIES_DAYS` | `365` | `backend/performance/control_runs.py` |  |
+| `SCOPE` | `'Runs done for a planned unit marked control_run, as single points per route; an unplanned run ca... (sha256 75747578)` | `backend/performance/control_runs.py` |  |
 | `METHOD_ID` | `'critical-power-speed'` | `backend/performance/critical_power.py` |  |
 | `METHOD_VERSION` | `3` | `backend/performance/critical_power.py` |  |
 | `WINDOW_DAYS` | `28` | `backend/performance/critical_power.py` |  |
@@ -101,6 +104,7 @@ every named number the code fixes. A test fails when it is out of date.
 | `DAILY_HEALTH_FIELDS` | `('steps', 'floors', 'calories')` | `backend/performance/daily_health.py` | The 7-day averaged daily totals and the energy components of one day. |
 | `DAILY_EXPENDITURE_FIELDS` | `('active_kcal', 'resting_kcal', 'total_kcal')` | `backend/performance/daily_health.py` |  |
 | `ESTIMATE_DAYS` | `60` | `backend/performance/first_threshold_estimate.py` |  |
+| `WINDOW_WEEKS` | `(6, 8, 12)` | `backend/performance/first_threshold_estimate.py` | The windows the athlete picks for every estimate method, in weeks (#4518). |
 | `MIN_SESSIONS` | `3` | `backend/performance/first_threshold_estimate.py` |  |
 | `GOOD_MIN_SESSIONS` | `5` | `backend/performance/first_threshold_estimate.py` | The estimate is good with this many sessions that agree within this spread (percentage points of the threshold HR); otherwise it is low. |
 | `GOOD_MAX_SPREAD_PCT` | `5.0` | `backend/performance/first_threshold_estimate.py` |  |
@@ -141,6 +145,9 @@ every named number the code fixes. A test fails when it is out of date.
 | `MIN_UNUSUAL` | `2` | `backend/performance/infection_hint.py` |  |
 | `LIMITS` | `'Abgeleiteter Hinweis, keine Diagnose. Hartes Training, Alkohol, Hitze, Höhe, Reisen und kurzer S... (sha256 7e8e7194)` | `backend/performance/infection_hint.py` |  |
 | `CURRENT_DAYS` | `7` | `backend/performance/load_context.py` | The days the current local values and their averages are read from. |
+| `UNLOADED_DURATION_SHARE_THRESHOLD` | `0.2` | `backend/performance/load_coverage.py` | A note is due when more than this share of the loadable duration has no load. |
+| `RECENT_DAYS` | `7` | `backend/performance/load_coverage.py` |  |
+| `REASON_NO_STORED_LOAD` | `'no_stored_load'` | `backend/performance/load_coverage.py` | A strength session without load and without a stored reason: the last pass has not covered it yet, or the store rejected its value. |
 | `METHOD_ID` | `'local-tss-load'` | `backend/performance/local_tss.py` |  |
 | `METHOD_VERSION` | `8` | `backend/performance/local_tss.py` |  |
 | `CARD` | `'M6'` | `backend/performance/local_tss.py` |  |
@@ -382,6 +389,7 @@ every named number the code fixes. A test fails when it is out of date.
 | `LEAD_COUNT` | `4` | `backend/performance/session_report.py` | The notable checks the answer leads with. |
 | `EASY_FOCUS` | `frozenset({'recovery', 'easy', 'endurance', 'long'})` | `backend/performance/session_report.py` |  |
 | `INTERVAL_FOCUS` | `frozenset({'tempo', 'threshold', 'vo2max', 'anaerobic', 'sweet_spot', 'test'})` | `backend/performance/session_report.py` |  |
+| `FACT_IDS` | `frozenset({'plan_segments', 'type_progress', 'energy_before', 'work_laps_of_critical_speed', 'run... (sha256 e8bf9ced)` | `backend/performance/session_report.py` | The facts the report lists beside its checks (_WEIGHT names the checks); the session details label every id of both (#4606). |
 | `FASTER_SEGMENT_PCT` | `1.0` | `backend/performance/session_report.py` | A work segment this much faster than the one before is named (#4136). |
 | `METRIC_ID` | `'session_rpe_load'` | `backend/performance/session_rpe_load.py` |  |
 | `METHOD_ID` | `'session-rpe-load'` | `backend/performance/session_rpe_load.py` |  |
@@ -442,6 +450,9 @@ every named number the code fixes. A test fails when it is out of date.
 | `LT1_NOT_REACHED` | `'α1 blieb über 0,75. Die Stufen waren nicht schnell genug.'` | `backend/performance/step_test.py` |  |
 | `LT2_NOT_REACHED` | `'α1 blieb über 0,5. Die letzten Stufen waren nicht schnell genug oder wurden abgebrochen.'` | `backend/performance/step_test.py` |  |
 | `NO_CROSSING` | `'keine klare Kreuzung'` | `backend/performance/step_test.py` |  |
+| `DFA` | `'dfa_alpha1'` | `backend/performance/threshold_estimates.py` |  |
+| `STEADY` | `'steady_sessions'` | `backend/performance/threshold_estimates.py` |  |
+| `NO_LT1` | `'keine erste Schwelle bekannt'` | `backend/performance/threshold_estimates.py` |  |
 | `EFFORT_WINDOW_DAYS` | `90` | `backend/performance/threshold_evidence.py` | The window of the session curve records the best efforts come from. |
 | `RIDE_EFFORT_SECONDS` | `1200` | `backend/performance/threshold_evidence.py` |  |
 | `RUN_EFFORT_METRES` | `5000` | `backend/performance/threshold_evidence.py` |  |
@@ -526,6 +537,11 @@ every named number the code fixes. A test fails when it is out of date.
 | `MAX_SESSIONS` | `6` | `backend/activities/strength_progress.py` |  |
 | `MAX_EXERCISES` | `10` | `backend/activities/strength_progress.py` |  |
 | `SOURCE` | `'Executed strength sets of completed sessions (Garmin exercise sets, else the FIT set messages); ... (sha256 3efc0851)` | `backend/activities/strength_progress.py` |  |
+| `METHOD` | `'strength-hard-sets-v1'` | `backend/activities/strength_progress.py` |  |
+| `METHOD_VERSION` | `1` | `backend/activities/strength_progress.py` |  |
+| `HARD_SETS_SOURCE` | `"Derived value, not measured: every executed working set of completed strength sessions counts as... (sha256 f6f49b00)` | `backend/activities/strength_progress.py` |  |
+| `OTHER_REGION` | `'other'` | `backend/activities/strength_progress.py` |  |
+| `MAX_UNMAPPED_NAMES` | `10` | `backend/activities/strength_progress.py` |  |
 | `MAX_EXERCISES` | `20` | `backend/activities/strength_sets.py` |  |
 | `STRENGTH_KEY` | `'strength_sets'` | `backend/activities/strength_sets.py` |  |
 | `SOURCE` | `'derived'` | `backend/activities/workout_load.py` |  |

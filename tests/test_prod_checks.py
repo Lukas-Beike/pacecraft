@@ -736,8 +736,8 @@ class ProdChecksTests(unittest.TestCase):
             self.assertFalse(allowed.fullmatch(path), path)
         energy = prod_diagnostics.SECTION_FIELDS["energy_balance"]
         # Converted from one alternation of 94 names: none lost; the goal
-        # check added 14 (#4542).
-        self.assertEqual(108, len(energy))
+        # check added 14 (#4542), its week 3 (#4580).
+        self.assertEqual(111, len(energy))
         for path in (
             "energy_goal_check.outlined",
             "energy_goal_check.signed_error_by_source.6w.device",
@@ -921,10 +921,11 @@ class ProdChecksTests(unittest.TestCase):
             "runtime": {
                 "slowest_routes": [
                     {"route": "GET /api/context-preview", "count": 4, "p50_ms": 900,
-                     "p95_ms": 3300, "max_ms": 3370, "disconnects": 0,
-                     "planted": "secret"},
+                     "p95_ms": 3300, "wait_p50_ms": 120, "wait_p95_ms": 2900,
+                     "max_ms": 3370, "disconnects": 0, "planted": "secret"},
                     {"route": "GET /api/body/energy", "count": 2, "p50_ms": 2100,
-                     "p95_ms": None, "max_ms": 2400, "disconnects": 1,
+                     "p95_ms": None, "wait_p50_ms": 0, "wait_p95_ms": None,
+                     "max_ms": 2400, "disconnects": 1,
                      # #4269: bucket counts print; a planted name or value never does.
                      "buckets_ms": {"<3000": 1, ">=3000": 1, "planted": 3, "<100": "x"}},
                     {"route": 5, "count": 1},
@@ -932,9 +933,14 @@ class ProdChecksTests(unittest.TestCase):
                 ]
             }
         }  # fmt: skip
-        preview = "count 4 p50_ms 900 p95_ms 3300 max_ms 3370 disconnects 0"
+        # #4623: the queueing share of the same samples prints beside them.
+        preview = (
+            "count 4 p50_ms 900 p95_ms 3300 wait_p50_ms 120 wait_p95_ms 2900 "
+            "max_ms 3370 disconnects 0"
+        )
         energy = (
-            "count 2 p50_ms 2100 p95_ms null max_ms 2400 disconnects 1 <3000 1 >=3000 1"
+            "count 2 p50_ms 2100 p95_ms null wait_p50_ms 0 wait_p95_ms null "
+            "max_ms 2400 disconnects 1 <3000 1 >=3000 1"
         )
         self.assertEqual(
             prod_diagnostics.named_section_lines(report, "route_timings"),
@@ -1631,10 +1637,8 @@ NOT_SECTIONED: dict[str, str] = {
             "lt1_ride_coverage",
             "morning_checkin",
             "openai",
-            "profile_weekly_plan_removal",
             "provider_freshness",
             "session_analysis",
-            "session_focus_backfill",
             "session_metrics",
             "session_rebundle",
             "wahoo",

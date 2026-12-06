@@ -394,13 +394,8 @@ def _planned_row(
         or (not pool and unrecognized)
     ):
         return {**row, "status": "unknown"}
-    # Garmin records the planned warm-up sets first, as ordinary sets of the
-    # same category; they are not working sets. Only sets beyond the planned
-    # working sets count as warm-ups, so a skipped warm-up costs no working set.
-    warmup = item.get("warmup")
-    warmup_sets = int(warmup.get("sets") or 0) if isinstance(warmup, Mapping) else 0
     expected = planned_sets * sides
-    skip = min(warmup_sets * sides, max(0, len(pool) - expected))
+    skip = _warmup_skip(item, len(pool), expected, sides)
     pool = pool[skip:]
     taken, pools[category.value] = pool[:expected], pool[expected:]
     return {
@@ -414,6 +409,41 @@ def _planned_row(
         "reps": [reps for reps, _held in taken],
         "seconds": [held for _reps, held in taken],
     }
+
+
+def _warmup_skip(item: Mapping[str, Any], done: int, expected: int, sides: int) -> int:
+    """The leading executed sets of a category that are the planned warm-up sets.
+
+    Garmin records the planned warm-up sets first, as ordinary sets of the same
+    category; they are not working sets. Only sets beyond the planned working
+    sets count as warm-ups, so a skipped warm-up costs no working set.
+    """
+    warmup = item.get("warmup")
+    warmup_sets = int(warmup.get("sets") or 0) if isinstance(warmup, Mapping) else 0
+    return min(warmup_sets * sides, max(0, done - expected))
+
+
+def warmup_sets_by_category(
+    structure: Sequence[Mapping[str, Any]], by_category: Mapping[str, Sequence[Any]]
+) -> dict[str, int]:
+    """Executed sets per category that are planned warm-ups, by the rule of
+    ``plan_comparison``: the planned exercises take their category's executed
+    sets in plan order, each after its warm-up sets."""
+    left = {key: len(value) for key, value in by_category.items()}
+    skipped: dict[str, int] = {}
+    for item in structure:
+        category = planned_category(item)
+        if category is None or category is ExerciseCategory.OTHER:
+            continue
+        key = category.value
+        if key not in left:
+            continue
+        sides = 2 if item.get("per_side") else 1
+        expected = int(item.get("sets") or 0) * sides
+        skip = _warmup_skip(item, left[key], expected, sides)
+        skipped[key] = skipped.get(key, 0) + skip
+        left[key] = max(0, left[key] - skip - expected)
+    return skipped
 
 
 def _set_share(done: int | None, planned: int) -> float:

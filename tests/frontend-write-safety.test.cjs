@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { extractFunctions } = require("./frontend-harness.cjs");
 
-const PROFILE_SAVE = ["profileSaveInFlight", "profileFormValues", "profileSaveConfirmed", "profileFieldText", "applyAdoptedFirstThreshold", "adoptFirstThreshold", "determineChangedProfileFields", "saveProfile"];
+const PROFILE_SAVE = ["profileSaveInFlight", "profileFormValues", "profileSaveConfirmed", "profileFieldText", "applyAdoptedFirstThreshold","determineChangedProfileFields", "saveProfile"];
 const COACH_PROPOSALS = ["isHttpClientRejection", "reconcileCoachActionProposal", "executeCoachActionProposal", "showCoachReceiptArea", "lockUnknownCoachActionOutcome", "rejectCoachActionProposal"];
 const SYNC_POLL = ["changedSyncAreas", "renderSyncStatus", "renderMaintenanceStatus", "handleSyncStatus", "scheduleSyncPoll", "pollSyncStatus"];
 

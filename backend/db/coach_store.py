@@ -450,6 +450,36 @@ def draft_artifact_refs(db: Any) -> list[Any]:
     ).fetchall()
 
 
+def open_plan_drafts(db: Any) -> list[Any]:
+    """Every open plan draft by its status alone, newest first (#4645).
+
+    A draft staged over MCP has no ``messages`` row, so ``draft_artifact_refs``
+    does not list it.
+    """
+    return db.execute(
+        "SELECT id, conversation_id, base_revision, payload, created_at "
+        "FROM coach_plan_artifacts WHERE status='draft' "
+        "ORDER BY created_at DESC LIMIT 20"
+    ).fetchall()
+
+
+def plan_artifact_conversation(db: Any, artifact_id: str) -> Any:
+    """The conversation a plan artifact was staged in; ``None`` for an unknown artifact."""
+    row = db.execute(
+        "SELECT conversation_id FROM coach_plan_artifacts WHERE id=?", (artifact_id,)
+    ).fetchone()
+    return None if row is None else str(row["conversation_id"] or "")
+
+
+def discard_plan_draft(db: Any, artifact_id: str, now: str) -> int:
+    """Close an open draft as superseded, the status a chat reset gives it; the rows changed."""
+    return db.execute(
+        "UPDATE coach_plan_artifacts SET status='superseded', updated_at=? "
+        "WHERE id=? AND status='draft'",
+        (now, artifact_id),
+    ).rowcount
+
+
 def message_attachments(db: Any, message_id: Any) -> Any:
     return db.execute(
         "SELECT attachments FROM messages WHERE id=?", (message_id,)

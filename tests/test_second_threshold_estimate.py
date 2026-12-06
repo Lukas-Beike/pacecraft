@@ -7,6 +7,7 @@ reference cases (CS 4 m/s, CP 250 W).
 """
 
 import unittest
+from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
 from unittest.mock import ANY, MagicMock, Mock
@@ -228,6 +229,20 @@ class AthleteLevelTests(unittest.TestCase):
         result = lt2.dfa_second_threshold(self.runs(3, start=58), TODAY)
         self.assertEqual(result["status"], "unknown")
 
+    def test_the_window_decides_which_runs_count_and_is_named(self) -> None:
+        # Runs 70 to 72 days back: outside the default 60 days, inside 12 weeks.
+        old = self.runs(3, start=70)
+        self.assertEqual(lt2.dfa_second_threshold(old, TODAY)["status"], "unknown")
+        result = lt2.dfa_second_threshold(old, TODAY, days=84)
+        self.assertEqual(
+            (result["status"], result["heart_rate_bpm"], result["window_days"]),
+            ("ok", 170, 84),
+        )
+        # Runs 40 to 42 days back: the one at 42 days lies outside 6 weeks (42 days).
+        short = lt2.dfa_second_threshold(self.runs(3, start=40), TODAY, days=42)
+        self.assertEqual(short["status"], "unknown")
+        self.assertIn("(2 Läufe mit Brustgurt in 42 Tagen)", short["reason"])
+
     def test_a_median_not_above_the_first_threshold_is_unknown(self) -> None:
         result = lt2.dfa_second_threshold(
             self.runs(3), TODAY, first_threshold_bpm=171.0
@@ -267,6 +282,20 @@ class CriticalTests(unittest.TestCase):
         self.assertNotIn("heart_rate_bpm", result)
         # No verified source states a CP/CS range (#3920 C7): none is shown.
         self.assertNotIn("range", result)
+
+    def test_the_window_and_the_days_of_the_efforts_are_named(self) -> None:
+        efforts = [
+            {"duration_seconds": 180, "date": "2026-10-12"},
+            {"duration_seconds": 420, "date": "2026-11-29"},
+            {"duration_seconds": 720, "date": "2026-11-02"},
+        ]
+        result = lt2.critical_second_threshold(
+            [{**fit("run", "outdoor", 4.0, loo=(4.05,)), "efforts": efforts}], "run", 84
+        )
+        self.assertEqual(
+            (result["window_days"], result["from"], result["to"]),
+            (84, "2026-10-12", "2026-11-29"),
+        )
 
     def test_rides_take_the_outdoor_fit_before_the_indoor_one(self) -> None:
         fits = [fit("ride", "indoor", 240.0), fit("ride", "outdoor", 250.0)]
@@ -326,6 +355,24 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(result["run"]["critical_speed"]["status"], "unknown")
         self.assertIn("42 Tagen", result["run"]["critical_speed"]["reason"])
         self.assertEqual(set(result["ride"]), {"dfa_alpha1", "critical_power"})
+
+    def test_one_window_for_every_method_and_the_default_unchanged(self) -> None:
+        # The runs are dated from the first-threshold tests' day, a week before this one:
+        # 67, 72 and 77 days back, so only a window of 12 weeks reaches them (#4518).
+        for days in (60, 65, 70):
+            add_run(self, days, stored(series()))
+        service = self.service()
+        self.assertEqual(service.estimates()["run"]["dfa_alpha1"]["status"], "unknown")
+        self.assertEqual(
+            service.estimates(56)["run"]["dfa_alpha1"]["status"], "unknown"
+        )
+        wide = service.estimates(84)["run"]
+        self.assertEqual(
+            (wide["dfa_alpha1"]["heart_rate_bpm"], wide["dfa_alpha1"]["window_days"]),
+            (170, 84),
+        )
+        self.assertEqual(wide["critical_speed"]["status"], "unknown")
+        self.assertIn("84 Tagen", wide["critical_speed"]["reason"])
 
     def test_the_shared_90_day_read_leaves_the_estimates_unchanged(self) -> None:
         # #3920: the curve records are read for 90 days, the one window the
@@ -549,6 +596,10 @@ def zone(
 
 
 class AdoptTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # The window each adoption read the estimates for: None is the profile read's own.
+        self.windows: list[int | None] = []
+
     def adopt(self, zones, **payload):
         self.changer = Mock(**{"change.return_value": RECEIPT})
         service = SecondThresholdService(
@@ -560,7 +611,7 @@ class AdoptTests(unittest.TestCase):
             zones=lambda: zones,
             threshold_change=lambda: self.changer,
         )
-        service.estimates = lambda: RUN_ESTIMATES  # type: ignore[method-assign]
+        service.estimates = lambda days=None: self.windows.append(days) or RUN_ESTIMATES  # type: ignore[method-assign]
         return service.adopt(payload)
 
     def test_one_value_goes_through_the_threshold_change_with_origin_and_window(
@@ -580,6 +631,22 @@ class AdoptTests(unittest.TestCase):
             estimate={"method": "dfa_alpha1", "window_days": 60, "sessions": 5},
         )
         self.assertEqual([], zones.saved)
+
+    def test_the_shown_value_is_checked_against_the_window_it_was_shown_for(
+        self,
+    ) -> None:
+        zones = FakeZones(zone("heart_rate", 165, percent=[80, 89, 94, 100, 103, 110]))
+        shown = {"sport": "run", "source": "dfa_alpha1", "value": "heart_rate"}
+        self.adopt(zones, **shown, shown=169)
+        self.adopt(zones, **shown, shown=169, window_weeks=12)
+        self.assertEqual([None, 84], self.windows)
+        # Only 6, 8 and 12 weeks are windows; nothing is read or stored for another.
+        self.windows.clear()
+        for weeks in (5, 0, True, "8"):
+            with self.subTest(weeks=weeks), self.assertRaises(AppError) as raised:
+                self.adopt(zones, **shown, shown=169, window_weeks=weeks)
+            self.assertEqual(400, raised.exception.status)
+        self.assertEqual([], self.windows)
 
     def test_pace_goes_in_seconds_per_km_and_power_in_watts(self) -> None:
         zones = FakeZones(zone("pace", 3.8, percent=[78, 88, 94, 100, 106, 999]))
@@ -807,7 +874,7 @@ class AdoptThroughThresholdChangeTests(unittest.TestCase):
     def adopt(self, bpm=174, **payload):
         dfa = {"status": "ok", "heart_rate_bpm": bpm, "sessions": 4, "window_days": 60}
         pace = {"status": "ok", "pace_seconds_per_km": 256}
-        self.service.estimates = lambda: {  # type: ignore[method-assign]
+        self.service.estimates = lambda days=None: {  # type: ignore[method-assign]
             "run": {"dfa_alpha1": {**dfa, **pace}},
             "ride": {"critical_power": {"status": "ok", "power_w": 271}},
         }
@@ -1152,7 +1219,7 @@ class OfferServiceTests(unittest.TestCase):
             threshold_values=lambda: self.values,
             threshold_change=lambda: self.changer,
         )
-        self.service.estimates = lambda: offer_estimates(dfa=GOOD_DFA)  # type: ignore[method-assign]
+        self.service.estimates = lambda days=None: offer_estimates(dfa=GOOD_DFA)  # type: ignore[method-assign]
 
     def test_a_dismissed_offer_is_gone_until_its_value_changes(self) -> None:
         key = "lt2:run:heart_rate:dfa_alpha1:170"
@@ -1163,7 +1230,7 @@ class OfferServiceTests(unittest.TestCase):
         with self.assertRaises(AppError) as raised:
             self.service.dismiss_offer({"key": key})
         self.assertEqual(raised.exception.reason, "offer_unknown")
-        self.service.estimates = lambda: offer_estimates(  # type: ignore[method-assign]
+        self.service.estimates = lambda days=None: offer_estimates(  # type: ignore[method-assign]
             dfa={**GOOD_DFA, "heart_rate_bpm": 174}
         )
         self.assertIn(
@@ -1402,7 +1469,7 @@ class GarminThresholdStoreTests(unittest.TestCase):
             threshold_values=lambda: {"garmin": garmin or {}},
             threshold_change=self.threshold_change,
         )
-        service.estimates = lambda: estimates or offer_estimates()  # type: ignore[method-assign]
+        service.estimates = lambda days=None: estimates or offer_estimates()  # type: ignore[method-assign]
         handler = Mock()
         handler.read_json.return_value = payload
         routes = SecondThresholdPostRoutes(lambda: service, step_test)
@@ -1589,6 +1656,501 @@ class GarminThresholdStoreTests(unittest.TestCase):
             )
         report, state = self.run_store()
         self.assertEqual((report.items, state["status"]), (3, "complete"))
+
+
+def steady(day, sport="run"):
+    """A steady session in the band of 128 bpm (run, 3 m/s) or 131 bpm (ride, 200 W)."""
+    band = (
+        {"seconds": 1200.0, "distance_m": 3600.0, "speed_sq": 10800.0}
+        if sport == "run"
+        else {"seconds": 1200.0, "work_j": 240000.0, "watts_sq": 48000000.0}
+    )
+    key = "pace_at_hr_profile" if sport == "run" else "power_at_hr_profile"
+    return {
+        "date": day,
+        "sport": sport,
+        "environment": "outdoor",
+        key: {"status": "ok", "bins": {"125": band}},
+    }
+
+
+DFA_LT1_VIEW = {
+    "percent_lthr": 88.0,
+    "bpm": 142,
+    "sessions": 7,
+    "quality": "good",
+    "from": "2026-10-10",
+    "to": "2026-11-14",
+    "spread_pct": 2.1,
+}
+STEP_TESTS = [
+    {
+        "activity_id": "act_1",
+        "day": "2026-10-05",
+        "lt1": {
+            "status": "ok",
+            "heart_rate_bpm": 145,
+            "pace_seconds_per_km": 312,
+            "quality": "good",
+        },
+        "lt2": {"status": "not_reached", "reason": "lang"},
+    },
+    # The newer test gives no good LT1: the last good one stays the one shown.
+    {
+        "activity_id": "act_2",
+        "day": "2026-11-02",
+        "lt1": {"status": "ok", "heart_rate_bpm": 150, "quality": "low"},
+        "lt2": {"status": "not_reached", "reason": "lang"},
+    },
+]
+WINDOW_ESTIMATES = {
+    "run": {
+        "dfa_alpha1": {
+            "status": "ok",
+            "heart_rate_bpm": 169,
+            "pace_seconds_per_km": 256,
+            "sessions": 6,
+            "from": "2026-10-18",
+            "to": "2026-11-14",
+            "spread_pct": 2.1,
+            "quality": "good",
+            "range": {"heart_rate_bpm": [-24, 16]},
+        },
+        "critical_speed": {"status": "unknown", "reason": "zu wenig", "sessions": 0},
+    },
+    "ride": {
+        "dfa_alpha1": {"status": "unknown", "reason": "nur aus Läufen", "sessions": 0},
+        "critical_power": {
+            "status": "ok",
+            "power_w": 271,
+            "durations_s": [180, 420, 720, 1200],
+            "from": "2026-10-12",
+            "to": "2026-11-10",
+            "quality": "low",
+        },
+    },
+}
+GARMIN_VALUES = {
+    "in_effect": {
+        "run": {"heart_rate": 158, "pace": 252},
+        "ride": {"power": 280},
+    },
+    "garmin": {
+        "run": {
+            "heart_rate": {"value": 158, "date": "2026-11-03"},
+            "pace": {"value": 252, "date": "2026-11-03"},
+        },
+        "ride": {"power": {"value": 280, "date": "2026-11-03"}},
+    },
+}
+
+
+LT1_SHOWN = {
+    "run": {"hr_bpm": 128, "pace_seconds_per_km": 333, "pace_origin": "own_sessions"},
+    "ride": {"hr_bpm": 131, "watts": 190, "power_origin": "fixed_share"},
+}
+
+
+class ThresholdEstimatesTests(unittest.TestCase):
+    """One window, side by side (#4518); today is Monday 2026-11-16."""
+
+    def estimates(
+        self,
+        *,
+        zones=(),
+        stored=None,
+        tests=STEP_TESTS,
+        view=DFA_LT1_VIEW,
+        lt1=None,
+        values=GARMIN_VALUES,
+    ):
+        from backend.athlete.first_threshold_store import (
+            DatedFirstThresholds,
+            FirstThreshold,
+        )
+        from backend.performance.threshold_estimates import ThresholdEstimates
+
+        self.seen: dict[str, Any] = {}
+        first = Mock()
+        first.estimate.side_effect = lambda days: (
+            self.seen.setdefault("lt1", days) and view
+        )
+        second = SecondThresholdService(
+            MagicMock(),
+            MagicMock(),
+            Mock(),
+            lambda _days: [],
+            lambda: TODAY,
+            zones=lambda: FakeZones(*zones),
+            threshold_values=lambda: values,
+        )
+        second.estimates = lambda days=None: (
+            self.seen.setdefault("lt2", days) and WINDOW_ESTIMATES
+        )  # type: ignore[method-assign]
+        records = [
+            steady("2026-10-01"),
+            steady("2026-10-08"),
+            steady("2026-10-15"),
+            steady("2026-09-01"),
+            *(
+                steady(day, "ride")
+                for day in ("2026-10-02", "2026-10-09", "2026-10-16")
+            ),
+        ]
+        rows = [] if stored is None else [(Sport.RUN, FirstThreshold(*stored))]
+        return ThresholdEstimates(
+            first,
+            second,
+            lambda days: self.seen.setdefault("records", days) and records,
+            lambda start, end: self.seen.setdefault("tests", (start, end)) and tests,
+            lambda: DatedFirstThresholds(rows),
+            lambda: LT1_SHOWN if lt1 is None else lt1,
+            lambda: TODAY,
+        )
+
+    def test_a_garmin_value_without_a_day_is_shown_without_one(self) -> None:
+        # threshold_values may give a value with no known day (gitar, #4671).
+        undated = {
+            **GARMIN_VALUES,
+            "garmin": {"run": {"heart_rate": {"value": 158, "date": None}}},
+        }
+        garmin = self.rows(self.estimates(values=undated).read(8), "run", "lt2")[
+            "garmin"
+        ]
+        self.assertEqual(
+            (garmin["values"], garmin["to"]), ({"heart_rate_bpm": 158}, None)
+        )
+
+    def test_a_pending_performance_state_leaves_only_the_steady_rows_unknown(
+        self,
+    ) -> None:
+        # Before the first backfill the state has no thresholds (#4518 review).
+        result = self.estimates(lt1={}).read(8)
+        run = self.rows(result, "run", "lt1")
+        self.assertEqual(
+            (run["steady_sessions"]["status"], run["steady_sessions"]["reason"]),
+            ("unknown", "keine erste Schwelle bekannt"),
+        )
+        self.assertEqual("ok", run["dfa_alpha1"]["status"])
+
+    @staticmethod
+    def rows(result, sport, threshold):
+        return {row["method"]: row for row in result["sports"][sport][threshold]}
+
+    def test_the_window_is_named_and_every_method_reads_it(self) -> None:
+        result = self.estimates().read(8)
+        self.assertEqual(
+            (result["weeks"], result["from"], result["to"]),
+            (8, "2026-09-22", "2026-11-16"),
+        )
+        self.assertEqual(
+            self.seen,
+            {"lt1": 56, "lt2": 56, "records": 90, "tests": (date(2026, 9, 22), TODAY)},
+        )
+        self.assertEqual(list(result["sports"]), ["run", "ride"])
+        self.assertEqual(
+            [
+                [row["method"] for row in result["sports"][sport][threshold]]
+                for sport in ("run", "ride")
+                for threshold in ("lt1", "lt2")
+            ],
+            [
+                ["dfa_alpha1", "step_test", "steady_sessions"],
+                ["garmin", "dfa_alpha1", "critical_speed", "step_test"],
+                ["steady_sessions"],
+                ["garmin", "critical_power"],
+            ],
+        )
+
+    def test_only_6_8_and_12_weeks_are_windows(self) -> None:
+        for weeks in (7, 0, 52, True, "8", None):
+            with self.subTest(weeks=weeks), self.assertRaises(AppError) as raised:
+                self.estimates().read(weeks)
+            self.assertEqual(raised.exception.status, 400)
+        self.estimates().read(6)
+        self.assertEqual(self.seen["lt2"], 42)
+        self.estimates().read(12)
+        self.assertEqual(self.seen["lt2"], 84)
+
+    def test_the_run_lt1_rows_with_their_adoption_bodies(self) -> None:
+        stored = (
+            142.0,
+            "estimated",
+            date(2026, 11, 10),
+            (("method", "dfa_alpha1"), ("window_days", "56")),
+        )
+        rows = self.rows(self.estimates(stored=stored).read(8), "run", "lt1")
+        self.assertEqual(
+            rows["dfa_alpha1"],
+            {
+                "method": "dfa_alpha1",
+                "status": "ok",
+                "reason": None,
+                "values": {"heart_rate_bpm": 142},
+                "sessions": 7,
+                "from": "2026-10-10",
+                "to": "2026-11-14",
+                "quality": "good",
+                "spread_pct": 2.1,
+                "in_effect": True,
+                "adopt": [{"percent_lthr": 88.0, "window_weeks": 8}],
+            },
+        )
+        step = rows["step_test"]
+        self.assertEqual(
+            (
+                step["values"],
+                step["sessions"],
+                step["from"],
+                step["to"],
+                step["in_effect"],
+            ),
+            (
+                {"heart_rate_bpm": 145, "pace_seconds_per_km": 312},
+                1,
+                "2026-10-05",
+                "2026-10-05",
+                False,
+            ),
+        )
+        self.assertEqual(step["adopt"], [{"step_test": "act_1", "heart_rate_bpm": 145}])
+        # The three runs inside the window give 3 m/s: 333 s/km; the run of 2026-09-01 is older.
+        own = rows["steady_sessions"]
+        self.assertEqual(
+            (own["values"], own["sessions"], own["from"], own["to"], own["adopt"]),
+            ({"pace_seconds_per_km": 333}, 3, "2026-10-01", "2026-10-15", []),
+        )
+        self.assertTrue(own["in_effect"])
+
+    def test_a_longer_window_counts_the_older_session_too(self) -> None:
+        own = self.rows(self.estimates().read(12), "run", "lt1")["steady_sessions"]
+        self.assertEqual((own["sessions"], own["from"]), (4, "2026-09-01"))
+        # An LT1 not from this method, or another value, is not the one in effect.
+        measured = (142.0, "measured", date(2026, 11, 10), None)
+        dfa = self.rows(self.estimates(stored=measured).read(8), "run", "lt1")[
+            "dfa_alpha1"
+        ]
+        self.assertFalse(dfa["in_effect"])
+        other = (143.0, "estimated", date(2026, 11, 10), (("method", "dfa_alpha1"),))
+        dfa = self.rows(self.estimates(stored=other).read(8), "run", "lt1")[
+            "dfa_alpha1"
+        ]
+        self.assertFalse(dfa["in_effect"])
+
+    def test_the_ride_lt1_is_the_power_of_steady_rides(self) -> None:
+        (own,) = self.estimates().read(8)["sports"]["ride"]["lt1"]
+        self.assertEqual(
+            (own["values"], own["sessions"], own["from"], own["to"], own["in_effect"]),
+            ({"power_w": 200}, 3, "2026-10-02", "2026-10-16", False),
+        )
+
+    def test_without_estimate_or_test_a_row_names_why(self) -> None:
+        result = self.estimates(view=None, tests=[]).read(8)
+        rows = self.rows(result, "run", "lt1")
+        self.assertEqual(
+            (
+                rows["dfa_alpha1"]["status"],
+                rows["dfa_alpha1"]["reason"],
+                rows["dfa_alpha1"]["adopt"],
+            ),
+            ("unknown", "weniger als 3 gute Läufe mit Brustgurt", []),
+        )
+        self.assertEqual(
+            (rows["step_test"]["reason"], rows["step_test"]["sessions"]),
+            ("kein Stufentest im Fenster", 0),
+        )
+        # A test that never reached the crossing is named, with its own day.
+        lt2 = self.rows(self.estimates().read(8), "run", "lt2")["step_test"]
+        self.assertEqual(
+            (lt2["status"], lt2["reason"], lt2["sessions"], lt2["from"]),
+            ("unknown", "nicht erreicht", 1, "2026-11-02"),
+        )
+        self.assertEqual(lt2["adopt"], [])
+
+    def test_the_run_lt2_rows_carry_one_adoption_body_per_value(self) -> None:
+        # Garmin's values apply: nothing of them is left to adopt.
+        applies = self.rows(self.estimates().read(8), "run", "lt2")["garmin"]
+        self.assertEqual((applies["in_effect"], applies["adopt"]), (True, []))
+        # With values the athlete entered, Garmin's can be adopted.
+        percent = [80, 89, 94, 100, 103, 110]
+        entered = (
+            zone("heart_rate", 160, local=True, percent=percent),
+            zone("pace", 4.0, local=True, percent=percent),
+        )
+        rows = self.rows(self.estimates(zones=entered).read(8), "run", "lt2")
+        garmin = rows["garmin"]
+        self.assertEqual(
+            (garmin["values"], garmin["from"], garmin["to"], garmin["sessions"]),
+            (
+                {"heart_rate_bpm": 158, "pace_seconds_per_km": 252},
+                None,
+                "2026-11-03",
+                None,
+            ),
+        )
+        self.assertEqual(
+            garmin["adopt"],
+            [
+                {
+                    "sport": "run",
+                    "source": "garmin",
+                    "value": "heart_rate",
+                    "shown": 158,
+                    "window_weeks": 8,
+                },
+                {
+                    "sport": "run",
+                    "source": "garmin",
+                    "value": "pace",
+                    "shown": 252,
+                    "window_weeks": 8,
+                },
+            ],
+        )
+        dfa = rows["dfa_alpha1"]
+        self.assertEqual(
+            (dfa["values"], dfa["range"], dfa["quality"], dfa["spread_pct"]),
+            (
+                {"heart_rate_bpm": 169, "pace_seconds_per_km": 256},
+                {"heart_rate_bpm": [-24, 16]},
+                "good",
+                2.1,
+            ),
+        )
+        self.assertEqual(
+            [
+                (body["value"], body["shown"], body["window_weeks"])
+                for body in dfa["adopt"]
+            ],
+            [("heart_rate", 169, 8), ("pace", 256, 8)],
+        )
+        cs = rows["critical_speed"]
+        self.assertEqual(
+            (cs["status"], cs["reason"], cs["adopt"]), ("unknown", "zu wenig", [])
+        )
+
+    def test_the_ride_lt2_rows(self) -> None:
+        rows = self.rows(self.estimates().read(12), "ride", "lt2")
+        power = rows["critical_power"]
+        self.assertEqual(
+            (
+                power["values"],
+                power["durations_s"],
+                power["from"],
+                power["to"],
+                power["quality"],
+            ),
+            (
+                {"power_w": 271},
+                [180, 420, 720, 1200],
+                "2026-10-12",
+                "2026-11-10",
+                "low",
+            ),
+        )
+        self.assertEqual(
+            power["adopt"],
+            [
+                {
+                    "sport": "ride",
+                    "source": "critical_power",
+                    "value": "power",
+                    "shown": 271,
+                    "window_weeks": 12,
+                }
+            ],
+        )
+        self.assertEqual(rows["garmin"]["values"], {"power_w": 280})
+        self.assertNotIn("durations_s", rows["garmin"])
+
+    def test_the_value_in_effect_is_the_method_it_was_adopted_from(self) -> None:
+        good = {
+            "status": "ok",
+            "heart_rate_bpm": 170,
+            "pace_seconds_per_km": 260,
+            "quality": "good",
+        }
+
+        def effect(*zones, sport="run", tests=STEP_TESTS):
+            result = self.estimates(zones=zones, tests=tests).read(8)
+            return [
+                row["method"]
+                for row in result["sports"][sport]["lt2"]
+                if row["in_effect"]
+            ]
+
+        percent = [80, 89, 94, 100, 103, 110]
+        # Nothing local and Garmin's value applies: Garmin.
+        self.assertEqual(effect(), ["garmin"])
+        # A value the athlete entered is no method's, not even Garmin's with the same number.
+        self.assertEqual(
+            effect(zone("heart_rate", 158, local=True, percent=percent)), []
+        )
+        # An adopted estimate names its origin: the row applies when all its
+        # values do (#4518 review); the pulse alone leaves its pace to adopt.
+        adopted = zone(
+            "heart_rate", 169, local=True, origin="dfa_alpha1", percent=percent
+        )
+        self.assertEqual(effect(adopted), [])
+        dfa = self.rows(self.estimates(zones=(adopted,)).read(8), "run", "lt2")[
+            "dfa_alpha1"
+        ]
+        self.assertEqual(
+            [("pace", 256)], [(b["value"], b["shown"]) for b in dfa["adopt"]]
+        )
+        # Pulse and pace of one adoption (1000 / 3.9 m/s = 256 s/km) are one row.
+        pace = zone("pace", 3.9, local=True, origin="dfa_alpha1", percent=percent)
+        self.assertEqual(effect(adopted, pace), ["dfa_alpha1"])
+        # An earlier DFA-a1 value (167 bpm) is not the one this row shows.
+        earlier = replace(adopted, threshold=167.0)
+        self.assertEqual(effect(earlier, pace), [])
+        dfa = self.rows(self.estimates(zones=(earlier, pace)).read(8), "run", "lt2")[
+            "dfa_alpha1"
+        ]
+        self.assertEqual(
+            [("heart_rate", 169)], [(b["value"], b["shown"]) for b in dfa["adopt"]]
+        )
+        # An origin without a known estimate is none.
+        unknown = zone(
+            "pace", 3.9, local=True, origin="critical_speed", percent=percent
+        )
+        self.assertEqual(effect(unknown), [])
+        # A step test is stored with the DFA-a1 origin, its method and session.
+        marks = (("activity_id", "act_1"), ("method", "step_test"))
+        tested = (
+            replace(adopted, threshold=170.0, threshold_estimate=marks),
+            replace(pace, threshold=1000 / 260, threshold_estimate=marks),
+        )
+        tests = [{**STEP_TESTS[0], "lt2": good}]
+        self.assertEqual(effect(*tested, tests=tests), ["step_test"])
+        # Another session's test with the same values is not this one.
+        other = tuple(
+            replace(item, threshold_estimate=(("activity_id", "act_0"), marks[1]))
+            for item in tested
+        )
+        self.assertEqual(effect(*other, tests=tests), [])
+        step = self.rows(self.estimates(tests=tests).read(8), "run", "lt2")["step_test"]
+        self.assertEqual(
+            (step["values"], step["quality"], step["adopt"][1]),
+            (
+                {"heart_rate_bpm": 170, "pace_seconds_per_km": 260},
+                "good",
+                {
+                    "sport": "run",
+                    "source": "step_test",
+                    "value": "pace",
+                    "shown": 260,
+                    "window_weeks": 8,
+                    "activity_id": "act_1",
+                },
+            ),
+        )
+        # An adopted Garmin value is Garmin's.
+        taken = zone("heart_rate", 158, local=True, origin="garmin", percent=percent)
+        self.assertEqual(effect(taken), ["garmin"])
+        # The ride's threshold is its power.
+        power = zone("power", 271, local=True, origin="critical_power", percent=percent)
+        self.assertEqual(effect(power, sport="ride"), ["critical_power"])
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, overload
 
+from backend.activities import route_store
 from backend.activities.activity_summary import (
     ActivitySummary,
     stored_activity_key,
@@ -18,6 +19,7 @@ from backend.activities.activity_summary import (
     summary_local_date,
 )
 from backend.activities.session_purpose import summary_is_not_training, summary_is_race
+from backend.activities.strength_progress import hard_sets
 from backend.athlete.local_date import iso_date_prefix
 from backend.canonical import sensor_registry
 from backend.canonical.stored_sports import resolve_workout_sport
@@ -34,6 +36,11 @@ from backend.performance.canonical_inputs import (
 )
 from backend.performance.canonical_recovery import read_recovery_inputs
 from backend.performance.comparisons import recurring_training_comparisons
+from backend.performance.control_runs import (
+    SERIES_DAYS,
+    control_run_series,
+    marked_runs,
+)
 from backend.performance.critical_power import WINDOW_DAYS as CP_WINDOW_DAYS
 from backend.performance.critical_power import critical_power_speed
 from backend.performance.mean_max_curve import (
@@ -181,7 +188,9 @@ class TrainingProfileSelectionService:
         curves: SessionCurveReader | None = None,
         pause: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.thread_time,
+        planned_units: Callable[[date, date], list[dict[str, Any]]] | None = None,
     ) -> None:
+        self._planned_units = planned_units
         self._today = today
         self._canonical = canonical
         self._curves = curves
@@ -299,6 +308,38 @@ class TrainingProfileSelectionService:
             # The session list decides the records; a new day alone builds nothing.
             return curve_reader.background_records(
                 db, session_ids, (None, shown), build
+            )
+
+    def control_runs(self) -> dict[str, Any]:
+        """The runs of the units tagged control_run, points per route (#4590).
+
+        Only the paired runs' curves are read, never the whole window's.
+        """
+        if self._planned_units is None:
+            raise AppError(503, "Die Kontrolllauf-Serie ist nicht verfügbar.")
+        canonical, curve_reader = self._sources()
+        today = self._today()
+        start = today - timedelta(days=SERIES_DAYS - 1)
+        with canonical.database_manager().read_snapshot() as db:
+            sessions = [
+                summary
+                for summary in _curve_sessions(canonical, db, start, today)
+                if summary.get("sport") == "run"
+            ]
+            runs, unpaired = marked_runs(
+                self._planned_units(start, today), sessions, today
+            )
+            ids = [stored_activity_key(summary) for _unit, summary in runs]
+            temperatures = session_temperatures(db, ids)
+            curves = curve_reader.curves(db, ids)
+            records = {
+                stored_activity_key(summary): _curve_record(
+                    summary, curves, temperatures
+                )
+                for _unit, summary in runs
+            }
+            return control_run_series(
+                runs, records, route_store.load_index(db), unpaired=unpaired
             )
 
     def _sources(self) -> tuple[CanonicalPerformanceSource, SessionCurveReader]:
@@ -832,7 +873,9 @@ class TrainingReportReadService:
         one, from completed strength sessions. A session counts for the upper body
         and for the legs by its executed sets, else its focus (a full body session
         for both); one that decides neither is counted as unknown, not guessed. No
-        strength load; a week without a session counts 0.
+        strength load; a week without a session counts 0. ``hard_sets`` adds the
+        weekly working sets per region done against planned, with the category
+        table (card M15).
         """
         if weeks not in STRENGTH_WEEKS:
             raise AppError(400, "Ungültiger Analysezeitraum.")
@@ -865,6 +908,16 @@ class TrainingReportReadService:
             count["upper"] += upper is True
             count["legs"] += legs is True
             count["unknown"] += upper is not True and legs is not True
+        # Hard sets per region against the plan (M15, #4589), same weeks. The
+        # calendar holds past units, so only the running week (the last) is not
+        # judged yet: its days are still to come.
+        sets = hard_sets(
+            rows,
+            ((self._read_calendar() or {}).get("training_calendar") or []),
+            list(counts),
+            mapping=True,
+        )
+        sets["weeks"][-1]["planned_partial"] = True
         return {
             "start": start.isoformat(),
             "end": today.isoformat(),
@@ -872,6 +925,7 @@ class TrainingReportReadService:
                 {"week_start": week.isoformat(), **count}
                 for week, count in counts.items()
             ],
+            "hard_sets": sets,
         }
 
     def read(self, values: dict[str, Any], timezone: str = "UTC") -> dict[str, Any]:

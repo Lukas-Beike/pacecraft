@@ -125,6 +125,21 @@ class BlockReviewTests(unittest.TestCase):
         codes = [item["code"] for item in review["lessons"]]
         self.assertEqual(["low_compliance", "long_weekday_missed"], codes)
 
+    def test_the_block_load_sums_the_weeks_and_names_its_coverage(self):
+        rows = [
+            _run("a", "2026-09-01", training_load=40.5),
+            _run("b", "2026-09-08", training_load=20),
+            _run("c", "2026-09-19"),
+        ]
+        load = _service(rows).block_review({}, "UTC")["load"]
+        self.assertEqual(
+            {"value": 60.5, "measured_sessions": 2, "total_sessions": 3}, load
+        )
+        self.assertEqual(
+            {"value": None, "measured_sessions": 0, "total_sessions": 0},
+            _service().block_review({}, "UTC")["load"],
+        )
+
     def test_block_without_performance_data_stays_unknown(self):
         review = _service().block_review({}, "UTC")
         self.assertFalse(review["plan_available"])

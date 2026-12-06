@@ -416,6 +416,8 @@ class CoachUiParityTests(unittest.TestCase):
                 for day in ("2026-10-01", "2026-10-15")
             ]
         )
+        control_runs = {"method": "control-run-series-v1", "routes": []}
+        self.reports.profiles.control_runs = lambda: control_runs  # type: ignore[method-assign]
         handler = _Handler()
         handler.path = "/api/analysis/trends"
         dispatch_route(AnalysisRoutes(lambda: self.reports), handler, handler.path)
@@ -427,6 +429,9 @@ class CoachUiParityTests(unittest.TestCase):
         self.assertEqual(("ok", 4), (outdoor["status"], len(outdoor["sessions"])))
         comparisons = self.coach_report("comparisons")["comparisons"]
         self.assertEqual(recurring_view(comparisons), ui["recurring"])
+        self.assertEqual(
+            self.coach_report("control_runs")["control_runs"], ui["control_runs"]
+        )
         (group,) = ui["recurring"]["groups"]
         self.assertEqual(
             {"date", "activity_id", "name", "source", "steps", "repeat_groups"},

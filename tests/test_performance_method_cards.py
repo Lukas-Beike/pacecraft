@@ -33,6 +33,7 @@ CARD_NAMES = (
     "m12-adaptive-expenditure.md",
     "m13-body-composition-resting.md",
     "m14-infection-hint.md",
+    "m15-strength-hard-sets.md",
 )
 FRONT_FIELDS = (
     "Card",
@@ -339,15 +340,16 @@ def version_problems(card: str) -> list[str]:
 # is renewed with the same version and a reason in the PR (a refactor).
 METHOD_NUMBER_PINS = {
     "backend/activities/stream_zones.py": (2, "aa1d0759b6b339be"),
+    "backend/activities/strength_progress.py": (1, "2583027a69f2dd8b"),
     "backend/athlete/body_composition.py": (5, "8d13a81b8c901c9c"),
     "backend/canonical/dfa_alpha1.py": (4, "ffe4db3d7b4374d8"),
-    "backend/nutrition/energy_balance.py": (26, "632233b3baab197b"),
+    "backend/nutrition/energy_balance.py": (26, "c00e8b950cd58567"),
     "backend/performance/activity_energy.py": (8, "29737ead83232fbf"),
     "backend/performance/canonical_session_analysis.py": (9, "bc0a8ff2471f7144"),
     "backend/performance/critical_power.py": (3, "7ddfaff976ff585a"),
     "backend/performance/fitness_fatigue.py": (1, "6c4b32888188ff3f"),
     "backend/performance/form_drift.py": (1, "974248a978784012"),
-    "backend/performance/local_tss.py": (8, "63724aebb0764020"),
+    "backend/performance/local_tss.py": (8, "025459ad16656635"),
     "backend/performance/morning_battery_service.py": (1, "b52b0cf1b6965a40"),
     "backend/performance/power_profile.py": (3, "ea4854aa8f5c3b8c"),
     "backend/performance/session_metrics.py": (5, "57491cb2710b5ca7"),
@@ -442,7 +444,7 @@ class PerformanceMethodCardTests(unittest.TestCase):
     def test_register_lists_sources_and_lead(self) -> None:
         self.assertEqual(register_problems(self.register), [])
         self.assertEqual(
-            self.known_ids, {f"R{number}" for number in range(1, 90)} | {"L1"}
+            self.known_ids, {f"R{number}" for number in range(1, 92)} | {"L1"}
         )
 
     def test_register_check_rejects_a_repeated_id(self) -> None:

@@ -171,7 +171,9 @@ class NutritionGetRoutes:
         advised lower bound, `volume_ml` and `ml_per_h` with an entry without ml
         counted as 0 ml, `entries_without_volume` naming how many;
         unknown values are `null`, never 0), `before` (list of `carbs_g`,
-        `minutes_before`) and `after` (list of `carbs_g`, `minutes_after`). An
+        `minutes_before`), `after` (list of `carbs_g`, `minutes_after`) and
+        `items` (the entries behind them: `side`, `description`, `carbs_g`,
+        `volume_ml`, before, during, then after). An
         entry of any meal type counts by its time: before up to 4 hours ahead of
         the start, during from start to end (both included), after up to 2 hours
         past the end; one inside another session's window belongs to that one, and one after a session and before another is listed for both with `shared` true.
@@ -262,8 +264,9 @@ class NutritionGetRoutes:
 
         Response: 200 `{"ok": true, ...}` with the day of `get_day_summary`: `date`,
         `total_kcal`, `total_carbs_g`, `total_protein_g`, `total_fat_g`,
-        `total_sugar_g`, `total_salt_g`, `known_macro_totals`, `known_intake_totals`,
-        `entries_without_macros`, `entry_count`, `entries` and `energy_expenditure`; a
+        `total_sugar_g`, `total_fiber_g`, `total_salt_g`, `known_macro_totals`,
+        `known_intake_totals`, `entries_without_macros`, `entry_count`, `entries` and
+        `energy_expenditure`; a
         macro total is `null` unless every entry reports it. `sessions` lists the
         day's sessions (`id`, `sport`, `started_at_local`, `elapsed_duration_s`); each
         `pre_session`/`during_session` entry carries `session`, its attached

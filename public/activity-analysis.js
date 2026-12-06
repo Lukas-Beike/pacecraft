@@ -387,6 +387,104 @@
     return h("section", "activity-adherence", header, strip, list, adherenceZones(result.zones));
   }
 
+  // The session report (#4606): the checks `get_activity_details` returns to the Coach, shown without it. Every
+  // check and fact id has its German label; tests/test_session_report.py compares this set with the backend's.
+  const REPORT_LABELS = {
+    plan_structure: "Struktur gegen Plan", rep_target: "Zeit im Ziel je Wiederholung", rep_fade: "Nachlassen über die Wiederholungen",
+    easy_time_above: "Zeit über der Easy-Grenze", heart_rate_cap: "Herzfrequenz-Deckel", race_split: "Zweite gegen erste Hälfte",
+    race_finish: "Endzeit gegen Zielzeit", race_sections: "Abschnitte gegen Rennplan", race_start: "Start gegen Rennplan",
+    race_fade: "Einbruchstelle", form_drift: "Laufform-Drift", shoe_mileage: "Schuhkilometer", ride_intensity: "Intensitätsfaktor",
+    erg_heart_rate: "Puls bei gleicher ERG-Leistung", climb_cadence: "Trittfrequenz am Anstieg", zone_time: "Zonenzeit gegen Plan",
+    pace_at_heart_rate: "Pace bei gleichem Puls", stride_halves: "Schrittlänge je Wiederholung", plan_duration: "Dauer gegen Plan",
+    plan_load: "Belastung gegen Plan", decoupling: "Aerobe Entkopplung", cardiac_drift: "Puls-Drift bei gleicher Leistung",
+    heart_rate_rise: "Puls-Anstieg über die Wiederholungen", within_rep_fade: "Nachlassen innerhalb der Wiederholungen",
+    main_fade: "Nachlassen im Hauptteil", start_change: "Zu schneller Start", steadiness: "Gleichmäßigkeit",
+    recovery_duration: "Pausendauer", recovery_heart_rate_drop: "Puls-Erholung nach 60 s", rpe_intensity: "RPE gegen Intensität",
+    grade_adjusted_pace: "Steigungsbereinigte Pace", wind: "Wind (geschätzt)", training_effect: "Trainingseffekt",
+    data_quality: "Datenqualität", strength_before: "Kraft davor", heat: "Hitze", hills: "Steigung je Wiederholung",
+    recovery_before: "Erholung davor", prior_load: "Last davor", strength_sets: "Kraft gegen Plan",
+    energy_before: "Energie vorher", plan_segments: "Abschnitte gegen Plan", type_progress: "Entwicklung des Einheitstyps",
+    work_laps_of_critical_speed: "Arbeitsrunden zur kritischen Geschwindigkeit", running_dynamics_bands: "Laufdynamik",
+    run_steadiness: "Gleichmäßigkeit", reps_of_ftp: "Wiederholungen in % der FTP", elevation: "Höhenmeter", stops: "Stopps",
+  };
+  const REPORT_BASIS = { personal: "persönlich", plan: "Plan", fixed: "fest" };
+  const REPORT_VERDICTS = { notable: ["!", "poor", "auffällig"], ok: ["✓", "good", "ok"], unknown: ["?", "none", "unbekannt"], not_applicable: ["–", "none", "entfällt"] };
+  // These checks' unit is the one of the measured value; their threshold is a percentage.
+  const REPORT_PERCENT_THRESHOLDS = new Set(["plan_duration", "plan_load", "race_fade"]);
+  let reportInfoId = 0;
+
+  // Every unit the report emits; a count shows the bare number.
+  const REPORT_UNITS = { bpm: " bpm", km: " km", RPE: " RPE", s: " s", m: " m", "m/s": " m/s", C: " °C", "s/km": " s/km", kcal: " kcal", count: "" };
+
+  // The check's headline number in its unit; % is formatted as a percentage.
+  function reportNumber(number, unit) {
+    if (!finite(number)) return null;
+    if (unit === "%") return AppFormat.percent(number);
+    return numberText(number, 2) + (REPORT_UNITS[unit] ?? "");
+  }
+
+  // The unit the threshold and the measure it judges are in.
+  const reportThresholdUnit = (check) => (REPORT_PERCENT_THRESHOLDS.has(check.id) ? "%" : check.unit);
+
+  function reportValue(check) {
+    const { value, unit } = check;
+    if (!value || typeof value !== "object" || Array.isArray(value)) return reportNumber(value, unit);
+    const suffix = { "%": "_pct", bpm: "_bpm", km: "_km" }[unit];
+    const key = suffix && Object.keys(value).find((name) => name.endsWith(suffix) && finite(value[name]));
+    // A value without a field in its unit (a count of reps, a pair of laps) shows the measure its rule judges.
+    return key ? reportNumber(value[key], unit) : reportNumber(check.measure, reportThresholdUnit(check));
+  }
+
+  function reportThreshold(check) {
+    if (!finite(check.threshold) || check.threshold <= 0) return null;
+    const unit = reportThresholdUnit(check);
+    if (unit !== "%" && !(unit in REPORT_UNITS)) return null;
+    return `Regel ≤ ${unit === "%" ? numberText(check.threshold, 1) + " %" : reportNumber(check.threshold, unit)}`;
+  }
+
+  function reportRow(check) {
+    const [mark, band, share] = REPORT_VERDICTS[check.verdict];
+    const judged = check.verdict === "ok" || check.verdict === "notable";
+    const basis = REPORT_BASIS[check.basis];
+    const text = h("span", null, [REPORT_LABELS[check.id], judged ? reportValue(check) : check.reason, judged ? reportThreshold(check) : null].filter(Boolean).join(" · "));
+    if (basis) text.append(" ", h("span", "status-chip source-chip", basis));
+    if (judged && check.rule) {
+      const info = h("div", { className: "analysis-info-tooltip", id: `report-info-${++reportInfoId}` }, check.rule);
+      const button = h("button", { className: "analysis-legend-info analysis-info-icon", type: "button", "aria-label": `${REPORT_LABELS[check.id]}: Regel` }, "i");
+      bindAnalysisPopover(button, info);
+      text.append(button, info);
+    }
+    return h("li", { dataset: { band, check: check.id } }, h("span", null, mark), text, h("span", "activity-adherence-share", share));
+  }
+
+  function reportFact(fact) {
+    const value = fact.value || {};
+    const text = {
+      energy_before: () => (finite(value.mean_balance_kcal) ? `Ø ${AppFormat.signed(value.mean_balance_kcal, { digits: 0 })} kcal Bilanz` : value.reason),
+      elevation: () => (finite(value.gain_m) ? `${numberText(value.gain_m)} m` : null),
+      stops: () => (value.count ? `${value.count} · ${clock(value.total_s)}` : null),
+      run_steadiness: () => (finite(value.gap_cv_pct) ? AppFormat.percent(value.gap_cv_pct) : null),
+    }[fact.id]?.();
+    return text ? h("div", { dataset: { fact: fact.id } }, h("dt", null, REPORT_LABELS[fact.id]), h("dd", null, text)) : null;
+  }
+
+  // Notable checks first, the ok ones folded away, then what could not be judged and the facts without a verdict.
+  function findings(report) {
+    const checks = (report?.checks || []).filter((check) => REPORT_VERDICTS[check.verdict] && REPORT_LABELS[check.id]);
+    const byVerdict = (verdict) => checks.filter((check) => check.verdict === verdict);
+    const list = (items) => (items.length ? h("ol", "activity-adherence-steps", items.map(reportRow)) : null);
+    const notable = (report?.notable || []).map((id) => checks.find((check) => check.id === id)).filter(Boolean);
+    const ok = byVerdict("ok");
+    const chevron = svgNode("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+    chevron.append(svgNode("path", { d: "M6 9l6 6 6-6" }));
+    const folded = ok.length && h("details", "training-focus-details", h("summary", null, `${ok.length} ${ok.length === 1 ? "Prüfung" : "Prüfungen"} ok`, chevron), list(ok));
+    const facts = (report?.facts || []).map(reportFact).filter(Boolean);
+    const parts = [list(notable), folded, list([...byVerdict("unknown"), ...byVerdict("not_applicable")]), facts.length ? h("dl", "activity-report-facts", facts) : null].filter(Boolean);
+    if (!parts.length) return null;
+    return h("section", { className: "activity-adherence", dataset: { section: "findings" }, "aria-label": "Befunde" },
+      h("div", "activity-adherence-header", h("h4", null, "Befunde")), parts);
+  }
+
   // The steps whose target is measured on this chart's channel and that have a window.
   function chartTargets(result, channel) {
     if (result?.status !== "ok") return [];
@@ -404,7 +502,7 @@
     const planned = payload?.planned_adherence;
     panel.append(overview(activity, metrics, Boolean(dynamics), payload?.weather));
     ActivityDetails.renderRoute(payload?.route, api, panel, session);
-    panel.append(...[adherence(planned), dynamics, providerEffect(payload?.training_effect)].filter(Boolean));
+    panel.append(...[adherence(planned), findings(payload?.session_report), dynamics, providerEffect(payload?.training_effect)].filter(Boolean));
     const driftLines = ActivityDetails.formDriftLines(payload?.analysis?.form_drift);
     if (driftLines.length) panel.append(h("div", null, driftLines.map((line) => h("p", null, line))));
     // The running dynamics share the time axis of the other channels.

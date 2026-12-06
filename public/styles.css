@@ -364,6 +364,20 @@ h2 {
 .analysis-chart-card { min-width: 0; padding: 16px; }
 .recurring-group h4 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 14px 0 4px; }
 .analysis-chart-card h3 { margin: 0; color: var(--ink); font-size: 1rem; }
+.control-run-group + .control-run-group { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.control-run-group h4 { margin: 0 0 6px; font-size: .9rem; }
+.control-run-group h4 small { margin-left: 6px; color: var(--muted); font-size: .75rem; font-weight: 500; }
+.analysis-chart-card svg.control-run-chart { margin-top: 12px; }
+.analysis-chart-card svg .control-run-dot { fill: var(--chart-series-1); stroke: var(--surface); stroke-width: 2; }
+.analysis-chart-card svg .control-run-grid { stroke: var(--line); stroke-width: 1; }
+.analysis-chart-card svg .control-run-temp { fill: var(--ink); font-size: 11px; text-anchor: middle; }
+.analysis-chart-card svg .control-run-x { font-size: 10.5px; text-anchor: middle; }
+.analysis-chart-card svg .control-run-y { text-anchor: end; }
+.control-run-list { margin: 8px 0 0; padding: 0; list-style: none; font-size: .8rem; }
+.control-run-list li { display: grid; grid-template-columns: 3rem minmax(0, 1fr) auto; align-items: baseline; column-gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.control-run-list time, .control-run-hr { color: var(--muted); }
+.control-run-list b { font-size: .95rem; }
+.control-run-t { color: var(--muted); text-align: right; white-space: nowrap; }
 .analysis-chart-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .analysis-subchart { min-width: 0; padding-top: 12px; border-top: 1px solid var(--line); }
 .analysis-subchart h4 { margin: 0; color: var(--ink); font-size: .9rem; }
@@ -782,6 +796,19 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 .training-focus-row progress::-webkit-progress-bar { background: var(--surface-raised); border-radius: 7px; }
 .training-focus-row progress::-webkit-progress-value { background: var(--zone-color, var(--training-zone-7)); border-radius: 7px; }
 .training-focus-row progress::-moz-progress-bar { background: var(--zone-color, var(--training-zone-7)); border-radius: 7px; }
+/* Harte Sätze pro Woche in Analyse › Kraft (#4589): a row per region, the last four weeks beside the current one. */
+.hs-map { margin-top: 4px; }
+.hs-list { margin: 8px 0 0; padding: 0; list-style: none; font-size: .8rem; }
+.hs-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; column-gap: 12px; padding: 10px 0 8px; border-top: 1px solid var(--line); }
+.hs-list li.hs-head { padding: 0 0 4px; border-top: 0; color: var(--muted); font-size: .72rem; }
+.hs-name { font-weight: 650; }
+.hs-val { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.hs-val b { color: var(--ink); font-size: .95rem; }
+.hs-trend { display: inline-grid; grid-template-columns: repeat(4, 2rem); color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.hs-t.hs-cur { color: var(--ink); font-weight: 700; }
+.hs-t.hs-miss { color: var(--orange); }
+.hs-bar { grid-column: 1 / -1; display: block; margin: 6px 0 0; }
+.hs-bar progress { height: 8px; border-radius: 4px; }
 /* One zone palette for the report overview and the session detail (#1782). */
 .training-focus-row[data-zone="Z1"], .activity-analysis-zones li[data-zone="Z1"] { --zone-color: var(--training-zone-1); }
 .training-focus-row[data-zone="Z2"], .activity-analysis-zones li[data-zone="Z2"] { --zone-color: var(--training-zone-2); }
@@ -897,8 +924,6 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 .adaptive-planning-button:hover { border-color: var(--planning-danger-hover-border); background: var(--planning-danger-hover-surface); }
 .adaptive-planning-button:active { transform: scale(.98); }
 .adaptive-planning-button:disabled { cursor: wait; opacity: .65; }
-.profile-estimate { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.profile-estimate output { flex: 1 1 12rem; font-size: .8rem; line-height: 1.4; }
 /* Zonen & Schwellen: one page per sport with LT1/LT2 and every zone kind (#2262). */
 .zone-sport-tabs { min-width: 0; margin: 12px 0; }
 .zone-overview { display: grid; gap: 10px; }
@@ -927,7 +952,11 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 .lt2-source-values { font-size: .88rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .lt2-source-values[data-unknown] { color: var(--muted); }
 .lt2-source-basis { color: var(--muted); font-size: .78rem; }
-.lt2-source > .secondary-button { grid-column: 2; grid-row: 1 / span 3; align-self: center; min-height: 44px; }
+.lt2-source > .push-button { grid-column: 2; grid-row: 1 / span 3; align-self: center; min-height: 44px; }
+.lt2-sources .segmented-control { margin: 6px 0 4px; }
+/* Three weeks fit one row; at large text they wrap (200 % reflow). */
+.lt2-sources .segmented-control > * { flex-basis: 5rem; }
+.lt2-sources h5 { margin: 10px 0 0; color: var(--muted); font-size: .78rem; }
 /* New LT1/LT2 offers (#4135): a card each above the thresholds, one card of rows from 1100 px, "Neue Schwelle" in Analyse. */
 .threshold-offers { display: grid; gap: 10px; }
 .threshold-offer { display: grid; gap: 12px; padding: 16px; border: 2px solid var(--accent); }
@@ -991,7 +1020,7 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
    panel's heading for assistive technology. The status line there stays a live region, out of sight
    so it never covers the chips. */
 #workoutsPanel > .section-heading:not(:has(.view-refresh)), .planned-refresh-slot #planRefreshStatus { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-.planned-week-figures { display: grid; gap: 6px; flex-basis: 100%; }
+.planned-week-figures { display: grid; gap: 6px; flex-basis: 100%; container-type: inline-size; }
 .planned-week-end { display: grid; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
 .planned-week-end > .planned-week-totals { padding: 0; border-top: 0; }
 .planned-week-end:empty { display: none; }
@@ -1006,10 +1035,10 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 .planned-week-summary { color: var(--muted); font-size: .75rem; line-height: 1.4; }
 /* Timeline: a date column with a connecting line beside each day's units (#2189). */
 .planned-week-days { display: grid; padding: 6px 0; }
-.planned-day { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 0 10px; padding: 0 12px 0 8px; background: var(--surface); scroll-margin-top: 16px; }
+.planned-day { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); gap: 0 10px; padding: 0 12px 0 8px; background: var(--surface); scroll-margin-top: 16px; }
 .planned-day-date { display: flex; flex-direction: column; align-items: center; gap: 2px; margin: 0; padding-top: 4px; color: var(--muted); font-size: .72rem; font-weight: 650; }
 .planned-day-date::after { content: ""; flex: 1 1 auto; width: 2px; min-height: 8px; border-radius: 1px; background: var(--line); }
-.planned-day-date time { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 50%; color: var(--ink); background: var(--surface-raised); font-size: .9rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.planned-day-date time { display: grid; width: 2.2em; height: 2.2em; place-items: center; border-radius: 50%; color: var(--ink); background: var(--surface-raised); font-size: .9rem; font-weight: 750; font-variant-numeric: tabular-nums; }
 .planned-day.is-today .planned-day-date time { color: var(--on-accent); background: var(--accent); }
 .planned-day-heading { display: flex; min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; color: var(--muted); font-size: .78rem; }
 .planned-today-label { color: var(--accent-bright); font-size: .72rem; font-weight: 750; }
@@ -1028,18 +1057,26 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 .infection-hint-actions { margin: 10px 0 4px; }
 .planned-day-empty { margin: 0; padding-top: 6px; color: var(--subtle); font-size: .78rem; line-height: 1.5; }
 .planned-card, .planned-group { --session-color: var(--planned-session-default); --session-on-color: var(--planned-session-default-on); overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
-.planned-entry > summary, .planned-group > summary { position: relative; display: grid; gap: 4px; min-height: 48px; padding: 6px 10px; cursor: pointer; list-style: none; }
+.planned-entry > summary, .planned-group > summary { position: relative; display: grid; gap: 4px; min-height: 48px; padding: 6px 10px; cursor: pointer; list-style: none; container-type: inline-size; }
 .planned-entry > summary::-webkit-details-marker, .planned-group > summary::-webkit-details-marker { display: none; }
 .planned-entry > summary:focus-visible, .planned-group > summary:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; border-radius: 8px; }
 .planned-card[data-sport="Radfahren"], .planned-card[data-sport="Rad indoor"], .planned-group[data-sport="Radfahren"], .planned-group[data-sport="Rad indoor"], .planned-month-mark[data-sport="Radfahren"], .planned-month-mark[data-sport="Rad indoor"] { --session-color: var(--planned-session-bike); --session-on-color: var(--planned-session-bike-on); }
 .planned-card[data-sport="Laufen"], .planned-group[data-sport="Laufen"], .planned-month-mark[data-sport="Laufen"] { --session-color: var(--planned-session-run); --session-on-color: var(--planned-session-run-on); }
 .planned-card[data-sport="Schwimmen"], .planned-group[data-sport="Schwimmen"], .planned-month-mark[data-sport="Schwimmen"] { --session-color: var(--planned-session-swim); --session-on-color: var(--planned-session-swim-on); }
 .planned-card[data-sport="Kraft"], .planned-group[data-sport="Kraft"], .planned-month-mark[data-sport="Kraft"] { --session-color: var(--planned-session-strength); --session-on-color: var(--planned-session-strength-on); }
-.planned-session-header { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 0 10px; color: var(--ink); background: var(--surface); }
-.planned-session-icon { display: grid; width: 30px; height: 30px; grid-row: 1 / 3; place-items: center; border-radius: 50%; color: var(--session-on-color); background: var(--session-color); font-size: .9rem; line-height: 1; }
+.planned-session-header { display: grid; grid-template-columns: calc(.9rem * 2.1) minmax(0, 1fr) auto; align-items: center; gap: 0 10px; color: var(--ink); background: var(--surface); }
+/* The circle follows the text size (2.1 em of .9rem is 30 px at the normal size), so a larger symbol is never cut. */
+.planned-session-icon { display: grid; width: 2.1em; height: 2.1em; grid-row: 1 / 3; place-items: center; border-radius: 50%; color: var(--session-on-color); background: var(--session-color); font-size: .9rem; line-height: 1; }
 .planned-session-title { min-width: 0; color: var(--ink); font-size: .88rem; line-height: 1.35; font-weight: 650; overflow-wrap: break-word; hyphens: auto; }
 .planned-session-line { grid-column: 2; color: var(--muted); font-size: .72rem; line-height: 1.4; }
 .planned-session-value { display: grid; grid-column: 3; grid-row: 1 / 3; justify-items: end; color: var(--muted); font-size: .72rem; font-variant-numeric: tabular-nums; }
+/* A row too narrow for three columns (large text) puts duration and distance under the title instead of squeezing the title. */
+@container (max-width: 12rem) {
+  .planned-session-header { grid-template-columns: calc(.9rem * 2.1) minmax(0, 1fr); }
+  .planned-session-value { grid-column: 2; grid-row: auto; justify-items: start; }
+  /* Only a word that fits no line breaks here, not one that would fit the next line ("fue-ling"). */
+  .planned-session-title { hyphens: manual; }
+}
 .planned-session-value strong { color: var(--ink); font-size: .85rem; font-weight: 650; }
 .planned-session-metrics { color: var(--muted); font-size: .75rem; }
 .planned-week-metrics { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); gap: 2px 14px; grid-column: 1; color: var(--muted); font-size: .75rem; line-height: 1.45; }
@@ -1051,11 +1088,18 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 .planned-badges { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .planned-badge { display: inline-flex; max-width: 100%; min-height: 24px; align-items: center; gap: 4px; padding: 3px 9px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--ink); background: var(--surface-input); font-size: .72rem; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; text-align: left; }
 .planned-entry-details { display: grid; gap: 10px; padding: 12px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-.planned-activity-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.planned-activity-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .planned-activity-actions > button { flex: 1 1 auto; }
 .planned-activity-actions > .message-action { flex: 0 0 44px; }
 .nutrition-actions > .message-action, .connection-actions > .message-action { justify-self: center; }
-.planned-move-group { display: grid; flex: 1 1 auto; gap: 8px; }
+.planned-activity-actions > .message-action[aria-expanded="true"] { color: var(--ink); background-color: var(--surface-raised); }
+/* The "…" menu of a unit: the Garmin removal and "Löschen" (#4605). */
+.unit-action-menu { width: auto; min-width: 230px; padding: 6px; }
+.unit-action-menu button { min-height: 44px; padding: 8px 12px; border: 0; border-radius: 8px; color: var(--ink); background: none; font-size: .88rem; font-weight: 650; text-align: left; }
+.unit-action-menu button:hover { background: var(--surface-raised); }
+.unit-action-menu button.danger-button { color: var(--danger-ink); }
+/* An empty status line is out of the card's rows, so a quiet card leaves no gap; it stays in the page for announcements. */
+.planned-move-status:empty, .planned-delete-note:empty { position: absolute; }
 .planned-actual-facts { display: flex; flex-wrap: wrap; gap: 7px 13px; color: var(--muted); font-size: .75rem; }
 .planned-actual-facts strong { color: var(--subtle); font-size: inherit; font-weight: 500; }
 .planned-comparison { display: grid; gap: 4px; padding: 10px; border-radius: 10px; color: var(--muted); background: var(--translucent-surface); font-size: .75rem; line-height: 1.5; }
@@ -1065,6 +1109,7 @@ a.message-retry { display: grid; place-items: center; text-decoration: none; }
 /* The label sits above its select, so a phone never breaks it inside a word (#2370). */
 .planned-focus-field { display: grid; flex: 0 1 12rem; gap: 4px; font-size: .78rem; font-weight: 700; }
 .planned-focus-field select { min-height: 44px; width: 100%; padding: 4px 8px; }
+.planned-focus-form .appearance-control { flex: 1 1 100%; }
 .planned-focus-status { color: var(--muted); font-size: .72rem; }
 output.planned-move-status { display: block; }
 .planned-move-status, .planned-delete-note { margin: 0; color: var(--muted); font-size: .72rem; }
@@ -1089,6 +1134,12 @@ output.planned-move-status { display: block; }
 .planned-week-metrics[data-columns="1"] { grid-template-columns: auto minmax(0, 1fr); }
 .planned-week-metrics small { display: block; color: var(--subtle); font-size: .72rem; font-weight: 400; }
 .planned-week-column { color: var(--subtle); font-size: .72rem; }
+/* Too narrow for a label column and two value columns (large text): each label stands over its two values. */
+@container (max-width: 12rem) {
+  .planned-week-metrics[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .planned-week-metrics[data-columns="2"] > span:not(.planned-week-column) { grid-column: 1 / -1; }
+  .planned-week-metrics[data-columns="2"] > span:empty { display: none; }
+}
 .planned-card:is(.is-planned, .is-today, .is-skipped) { border: 1.5px dashed var(--accent-bright); background: var(--transparent); }
 .planned-card.is-missed { border: 1.5px solid var(--danger); background: var(--transparent); }
 .planned-card.is-completed { border-color: var(--line); border-left: 4px solid var(--session-color); }
@@ -1178,12 +1229,21 @@ output.planned-move-status { display: block; }
 @media (max-width: 1099px) {
   .planned-entry[open] > summary .calendar-workout-profile { display: none; }
 }
-/* Wide screens: the week on the left, the open card's body as the detail pane on the right. */
+/* Wide screens: the week takes the full width; an open card splits it in half (agenda left, the card's body as the detail pane right). The month grid stands left, the selected week right. */
 @media (min-width: 1100px) {
-  .planned-calendar { --planned-week-width: 460px; position: relative; grid-template-columns: minmax(0, var(--planned-week-width)) minmax(0, 1fr); column-gap: 0; align-content: start; }
+  .planned-calendar { --planned-week-width: calc(50% - 12px); position: relative; grid-template-columns: minmax(0, 1fr); column-gap: 0; align-content: start; }
+  .planned-calendar:has(> .planned-month) { --planned-week-width: 460px; }
+  .planned-calendar:is(.has-detail, :has(> .planned-month)) { grid-template-columns: minmax(0, var(--planned-week-width)) minmax(0, 1fr); }
   /* Notices span the whole calendar area; the week or month stays in the left column beside the detail pane. */
   .planned-calendar > :not(.planned-week, .planned-month) { grid-column: 1 / -1; }
   .planned-calendar > :is(.planned-week, .planned-month) { grid-column: 1; }
+  .planned-calendar:not(.has-detail, :has(> .planned-month)) .week-review-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .planned-calendar > .planned-month { align-self: start; }
+  .planned-calendar > .planned-month ~ .planned-week { position: sticky; top: 24px; grid-column: 2; align-self: start; margin-left: 24px; }
+  .planned-calendar > .planned-month ~ .planned-week .planned-week-step, .planned-calendar > .planned-month ~ .planned-week .planned-detail-head { display: none; }
+  /* In the month view the open card's body stays inside its card. */
+  .planned-calendar > .planned-month ~ .planned-week .planned-entry[open] > .planned-entry-details { position: static; padding: 14px 6px 6px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: var(--transparent); box-shadow: none; }
+  .planned-calendar > .planned-month ~ .planned-week .planned-card:has(> .planned-entry[open]) { background: var(--surface); }
   .planned-card:has(> .planned-entry[open]) { border: 2px solid var(--accent-bright); background: var(--accent-soft); }
   .planned-entry[open] .planned-session-header { background: var(--transparent); }
   .planned-entry[open] > .planned-entry-details { position: absolute; top: 0; right: 0; left: calc(var(--planned-week-width) + 24px); gap: 16px; padding: 24px 28px; border: 1px solid var(--line); border-top: 4px solid var(--session-color); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow-soft); }
@@ -2131,7 +2191,24 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 /* "Offene Kalorien" head the diary's energy card (#3547, #3703). */
 .energy-goal { display: grid; gap: 6px; margin: 0 0 14px; }
 .energy-goal > p { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0; }
-.energy-goal strong { font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+.energy-goal strong { font-size: 1.4rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.energy-goal-label { display: grid; gap: 1px; }
+.energy-goal-label small { color: var(--muted); font-size: .8rem; }
+/* "Defizit der Woche" (#4580): a bar per day up to the cap mark at 1.5 times the set deficit. */
+.energy-week-sum { margin: -4px 0 12px; font-size: .9rem; }
+.energy-week-sum.is-capped { color: var(--orange); }
+.energy-week { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.energy-week li { display: grid; grid-template-columns: 56px minmax(0, 1fr) 40px; align-items: center; gap: 0 10px; font-size: .9rem; }
+.energy-week-day small, .energy-week-sub { color: var(--muted); }
+.energy-week li > strong { text-align: right; font-variant-numeric: tabular-nums; }
+.energy-week li.is-protected > strong { color: var(--muted); }
+.energy-week-track { position: relative; height: 22px; border-radius: 6px; background: var(--surface-raised); overflow: hidden; }
+.energy-week-track::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 2px; background: var(--orange); opacity: .8; }
+.energy-week-fill { position: absolute; top: 0; bottom: 0; left: 0; background: var(--accent); }
+.energy-week-fill.is-cap { background: var(--orange); }
+.energy-week li.is-protected .energy-week-track { background: repeating-linear-gradient(135deg, var(--surface-raised) 0 6px, var(--transparent) 6px 12px); box-shadow: inset 0 0 0 1px var(--line); }
+.energy-week-in { position: absolute; inset: 0 8px; display: flex; align-items: center; font-size: .75rem; white-space: nowrap; overflow: hidden; }
+.energy-week-sub { grid-column: 2; margin-top: 2px; font-size: .75rem; }
 .energy-goal progress { width: 100%; height: 10px; accent-color: var(--energy-intake); border: 0; border-radius: 5px; overflow: hidden; }
 .energy-goal-items { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: .85rem; }
 .energy-usage { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
@@ -2145,6 +2222,12 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .energy-total { padding-top: 4px; border-top: 1px solid var(--line); font-weight: 700; }
 .energy-source, .energy-expected, .energy-note { color: var(--muted); }
 .energy-note { display: block; }
+/* Tomorrow's line (#4591): the summary reads as a row of the list, opened its rows are the same pairs. */
+.energy-tomorrow details { text-align: left; }
+.energy-tomorrow summary, .energy-tomorrow details > div { justify-content: space-between; gap: 12px; }
+.analysis-chart-card .energy-tomorrow summary { color: inherit; font-size: inherit; }
+.energy-tomorrow details > div { display: flex; padding-block: 2px; }
+.energy-tomorrow details > div > :last-child { text-align: right; }
 /* Verlauf's deficit card (#3548): hero, goal bar, the boxes with arrows, and the text. */
 .energy-deficit-hero { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 12px; }
 .energy-deficit-hero strong { font-size: 1.8rem; font-variant-numeric: tabular-nums; }
@@ -2223,10 +2306,17 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 
 .analysis-section-toggle > summary { display: flex; gap: 12px; justify-content: space-between; list-style: none; }
 .analysis-section-toggle > summary::-webkit-details-marker { display: none; }
-.analysis-section-toggle > summary::after { content: "\203a"; font-size: 1.5rem; transform: rotate(90deg); }
+/* The turned chevron sits in a square box: its tall line box, turned by 90 degrees, was wider than the summary at large text sizes. */
+.analysis-section-toggle > summary::after { content: "\203a"; display: block; width: .5em; height: .5em; font-size: 1.5rem; line-height: .5; overflow: clip; transform: rotate(90deg); }
 .analysis-section-toggle:not([open]) > summary::after { transform: rotate(0deg); }
 .analysis-section-toggle > summary h3 { flex: 1; }
 .analysis-section-content { display: grid; gap: 12px; margin-top: 12px; }
+.load-coverage-warning { display: flex; margin: 8px 0 0; white-space: normal; line-height: 1.4; }
+.load-coverage { margin-top: 4px; }
+.load-coverage > summary { align-items: center; min-height: 44px; cursor: pointer; font-size: .8rem; font-weight: 650; }
+.load-coverage-list { margin: 0 0 4px; padding: 0; list-style: none; font-size: .8rem; }
+.load-coverage-list li { display: grid; grid-template-columns: 5.2rem minmax(0, 1fr); gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.load-coverage-list li span:first-child { color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .analysis-group-heading { display: flex; align-items: center; gap: 12px; }
 .analysis-group-heading > .analysis-group-title { min-width: 0; }
@@ -2244,11 +2334,12 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .activity-analysis-panel { display: grid; gap: 16px; padding: 0 14px 14px; }
 .activity-analysis-panel > p { margin: 0; font-size: .72rem; }
 .activity-analysis-panel h4 { margin: 0; color: var(--ink); font-size: .85rem; }
-.activity-analysis-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.5rem), 1fr)); gap: 1px; margin: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
-.activity-analysis-stats > div { display: grid; gap: 2px; padding: 10px; outline: 1px solid var(--line); }
+.activity-analysis-stats, .activity-report-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.5rem), 1fr)); gap: 1px; margin: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
+.activity-analysis-stats > div, .activity-report-facts > div { display: grid; gap: 2px; padding: 10px; outline: 1px solid var(--line); }
 .activity-analysis-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px; }
-.activity-analysis-stats dt { color: var(--muted); font-size: .72rem; }
-.activity-analysis-stats dd { margin: 0; color: var(--ink); font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.activity-analysis-stats dt, .activity-report-facts dt { color: var(--muted); font-size: .72rem; }
+.activity-analysis-stats dd, .activity-report-facts dd { margin: 0; color: var(--ink); font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.activity-analysis-stats dd.analysis-metric-change { color: var(--muted); font-size: .72rem; font-weight: 400; }
 .activity-analysis-chart { --series: var(--accent-bright); display: grid; gap: 6px; min-width: 0; }
 .activity-analysis-chart.is-heart { --series: var(--danger); }
 .activity-analysis-chart.is-speed { --series: var(--blue); }
@@ -2327,7 +2418,9 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .week-review-head h5 { margin: 0; font-size: .85rem; font-weight: 750; }
 .week-review-head span { margin-left: auto; color: var(--muted); font-size: .76rem; font-variant-numeric: tabular-nums; }
 .week-review > .loading-state, .week-review > .error-state { margin: 0 12px 12px; }
-.week-review-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 12px 12px; }
+.week-review-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 12px 12px; container-type: inline-size; }
+/* Large text: a label wider than its half-width tile ("Ruheherzfrequenz") breaks instead of running out of the tile. */
+@container (max-width: 12rem) { .week-review-tile { overflow-wrap: break-word; } }
 .week-review-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .week-review-tile { min-width: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface); }
 .week-review-tile small { display: block; color: var(--muted); font-size: .72rem; }

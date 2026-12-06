@@ -302,6 +302,12 @@ class FatShareBlendTests(unittest.TestCase):
         # 1.96 x 7,153.5 x 0.51 kg / 27 days = 265 in quadrature.
         self.assertLess(BAND_Z * store.sd, 400)
         self.assertEqual("fat_share", store.uncertainty)
+        # #4593: the weight slope's own error leaves out the share's term, so
+        # it prices below the whole band.
+        self.assertGreater(store.weight_sd_kg, 0)
+        self.assertLess(
+            store.weight_sd_kg * balance.energy_density(store.fat_share), store.sd
+        )
         prior = balance._stored_energy(
             replace(inputs, body_fat_pct={}), trend, window, END
         )

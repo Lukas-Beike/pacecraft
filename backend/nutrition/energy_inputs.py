@@ -13,7 +13,16 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import threading
+from collections import OrderedDict
+from collections.abc import (
+    Callable,
+    Collection,
+    Hashable,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any, Final, NamedTuple, cast
@@ -37,10 +46,12 @@ from backend.athlete.skinfolds import (
     measurement_sd_pct,
     repeatability,
 )
-from backend.canonical.activity_detail import ActivityStreamSet
 from backend.canonical.activity_summary import stored_activity_key
 from backend.canonical.vocabulary import ProviderId, StreamChannel
-from backend.db.activity_detail_store import detail_sets_for_session
+from backend.db.activity_detail_store import (
+    stream_channels_for_session,
+    stream_set_keys,
+)
 from backend.nutrition.energy_balance import (
     BAND_Z,
     BASE_DAYS,
@@ -100,6 +111,11 @@ class EnergySources:
     resting: Callable[[Any, date], tuple[float, str] | None]
     body_fat: Callable[[Any, date, date], Mapping[date, float]]  # skinfolds
     profile: Callable[[], Mapping[str, str]] = field(default=dict)
+    # What identifies a session's stored streams (None: do not keep what is derived
+    # from them); a session's grade segments are kept while it is unchanged (#4623).
+    stream_key: Callable[[Any, str], Hashable | None] = field(
+        default=lambda _db, _id: None
+    )
     # A device's or scale's body fat per day with its provider (#3362).
     device_body_fat: Callable[[Any, date, date], Mapping[date, tuple[float, Any]]] = (
         field(default=lambda _db, _start, _end: {})
@@ -121,6 +137,19 @@ class EnergySources:
     # The day's planned units as ``sport`` and ``duration_s`` (the expected total).
     planned: Callable[[Any, date], Sequence[Mapping[str, Any]]] = field(
         default=lambda _db, _day: ()
+    )
+    # The key sessions among the planned units of the days from start to end,
+    # the longest first, and the days of the competitions in that span, for the
+    # week's deficit (#4580).
+    key_units: Callable[[Any, date, date], Sequence[Mapping[str, Any]]] = field(
+        default=lambda _db, _start, _end: ()
+    )
+    competition_days: Callable[[Any, date, date], Collection[date]] = field(
+        default=lambda _db, _start, _end: ()
+    )
+    # The next A competition's day and name from a day on (#4593).
+    next_race: Callable[[Any, date], tuple[date, str] | None] = field(
+        default=lambda _db, _day: None
     )
 
 
@@ -230,14 +259,16 @@ def recent_fat_pct(
     return folds[newest] if newest is not None and newest >= since else None
 
 
+# What the grade of a session needs of its stream set; the other channels (heart
+# rate, power, cadence, position, ...) are never decoded for the energy reads (#4623).
+GRADE_CHANNELS = (StreamChannel.DISTANCE_M, StreamChannel.ALTITUDE_M)
+
+
 def session_streams(
     db: Any, activity_id: str
 ) -> Mapping[StreamChannel, Sequence[float | None]]:
-    """The channels of the session's first stored stream set, else none."""
-    for stored in detail_sets_for_session(db, activity_id):
-        if isinstance(stored.detail, ActivityStreamSet):
-            return stored.detail.channels
-    return {}
+    """The distance and altitude of the session's first stored stream set, else none."""
+    return stream_channels_for_session(db, activity_id, GRADE_CHANNELS)
 
 
 def source_offset(
@@ -350,17 +381,70 @@ def _work_kj(summary: Mapping[str, Any], duration: float | None) -> float | None
     return power * duration / 1000.0 if power and duration else None
 
 
+class GradeSegmentCache:
+    """The grade segments of a session's streams by what identifies those streams.
+
+    Content-addressed (``stream_set_keys``: provider, record and content hash of
+    each stored stream set), so it survives every commit that leaves the
+    session's streams alone and never serves a changed one. Process-wide, a
+    bounded least-recently-used list of small tuples, not the channels (#4623).
+    """
+
+    SIZE = 512
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._kept: OrderedDict[Hashable, tuple[tuple[float, float], ...]] = (
+            OrderedDict()
+        )
+
+    def get(self, key: Hashable) -> tuple[tuple[float, float], ...] | None:
+        with self._lock:
+            found = self._kept.get(key)
+            if found is not None:
+                self._kept.move_to_end(key)
+            return found
+
+    def put(self, key: Hashable, segments: Sequence[tuple[float, float]]) -> None:
+        with self._lock:
+            self._kept[key] = tuple(segments)
+            self._kept.move_to_end(key)
+            while len(self._kept) > self.SIZE:
+                self._kept.popitem(last=False)
+
+
+GRADE_SEGMENTS = GradeSegmentCache()
+
+
+def _stream_segments(
+    sources: EnergySources, db: Any, activity_id: str
+) -> list[tuple[float, float]]:
+    key = sources.stream_key(db, activity_id)
+    kept = None if key is None else GRADE_SEGMENTS.get(key)
+    if kept is not None:
+        return list(kept)
+    channels = sources.streams(db, activity_id)
+    segments = energy.graded_segments(
+        channels.get(StreamChannel.DISTANCE_M) or [],
+        channels.get(StreamChannel.ALTITUDE_M) or [],
+    )
+    if key is not None:
+        GRADE_SEGMENTS.put(key, segments)
+    return segments
+
+
 def _graded(
     sources: EnergySources, db: Any, summary: Mapping[str, Any]
 ) -> list[tuple[float, float]]:
     """Grade segments from the stored streams, else the distance as flat."""
-    channels = sources.streams(db, str(summary.get("id") or ""))
-    distance = channels.get(StreamChannel.DISTANCE_M) or []
-    segments = energy.graded_segments(
-        distance, channels.get(StreamChannel.ALTITUDE_M) or []
-    )
+    segments = _stream_segments(sources, db, str(summary.get("id") or ""))
     total = _number(summary.get("distance_m"))
     return segments or ([(total, 0.0)] if total else [])
+
+
+def session_stream_key(db: Any, activity_id: str) -> Hashable:
+    """What identifies the session's stored streams: the keys of its stream sets."""
+    return ("grade", stream_set_keys(db, activity_id))
 
 
 def session_cost(

@@ -16,13 +16,16 @@ from zoneinfo import ZoneInfo
 from support import (
     canonical_backfill_stopped,
     isolated_server,
+    mark_tables_serving,
     metric_export_stopped,
     reset_application_state,
     store_garmin_activities,
 )
+from test_feedback_session_identity import ZONE, ingest_wahoo, wahoo_row
 
 import server
 from backend import change_history
+from backend.activities.route_store import save_index
 from backend.canonical.first_threshold import ORIGIN_ESTIMATED, ORIGIN_MEASURED
 from backend.canonical.vocabulary import (
     RemoteEntityKind,
@@ -44,6 +47,7 @@ from backend.http_api.route_table import RouteRequest
 from backend.nutrition.food_database import FoodDatabaseService
 from backend.planning import plan_guard_service
 from backend.planning.competitions import COMPETITION_EXTERNAL_PREFIX
+from backend.sync import canonical_ingest
 from backend.sync.competitions import CompetitionSyncReconciler
 from backend.sync.reconcile import PlannedUnitSyncStateWriter
 
@@ -839,6 +843,307 @@ class McpWriteTests(unittest.TestCase):
                 {"payload": {"action": action, "kind": "run"}, "_request": request},
             )
             self.assertFalse(rule["ok"], action)
+
+    def test_product_gaps_fill_as_one_capped_bulk_that_undoes_from_its_snapshot(
+        self,
+    ) -> None:
+        # #4595: two or more products are one bulk of the shared cap; only empty
+        # fields change, and the whole-turn undo restores the rows it read.
+        ids = []
+        for name, kcal in (("Synthetic skyr", 60), ("Synthetic oats", 350)):
+            saved = self.call(
+                "save_nutrition_product",
+                {
+                    "payload": {
+                        "name": name,
+                        "basis_amount": 100,
+                        "basis_unit": "g",
+                        "kcal": kcal,
+                    },
+                    "_request": _request(["local_nutrition_product"]),
+                },
+            )
+            self.assertTrue(saved["ok"], saved)
+            ids.append(saved["product"]["id"])
+
+        def fill(products: list[dict[str, Any]]) -> dict[str, Any]:
+            return self.call(
+                "fill_nutrition_product_gaps",
+                {"products": products, "_request": _request(["local_nutrition_gaps"])},
+            )
+
+        def rows() -> dict[str, dict[str, Any]]:
+            with server.database_manager().reader() as db:
+                return {
+                    row["id"]: dict(row)
+                    for row in db.execute("SELECT * FROM nutrition_products")
+                }
+
+        before = rows()
+        filled = fill(
+            [
+                {
+                    "id": ids[0],
+                    "values": {"kcal": 999, "protein_g": 10},
+                    "origin": "manual",
+                },
+                {"id": ids[1], "values": {"carbs_g": 60}, "origin": "manual"},
+            ]
+        )
+        self.assertTrue(filled["ok"], filled)
+        self.assertTrue(filled["receipt"]["undoable"])
+        after = rows()
+        # The known kcal stays; only the empty fields are written.
+        self.assertEqual(60, after[ids[0]]["kcal"])
+        self.assertEqual(
+            (10, 60), (after[ids[0]]["protein_g"], after[ids[1]]["carbs_g"])
+        )
+        # One bulk: one write and no counted records of the nutrition budget.
+        domains = _state()["daily"]["domains"]["nutrition"]
+        self.assertEqual({"writes": 3, "records": 2}, domains)
+        # A bulk keeps a turn of its own with its snapshot.
+        self.assertTrue(self.service.recent_turns()["turns"][0]["undoable"])
+        self.assertEqual("undone", _undo(filled["receipt"]["mcp_turn_id"])["status"])
+        self.assertEqual(before, rows())
+        # The rolling cap of bulk calls is shared; the fourth is denied.
+        for index in range(2):
+            again = fill(
+                [
+                    {"id": ids[0], "values": {"fat_g": index + 1}, "origin": "manual"},
+                    {"id": ids[1], "values": {"fat_g": 1}, "origin": "manual"},
+                ]
+            )
+            self.assertTrue(again["ok"], again)
+            _undo(again["receipt"]["mcp_turn_id"])
+        self.assertEqual(
+            "cap_exceeded",
+            fill(
+                [
+                    {"id": ids[0], "values": {"fat_g": 3}, "origin": "manual"},
+                    {"id": ids[1], "values": {"fat_g": 2}, "origin": "manual"},
+                ]
+            )["gate_reason"],
+        )
+
+    def test_a_second_product_within_the_open_turn_is_a_bulk_too(self) -> None:
+        # The tool's threshold counts per turn: the first single fill is an
+        # ordinary write, the next one for another product a bulk (#4595).
+        ids = []
+        for name in ("Synthetic skyr", "Synthetic oats"):
+            saved = self.call(
+                "save_nutrition_product",
+                {
+                    "payload": {
+                        "name": name,
+                        "basis_amount": 100,
+                        "basis_unit": "g",
+                        "kcal": 60,
+                    },
+                    "_request": _request(["local_nutrition_product"]),
+                },
+            )
+            ids.append(saved["product"]["id"])
+        turns = []
+        for product in ids:
+            result = self.call(
+                "fill_nutrition_product_gaps",
+                {
+                    "products": [
+                        {"id": product, "values": {"fat_g": 1}, "origin": "manual"}
+                    ],
+                    "_request": _request(["local_nutrition_gaps"]),
+                },
+            )
+            self.assertTrue(result["ok"], result)
+            turns.append(result["receipt"]["mcp_turn_id"])
+        # The bulk runs in a turn of its own, with its undo snapshot.
+        self.assertNotEqual(turns[0], turns[1])
+        self.assertEqual("undone", _undo(turns[1])["status"])
+
+    def test_only_the_favorite_action_of_the_product_tool_is_offered(self) -> None:
+        saved = self.call(
+            "save_nutrition_product",
+            {
+                "payload": {
+                    "name": "Synthetic skyr",
+                    "basis_amount": 100,
+                    "basis_unit": "g",
+                    "kcal": 60,
+                },
+                "_request": _request(["local_nutrition_product"]),
+            },
+        )
+        product = saved["product"]["id"]
+        favorite = self.call(
+            "manage_nutrition_products",
+            {
+                "payload": {"action": "favorite", "id": product, "favorite": True},
+                "_request": _request(["local_nutrition"]),
+            },
+        )
+        self.assertTrue(favorite["ok"], favorite)
+        self.assertTrue(favorite["receipt"]["labels"])
+        for action in ("archive", "forget", "cleanup_preview", "cleanup", "Favorite2"):
+            with self.subTest(action=action):
+                denied = self.call(
+                    "manage_nutrition_products",
+                    {
+                        "payload": {"action": action, "id": product, "days": 30},
+                        "_request": _request(["local_nutrition"]),
+                    },
+                )
+                self.assertEqual("impact_not_confirmed", denied["gate_reason"])
+        with server.database_manager().reader() as db:
+            row = db.execute(
+                "SELECT status, favorite FROM nutrition_products WHERE id=?",
+                (product,),
+            ).fetchone()
+        self.assertEqual(("active", 1), (row["status"], row["favorite"]))
+
+    def test_a_calendar_event_is_classified_but_its_decision_is_never_cleared(
+        self,
+    ) -> None:
+        # #4596: Einordnen is a planning write with a receipt; null and a
+        # series remove decisions, which stays in the app.
+        start = "2026-09-10T18:00:00"
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "INSERT INTO external_calendar_events VALUES "
+                "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("e1", "uid-team", "Synthetic team evening", start[:10], start,
+                 "2026-09-10T20:00:00", 120, 0, 1, 0, 0, 0, "updated"),
+            )  # fmt: skip
+
+        def classify(impact: str | None) -> dict[str, Any]:
+            return self.call(
+                "classify_calendar_event",
+                {
+                    "name": "Synthetic team evening",
+                    "start_local": start,
+                    "impact": impact,
+                    "_request": _request(["local_calendar"]),
+                },
+            )
+
+        def stored() -> list[Any]:
+            with server.database_manager().reader() as db:
+                return [
+                    (row["uid"], row["impact"])
+                    for row in db.execute(
+                        "SELECT uid, impact FROM external_calendar_decisions"
+                    )
+                ]
+
+        decided = classify("short")
+        self.assertTrue(decided["ok"], decided)
+        self.assertTrue(decided["receipt"]["labels"])
+        self.assertEqual([("uid-team", "short")], stored())
+        self.assertEqual(
+            {"writes": 1, "records": 1}, _state()["daily"]["domains"]["planning"]
+        )
+        cleared = classify(None)
+        self.assertEqual("impact_not_confirmed", cleared["gate_reason"])
+        # A series decision would delete the event's occurrence decisions.
+        series = self.call(
+            "classify_calendar_event",
+            {
+                "name": "Synthetic team evening",
+                "start_local": start,
+                "impact": "none",
+                "series": True,
+                "_request": _request(["local_calendar"]),
+            },
+        )
+        self.assertEqual("impact_not_confirmed", series["gate_reason"])
+        self.assertEqual([("uid-team", "short")], stored())
+
+    def test_sessions_are_split_merged_and_a_route_renamed_without_a_delete(
+        self,
+    ) -> None:
+        # #4596: the bundle of a double-recorded ride is split and merged back,
+        # a recognised route is renamed; deleting a session stays in the app.
+        mark_tables_serving(server)
+        garmin = {
+            "synced_at": "2026-09-06T12:00:00+00:00",
+            "activities": [
+                {
+                    "activityId": 7101,
+                    "activityType": {"typeKey": "cycling"},
+                    "startTimeLocal": "2026-09-06 10:00:00",
+                    "duration": 3600.0,
+                    "distance": 30000.0,
+                }
+            ],
+        }
+        with server.database_manager().unit_of_work() as db:
+            ingest_wahoo(
+                db,
+                [
+                    wahoo_row(
+                        "7001", starts="2026-09-06T08:00:00.000Z", distance="30000"
+                    )
+                ],
+            )
+            canonical_ingest.ingest_garmin_payload(db, garmin, zone=ZONE)
+        sessions = server.ATHLETE_DATA.session_corrections()
+        with server.database_manager().read_snapshot() as db:
+            first = db.execute(
+                "SELECT activity_id FROM activity_sessions WHERE state='active'"
+            ).fetchone()["activity_id"]
+
+        def members() -> list[dict[str, Any]]:
+            return (sessions.bundle(first) or {})["members"]
+
+        member = next(m["session_id"] for m in members() if m["session_id"] != first)
+        request = _request(["local_activity_session"])
+        split = self.call(
+            "split_activity_session",
+            {
+                "payload": {"activity_id": first, "member_id": member},
+                "_request": request,
+            },
+        )
+        self.assertEqual("split", split["status"], split)
+        self.assertTrue(split["receipt"]["undoable"])
+        merged = self.call(
+            "merge_activity_sessions",
+            {
+                "payload": {"activity_id": first, "other_id": member},
+                "_request": request,
+            },
+        )
+        self.assertEqual("merged", merged["status"], merged)
+        self.assertTrue(merged["receipt"]["undoable"])
+        self.assertEqual(2, len(members()))
+        with server.database_manager().unit_of_work() as db:
+            save_index(
+                server.KEY_VALUE_REPOSITORY,
+                db,
+                {
+                    "next": 2,
+                    "routes": {"r1": {"name": None, "ref": ""}},
+                    "sessions": {},
+                },
+            )
+        renamed = self.call(
+            "rename_activity_route",
+            {
+                "payload": {"route_id": "r1", "name": " Deichrunde "},
+                "_request": request,
+            },
+        )
+        self.assertEqual(("r1", "Deichrunde"), (renamed["route_id"], renamed["label"]))
+        self.assertTrue(renamed["receipt"]["labels"])
+        # Deleting a session stays in the app and writes nothing.
+        deleted = self.call(
+            "delete_activity_session",
+            {"payload": {"activity_id": first}, "_request": request},
+        )
+        self.assertFalse(deleted["ok"])
+        self.assertEqual(
+            {"writes": 3, "records": 3}, _state()["daily"]["domains"]["profile"]
+        )
+        self.assertEqual(2, len(members()))
 
     def test_an_illness_finding_is_never_overridden_over_mcp(self) -> None:
         seen = []

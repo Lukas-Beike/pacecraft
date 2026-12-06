@@ -693,11 +693,6 @@ Planned units and library templates SHALL carry an optional local session focus,
 - **WHEN** a Coach write creates, moves or changes a run or ride unit without a focus
 - **THEN** the plan check `focus_missing` blocks it like `strength_incomplete`, cannot be accepted away, and never blocks an unrelated write because of an untouched older unit; sports without a focus vocabulary are exempt.
 
-#### Scenario: One-time backfill of future units
-- **WHEN** the application starts and the versioned focus backfill has not run
-- **THEN** every future, non-archived unit without a focus (and every strength unit without an intensity) receives the derived value only if its sources agree: steps and text do not contradict, exactly one keyword group matches, and the strength intensity comes from the structure or from exactly one named level; contested units, past units and sports without a focus vocabulary stay untouched, no exercise structure is invented, the sync state is kept and no provider is written.
-- **AND** the changes are recorded in the change history and in the step's state (counts and change references only, reported by diagnostics); a second run changes nothing.
-
 #### Scenario: Derivation from steps
 - **WHEN** a run or ride unit has no set focus and its steps resolve
 - **THEN** at least 300 s in zone 4 give `threshold`, in zone 5 `vo2max` and in a higher zone `anaerobic`; else at least 1200 s in zone 3 give `tempo`; else a duration of at least 5400 s gives `long`; else an intensity factor below 0.75 gives `easy`.
@@ -706,11 +701,7 @@ Planned units and library templates SHALL carry an optional local session focus,
 - **WHEN** no step focus exists
 - **THEN** the first matching keyword group of name and description decides; for strength a focus word in the name wins, legs plus upper give `full_body`, and negated mentions ("ohne Beine", "Beine schonen", "no legs") do not count.
 
-#### Scenario: Backfill bound and retry
-- **WHEN** the backfill runs
-- **THEN** it reads at most 1000 future units per pass and keeps its counts, a `truncated` flag and its change references in the stored state `session_focus_backfill_state`; a unit that a calendar check refuses counts as `skipped`, the pass is stored as `incomplete` and the step runs again on the next pass.
-
-Evidence: `backend/planning/session_focus.py`, `backend/sync/session_focus_backfill.py`, `public/plan-views.js:plannedFocusForm`, `public/plan-views.js:focusChipSpec`; `tests/test_session_focus.py`, `tests/test_session_focus_backfill.py`, `tests/test_session_focus_backfill.py:test_a_refused_unit_is_skipped_and_retried_on_the_next_pass`, `e2e/session-focus.spec.js:@responsive session focus chip and select on a planned unit`.
+Evidence: `backend/planning/session_focus.py`, `public/plan-views.js:plannedFocusForm`, `public/plan-views.js:focusChipSpec`; `tests/test_session_focus.py`, `e2e/session-focus.spec.js:@responsive session focus chip and select on a planned unit`.
 
 ### Requirement: Heart-rate caps of easy run units
 A run unit whose focus has a cap in `HR_CAP_PERCENT` (`backend/activities/hr_cap.py`) SHALL carry a local `hr_cap` of percentages only (cap, exported lower bound, source) and an optional `origin` (#4523), read through `effective_cap`. Bpm SHALL be resolved from the threshold HR on the unit's date wherever it is read, checked or exported, and never stored. A Coach write with a wrong cap SHALL be blocked by the plan check `hr_cap_invalid`; only the origin backfill rewrites units.

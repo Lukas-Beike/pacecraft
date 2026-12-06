@@ -896,6 +896,7 @@ Every key of the `ActivitySummary` TypedDict (`total=False`; only values some re
 | `load_threshold_after_session` | `derivation.threshold_after_session` | bool, present only when true |
 | `load_assumption` | present when the load assumed the sex constants | text |
 | `load_calibration` | `derivation.calibration` and inputs (strength calibration) | mapping |
+| `load_gap` | stored reason of the last local load pass for a strength session without a load (`with_local_loads`): `reason`, and for `not_calibrated` / `no_comparable_rpe_band` also `pairs`, `required_pairs`, `rpe` | mapping, present only then |
 | `provider_training_load` | `load` of the first TSS-like provider load | provider scale |
 | `provider_load_model` | `load_model` of that record | `LoadModel` value |
 | `training_effect_label` | `training_effect_label` | upper-case text |

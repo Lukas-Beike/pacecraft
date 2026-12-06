@@ -35,8 +35,10 @@ class SecondThresholdPostRoutes:
         Request: JSON body `{"sport": "run" | "ride", "source": "dfa_alpha1" |
         "critical_speed" | "critical_power" | "step_test" | "garmin", "value": "heart_rate" |
         "pace" | "power", "shown": number, "confirm_deviation": boolean,
-        "replace_local": boolean, "activity_id": string}`. `shown` is the number
-        `GET /api/profile` showed in `lt2_estimates` (bpm, s/km or W); for
+        "replace_local": boolean, "activity_id": string, "window_weeks": 6 | 8 |
+        12}`. `shown` is the number `GET /api/profile` showed in `lt2_estimates`
+        (bpm, s/km or W), or with `window_weeks` the one `GET
+        /api/thresholds/estimates` showed for that window (#4518); for
         `step_test` (runs, #3833) it is `step_test.lt2` of `GET
         /api/activities/{activity_id}`, adopted only when good, with the origin
         `dfa_alpha1`. `garmin` (#4135) adopts Garmin's LT2 value as its entry in
@@ -49,7 +51,8 @@ class SecondThresholdPostRoutes:
         zones in effect follow as there; `changes` is the undo batch and is
         empty when the value was already in effect.
 
-        Errors: 400 for an unknown sport, source or value, or the threshold
+        Errors: 400 for an unknown sport, source or value, a `window_weeks` other
+        than 6, 8 or 12, or the threshold
         change's own message (for example the LT2 not above the LT1); 409 with reason
         `lt2_unknown` (no estimate), `lt2_changed` (`shown` differs from the
         current estimate), `lt2_replace_local`

@@ -422,6 +422,7 @@ step test show no range: no limit of agreement is cited for them.
 | `GOOD_MAX_ARTIFACT_SHARE` | `0.03` | `backend/canonical/dfa_alpha1.py` |  |
 | `GOOD_MIN_R_SQUARED` | `0.5` | `backend/canonical/dfa_alpha1.py` |  |
 | `ESTIMATE_DAYS` | `60` | `backend/performance/first_threshold_estimate.py` |  |
+| `WINDOW_WEEKS` | `(6, 8, 12)` | `backend/performance/first_threshold_estimate.py` | The windows the athlete picks for every estimate method, in weeks (#4518). |
 | `MIN_SESSIONS` | `3` | `backend/performance/first_threshold_estimate.py` |  |
 | `GOOD_MIN_SESSIONS` | `5` | `backend/performance/first_threshold_estimate.py` | The estimate is good with this many sessions that agree within this spread (percentage points of the threshold HR); otherwise it is low. |
 | `GOOD_MAX_SPREAD_PCT` | `5.0` | `backend/performance/first_threshold_estimate.py` |  |

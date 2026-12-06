@@ -1,17 +1,11 @@
-// LT2 from Garmin beside the local estimates (#3273): rows, adoptable values; the offers of a new LT1 or LT2 (#4135).
+// The estimates of a window per sport (#4518) and the offers of a new LT1 or LT2 (#4135).
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { extractFunctions } = require("./frontend-harness.cjs");
 
-const NAMES = ["zoneValueText", "thresholdMainText", "LT2_METRICS", "LT2_SOURCE_NAMES", "lt2ProviderValue", "lt2Duration", "lt2AdoptValues", "lt2RangeText", "lt2EstimateBasis", "lt2ProviderRow", "lt2EstimateRow", "lt2SourceRows"];
+const NAMES = ["zoneValueText", "thresholdMainText", "LT2_VALUE_LABELS", "lt2Duration", "lt2AdoptValues", "lt2RangeText", "THRESHOLD_ROW_NAMES", "THRESHOLD_STEADY_NAMES", "THRESHOLD_SESSION_NOUNS", "THRESHOLD_LOCAL_METHODS", "thresholdProviderName","thresholdSpan", "thresholdRowBasis", "thresholdRowValues", "thresholdEstimateRow"];
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
-const METRICS = {
-  run_threshold_pace_seconds_per_km: { value: 252, source: "Garmin", source_provider: "garmin", observed_at: "2026-11-03" },
-  run_threshold_hr_bpm: { value: 171, source: "Garmin", source_provider: "garmin" },
-  cycling_ftp_watts: { value: 280, source: "Lokal", source_provider: null, alternatives: [{ value: 265, source: "Garmin", source_provider: "garmin" }] },
-  bike_threshold_hr_bpm: { value: 158, source: "Garmin", source_provider: "garmin" },
-};
 const ESTIMATES = {
   run: {
     dfa_alpha1: { status: "ok", heart_rate_bpm: 169, pace_seconds_per_km: 256, sessions: 6, window_days: 60, quality: "good" },
@@ -23,57 +17,83 @@ const ESTIMATES = {
   },
 };
 
-function lt2(globals = {}) {
+function estimates(globals = {}) {
   return extractFunctions("settings.js", NAMES, {
     state: { data: {} },
     formatPace: (seconds) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")} /km`,
-    dateLabel: (day) => day.split("-").reverse().join("."),
     AppFormat: require("../public/format.js"),
+    // shared.js's day with its year, as the page shows it.
+    dateLabel: (iso) => iso.split("-").reverse().join("."),
     ...globals,
   });
 }
 
-test("a run shows Garmin, the DFA-α1 values and CS with its reason", () => {
-  const { lt2SourceRows } = lt2();
-  const rows = plain(lt2SourceRows("run", METRICS, ESTIMATES.run, () => null));
-  assert.deepEqual(rows.map((row) => [row.name, row.values, row.basis, row.inEffect]), [
-    ["Garmin", "4:12 /km · 171 bpm", "vom 03.11.2026", true],
-    ["DFA-α1", "169 bpm · 4:16 /km", "aus 6 Läufen der letzten 60 Tage", false],
-    ["Kritische Geschwindigkeit (CS)", "unbekannt", "Keine unabhängigen 3, 7, 12-Minuten-Belastungen in 42 Tagen.", false],
-  ]);
-  // F8: pulse and pace are adoptable one by one; an unknown estimate offers nothing.
-  assert.deepEqual(rows[1].adopt.map((item) => [item.value, item.shown]), [["heart_rate", 169], ["pace", 256]]);
-  assert.deepEqual(rows[2].adopt, []);
+// Rows as GET /api/thresholds/estimates answers them.
+const row = (fields) => ({ status: "ok", reason: null, values: {}, sessions: null, from: null, to: null, quality: null, spread_pct: null, in_effect: false, adopt: [], ...fields });
+const DFA_LT2 = row({
+  method: "dfa_alpha1", values: { heart_rate_bpm: 169, pace_seconds_per_km: 256 }, sessions: 6, from: "2026-10-18", to: "2026-11-30", quality: "good", spread_pct: 2.1, in_effect: true,
+  range: { heart_rate_bpm: [-24, 16] },
+  adopt: [{ sport: "run", source: "dfa_alpha1", value: "heart_rate", shown: 169, window_weeks: 8 }, { sport: "run", source: "dfa_alpha1", value: "pace", shown: 256, window_weeks: 8 }],
+});
+const CRITICAL_SPEED = row({ method: "critical_speed", values: { pace_seconds_per_km: 249 }, from: "2026-10-12", to: "2026-12-01", quality: "low", durations_s: [180, 360, 720], adopt: [{ sport: "run", source: "critical_speed", value: "pace", shown: 249, window_weeks: 8 }] });
+const GARMIN = row({ method: "garmin", values: { heart_rate_bpm: 171, pace_seconds_per_km: 258 }, to: "2026-11-28" });
+const STEP_LT1 = row({ method: "step_test", values: { heart_rate_bpm: 145, pace_seconds_per_km: 312 }, sessions: 1, from: "2026-11-21", to: "2026-11-21", quality: "good", adopt: [{ step_test: "act_1", heart_rate_bpm: 145 }] });
+const STEP_UNKNOWN = row({ method: "step_test", status: "unknown", reason: "nicht erreicht", sessions: 1, from: "2026-11-21", to: "2026-11-21" });
+const STEADY_RUN = row({ method: "steady_sessions", values: { pace_seconds_per_km: 320 }, sessions: 5, from: "2026-10-14", to: "2026-12-02" });
+const STEADY_RIDE = row({ method: "steady_sessions", values: { power_w: 190 }, sessions: 4, from: "2026-10-20", to: "2026-12-01" });
+const DFA_LT1 = row({ method: "dfa_alpha1", values: { heart_rate_bpm: 142 }, sessions: 1, from: "2026-10-10", to: "2026-12-03", quality: "good", adopt: [{ percent_lthr: 88, window_weeks: 12 }] });
+
+test("a run's LT2 rows read as method, quality, value in effect, values and basis (#4518)", () => {
+  const { thresholdEstimateRow } = estimates();
+  const dfa = plain(thresholdEstimateRow("run", "lt2", DFA_LT2));
+  assert.deepEqual([dfa.name, dfa.quality, dfa.inEffect, dfa.values, dfa.basis], ["DFA-α1 0,5", "good", true, "169 bpm (−24/+16) · 4:16 /km", "6 harte Läufe · 18.10.–30.11."]);
+  // Its receipt names the method as the approved receipt does: "DFA-α1: LT2 …".
+  assert.equal(dfa.receiptName, "DFA-α1");
+  // F8: pulse and pace are adoptable one by one, from the server's bodies, with the window they were shown for.
+  assert.deepEqual(dfa.adopt.map((item) => [item.value, item.shown, item.label]), [["heart_rate", 169, "Herzfrequenz 169 bpm"], ["pace", 256, "Pace 4:16 /km"]]);
+  assert.deepEqual([dfa.window_weeks, dfa.activity_id, dfa.source], [8, null, "dfa_alpha1"]);
+  const critical = plain(thresholdEstimateRow("run", "lt2", CRITICAL_SPEED));
+  assert.deepEqual([critical.name, critical.quality, critical.values, critical.basis], ["Kritische Geschwindigkeit (CS)", "low", "4:09 /km", "Bestwerte 3, 6 und 12 min · 12.10.–01.12. · meist einige Prozent über der Dauerschwelle"]);
+  const garmin = plain(thresholdEstimateRow("run", "lt2", GARMIN));
+  assert.deepEqual([garmin.name, garmin.values, garmin.basis, garmin.adopt], ["Garmin", "171 bpm · 4:18 /km", "vom 28.11.2026", []]);
 });
 
-test("an adopted estimate is the one in effect and Garmin's value comes from its alternative", () => {
-  const { lt2SourceRows } = lt2();
-  const effective = (metric) => (metric === "power" ? { threshold_origin: "critical_power" } : null);
-  const rows = plain(lt2SourceRows("ride", METRICS, ESTIMATES.ride, effective));
-  assert.deepEqual(rows.map((row) => [row.name, row.values, row.inEffect]), [
-    ["Garmin", "265 W · 158 bpm", false],
-    ["DFA-α1", "unbekannt", false],
-    ["Kritische Leistung (CP)", "271 W", true],
-  ]);
-  // B2 (#3919): CS/CP name that they usually lie above the sustainable threshold.
-  assert.equal(rows[2].basis, "Bestwerte 3, 7, 12 und 20 min aus 42 Tagen · meist einige Prozent über der Dauerschwelle");
-  assert.equal(rows[2].quality, "low");
+test("LT1 rows: the DFA-α1 row keeps its request body, the step test names its test, the steady sessions adopt nothing (#4518)", () => {
+  const { thresholdEstimateRow } = estimates();
+  const dfa = plain(thresholdEstimateRow("run", "lt1", DFA_LT1));
+  assert.deepEqual([dfa.name, dfa.values, dfa.basis, dfa.window_weeks], ["DFA-α1 0,75", "142 bpm", "1 Lauf · 10.10.–03.12.", 12]);
+  assert.deepEqual(dfa.adopt, [{ percent_lthr: 88, window_weeks: 12 }]);
+  const step = plain(thresholdEstimateRow("run", "lt1", STEP_LT1));
+  assert.deepEqual([step.name, step.values, step.basis], ["Stufentest", "145 bpm · 5:12 /km", "1 Test · 21.11."]);
+  assert.deepEqual(step.adopt, [{ step_test: "act_1", heart_rate_bpm: 145 }]);
+  const steady = plain(thresholdEstimateRow("run", "lt1", STEADY_RUN));
+  assert.deepEqual([steady.name, steady.values, steady.basis, steady.adopt], ["Lockere Läufe am LT1-Puls", "5:20 /km", "5 Läufe · 14.10.–02.12.", []]);
+  const ride = plain(thresholdEstimateRow("ride", "lt1", STEADY_RIDE));
+  assert.deepEqual([ride.name, ride.values, ride.basis], ["Lockere Fahrten am LT1-Puls", "190 W", "4 Fahrten · 20.10.–01.12."]);
 });
 
-test("the DFA-α1 heart rate shows its cited limits of agreement, other values and sources none (#3920 C7)", () => {
-  const { lt2SourceRows } = lt2();
-  const range = { heart_rate_bpm: [-24, 16], basis: "Limits of Agreement gegen VT2, Rogers et al. 2021 (R76)" };
-  const withRange = { ...ESTIMATES.run, dfa_alpha1: { ...ESTIMATES.run.dfa_alpha1, range } };
-  const rows = plain(lt2SourceRows("run", METRICS, withRange, () => null));
-  // The range belongs to the heart rate only, not to the pace read from it; the adopt labels stay plain.
-  assert.equal(rows[1].values, "169 bpm (−24/+16) · 4:16 /km");
-  assert.deepEqual(rows[1].adopt.map((item) => item.label), ["Herzfrequenz 169 bpm", "Pace 4:16 /km"]);
-  // Without a range in the estimate, and for the Garmin and CP rows, nothing is added.
-  assert.equal(plain(lt2SourceRows("run", METRICS, ESTIMATES.run, () => null))[1].values, "169 bpm · 4:16 /km");
-  assert.equal(rows[0].values, "4:12 /km · 171 bpm");
-  assert.equal(plain(lt2SourceRows("ride", METRICS, ESTIMATES.ride, () => null))[2].values, "271 W");
-  const { lt2RangeText } = lt2();
+test("an unknown row shows its reason and offers nothing; a step test names its own day alone", () => {
+  const { thresholdEstimateRow, thresholdSpan } = estimates();
+  const unknown = plain(thresholdEstimateRow("run", "lt2", STEP_UNKNOWN));
+  assert.deepEqual([unknown.unknown, unknown.values, unknown.basis, unknown.adopt], [true, "unbekannt", "nicht erreicht", []]);
+  assert.equal(thresholdSpan("2026-11-21", "2026-11-21"), "21.11.");
+  assert.equal(thresholdSpan("2026-10-10", "2026-12-03"), "10.10.–03.12.");
+  assert.equal(thresholdSpan(null, null), "");
+});
+
+test("the DFA-α1 heart rate shows its cited limits of agreement, other values none (#3920 C7)", () => {
+  const { thresholdRowValues, lt2RangeText } = estimates();
+  assert.equal(thresholdRowValues(DFA_LT2), "169 bpm (−24/+16) · 4:16 /km");
+  assert.equal(thresholdRowValues({ ...DFA_LT2, range: undefined }), "169 bpm · 4:16 /km");
+  assert.equal(thresholdRowValues(STEADY_RIDE), "190 W");
   assert.equal(lt2RangeText({ value: "heart_rate" }, { range: { heart_rate_bpm: [-5, 0] } }), " (−5/+0)");
+});
+
+test("an estimate's adoptable values keep their order and labels, as the calendar's step test adopts them", () => {
+  const { lt2AdoptValues } = estimates();
+  assert.deepEqual(plain(lt2AdoptValues("dfa_alpha1", ESTIMATES.run.dfa_alpha1)).map((item) => [item.value, item.shown, item.label]), [["heart_rate", 169, "Herzfrequenz 169 bpm"], ["pace", 256, "Pace 4:16 /km"]]);
+  assert.deepEqual(plain(lt2AdoptValues("critical_power", ESTIMATES.ride.critical_power)).map((item) => item.label), ["Leistung 271 W"]);
+  assert.deepEqual(plain(lt2AdoptValues("critical_speed", ESTIMATES.run.critical_speed)), []);
 });
 
 // #4135: the offers as PR 1's profile read returns them.
@@ -127,10 +147,4 @@ test("Analyse lists each known local estimate as an estimate", () => {
   assert.deepEqual(values.cycling_lt2_cp_watts, { value: 271, unit: "W", estimated: true });
   assert.equal(values.run_lt2_cs_pace_seconds_per_km, undefined);
   assert.deepEqual(plain(withLt2Estimates({ a: 1 }, null)), { a: 1 });
-});
-
-test("the rows keep their order whatever the server's key order", () => {
-  const { lt2SourceRows } = lt2();
-  const swapped = { critical_speed: ESTIMATES.run.critical_speed, dfa_alpha1: ESTIMATES.run.dfa_alpha1 };
-  assert.deepEqual(plain(lt2SourceRows("run", METRICS, swapped, () => null)).map((row) => row.name), ["Garmin", "DFA-α1", "Kritische Geschwindigkeit (CS)"]);
 });

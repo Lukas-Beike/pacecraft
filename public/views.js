@@ -393,10 +393,9 @@ function profilePreferencesLine(profile) {
 // One line per profile section: what the athlete finds inside before opening it.
 function profileSummaries(profile) {
   const lines = {
-    profileSummary: [profile.name, profileSportsLabel(profile.sports), profile.timezone, profile.weather_location],
+    profileSummary: [profile.name, profileSportsLabel(profile.sports), profile.timezone, profile.weather_location, profile.sleep_target_hours ? "Schlafziel " + String(profile.sleep_target_hours).replace(".", ",") + " h" : "", profileGoalsLine(profile.coaching_style)],
     profileGoalsSummary: [profile.typical_weekly_volume, profileGoalsLine(profile.goals)],
     profileTrainingSummary: [PROFILE_TRAINING_MODEL_LABELS[profile.training_model], profilePreferencesLine(profile)],
-    profileSourcesSummary: [profile.sleep_target_hours ? `Schlafziel ${String(profile.sleep_target_hours).replace(".", ",")} h` : "", profileGoalsLine(profile.coaching_style)],
   };
   return Object.fromEntries(Object.entries(lines).map(([id, parts]) => [id, parts.filter(Boolean).join(" · ") || PROFILE_SUMMARY_EMPTY]));
 }
@@ -409,7 +408,7 @@ function renderProfileSummary(profile) {
 }
 
 function renderProfile(profile) {
-  renderFirstThresholdEstimate(state.data?.first_threshold_estimate, profile);
+  renderFirstThresholdStored(profile);
   refreshThresholdBox();
   refreshThresholdOffers();
   setDirtyIndicator("profileDirtyIndicator", state.profileDirty);
@@ -434,23 +433,8 @@ function renderProfileEquipmentNote(text) {
   document.getElementById("profileEquipmentText").textContent = value;
 }
 
-const FIRST_THRESHOLD_QUALITY_LABELS = { good: "gut", low: "niedrig" };
-
-function firstThresholdEstimateText(estimate) {
-  const percent = `${String(estimate.percent_lthr).replace(".", ",")} % LSHF`;
-  const sessions = AppFormat.plural(estimate.sessions, "Einheit", "Einheiten");
-  const quality = `Qualität ${FIRST_THRESHOLD_QUALITY_LABELS[estimate.quality] || estimate.quality}`;
-  return ["DFA-α1", Number.isFinite(estimate.bpm) ? `${estimate.bpm} bpm` : null, percent, sessions, quality].filter(Boolean).join(" · ");
-}
-
-function renderFirstThresholdEstimate(estimate, profile = {}) {
-  const box = document.getElementById("firstThresholdEstimate");
-  if (!box) return;
-  box.hidden = !estimate;
-  if (estimate) {
-    document.getElementById("firstThresholdEstimateText").textContent = firstThresholdEstimateText(estimate);
-    box.dataset.percent = String(estimate.percent_lthr);
-  }
+// The stored LT1 in the Schwellen editor: its label names an adopted estimate, the percent is display only.
+function renderFirstThresholdStored(profile = {}) {
   const stored = document.getElementById("firstThresholdStoredLabel");
   if (stored) stored.textContent = profile?.first_threshold_hr && profile.first_threshold_origin === "estimated" ? "LT1 Herzfrequenz (bpm, DFA-α1)" : "LT1 Herzfrequenz (bpm)";
   const percent = document.getElementById("firstThresholdPercent");

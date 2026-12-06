@@ -38,10 +38,13 @@ test("@responsive sports are toggle chips of at least 44 px and need no hint", a
   await expect(page.locator("#profileDirtyIndicator")).toBeHidden();
 });
 
-test("@responsive the profile has five closed summarised sections and a save bar that stays in view", async ({ page }) => {
+test("@responsive the profile has four closed summarised sections and a save bar that stays in view", async ({ page }) => {
   await openMore(page, "profile");
   const sections = page.locator("#profileForm > details.profile-section");
-  await expect(sections).toHaveCount(5);
+  await expect(sections).toHaveCount(4);
+  // Quellen & Coach is dissolved: the Schlafziel and the Coaching-Stil sit in Person (#4649).
+  await expect(page.locator("#profileSourcesSummary")).toHaveCount(0);
+  await expect(sections.first().locator('[name="sleep_target_hours"], [name="coaching_style"]')).toHaveCount(2);
   // Every section starts closed (#2262); the zone summary is empty without a stale threshold.
   for (const section of await sections.all()) await expect(section).not.toHaveAttribute("open", "");
   for (const summary of await sections.locator("> summary .collapsible-summary-meta:not(#zoneSummary)").all()) expect((await summary.textContent()).trim()).not.toBe("");
@@ -62,16 +65,16 @@ test("@responsive the profile has five closed summarised sections and a save bar
 
 test("@responsive a closed profile section opens when it holds the invalid value", async ({ page }) => {
   await openMore(page, "profile");
-  const sources = page.locator("#profileForm > details.profile-section").nth(4);
-  await expect(sources).not.toHaveAttribute("open", "");
+  const person = page.locator("#profileForm > details.profile-section").first();
+  await expect(person).not.toHaveAttribute("open", "");
   // The save bar appears with a change the field itself reports.
-  await sources.evaluate((node) => {
+  await person.evaluate((node) => {
     const field = node.querySelector('[name="sleep_target_hours"]');
     field.value = "99";
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await page.getByRole("button", { name: "Profil speichern" }).click();
-  await expect(sources).toHaveAttribute("open", "");
+  await expect(person).toHaveAttribute("open", "");
 });
 
 // With the in-app Coach off (the fixture's default) the Coach & Modell segment is hidden; coach-navigation.spec.js

@@ -94,6 +94,8 @@ class _DatabaseManager:
         self.transactions += 1
         yield self.database
 
+    write_revision = 7
+
     @staticmethod
     def reader_slot_waits():
         return {"slots": 2, "waits_over_1s": 3, "longest_wait_s": 1.25}
@@ -203,6 +205,12 @@ class DiagnosticReportServiceTests(unittest.TestCase):
             {"slots": 2, "waits_over_1s": 3, "longest_wait_s": 1.25},
             report["runtime"]["reader_slots"],
         )
+        # Commit-keyed read caches and the committed revisions, counts only (#4623).
+        self.assertEqual(
+            {"hits", "fills", "waits", "write_revision"},
+            set(report["runtime"]["read_caches"]),
+        )
+        self.assertEqual(7, report["runtime"]["read_caches"]["write_revision"])
         # The heavy view reads' gate, counts only (#3029).
         self.assertEqual(
             {"waits_over_1s": 1, "timeouts": 0}, report["runtime"]["heavy_read_gate"]
@@ -270,10 +278,8 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "activity_weather",
                 "activity_routes",
                 "session_analysis",
-                "session_focus_backfill",
                 "garmin_threshold_store",
                 "first_threshold",
-                "profile_weekly_plan_removal",
                 "session_rebundle",
                 "logs",
                 "debug_capture",
@@ -364,6 +370,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "entered_weights": 0,
                 "entered_body_fats": 0,
                 "adopted_zone_maximums": 0,
+                "activity_sessions": 0,
+                "activity_sessions_365d": 0,
+                "activity_sessions_84d": 0,
                 "stored_payload_bytes": {
                     "garmin_state": 4096,
                     "garmin_snapshot_legacy": 0,
@@ -450,8 +459,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # Garmin workouts read their links, and the orphans their links and the
         # remembered exercises, and the automatic send its state and the units
         # removed on purpose (#4456); the dated LT1 reads its rows (#4523); the
-        # SQLite and SQLCipher versions add two (#4571).
-        self.assertEqual(len(self.db.queries), 61)
+        # SQLite and SQLCipher versions add two (#4571); the active sessions in
+        # all, the last year and the last 12 weeks add three (#4623).
+        self.assertEqual(len(self.db.queries), 64)
         self.assertEqual(
             [query.rsplit("FROM ", 1)[1] for query in count_queries],
             [
@@ -487,7 +497,6 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # the disconnect marker inside the same snapshot (see transactions above).
         # One more reads the local load state (card M6).
         # The stream backfill reads its state once (the read stops at the fake db).
-        # The session focus backfill state and the weekly plan removal state are one more read each.
         # The Wahoo block reads the token record and the last sync time and error.
         # The session rebundle state is one more read, the FIT inventory one more (#2220).
         # The newest app backup is one more (#2996), the Garmin detail fallback
@@ -499,7 +508,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # read their counts, one more (#4274). The MCP credentials per level
         # (#4519), one more. The LT1 copy and the cap origin backfill states,
         # two more (#4523).
-        self.assertEqual(self.key_values.get.call_count, 30)
+        self.assertEqual(self.key_values.get.call_count, 28)
 
     def test_storage_and_recovery_copies_are_sizes_and_ages_only(self):
         # Stat only: sizes, free space and the newest copy's age; no name or path.
@@ -552,6 +561,26 @@ class DiagnosticReportServiceTests(unittest.TestCase):
             db.execute(
                 "CREATE TABLE zone_configurations "
                 "(provider TEXT, state TEXT, maximum REAL, details TEXT)"
+            )
+            db.execute("CREATE TABLE activity_sessions (state TEXT, local_date TEXT)")
+            # The sessions the slow reads walk: active ones, by local day (#4623).
+            db.executemany(
+                "INSERT INTO activity_sessions VALUES (?, date('now', ?))",
+                [
+                    ("active", "-10 days"),
+                    ("active", "-100 days"),
+                    ("active", "-400 days"),
+                    ("duplicate", "-1 days"),
+                ],
+            )
+            counts = self.service._database_counts(db)
+            self.assertEqual(
+                (
+                    counts["activity_sessions"],
+                    counts["activity_sessions_365d"],
+                    counts["activity_sessions_84d"],
+                ),
+                (3, 2, 1),
             )
             # Only the athlete's own active weigh-ins count (#3252).
             db.executemany(

@@ -1,6 +1,6 @@
 # Testing and quality assurance
 
-The [Coach dialogue evaluation rubric](coach-dialogue-evaluation.md) and [executable tool coverage matrix](coach-tool-coverage.md) describe the current conversation and tool checks.
+The [Coach dialogue evaluation rubric](coach-dialogue-evaluation.md) and [executable tool coverage matrix](coach-tool-coverage.md) describe the in-app Coach's conversation and tool checks; the MCP surface is tested in `tests/test_mcp*.py`.
 
 The current HTTP route inventory is in [docs/api-routes.md](api-routes.md).
 
@@ -37,6 +37,19 @@ read-only non-root run of `Container unit tests`, the image start, and
 `scripts/run_browser_tests.py`, whose fixtures and browser run in containers.
 Not run on a Linux host here: the commands above are the CI shards' steps, not a
 separate local run. The Windows skips are unchanged.
+
+For a screenshot or an app-style mockup the disposable fixture also starts natively,
+from a scratch venv with `requirements.txt` (including `sqlcipher3`) installed outside
+the checkout. `FIXTURE_DATA_DIR` (a directory named `coach-fixture-data`) and
+`FIXTURE_APP_DIR` (the checkout) replace the container paths; synthetic data only,
+the Coach off as in CI:
+
+```text
+AI_COACH_DISPOSABLE_FIXTURE=1 FIXTURE_AUTO_SEED=1 PORT=8095 FIXTURE_APP_DIR=$PWD \
+  FIXTURE_DATA_DIR=<scratch>/coach-fixture-data <venv>/bin/python e2e/fixture_runtime.py
+node scripts/mockup_capture.mjs --url http://127.0.0.1:8095 --route analysis/running \
+  --out <png in the temp directory> --width 390 --height 700 --scale 2
+```
 
 ## Changed-Test Selection
 Local runs can skip modules a change cannot affect. `--changed` compares the

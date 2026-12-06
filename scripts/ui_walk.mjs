@@ -256,6 +256,8 @@ const OPENERS = [
   /^#library \.library-card \.planned-activity-actions \.secondary-button\[aria-expanded="(false|true)"\]$/,
   // "Alle Details" of an opened session only opens its details dialog; the walk closes it again (#4221).
   /^\.planned-entry\[open\] \.planned-activity-details$/,
+  // The "…" of an opened unit only opens its menu (#4605); the walk presses neither "Aus Garmin entfernen" nor "Löschen".
+  /^\.planned-entry\[open\] \.planned-unit-more\[aria-expanded="(false|true)"\]$/,
 ];
 const FORBIDDEN = /speicher|synchronis|send|lösch|exportier|rückgängig|einstellung|herunterlad|undo|save|delete|export/i;
 export const isOpener = (selector) => OPENERS.some((pattern) => pattern.test(selector));
@@ -313,7 +315,7 @@ export const STEPS = [
   { view: "plan", name: "Kalender: Schuh/Rad geplant", covers: "#3011 planned equipment chip", each: PLANNED, ...LATER, ready: '.planned-entry[open] .planned-equipment-chip[aria-label*=": "]', kind: "text", optional: true, saw: [STILL_LOADING, ["no planned unit with a shoe or bike", null]] },
   { view: "plan", name: "Kalender: geplante Einheit", covers: "#2189 planned session", pre: ['button[aria-label="Nächste Woche"]'], each: PLANNED, ready: ".planned-entry[open] .planned-entry-details", kind: "text", optional: true, saw: [STILL_LOADING, ["no planned unit next week", null]], post: ['button[aria-label="Vorherige Woche"]'] },
   // Read-only: the walk checks that "Löschen" is there, it never presses it (#3027).
-  { view: "plan", name: "Kalender: Löschen", covers: "#3027 calendar delete", each: PLANNED, ...LATER, ready: '.planned-entry[open] .planned-activity-actions .message-action[aria-label^="Einheit löschen"]', kind: "labelled", optional: true, saw: [STILL_LOADING, ["no planned unit to delete", null]] },
+  { view: "plan", name: "Kalender: Weitere Aktionen", covers: "#3027 calendar delete, #4605 unit menu", each: PLANNED, ...LATER, ready: '.planned-entry[open] .planned-activity-actions .planned-unit-more[aria-label^="Weitere Aktionen"]', kind: "labelled", optional: true, saw: [STILL_LOADING, ["no planned unit to delete", null]] },
   { view: "plan", name: "Kalender: Verpflegung", covers: "#2921 fuelling", each: PLANNED, ...LATER, ready: ".planned-entry[open] .planned-fuelling", kind: "numbers", optional: true, saw: [STILL_LOADING, ["no planned unit with fuelling", null]] },
   // Only a planned running step test carries its precondition note, so the step is optional (#3833).
   { view: "plan", name: "Kalender: Stufentest geplant", covers: "#3833 running step test", each: ".planned-entry:is(.is-planned, .is-today)[data-sport='Laufen'] > summary", ...LATER, ready: ".planned-entry[open] [data-step-test-note]", kind: "text", optional: true, saw: [STILL_LOADING, ["no planned step test", null]] },
@@ -336,7 +338,7 @@ export const STEPS = [
   // Read-only: the walk checks that the Pläne tab shows "+ Plan" and its list, it opens no form (#3950, #4133).
   { view: "plan", name: "Pläne: Plan anlegen", covers: "#4133 Pläne tab", since: "2.2.24", pre: [tab("plan", "plans")], ready: "#plans .library-toolbar .secondary-button", kind: "text", post: [tab("plan", "overview")] },
   // Only a unit with a Garmin copy offers "Aus Garmin entfernen" and the fixture sends nothing to Garmin, so the step is optional; it is never pressed (#4022).
-  { view: "plan", name: "Kalender: Aus Garmin entfernen", covers: "#4022 Garmin removal", each: PLANNED, ...LATER, ready: ".planned-entry[open] .planned-garmin-remove", kind: "text", optional: true, saw: [STILL_LOADING, ["no unit linked to Garmin", null]] },
+  { view: "plan", name: "Kalender: Aus Garmin entfernen", covers: "#4022 Garmin removal", each: PLANNED, ...LATER, opens: ['.planned-entry[open] .planned-unit-more[aria-expanded="false"]'], ready: ".planned-entry[open] .planned-garmin-remove", kind: "text", optional: true, saw: [STILL_LOADING, ["no unit linked to Garmin", null]], post: ['.planned-entry[open] .planned-unit-more[aria-expanded="true"]'] },
   // Only a competition with a sync conflict shows its choices and the fixture holds none, so the step is optional; neither is pressed (#4021).
   { view: "plan", name: "Wettkämpfe: Konflikt", covers: "#4021 competition conflict", pre: [tab("plan", "season")], ready: ".competition-conflict .planned-activity-actions button", kind: "text", optional: true, saw: [STILL_LOADING, ["no competition conflict", null]], post: [tab("plan", "overview")] },
   // Only a plan card offers "Zeitraum ersetzen" and the fixture holds no plan, so the step is optional; the dialog is never opened (#4024).

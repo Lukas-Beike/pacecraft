@@ -193,6 +193,14 @@ uses only the fourth. The value records which branch gave it
      needing at least 20 pairs; with fewer, the pairs with
      `|RPE_pair − RPE| ≤ 2`, again at least 20; otherwise no value
      (`not_calibrated`).
+   - Why a strength session has no value (#4588): the pass stores the reason
+     per such session and the summary serves it as `load_gap` with
+     `reason`: `no_rating`, `conflicting_provider_ratings`,
+     `no_elapsed_duration`, `invalid_duration`, `not_calibrated` (fewer than
+     20 pairs of any RPE in the 365 days; `pairs` found, `required_pairs` 20
+     and `rpe`), `no_comparable_rpe_band` (20 or more pairs, none within 2
+     RPE with 20; `pairs` of the ±2 band) or `invalid_value`. Without a stored
+     reason, `no_stored_load` (the next pass has not covered the session yet).
    - Worked example (synthetic): 30 easy rides, 60 min at IF 0.65 with RPE 2,
      give `q = 42.25 / 120 = 0.35`; 22 threshold runs, 50 min at IF 0.90 with
      RPE 7, give `q = 67.5 / 350 = 0.19`. A strength session of 60 min at RPE 7
@@ -512,6 +520,7 @@ hour, or a mix of branches on one scale.
 | `LOCAL_INDOOR_SOURCE` | `'local_indoor'` | `backend/performance/local_tss.py` |  |
 | `STAGE` | `'local_load'` | `backend/sync/local_load.py` |  |
 | `STATE_KEY` | `'local_load_state'` | `backend/sync/local_load.py` |  |
+| `GAPS_KEY` | `'local_load_strength_gaps'` | `backend/sync/local_load.py` |  |
 | `DERIVED_LABEL` | `'derived'` | `backend/sync/local_load.py` |  |
 | `SEX_ASSUMED_LABEL` | `'Geschlecht nicht gesetzt, männliche Konstanten angenommen'` | `backend/sync/local_load.py` | Card M6 v3: a heart-rate value computed without a saved profile sex. |
 <!-- END GENERATED CONSTANTS -->

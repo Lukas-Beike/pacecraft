@@ -220,8 +220,6 @@ KV_EXPORT_DISPOSITION: dict[str, str] = {
     "activity_routes": "exported",
     "activity_routes_state": "exported",
     "session_analysis_state": "exported",
-    "session_focus_backfill_state": "exported",
-    "profile_weekly_plan_removal_state": "exported",
     "session_rebundle_state": "exported",
     "canonical_backfill_state": "exported",
     "equipment:": "exported",
@@ -822,7 +820,10 @@ class DataKindExportTests(DataKindFixture):
         history = self.lines(archive, "change_history.jsonl")[0]
         self.assertEqual(history["entity_type"], "nutrition_entry")
         self.assertEqual(history["diff"]["fields"], {"kcal": {"changed": True}})
-        self.assertNotIn("250", json.dumps(history), "values stay out of history")
+        # The row's own random id and timestamps may contain "250": look at the diff.
+        self.assertNotIn(
+            "250", json.dumps(history["diff"]), "values stay out of history"
+        )
 
         cursors = {
             (row["provider"], row["stream"])

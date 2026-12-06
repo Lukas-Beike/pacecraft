@@ -760,6 +760,31 @@ test("@responsive load tab draws the local fitness, fatigue and form chart", asy
   await expect(chart).not.toContainText("Intervals");
 });
 
+test("@responsive the fitness curve names the strength sessions without a load and warns about the week (#4588)", async ({ page }) => {
+  const coverage = {
+    strength_load_coverage: { sessions: 3, with_load: 1, missing: [{ date: "2026-11-19", reason: "no_rating" }, { date: "2026-11-12", reason: "not_calibrated", pairs: 12, required_pairs: 20 }] },
+    unloaded_duration_share: { last_7d: 0.31, window: 0.2, above_threshold: true },
+  };
+  await performanceFixture(page, (performance) => {
+    const end = performance.history.end;
+    const days = Array.from({ length: 28 }, (_, index) => {
+      const date = new Date(`${end}T12:00:00Z`);
+      date.setUTCDate(date.getUTCDate() - 27 + index);
+      return { date: date.toISOString().slice(0, 10), state: "loaded", load: 60, fitness: 50 + index / 10, fatigue: 55, form: index / 10 - 5 };
+    });
+    return { history: { ...performance.history, local_fitness_fatigue: { status: "estimate", days }, load_coverage: { "28d": coverage, "91d": coverage } } };
+  }, "load");
+  const chart = page.locator("#analysisLoadCharts .analysis-chart-card").filter({ has: page.getByRole("heading", { name: /^Fitness, Ermüdung, Form/ }) });
+  await expect(chart.getByRole("status")).toHaveText("31 % der Wochendauer ohne Belastung – Kurve unterschätzt die Woche");
+  const list = chart.locator("details.load-coverage");
+  await expect(list.locator("summary")).toHaveText("1 von 3 Krafteinheiten mit Belastung");
+  await expect(list.locator("li")).toHaveCount(2);
+  await expect(list.locator("li").first()).toBeHidden();
+  await list.locator("summary").click();
+  await expect(list.locator("li")).toHaveText([/keine RPE$/, /Kalibrierung fehlt \(12 von 20 Vergleichseinheiten\)$/]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 const strengthWeeks = (count, make) => Array.from({ length: count }, (_, index) => ({
   week_start: new Date(Date.UTC(2026, 7, 31 + index * 7)).toISOString().slice(0, 10), ...make(index),
 }));

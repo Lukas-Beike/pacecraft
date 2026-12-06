@@ -1361,7 +1361,7 @@ class ServerHttpTests(ServerTestCase):
         state["activities"] = server.ACTIVITY_READS.activity_read().page(
             today=server.ATHLETE_CLOCK.now().date()
         )["activities"]
-        self.assertEqual(state["app"]["name"], "Pacecraft · AI Coach")
+        self.assertEqual(state["app"]["name"], "Pacecraft")
         self.assertEqual(state["app"]["version"], server.APP_VERSION)
         self.assertEqual(state["activities"][0]["name"], "Morgenlauf")
         self.assertEqual(state["planned"][0]["name"], "Intervalle")

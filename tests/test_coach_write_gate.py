@@ -1178,8 +1178,13 @@ class McpFullTierTests(unittest.TestCase):
         state = gate.TurnGateState()
         for tool, authority in (
             ("preview_adaptive_replan", gate.MCP_AUTHORITY),
-            ("classify_calendar_event", gate.MCP_FULL_AUTHORITY),
+            ("set_equipment_rule", gate.MCP_FULL_AUTHORITY),
             ("start_provider_refresh", gate.MCP_AUTHORITY),
+            # Unit refinement is Schreibend's (#4596).
+            ("classify_calendar_event", gate.MCP_AUTHORITY),
+            ("split_activity_session", gate.MCP_AUTHORITY),
+            ("merge_activity_sessions", gate.MCP_AUTHORITY),
+            ("rename_activity_route", gate.MCP_AUTHORITY),
             ("clarify_coach_request", gate.MCP_FULL_AUTHORITY),
             # Profile, thresholds and zones are Schreibend's (#4525).
             ("update_profile", gate.MCP_AUTHORITY),
@@ -1188,6 +1193,9 @@ class McpFullTierTests(unittest.TestCase):
             ("save_equipment", gate.MCP_AUTHORITY),
             ("assign_activity_equipment", gate.MCP_AUTHORITY),
             ("log_equipment_maintenance", gate.MCP_AUTHORITY),
+            # Product upkeep is Schreibend's too (#4595).
+            ("fill_nutrition_product_gaps", gate.MCP_AUTHORITY),
+            ("manage_nutrition_products", gate.MCP_AUTHORITY),
         ):
             with self.subTest(tool=tool):
                 decision = gate.check_write(tool, authority, state=state)

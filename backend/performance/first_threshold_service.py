@@ -33,6 +33,7 @@ from backend.performance.first_threshold_estimate import (
     SessionThreshold,
     estimate_view,
     first_threshold_estimate,
+    window_days,
 )
 
 type LthrResolver = Callable[[date | None], float | None]
@@ -55,12 +56,14 @@ class FirstThresholdService:
         self._lthr_resolver = lthr_resolver
         self._today = today
 
-    def _estimate(self) -> tuple[FirstThresholdEstimate | None, LthrResolver]:
+    def _estimate(
+        self, days: int = ESTIMATE_DAYS
+    ) -> tuple[FirstThresholdEstimate | None, LthrResolver]:
         today = self._today()
         with self._manager.reader() as db:
             rows = activity_detail_store.first_threshold_results(
                 db,
-                since=today - timedelta(days=ESTIMATE_DAYS - 1),
+                since=today - timedelta(days=days - 1),
                 until=today,
                 sport=Sport.RUN,
             )
@@ -72,13 +75,13 @@ class FirstThresholdService:
             and (quality := row.result.quality) is not None
         ]
         return (
-            first_threshold_estimate(sessions, lambda day: resolver(day), today),
+            first_threshold_estimate(sessions, lambda day: resolver(day), today, days),
             resolver,
         )
 
-    def estimate(self) -> dict[str, Any] | None:
-        """The estimate as shown to the athlete and the Coach, or None."""
-        estimate, resolver = self._estimate()
+    def estimate(self, days: int = ESTIMATE_DAYS) -> dict[str, Any] | None:
+        """The estimate of the last ``days`` as shown to the athlete and the Coach, or None."""
+        estimate, resolver = self._estimate(days)
         return estimate_view(estimate, resolver(None))
 
     def adopt(
@@ -88,7 +91,9 @@ class FirstThresholdService:
 
         With ``step_test`` (a session id) the value is that step test's good LT1
         (#3833), passed in already read as ``step_test`` so the detail read stays
-        outside the writer lease; ``heart_rate_bpm`` is the shown value.
+        outside the writer lease; ``heart_rate_bpm`` is the shown value. An estimate
+        shown for the window ``window_weeks`` (6, 8 or 12) is checked against that
+        window; without it the 60 days of the profile read apply (#4518).
         """
         if not isinstance(payload, dict):
             raise AppError(400, "Die Anfrage muss ein Objekt sein.")
@@ -102,7 +107,9 @@ class FirstThresholdService:
     def _adopt(
         self, db: Any, payload: dict[str, Any], step_test: Mapping[str, Any] | None
     ) -> dict[str, Any]:
-        estimate, resolver = self._estimate()
+        weeks = payload.get("window_weeks")
+        days = ESTIMATE_DAYS if weeks is None else window_days(weeks)
+        estimate, resolver = self._estimate(days)
         if payload.get("step_test") is not None:
             bpm = _step_test_bpm(payload, step_test)
             method: dict[str, Any] = {
@@ -122,7 +129,7 @@ class FirstThresholdService:
             bpm = _estimate_bpm(estimate.percent_lthr, resolver(None))
             method = {
                 "method": "dfa_alpha1",
-                "window_days": ESTIMATE_DAYS,
+                "window_days": days,
                 "sessions": estimate.sessions,
             }
         profile = self._profile_service.get_from_db(db)

@@ -19,6 +19,7 @@ from typing import Any
 
 from backend.config import Config
 from backend.errors import DatabaseBusyError
+from backend.runtime import request_wait
 
 DATABASE_MANAGER_CLOSED_MESSAGE = "database manager is closed"
 DATABASE_MANAGER_UNINITIALIZED_MESSAGE = "database manager is not initialized"
@@ -172,6 +173,24 @@ class WriterGate:
                 self._condition.notify_all()
 
 
+_KEPT_COUNTS = {"hits": 0, "fills": 0, "waits": 0}
+_KEPT_LOCK = threading.Lock()
+
+
+def _count_kept(outcome: str) -> None:
+    with _KEPT_LOCK:
+        _KEPT_COUNTS[outcome] += 1
+
+
+def kept_read_counts() -> dict[str, int]:
+    """Counts only, since start, over every ``kept_until_change`` read: served
+    from the kept value (hits), read afresh (fills), and callers that waited
+    for another's read (waits). Their ratio says whether a commit-keyed cache
+    pays (#4623)."""
+    with _KEPT_LOCK:
+        return dict(_KEPT_COUNTS)
+
+
 def kept_until_change[T](
     database_manager: Callable[[], DatabaseManager],
     read: Callable[[], T],
@@ -214,10 +233,12 @@ def kept_until_change[T](
         leased = manager.holds_lease()
         with lock:
             if served(manager, revision):
+                _count_kept("hits")
                 return kept[2]
             leading = key not in running
             done, leader_leased = running.setdefault(key, (threading.Event(), leased))
         if leading:
+            _count_kept("fills")
             try:
                 return fill(manager, revision)
             finally:
@@ -225,10 +246,14 @@ def kept_until_change[T](
                     running.pop(key, None)
                 done.set()
         if manager.may_wait_for_read(leader_leased):
+            _count_kept("waits")
+            started = time.monotonic()
             done.wait(wait_s)
+            request_wait.add(time.monotonic() - started)
         with lock:
             if served(manager, revision):
                 return kept[2]
+        _count_kept("fills")
         return fill(manager, revision)
 
     return current
@@ -346,6 +371,7 @@ class DatabaseManager:
         started = time.monotonic()
         acquired = self._reader_slots.acquire(timeout=self.timeout)
         waited = time.monotonic() - started
+        request_wait.add(waited)
         with self._state:
             self._longest_reader_wait_s = max(self._longest_reader_wait_s, waited)
             self._slow_reader_waits += waited > _SLOW_READER_WAIT_S

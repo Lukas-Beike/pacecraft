@@ -381,7 +381,7 @@ test("of two overlapping body re-reads only the newest answer is applied (#4378)
 test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#3547, #3703)", async () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
   const opened = [];
-  const { energyGoalStrip, energyGoalText } = extractFunctions("analysis.js", ["ENERGY_GOAL_NAMES", "energyGoalText", "energyGoalStrip"], {
+  const { energyGoalStrip, energyGoalText } = extractFunctions("analysis.js", ["ENERGY_GOAL_NAMES", "energyGoalText", "energyProtectionText", "energyReasonText", "energyGoalStrip"], {
     h, formatWhole: (v) => String(v), openEnergyGoalDialog: () => opened.push("dialog"),
     AppRouter: { navigate: async (route) => { opened.push(route); } },
   });
@@ -407,11 +407,71 @@ test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#
   none.children[0].fire("click");
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(opened, ["dialog"]);
-  assert.equal(energyGoalText({ energy_goal: "lose", energy_goal_kcal: "500" }), "Abnehmen, 500 kcal/Tag");
+  // #4580: the row names the week's balance for a lose goal only.
+  assert.equal(energyGoalText({ energy_goal: "lose", energy_goal_kcal: "500" }), "Abnehmen, 500 kcal/Tag, Wochenausgleich");
+  assert.equal(energyGoalText({ energy_goal: "build", energy_goal_kcal: "300" }), "Aufbauen, 300 kcal/Tag");
   assert.equal(energyGoalText({ energy_goal: "hold" }), "Halten");
+  // #4580: the reason sits as a small line under the label, lose goal only; the aim is the day's own deficit.
+  const label = (reason, effective, extra = {}) => energyGoalStrip({ ...read, ...extra, goal: { ...goal, effective_kcal: effective, reason } }).children[0].children[0];
+  assert.equal(textOf(label({ kind: "none" }, 500)), "Offene Kalorien");
+  assert.equal(label({ kind: "none" }, 500).children.length, 1, "no reason, no extra line");
+  assert.equal(textOf(label({ kind: "key_session_tomorrow", unit: { name: "Langer Lauf", sport: "run" } }, 0)), "Offene Kalorienkein Defizit · morgen Langer Lauf");
+  assert.equal(textOf(label({ kind: "competition", in_days: 2 }, 0)), "Offene Kalorienkein Defizit · Wettkampf in 2 Tagen");
+  assert.equal(textOf(label({ kind: "competition", in_days: 1 }, 0)), "Offene Kalorienkein Defizit · Wettkampf morgen");
+  assert.equal(textOf(label({ kind: "balance" }, 700)), "Offene Kalorien700 Defizit · Ausgleich");
+  assert.equal(textOf(label({ kind: "availability" }, 520)), "Offene Kalorien520 Defizit · gekappt");
+  assert.equal(label({ kind: "balance" }, 700).children[1].tag, "small");
+  const build = energyGoalStrip({ ...read, goal: { ...goal, goal: "build", reason: { kind: "balance" } } });
+  assert.equal(build.children[0].children[0].children.length, 1, "a build goal has no reason");
+  // The hint for the shown day whose deficit puts the energy availability under 30; none otherwise.
+  const week = { days: [{ date: "2026-12-01", below_30: true }, { date: "2026-12-02", below_30: false }, { date: "2026-12-03", below_30: null }] };
+  const hint = (day) => energyGoalStrip({ ...read, day, goal: { ...goal, week } }).children[3];
+  assert.equal(textOf(hint("2026-12-01")), "Energieverfügbarkeit unter 30");
+  assert.equal(hint("2026-12-02"), undefined);
+  assert.equal(hint("2026-12-03"), undefined);
+  assert.equal(hint("2026-12-09"), undefined);
 });
 
-const DEFICIT_CARD_FUNCTIONS = ["energyFatSharePrior", "energyFatShareRule", "DEFICIT_UNCERTAINTY", "DEFICIT_GOAL_STATUS", "deficitDecimal", "deficitSigned", "deficitDay", "deficitSpan", "deficitGoalBar", "deficitBoxes", "deficitText", "ESTIMATE_MISSING", "deficitIntake", "deficitSpanDays", "deficitFatBox", "ANALYSIS_PERIODS", "analysisPeriod", "verlaufPeriod", "verlaufHead", "energyKcalText", "energyFlaggedText", "energyDeficitCard"];
+test("the week strip shows a bar per day with the cap mark, protected days in words and the capped sum (#4580)", () => {
+  const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
+  const AppFormat = require("../public/format.js");
+  const { energyWeekCard, energyWeekSummary } = extractFunctions("analysis.js", ["ANALYSIS_PERIODS", "analysisPeriod", "verlaufPeriod", "verlaufHead", "deficitDay", "energyProtectionText", "ENERGY_WEEKDAYS", "energyWeekSummary", "energyWeekRow", "energyWeekCard"], {
+    h, formatWhole: (v) => AppFormat.number(Math.round(v), { digits: 0 }),
+  });
+  const days = [
+    { date: "2026-11-30", deficit_kcal: 750, protected: false, reason: { kind: "balance" }, below_30: false },
+    { date: "2026-12-01", deficit_kcal: 520, protected: false, reason: { kind: "availability" }, below_30: true },
+    { date: "2026-12-02", deficit_kcal: 0, protected: true, reason: { kind: "key_session_tomorrow", unit: { name: "Schwelle", sport: "ride" } }, below_30: false },
+    { date: "2026-12-03", deficit_kcal: 375, protected: false, reason: { kind: "balance" }, below_30: false },
+    { date: "2026-12-04", deficit_kcal: 0, protected: true, reason: { kind: "competition", in_days: 2 }, below_30: false },
+    { date: "2026-12-05", deficit_kcal: 0, protected: true, reason: { kind: "competition", in_days: 1 }, below_30: false },
+    { date: "2026-12-06", deficit_kcal: 750, protected: false, reason: { kind: "balance" }, below_30: false },
+  ];
+  const week = { days, capped: true, mean_kcal: 342 };
+  assert.equal(energyWeekSummary(week, 500), "2.395 statt 3.500 · Ø 342 pro Tag");
+  assert.equal(energyWeekSummary({ ...week, capped: false, days: days.slice(0, 2) }, 500), "1.270 · Ø 342 pro Tag");
+  const card = energyWeekCard({ goal: { goal: "lose", goal_kcal: 500, week } });
+  assert.equal(textOf(card.children[0]), "Defizit der Woche30.11.–06.12.");
+  assert.equal(card.children[1].className, "energy-week-sum is-capped");
+  const rows = card.children[2].children;
+  assert.equal(rows.length, 7);
+  // The bar is the deficit of the cap 750 (1.5 x 500); a cap day and a floor day are orange, the rest plain.
+  const bar = (row) => row.children[1].children[0];
+  assert.deepEqual([750, 520, 375].map((_, i) => bar(rows[[0, 1, 3][i]]).style.width), ["100%", `${(520 / 750) * 100}%`, "50%"]);
+  assert.deepEqual([0, 1, 3].map((i) => bar(rows[i]).className), ["energy-week-fill is-cap", "energy-week-fill is-cap", "energy-week-fill"]);
+  assert.equal(textOf(rows[0].children[0]), "Mo 30.11.");
+  assert.equal(textOf(rows[1].children[3]), "Energieverfügbarkeit unter 30");
+  // A protected day is hatched, has no bar and names its reason in words.
+  assert.deepEqual([2, 4, 5].map((i) => [rows[i].className, bar(rows[i]).className, textOf(rows[i].children[1]), textOf(rows[i].children[2])]), [
+    ["is-protected", "energy-week-in", "morgen Schwelle", "0"],
+    ["is-protected", "energy-week-in", "Wettkampf in 2 Tagen", "0"],
+    ["is-protected", "energy-week-in", "Wettkampf morgen", "0"],
+  ]);
+  assert.equal(energyWeekCard({ goal: { goal: "hold", week } }), null);
+  assert.equal(energyWeekCard({ goal: { goal: "lose", week: null } }), null);
+});
+
+const DEFICIT_CARD_FUNCTIONS = ["energyFatSharePrior", "energyFatShareRule", "DEFICIT_UNCERTAINTY", "DEFICIT_GOAL_STATUS", "deficitDecimal", "deficitSigned", "deficitDay", "deficitSpan", "deficitGoalBar", "deficitBoxes", "deficitText", "ESTIMATE_MISSING", "deficitIntake", "deficitSpanDays", "deficitFatBox", "ANALYSIS_PERIODS", "analysisPeriod", "verlaufPeriod", "verlaufHead", "energyKcalText", "energyFlaggedText", "deficitProjection", "energyGuardNotes", "energyDeficitCard"];
 
 test("Verlauf's deficit card: hero, goal marker, boxes and text agree, measured and the prior alone (#3548, #3555)", () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
@@ -431,6 +491,9 @@ test("Verlauf's deficit card: hero, goal marker, boxes and text agree, measured 
   assert.equal(card.children[0].className, "verlauf-head");
   assert.match(textOf(card.children[1]), /^≈ 565 kcalpro Tag aus den Reserven330–800/);
   assert.equal(textOf(card.children[3]), "Ziel: 500 kcal Defizit · ✓ im Ziel");
+  // #4580: the goal marker and label take the effective aim (the 28 days' mean) where the read has one.
+  const aimed = energyDeficitCard({ rows, deficit: { ...measured, goal: { ...measured.goal, effective_kcal: 263, status: "over" } } });
+  assert.match(textOf(aimed.children[3]), /^Ziel: 263 kcal Defizit/);
   // #3596: the bar's span and markers carry their positions (330–800 with the goal 500 and the
   // estimate 565 on a 230–900 scale), on each element's own style, as a browser applies them.
   const [band, estimate, target] = card.children[2].children;
@@ -457,6 +520,15 @@ test("Verlauf's deficit card: hero, goal marker, boxes and text agree, measured 
   // #3606: two lines, the facts the boxes lack.
   assert.equal(textOf(card.children[5]), "Echter Verbrauch: ≈ 3.800 kcal am Tag (Garmin: 3.100).");
   assert.equal(textOf(card.children[6]), "Unsicher vor allem: Fettanteil (Faustregel und Messungen).");
+  // #4593: the 4 weeks' line run to the next A competition, plain, before the uncertainty line, with the
+  // availability and loss rate notes beside it; the card has none of it without a projection.
+  const projection = { kg: 71.8, band_kg: 0.9, date: "2026-04-12", competition: "Stadtlauf" };
+  const projected = energyDeficitCard({ rows, deficit: { ...measured, projection }, loss_rate: { pct_per_week: 1.3, limit_pct_per_week: 1, fast: true } });
+  assert.equal(textOf(projected.children[6]), "bei diesem Tempo ≈ 71,8 kg (± 0,9) am 12.04. · Stadtlauf");
+  assert.equal(projected.children[6].dataset.goalProjection, "");
+  assert.match(textOf(projected.children[7]), /^Gewicht fällt 1,3 %\/Woche · schneller als 1 %$/);
+  assert.equal(textOf(projected.children[8]), "Unsicher vor allem: Fettanteil (Faustregel und Messungen).");
+  assert.equal(card.children.length, 7, "no projection, no line and no notes");
   // #3684: the prior follows Forbes at the current fat mass; the box and the sentence name it.
   const forbes = energyDeficitCard({ rows, deficit: { ...measured, fat_share: { share_pct: 63, prior_pct: 57, prior_source: "forbes", measured_pct: 28 } } });
   assert.match(textOf(forbes.children[4].children[2]), /Forbes 57 %, zu 28 % gemessen$/);
@@ -511,7 +583,7 @@ test("Verlauf's deficit card: hero, goal marker, boxes and text agree, measured 
   assert.equal(energyDeficitCard({ rows, deficit: null }), null);
 });
 
-const ENERGY_CARD_FUNCTIONS = ["ENERGY_INSUFFICIENT", "ENERGY_STEP_SOURCES", "ENERGY_PARTS", "ENERGY_LEARNED", "energyRowParts", "FIT_SOURCE_NAMES", "energyFitSigned", "energyKcalRange", "energyKcalSpan", "energyKcal", "energyNeatInputs", "energyBodyText", "energyInfoItems", "energyBiasText", "energyInfoId", "ENERGY_DAY_NOTE", "energyInfoButton", "energyStandNote", "energyTefNote", "energyInfo", "energySplitValue", "energyStrengthNote", "energyPartText", "energySplitBar", "energySourceLine", "energyGuardNotes", "energyUsage"];
+const ENERGY_CARD_FUNCTIONS = ["ENERGY_INSUFFICIENT", "ENERGY_STEP_SOURCES", "ENERGY_PARTS", "ENERGY_LEARNED", "energyRowParts", "FIT_SOURCE_NAMES", "energyFitSigned", "energyKcalRange", "energyKcalSpan", "energyKcal", "energyNeatInputs", "energyBodyText", "energyInfoItems", "energyBiasText", "energyInfoId", "ENERGY_DAY_NOTE", "energyInfoButton", "energyStandNote", "energyTefNote", "energyInfo", "energySplitValue", "energyStrengthNote", "energyPartText", "energySplitBar", "energySourceLine", "energyGuardNotes", "energyTomorrowLine", "energyUsage"];
 const ENERGY_CARD_GLOBALS = (h) => ({
   bindAnalysisPopover: (button, info) => { button.dataset.popoverTarget = info.id; },
   h, formatWhole: (v) => String(v), dateLabel: (v) => v, analysisValue: (v, unit) => `${v} ${unit}`, AppFormat: require("../public/format.js"),
@@ -519,7 +591,8 @@ const ENERGY_CARD_GLOBALS = (h) => ({
 
 test("the diary's usage card draws the outlined source's parts, its day total and the info behind the small i (#3252, #3703)", () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
-  const { energyUsage, energyInfoItems, energyDeficitCard } = extractFunctions("analysis.js", [...ENERGY_CARD_FUNCTIONS, ...DEFICIT_CARD_FUNCTIONS], ENERGY_CARD_GLOBALS(h));
+  const { plannedFuellingRows, racePlanDuring } = extractFunctions("plan-views.js", ["FUELLING_LITRES", "RACE_PLAN_KM", "plannedFuellingRows", "racePlanDuring"]);
+  const { energyUsage, energyTomorrowLine, energyInfoItems, energyDeficitCard } = extractFunctions("analysis.js", [...ENERGY_CARD_FUNCTIONS, ...DEFICIT_CARD_FUNCTIONS], { ...ENERGY_CARD_GLOBALS(h), plannedFuellingRows, racePlanDuring });
   const split = { resting_kcal: 1839, neat_kcal: 250, sport_kcal: 350, tef_kcal: 250 };
   const read = {
     end: "2026-11-14", windows: ["2026-11-07", "2026-11-14"], best: "katch_mcardle", outlined: "katch_mcardle", day_partial: true,
@@ -558,6 +631,23 @@ test("the diary's usage card draws the outlined source's parts, its day total an
   for (const unknown of [{ expected_total_kcal: null }, {}, { expected_total_kcal: 3050, day_partial: false }]) {
     assert.equal(energyUsage({ ...read, ...unknown }).children[2].children.length, parts.children.length, JSON.stringify(unknown));
   }
+  // #4591: tomorrow is one collapsed line after it, with its expected total; opened, the day's carbohydrate range
+  // and the advice for its first long ride, in the unit card's own wording; only for today and a known total.
+  const ahead = energyTomorrowLine;
+  const plan = { expected_total_kcal: 3120, carbs_g: [420, 700], fuelling: { sport: "ride", drinking: { l_per_h: 0.19, total_l: 0.52 }, carbohydrates: { step: "high", low_g: 60, high_g: 90 } } };
+  const [line] = ahead(plan);
+  assert.equal(line.className, "energy-expected energy-tomorrow");
+  const [folded, ...opened] = line.children[0].children;
+  assert.equal(line.children[0].tag, "details");
+  assert.ok(!line.children[0].open, "collapsed");
+  assert.equal(textOf(folded), "Morgen inkl. Plan≈ 3120");
+  assert.deepEqual(opened.map(textOf), ["Kohlenhydrate420–700 g", "TrinkenPro Stunde 0,19 l · Gesamt 0,52 l", "Kohlenhydrate unterwegs60–90 g/h"]);
+  assert.deepEqual(ahead({ expected_total_kcal: 3120, carbs_g: null, fuelling: null })[0].children[0].children.length, 1, "no range and no long unit: the line only");
+  assert.deepEqual([ahead(null).length, ahead({ ...plan, expected_total_kcal: null }).length], [0, 0]);
+  // It comes with today's read and shows in its first paint, with no read of its own.
+  const withTomorrow = energyUsage({ ...read, expected_total_kcal: 3050, tomorrow: plan }).children[2].children;
+  assert.deepEqual(withTomorrow.slice(-2).map((item) => item.className), ["energy-expected", "energy-expected energy-tomorrow"]);
+  assert.equal(energyUsage({ ...read, day_partial: false, tomorrow: plan }).children[2].children.length, parts.children.length, "a past day has none");
   // #3917: the notes are the card's last lines after the source line, only past their line.
   const availability = { kcal_per_kg_ffm: 27, days: 6, floor_kcal_per_kg_ffm: 30, below: true };
   const loss = { pct_per_week: 1.3, limit_pct_per_week: 1, fast: true };
@@ -1329,4 +1419,137 @@ test("the Analyse refresh sends only a window the server accepts, at every perio
     const expected = key === "28d" ? 28 : 91;
     assert.deepEqual(sent.filter(([area]) => area === "load" || area === "recovery"), [["load", expected], ["recovery", expected]], key);
   }
+});
+
+// #4588: under the fitness curve, the strength sessions without a load with their reason, and the warning only above the threshold.
+test("the fitness curve names the strength sessions without a load and warns above the threshold (#4588)", () => {
+  const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
+  const { loadCoverageNodes } = extractFunctions("analysis.js", ["LOAD_GAP_REASONS", "LOAD_GAP_DAY", "loadGapReason", "loadCoverageNodes"], { h, AppFormat: require("../public/format.js"), analysisSectionState: new Map() });
+  const missing = [
+    { date: "2026-12-03", reason: "no_rating" },
+    { date: "2026-11-29", reason: "not_calibrated", pairs: 12, required_pairs: 20 },
+    { date: "2026-11-26", reason: "no_comparable_rpe_band", pairs: 25, required_pairs: 20 },
+    { date: "2026-11-24", reason: "no_stored_load" },
+    { date: "2026-11-22", reason: "invalid_value" },
+  ];
+  const coverage = { strength_load_coverage: { sessions: 7, with_load: 2, missing }, unloaded_duration_share: { last_7d: 0.314, window: 0.1, above_threshold: true } };
+  const [warning, details] = loadCoverageNodes(coverage);
+  assert.equal(textOf(warning), "31 % der Wochendauer ohne Belastung – Kurve unterschätzt die Woche");
+  assert.equal(warning.role, "status");
+  assert.equal(details.open, false, "the list starts closed");
+  assert.equal(textOf(details.children[0]), "2 von 7 Krafteinheiten mit Belastung");
+  const rows = details.children[1].children.map((row) => row.children.map(textOf));
+  assert.deepEqual(rows, [
+    ["Do 03.12.", "keine RPE"],
+    ["So 29.11.", "Kalibrierung fehlt (12 von 20 Vergleichseinheiten)"],
+    ["Do 26.11.", "kein vergleichbarer RPE-Bereich"],
+    ["Di 24.11.", "noch nicht berechnet"],
+    ["So 22.11.", "ungültiger Wert"],
+  ]);
+  // Over the whole window only the period is named; below the threshold there is no warning.
+  const longer = loadCoverageNodes({ unloaded_duration_share: { last_7d: 0.05, window: 0.25, above_threshold: true } });
+  assert.equal(JSON.stringify(longer.map(textOf)), JSON.stringify(["25 % der Dauer im Zeitraum ohne Belastung – Kurve unterschätzt den Zeitraum"]));
+  assert.equal(loadCoverageNodes({ ...coverage, unloaded_duration_share: { last_7d: 0.1, window: 0.1, above_threshold: false } }).length, 1);
+  // No strength session, none without a load, or no data: no line.
+  assert.equal(loadCoverageNodes(undefined).length, 0);
+  assert.equal(loadCoverageNodes({ strength_load_coverage: { sessions: 3, with_load: 3, missing: [] } }).length, 0);
+});
+
+// #4590: the control runs are points per route, faster up, with the air temperature under each dot; no line.
+const CONTROL_RUN_NAMES = ["CONTROL_RUN_PLOT", "controlRunDay", "controlRunTemperature", "controlRunRow", "controlRunChart", "controlRunGroup", "renderControlRuns"];
+const controlRuns = () => extractFunctions("analysis.js", CONTROL_RUN_NAMES, { document: fakeDocument() });
+const controlPoint = (date, band, temperature) => ({ date, band_pace_s_per_km: band, avg_pace_s_per_km: band + 4, avg_hr_bpm: 146.2, temperature_c: temperature });
+const byClass = (node, name) => node.descendants().filter((child) => String(child.className || child.attributes.class).split(" ").includes(name));
+
+test("a route's control runs are dots with faster paces higher, and the list names every run newest first", () => {
+  const { renderControlRuns } = controlRuns();
+  const root = new FakeElement("section");
+  const points = [["2026-10-12", 331, 14], ["2026-10-26", 326, 11], ["2026-11-16", 320, 6], ["2026-11-23", 316, 4], ["2026-12-03", 312, 1]].map((point) => controlPoint(...point));
+  renderControlRuns(root, { routes: [{ route_id: "r1", label: "Mainufer-Runde", heart_rate_band_bpm: [140, 149], points }] });
+  assert.equal(root.dataset.analysisEmpty, "false");
+  const [chart] = byClass(root, "control-run-chart");
+  assert.equal(chart.attributes["aria-label"], "Pace der Kontrollläufe Mainufer-Runde bei 140 bis 149 Schlägen pro Minute, von 5:31 auf 5:12 pro Kilometer");
+  const dots = byClass(chart, "control-run-dot");
+  // The slowest run (5:31) is the lowest dot at the left edge, the fastest (5:12) the highest at the right edge.
+  const heights = dots.map((dot) => Number(dot.attributes.cy));
+  assert.deepEqual([heights[0], heights.at(-1)], [92, 14]);
+  assert.ok(heights.every((height, index) => index === 0 || height < heights[index - 1]), "each later, faster run sits higher");
+  assert.deepEqual([dots[0].attributes.cx, dots.at(-1).attributes.cx], ["36", "316"]);
+  assert.deepEqual(byClass(chart, "control-run-temp").map(textOf), ["14 °C", "11 °C", "6 °C", "4 °C", "1 °C"]);
+  assert.deepEqual(byClass(chart, "control-run-x").map(textOf), ["12.10.", "26.10.", "16.11.", "23.11.", "03.12."]);
+  assert.deepEqual(chart.descendants().filter((node) => node.tag === "text" && /^\d:\d\d$/.test(textOf(node))).map(textOf), ["5:20", "5:30"]);
+  assert.equal(chart.descendants().filter((node) => ["path", "polyline"].includes(node.tag)).length, 0, "points only, no line");
+  const [list] = byClass(root, "control-run-list");
+  assert.equal(textOf(list.children[0]), "03.12.5:12 /km bei 140–149 bpm1 °C");
+  assert.equal(textOf(list.children.at(-1)), "12.10.5:31 /km bei 140–149 bpm14 °C");
+});
+
+test("runs without a known route are listed only, and a run keeps its own pace when no band is shared", () => {
+  const { renderControlRuns } = controlRuns();
+  const root = new FakeElement("section");
+  const point = { ...controlPoint("2026-11-29", null, 3), avg_pace_s_per_km: 340 };
+  renderControlRuns(root, { routes: [{ route_id: null, label: null, heart_rate_band_bpm: null, points: [point, { ...point, date: "2026-11-30", temperature_c: null, avg_hr_bpm: null }] }] });
+  const [group] = byClass(root, "control-run-group");
+  assert.equal(textOf(group.children[0]), "Ohne Strecke2 Läufe");
+  assert.equal(byClass(group, "control-run-chart").length, 0);
+  assert.deepEqual(byClass(group, "control-run-list")[0].children.map(textOf), ["30.11.5:40 /km", "29.11.5:40 /km Ø 146 bpm3 °C"]);
+});
+
+test("a group without a route is never charted, whatever band values it carries", () => {
+  const { renderControlRuns } = controlRuns();
+  const root = new FakeElement("section");
+  const points = [controlPoint("2026-11-02", 330, 5), controlPoint("2026-11-09", 325, 4)];
+  renderControlRuns(root, { routes: [{ route_id: null, label: null, heart_rate_band_bpm: [140, 149], points }] });
+  const [group] = byClass(root, "control-run-group");
+  assert.equal(byClass(group, "control-run-chart").length, 0);
+  assert.deepEqual(byClass(group, "control-run-list")[0].children.map(textOf), ["09.11.5:29 /km Ø 146 bpm4 °C", "02.11.5:34 /km Ø 146 bpm5 °C"]);
+});
+
+test("dates and temperatures that would overlap a neighbour stay in the list only, and a single run sits in the middle", () => {
+  const { renderControlRuns } = controlRuns();
+  const root = new FakeElement("section");
+  const group = (points) => ({ routes: [{ route_id: "r1", label: "A", heart_rate_band_bpm: [140, 149], points }] });
+  renderControlRuns(root, group([controlPoint("2026-10-12", 330, 10), controlPoint("2026-10-13", 325, 11), controlPoint("2026-12-03", 320, 12)]));
+  const [chart] = byClass(root, "control-run-chart");
+  assert.equal(byClass(chart, "control-run-dot").length, 3);
+  assert.deepEqual(byClass(chart, "control-run-temp").map(textOf), ["10 °C", "12 °C"]);
+  assert.deepEqual(byClass(chart, "control-run-x").map(textOf), ["12.10.", "03.12."]);
+  assert.equal(byClass(root, "control-run-list")[0].children.length, 3);
+
+  renderControlRuns(root, group([controlPoint("2026-10-12", 330, 10)]));
+  const [dot] = byClass(root, "control-run-dot");
+  assert.deepEqual([dot.attributes.cx, dot.attributes.cy], ["176", "53"]);
+  assert.match(byClass(root, "control-run-chart")[0].attributes["aria-label"], /, 5:30 pro Kilometer$/);
+});
+
+test("route text is shown as text, and no run leaves the card empty", () => {
+  const { renderControlRuns } = controlRuns();
+  const root = new FakeElement("section");
+  const label = "<img src=x onerror=alert(1)>";
+  renderControlRuns(root, { routes: [{ route_id: "r1", label, heart_rate_band_bpm: [140, 149], points: [controlPoint("2026-12-03", 312, 1)] }] });
+  assert.equal(root.descendants().some((node) => node.tag === "img"), false);
+  assert.ok(textOf(root).includes(label));
+  for (const answer of [{ routes: [], reason: "Keine Einheit ist als Kontrolllauf markiert." }, { routes: [{ route_id: null, points: [] }] }, null, undefined]) {
+    renderControlRuns(root, answer);
+    assert.deepEqual([root.dataset.analysisEmpty, root.children.length], ["true", 0]);
+  }
+});
+
+test("the Rückblick tiles read the block review and show a dash for what it does not know (#4608)", () => {
+  const { blockReviewTiles } = extractFunctions("analysis.js", ["blockReviewBests", "blockReviewTiles"], { AppFormat: require("../public/format.js") });
+  const power = { ride: { outdoor: { durations: [{ change_watts: 10 }, { change_watts: -5 }, { change_watts: null }] } }, run: { indoor: { durations: [{ change_speed_mps: 0.1 }] } } };
+  const known = blockReviewTiles({
+    plan_available: true, last_test: "2026-10-12", compliance: { planned: 12, completed: 9 },
+    volume: { run: { completed_sessions: 2, completed_duration_s: 7200 }, ride: { completed_sessions: 1, completed_duration_s: 1800 }, other: { completed_sessions: 0, completed_duration_s: null } },
+    load: { value: 1240, measured_sessions: 2, total_sessions: 3 }, performance: { mean_max_power: power },
+  });
+  assert.equal(JSON.stringify(known), JSON.stringify([
+    ["Umfang", "2 h 30 min", "3 Einheiten"],
+    ["Last", "1.240", "2 von 3 Einheiten mit Last"],
+    ["Plan", "9 von 12", "75 %"],
+    ["Bestwerte", "2 von 3 besser", "zweite gegen erste Hälfte"],
+    ["Letzter Test", "12.10.2026", null],
+  ]));
+  const unknown = blockReviewTiles({ plan_available: false, last_test: null, compliance: { planned: 0 }, volume: {}, load: { value: null }, performance: { not_covered: ["pace_at_heart_rate"] } });
+  assert.equal(JSON.stringify(unknown.map(([label, value]) => [label, value])), JSON.stringify([["Umfang", null], ["Last", null], ["Plan", null], ["Bestwerte", null], ["Letzter Test", null]]));
 });

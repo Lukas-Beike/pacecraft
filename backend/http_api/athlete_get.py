@@ -267,8 +267,15 @@ class AthleteGetRoutes:
     def _energy(self, handler: Any, request: RouteRequest) -> None:
         """Resting and daily expenditure per source for one diary day.
 
-        Request: optional query `date` (ISO day, today or earlier; default
-        yesterday); no body.
+        Request: optional query `date` (ISO day, tomorrow or earlier; default
+        yesterday); no body. Today's read carries `tomorrow` (#4591): `day`,
+        `expected_total_kcal` (as below, for tomorrow's planned units, with the
+        usual steps and digestion and nothing counted so far), `carbs_g` (the
+        day's carbohydrate range, `[low, high]`; null without a weight) and
+        `fuelling` (the advice of `GET /api/nutrition/session-fuelling` with
+        `sport`, for the first planned run or ride of an hour or more by its
+        known start; null without one). With tomorrow as `date` only that part
+        answers, with `day_partial` true, from today's read.
 
         Response: 200 with `end` (yesterday, where the windows end), `day` (the
         day the source rows show) and `day_partial` (true for today, whose values
@@ -313,9 +320,14 @@ class AthleteGetRoutes:
         Verlauf names for every period, #3613), `fit` (`shared_windows`, `windows`, `min_windows`,
         `reference_band_kcal`), `fit_scale` (Verlauf's periods `28d`, `91d`,
         `182d` and `365d`, #3704: `days`, `own_days`, `span_start`, `span_end`, `own_kcal`,
-        `own_band_kcal`, `sources`, `weeks`, `weeks_with_data` and `deficit`, the
+        `own_band_kcal`, `sources`, `weeks`, `weeks_with_data`, `deficit`, the
         deficit card of that period with the fields below, null when its weigh-ins
-        do not suffice), `strength` (the day's strength sessions with `rpe`, local first, the
+        do not suffice, `goal_aim_kcal`, the kcal per day the period's balance is
+        compared with, even without a deficit card: with the goal `lose` the
+        effective mean of today's week for `28d`, else the set `goal_kcal`, null
+        without a goal, and `goal_days`, for `28d` with the goal `lose` the
+        effective deficit of each day of today's week by date, else null; #4580),
+        `strength` (the day's strength sessions with `rpe`, local first, the
         `met` it set and `kcal`, #3530), `flagged` (meals marked as estimated: `days` in
         the latest window, `unflagged` from the latest window without any
         flagged day or null, `corrected` with the learned per-entry correction
@@ -335,9 +347,19 @@ class AthleteGetRoutes:
         `skinfold_missing` (why the formula rows are empty: `no_skinfold`,
         `skinfold_too_old`, `no_birth_year`, `no_weight` or `invalid`; null with a
         body), and `goal` (#3547; null without the profile's `energy_goal`):
-        `goal`, `goal_kcal` (0 for `hold`), `source` (`outlined`; null without its
+        `goal`, `goal_kcal` (as set, 0 for `hold`), `effective_kcal` (the day's own
+        deficit: with the goal `lose` the week's schedule, else `goal_kcal`),
+        `reason` (`kind` `key_session_tomorrow` with its `unit` `name` and
+        `sport`, `competition` with `in_days`, `balance`, `availability` or
+        `none`), `week` (the Monday-based week of `day`, null unless the goal is
+        `lose`: `days` with `date`, `deficit_kcal`, `protected`, `reason` and
+        `below_30` (the deficit puts that day under 30 kcal per kg fat-free mass
+        of energy availability; null without a fat-free mass);
+        `capped`, true when a day's cap, 1.5 times `goal_kcal` or the energy
+        availability floor, held its deficit down so the week's deficit shrank;
+        `mean_kcal`, the effective mean; #4580), `source` (`outlined`; null without its
         total), `total_kcal` (that row's `total_kcal` of `day`), `target_kcal`
-        (the total minus the deficit or plus the surplus), `eaten_kcal` (the
+        (the total minus the day's deficit or plus the surplus), `eaten_kcal` (the
         day's logged kcal) and `remaining_kcal` (target minus eaten, negative
         above it; null without a total), and `deficit` (#3548; the latest
         window's energy per day from the body stores, null when its weigh-ins
@@ -365,10 +387,17 @@ class AthleteGetRoutes:
         overlapping windows contradict each other, #3614), `total_kcal` (the window's
         expenditure, null without enough logged meals) with
         `expenditure_missing` (then its reason, such as `intake_days`, else
-        null), `device_total_kcal` and `goal` (`goal`, `goal_kcal` and
-        `status` `in` within 150 kcal per day of the goal either way, else
+        null), `device_total_kcal` and `goal` (`goal`, `goal_kcal`, `effective_kcal`
+        (the aim: with the goal `lose` the effective mean of today's week for the
+        28 days, whichever day is shown, the set `goal_kcal` for longer periods
+        and for other goals; #4580) and
+        `status` `in` within 150 kcal per day of the aim either way, else
         `under` or `over`, and `distance` `near` (within 150), `mid` (within
-        350) or `far` (#3606); null without a goal), `estimated_intake` (#3604;
+        350) or `far` (#3606); null without a goal), `projection` (#4593; the
+        28-day weight line run to the next A competition: `kg` with `band_kg`,
+        its 95 % band, `date` and `competition`; only for 4 weeks with an energy
+        goal, null without an A competition within 84 days or enough data),
+        `estimated_intake` (#3604;
         null with enough logged days or without a store): `kcal` with its 95 %
         `band_kcal` (the calibrated Katch-McArdle expenditure less the stored
         energy, both null when `missing` names why: `calibration`,

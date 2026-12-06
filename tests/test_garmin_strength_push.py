@@ -2304,7 +2304,13 @@ class PastWorkoutRemovalTests(unittest.TestCase):
         cleanup = self.own_cleanup()
 
         self.assertEqual("checking", cleanup.request_check()["status"])
-        cleanup.run(self.garmin)
+        # #4688: a check id that contains the workout id must not fail the test;
+        # the view's other fields name no workout, the id is only the check's.
+        with patch(
+            "backend.sync.garmin_own_cleanup.uuid.uuid4",
+            return_value=uuid.UUID(int=0x901),
+        ):
+            cleanup.run(self.garmin)
         view = cleanup.view()
 
         self.assertEqual(
@@ -2326,7 +2332,12 @@ class PastWorkoutRemovalTests(unittest.TestCase):
                 )
             },
         )
-        self.assertNotIn("901", json.dumps(view))
+        self.assertIn(
+            "901", view["check_id"]
+        )  # the patched id: the guard below must not care
+        self.assertNotIn(
+            "901", json.dumps({k: v for k, v in view.items() if k != "check_id"})
+        )
         self.assertNotIn(
             "delete", [call[0] for call in self.garmin.calls]
         )  # reading only

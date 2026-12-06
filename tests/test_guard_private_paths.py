@@ -263,6 +263,31 @@ class GuardPrivatePathsTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2)
 
+    def test_settings_deny_reads_and_edits_of_every_checkouts_private_folders(
+        self,
+    ) -> None:
+        # Defence in depth beside the hook (#4679): the data folder of the working
+        # directory, of a checkout named `ai-coach` or `pacecraft` and of each
+        # task worktree, the env files and the T3 secrets folder.
+        settings = json.loads(
+            HOOK.parents[2].joinpath(".claude/settings.json").read_text("utf-8-sig")
+        )
+        data = "da" + "ta/**"
+        paths = (
+            "./" + data,
+            "//**/ai-coach/" + data,
+            "//**/pacecraft/" + data,
+            "//**/worktrees/pacecraft/*/" + data,
+            "//**/" + ENV,
+            "//**/" + ENV + ".local",
+            "//**/" + ENV + ".*.local",
+            "//**/.t3/userdata/secrets/**",
+        )
+        for tool in ("Read", "Edit"):
+            for path in paths:
+                with self.subTest(tool=tool, path=path):
+                    self.assertIn(f"{tool}({path})", settings["permissions"]["deny"])
+
 
 class GuardServerImportTests(unittest.TestCase):
     """Importing or running server.py loads local settings files (#3076)."""
@@ -286,8 +311,8 @@ class GuardServerImportTests(unittest.TestCase):
             "python -u ./server.py",
             "py -m server",
             "python - <<'EOF'\nimport server\nEOF",
-            'python -c "import runpy; runpy.run_path(\'server.py\')"',
-            'python -c "import importlib; importlib.import_module(\'server\')"',
+            "python -c \"import runpy; runpy.run_path('server.py')\"",
+            "python -c \"import importlib; importlib.import_module('server')\"",
             'DATA_DIR=./fixture python -c "import server"',
         ):
             with self.subTest(command=command):

@@ -10,6 +10,9 @@ from backend.http_api.route_table import Access, Route, RouteRequest
 from backend.performance.comparisons import recurring_view
 from backend.sync.analysis_refresh import validate_refresh_request
 
+# Rückblick: the weeks the segmented control offers, as the report's window in days.
+BLOCK_REVIEW_DAYS = {"4": 28, "8": 56, "12": 84}
+
 
 class AnalysisRoutes:
     def __init__(
@@ -69,6 +72,13 @@ class AnalysisRoutes:
                 heavy=True,
             ),
             Route(
+                "GET",
+                "/api/analysis/block-review",
+                Access.SESSION,
+                self._block_review,
+                heavy=True,
+            ),
+            Route(
                 "POST", "/api/analysis/refresh", Access.SESSION_CSRF, self._refresh_area
             ),
         ]
@@ -124,6 +134,32 @@ class AnalysisRoutes:
         reports = self._reports()
         handler.send_json(200, reports.report.week_review(week, reports.timezone()))
 
+    def _block_review(self, handler: Any, request: RouteRequest) -> None:
+        """Analyse › Belastung › Rückblick: the block review `get_training_report` serves.
+
+        Request: query `window` (optional): `4`, `8` (default), `12` whole weeks up
+        to today or `test` (since the last completed test unit, else the last 8
+        weeks); no body.
+
+        Response: 200 with the report's `block_review` (`start`, `end`,
+        `effective_end`, `weeks`, `plan_available`, `compliance`, `volume`, `load`,
+        `performance`, `last_test`, ...); the same computation as the Coach tool,
+        stored values only, no provider request.
+
+        Errors: 400 "Ungültiger Rückblickzeitraum." for another `window`;
+        503 "Die Blockauswertung ist nicht verfügbar.".
+        """
+        given = request.query.get("window")
+        window = given[0] if given else "8"
+        if window == "test":
+            values: dict[str, Any] = {"since_last_test": True}
+        elif window in BLOCK_REVIEW_DAYS:
+            values = {"days": BLOCK_REVIEW_DAYS[window]}
+        else:
+            raise AppError(400, "Ungültiger Rückblickzeitraum.")
+        reports = self._reports()
+        handler.send_json(200, reports.report.block_review(values, reports.timezone()))
+
     def _strength(self, handler: Any, request: RouteRequest) -> None:
         """Analyse › Kraft: how often per week the upper body and the legs were trained.
 
@@ -133,7 +169,10 @@ class AnalysisRoutes:
         `weeks` (`week_start`, `sessions`: completed strength sessions, `upper`
         and `legs`: sessions that trained that side, a full body session both,
         `unknown`: sessions that decide neither, never guessed; 0 without one).
-        No strength load.
+        No strength load. `hard_sets` (M15, derived, not measured): per week
+        `done` and `planned` sets per region (`legs`, `push`, `pull`, `core`,
+        `other`), `warmup_sets`, `sessions_without_sets`, `unmapped` names, and the category
+        `mapping`.
 
         Errors: 400 "Ungültiger Analysezeitraum." for another `weeks`.
         """
@@ -152,7 +191,8 @@ class AnalysisRoutes:
 
         Response: 200 with `start`, `end`, `days`, `history` (shaped like
         `performance.history` over the span, with one body window named after it,
-        for example `182d`), `training_focus` (that many days) and
+        for example `182d`; its `load_coverage` names the strength sessions without
+        a load per window, `28d` and this span), `training_focus` (that many days) and
         `personal_recovery` (its baselines' `history` over the same span).
         Stored values only; no provider request.
 
@@ -201,7 +241,9 @@ class AnalysisRoutes:
         carries `not_covered` with a `code` and a short `label`), and `recurring`, the
         Coach's comparisons section with each observation cut to `date`,
         `activity_id`, `name`, `source`, `steps` (`target`, `unit`, `mean`,
-        `status`) and `repeat_groups`. It changes no state and calls no provider.
+        `status`) and `repeat_groups`, and `control_runs`, the Coach report section
+        of that name (#4590: `routes` with the marked runs as `points`, no trend).
+        It changes no state and calls no provider.
 
         Errors: none beyond the common ones.
         """
@@ -211,6 +253,7 @@ class AnalysisRoutes:
             {
                 "pace_at_heart_rate": reports.report.run_pace_trend(),
                 "recurring": recurring_view(reports.records.comparisons()),
+                "control_runs": reports.profiles.control_runs(),
             },
         )
 

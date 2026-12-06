@@ -36,6 +36,7 @@ handler's docstring. Regenerate it with
 | GET | `/api/activities/{id}` | Session | no | The `activity_detail.v1` document of one session (local or provider id). |
 | POST | `/api/activities/{id}/feedback` | Session + CSRF | after access | Save, edit or clear the athlete's feedback of one activity. |
 | POST | `/api/activities/{id}/session` | Session + CSRF | after access | Confirm, split, merge or delete one session bundle, with a change receipt. |
+| GET | `/api/analysis/block-review` | Session | no | Analyse › Belastung › Rückblick: the block review `get_training_report` serves. |
 | GET | `/api/analysis/power-profiles` | Session | no | Analysis projection: power profiles or training records. |
 | POST | `/api/analysis/refresh` | Session + CSRF | after access | Run a targeted refresh of one analysis area. |
 | GET | `/api/analysis/running-dynamics` | Session | no | Running dynamics against the athlete's own runs at the same pace (#2829). |
@@ -157,7 +158,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/planned-units/{id}/focus` | Session + CSRF | after access | Set or clear the focus of a planned unit without a remote write. |
 | POST | `/api/planned-units/{id}/garmin-exercise` | Session + CSRF | after access | Assign the Garmin catalogue exercise of one strength exercise of a unit. |
 | POST | `/api/planned-units/{id}/update` | Session + CSRF | after access | Change a unit's content or day without a remote write. |
-| POST | `/api/planning/replan/apply` | Session + CSRF | after access | Apply the shown preview to future local units; nothing is written remotely. |
+| POST | `/api/planning/replan/apply` | Session + CSRF | after access | Apply the shown preview to future local units; remote only with `sync_illness_to_intervals`. |
 | POST | `/api/planning/replan/preview` | Session + CSRF | after access | Compute and store a fresh replan preview (#4404 G10); no unit changes until it is applied. |
 | GET | `/api/privacy/backup` | Session | no | Download the encrypted database backup. |
 | POST | `/api/privacy/delete` | Session + CSRF | after access | Delete the local athlete data after the typed confirmation (`confirm`). |
@@ -191,8 +192,12 @@ handler's docstring. Regenerate it with
 | POST | `/api/sync/jobs` | Session + CSRF | after access | Queue a sync job. |
 | GET | `/api/sync/jobs/{id}` | Session | no | Result of one sync job. |
 | GET | `/api/sync/status` | Session | no | Synchronization status. |
+| GET | `/api/thresholds/estimates` | Session | no | The LT1 and LT2 estimates of each sport over one window. |
 | POST | `/api/thresholds/zones` | Session + CSRF | after access | Take the previewed heart-rate zones of a threshold change over (#4524). |
 | POST | `/api/training-plans` | Session + CSRF | after access | Save a new local plan without units. |
+| GET | `/api/training-plans/drafts` | Session | no | The open plan drafts, whoever staged them (the Coach or an MCP client). A read for the shown checks. |
+| POST | `/api/training-plans/drafts/{id}/approve` | Session + CSRF | after access | Save a staged plan draft as the athlete's plan; the tool's commit under the same plan checks. |
+| POST | `/api/training-plans/drafts/{id}/discard` | Session + CSRF | after access | Close a staged plan draft without saving a plan. |
 | POST | `/api/training-plans/{id}/delete` | Session + CSRF | after access | Delete a plan after the athlete confirmed it; its units stay without the plan. |
 | POST | `/api/training-plans/{id}/replace` | Session + CSRF | after access | Swap the plan's units of a period for new ones, as the Coach's plan replacement (#4024). |
 | POST | `/api/training-plans/{id}/update` | Session + CSRF | after access | Change a plan's name, goal, dates or status; its units stay as they are. |
@@ -245,6 +250,12 @@ planned unit (each step's time in target, the score and zone times),
 and `quality`, or `not_reached`/`unknown` with `reason`; `stages`,
 `analysable_stages`, `artifact_share_pct`, `source`, `method`; `status` `no_rr`
 without a stored DFA-α1 window series),
+`session_report` for a run or ride the report covers (#4606: the
+report `get_activity_details` returns, built by the same code: `checks`
+each with `id`, `title`, `value`, `unit`, `rule`, `threshold`, `measure` (the number the threshold judges), `basis`
+`personal`, `plan` or `fixed`, `verdict` `ok`, `notable`, `unknown` or
+`not_applicable`, `reason` and `severity`; `lead`, `notable`, `unknown`
+and `facts`; no streams),
 and `session_bundle` (the session's provider copies and merge
 candidates; null when the session is not live).
 
@@ -314,6 +325,20 @@ Aktivität besteht nur aus einer Aufzeichnung." for a single copy. Merge:
 nicht zusammengeführt werden." Any action: 409 "Diese Aktivität ist zu
 groß für eine rücknehmbare Korrektur." beyond 16 touched sessions.
 
+### `GET /api/analysis/block-review`
+
+Request: query `window` (optional): `4`, `8` (default), `12` whole weeks up
+to today or `test` (since the last completed test unit, else the last 8
+weeks); no body.
+
+Response: 200 with the report's `block_review` (`start`, `end`,
+`effective_end`, `weeks`, `plan_available`, `compliance`, `volume`, `load`,
+`performance`, `last_test`, ...); the same computation as the Coach tool,
+stored values only, no provider request.
+
+Errors: 400 "Ungültiger Rückblickzeitraum." for another `window`;
+503 "Die Blockauswertung ist nicht verfügbar.".
+
 ### `GET /api/analysis/power-profiles`, `GET /api/analysis/training-records`
 
 Request: `power-profiles` takes no query and no body. `training-records`
@@ -371,7 +396,10 @@ Response: 200 with `start`, `end` (the calendar weeks up to today) and
 `weeks` (`week_start`, `sessions`: completed strength sessions, `upper`
 and `legs`: sessions that trained that side, a full body session both,
 `unknown`: sessions that decide neither, never guessed; 0 without one).
-No strength load.
+No strength load. `hard_sets` (M15, derived, not measured): per week
+`done` and `planned` sets per region (`legs`, `push`, `pull`, `core`,
+`other`), `warmup_sets`, `sessions_without_sets`, `unmapped` names, and the category
+`mapping`.
 
 Errors: 400 "Ungültiger Analysezeitraum." for another `weeks`.
 
@@ -382,7 +410,8 @@ athlete picks 6 or 12 months (3 Monate is served by the performance state).
 
 Response: 200 with `start`, `end`, `days`, `history` (shaped like
 `performance.history` over the span, with one body window named after it,
-for example `182d`), `training_focus` (that many days) and
+for example `182d`; its `load_coverage` names the strength sessions without
+a load per window, `28d` and this span), `training_focus` (that many days) and
 `personal_recovery` (its baselines' `history` over the same span).
 Stored values only; no provider request.
 
@@ -401,7 +430,9 @@ environment `outdoor` and `indoor`: `status`, `heart_rate_band_bpm`,
 carries `not_covered` with a `code` and a short `label`), and `recurring`, the
 Coach's comparisons section with each observation cut to `date`,
 `activity_id`, `name`, `source`, `steps` (`target`, `unit`, `mean`,
-`status`) and `repeat_groups`. It changes no state and calls no provider.
+`status`) and `repeat_groups`, and `control_runs`, the Coach report section
+of that name (#4590: `routes` with the marked runs as `points`, no trend).
+It changes no state and calls no provider.
 
 Errors: none beyond the common ones.
 
@@ -464,8 +495,15 @@ unless `confirmed` is `true`; 400 "Das Datum fehlt oder ist ungültig.";
 
 ### `GET /api/body/energy`
 
-Request: optional query `date` (ISO day, today or earlier; default
-yesterday); no body.
+Request: optional query `date` (ISO day, tomorrow or earlier; default
+yesterday); no body. Today's read carries `tomorrow` (#4591): `day`,
+`expected_total_kcal` (as below, for tomorrow's planned units, with the
+usual steps and digestion and nothing counted so far), `carbs_g` (the
+day's carbohydrate range, `[low, high]`; null without a weight) and
+`fuelling` (the advice of `GET /api/nutrition/session-fuelling` with
+`sport`, for the first planned run or ride of an hour or more by its
+known start; null without one). With tomorrow as `date` only that part
+answers, with `day_partial` true, from today's read.
 
 Response: 200 with `end` (yesterday, where the windows end), `day` (the
 day the source rows show) and `day_partial` (true for today, whose values
@@ -510,9 +548,14 @@ else null), `outlined` (`best`, else the source with the lowest
 Verlauf names for every period, #3613), `fit` (`shared_windows`, `windows`, `min_windows`,
 `reference_band_kcal`), `fit_scale` (Verlauf's periods `28d`, `91d`,
 `182d` and `365d`, #3704: `days`, `own_days`, `span_start`, `span_end`, `own_kcal`,
-`own_band_kcal`, `sources`, `weeks`, `weeks_with_data` and `deficit`, the
+`own_band_kcal`, `sources`, `weeks`, `weeks_with_data`, `deficit`, the
 deficit card of that period with the fields below, null when its weigh-ins
-do not suffice), `strength` (the day's strength sessions with `rpe`, local first, the
+do not suffice, `goal_aim_kcal`, the kcal per day the period's balance is
+compared with, even without a deficit card: with the goal `lose` the
+effective mean of today's week for `28d`, else the set `goal_kcal`, null
+without a goal, and `goal_days`, for `28d` with the goal `lose` the
+effective deficit of each day of today's week by date, else null; #4580),
+`strength` (the day's strength sessions with `rpe`, local first, the
 `met` it set and `kcal`, #3530), `flagged` (meals marked as estimated: `days` in
 the latest window, `unflagged` from the latest window without any
 flagged day or null, `corrected` with the learned per-entry correction
@@ -532,9 +575,19 @@ device value counts from 90 days before up to a day after `end`) and
 `skinfold_missing` (why the formula rows are empty: `no_skinfold`,
 `skinfold_too_old`, `no_birth_year`, `no_weight` or `invalid`; null with a
 body), and `goal` (#3547; null without the profile's `energy_goal`):
-`goal`, `goal_kcal` (0 for `hold`), `source` (`outlined`; null without its
+`goal`, `goal_kcal` (as set, 0 for `hold`), `effective_kcal` (the day's own
+deficit: with the goal `lose` the week's schedule, else `goal_kcal`),
+`reason` (`kind` `key_session_tomorrow` with its `unit` `name` and
+`sport`, `competition` with `in_days`, `balance`, `availability` or
+`none`), `week` (the Monday-based week of `day`, null unless the goal is
+`lose`: `days` with `date`, `deficit_kcal`, `protected`, `reason` and
+`below_30` (the deficit puts that day under 30 kcal per kg fat-free mass
+of energy availability; null without a fat-free mass);
+`capped`, true when a day's cap, 1.5 times `goal_kcal` or the energy
+availability floor, held its deficit down so the week's deficit shrank;
+`mean_kcal`, the effective mean; #4580), `source` (`outlined`; null without its
 total), `total_kcal` (that row's `total_kcal` of `day`), `target_kcal`
-(the total minus the deficit or plus the surplus), `eaten_kcal` (the
+(the total minus the day's deficit or plus the surplus), `eaten_kcal` (the
 day's logged kcal) and `remaining_kcal` (target minus eaten, negative
 above it; null without a total), and `deficit` (#3548; the latest
 window's energy per day from the body stores, null when its weigh-ins
@@ -562,10 +615,17 @@ weight change, null below 0.05 kg), `stored_kcal` (over the span),
 overlapping windows contradict each other, #3614), `total_kcal` (the window's
 expenditure, null without enough logged meals) with
 `expenditure_missing` (then its reason, such as `intake_days`, else
-null), `device_total_kcal` and `goal` (`goal`, `goal_kcal` and
-`status` `in` within 150 kcal per day of the goal either way, else
+null), `device_total_kcal` and `goal` (`goal`, `goal_kcal`, `effective_kcal`
+(the aim: with the goal `lose` the effective mean of today's week for the
+28 days, whichever day is shown, the set `goal_kcal` for longer periods
+and for other goals; #4580) and
+`status` `in` within 150 kcal per day of the aim either way, else
 `under` or `over`, and `distance` `near` (within 150), `mid` (within
-350) or `far` (#3606); null without a goal), `estimated_intake` (#3604;
+350) or `far` (#3606); null without a goal), `projection` (#4593; the
+28-day weight line run to the next A competition: `kg` with `band_kg`,
+its 95 % band, `date` and `competition`; only for 4 weeks with an energy
+goal, null without an A competition within 84 days or enough data),
+`estimated_intake` (#3604;
 null with enough logged days or without a store): `kcal` with its 95 %
 `band_kcal` (the calibrated Katch-McArdle expenditure less the stored
 energy, both null when `missing` names why: `calibration`,
@@ -1415,8 +1475,8 @@ Errors: none beyond the common ones.
 
 Request: JSON body with `name`, `description` (the workout text), `sport`,
 `environment`, `duration_minutes` (5 to 1440), `target`, `session_focus`,
-`strength_intensity`, `strength_structure` and `hr_cap`, and no other
-field. The entry stays local until the athlete syncs the library.
+`strength_intensity`, `strength_structure`, `hr_cap` and `key_session`
+(true or false for a run or ride, else null; #4580), and no other field. The entry stays local until the athlete syncs the library.
 
 Response: 200 `{"status": "local", "local_id", "library_entry", "change"}`;
 `change` is the undo reference.
@@ -1595,8 +1655,9 @@ Request: query `date` (`YYYY-MM-DD`, default today).
 
 Response: 200 `{"ok": true, ...}` with the day of `get_day_summary`: `date`,
 `total_kcal`, `total_carbs_g`, `total_protein_g`, `total_fat_g`,
-`total_sugar_g`, `total_salt_g`, `known_macro_totals`, `known_intake_totals`,
-`entries_without_macros`, `entry_count`, `entries` and `energy_expenditure`; a
+`total_sugar_g`, `total_fiber_g`, `total_salt_g`, `known_macro_totals`,
+`known_intake_totals`, `entries_without_macros`, `entry_count`, `entries` and
+`energy_expenditure`; a
 macro total is `null` unless every entry reports it. `sessions` lists the
 day's sessions (`id`, `sport`, `started_at_local`, `elapsed_duration_s`); each
 `pre_session`/`during_session` entry carries `session`, its attached
@@ -1989,7 +2050,9 @@ step, `notable` true only when the rate is more than 20 % below the
 advised lower bound, `volume_ml` and `ml_per_h` with an entry without ml
 counted as 0 ml, `entries_without_volume` naming how many;
 unknown values are `null`, never 0), `before` (list of `carbs_g`,
-`minutes_before`) and `after` (list of `carbs_g`, `minutes_after`). An
+`minutes_before`), `after` (list of `carbs_g`, `minutes_after`) and
+`items` (the entries behind them: `side`, `description`, `carbs_g`,
+`volume_ml`, before, during, then after). An
 entry of any meal type counts by its time: before up to 4 hours ahead of
 the start, during from start to end (both included), after up to 2 hours
 past the end; one inside another session's window belongs to that one, and one after a session and before another is listed for both with `shared` true.
@@ -2205,7 +2268,9 @@ Request: path `{id}`, the local unit UUID; JSON body `{"session_focus":
 string|null, "strength_intensity": string|null}`. Both fields are always
 applied: an omitted or `null` field is cleared. `session_focus` must be a
 focus of the unit's sport; `strength_intensity` is `light`, `moderate` or
-`heavy` and only for strength units.
+`heavy` and only for strength units. A present `key_session` (`true`,
+`false` or `null` for the app's own rule, run and ride only, #4580) is
+applied too; an omitted one keeps the stored override.
 
 Response: 200 `{"status": "local", "local_id", "library_entry"}` with the
 updated unit. A focus-only change keeps the Intervals.icu sync state.
@@ -2240,7 +2305,9 @@ Garmin-Übung: ..." with suggestions for a name the catalogue does not know.
 ### `POST /api/planned-units/{id}/update`
 
 Request: path `{id}`; JSON body with the fields of the create route (a
-missing field keeps its stored value), `expected_payload_hash` (the unit's
+missing field keeps its stored value; `key_session` true or false makes a
+run or ride a key session or not, null leaves it to the app's rule and
+reaches no provider, #4580), `expected_payload_hash` (the unit's
 hash from the read the form came from) and `accept_plan_findings`.
 
 Response: 200 `{"status": "local", "local_id", "plan_check_notes",
@@ -2253,19 +2320,24 @@ unknown id.
 ### `POST /api/planning/replan/apply`
 
 Request: JSON body `{"adjustment_id": string, "confirmed": true,
-"accept_plan_findings": [string]}` (the codes of blocking plan checks the
-athlete accepts, `illness_hard`). During an illness pause applying also
-records today's check-in as ill; the Intervals.icu entry of the pause goes
-only with the athlete's named sync.
+"accept_plan_findings": [string], "sync_illness_to_intervals": boolean}`
+(the codes of blocking plan checks the athlete accepts, `illness_hard`).
+During an illness pause applying also records today's check-in as ill;
+the Intervals.icu entries of the pause days are written only with
+`sync_illness_to_intervals: true` (default false), once the local apply
+committed, so a failed write keeps the apply.
 
 Response: 200 `{"status", "id", "updated", "updated_checkins", "stale",
-"illness_pause", "planning", "plan_check_notes", "changes"}`; `changes` is
-one undo batch for `POST /api/change-history/undo-batch`.
+"illness_pause", "intervals_sync", "planning", "plan_check_notes",
+"changes"}`; `intervals_sync` is null without the sync, else
+`{"status": "ok", "synced": days}` or `{"status": "error", "error"}`;
+`changes` is one undo batch for `POST /api/change-history/undo-batch`.
 
 Errors: 409 `confirmation_required` without `confirmed: true`; 409
 `preview_outdated` when a newer preview replaced it; 409 `illness_hard` for
 a hard or long unit within days of a reported illness; 400 for an id that
-is no UUID; 404 "Plananpassung nicht gefunden.".
+is no UUID or a `sync_illness_to_intervals` that is no boolean; 404
+"Plananpassung nicht gefunden.".
 
 ### `POST /api/planning/replan/preview`
 
@@ -2492,10 +2564,12 @@ ersten Schwelle ({bpm} bpm) liegen." and the zone errors of `PUT
 
 ### `POST /api/profile/first-threshold/adopt`
 
-Request: JSON body `{"percent_lthr": number, "replace_measured": boolean}`.
-`percent_lthr` is required and must equal the current estimate from
-`GET /api/profile`; `replace_measured: true` is needed to replace a value
-stored with origin `measured`. Or `{"step_test": string, "heart_rate_bpm":
+Request: JSON body `{"percent_lthr": number, "replace_measured": boolean,
+"window_weeks": 6 | 8 | 12}`. `percent_lthr` is required and must equal the
+current estimate from `GET /api/profile`, or with `window_weeks` the one of
+that window from `GET /api/thresholds/estimates` (#4518);
+`replace_measured: true` is needed to replace a value stored with origin
+`measured`. Or `{"step_test": string, "heart_rate_bpm":
 number, "replace_measured": boolean}` adopts the good LT1 of the run step
 test with that session id (#3833) in bpm (#3915);
 `heart_rate_bpm` must equal `step_test.lt1.heart_rate_bpm` of
@@ -2830,6 +2904,31 @@ value pushes.
 
 Errors: none beyond the common ones.
 
+### `GET /api/thresholds/estimates`
+
+Request: query `weeks` (optional): 6, 8 (default) or 12; no body.
+
+Response: 200 with `weeks`, `from` and `to` (the window's first and last
+day) and `sports` (`run`, `ride`), each with `lt1` and `lt2`: a list of
+rows `method` (`dfa_alpha1`, `step_test`, `steady_sessions`,
+`critical_speed`, `critical_power`, `garmin`), `status` (`ok`, `unknown`),
+`reason` (null when ok), `values` (`heart_rate_bpm`,
+`pace_seconds_per_km`, `power_w`; only the known ones), `sessions`,
+`from` and `to` (the sessions the value rests on, null where it has none),
+`quality` (`good`, `low`, null), `spread_pct`, `in_effect` (the value in
+effect comes from this method) and `adopt`, the exact request bodies: for
+`lt1` `{"percent_lthr", "window_weeks"}` or `{"step_test",
+"heart_rate_bpm"}` of `POST /api/profile/first-threshold/adopt`, for `lt2`
+`{"sport", "source", "value", "shown", "window_weeks"}` (with
+`activity_id` for a step test) of `POST /api/zones/lt2/adopt`, one per
+value. Critical speed and power also carry `durations_s` (the best-effort
+durations), DFA-α1 LT2 `range`. Every method reads the same window; the
+step test is the last good one in it, Garmin's value its current one.
+Nothing is stored.
+
+Errors: 400 "Das Fenster muss 6, 8 oder 12 Wochen lang sein." for another
+`weeks`.
+
 ### `POST /api/thresholds/zones`
 
 Request: JSON body `{"sport": "run" | "ride", "environment": null |
@@ -2862,6 +2961,44 @@ Response: 200 `{"status": "created", "plan_id", "plan", "change"}`;
 
 Errors: 400 for an unknown field, a missing name, a date that is no
 JJJJ-MM-TT date or a start after the end, or an invalid status.
+
+### `GET /api/training-plans/drafts`
+
+Request: no parameters.
+
+Response: 200 `{"drafts": [{"id", "name", "goal", "start_date", "end_date",
+"unit_count", "stale", "created_at", "plan_check_notes", "check_error"?}]}`,
+newest first, at most 20. `plan_check_notes` are the findings the approval
+would raise, shaped like the notes of a planning write; `check_error` names
+a refusal the approval would give. A draft staged on an older plan is
+`stale` and has no notes. Nothing is written.
+
+Errors: none beyond the common ones.
+
+### `POST /api/training-plans/drafts/{id}/approve`
+
+Request: path `{id}`, the draft id; JSON body `{"accept_plan_findings": [...]}`
+(only `illness_hard` is accepted, as a second tap) and no other field.
+
+Response: 200 `{"ok", "status": "committed", "artifact_id", "plan_id",
+"library_entry_ids", "plan_check_notes", "changes"}`; `changes` is one undo
+batch of the plan and its units. An already saved draft answers
+`already_applied`. Nothing is written remotely.
+
+Errors: 404 `artifact_not_found`; 409 `artifact_not_available` for a
+discarded draft; 409 `planning_revision_conflict` "Der lokale Plan wurde
+inzwischen geändert." for a draft staged on an older plan; 409
+`illness_hard` for a unit the health rule blocks; 409 `plan_check_failed`
+or `plan_date_conflict` as the tool gives them.
+
+### `POST /api/training-plans/drafts/{id}/discard`
+
+Request: path `{id}`; JSON body `{}`.
+
+Response: 200 `{"ok", "status": "discarded", "artifact_id"}`.
+
+Errors: 404 `artifact_not_found`; 409 `artifact_not_available` for a draft
+already saved or closed.
 
 ### `POST /api/training-plans/{id}/delete`
 
@@ -3011,8 +3148,10 @@ The route exists only where zone editing is configured.
 Request: JSON body `{"sport": "run" | "ride", "source": "dfa_alpha1" |
 "critical_speed" | "critical_power" | "step_test" | "garmin", "value": "heart_rate" |
 "pace" | "power", "shown": number, "confirm_deviation": boolean,
-"replace_local": boolean, "activity_id": string}`. `shown` is the number
-`GET /api/profile` showed in `lt2_estimates` (bpm, s/km or W); for
+"replace_local": boolean, "activity_id": string, "window_weeks": 6 | 8 |
+12}`. `shown` is the number `GET /api/profile` showed in `lt2_estimates`
+(bpm, s/km or W), or with `window_weeks` the one `GET
+/api/thresholds/estimates` showed for that window (#4518); for
 `step_test` (runs, #3833) it is `step_test.lt2` of `GET
 /api/activities/{activity_id}`, adopted only when good, with the origin
 `dfa_alpha1`. `garmin` (#4135) adopts Garmin's LT2 value as its entry in
@@ -3025,7 +3164,8 @@ the LT2 from today with its `threshold_origin`, method and window; the
 zones in effect follow as there; `changes` is the undo batch and is
 empty when the value was already in effect.
 
-Errors: 400 for an unknown sport, source or value, or the threshold
+Errors: 400 for an unknown sport, source or value, a `window_weeks` other
+than 6, 8 or 12, or the threshold
 change's own message (for example the LT2 not above the LT1); 409 with reason
 `lt2_unknown` (no estimate), `lt2_changed` (`shown` differs from the
 current estimate), `lt2_replace_local`

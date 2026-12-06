@@ -28,6 +28,8 @@ _TABLES: dict[str, tuple[str, str | None, str | None, str]] = {
     "kv": ("key", None, None, " WHERE substr(key, 1, 22) = 'competition_tombstone:'"),
     "nutrition_logs": ("id", None, None, ""),
     "nutrition_templates": ("id", None, None, ""),
+    # Own products and stored database foods, one table (#4595).
+    "nutrition_products": ("id", None, None, ""),
 }
 PLANNING_TABLES = (
     "planned_units",
@@ -52,16 +54,19 @@ Rows = dict[str, dict[str, dict[str, Any]]]
 def snapshot_rows(
     db: Any,
     tables: tuple[str, ...] = PLANNING_TABLES,
-    only: Mapping[str, str] | None = None,
+    only: Mapping[str, str | tuple[str, ...]] | None = None,
 ) -> Rows:
     """Every row of ``tables``, with its remote links; a table in ``only`` just
-    its row of that key, as a named delete reads it (#4432)."""
+    its row of that key, as a named delete reads it (#4432), or its rows of
+    those keys, as a product gap fill does (#4595)."""
     rows: Rows = {}
     for table in tables:
         key, kind, link_column, where = _TABLES[table]
         params: tuple[str, ...] = ()
         if only is not None and table in only:
-            where, params = f" WHERE {key}=?", (only[table],)
+            named = only[table]
+            params = (named,) if isinstance(named, str) else tuple(named)
+            where = f" WHERE {key} IN ({_marks(list(params))})"
         # A competition's links are keyed by its id: read only that row's.
         links = _links(db, kind, params if link_column == key else ())
         rows[table] = {}

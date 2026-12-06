@@ -147,6 +147,10 @@ class ApiRoutesDocTests(unittest.TestCase):
             expected |= {(False, True): "MCP only", (False, False): "neither"}
             if parity != "UI by rule" or sides != (True, False):
                 self.assertEqual(parity, expected[sides], action)
+            if parity == "both":
+                # #4600: a row MCP covers names no tool it does not offer.
+                unscoped = sorted(name for name in row_tools if not scopes[name])
+                self.assertEqual(unscoped, [], action)
             issues = re.fullmatch(r"#\d+(, #\d+)*", gap)
             self.assertEqual(bool(issues), parity in GAPS, action)
             if parity in GAPS:

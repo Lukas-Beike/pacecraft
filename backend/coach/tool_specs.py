@@ -309,6 +309,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=NUTRITION,
         done="Produkte geändert",
         action="Produkte ändern",
+        # Over MCP only the favourite (write_gate.MCP_FULL_ACTIONS, #4595).
+        mcp=MCP_FULL,
         requirements=("food-catalog-and-meal-library/Coach product management", CA4),
     ),
     ToolSpec(
@@ -330,6 +332,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         record_lists=("products",),
         bulk_from=2,
         distinct_records=True,
+        mcp=MCP_FULL,
         requirements=(
             "food-catalog-and-meal-library/Coach fills empty product fields",
             "coach-tool-authority/Tool-specific bulk threshold",
@@ -450,6 +453,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=PLANNING,
         done="Termin eingeordnet",
         action="Termin einordnen",
+        mcp=MCP_FULL,
         requirements=("external-calendars/Athlete decision per event", CA2),
     ),
     ToolSpec(
@@ -488,6 +492,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=PROFILE,
         done="Aufzeichnung getrennt",
         action="Aufzeichnung trennen",
+        mcp=MCP_FULL,
         requirements=(
             ATHLETE_SESSION_CORRECTIONS,
             CA2,
@@ -499,6 +504,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=PROFILE,
         done="Aktivitäten zusammengeführt",
         action="Aktivitäten zusammenführen",
+        mcp=MCP_FULL,
         requirements=(
             ATHLETE_SESSION_CORRECTIONS,
             CA2,
@@ -519,6 +525,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=PROFILE,
         done="Strecke umbenannt",
         action="Strecke umbenennen",
+        mcp=MCP_FULL,
         requirements=(
             "activity-analysis-and-feedback/Recognised routes of outdoor sessions",
             CA2,

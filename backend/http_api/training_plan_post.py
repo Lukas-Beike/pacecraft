@@ -16,18 +16,46 @@ _MAX_REPLACE_BYTES = 512 * 1024
 
 
 class TrainingPlanPostRoutes:
-    """The Coach's `update_training_plan` use case for the athlete: plan metadata only."""
+    """The Coach's `update_training_plan` use case for the athlete: plan metadata only,
+    and the approval of a staged plan draft (#4645)."""
 
     def __init__(
         self,
         training_plan_service: Callable[[], Any],
         unit_edit: Callable[[], Any] | None = None,
+        drafts: Callable[[], Any] | None = None,
     ):
         self._training_plan_service = training_plan_service
         self._unit_edit = unit_edit
+        self._drafts = drafts
 
     def routes(self) -> list[Route]:
+        draft_routes = (
+            [
+                Route(
+                    "GET",
+                    "/api/training-plans/drafts",
+                    Access.SESSION,
+                    self._drafts_list,
+                ),
+                Route(
+                    "POST",
+                    "/api/training-plans/drafts/{id}/approve",
+                    Access.SESSION_CSRF,
+                    self._draft_approve,
+                ),
+                Route(
+                    "POST",
+                    "/api/training-plans/drafts/{id}/discard",
+                    Access.SESSION_CSRF,
+                    self._draft_discard,
+                ),
+            ]
+            if self._drafts is not None
+            else []
+        )
         return [
+            *draft_routes,
             Route("POST", "/api/training-plans", Access.SESSION_CSRF, self._create),
             Route(
                 "POST",
@@ -48,6 +76,73 @@ class TrainingPlanPostRoutes:
                 self._replace,
             ),
         ]
+
+    def _drafts_list(self, handler: Any, _request: RouteRequest) -> None:
+        """The open plan drafts, whoever staged them (the Coach or an MCP client). A read for the shown checks.
+
+        Request: no parameters.
+
+        Response: 200 `{"drafts": [{"id", "name", "goal", "start_date", "end_date",
+        "unit_count", "stale", "created_at", "plan_check_notes", "check_error"?}]}`,
+        newest first, at most 20. `plan_check_notes` are the findings the approval
+        would raise, shaped like the notes of a planning write; `check_error` names
+        a refusal the approval would give. A draft staged on an older plan is
+        `stale` and has no notes. Nothing is written.
+
+        Errors: none beyond the common ones.
+        """
+        assert self._drafts is not None
+        handler.send_json(200, {"drafts": self._drafts().drafts()})
+
+    def _draft_approve(self, handler: Any, request: RouteRequest) -> None:
+        """Save a staged plan draft as the athlete's plan; the tool's commit under the same plan checks.
+
+        Request: path `{id}`, the draft id; JSON body `{"accept_plan_findings": [...]}`
+        (only `illness_hard` is accepted, as a second tap) and no other field.
+
+        Response: 200 `{"ok", "status": "committed", "artifact_id", "plan_id",
+        "library_entry_ids", "plan_check_notes", "changes"}`; `changes` is one undo
+        batch of the plan and its units. An already saved draft answers
+        `already_applied`. Nothing is written remotely.
+
+        Errors: 404 `artifact_not_found`; 409 `artifact_not_available` for a
+        discarded draft; 409 `planning_revision_conflict` "Der lokale Plan wurde
+        inzwischen geändert." for a draft staged on an older plan; 409
+        `illness_hard` for a unit the health rule blocks; 409 `plan_check_failed`
+        or `plan_date_conflict` as the tool gives them.
+        """
+        payload = _read_fields(handler, {"accept_plan_findings"})
+        accept = payload.get("accept_plan_findings")
+        assert self._drafts is not None
+        with change_history.collect_changes() as changes:
+            result = self._drafts().approve(
+                request.params["id"],
+                accept=accept if isinstance(accept, list) else None,
+            )
+        handler.send_json(
+            200,
+            {
+                **result,
+                "changes": [
+                    {"id": item["id"], "after_hash": item["after_hash"]}
+                    for item in changes
+                ],
+            },
+        )
+
+    def _draft_discard(self, handler: Any, request: RouteRequest) -> None:
+        """Close a staged plan draft without saving a plan.
+
+        Request: path `{id}`; JSON body `{}`.
+
+        Response: 200 `{"ok", "status": "discarded", "artifact_id"}`.
+
+        Errors: 404 `artifact_not_found`; 409 `artifact_not_available` for a draft
+        already saved or closed.
+        """
+        _read_fields(handler, set())
+        assert self._drafts is not None
+        handler.send_json(200, self._drafts().discard(request.params["id"]))
 
     def _replace(self, handler: Any, request: RouteRequest) -> None:
         """Swap the plan's units of a period for new ones, as the Coach's plan replacement (#4024).

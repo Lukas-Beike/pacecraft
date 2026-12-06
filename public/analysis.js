@@ -949,11 +949,69 @@ function strengthSideChart(title, key, color, report) {
   return analysisChart(title, series, "Mal", report.start, report.end, "Einheiten pro Woche; Ganzkörper zählt für Oberkörper und Beine.", { calendarWeeks: true, showLegend: false });
 }
 
+// Harte Sätze pro Woche (#4589, M15): per region the current week done against planned with the last four weeks
+// beside it; a derived count. The category table opens on request; nothing shows without sets and without a plan.
+const HARD_SET_REGIONS = Object.freeze({ legs: "Beine", push: "Drücken", pull: "Ziehen", core: "Rumpf", other: "Sonstige" });
+const HARD_SET_WEEKS = 4;
+const HARD_SETS_INFO = "Abgeleiteter Wert, nicht gemessen: jeder ausgeführte Arbeitssatz zählt, Aufwärmsätze nicht (auch die geplanten Aufwärmsätze der Einheit des Tages); geplant sind die Sätze der geplanten Einheiten. Methode M15.";
+
+// Only a region with a plan can be missed; Sonstige has none. A week with a session without a stored set list or the running week is not judged.
+function hardSetMissed(week, region) {
+  return region !== "other" && !week.sessions_without_sets && !week.planned_partial && week.planned?.[region] > week.done?.[region];
+}
+
+function hardSetRows(hardSets) {
+  const weeks = (hardSets?.weeks || []).slice(-HARD_SET_WEEKS);
+  const regions = Object.keys(HARD_SET_REGIONS);
+  const used = weeks.some((week) => regions.some((region) => week.done?.[region] || (region !== "other" && week.planned?.[region])));
+  return used ? weeks : [];
+}
+
+function hardSetsMappingTable(hardSets, weeks) {
+  const labelOf = (category) => AppFormat.strengthCategory(category) || category;
+  const mapping = hardSets.mapping || {};
+  const rows = Object.keys(HARD_SET_REGIONS).flatMap((region) => (mapping[region] || []).map((category) => [labelOf(category), HARD_SET_REGIONS[region]]));
+  rows.push(
+    ...(mapping.warmup_excluded || []).map((category) => [labelOf(category), "nicht gezählt"]),
+    ...[...new Set(weeks.flatMap((week) => week.unmapped || []))].map((name) => [labelOf(name), HARD_SET_REGIONS.other]),
+  );
+  if (!rows.length) return null;
+  const scroll = makeScrollRegionFocusable(h("div", "analysis-chart-table analysis-series-table"), "Zuordnung Garmin-Kategorie zu Region");
+  scroll.append(table(["Garmin-Kategorie", "Region"], rows));
+  return h("details", "hs-map", h("summary", null, "Zuordnung"), scroll);
+}
+
+function hardSetsCard(hardSets) {
+  const weeks = hardSetRows(hardSets);
+  if (!weeks.length) return null;
+  const current = weeks.at(-1);
+  const help = h("button", { className: "analysis-legend-info analysis-info-icon", type: "button", "aria-label": "Harte Sätze pro Woche: Informationen" }, "i");
+  const tooltip = h("div", { className: "analysis-info-tooltip", id: `analysis-info-${++analysisInfoId}` }, HARD_SETS_INFO);
+  tooltip.setAttribute("popover", "auto"); tooltip.setAttribute("role", "tooltip");
+  help.setAttribute("popovertarget", tooltip.id);
+  const head = h("li", "hs-head", h("span", null, "KW"), h("span"), h("span", "hs-trend", ...weeks.map((week) => h("span", "hs-t", String(isoWeekNumber(week.week_start))))));
+  const list = h("ul", "hs-list", head);
+  for (const [region, label] of Object.entries(HARD_SET_REGIONS)) {
+    const done = current.done?.[region] || 0;
+    const planned = region === "other" ? 0 : current.planned?.[region] || 0;
+    const trend = weeks.map((week, index) => h("span", { className: ["hs-t", index === weeks.length - 1 ? "hs-cur" : "", hardSetMissed(week, region) ? "hs-miss" : ""].filter(Boolean).join(" ") }, String(week.done?.[region] || 0)));
+    const row = h("li", { dataset: { region } }, h("span", "hs-name", label), h("span", "hs-val", h("b", null, String(done)), planned ? ` / ${planned}` : ""), h("span", "hs-trend", ...trend));
+    if (planned) {
+      const bar = h("progress", { max: planned, value: Math.min(done, planned), "aria-label": `${label} ${done} von ${planned}` });
+      row.append(h("div", { className: "training-focus-row hs-bar", style: { "--zone-color": done >= planned ? "var(--accent)" : "var(--orange)" } }, bar));
+    }
+    list.append(row);
+  }
+  return h("section", { className: "analysis-chart-card", dataset: { hardSets: "true" } }, h("h3", null, "Harte Sätze pro Woche", help), tooltip, list, hardSetsMappingTable(hardSets, weeks));
+}
+
 function strengthAnalysisCards(report) {
   const unknown = (report.weeks || []).reduce((total, week) => total + (week.unknown || 0), 0);
+  const sessions = (report.weeks || []).some((week) => week.sessions);
   return [
-    strengthSideChart("Oberkörper", "upper", 2, report),
-    strengthSideChart("Beine", "legs", 3, report),
+    hardSetsCard(report.hard_sets),
+    sessions ? strengthSideChart("Oberkörper", "upper", 2, report) : null,
+    sessions ? strengthSideChart("Beine", "legs", 3, report) : null,
     unknown ? h("p", "analysis-reference-note", `${AppFormat.plural(unknown, "Einheit", "Einheiten")} ohne Oberkörper- oder Beinschwerpunkt, nicht zugeordnet.`) : null,
   ].filter(Boolean);
 }
@@ -973,11 +1031,86 @@ async function renderStrengthAnalysis() {
     // The selector stays above the empty card, so a short period without sessions can be widened.
     document.getElementById("strengthPeriod").replaceChildren(controls);
     root.replaceChildren(...strengthAnalysisCards(report));
-    root.dataset.analysisEmpty = String(!(report.weeks || []).some((week) => week.sessions));
+    // A plan without sessions still shows the hard-set card.
+    root.dataset.analysisEmpty = String(!root.childElementCount);
   } catch (error) {
     if (generation !== strengthAnalysisGeneration) return;
     root.dataset.analysisEmpty = "failed";
     root.replaceChildren(createErrorState(error.message, () => void renderStrengthAnalysis()));
+  }
+  renderAnalysisSegmentsIfActive();
+}
+
+// Analyse › Belastung › Rückblick (#4608): the block review of the Coach tool `get_training_report`, over
+// the last 4, 8 or 12 whole weeks or since the last test; a fact the review does not know shows "–".
+let blockReviewGeneration = 0;
+let blockReviewWindow = "8";
+const BLOCK_REVIEW_WINDOWS = [["4", "4 Wochen"], ["8", "8 Wochen"], ["12", "12 Wochen"], ["test", "Seit Test"]];
+
+// Best ride power and run speed per duration: how many of the compared durations improved from the
+// block's earlier to its later half, outdoor and indoor each.
+function blockReviewBests(power) {
+  let compared = 0;
+  let better = 0;
+  for (const sport of ["ride", "run"]) {
+    for (const environment of ["outdoor", "indoor"]) {
+      for (const item of power?.[sport]?.[environment]?.durations || []) {
+        const change = Object.entries(item).find(([key]) => key.startsWith("change_"))?.[1];
+        if (change == null) continue;
+        compared += 1;
+        if (change > 0) better += 1;
+      }
+    }
+  }
+  return { compared, better };
+}
+
+function blockReviewTiles(review) {
+  const volumes = Object.values(review.volume || {});
+  const seconds = volumes.map((entry) => entry.completed_duration_s).filter((value) => value != null);
+  const sessions = volumes.reduce((total, entry) => total + (entry.completed_sessions || 0), 0);
+  const load = review.load || {};
+  const compliance = review.compliance || {};
+  const bests = blockReviewBests(review.performance?.mean_max_power);
+  const planKnown = review.plan_available && compliance.planned > 0;
+  return [
+    ["Umfang", seconds.length ? AppFormat.duration(seconds.reduce((a, b) => a + b, 0)) : null, sessions ? AppFormat.plural(sessions, "Einheit", "Einheiten") : null],
+    ["Last", load.value == null ? null : AppFormat.number(load.value, { digits: 0 }), load.value != null && load.measured_sessions < load.total_sessions ? `${load.measured_sessions} von ${load.total_sessions} Einheiten mit Last` : null],
+    ["Plan", planKnown ? `${compliance.completed} von ${compliance.planned}` : null, planKnown ? AppFormat.percent((compliance.completed / compliance.planned) * 100, { digits: 0 }) : null],
+    ["Bestwerte", bests.compared ? `${bests.better} von ${bests.compared} besser` : null, bests.compared ? "zweite gegen erste Hälfte" : null],
+    ["Letzter Test", review.last_test ? AppFormat.date(review.last_test) : null, null],
+  ];
+}
+
+function blockReviewCard(review) {
+  const controls = h("div", { className: "analysis-period-controls", "aria-label": "Zeitraum für Rückblick" });
+  controls.setAttribute("role", "group");
+  for (const [key, label] of BLOCK_REVIEW_WINDOWS) {
+    const button = h("button", { className: "secondary-button", type: "button", "aria-pressed": String(key === blockReviewWindow) }, label);
+    button.addEventListener("click", () => { blockReviewWindow = key; void renderBlockReview(); });
+    controls.append(button);
+  }
+  const tiles = blockReviewTiles(review).map(([label, value, detail]) => h("div", null, h("dt", null, label), h("dd", null, value ?? "–"), detail ? h("dd", "analysis-metric-change", detail) : null));
+  const span = `${AppFormat.date(review.start)} – ${AppFormat.date(review.effective_end)}`;
+  return [h("h3", null, "Rückblick"), h("div", "analysis-trend-controls", controls, h("span", "analysis-metric-change", span)), h("dl", "activity-analysis-stats", tiles)];
+}
+
+async function renderBlockReview() {
+  if (state.route !== "analysis/load" || !state.data) return;
+  const root = document.getElementById("blockReview");
+  const generation = ++blockReviewGeneration;
+  if (!root.childElementCount) {
+    root.replaceChildren(createLoadingState("Rückblick wird geladen…"));
+    // The section shows once it has content, so the loading state is visible during the first read.
+    renderAnalysisSegmentsIfActive();
+  }
+  try {
+    const review = await requestAnalysisReport(`/api/analysis/block-review?window=${blockReviewWindow}`);
+    if (generation !== blockReviewGeneration) return;
+    root.replaceChildren(...blockReviewCard(review));
+  } catch (error) {
+    if (generation !== blockReviewGeneration) return;
+    root.replaceChildren(createErrorState(error.message, () => void renderBlockReview()));
   }
   renderAnalysisSegmentsIfActive();
 }
@@ -1013,8 +1146,7 @@ async function renderCyclingPowerProfile() {
   if (generation === cyclingPowerProfileGeneration && session === state.sessionGeneration) void renderAnalysisTrends();
 }
 
-// Recurring sessions, the values the Coach reads (#2802); the pace at equal heart rate is
-// the Coach's only and shows as the LT1 line in "Entwicklung" (#3153).
+// Recurring sessions and the pace at equal heart rate, the values the Coach reads (#2802, #4609).
 const ANALYSIS_TRENDS_PATH = "/api/analysis/trends";
 const RECURRING_CARDS = [["runningRecurringSessions", "run"], ["cyclingRecurringSessions", "ride"]];
 let analysisTrendsGeneration = 0;
@@ -1035,6 +1167,11 @@ async function renderAnalysisTrends() {
       root.replaceChildren(createErrorState(error.message, () => void renderAnalysisTrends()));
       root.dataset.analysisEmpty = "failed";
     }
+    renderControlRuns(document.getElementById("runningControlRuns"), null);
+    // The retry of the recurring card reads the same answer again.
+    const paceRoot = document.getElementById("runningPaceAtHeartRate");
+    paceRoot.replaceChildren();
+    paceRoot.dataset.analysisEmpty = "failed";
     renderAnalysisSegmentsIfActive();
     return;
   }
@@ -1042,7 +1179,45 @@ async function renderAnalysisTrends() {
   if (generation !== analysisTrendsGeneration || session !== state.sessionGeneration || result === renderedAnalysisTrends) return;
   renderedAnalysisTrends = result;
   for (const [id, sport] of RECURRING_CARDS) renderRecurringSessions(document.getElementById(id), result?.recurring, sport);
+  renderControlRuns(document.getElementById("runningControlRuns"), result?.control_runs);
+  renderPaceAtHeartRate(document.getElementById("runningPaceAtHeartRate"), result?.pace_at_heart_rate);
   renderAnalysisSegmentsIfActive();
+}
+
+// The run trend of the Coach's progress review: per environment the pace of each session in the one
+// shared heart-rate band, newest last. An environment without a value (`status` not ok) is left out.
+const PACE_AT_HEART_RATE_ENVIRONMENTS = [["outdoor", "Outdoor", 0], ["indoor", "Indoor", 1]];
+
+function paceAtHeartRateView(trend) {
+  const blocks = PACE_AT_HEART_RATE_ENVIRONMENTS.map(([key, name, color]) => ({ name, color, block: trend?.run?.[key] }));
+  const ready = blocks.filter(({ block }) => block?.status === "ok" && block.heart_rate_band_bpm && block.sessions?.length);
+  const series = ready.map(({ name, color, block }) => {
+    const [low, high] = block.heart_rate_band_bpm;
+    const pace = `Pace bei ${Math.round((low + high) / 2)} bpm`;
+    const points = block.sessions.map((session) => ({ date: session.date, value: session.pace_s_per_km }))
+      .filter(analysisValidPoint).sort((a, b) => a.date.localeCompare(b.date));
+    const label = ready.length > 1 ? `${name} · ${pace}` : pace;
+    return { label, legendLabel: label, unit: "s/km", color, line: "solid", cadenceDays: 1, source: analysisSourceLabels(block.sources || []).join(" / "),
+      coverageShort: `${points.length} ${points.length === 1 ? "Lauf" : "Läufe"} im Pulsbereich ${low}–${high} bpm.`,
+      explanation: "Je Lauf die Pace im gemeinsamen Pulsbereich; kleiner ist schneller.", points };
+  });
+  const dates = series.flatMap((item) => item.points.map((point) => point.date)).sort((a, b) => String(a).localeCompare(String(b)));
+  const reasons = [trend?.not_covered, ...blocks.map(({ block }) => block?.not_covered)].map((gap) => gap?.label).filter(Boolean);
+  return { series, start: dates[0], end: dates.at(-1), reasons };
+}
+
+function renderPaceAtHeartRate(root, trend) {
+  const view = paceAtHeartRateView(trend);
+  const chart = view.series.length && analysisChart("Pace bei Puls", view.series, "s/km", view.start, view.end, "");
+  // A single reading draws no line: that is the chart's own empty note, so the segment still counts as empty.
+  const drawn = Boolean(chart) && view.series.some(analysisPlottable);
+  let card = chart;
+  if (!card) {
+    card = h("section", "analysis-chart-card", h("h3", null, "Pace bei Puls"), h("p", "empty", "Noch zu wenige Läufe mit Pulsdaten."),
+      ...view.reasons.map((reason) => h("p", "muted", reason)));
+  }
+  root.replaceChildren(card);
+  root.dataset.analysisEmpty = String(!drawn);
 }
 
 // "Garmin original speed/heart-rate streams" names its providers before "original".
@@ -1079,6 +1254,87 @@ function recurringValue(row) {
   const unit = steps[0].unit;
   const value = unit === "m/s" ? analysisValue(1000 / mean, "s/km") : analysisValue(mean, unit);
   return repeat ? `${value} · Abfall ${AppFormat.number(repeat.fade_percent, { digits: 1 })} %` : value;
+}
+
+// Control runs (#4590): the marked runs of one route as single points, newest first in the list below; no line,
+// no trend. The pace is the one in the heart-rate band the route's runs share, faster up, the air temperature under
+// each dot. Dates and temperatures that would overlap their neighbour stay in the list only.
+const CONTROL_RUN_PLOT = { width: 340, height: 142, left: 36, right: 316, top: 14, bottom: 92, gap: 34 };
+
+function controlRunDay(date) {
+  const [, month, day] = /^\d{4}-(\d\d)-(\d\d)/.exec(String(date || "")) || [];
+  return day ? `${day}.${month}.` : "–";
+}
+
+function controlRunTemperature(point) {
+  return point.temperature_c == null ? "" : `${Math.round(Number(point.temperature_c)) || 0} °C`;
+}
+
+function controlRunRow(point, band) {
+  const banded = point.band_pace_s_per_km != null && band;
+  const pace = point.band_pace_s_per_km ?? point.avg_pace_s_per_km;
+  let context = "";
+  if (banded) context = `bei ${band[0]}–${band[1]} bpm`;
+  else if (point.avg_hr_bpm != null) context = `Ø ${Math.round(point.avg_hr_bpm)} bpm`;
+  return h("li", null, h("time", { dateTime: point.date || null }, controlRunDay(point.date)),
+    h("span", null, pace == null ? "–" : [h("b", null, AppFormat.clock(pace)), " /km"], context && " ", h("span", "control-run-hr", context)),
+    h("span", "control-run-t", controlRunTemperature(point)));
+}
+
+function controlRunChart(group, title) {
+  const shown = group.points.filter((point) => point.band_pace_s_per_km != null && point.date);
+  if (!shown.length) return null;
+  const { width, height, left, right, top, bottom, gap } = CONTROL_RUN_PLOT;
+  const paces = shown.map((point) => point.band_pace_s_per_km);
+  const [fast, slow] = [Math.min(...paces), Math.max(...paces)];
+  const span = Math.max(slow - fast, 10);
+  const lo = fast - (span - (slow - fast)) / 2;
+  const y = (pace) => top + ((pace - lo) / span) * (bottom - top);
+  const days = shown.map((point) => Date.parse(`${point.date}T00:00:00Z`));
+  const [first, last] = [Math.min(...days), Math.max(...days)];
+  const x = (day) => (last === first ? (left + right) / 2 : left + ((day - first) / (last - first)) * (right - left));
+  const [band, change] = [group.heart_rate_band_bpm, shown.length > 1 ? `, von ${AppFormat.clock(paces[0])} auf ${AppFormat.clock(paces.at(-1))} pro Kilometer` : `, ${AppFormat.clock(paces[0])} pro Kilometer`];
+  const bandLabel = band ? " bei " + band[0] + " bis " + band[1] + " Schlägen pro Minute" : "";
+  const svg = svgNode("svg", { class: "control-run-chart", viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": `Pace der Kontrollläufe ${title}${bandLabel}${change}` });
+  svg.append(svgNode("text", { class: "analysis-axis-unit control-run-y", x: left - 6, y: 4 }, "/km"));
+  const step = [5, 10, 15, 30, 60].find((candidate) => span / candidate <= 3) ?? 120;
+  for (let tick = Math.ceil(lo / step) * step; tick <= lo + span; tick += step) {
+    svg.append(svgNode("line", { class: "control-run-grid", x1: left, x2: right + 16, y1: y(tick), y2: y(tick) }),
+      svgNode("text", { class: "control-run-y", x: left - 6, y: y(tick) + 4 }, AppFormat.clock(tick)));
+  }
+  let [temperatureAt, dayAt] = [-Infinity, -Infinity];
+  shown.forEach((point, index) => {
+    const [cx, cy] = [x(days[index]), y(point.band_pace_s_per_km)];
+    const dot = svgNode("circle", { class: "control-run-dot", cx, cy, r: 6 });
+    dot.append(svgNode("title", {}, `${controlRunDay(point.date)}: ${AppFormat.pace(point.band_pace_s_per_km)}`));
+    svg.append(dot);
+    if (point.temperature_c != null && cx - temperatureAt >= gap) {
+      svg.append(svgNode("text", { class: "control-run-temp", x: cx, y: cy + 19 }, controlRunTemperature(point)));
+      temperatureAt = cx;
+    }
+    if (cx - dayAt >= gap) {
+      svg.append(svgNode("text", { class: "control-run-x", x: cx, y: height - 8 }, controlRunDay(point.date)));
+      dayAt = cx;
+    }
+  });
+  return svg;
+}
+
+function controlRunGroup(group) {
+  const routed = Boolean(group.route_id);
+  const title = routed ? group.label || "Strecke" : "Ohne Strecke";
+  // Runs of no known route are not one route: they share no band and are listed, never charted.
+  const shown = routed ? group : { ...group, heart_rate_band_bpm: null, points: group.points.map((point) => ({ ...point, band_pace_s_per_km: null })) };
+  return h("section", { className: "control-run-group", dataset: { controlRunRoute: group.route_id || "" } },
+    h("h4", null, title, h("small", null, AppFormat.plural(group.points.length, "Lauf", "Läufe"))),
+    controlRunChart(shown, title),
+    h("ul", "control-run-list", [...shown.points].reverse().map((point) => controlRunRow(point, shown.heart_rate_band_bpm))));
+}
+
+function renderControlRuns(root, series) {
+  const groups = (series?.routes || []).filter((group) => group.points?.length);
+  root.dataset.analysisEmpty = String(!groups.length);
+  root.replaceChildren(...(groups.length ? [h("h3", null, "Kontrollläufe"), ...groups.map(controlRunGroup)] : []));
 }
 
 function renderPowerProfile(result) {
@@ -1294,7 +1550,7 @@ function renderAnalysisHistory(history) { // NOSONAR
   }
   appendSessionRpeLoadChart(loadHistory.session_rpe_load, loadRoot, loadMissing, start, end);
   appendSmoothedLoadChart(loadHistory.smoothed_session_load, loadHistory.session_rpe_load, loadRoot, loadMissing, start, end);
-  appendLocalFitnessChart(loadHistory.local_fitness_fatigue, loadRoot, loadMissing, start, end);
+  appendLocalFitnessChart(loadHistory.local_fitness_fatigue, loadRoot, loadMissing, start, end, loadHistory.load_coverage?.[analysisHistoryPeriod]);
   appendDailyActivityGroup(loadHistory.daily_activity, loadRoot, loadMissing, start, end);
   const performanceSeries = [
     ["cycling_ftp_watts", "Rad · FTP", "W", 0],
@@ -1391,7 +1647,7 @@ function appendSmoothedLoadChart(report, rpeReport, loadRoot, loadMissing, start
 }
 
 // Local fitness, fatigue and form (card M7): TSS-scale, never mixed with Intervals.icu CTL/ATL.
-function appendLocalFitnessChart(report, loadRoot, loadMissing, start, end) {
+function appendLocalFitnessChart(report, loadRoot, loadMissing, start, end, coverage) {
   const title = "Fitness, Ermüdung, Form";
   const days = (report?.days || []).filter((day) => day.date >= start && day.date <= end);
   if (!days.some((day) => day.fitness != null || day.fatigue != null)) { loadMissing.push(title); return; }
@@ -1409,7 +1665,49 @@ function appendLocalFitnessChart(report, loadRoot, loadMissing, start, end) {
   if (unloaded) notes.push(unloadedNote);
   if (incompletePercent > 0) notes.push(`${incompletePercent} % der Tage unvollständig`);
   const chart = collectAnalysisChart(loadMissing, title, series, "TSS/Tag", start, end, notes.join(" · "), { calendarWeeks: weekly, caption: analysisBasisCaption("TSS/Tag", weekly, "state") });
-  if (chart) loadRoot.append(chart);
+  if (!chart) return;
+  chart.append(...loadCoverageNodes(coverage));
+  loadRoot.append(chart);
+}
+
+// Why a strength session has no local load; the codes are those of backend/performance/load_coverage.py (#4588).
+const LOAD_GAP_REASONS = {
+  no_rating: "keine RPE",
+  no_comparable_rpe_band: "kein vergleichbarer RPE-Bereich",
+  no_stored_load: "noch nicht berechnet",
+  conflicting_provider_ratings: "widersprüchliche RPE",
+  no_elapsed_duration: "keine Dauer",
+  invalid_duration: "keine Dauer",
+  no_duration: "keine Dauer",
+  no_inputs: "keine Daten",
+  invalid_value: "ungültiger Wert",
+};
+const LOAD_GAP_DAY = new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "UTC" });
+
+function loadGapReason(item) {
+  if (item.reason !== "not_calibrated") return LOAD_GAP_REASONS[item.reason] || "ohne Belastung";
+  return item.pairs == null ? "Kalibrierung fehlt" : `Kalibrierung fehlt (${item.pairs} von ${item.required_pairs} Vergleichseinheiten)`;
+}
+
+// Under the curve: the warning when sessions without a load understate the period, and the strength
+// sessions without a load with their reason; nothing without data (#4588).
+function loadCoverageNodes(coverage) {
+  const nodes = [];
+  const share = coverage?.unloaded_duration_share;
+  if (share?.above_threshold) {
+    const week = (share.last_7d ?? 0) >= (share.window ?? 0);
+    const text = `${AppFormat.percent(100 * (week ? share.last_7d : share.window), { digits: 0 })} der ${week ? "Wochendauer" : "Dauer im Zeitraum"} ohne Belastung – Kurve unterschätzt ${week ? "die Woche" : "den Zeitraum"}`;
+    nodes.push(h("p", { className: "status-chip warning load-coverage-warning", role: "status" }, text));
+  }
+  const strength = coverage?.strength_load_coverage;
+  if (strength?.missing?.length) {
+    const details = h("details", { className: "analysis-section-toggle load-coverage", dataset: { analysisSection: "load-coverage" }, open: analysisSectionState.get("load-coverage") ?? false });
+    details.addEventListener("toggle", () => analysisSectionState.set("load-coverage", details.open));
+    const rows = strength.missing.map((item) => h("li", null, h("span", null, LOAD_GAP_DAY.format(new Date(`${item.date}T00:00:00Z`)).replace(".,", "")), h("span", null, loadGapReason(item))));
+    details.append(h("summary", null, `${strength.with_load} von ${strength.sessions} Krafteinheiten mit Belastung`), h("ul", "load-coverage-list", ...rows));
+    nodes.push(details);
+  }
+  return nodes;
 }
 
 // Steps and floors are whole counts per day; the weekly view plots the daily mean of each week (#1782).
@@ -2115,7 +2413,9 @@ const PRIOR_KCAL_PER_KG = 7154;
 function energyGoalText(profile) {
   const name = ENERGY_GOAL_NAMES[profile?.energy_goal];
   if (!name) return "nicht gesetzt";
-  return profile.energy_goal === "hold" ? name : `${name}, ${profile.energy_goal_kcal} kcal/Tag`;
+  if (profile.energy_goal === "hold") return name;
+  // A lose goal is balanced over the week around key sessions and competitions (#4580).
+  return `${name}, ${profile.energy_goal_kcal} kcal/Tag${profile.energy_goal === "lose" ? ", Wochenausgleich" : ""}`;
 }
 
 function energyGoalRow() {
@@ -2198,11 +2498,67 @@ function energyGoalStrip(read) {
   const left = goal.remaining_kcal < 0 ? `${kcal(-goal.remaining_kcal)} über Ziel` : kcal(goal.remaining_kcal);
   const target = Math.max(goal.target_kcal, 1);
   const wording = { lose: "Defizit", build: "Überschuss" }[goal.goal];
-  const aim = ["Ziel heute", formatWhole(goal.target_kcal), wording && `(${formatWhole(goal.goal_kcal)} ${wording})`].filter(Boolean).join(" ");
+  const aim = ["Ziel heute", formatWhole(goal.target_kcal), wording && `(${formatWhole(goal.effective_kcal ?? goal.goal_kcal)} ${wording})`].filter(Boolean).join(" ");
+  const reason = energyReasonText(goal);
+  const label = reason ? h("span", "energy-goal-label", h("span", null, "Offene Kalorien"), h("small", null, reason)) : h("span", null, "Offene Kalorien");
+  // The day's deficit puts its energy availability under 30 kcal/kg FFM (#4580); it only informs.
+  const below = goal.week?.days?.find((day) => day.date === read.day)?.below_30;
   return h("div", { className: "energy-goal", dataset: { energyGoal: goal.goal } },
-    h("p", null, h("span", null, "Offene Kalorien"), h("strong", null, left)),
+    h("p", null, label, h("strong", null, left)),
     h("progress", { max: String(target), value: String(Math.min(goal.eaten_kcal, target)), "aria-label": "Gegessen von deinem Ziel" }),
-    h("ul", "energy-goal-items", h("li", null, `gegessen ${formatWhole(goal.eaten_kcal)}`), h("li", null, aim)));
+    h("ul", "energy-goal-items", h("li", null, `gegessen ${formatWhole(goal.eaten_kcal)}`), h("li", null, aim)),
+    below ? h("small", { className: "energy-note", dataset: { energyNote: "below30" } }, "Energieverfügbarkeit unter 30") : null);
+}
+
+// Why a day of a lose goal takes no deficit: the day before a key session or before a competition (#4580).
+function energyProtectionText(reason) {
+  if (reason?.kind === "key_session_tomorrow") return `morgen ${reason.unit?.name || "Schlüsseleinheit"}`;
+  if (reason?.kind !== "competition") return null;
+  return reason.in_days === 1 ? "Wettkampf morgen" : `Wettkampf in ${reason.in_days} Tagen`;
+}
+
+// The line under "Offene Kalorien" (#4580): why today's deficit differs from the set one; lose goal only.
+function energyReasonText(goal) {
+  if (goal.goal !== "lose") return null;
+  const protectedText = energyProtectionText(goal.reason);
+  if (protectedText) return `kein Defizit · ${protectedText}`;
+  const aim = `${formatWhole(goal.effective_kcal ?? goal.goal_kcal)} Defizit`;
+  return { availability: `${aim} · gekappt`, balance: `${aim} · Ausgleich` }[goal.reason?.kind] || null;
+}
+
+// "2.770 statt 3.500 · Ø 396 pro Tag" when a cap held the week's deficit down, else "3.500 · Ø 500 pro Tag".
+function energyWeekSummary(week, goalKcal) {
+  const sum = week.days.reduce((total, day) => total + day.deficit_kcal, 0);
+  const total = week.capped ? `${formatWhole(sum)} statt ${formatWhole(goalKcal * week.days.length)}` : formatWhole(sum);
+  return `${total} · Ø ${formatWhole(week.mean_kcal)} pro Tag`;
+}
+
+const ENERGY_WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+
+// One day of the week strip: a bar for its deficit up to the cap mark at 1.5 times the set one; a protected
+// day is hatched and names its reason, a day held down by the energy availability floor is orange (#4580).
+function energyWeekRow(day, index, goalKcal) {
+  const cap = goalKcal * 1.5;
+  const held = !day.protected && (day.reason?.kind === "availability" || day.deficit_kcal >= cap);
+  const fill = day.deficit_kcal > 0 ? h("span", { className: `energy-week-fill${held ? " is-cap" : ""}`, style: { width: `${Math.min(100, (day.deficit_kcal / cap) * 100)}%` } }) : null;
+  const inside = day.protected ? h("span", "energy-week-in", energyProtectionText(day.reason)) : null;
+  return h("li", { className: day.protected ? "is-protected" : "", dataset: { date: day.date } },
+    h("span", "energy-week-day", `${ENERGY_WEEKDAYS[index]} `, h("small", null, deficitDay(day.date))),
+    h("span", "energy-week-track", fill, inside),
+    h("strong", null, formatWhole(day.deficit_kcal)),
+    day.below_30 && !day.protected ? h("small", "energy-week-sub", "Energieverfügbarkeit unter 30") : null);
+}
+
+// "Defizit der Woche" (#4580): the seven days of the shown day's week with their own deficit.
+function energyWeekCard(read) {
+  const week = read.goal?.week;
+  if (read.goal?.goal !== "lose" || !week?.days?.length) return null;
+  const goalKcal = read.goal.goal_kcal;
+  const range = `${deficitDay(week.days[0].date)}–${deficitDay(week.days[week.days.length - 1].date)}`;
+  return h("section", { className: "analysis-chart-card", dataset: { energyWeek: "" } },
+    verlaufHead("Defizit der Woche", range),
+    h("p", { className: `energy-week-sum${week.capped ? " is-capped" : ""}` }, energyWeekSummary(week, goalKcal)),
+    h("ul", "energy-week", week.days.map((day, index) => energyWeekRow(day, index, goalKcal))));
 }
 
 const ENERGY_INSUFFICIENT = { intake_days: "unter 14 vollständige Ernährungstage", weighins: "unter 8 Wiegungen", weight_span: "Wiegungen über weniger als 21 Tage", logged_span: "erfasste Tage über weniger als 21 Tage" };
@@ -2455,7 +2811,21 @@ function energyUsage(read) {
   // Today's total with the usual steps and digestion and the planned units (#3917); it only informs.
   const expected = read.day_partial && read.expected_total_kcal != null
     ? [h("li", { className: "energy-expected" }, h("span", null, "Tag inkl. Plan"), h("span", null, `≈ ${formatWhole(read.expected_total_kcal)}`))] : [];
-  return h("div", { className: "energy-usage" }, head, bar, h("ul", "energy-parts", ...items, total, ...expected), energySourceLine(row), ...energyGuardNotes(read));
+  return h("div", { className: "energy-usage" }, head, bar, h("ul", "energy-parts", ...items, total, ...expected, ...(read.day_partial ? energyTomorrowLine(read.tomorrow) : [])), energySourceLine(row), ...energyGuardNotes(read));
+}
+
+// Tomorrow as "Tag inkl. Plan" is for today (#4591): one collapsed line with its expected total; opened, the
+// day's carbohydrate range and the advice for its first long run or ride, as the planned unit shows it.
+function energyTomorrowLine(plan) {
+  if (plan?.expected_total_kcal == null) return [];
+  const advice = plan.fuelling;
+  const rows = [
+    plan.carbs_g ? ["Kohlenhydrate", `${plan.carbs_g.map(formatWhole).join("–")} g`] : null,
+    advice ? ["Trinken", plannedFuellingRows(advice.drinking || {}).filter(Boolean).map(([label, value]) => `${label} ${value}`).join(" · ")] : null,
+    advice ? ["Kohlenhydrate unterwegs", racePlanDuring(advice.carbohydrates) || "–"] : null,
+  ].filter(Boolean);
+  const summary = h("summary", null, h("span", null, "Morgen inkl. Plan"), h("span", null, `≈ ${formatWhole(plan.expected_total_kcal)}`));
+  return [h("li", { className: "energy-expected energy-tomorrow" }, h("details", null, summary, ...rows.map(([label, value]) => h("div", null, h("span", null, label), h("span", null, value)))))];
 }
 
 // Energy availability and the weight's loss rate, shown only past their line (#3917); neither blocks anything.
@@ -2498,10 +2868,12 @@ function verlaufHead(title, period, info = []) {
 }
 
 // The distance of a balance per day to the energy goal, as the deficit card's (#3606): within 150 kcal
-// "near", within 350 "mid", else "far"; null without a goal or a balance.
-function verlaufGoalDistance(balance, goal) {
+// "near", within 350 "mid", else "far"; null without a goal or a balance. The aim of a day (`date`) is
+// its own deficit from the 28 days' schedule, else the set goal; of a period its `aim_kcal` (#4580).
+function verlaufGoalDistance(balance, goal, date = null) {
   if (!goal || balance == null) return null;
-  const gap = (goal.goal === "build" ? balance : -balance) - goal.goal_kcal;
+  const aim = date ? (goal.day_aims?.[date] ?? goal.goal_kcal) : (goal.aim_kcal ?? goal.goal_kcal);
+  const gap = (goal.goal === "build" ? balance : -balance) - aim;
   if (Math.abs(gap) <= 150) return "near";
   return Math.abs(gap) <= 350 ? "mid" : "far";
 }
@@ -2536,7 +2908,8 @@ function deficitGoalBar(card) {
   const goal = card.goal;
   if (!goal) return [];
   const sign = goal.goal === "build" ? -1 : 1;
-  const target = sign * goal.goal_kcal;
+  const aim = goal.effective_kcal ?? goal.goal_kcal;
+  const target = sign * aim;
   const low = card.deficit_kcal - card.band_kcal;
   const high = card.deficit_kcal + card.band_kcal;
   const min = Math.min(low, target) - 100;
@@ -2544,7 +2917,7 @@ function deficitGoalBar(card) {
   const at = (value) => `${((value - min) / (max - min)) * 100}%`;
   const mark = (className, left, width) => h("span", { className, style: width ? { left, width } : { left } });
   const noun = goal.goal === "build" ? "Überschuss" : "Defizit";
-  const label = goal.goal === "hold" ? "Ziel: Halten" : `Ziel: ${formatWhole(goal.goal_kcal)} kcal ${noun}`;
+  const label = goal.goal === "hold" ? "Ziel: Halten" : `Ziel: ${formatWhole(aim)} kcal ${noun}`;
   return [h("div", { className: "energy-deficit-bar", "aria-hidden": "true" },
     mark("energy-deficit-band", at(low), `calc(${at(high)} - ${at(low)})`),
     mark("energy-deficit-mark", at(card.deficit_kcal)),
@@ -2644,7 +3017,14 @@ function energyDeficitCard(read, key) {
     ...deficitGoalBar(card), deficitBoxes(card),
     h("p", { className: "energy-deficit-text" }, spent),
     intake ? h("p", { className: "energy-deficit-text", dataset: { estimatedIntake: read.estimated_intake.missing || "" } }, intake) : null,
+    ...(card.projection ? [h("p", { className: "energy-deficit-text", dataset: { goalProjection: "" } }, deficitProjection(card.projection)), ...energyGuardNotes(read)] : []),
     h("small", "energy-deficit-uncertainty", unsure));
+}
+
+// "bei diesem Tempo ≈ 71,8 kg (± 0,9) am 12.04. · Stadtlauf": the 4 weeks' line run to the next A competition
+// (#4593); it informs, it is no target, and the energy availability and loss rate notes stand beside it.
+function deficitProjection({ kg, band_kg: band, date, competition }) {
+  return `bei diesem Tempo ≈ ${deficitDecimal(kg)} kg (± ${deficitDecimal(band)}) am ${deficitDay(date)} · ${competition}`;
 }
 
 // "2.700 (2.500–2.900) kcal" for the text of an "i".
@@ -2695,7 +3075,10 @@ function energyPending(day = null, period = null) {
 function energyDiaryCards() {
   const pending = energyPending(energyDay());
   if (pending) return [pending];
-  return [h("section", { className: "analysis-chart-card", dataset: { energy: "" } }, energyGoalStrip(energyRead), energyUsage(energyRead), energyLearnedLine(energyRead))];
+  return [
+    h("section", { className: "analysis-chart-card", dataset: { energy: "" } }, energyGoalStrip(energyRead), energyUsage(energyRead), energyLearnedLine(energyRead)),
+    energyWeekCard(energyRead),
+  ].filter(Boolean);
 }
 
 // "Welche Quelle trifft dein Gewicht?" (A2, athlete decision on #3397): one kcal/day scale for
@@ -3044,7 +3427,7 @@ async function renderTrainingRecords({ background = false } = {}) { // NOSONAR
 // without a marker, still loading or failed counts as not empty; period controls stay visible.
 // A container shared by both sports names the marker of the sport's part (#2265).
 const ANALYSIS_SEGMENT_CONTENT = {
-  running: [["currentPerformance", "analysisEmptyRunning"], ["analysisHistoryCharts", "analysisEmptyRunning"], ["performancePredictions"], ["runningCriticalSpeed"], ["runningRecurringSessions"], ["runActivityRecords"], ["runningBestEfforts"]],
+  running: [["currentPerformance", "analysisEmptyRunning"], ["analysisHistoryCharts", "analysisEmptyRunning"], ["performancePredictions"], ["runningCriticalSpeed"], ["runningPaceAtHeartRate"], ["runningRecurringSessions"], ["runningControlRuns"], ["runActivityRecords"], ["runningBestEfforts"]],
   cycling: [["currentPerformance", "analysisEmptyCycling"], ["analysisHistoryCharts", "analysisEmptyCycling"], ["cyclingCriticalPower"], ["cyclingRecurringSessions"], ["rideActivityRecords"], ["cyclingPowerProfile"]],
   load: [["sessionPerformance"], ["analysisLoadCharts"], ["trainingZoneCharts"], ["performanceEnduranceCharts"]],
   recovery: [["personalRecovery"]],
@@ -3130,6 +3513,9 @@ function renderAnalysisSegments(route = state.route) {
   document.getElementById("sessionPerformance").hidden = !load;
   document.getElementById("trainingZoneCharts").hidden = !load;
   document.getElementById("analysisLoadCharts").hidden = !load;
+  // The Rückblick stays on Belastung even when the segment is empty: its window buttons may find sessions,
+  // and a failed read keeps its retry in view.
+  document.getElementById("blockReview").hidden = segment !== "load" || !document.getElementById("blockReview").childElementCount;
   document.getElementById("personalRecovery").hidden = segment !== "recovery";
   document.getElementById("strengthPeriod").hidden = segment !== "strength" || analysisPeriodIdle(empty);
   document.getElementById("strengthAnalysis").hidden = segment !== "strength" || empty;
@@ -3157,6 +3543,7 @@ const analysisRefresh = AppViewRefresh.create({
     state.data.performance = result.performance || result;
     const performance = state.data.performance;
     clearAnalysisReportCache();
+    if (route === "analysis/load") void renderBlockReview();
     if (route === "analysis/recovery") renderPersonalRecovery(performance.personal_recovery);
     else if (route === "analysis/strength") void renderStrengthAnalysis();
     else {

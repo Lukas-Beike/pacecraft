@@ -39,6 +39,7 @@ from backend.db import activity_detail_store
 from backend.errors import AppError
 from backend.performance.canonical_current import read_export_thresholds
 from backend.performance.critical_power import critical_power_speed
+from backend.performance.first_threshold_estimate import window_days
 from backend.performance.pace_at_hr import LT1_DAYS, output_at_heart_rate
 from backend.performance.second_threshold_estimate import (
     CRITICAL_WINDOW_DAYS,
@@ -118,13 +119,19 @@ class SecondThresholdService:
         self._curve_records = curve_records
         self._today = today
 
-    def estimates(self) -> dict[str, Any]:
-        """``{"run": {"dfa_alpha1", "critical_speed"}, "ride": {"dfa_alpha1", "critical_power"}}``."""
+    def estimates(self, days: int | None = None) -> dict[str, Any]:
+        """``{"run": {"dfa_alpha1", "critical_speed"}, "ride": {"dfa_alpha1", "critical_power"}}``.
+
+        ``days`` is one window for every method (#4518); without it each keeps
+        its own: 60 days for DFA-a1 and the pace at its heart rate, 42 for CS/CP.
+        """
         today = self._today()
+        dfa_days = days or ESTIMATE_DAYS
+        critical_days = days or CRITICAL_WINDOW_DAYS
         with self._manager.reader() as db:
             rows = activity_detail_store.dfa_series_results(
                 db,
-                since=today - timedelta(days=ESTIMATE_DAYS - 1),
+                since=today - timedelta(days=dfa_days - 1),
                 until=today,
                 sport=Sport.RUN,
             )
@@ -132,31 +139,69 @@ class SecondThresholdService:
             [(row.day, row.result) for row in rows],
             today,
             first_threshold_bpm=self._first_threshold_bpm(),
+            days=dfa_days,
         )
         records = [
             dict(row)
             for row in self._curve_records(
-                max(LT1_DAYS, CRITICAL_WINDOW_DAYS, EFFORT_WINDOW_DAYS)
+                max(LT1_DAYS, CRITICAL_WINDOW_DAYS, EFFORT_WINDOW_DAYS, days or 0)
             )
         ]
         if dfa["status"] == "ok":
-            pace = output_at_heart_rate(records, "run", dfa["heart_rate_bpm"], today)
+            pace = output_at_heart_rate(
+                records, "run", dfa["heart_rate_bpm"], today, days or LT1_DAYS
+            )
             dfa["pace_seconds_per_km"] = None if pace is None else round(pace)
-        first = (today - timedelta(days=CRITICAL_WINDOW_DAYS - 1)).isoformat()
+        first = (today - timedelta(days=critical_days - 1)).isoformat()
         window = [row for row in records if first <= str(row.get("date") or "")]
         fits = critical_power_speed(
-            window, today, input_fingerprint="", window_days=CRITICAL_WINDOW_DAYS
+            window, today, input_fingerprint="", window_days=critical_days
         )["fits"]
         return {
             "run": {
                 "dfa_alpha1": dfa,
-                "critical_speed": critical_second_threshold(fits, "run"),
+                "critical_speed": critical_second_threshold(fits, "run", critical_days),
             },
             "ride": {
                 "dfa_alpha1": dict(RUNS_ONLY),
-                "critical_power": critical_second_threshold(fits, "ride"),
+                "critical_power": critical_second_threshold(
+                    fits, "ride", critical_days
+                ),
             },
         }
+
+    def garmin_values(self, sport: str) -> Mapping[str, Any]:
+        """Garmin's LT2 values of a sport as shown: ``{value: {"value", "date"}}``."""
+        return (self._values().get(GARMIN_SOURCE) or {}).get(sport) or {}
+
+    def applied_values(
+        self, sport: str
+    ) -> dict[str, tuple[str | None, str | None, int | None]]:
+        """Per LT2 value in effect today: its source, step test and shown number (#4518).
+
+        A local configuration names its adopted estimate's method (and a step
+        test's session), else its origin; one the athlete entered names none.
+        Garmin's configuration, or with no configuration Garmin's own value
+        that applies, is ``garmin``. Numbers as shown: bpm, s/km or W.
+        """
+        if self._zones is None:
+            return {}
+        configurations = self._zones().configurations()
+        known = self.garmin_values(sport)
+        applied = (self._values().get("in_effect") or {}).get(sport) or {}
+        result: dict[str, tuple[str | None, str | None, int | None]] = {}
+        main = "power" if sport == "ride" else "pace"
+        for value in ("heart_rate", main):
+            metric = _VALUES[value][1]
+            current = effective_zone_configuration(
+                configurations, metric, Sport(sport), day=self._today()
+            )
+            garmin = known.get(value)
+            if current is not None:
+                result[value] = _applied(current, value)
+            elif garmin and applied.get(value) == garmin["value"]:
+                result[value] = (GARMIN_SOURCE, None, garmin["value"])
+        return result
 
     def _values(self) -> Mapping[str, Any]:
         """The LT2 values in effect and Garmin's (``threshold_values``), or none."""
@@ -198,11 +243,11 @@ class SecondThresholdService:
         return self.offers()
 
     def _shown_value(
-        self, sport: str, source: str, value: str, field: str
+        self, sport: str, source: str, value: str, field: str, days: int | None = None
     ) -> Mapping[str, Any]:
         """The estimate an adoption checks, or Garmin's LT2 value as offered (#4135)."""
         if source != GARMIN_SOURCE:
-            return self.estimates()[sport][source]
+            return self.estimates(days)[sport][source]
         known = ((self._values().get(GARMIN_SOURCE) or {}).get(sport) or {}).get(value)
         return (
             {"status": "ok", field: known["value"]} if known else {"status": "unknown"}
@@ -227,7 +272,9 @@ class SecondThresholdService:
         ``step_test`` takes the good LT2 of the run step test ``activity_id``
         (#3833), read by ``step_test``; it is stored with the origin ``dfa_alpha1``.
         ``garmin`` takes Garmin's LT2 value as its offer shows it (#4135) and stores
-        it as a local value with the origin ``garmin``. The result is
+        it as a local value with the origin ``garmin``. ``window_weeks`` (6, 8 or
+        12) checks ``shown`` against the estimate of that window, as the
+        estimates view showed it (#4518). The result is
         ``{"threshold_receipt": ...}``, the threshold change's receipt.
         """
         if self._zones is None or self._threshold_change is None:
@@ -241,30 +288,20 @@ class SecondThresholdService:
         ) or value not in _VALUES:
             raise AppError(400, "Unbekannte Schätzung oder unbekannter Wert.")
         field, metric, label, unit = _VALUES[value]
+        weeks = payload.get("window_weeks")
+        days = None if weeks is None else window_days(weeks)
         estimate = (
             _step_test_value(payload, step_test)
             if tested
-            else self._shown_value(sport, source, value, field)
+            else self._shown_value(sport, source, value, field, days)
         )
         number = _shown_number(payload, estimate, field)
-        zones = self._zones()
-        current = effective_zone_configuration(
-            zones.configurations(), metric, Sport(sport), day=self._today()
+        current = _checked_current(
+            self._zones().configurations(),
+            (metric, Sport(sport), self._today()),
+            payload,
+            label,
         )
-        # Without zones of that kind the standard zones in effect are kept (#4135).
-        _check_replace(current, payload, label)
-        if metric is ZoneConfigurationMetric.HEART_RATE:
-            # An own indoor set moves along with the LT2 HR (#4524): the same
-            # confirmation guards a value entered there.
-            indoor = effective_zone_configuration(
-                zones.configurations(),
-                metric,
-                Sport(sport),
-                indoor=True,
-                day=self._today(),
-            )
-            if indoor is not None and indoor.environment is Environment.INDOOR:
-                _check_replace(indoor, payload, f"{label} Indoor")
         threshold = (
             1000 / number if metric is ZoneConfigurationMetric.PACE else float(number)
         )
@@ -362,6 +399,48 @@ def _step_test_value(
     tested = None if step_test is None or not activity_id else step_test(activity_id)
     value = (tested or {}).get("lt2") or {}
     return value if value.get("quality") == "good" else {"status": "unknown"}
+
+
+def _checked_current(
+    configurations: Sequence[ZoneConfiguration],
+    target: tuple[ZoneConfigurationMetric, Sport, date],
+    payload: Mapping[str, Any],
+    label: str,
+) -> ZoneConfiguration | None:
+    """The configuration in effect, once a value entered there may be replaced.
+
+    Without zones of that kind the standard zones in effect are kept (#4135).
+    An own indoor HR set moves along with the LT2 HR (#4524): the same
+    confirmation guards a value entered there.
+    """
+    metric, sport, today = target
+    current = effective_zone_configuration(configurations, metric, sport, day=today)
+    _check_replace(current, payload, label)
+    if metric is ZoneConfigurationMetric.HEART_RATE:
+        indoor = effective_zone_configuration(
+            configurations, metric, sport, indoor=True, day=today
+        )
+        if indoor is not None and indoor.environment is Environment.INDOOR:
+            _check_replace(indoor, payload, f"{label} Indoor")
+    return current
+
+
+def _applied(
+    current: ZoneConfiguration, value: str
+) -> tuple[str | None, str | None, int | None]:
+    """A configuration's source, step-test session and shown number (#4518)."""
+    number = None
+    if current.threshold:
+        shown = 1000 / current.threshold if value == "pace" else current.threshold
+        number = round(shown)
+    if current.provenance.provider is ProviderId.GARMIN:
+        return GARMIN_SOURCE, None, number
+    marks = dict(current.threshold_estimate or ())
+    return (
+        marks.get("method") or current.threshold_origin,
+        marks.get("activity_id"),
+        number,
+    )
 
 
 def _check_replace(

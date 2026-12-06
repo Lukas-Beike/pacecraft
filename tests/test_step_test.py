@@ -382,6 +382,61 @@ class EvaluationTests(unittest.TestCase):
             self.assertIsNone(service.step_test_for("act_1", DAY))
             service.paired_planned_unit.assert_not_called()
 
+    def test_the_step_tests_of_a_window_are_the_paired_runs_oldest_first(self) -> None:
+        # #4518: only step-test units pair, one day around the window as the detail pairs.
+        stamped = {"id": "u1", "template_id": "gone", "test_protocol": "run_step_test"}
+        templated = {"id": "u2", "template_id": "live"}
+        planned = Mock()
+        planned.list_between.return_value = [stamped, templated, {"id": "u3"}]
+        service = ActivityAnalysisReadService(
+            Mock(),
+            Mock(),
+            Mock(),
+            canonical=MagicMock(),
+            planned_units=lambda: planned,
+            step_test_templates=lambda: frozenset({"live"}),
+        )
+        runs = [
+            {"id": "act_1", "sport": "run", "started_at_local": "2026-11-02T07:00:00"},
+            {"id": "act_2", "sport": "run", "started_at_local": "2026-10-05T07:00:00"},
+            {"id": "act_3", "sport": "run", "started_at_local": "2026-11-21T07:00:00"},
+            {"id": "act_4", "sport": "ride", "started_at_local": "2026-11-03T07:00:00"},
+        ]
+        service.summaries_between = Mock(return_value=runs)  # type: ignore[method-assign]
+        service.step_test_for = Mock(  # type: ignore[method-assign]
+            side_effect=lambda activity_id, _today: {"activity_id": activity_id}
+        )
+        pairs = {"u1": ("act_1", "r1"), "u2": ("act_2",), "u5": ("act_3",)}
+        with patch.object(
+            activity_read_service, "calendar_pairs", return_value=pairs
+        ) as pairing:
+            found = service.step_tests_between(date(2026, 10, 1), DAY, DAY)
+        planned.list_between.assert_called_once_with(
+            date(2026, 9, 30), date(2026, 11, 21)
+        )
+        service.summaries_between.assert_called_once_with(
+            date(2026, 9, 30), date(2026, 11, 21)
+        )
+        self.assertEqual(pairing.call_args.args[0], [stamped, templated])
+        self.assertEqual(
+            [item["id"] for item in pairing.call_args.args[1]],
+            ["act_1", "act_2", "act_3"],
+        )
+        # The run of 21.11. lies outside the window: its day only helped the pairing.
+        self.assertEqual(
+            found,
+            [
+                {"activity_id": "act_2", "day": "2026-10-05"},
+                {"activity_id": "act_1", "day": "2026-11-02"},
+            ],
+        )
+        self.assertEqual(
+            ActivityAnalysisReadService(
+                Mock(), Mock(), Mock(), canonical=MagicMock()
+            ).step_tests_between(date(2026, 10, 1), DAY, DAY),
+            [],
+        )
+
     def test_only_step_test_templates_are_recognised(self) -> None:
         templates = [
             {"id": "a", "test_protocol": "run_step_test"},
