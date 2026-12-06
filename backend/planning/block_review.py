@@ -467,8 +467,13 @@ def block_review(
     activity_feedback: Sequence[Mapping[str, Any]],
     timezone: str,
     training_model: str,
+    thresholds: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The review of the block ``progress`` covers (whole Monday-based weeks)."""
+    """The review of the block ``progress`` covers (whole Monday-based weeks).
+
+    ``thresholds`` are each sport's LT1 and LT2 on the block's first and last
+    day (#4674), None when they cannot be read.
+    """
     start = date.fromisoformat(progress["start"])
     end = date.fromisoformat(progress["effective_end"])
     rows = _plan_rows(plan, start, end)
@@ -492,6 +497,7 @@ def block_review(
         "key_sessions": _key_sessions(rows),
         "performance": _performance(progress),
         "last_test": last_completed_test(plan),
+        "thresholds": None if thresholds is None else dict(thresholds),
         "subjective": _subjective(
             progress,
             checkins,

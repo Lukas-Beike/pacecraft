@@ -102,6 +102,22 @@ class BlockReviewTests(unittest.TestCase):
         self.assertIn("pace_at_heart_rate", review["performance"]["not_covered"])
         self.assertIn("no causal claim", review["coverage_note"])
 
+    def test_the_thresholds_of_the_first_and_last_day_are_named(self):
+        # #4674: the block's own days, as the threshold owner reads them.
+        days = []
+        span = {"run": {"lt2_hr": {"start": 168, "end": 172}}}
+        service = _service()
+        service._block_review = BlockReviewSource(
+            review=block_review,
+            last_test=last_completed_test,
+            thresholds=lambda start, end: days.append((start, end)) or span,
+        )
+        review = service.block_review({}, "UTC")
+        self.assertEqual(span, review["thresholds"])
+        self.assertEqual([(date(2026, 8, 31), date(2026, 9, 27))], days)
+        # Without the owner the fact is unknown, not empty.
+        self.assertIsNone(_service().block_review({}, "UTC")["thresholds"])
+
     def test_partly_missed_block_yields_lessons(self):
         plan = {
             "training_calendar": [

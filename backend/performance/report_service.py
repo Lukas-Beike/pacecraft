@@ -640,6 +640,8 @@ class BlockReviewSource:
     review: Callable[..., dict[str, Any]]
     # Day of the last completed local test unit in the plan, for since_last_test.
     last_test: Callable[[Mapping[str, Any] | None], str | None]
+    # Each sport's LT1 and LT2 on the block's first and last day (#4674).
+    thresholds: Callable[[date, date], dict[str, Any]] | None = None
 
 
 class TrainingReportReadService:
@@ -808,6 +810,7 @@ class TrainingReportReadService:
         }
         progress = self.progress(window, timezone, with_curves=with_curves)
         summaries, _ = activity_summaries_with_sync_time(self._canonical)
+        source = self._block_review.thresholds
         return self._block_review.review(
             progress=progress,
             plan=plan,
@@ -816,6 +819,12 @@ class TrainingReportReadService:
             activity_feedback=self._feedback_of(summaries),
             timezone=timezone,
             training_model=self._training_model(),
+            thresholds=None
+            if source is None
+            else source(
+                date.fromisoformat(progress["start"]),
+                date.fromisoformat(progress["effective_end"]),
+            ),
         )
 
     def week_review(self, week: str, timezone: str = "UTC") -> dict[str, Any]:

@@ -29,7 +29,7 @@ from backend.athlete.equipment_history import equipment_history_records
 from backend.athlete.first_threshold_store import FirstThresholdStore
 from backend.athlete.profile import ProfileService
 from backend.athlete.skinfolds import SkinfoldService
-from backend.athlete.threshold_change import ThresholdChange
+from backend.athlete.threshold_change import ThresholdChange, threshold_span
 from backend.athlete.zones import ZoneConfigurationService
 from backend.canonical.activity_summary import ActivitySummary
 from backend.canonical.validation import HEART_RATE_BOUNDS
@@ -160,6 +160,17 @@ def build_performance(
                 block_review=BlockReviewSource(
                     review=block_review,
                     last_test=last_completed_test,
+                    thresholds=lambda start, end: threshold_span(
+                        ctx.athlete.first_thresholds().dated(),
+                        lambda sport, day: (
+                            None
+                            if ctx.run_lthr is None
+                            else ctx.run_lthr.zones_on(sport, day)
+                        ),
+                        start,
+                        end,
+                        ctx.athlete.zones().configurations(),
+                    ),
                 ),
                 strength_sides=strength_sides,
                 training_model=lambda: str(

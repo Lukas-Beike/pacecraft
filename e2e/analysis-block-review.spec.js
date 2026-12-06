@@ -7,6 +7,7 @@ test.use({ serviceWorkers: "block" });
 const review = (weeks, changes = {}) => ({
   method: "block-review-v1", start: "2026-09-07", end: "2026-11-01", effective_end: "2026-11-01", weeks,
   plan_available: true, last_test: "2026-10-12",
+  thresholds: { run: { lt1_hr: { start: 142, end: 145, changed_on: "2026-10-20" }, lt2_hr: { start: 168, end: 171, changed_on: "2026-10-12" }, lt2_pace: { start: 260, end: 256, changed_on: "2026-10-26" } }, ride: { lt1_hr: { start: null, end: null, changed_on: null }, lt2_hr: { start: 165, end: 165, changed_on: null }, ftp: { start: 250, end: 255, changed_on: null } } },
   compliance: { planned: 12, completed: 9, missed: 3 },
   volume: {
     run: { completed_sessions: 20, completed_duration_s: 72000 },
@@ -48,7 +49,9 @@ test("@responsive Rückblick shows the block facts and reads the chosen period",
   await expect(tile("Last")).toContainText("30 von 34 Einheiten mit Last");
   await expect(tile("Plan")).toContainText("9 von 12");
   await expect(tile("Bestwerte")).toContainText("1 von 2 besser");
-  await expect(tile("Letzter Test")).toContainText("12.10.2026");
+  // #4674, as the approved card: the LT2 heart rate's change within the block and its day.
+  await expect(tile("Schwellen")).toContainText("LT2 +3 bpm");
+  await expect(tile("Schwellen")).toContainText("seit 12.10.2026");
   await card.getByRole("button", { name: "12 Wochen" }).click();
   await expect.poll(() => requested.at(-1)).toBe("12");
   await expect(card.getByRole("button", { name: "12 Wochen" })).toHaveAttribute("aria-pressed", "true");
@@ -60,11 +63,11 @@ test("@responsive Rückblick shows the block facts and reads the chosen period",
 
 test("@responsive Rückblick shows an unknown fact as a dash", async ({ page }) => {
   await openBlockReview(page, () => ({ json: review(8, {
-    plan_available: false, last_test: null, compliance: { planned: 0, completed: 0, missed: 0 },
+    plan_available: false, last_test: null, thresholds: null, compliance: { planned: 0, completed: 0, missed: 0 },
     load: { value: null, measured_sessions: 0, total_sessions: 0 }, volume: {}, performance: { not_covered: ["pace_at_heart_rate"] },
   }) }));
   const card = page.locator("#blockReview");
-  for (const label of ["Umfang", "Last", "Plan", "Bestwerte", "Letzter Test"]) {
+  for (const label of ["Umfang", "Last", "Plan", "Bestwerte", "Schwellen"]) {
     await expect(card.locator("dl > div").filter({ has: page.getByText(label, { exact: true }) }).locator("dd").first()).toHaveText("–");
   }
 });
