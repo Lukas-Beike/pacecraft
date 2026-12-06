@@ -47,6 +47,7 @@ test("adding a product to a meal shows its receipt without waiting for the produ
   const nodes = {
     "#nutritionProductUseAdd": new FakeElement("button"),
     "#nutritionProductUseMeal": { value: "meal-1" },
+    "#nutritionProductUseTime": { value: "08:15" },
     "#nutritionProductUseStatus": { textContent: "" },
     "#nutritionProductStatus": { textContent: "" },
   };
@@ -69,6 +70,65 @@ test("adding a product to a meal shows its receipt without waiting for the produ
   await context.addNutritionProductToMeal();
   assert.deepEqual(receipts, ["„Skyr“ zur Mahlzeit ergänzt."]);
   assert.equal(JSON.stringify(requests), JSON.stringify(["/api/nutrition/entry/add-product", ["reload", { keepStatus: true }]]));
+});
+
+test("a new meal saves the chosen time online and in the outbox; an existing meal sends none (#4741)", async () => {
+  const nodes = {
+    "#nutritionProductUseAdd": new FakeElement("button"),
+    "#nutritionProductUseMeal": { value: "new:lunch" },
+    "#nutritionProductUseTime": { value: "13:40" },
+    "#nutritionProductUseStatus": { textContent: "" },
+    "#nutritionProductStatus": { textContent: "" },
+    "#nutritionDate": { value: "2026-11-27" },
+  };
+  const sent = [];
+  const context = extractFunctions("nutrition.js", ["nutritionOutboxEdit", "nutritionProductUseChoice", "queuedMealPayload", "addNutritionProductToMeal"], {
+    NUTRITION_MEAL_LABELS: {},
+    state: { sessionGeneration: 1, data: {} },
+    document: { querySelector: (selector) => nodes[selector] || null },
+    nutritionProductUseAmount: () => ({ product: { id: "p1", name: "Skyr" }, amount: "50", unit: "g" }),
+    nutritionClockNow: () => "07:00",
+    api: async (path, options) => { sent.push([path, JSON.parse(options.body)]); return {}; },
+    saveOwnEntry: async (entry) => { sent.push(["meal", entry.payload, entry.queuedPayload]); return {}; },
+    closeNutritionProductUse() {},
+    showNutritionReceipt() {},
+    reloadNutritionProducts: async () => {},
+    todayIso: () => "2026-11-27",
+  });
+  await context.addNutritionProductToMeal();
+  // A fixed meal keeps the chosen time in both bodies.
+  assert.equal(sent[0][1].meal_time, "13:40");
+  assert.equal(sent[0][2].meal_time, "13:40");
+  assert.equal(sent[0][1].meal_type, "lunch");
+  // A snack of today whose time was emptied keeps the time of entry in the outbox only.
+  nodes["#nutritionProductUseMeal"].value = "";
+  nodes["#nutritionProductUseTime"].value = "";
+  await context.addNutritionProductToMeal();
+  assert.equal(sent[1][1].meal_time, undefined);
+  assert.equal(sent[1][2].meal_time, "07:00");
+  // An existing meal keeps its own time.
+  nodes["#nutritionProductUseMeal"].value = "meal-1";
+  nodes["#nutritionProductUseTime"].value = "13:40";
+  await context.addNutritionProductToMeal();
+  assert.deepEqual(sent[2], ["/api/nutrition/entry/add-product", { id: "meal-1", product_id: "p1", amount: 50, unit: "g" }]);
+});
+
+test("the time field shows only for a new meal (#4741)", () => {
+  const label = { hidden: false };
+  const meal = { value: "" };
+  const { syncNutritionProductUseTime } = extractFunctions("nutrition.js", ["syncNutritionProductUseTime"], {
+    document: { querySelector: (selector) => (selector === "#nutritionProductUseMeal" ? meal : { closest: () => label }) },
+  });
+  for (const [value, hidden] of [["", false], ["new:dinner", false], ["meal-7", true]]) {
+    meal.value = value;
+    syncNutritionProductUseTime();
+    assert.equal(label.hidden, hidden, value);
+  }
+});
+
+test("the prefilled time reads HH:MM in the profile's time zone (#4741)", () => {
+  const { nutritionClockNow } = extractFunctions("nutrition.js", ["nutritionClockNow"], { state: { data: { profile: { timezone: "Europe/Berlin" } } } });
+  assert.match(nutritionClockNow(), /^\d{2}:\d{2}$/);
 });
 
 test("a background load overtaking a search ends its searching message (Gitar on #4301)", async () => {
@@ -344,9 +404,9 @@ test("a product card names its last use, or that it was never used and since whe
 
 test("a queued Frühstück whose entry is gone is retried as a new Frühstück, not a snack (#4298)", async () => {
   const meal = { value: "", closest: () => ({ hidden: true }) };
-  const elements = { "#nutritionProductUseMeal": meal, "#nutritionDate": { value: "2026-11-27" }, "#nutritionProductUseAdd": {},"#nutritionProductUseStatus": { textContent: "" } };
+  const elements = { "#nutritionProductUseMeal": meal, "#nutritionProductUseTime": { value: "" }, "#nutritionDate": { value: "2026-11-27" }, "#nutritionProductUseAdd": {},"#nutritionProductUseStatus": { textContent: "" } };
   const sent = [];
-  const context = extractFunctions("nutrition.js", ["NUTRITION_MEAL_LABELS", "nutritionOutboxEdit", "queuedMealPayload", "nutritionProductUseChoice", "nutritionOutboxEntryGone", "addNutritionProductToMeal"], {
+  const context = extractFunctions("nutrition.js", ["NUTRITION_MEAL_LABELS", "nutritionOutboxEdit", "queuedMealPayload", "nutritionClockNow", "nutritionProductUseChoice", "nutritionOutboxEntryGone", "addNutritionProductToMeal"], {
     document: { querySelector: (selector) => elements[selector] },
     state: { sessionGeneration: 1, data: {} },
     todayIso: () => "2026-11-27",
@@ -364,7 +424,7 @@ test("a queued Frühstück whose entry is gone is retried as a new Frühstück, 
 });
 
 test("a queued snack of today keeps its entry time, a queued fixed meal takes the server's type default (#4271)", () => {
-  const { queuedMealPayload } = extractFunctions("nutrition.js", ["queuedMealPayload"], { todayIso: () => "2026-11-27", state: { data: {} } });
+  const { queuedMealPayload } = extractFunctions("nutrition.js", ["queuedMealPayload", "nutritionClockNow"], { todayIso: () => "2026-11-27", state: { data: {} } });
   assert.match(queuedMealPayload({ meal_type: "snack", meal_date: "2026-11-27" }).meal_time, /^\d{2}:\d{2}$/);
   assert.deepEqual({ ...queuedMealPayload({ meal_type: "breakfast", meal_date: "2026-11-27" }) }, { meal_type: "breakfast", meal_date: "2026-11-27" });
   assert.deepEqual({ ...queuedMealPayload({ meal_type: "snack", meal_date: "2026-11-26" }) }, { meal_type: "snack", meal_date: "2026-11-26" });

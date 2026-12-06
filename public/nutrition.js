@@ -1304,6 +1304,9 @@ async function useNutritionProduct(product, edit = null) {
   // A queued meal keeps its stored type: no choice of a new or an existing meal, no Coach draft.
   select.closest("label").hidden = Boolean(edit);
   document.querySelector("#nutritionProductUseCoach").hidden = Boolean(edit);
+  // A new meal takes the time now; a queued meal keeps its stored one (none stored: the server's default).
+  document.querySelector("#nutritionProductUseTime").value = edit ? edit.payload.meal_time || "" : nutritionClockNow();
+  syncNutritionProductUseTime();
   if (edit) {
     amount.value = edit.payload.amount;
     for (const chip of document.querySelectorAll("#nutritionProductUseSizes input")) chip.checked = Number(chip.value) === Number(amount.value);
@@ -1391,9 +1394,19 @@ function addNutritionProductToCoachDraft() {
 // A snack of today that waits in the outbox keeps the time it was entered, not the later
 // time it is sent (review on #3761); the fixed meals take the server's type default (#4271).
 function queuedMealPayload(body) {
-  if (body.meal_date !== todayIso() || (body.meal_type && body.meal_type !== "snack")) return body;
-  const time = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: state.data?.profile?.timezone || undefined }).format(new Date());
-  return { ...body, meal_time: time };
+  if (body.meal_time || body.meal_date !== todayIso() || (body.meal_type && body.meal_type !== "snack")) return body;
+  return { ...body, meal_time: nutritionClockNow() };
+}
+
+// The time of day now, HH:MM in the profile's time zone.
+function nutritionClockNow() {
+  return new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: state.data?.profile?.timezone || undefined }).format(new Date());
+}
+
+// The time belongs to a new meal: adding to an existing meal keeps that meal's time.
+function syncNutritionProductUseTime() {
+  const choice = document.querySelector("#nutritionProductUseMeal").value;
+  document.querySelector("#nutritionProductUseTime").closest("label").hidden = Boolean(choice) && !choice.startsWith("new:");
 }
 
 // The new meals the product dialog offers: the fixed meals and the snack, the default (#4271).
@@ -1421,11 +1434,12 @@ async function addNutritionProductToMeal() {
   const addButton = document.querySelector("#nutritionProductUseAdd");
   setSaving(addButton, true);
   try {
+    const time = document.querySelector("#nutritionProductUseTime").value;
     const body = mealId
       ? { id: mealId, product_id: use.product.id, amount: Number(use.amount), unit: use.unit }
-      : { product_id: use.product.id, amount: Number(use.amount), unit: use.unit, meal_type: mealType, meal_date: edit?.payload.meal_date || document.querySelector("#nutritionDate").value || todayIso(), source: "manual" };
-    // An edited meal keeps the day and time it was entered.
-    const queued = edit?.payload.meal_time ? { ...body, meal_time: edit.payload.meal_time } : queuedMealPayload(body);
+      : { product_id: use.product.id, amount: Number(use.amount), unit: use.unit, meal_type: mealType, meal_date: edit?.payload.meal_date || document.querySelector("#nutritionDate").value || todayIso(), ...(time && { meal_time: time }), source: "manual" };
+    // An emptied time leaves a snack of today the time it was entered.
+    const queued = queuedMealPayload(body);
     // A new meal waits in the outbox when the server cannot be reached; adding to a meal does not.
     const result = mealId
       ? await api("/api/nutrition/entry/add-product", { method: "POST", body: JSON.stringify(body) })
@@ -1625,6 +1639,7 @@ document.querySelector("#nutritionProductUseCancel")?.addEventListener("click", 
 document.querySelector("#nutritionProductUseDialog")?.addEventListener("close", () => { nutritionProductForUse = null; nutritionOutboxEdit = null; ++nutritionProductUseSequence; });
 document.querySelector("#nutritionProductUseForm")?.addEventListener("submit", (event) => { event.preventDefault(); void addNutritionProductToMeal(); });
 document.querySelector("#nutritionProductUseForm")?.addEventListener("input", selectNutritionProductUseSize);
+document.querySelector("#nutritionProductUseMeal")?.addEventListener("change", syncNutritionProductUseTime);
 document.querySelector("#nutritionProductUseCoach")?.addEventListener("click", addNutritionProductToCoachDraft);
 function handleNutritionRoute(route) {
   if (route === "nutrition/products") return;
