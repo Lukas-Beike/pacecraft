@@ -122,7 +122,7 @@ test("the activity analysis panel keeps its rendered tree: channel charts with p
   const panel = new FakeElement("div");
   await context.ActivityAnalysis.loadPanel(panel, { activity_id: "a1", sport: "run" });
   await new Promise(setImmediate);
-  assert.deepEqual(reads, ["/api/activities/a1", "/api/analysis/running-dynamics?activity_id=a1"]);
+  assert.deepEqual(reads, ["/api/activities/a1?include=session_report", "/api/analysis/running-dynamics?activity_id=a1"]);
   expectGolden("activity-analysis", panel);
 });
 

@@ -83,7 +83,7 @@
     content.append(panel);
     // The panel shows the document the dialog just loaded (also after a split, merge or undo); a refresh or retry reads it
     // fresh, through the calendar's shared read when there is one, so the card shows it too (#2478).
-    const fresh = read || (() => api(`/api/activities/${encodeURIComponent(activityId)}`));
+    const fresh = read || (() => api(`/api/activities/${encodeURIComponent(activityId)}?include=session_report`));
     const panelRead = (again) => (again ? fresh(true) : Promise.resolve(payload));
     void ActivityAnalysis.loadPanel(panel, summary, panelRead);
     renderSeries(payload.session || {}, payload.streams, content);
@@ -548,7 +548,7 @@
     showDialog(currentDialog, back);
     const isCurrent = () => token === generation;
     async function load(notice) {
-      const payload = await api(`/api/activities/${encodeURIComponent(activityId)}`);
+      const payload = await api(`/api/activities/${encodeURIComponent(activityId)}?include=session_report`);
       if (!isCurrent()) return;
       render(payload, content, api, activityId, load, notice, { summary: activity, read });
       title.textContent = payload.session?.name || activity.name || "Aktivitätsdetails";

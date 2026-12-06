@@ -238,7 +238,8 @@ Errors: none beyond the common ones.
 
 Request: path `id`, URL-decoded: the local session id (`act_...`) or the
 provider activity id of one of the session's records, as long as it
-names one session; no body.
+names one session; query `include=session_report` (the session
+details ask for it) adds the report; no body.
 
 Response: 200 with `ok`, the document (`contract`, `session`, `metrics`,
 `streams`, `laps`, `workout_steps`, `device_zones`, `zones`,
@@ -250,7 +251,7 @@ planned unit (each step's time in target, the score and zone times),
 and `quality`, or `not_reached`/`unknown` with `reason`; `stages`,
 `analysable_stages`, `artifact_share_pct`, `source`, `method`; `status` `no_rr`
 without a stored DFA-α1 window series),
-`session_report` for a run or ride the report covers (#4606: the
+`session_report` when asked for, for a run or ride the report covers (#4606: the
 report `get_activity_details` returns, built by the same code: `checks`
 each with `id`, `title`, `value`, `unit`, `rule`, `threshold`, `measure` (the number the threshold judges), `basis`
 `personal`, `plan` or `fixed`, `verdict` `ok`, `notable`, `unknown` or
