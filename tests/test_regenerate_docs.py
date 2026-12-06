@@ -54,6 +54,36 @@ class RegenerateDocsTests(unittest.TestCase):
         self.assertIn("stale: docs/x.md. Run `python scripts/regenerate_docs.py`", out)
         self.assertEqual(self.main("new\n", "--check", str(self.tree))[0], 0)
 
+    def test_the_coach_tool_map_is_regenerated_and_checked_with_the_docs(self):
+        # #4714: a tool schema change left openspec/COACH_TOOLS.md stale and failed CI.
+        (writes,) = (
+            writes
+            for command, writes in regenerate_docs.GENERATORS
+            if command[-2:] == ["tests/test_coach_tool_coverage.py", "--write"]
+        )
+        self.assertEqual(
+            writes, ("docs/coach-tool-coverage.md", "openspec/COACH_TOOLS.md")
+        )
+        (self.tree / "openspec").mkdir()
+        (self.tree / "openspec/COACH_TOOLS.md").write_text("old\n")
+        code = (
+            "import pathlib;"
+            "pathlib.Path('openspec/COACH_TOOLS.md').write_text('new\\n')"
+        )
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(
+                regenerate_docs,
+                "GENERATORS",
+                (([sys.executable, "-c", code], ("openspec/COACH_TOOLS.md",)),),
+            ),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            status = regenerate_docs.main(["--check", str(self.tree)])
+        self.assertEqual(status, 1)
+        self.assertIn("stale: openspec/COACH_TOOLS.md", err.getvalue())
+
     def test_the_node_modules_link_lives_only_for_the_run(self):
         self.assertEqual(self.main("old\n", "--check", str(self.tree))[0], 0)
         self.assertFalse(os.path.lexists(self.tree / "node_modules"))

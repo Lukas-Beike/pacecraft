@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -592,6 +593,37 @@ class WorktreePreparationTests(unittest.TestCase):
             )
             self.assertEqual(prepare.install_quality_tools(Path(directory)), 1)
         self.assertEqual(run.call_count, 2)
+
+    def test_the_installed_mypy_entry_script_runs_without_pythonpath(self):
+        # #4714: `pip install --target` leaves a console script that cannot import
+        # its package; agents reported mypy as missing.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tools = root / ".quality-tools"
+            (tools / "bin").mkdir(parents=True)
+            (tools / "fakepkg").mkdir()
+            (tools / "fakepkg/__init__.py").write_text("NAME = 'found'\n")
+            script = tools / "bin/fakecmd"
+            script.write_text(
+                f"#!{sys.executable}\nimport sys\nfrom fakepkg import NAME\n"
+                "print(NAME)\n",
+                encoding="utf-8",
+            )
+            launcher = tools / "bin/ruff"
+            launcher.write_bytes(b"\x7fELF\x00\xff\xfe")
+            env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+            plain = [sys.executable, str(script)]
+            before = subprocess.run(plain, capture_output=True, env=env, check=False)
+            self.assertNotEqual(before.returncode, 0)
+            self.assertEqual(prepare.repair_entry_scripts(root), 1)
+            after = subprocess.run(
+                plain, capture_output=True, text=True, env=env, check=False
+            )
+            self.assertEqual((after.returncode, after.stdout.strip()), (0, "found"))
+            # Again: nothing to change; a compiled launcher is never touched.
+            self.assertEqual(prepare.repair_entry_scripts(root), 0)
+            self.assertEqual(launcher.read_bytes(), b"\x7fELF\x00\xff\xfe")
+            self.assertEqual(prepare.repair_entry_scripts(root / "missing"), 0)
 
     def test_missing_npm_and_launch_errors_still_attempt_remaining_steps(self):
         with (
