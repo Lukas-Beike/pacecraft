@@ -218,6 +218,29 @@ class PrStateTests(unittest.TestCase):
             len(snippet), len("  PRRT_t1 backend/a.py:4 @gitar: ") + 200
         )
 
+    def test_a_blocked_pr_names_why(self):
+        # #4761: BLOCKED with no failing check usually waits for review threads.
+        blocked = {**pull(checks=(PASS,)), "mergeStateStatus": "BLOCKED"}
+        _, out, _, _ = self.run_script(blocked, [thread(False)])
+        self.assertIn(
+            "mergeState BLOCKED (blocked by: 1 unresolved review thread(s)); mergeable",
+            out,
+        )
+        pending = {**pull(checks=(PASS, FAIL, WAIT)), "mergeStateStatus": "BLOCKED"}
+        _, out, _, _ = self.run_script(
+            {**pending, "reviewDecision": "REVIEW_REQUIRED"}, [thread(False)]
+        )
+        self.assertIn(
+            "(blocked by: 1 failing check(s), 1 pending check(s), 1 unresolved "
+            "review thread(s), review decision REVIEW_REQUIRED);",
+            out,
+        )
+        _, out, _, _ = self.run_script(blocked)
+        self.assertIn("(blocked by: nothing this report shows);", out)
+        for state in ("CLEAN", "BEHIND"):
+            _, out, _, _ = self.run_script({**blocked, "mergeStateStatus": state})
+            self.assertNotIn("blocked by", out)
+
     def test_latest_top_level_comments_and_reviews_are_shown_redacted(self):
         pr = pull()
         pr["comments"] = [
