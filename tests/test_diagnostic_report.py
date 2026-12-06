@@ -238,6 +238,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "provider_freshness",
                 "garmin_errors",
                 "garmin_detail_pending",
+                "garmin_calls",
                 "external_calendar",
                 "database",
                 "energy_balance",
@@ -461,8 +462,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # removed on purpose (#4456); the dated LT1 reads its rows (#4523); the
         # SQLite and SQLCipher versions add two (#4571); the active sessions in
         # all, the last year and the last 12 weeks add three (#4623); the new Garmin
-        # activities with incomplete details add two (#4755).
-        self.assertEqual(len(self.db.queries), 66)
+        # activities with incomplete details add two (#4755); the Garmin calls of the
+        # last day add one (#4765).
+        self.assertEqual(len(self.db.queries), 67)
         self.assertEqual(
             [query.rsplit("FROM ", 1)[1] for query in count_queries],
             [
@@ -490,6 +492,8 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "kv WHERE key = ?",
                 "kv WHERE key = ?",
                 "provider_sync_cursors WHERE provider=? AND stream=?",
+                # The Garmin call buckets of the last day (#4765).
+                "kv WHERE substr(key, 1, ?) = ? AND key >= ?",
                 # The one-time Garmin store's history rows (#4135).
                 "change_history WHERE source = ?",
             ],

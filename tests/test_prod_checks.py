@@ -991,6 +991,26 @@ class ProdChecksTests(unittest.TestCase):
             ],
         )
 
+    def test_garmin_calls_print_counts_by_transport_and_method_only(self):
+        # #4765: how many requests the app makes, never a parameter or an answer.
+        calls = {"total": 4, "by_source": {"get_activities_by_date": 4}}
+        report = {
+            "garmin_calls": {
+                "last_hour": {"personal": calls, "sdk": {"total": 0, "by_source": {}}},
+                "last_24h": {"personal": calls, "sdk": {"total": 0, "by_source": {}}},
+            }
+        }
+        lines = prod_diagnostics.section_lines(report, "garmin_calls")
+        self.assertIn(("info", "garmin_calls.last_hour.personal.total 4"), lines)
+        self.assertIn(
+            (
+                "info",
+                "garmin_calls.last_24h.personal.by_source.get_activities_by_date 4",
+            ),
+            lines,
+        )
+        self.assertIn(("info", "garmin_calls.last_hour.sdk.total 0"), lines)
+
     def test_post_release_sections_print_counts_and_state_words_only(self):
         # Shapes as the report builds them, with planted text, ids and times.
         report = {

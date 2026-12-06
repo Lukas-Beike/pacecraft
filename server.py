@@ -342,6 +342,7 @@ def morning_body_battery_service() -> MorningBodyBatteryService:
                     KEY_VALUE_REPOSITORY,
                     lambda: ATHLETE_CLOCK.now().date(),
                 ).observe,
+                on_call=GARMIN_ASSEMBLY.record_call,
             ),
             observability.safe_diagnostic_error,
         ),

@@ -275,7 +275,8 @@ class StartupSyncScheduler:
     ) -> None:
         if not policy.configured():
             return
-        if not self._queue.active(provider_id, "refresh"):
+        # A policy may hold the start refresh back until it is due (#4765).
+        if not self._queue.active(provider_id, "refresh") and self._start_due(policy):
             self._queue.enqueue(
                 provider_id,
                 "refresh",
@@ -287,6 +288,18 @@ class StartupSyncScheduler:
         for job_type in BACKFILL_CURSOR_STREAMS:
             if DEFAULT_PROVIDER_REGISTRY.supports_job(provider_id, job_type):
                 self._enqueue_historical_backfill(provider_id, job_type)
+
+    @staticmethod
+    def _start_due(policy: ProviderSchedulePolicy) -> bool:
+        """Whether the policy wants the start refresh; one that cannot say gets it,
+        as before the check existed, and a failing check never stops the start."""
+        check = getattr(policy, "startup_due", None)
+        if check is None:
+            return True
+        try:
+            return bool(check())
+        except Exception:  # noqa: BLE001 - the start must go on.
+            return True
 
     def _enqueue_historical_backfill(
         self, provider: str, job_type: str = _HISTORICAL_BACKFILL
