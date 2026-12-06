@@ -126,7 +126,10 @@ test("@responsive the calendar edits and deletes a unit", async ({ page, request
     const today = timezoneDateKey(state.data.profile.timezone, new Date());
     // The fixture calendar refuses planning on today + 2 and + 5 ([NO_TRAINING]) and + 4 (a plain event); its
     // [NO_INTENSITY] and [SHORT_ONLY] days take this short easy unit. A day of next week skips them (#4210).
-    const free = (offset) => { let day = addDateKey(planWeekStart(today), offset); while ([2, 4, 5].some((n) => addDateKey(today, n) === day)) day = addDateKey(day, 1); return day; };
+    // The fixture's markers sit at fixed offsets from the day it was seeded; a run that crosses midnight has another
+    // today by now, so the offsets count from the seeded day: the NO_TRAINING marker is two days after it.
+    const fixtureDay = () => { const seeded = (state.data.external_calendar?.events || []).find((event) => /recovery marker/.test(event.name || "")); return seeded ? addDateKey(String(seeded.event_date || seeded.start_local).slice(0, 10), -2) : today; };
+    const free = (offset) => { let day = addDateKey(planWeekStart(today), offset); while ([2, 4, 5].some((n) => addDateKey(fixtureDay(), n) === day)) day = addDateKey(day, 1); return day; };
     await api(`/api/library/${made.local_id}/schedule`, { method: "POST", body: JSON.stringify({ date: free(7) }) });
     await globalThis.load();
   });
@@ -407,7 +410,10 @@ test("@responsive a plan's period is replaced in one change and Rückgängig tak
     const made = await api("/api/library", { method: "POST", body: JSON.stringify({ name: "E2E Alt", description: "- 10m 60%", sport: "Ride", duration_minutes: 10, target: "POWER" }) });
     const today = timezoneDateKey(state.data.profile.timezone, new Date());
     // As above, and the undo restores no unit on the fixture camp (+ 6, + 7); the walk stays in next week (#4210).
-    const free = (offset) => { let day = addDateKey(planWeekStart(today), offset); while ([2, 4, 5, 6, 7].some((n) => addDateKey(today, n) === day)) day = addDateKey(day, 1); return day; };
+    // The fixture's markers sit at fixed offsets from the day it was seeded; a run that crosses midnight has another
+    // today by now, so the offsets count from the seeded day: the NO_TRAINING marker is two days after it.
+    const fixtureDay = () => { const seeded = (state.data.external_calendar?.events || []).find((event) => /recovery marker/.test(event.name || "")); return seeded ? addDateKey(String(seeded.event_date || seeded.start_local).slice(0, 10), -2) : today; };
+    const free = (offset) => { let day = addDateKey(planWeekStart(today), offset); while ([2, 4, 5, 6, 7].some((n) => addDateKey(fixtureDay(), n) === day)) day = addDateKey(day, 1); return day; };
     await api(`/api/library/${made.local_id}/schedule`, { method: "POST", body: JSON.stringify({ date: free(9), plan_id: plan.id }) });
     await globalThis.load();
   });
@@ -485,7 +491,10 @@ test("@responsive Aus Garmin entfernen asks first and removes only the Garmin co
     const today = timezoneDateKey(state.data.profile.timezone, new Date());
     // The fixture calendar refuses planning on today + 2 and + 5 ([NO_TRAINING]) and + 4 (a plain event); its
     // [NO_INTENSITY] and [SHORT_ONLY] days take this short easy unit. A day of next week skips them (#4210).
-    const free = (offset) => { let day = addDateKey(planWeekStart(today), offset); while ([2, 4, 5].some((n) => addDateKey(today, n) === day)) day = addDateKey(day, 1); return day; };
+    // The fixture's markers sit at fixed offsets from the day it was seeded; a run that crosses midnight has another
+    // today by now, so the offsets count from the seeded day: the NO_TRAINING marker is two days after it.
+    const fixtureDay = () => { const seeded = (state.data.external_calendar?.events || []).find((event) => /recovery marker/.test(event.name || "")); return seeded ? addDateKey(String(seeded.event_date || seeded.start_local).slice(0, 10), -2) : today; };
+    const free = (offset) => { let day = addDateKey(planWeekStart(today), offset); while ([2, 4, 5].some((n) => addDateKey(fixtureDay(), n) === day)) day = addDateKey(day, 1); return day; };
     await api(`/api/library/${made.local_id}/schedule`, { method: "POST", body: JSON.stringify({ date: free(10) }) });
     await globalThis.load();
   });
