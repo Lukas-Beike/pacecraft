@@ -146,6 +146,8 @@ class DiagnosticReportDependencies:
     session_reports: Callable[[], dict[str, Any]] | None = None
     # MCP calls, sizes, denials and revisions since start (#4401).
     mcp_usage: Callable[[], dict[str, Any]] | None = None
+    # The Offen list's counts per kind from its last read, none computed here (#4678).
+    offen_counts: Callable[[], dict[str, Any]] = dict
     # Today's MCP budget use per domain from the read snapshot (#4401).
     mcp_budget_use: Callable[[Any], dict[str, Any]] | None = None
     # Waits of the heavy view reads for their gate, counts only (#3029).
@@ -563,6 +565,8 @@ class DiagnosticReportService:
                 ),
                 # MCP use, budgets and skill version, counts only (#4401).
                 "mcp": section("mcp", lambda: _mcp_summary(deps, db)),
+                # The Offen list's counts per kind from its last read (#4678).
+                "offen": section("offen", deps.offen_counts),
                 # The Wahoo profile-weight write, counts only (#3559).
                 "wahoo_weight_push": section(
                     "wahoo_weight_push", lambda: summarize_weight_push(db)

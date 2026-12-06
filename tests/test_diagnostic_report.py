@@ -186,6 +186,11 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 recent_logs=SimpleNamespace(report_entries=lambda: [{"event": "safe"}]),
                 diagnostic_capture=self.capture,
                 heavy_read_gate=lambda: {"waits_over_1s": 1, "timeouts": 0},
+                offen_counts=lambda: {
+                    "computed_at": "2026-09-23T09:00:00Z",
+                    "as_of": "2026-09-23",
+                    "kinds": {"missed_units": {"status": "ok", "count": 2}},
+                },
                 energy_balance=lambda _db: {"windows_with_estimate": 3},
                 garmin_day_steps=lambda _db: {"steps_days": 7},
             )
@@ -224,6 +229,15 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # The adaptive expenditure basis, counts only (#3100).
         self.assertEqual(report["energy_balance"], {"windows_with_estimate": 3})
         self.assertEqual(report["garmin_day_steps"], {"steps_days": 7})
+        # The Offen list's last counts per kind: counts and status, no samples (#4678).
+        self.assertEqual(
+            {
+                "computed_at": "2026-09-23T09:00:00Z",
+                "as_of": "2026-09-23",
+                "kinds": {"missed_units": {"status": "ok", "count": 2}},
+            },
+            report["offen"],
+        )
         self.assertEqual(
             set(report),
             {
@@ -263,6 +277,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "garmin_history_refetch",
                 "wahoo_weight_push",
                 "mcp",
+                "offen",
                 "competition_sync",
                 "garmin_auto_send",
                 "garmin_own_workouts",

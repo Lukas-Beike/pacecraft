@@ -37,6 +37,7 @@ from backend.config import Config
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import KeyValueRepository
 from backend.observability import (
+    BriefingCounts,
     DiagnosticCapture,
     McpUsageCounts,
     Redactor,
@@ -95,6 +96,8 @@ class AppContext:
     session_report_counts: SessionReportCounts = field(
         default_factory=SessionReportCounts, repr=False
     )
+    # The Offen list's counts per kind from its last read (#4678).
+    briefing_counts: BriefingCounts = field(default_factory=BriefingCounts, repr=False)
     # MCP calls, result sizes and denials since start, counts only (#4401).
     mcp_usage: McpUsageCounts = field(default_factory=McpUsageCounts, repr=False)
     # Heavy view reads run one at a time (#3029).

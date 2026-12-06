@@ -71,6 +71,8 @@ class BriefingSources:
     sync_jobs: Callable[[], list[dict[str, Any]]]
     planned_units: Callable[[], list[dict[str, Any]]]
     equipment: Callable[[], dict[str, Any]]
+    # Told each result, for the diagnostics' counts per kind (#4678).
+    recorded: Callable[[dict[str, Any]], None] | None = None
 
 
 def _item(
@@ -115,13 +117,16 @@ def briefing(read: ReadTool, sources: BriefingSources, today: date) -> dict[str,
         "maintenance_due": lambda: _maintenance(sources),
     }
     items = {kind: _answered(builders[kind]) for kind in KINDS}
-    return {
+    found = {
         "as_of": today.isoformat(),
         "open_kinds": [
             kind for kind, item in items.items() if (item.get("count") or 0) > 0
         ],
         "items": items,
     }
+    if sources.recorded:
+        sources.recorded(found)
+    return found
 
 
 def _answered(source: Callable[[], dict[str, Any]]) -> dict[str, Any]:

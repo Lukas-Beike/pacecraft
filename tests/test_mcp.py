@@ -46,6 +46,7 @@ from backend.http_api import wiring
 from backend.http_api.mcp import McpRoutes, default_gateways
 from backend.http_api.rate_limit import RateLimiter
 from backend.http_api.route_table import Access, Route
+from backend.observability import BriefingCounts
 from backend.performance.briefing import KINDS, BriefingSources
 from backend.provider_credentials import CREDENTIAL_KV_KEYS, MCP_CREDENTIALS_KEY
 
@@ -2777,6 +2778,34 @@ class ResultSizeTests(unittest.TestCase):
             },
             {kind: item["status"] for kind, item in found["items"].items()},
         )
+        # The real wiring records the read for the diagnostics (#4678).
+        recorded = server.APP.briefing_counts.summary()
+        self.assertEqual("2026-09-07", recorded["as_of"])
+        self.assertEqual(set(KINDS), set(recorded["kinds"]))
+
+    def test_the_briefing_records_counts_per_kind_without_samples(self) -> None:
+        # #4678: the diagnostics' Offen counts come from the last read: status
+        # and count per kind, the time, and no sample, id or reason text.
+        counts = BriefingCounts(lambda: "2026-09-10T10:00:00+00:00")
+        self.assertEqual(
+            {"computed_at": None, "as_of": None, "kinds": {}}, counts.summary()
+        )
+        reads = _briefing_reads()
+        _briefing_pack(reads, _briefing_sources(recorded=counts.record))
+        found = counts.summary()
+        self.assertEqual("2026-09-10T10:00:00+00:00", found["computed_at"])
+        self.assertEqual(KINDS, tuple(found["kinds"]))
+        # By hand from the fixtures (see the pack test): 4 unrated sessions of
+        # the 7 days, 1 missed unit; the uncovered kind has no count.
+        self.assertEqual(
+            {"status": "ok", "count": 4}, found["kinds"]["sessions_without_feedback"]
+        )
+        self.assertEqual({"status": "ok", "count": 1}, found["kinds"]["missed_units"])
+        self.assertEqual(
+            {"status": "not_covered", "count": None}, found["kinds"]["session_analysis"]
+        )
+        for kind in found["kinds"].values():
+            self.assertEqual({"status", "count"}, set(kind))
 
     def test_skinfold_gaps_count_only_once_a_skinfold_was_recorded(self) -> None:
         # Athlete decision (#4585): without a skinfold ever, only missing

@@ -873,6 +873,36 @@ class SessionReportCounts:
             }
 
 
+class BriefingCounts:
+    """The Offen list's counts per kind from its last read, kept in memory (#4678).
+
+    Recorded when the briefing is read (route or pack), so a report never
+    recomputes it. Status and counts only: no sample, id or content.
+    """
+
+    def __init__(self, now: Callable[[], str] | None = None) -> None:
+        self._now = now or (lambda: datetime.now(UTC).isoformat())
+        self._lock = threading.Lock()
+        self._last: dict[str, Any] = {"computed_at": None, "as_of": None, "kinds": {}}
+
+    def record(self, briefing: Mapping[str, Any]) -> None:
+        kinds = {
+            str(kind): {"status": item.get("status"), "count": item.get("count")}
+            for kind, item in (briefing.get("items") or {}).items()
+        }
+        last = {
+            "computed_at": self._now(),
+            "as_of": briefing.get("as_of"),
+            "kinds": kinds,
+        }
+        with self._lock:
+            self._last = last
+
+    def summary(self) -> dict[str, Any]:
+        with self._lock:
+            return {**self._last, "kinds": dict(self._last["kinds"])}
+
+
 def _quantile(samples: Iterable[float], share: float) -> int | None:
     ordered = sorted(samples)
     if not ordered:
