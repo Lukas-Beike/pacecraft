@@ -259,7 +259,11 @@ class CanonicalDetailReaderTests(unittest.TestCase):
         self.assertEqual(asked, [("garmin", "g-new-1")])
         self.assertEqual(
             entry["pending"],
-            {"missing": ["laps"], "next_try_at": "2026-10-18T09:15:00+00:00"},
+            {
+                "missing": ["laps"],
+                "next_try_at": "2026-10-18T09:15:00+00:00",
+                "provider_activity_id": "g-new-1",
+            },
         )
         # Complete details, a provider that loads none and no reader add nothing.
         for answer in ({"complete": True, "missing": [], "next_try_at": None}, None):

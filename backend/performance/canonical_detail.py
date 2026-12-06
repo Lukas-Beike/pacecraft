@@ -181,6 +181,8 @@ class CanonicalDetailReader:
                 entry["pending"] = {
                     "missing": list(read["missing"]),
                     "next_try_at": read["next_try_at"],
+                    # For the one-activity fetch of a read that may load details (#4755).
+                    "provider_activity_id": provider_id,
                 }
 
     def _status(

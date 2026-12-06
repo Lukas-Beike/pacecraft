@@ -10,6 +10,7 @@ from backend.coach import streams as coach_streams
 from backend.coach import tool_wiring, turn_wiring, wiring
 from backend.coach.job_worker import COACH_JOB_WORKER
 from backend.coach.write_gate import ImpactVerdict
+from backend.errors import AppError
 from backend.providers.model_seam import ModelTurn
 from backend.runtime import clock as runtime_clock
 from backend.runtime import events as runtime_events
@@ -353,8 +354,33 @@ class CoachReadToolBuilderTests(unittest.TestCase):
                 # The days before a session's balance (#4136).
                 ctx.nutrition.energy_before,
                 ctx.clock.now,
+                factory.call_args.args[-1],
             ),
         )
+
+    def test_the_detail_fetch_is_one_bounded_garmin_fetch_the_ladder_can_refuse(
+        self,
+    ) -> None:
+        # #4755: it loads one Garmin activity's details and never during a rate limit.
+        garmin = self.ctx.garmin
+        with patch.object(wiring, "CoachActivityReadToolService") as factory:
+            self.services.activity_read_service()
+        fetch = factory.call_args.args[-1]
+        garmin.sync_state_service.return_value.rate_limit_until.return_value = None
+        refresh = garmin.activity_detail_service.return_value.refresh
+
+        self.assertTrue(fetch("garmin", "g1"))
+        refresh.assert_called_once_with("g1")
+        # Another provider, a rate limit, a busy sync or a failed fetch load nothing.
+        refresh.reset_mock()
+        self.assertFalse(fetch("wahoo", "w1"))
+        garmin.sync_state_service.return_value.rate_limit_until.return_value = object()
+        self.assertFalse(fetch("garmin", "g1"))
+        refresh.assert_not_called()
+        garmin.sync_state_service.return_value.rate_limit_until.return_value = None
+        for error in (AppError(503, "busy", reason="provider_busy"), ValueError("id")):
+            refresh.side_effect = error
+            self.assertFalse(fetch("garmin", "g1"))
 
 
 class CoachProposalBuilderTests(unittest.TestCase):

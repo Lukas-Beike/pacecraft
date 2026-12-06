@@ -21,6 +21,7 @@ from typing import Any
 from backend.coach import dialogue
 from backend.coach.activity_read_tools import NAMED_ACTIVITY_ID
 from backend.coach.auto_turns import MORNING_MESSAGE
+from backend.coach.detail_fetch_scope import detail_fetch_scope
 from backend.coach.mcp_packs import (
     PACK_DESCRIPTION,
     PACK_TOOL,
@@ -649,11 +650,11 @@ class McpCoachSurface:
                 for key, value in arguments.items()
                 if key not in _PAGING_FIELDS
             }
+            # Only Schreibend may load a session's missing details before it answers (#4755).
+            with detail_fetch_scope(scope == MCP_FULL):
+                built = self._packs().build(pack_arguments)
             return bounded_result(
-                name,
-                self._packs().build(pack_arguments),
-                arguments.get("section"),
-                arguments.get("page"),
+                name, built, arguments.get("section"), arguments.get("page")
             )
         if name not in self.offered(scope):
             raise AppError(
@@ -678,7 +679,8 @@ class McpCoachSurface:
         section, page = arguments.pop("section", None), arguments.pop("page", None)
         if name == "get_activity_details":
             arguments[NAMED_ACTIVITY_ID] = None
-        result = self._read_tools().execute(name, arguments)
+        with detail_fetch_scope(scope == MCP_FULL):
+            result = self._read_tools().execute(name, arguments)
         if result is None:
             raise AppError(
                 403,
