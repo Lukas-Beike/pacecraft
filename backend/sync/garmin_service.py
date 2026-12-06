@@ -21,6 +21,7 @@ from backend.providers import garmin as garmin_adapter
 from backend.providers import garmin_morning
 from backend.providers import http as provider_http
 from backend.providers.garmin import (
+    AFTER_NIGHT,
     GARMIN_DAILY_METRIC_SOURCES,
     HISTORY_READ_DAYS,
     WEIGHT_READ_DAYS,
@@ -43,6 +44,7 @@ from backend.providers.garmin_fit_history import (
 )
 from backend.providers.garmin_personal import (
     PERSONAL_KEY_REJECTED_REASON,
+    PERSONAL_PACER,
     CallCounter,
     GarminPersonalClient,
     GarminTransportClient,
@@ -80,6 +82,8 @@ STARTUP_REFRESH_AFTER = timedelta(hours=2)
 # Refreshes the athlete asks for read everything, SDK included (#4765); the
 # observer's trigger classes for the manual button and a Coach request.
 EXPLICIT_TRIGGERS = frozenset({"manual", "chat"})
+# The day's first SDK read waits for tonight's night until this athlete-local hour.
+NIGHT_WAIT_UNTIL_HOUR = 11
 
 GARMIN_SYNC_LOCK = threading.Lock()
 
@@ -154,7 +158,9 @@ def _personal_client(
     key = str(getattr(config, "garmin_personal_api_key", "") or "").strip()
     if not key:
         return None
-    return GarminPersonalClient(key, key_result=key_result, on_call=on_call)
+    return GarminPersonalClient(
+        key, key_result=key_result, on_call=on_call, pacer=PERSONAL_PACER
+    )
 
 
 def _verify_personal_key(personal: GarminPersonalClient) -> None:
@@ -247,16 +253,6 @@ def _wellness_hooks(
             WELLNESS_BACKFILL_PREFIX + source
         ),
     )
-
-
-def _sdk_read_wanted(reconcile: bool, retry_due: bool) -> bool:
-    """Whether this current refresh reads the daily metrics and the SDK-only reads
-    (#4765): the day's first one, a retry, and the athlete's own (manual or Coach);
-    an app start never starts it."""
-    trigger = _trigger()
-    if trigger == "startup":
-        return False
-    return reconcile or retry_due or trigger in EXPLICIT_TRIGGERS
 
 
 def _trigger() -> str | None:
@@ -366,7 +362,7 @@ class GarminRemoteReader:
         status: Callable[[str], None],
         cancel_event: threading.Event | None = None,
         include_recovery: bool | None = None,
-        include_daily_metrics: bool = True,
+        include_daily_metrics: bool | str = True,
         known_activity_ids: frozenset[str] | None = None,
         rated_activity_ids: frozenset[str] = frozenset(),
         body_battery_reconcile_days: int = 0,
@@ -423,9 +419,7 @@ class GarminRemoteReader:
             # when a later request fails.
             _persist_garmin_tokens(self._garmin_tokens, client, login_argument)
         self._raise_if_cancelled(cancel_event)
-        if "daily_metrics_on" in payload["provider_sync"] and self._sdk_unavailable(
-            client
-        ):
+        if "sdk_read_on" in payload["provider_sync"] and self._sdk_unavailable(client):
             # The SDK login failed or needs MFA: the SDK-only reads did not happen.
             # They are retried like a failed source, hourly at most three times a day;
             # the Personal API's daily reads stay done (#4765).
@@ -1357,7 +1351,7 @@ class GarminSyncSource:
         status: Callable[[str], None],
         cancel_event: threading.Event | None,
         include_recovery: bool | None = None,
-        include_daily_metrics: bool = True,
+        include_daily_metrics: bool | str = True,
         known_activity_ids: frozenset[str] | None = None,
         rated_activity_ids: frozenset[str] = frozenset(),
         body_battery_reconcile_days: int = 0,
@@ -1688,6 +1682,27 @@ class GarminSyncService:
             return GARMIN_RECONCILIATION_DAYS
         return 0
 
+    def _daily_read_mode(self, end_date: date | None, reconcile: bool) -> bool | str:
+        """Whether this refresh reads the daily metrics and the SDK-only reads (#4765).
+
+        Always for a historical chunk (it reads no current metrics), the athlete's own
+        refresh (manual or Coach) and a retry; never at an app start. The day's first
+        read waits until this run's sleep read shows tonight's night (``AFTER_NIGHT``),
+        and from 11:00 local does not wait any longer.
+        """
+        if end_date is not None:
+            return True
+        trigger = _trigger()
+        if trigger == "startup":
+            return False
+        payload = self._payload_service
+        if trigger in EXPLICIT_TRIGGERS or payload.daily_metrics_retry_due():
+            return True
+        if not (reconcile or payload.sdk_read_due()):
+            return False
+        late = self._now is None or self._now().hour >= NIGHT_WAIT_UNTIL_HOUR
+        return True if late else AFTER_NIGHT
+
     def _execute(
         self,
         days: int,
@@ -1712,9 +1727,7 @@ class GarminSyncService:
         )
         if reconcile:
             days = max(days, GARMIN_RECONCILIATION_DAYS)
-        daily_metrics = end_date is not None or _sdk_read_wanted(
-            reconcile, self._payload_service.daily_metrics_retry_due()
-        )
+        daily_metrics = self._daily_read_mode(end_date, reconcile)
         payload, windows, source, historical_cursor = self._source.read(
             days,
             end_date,
@@ -1724,7 +1737,7 @@ class GarminSyncService:
             include_daily_metrics=daily_metrics,
             known_activity_ids=(
                 None
-                if daily_metrics
+                if daily_metrics is True
                 else self._payload_service.known_activity_ids(days)
             ),
             rated_activity_ids=self._payload_service.rated_activity_ids(days),

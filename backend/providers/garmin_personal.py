@@ -48,6 +48,13 @@ MAX_ACTIVITY_PAGES: Final = 500
 SLEEP_RANGE_DAYS: Final = 31
 DAILY_SUMMARY_RANGE_DAYS: Final = 31
 BODY_BATTERY_RANGE_DAYS: Final = 31
+# One request, not split: the app's windows (at most 90 days) stay far below these.
+HRV_RANGE_DAYS: Final = 365
+WEIGHT_RANGE_DAYS: Final = 365
+# Garmin publishes no request rate for the Personal API. One request a second per key
+# is OUR conservative choice, modelled on open-wearables PR #24, whose burst backfill
+# was throttled within minutes and sent no Retry-After.
+REQUEST_INTERVAL_SECONDS: Final = 1.0
 # AppError reason when Garmin rejected the Personal API key itself.
 PERSONAL_KEY_REJECTED_REASON: Final = "personal_key_rejected"
 
@@ -81,6 +88,10 @@ PERSONAL_METHODS: Final = frozenset(
         "get_heart_rate_zones",
         "get_body_battery",
         "get_weigh_ins",
+        # garmin/connect-personal-api-python v1.1.0 (2026-11-20) serves the daily VO2max
+        # (``/metrics-service/metrics/maxmet/daily``); the SDK is the fallback on a 404
+        # (``GarminTransportClient.get_max_metrics_range``, #4765).
+        "get_max_metrics_range",
         # Not an SDK method: the original FIT file is read only through Personal.
         "download_activity_fit",
     }
@@ -113,6 +124,42 @@ def _windows(start: str, end: str, days: int) -> Iterator[tuple[str, str]]:
 
 def _day(value: str) -> str:
     return date.fromisoformat(value).isoformat()
+
+
+def _within(start: str, end: str, cap: int) -> None:
+    """Refuse a range the Personal API does not serve in one request."""
+    days = (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+    if days > cap:
+        raise ValueError(f"Garmin range of {days} days exceeds the {cap}-day limit")
+
+
+class RequestPacer:
+    """A minimum interval between the requests of one Personal API key."""
+
+    def __init__(
+        self,
+        interval: float,
+        monotonic: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._interval = interval
+        self._monotonic = monotonic
+        self._sleep = sleep
+        self._lock = threading.Lock()
+        self._next = 0.0
+
+    def wait(self) -> None:
+        """Block until the next request may start; threads queue behind each other."""
+        with self._lock:
+            now = self._monotonic()
+            if self._next > now:
+                self._sleep(self._next - now)
+                now = self._next
+            self._next = now + self._interval
+
+
+# One key, one athlete: every Personal client of the process shares this pacer.
+PERSONAL_PACER: Final = RequestPacer(REQUEST_INTERVAL_SECONDS)
 
 
 def _token_expiry(token: str, now: float) -> float:
@@ -194,6 +241,7 @@ class GarminPersonalClient:
         user_agent: str = "Pacecraft",
         key_result: Callable[[bool], None] | None = None,
         on_call: CallCounter | None = None,
+        pacer: RequestPacer | None = None,
     ) -> None:
         if not api_key.strip():
             raise ValueError("The Garmin Personal API key is empty.")
@@ -211,6 +259,7 @@ class GarminPersonalClient:
         # (#4765); the method is the one this thread is running.
         self._on_call = on_call
         self._running = threading.local()
+        self._pacer = pacer
 
     def __repr__(self) -> str:
         return "GarminPersonalClient()"
@@ -228,6 +277,8 @@ class GarminPersonalClient:
             "personal",
             label or getattr(self._running, "method", None) or "other",
         )
+        if self._pacer is not None:
+            self._pacer.wait()
         try:
             response = self._opener(request, REQUEST_TIMEOUT_SECONDS)
         except HTTPError as error:
@@ -451,6 +502,7 @@ class GarminPersonalClient:
         return {}
 
     def get_hrv_data_range(self, start: str, end: str) -> Any:
+        _within(start, end, HRV_RANGE_DAYS)
         return self._get(f"/hrv-service/hrv/daily/{_day(start)}/{_day(end)}")
 
     def get_daily_summaries(self, start: str, end: str) -> dict[str, Any]:
@@ -511,10 +563,22 @@ class GarminPersonalClient:
         return rows
 
     def get_weigh_ins(self, startdate: str, enddate: str) -> Any:
+        _within(startdate, enddate, WEIGHT_RANGE_DAYS)
         return self._get(
             f"/weight-service/weight/range/{_day(startdate)}/{_day(enddate)}",
             {"includeAll": "true"},
         )
+
+    def get_max_metrics_range(self, start: str, end: str) -> Any:
+        """The daily VO2max rows of a range (client v1.1.0 ``get_daily_vo2_max``).
+
+        Expected in the SDK's maxmet shape, a list of daily rows; a field that is
+        not there is simply absent, and an empty answer is an empty list.
+        """
+        value = self._get(
+            f"/metrics-service/metrics/maxmet/daily/{_day(start)}/{_day(end)}"
+        )
+        return [] if value is None else value
 
 
 def _counted(name: str, method: Callable[..., Any]) -> Callable[..., Any]:
@@ -565,6 +629,21 @@ class GarminTransportClient:
             f"GarminTransportClient(personal={self.personal is not None}, "
             f"sdk={self.sdk is not None})"
         )
+
+    def get_max_metrics_range(self, start: str, end: str) -> Any:
+        """The daily VO2max rows: the Personal API first, the SDK when it answers a
+        404 (the endpoint may be missing for an account); none without an SDK."""
+        if self.personal is not None:
+            try:
+                return self.personal.get_max_metrics_range(start, end)
+            except provider_http.ProviderHTTPError as error:
+                if error.status != 404:
+                    raise
+        if self.sdk is None:
+            return []
+        return self._counted_sdk(
+            "get_max_metrics_range", self.sdk.get_max_metrics_range
+        )(start, end)
 
     def login(self, tokenstore: str | None = None) -> tuple[Any, Any]:
         """Log the SDK in when present; the Personal API needs no login."""

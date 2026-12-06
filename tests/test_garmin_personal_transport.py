@@ -108,6 +108,8 @@ class FakePersonalApi:
         self.tokens = iter(_token(f"t{index}") for index in range(1, 100))
         self.reject_bearer: set[str] = set()
         self.activities = [_activity()]
+        # Daily VO2max rows (client v1.1.0); None answers 404 like an account without.
+        self.maxmet: list[dict[str, Any]] | None = None
 
     def __call__(self, request: Any, timeout: float) -> _Response:
         parsed = urlparse(request.full_url)
@@ -178,6 +180,8 @@ class FakePersonalApi:
             return _personal_heart_rate_zones()
         if path == "/wellness-service/wellness/bodyBattery/reports/daily":
             return [{"date": query["startDate"][0], "charged": 71}]
+        if path.startswith("/metrics-service/metrics/maxmet/daily/") and self.maxmet:
+            return self.maxmet
         if path.startswith("/weight-service/weight/range/"):
             return {
                 "dailyWeightSummaries": [
@@ -231,7 +235,6 @@ SDK_ONLY_METHODS = frozenset(
         "get_training_readiness",
         "get_training_readiness_range",
         "get_training_status",
-        "get_max_metrics_range",
         "get_cycling_ftp",
         "get_functional_threshold_power_range",
         "get_lactate_threshold",
@@ -470,6 +473,84 @@ class TransportRoutingTests(unittest.TestCase):
         )
         self.assertIsNotNone(GarminTransportClient(quiet, None).get_user_summary(DAY))
 
+    def test_the_daily_vo2max_comes_from_the_personal_api_with_the_sdk_as_fallback(
+        self,
+    ) -> None:
+        # #4765: client v1.1.0 serves it; the SDK answers only when Personal has none.
+        row = {"generic": {"calendarDate": DAY, "vo2MaxPreciseValue": 54.3}}
+        api, sdk = FakePersonalApi(), FakeSdk()
+        sdk.get_max_metrics_range = lambda *_args: [{"from": "sdk"}]  # type: ignore[attr-defined]
+        client = GarminTransportClient(_client(api), sdk)
+
+        api.maxmet = [row]
+        self.assertEqual(client.get_max_metrics_range(DAY, DAY), [row])
+        self.assertIn(
+            f"/metrics-service/metrics/maxmet/daily/{DAY}/{DAY}", api.data_paths()
+        )
+        # A 404 falls back to the SDK; without one the answer is empty.
+        api.maxmet = None
+        self.assertEqual(client.get_max_metrics_range(DAY, DAY), [{"from": "sdk"}])
+        self.assertEqual(
+            GarminTransportClient(_client(api), None).get_max_metrics_range(DAY, DAY),
+            [],
+        )
+        self.assertEqual(
+            GarminTransportClient(None, sdk).get_max_metrics_range(DAY, DAY),
+            [{"from": "sdk"}],
+        )
+
+    def test_personal_requests_keep_a_second_apart_and_the_ranges_stay_in_the_caps(
+        self,
+    ) -> None:
+        # #4765: Garmin publishes no rate; one request a second is our choice. The caps
+        # are the Personal API's per request (client guides); the app stays below them.
+        from backend.providers import garmin_personal
+        from backend.providers.garmin_personal import RequestPacer
+        from backend.sync.windows import split_date_windows
+
+        clock = [0.0]
+        slept: list[float] = []
+
+        def sleep(seconds: float) -> None:
+            slept.append(seconds)
+            clock[0] += seconds
+
+        pacer = RequestPacer(1.0, lambda: clock[0], sleep)
+        client = GarminPersonalClient(
+            SYNTHETIC_KEY, opener=FakePersonalApi(), pacer=pacer, clock=lambda: 1_000.0
+        )
+        client.get_user_summary(DAY)
+        client.get_heart_rates(DAY)
+        # The key exchange and three reads: every request after the first waits.
+        self.assertEqual(slept, [1.0, 1.0])
+        clock[0] += 5
+        client.get_user_summary(DAY)
+        self.assertEqual(slept, [1.0, 1.0])
+        self.assertEqual(garmin_personal.REQUEST_INTERVAL_SECONDS, 1.0)
+
+        caps = {
+            "sleep": (garmin_personal.SLEEP_RANGE_DAYS, 31),
+            "daily summaries": (garmin_personal.DAILY_SUMMARY_RANGE_DAYS, 31),
+            "body battery": (garmin_personal.BODY_BATTERY_RANGE_DAYS, 31),
+            "HRV": (garmin_personal.HRV_RANGE_DAYS, 365),
+            "weight": (garmin_personal.WEIGHT_RANGE_DAYS, 365),
+        }
+        for name, (used, published) in caps.items():
+            with self.subTest(range=name):
+                self.assertEqual(used, published)
+        windows = split_date_windows(
+            -1,
+            end_date=date(2026, 11, 3),
+            earliest_date=date(2000, 1, 1),
+            chunk_days=90,
+            all_days=-1,
+        )
+        self.assertTrue(all((end - start).days + 1 <= 90 for start, end in windows))
+        with self.assertRaises(ValueError):
+            client.get_hrv_data_range("2025-01-01", "2026-11-03")
+        with self.assertRaises(ValueError):
+            client.get_weigh_ins("2025-01-01", "2026-11-03")
+
     def test_heart_rate_zones_use_the_personal_api_when_a_key_exists(self) -> None:
         api = FakePersonalApi()
         sdk = FakeSdk()
@@ -563,10 +644,11 @@ class PersonalOnlyCollectionTests(unittest.TestCase):
         for absent in (
             "readiness",
             "race_predictions",
-            "max_metrics",
             "training_status",
         ):
             self.assertNotIn(absent, payload)
+        # The Personal API serves the VO2max; an account without it reads none.
+        self.assertEqual(payload["max_metrics"], [])
 
     def test_activity_detail_without_the_sdk_is_complete_with_its_details(self) -> None:
         client = GarminTransportClient(_client(FakePersonalApi()), None)

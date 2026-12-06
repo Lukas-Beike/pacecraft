@@ -4,6 +4,7 @@ import unittest
 from datetime import date
 
 from backend.providers.garmin import (
+    AFTER_NIGHT,
     GarminCollectionOptions,
     _collect_daily_stats,
     _dated_max_metrics,
@@ -377,6 +378,78 @@ class GarminHistoricMetricCollectorTests(unittest.TestCase):
             run(due=True, known=None, hold=lambda: "until"),
             [],
         )
+
+    def test_the_days_sdk_read_waits_for_tonights_night(self):
+        # #4765: readiness and training status exist only once the night is synced.
+        calls: list[str] = []
+        night = {
+            "calendarDate": TODAY.isoformat(),
+            "dailySleepDTO": {
+                "calendarDate": TODAY.isoformat(),
+                "sleepTimeSeconds": 25_000,
+            },
+        }
+
+        class Client:
+            def __init__(self, sleep):
+                self.sleep = sleep
+
+            def get_activities_by_date(self, *_args):
+                return []
+
+            def get_sleep_daily(self, *_args):
+                return self.sleep
+
+            def get_hrv_data_range(self, *_args):
+                return []
+
+            def get_user_summary(self, _day):
+                return {}
+
+            def get_heart_rates(self, _day):
+                return {}
+
+            def get_training_readiness(self, _day):
+                calls.append("readiness")
+                return {}
+
+        def run(sleep, mode):
+            calls.clear()
+            result = collect_garmin_data(
+                Client(sleep),
+                [(TODAY, TODAY)],
+                start=TODAY,
+                today=TODAY,
+                synced_at="sync",
+                external_call=lambda _service, _op, fn, _details: fn(),
+                redact=lambda _value: "redacted",
+                options=GarminCollectionOptions(
+                    include_daily_metrics=mode, include_historic_metrics=False
+                ),
+            )
+            return result["provider_sync"]
+
+        waiting = run([], AFTER_NIGHT)
+        self.assertEqual(calls, [])
+        # The window was reconciled, the SDK reads stay due.
+        self.assertEqual(waiting["daily_metrics_on"], TODAY.isoformat())
+        self.assertNotIn("sdk_read_on", waiting)
+        self.assertIn("readiness", waiting["skipped_sources"])
+
+        read = run([night], AFTER_NIGHT)
+        self.assertEqual(calls, ["readiness"])
+        self.assertEqual(read["sdk_read_on"], TODAY.isoformat())
+        # An earlier night is not tonight's.
+        old = {
+            **night,
+            "dailySleepDTO": {**night["dailySleepDTO"], "calendarDate": "2026-10-04"},
+            "calendarDate": "2026-10-04",
+        }
+        run([old], AFTER_NIGHT)
+        self.assertEqual(calls, [])
+        # From 11:00 the service passes True: no waiting.
+        run([], True)
+        self.assertEqual(calls, ["readiness"])
 
     def test_failed_daily_metric_is_marked_for_retry(self):
         _calls, provider_sync = self.daily_metric_collection(
