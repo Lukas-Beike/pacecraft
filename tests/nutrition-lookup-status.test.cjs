@@ -126,6 +126,34 @@ test("the time field shows only for a new meal (#4741)", () => {
   }
 });
 
+test("the time is prefilled with now only for a meal of today; a queued entry shows its stored time (#4741)", async () => {
+  const nodes = {};
+  const node = (selector) => (nodes[selector] ||= { value: "", textContent: "", hidden: false, closest: () => ({ hidden: false }), replaceChildren() {}, append() {}, showModal() {} });
+  const day = { value: "2026-11-27" };
+  nodes["#nutritionDate"] = day;
+  const context = extractFunctions("nutrition.js", ["nutritionOutboxEdit", "nutritionProductForUse", "nutritionProductUseSequence", "NUTRITION_NEW_MEALS", "useNutritionProduct"], {
+    document: { querySelector: node, querySelectorAll: () => [] },
+    state: { sessionGeneration: 1 },
+    todayIso: () => "2026-11-27",
+    nutritionClockNow: () => "07:00",
+    nutritionProductUnit: () => "g",
+    renderNutritionProductUseSizes: () => 100,
+    setSaving() {},
+    syncNutritionProductUseTime() {},
+    h: () => ({}),
+    api: async () => ({ entries: [] }),
+    nutritionMealTitle: () => "",
+  });
+  const time = () => nodes["#nutritionProductUseTime"].value;
+  await context.useNutritionProduct({ name: "Skyr" });
+  assert.equal(time(), "07:00");
+  day.value = "2026-11-26";
+  await context.useNutritionProduct({ name: "Skyr" });
+  assert.equal(time(), "");
+  await context.useNutritionProduct({ name: "Skyr" }, { payload: { meal_time: "06:20", amount: 50 } });
+  assert.equal(time(), "06:20");
+});
+
 test("the prefilled time reads HH:MM in the profile's time zone (#4741)", () => {
   const { nutritionClockNow } = extractFunctions("nutrition.js", ["nutritionClockNow"], { state: { data: { profile: { timezone: "Europe/Berlin" } } } });
   assert.match(nutritionClockNow(), /^\d{2}:\d{2}$/);

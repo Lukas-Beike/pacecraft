@@ -1304,8 +1304,9 @@ async function useNutritionProduct(product, edit = null) {
   // A queued meal keeps its stored type: no choice of a new or an existing meal, no Coach draft.
   select.closest("label").hidden = Boolean(edit);
   document.querySelector("#nutritionProductUseCoach").hidden = Boolean(edit);
-  // A new meal takes the time now; a queued meal keeps its stored one (none stored: the server's default).
-  document.querySelector("#nutritionProductUseTime").value = edit ? edit.payload.meal_time || "" : nutritionClockNow();
+  // A new meal of today takes the time now, one of another day none (the server's type default); a queued meal keeps its stored one.
+  const diaryDay = document.querySelector("#nutritionDate").value || todayIso();
+  document.querySelector("#nutritionProductUseTime").value = edit ? edit.payload.meal_time || "" : diaryDay === todayIso() ? nutritionClockNow() : "";
   syncNutritionProductUseTime();
   if (edit) {
     amount.value = edit.payload.amount;
