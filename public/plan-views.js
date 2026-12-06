@@ -3861,7 +3861,6 @@ function libraryDescriptionText(text) {
   return String(text || "").split("\n").map((line) => (/^\s*-/.test(line) ? libraryStepLine(line) : libraryHeaderLine(line))).join("\n");
 }
 
-// `archivedFresh`: the archived list was just read; every other render of that view reads it again.
 // The next page of the library, 100 entries at a time.
 function appendLibraryPageButton(root) {
   const cursor = state.data?.library_next_cursor;
@@ -3882,6 +3881,7 @@ function appendLibraryPageButton(root) {
   root.append(button);
 }
 
+// `archivedFresh`: the archived list was just read; every other render of that view reads it again.
 function renderLibrary(workouts, archivedFresh = false) {
   const root = $("#library");
   if (!root) return;
