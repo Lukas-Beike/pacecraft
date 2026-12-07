@@ -187,6 +187,25 @@ class DailyTrainingHistoryTests(unittest.TestCase):
         self.assertEqual(self.counts()["daily_training_added_days"], 2)
         self.assertEqual(self.service.daily_training_batch()[0], batch[2])
 
+    def test_a_run_without_an_sdk_reads_no_day_and_keeps_the_cursor(self) -> None:
+        # #4787: a lazy transport that never logged in serves neither read; no
+        # unread day may count as read.
+        batch = self.service.daily_training_batch()
+
+        class _NoSdk(_Client):
+            def __getattribute__(self, name: str) -> Any:
+                if name in (
+                    "get_daily_training_status",
+                    "get_training_four_week_load_balance",
+                ):
+                    raise AttributeError(name)
+                return super().__getattribute__(name)
+
+        self.sync(_NoSdk(), batch)
+
+        self.assertEqual(self.counts()["daily_training_added_days"], 0)
+        self.assertEqual(self.service.daily_training_batch(), batch)
+
     def test_the_reread_finishes_at_its_floor(self) -> None:
         for _ in range(14):
             batch = self.service.daily_training_batch()

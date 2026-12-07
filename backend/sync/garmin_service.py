@@ -437,10 +437,12 @@ class GarminRemoteReader:
         return payload, windows
 
     def _sdk_unavailable(self, client: Any) -> bool:
-        """Whether an SDK login is set up but this run's client has no SDK."""
+        """Whether an SDK login is set up but its attempt left this run's client
+        without an SDK (a login no read asked for is no failed login)."""
         return (
             isinstance(client, GarminTransportClient)
             and client.sdk is None
+            and not client.sdk_login_pending
             and self._sdk_configured()
         )
 
@@ -535,7 +537,10 @@ class GarminRemoteReader:
         if not self.configured():
             raise AppError(503, GARMIN_NOT_CONFIGURED_MESSAGE, reason="not_configured")
         call_external = self._external_call(None)
-        client, login_argument = self._authenticated_client(call_external)
+        # Both sources are Personal API families: with a key, no SDK login (#4787).
+        client, login_argument = self._authenticated_client(
+            call_external, personal_only=True
+        )
         try:
             try:
                 return garmin_adapter.fetch_targeted_nutrition(
@@ -749,25 +754,30 @@ class GarminRemoteReader:
                     personal,
                     None,
                     self._on_call,
-                    sdk_login=lambda: self._login_sdk(call_external, personal),
+                    sdk_login=lambda: self._login_sdk(
+                        call_external, personal, login_argument
+                    ),
                 ),
                 login_argument,
             )
         return (
             GarminTransportClient(
                 personal,
-                self._login_sdk(call_external, personal),
+                self._login_sdk(call_external, personal, login_argument),
                 self._on_call,
             ),
             login_argument,
         )
 
     def _login_sdk(
-        self, call_external: ExternalCall, personal: GarminPersonalClient | None
+        self,
+        call_external: ExternalCall,
+        personal: GarminPersonalClient | None,
+        login_argument: str,
     ) -> Any | None:
         """The logged-in SDK, or None when only the Personal API serves the run (a
-        failed login or a pending MFA); without a Personal API key those raise."""
-        login_argument = _garmin_login_argument(self._config, self._garmin_tokens)
+        failed login or a pending MFA); without a Personal API key those raise.
+        ``login_argument`` is the token blob the run's write-back compares."""
         try:
             sdk, mfa_status = garmin_adapter.authenticate_client(
                 self._client_factory,

@@ -940,11 +940,19 @@ class RemoteReaderTransportTests(unittest.TestCase):
 
         self.assertIsNone(client.sdk)
         factory.create.assert_not_called()
-        self.assertTrue(reader._sdk_unavailable(client))
+        # A login nothing asked for is no failed login (no retry state is set).
+        self.assertTrue(client.sdk_login_pending)
+        self.assertFalse(reader._sdk_unavailable(client))
         client.ensure_sdk()
         client.ensure_sdk()
+        self.assertFalse(client.sdk_login_pending)
         self.assertIs(client.sdk, factory.create.return_value)
         factory.create.assert_called_once()
+        # A login that was tried and left no SDK is one.
+        with mock.patch.object(reader, "_login_sdk", return_value=None):
+            failed, _argument = reader._authenticated_client(_external_call, lazy=True)
+            failed.ensure_sdk()
+        self.assertTrue(reader._sdk_unavailable(failed))
         # An eager client (activity details, writes) logs in at once, as before.
         factory.create.reset_mock()
         eager, _argument = reader._authenticated_client(_external_call)

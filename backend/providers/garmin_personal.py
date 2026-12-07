@@ -666,6 +666,11 @@ class GarminTransportClient:
         # costs requests) runs only when a read needs the SDK (#4787).
         self._sdk_login = sdk_login
 
+    @property
+    def sdk_login_pending(self) -> bool:
+        """Whether the lazy SDK login was never asked for in this run."""
+        return self._sdk_login is not None
+
     def ensure_sdk(self) -> None:
         """Log the SDK in now, once, when this transport was made without it."""
         login, self._sdk_login = self._sdk_login, None

@@ -1526,14 +1526,16 @@ def _read_daily_training_days(
 
     Each answer is stored as one history element with its ``calendarDate``. The
     first failed call ends the batch; the days read before it count. Returns
-    ``daily_training_read`` (the days read and whether a call failed).
+    ``daily_training_read`` (the days read and whether a call failed). A client
+    that serves neither source (no SDK this run) reads no day, so no day counts.
     """
-    if not days:
-        return {}
     calls = (
         ("daily_training_status", "get_daily_training_status"),
         ("training_load_balance", "get_training_four_week_load_balance"),
     )
+    served = any(callable(getattr(client, method, None)) for _, method in calls)
+    if not days or not served:
+        return {}
     done: list[str] = []
     failed = False
     for day in days:
@@ -2159,9 +2161,9 @@ def collect_garmin_data(
             read,
             sdk_allowed,
         )
-    # A run that does not read the SDK-only sources reads no day (#4787).
-    daily_days = collection_options.daily_training_days if read_daily else ()
-    daily_read = _read_daily_training_days(client, payload, daily_days, read)
+    daily_read = _read_daily_training_days(
+        client, payload, collection_options.daily_training_days, read
+    )
     provider_sync: dict[str, Any] = {
         "pagination": pagination,
         **weight_window,
