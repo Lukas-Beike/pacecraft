@@ -20,6 +20,7 @@ from backend.canonical.garmin_payload import ACTIVITY_RATINGS_SECTION
 from backend.canonical.section_items import answer_days, record_day
 from backend.canonical.vocabulary import GARMIN_ID
 from backend.providers.garmin_capability import (
+    NOT_FOUND,
     RATE_LIMITED,
     GarminRateLimitSkipped,
     RateLimitGate,
@@ -1845,7 +1846,8 @@ SDK_PARTS: Final[dict[str, tuple[str, str, Callable[[str, Any], Any]]]] = {
         "activity_stamina_zones",
         "get_activity_stamina_time_in_zones",
         lambda activity_id, method: {
-            metric: method(activity_id, metric) for metric in ("speed", "power")
+            metric: _answer_or_none(method, activity_id, metric)
+            for metric in ("speed", "power")
         },
     ),
     "connect_iq_fields": (
@@ -1859,6 +1861,17 @@ SDK_PARTS: Final[dict[str, tuple[str, str, Callable[[str, Any], Any]]]] = {
 OPTIONAL_PARTS: Final = frozenset(
     {"activity_workouts", *(capability for capability, *_rest in SDK_PARTS.values())}
 )
+
+
+def _answer_or_none(method: Callable[..., Any], *args: Any) -> Any:
+    """One metric's answer, or None when Garmin has none for the activity (404), so
+    the other metric's answer is kept and the part is not asked again."""
+    try:
+        return method(*args)
+    except Exception as exc:
+        if capability_failure_class(exc) == NOT_FOUND:
+            return None
+        raise
 
 
 def _without_optional_parts(payload: dict[str, Any], skipped: list[str]) -> list[str]:

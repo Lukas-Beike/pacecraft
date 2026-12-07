@@ -293,6 +293,17 @@ class GarminActivityDetailCollectTests(unittest.TestCase):
         self.assertEqual(payload["details"], {"source": "get_activity_details"})
         self.assertNotIn(SECRET, repr(payload))
 
+    def test_a_missing_stamina_metric_keeps_the_other_answer(self):
+        client = SdkPartsClient(failing={"stamina:power"}, missing=True)
+
+        payload = self._collect(client, sdk_parts=("stamina_zones",))
+
+        self.assertEqual(
+            payload["stamina_zones"],
+            {"speed": [{"gear": "stamina:speed"}], "power": None},
+        )
+        self.assertNotIn("errors", payload)
+
     def test_a_rate_limited_sdk_part_still_stops_the_fetch(self):
         client = SdkPartsClient(failing={"connect_iq_fields"}, limited=True)
 
@@ -311,17 +322,29 @@ class RateLimitedError(Exception):
     status = 429
 
 
+class NotFoundError(Exception):
+    status = 404
+
+
 class SdkPartsClient(FakeClient):
     """The three SDK-only activity reads of #4801 with synthetic answers."""
 
-    def __init__(self, failing: set[str] | None = None, limited: bool = False) -> None:
+    def __init__(
+        self,
+        failing: set[str] | None = None,
+        limited: bool = False,
+        missing: bool = False,
+    ) -> None:
         super().__init__(failing)
         self.limited = limited
+        self.missing = missing
 
     def _part(self, name: str, *args: Any) -> Any:
         self.calls.append((name, args, {}))
         if name in self.failing:
-            error = RateLimitedError if self.limited else RuntimeError
+            error: type[Exception] = RateLimitedError if self.limited else RuntimeError
+            if self.missing:
+                error = NotFoundError
             raise error(f"upstream {SECRET} rejected")
         return [{"gear": name}]
 

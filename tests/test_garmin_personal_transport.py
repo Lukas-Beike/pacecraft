@@ -49,6 +49,7 @@ from backend.providers.garmin_personal import (
     CountedWrites,
     GarminPersonalClient,
     GarminTransportClient,
+    RequestPacer,
     fit_from_archive,
     wrap_daily_sleep,
 )
@@ -491,6 +492,25 @@ class TransportRoutingTests(unittest.TestCase):
                 ("sdk", "get_training_readiness"),
             ],
         )
+
+        # An SDK read waits behind the Personal key's one-second pacer (#4801).
+        clock = [0.0]
+        slept: list[float] = []
+
+        def sleep(seconds: float) -> None:
+            slept.append(seconds)
+            clock[0] += seconds
+
+        paced = GarminPersonalClient(
+            SYNTHETIC_KEY,
+            opener=api,
+            pacer=RequestPacer(1.0, lambda: clock[0], sleep),
+            clock=lambda: 1_000.0,
+        )
+        paced_client = GarminTransportClient(paced, sdk, lambda *_args: None)
+        paced_client.get_training_readiness(DAY)
+        paced_client.get_training_readiness(DAY)
+        self.assertEqual(slept, [1.0])
 
         def failing(transport: str, name: str) -> None:
             raise RuntimeError("counter down")
