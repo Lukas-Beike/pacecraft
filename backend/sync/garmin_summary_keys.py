@@ -38,7 +38,7 @@ KINDS: Final = (
     MetricKind.DAYTIME_SPO2,
     MetricKind.DAYTIME_SPO2_LOWEST,
 )
-_KEY: Final = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,59}")
+_KEY: Final = re.compile(r"[A-Za-z]\w{0,59}", re.ASCII)
 _SAFE_PATH: Final = re.compile(f"[A-Za-z0-9_.]{{1,{MAX_PATH_LENGTH}}}")
 
 
