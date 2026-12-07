@@ -21,7 +21,7 @@ The client SHALL provide plan, analysis, nutrition and more navigation (Kalender
 - **WHEN** navigation would leave a dirty profile panel
 - **THEN** the athlete can cancel discarding edits and remain on that route; ordinary navigation does not silently drop the dirty form.
 
-#### Scenario: Return to Coach or today's plan
+#### Scenario: Plan overview opens at today's plan
 - **WHEN** the athlete opens the plan overview, the start view since the Coach tab is gone
 - **THEN** route-specific scroll restoration reveals the planned-today section according to the recorded navigation state.
 
@@ -217,7 +217,7 @@ Evidence: `public/provider-connections.js::saveProviderCredentials`, `public/pro
 ### Requirement: Settings preserve explicit choices and unsaved edits
 The client SHALL expose profile and operational settings and device appearance choices. Save controls SHALL reflect pending/error state and avoid claiming success without an accepted server response. No screen offers a model, thinking-level or speed choice.
 
-#### Scenario: Model capability changes
+#### Scenario: No model, thinking-level or service-tier choice
 - **WHEN** the athlete looks for a model, thinking-level or service-tier choice
 - **THEN** none is offered; the model settings, the usage section and the chat reset left with the in-app Coach (#4404).
 
@@ -290,7 +290,7 @@ The client SHALL present domain-provided planning, performance, activity, and eq
 - **WHEN** the athlete opens a planned unit whose workout has structured steps
 - **THEN** the pane lists one row per step with its zone colour mark, duration or distance, zone, and the target range right-aligned ("110–128 bpm", "≤ 109 bpm", pace in min/km) from the zones in effect on the unit's day; a step without a range shows none; the description keeps only its free text, and the stored workout text and its export stay unchanged.
 
-#### Scenario: Discuss a planned unit with the Coach
+#### Scenario: A planned unit has no hand-off to a Coach
 - **WHEN** the athlete opens a planned unit
 - **THEN** no button hands the unit to a Coach and no composer exists; a client over MCP reads the unit itself.
 
@@ -447,7 +447,7 @@ The calendar card of a completed session SHALL carry its single-session analysis
 - **WHEN** a run has stored running dynamics streams
 - **THEN** each available one is charted per second with the same name as its average in the value list and named in the data coverage, and the Coach's activity details carry only the averages.
 
-#### Scenario: Feedback and Coach actions
+#### Scenario: Feedback dialog of a completed session
 - **WHEN** the athlete taps "Feedback" on an opened completed session
 - **THEN** it opens the dialog with the session type, session RPE, deviation reason, notes and the confirm, split and delete actions; the card has no Coach action and no composer to fill.
 
