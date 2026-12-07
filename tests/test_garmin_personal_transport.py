@@ -16,6 +16,7 @@ from datetime import UTC, date, datetime
 from email.message import Message
 from pathlib import Path
 from typing import Any
+from unittest import mock
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
@@ -35,6 +36,7 @@ from backend.providers.garmin_personal import (
     PERSONAL_BASE_URL,
     PERSONAL_METHODS,
     TOKEN_PATH,
+    CountedWrites,
     GarminPersonalClient,
     GarminTransportClient,
     fit_from_archive,
@@ -108,6 +110,10 @@ class FakePersonalApi:
         self.tokens = iter(_token(f"t{index}") for index in range(1, 100))
         self.reject_bearer: set[str] = set()
         self.activities = [_activity()]
+        # Daily VO2max rows (client v1.1.0); None answers 404 like an account without.
+        self.maxmet: Any = None
+        # An HTTP status the workouts of an activity answer with (#4797).
+        self.workouts_error = 0
 
     def __call__(self, request: Any, timeout: float) -> _Response:
         parsed = urlparse(request.full_url)
@@ -145,6 +151,12 @@ class FakePersonalApi:
                     "minHR": 97,
                 },
             }
+        if path == "/activity-service/activity/900001/workouts":
+            if self.workouts_error:
+                raise HTTPError(
+                    path, self.workouts_error, "Error", Message(), io.BytesIO()
+                )
+            return [{"workoutId": 77, "workoutName": "Synthetic tempo"}]
         if path.startswith("/activity-service/activity/") and path.endswith("/details"):
             return {
                 "activityId": 900001,
@@ -178,6 +190,8 @@ class FakePersonalApi:
             return _personal_heart_rate_zones()
         if path == "/wellness-service/wellness/bodyBattery/reports/daily":
             return [{"date": query["startDate"][0], "charged": 71}]
+        if path.startswith("/metrics-service/metrics/maxmet/daily/") and self.maxmet:
+            return self.maxmet
         if path.startswith("/weight-service/weight/range/"):
             return {
                 "dailyWeightSummaries": [
@@ -231,7 +245,6 @@ SDK_ONLY_METHODS = frozenset(
         "get_training_readiness",
         "get_training_readiness_range",
         "get_training_status",
-        "get_max_metrics_range",
         "get_cycling_ftp",
         "get_functional_threshold_power_range",
         "get_lactate_threshold",
@@ -470,6 +483,142 @@ class TransportRoutingTests(unittest.TestCase):
         )
         self.assertIsNotNone(GarminTransportClient(quiet, None).get_user_summary(DAY))
 
+    def test_every_write_of_a_write_session_is_counted_under_writes(self) -> None:
+        # #4787: the workout and body pushes count per method, not as reads.
+        calls: list[tuple[str, str]] = []
+        sdk = mock.Mock()
+        sdk.upload_workout.return_value = {"workoutId": 1}
+        counted = CountedWrites(
+            sdk, lambda transport, name: calls.append((transport, name))
+        )
+
+        self.assertEqual(counted.upload_workout({"x": 1}), {"workoutId": 1})
+        counted.delete_workout(1)
+        counted.get_workout_by_id(1)  # a read in a write session stays a read
+        sdk.client = "not callable, not counted"
+        self.assertEqual(counted.client, "not callable, not counted")
+
+        self.assertEqual(
+            calls,
+            [
+                ("sdk_write", "upload_workout"),
+                ("sdk_write", "delete_workout"),
+                ("sdk", "get_workout_by_id"),
+            ],
+        )
+        sdk.delete_workout.assert_called_once_with(1)
+
+    def test_the_daily_vo2max_comes_from_the_personal_api_with_the_sdk_as_fallback(
+        self,
+    ) -> None:
+        # #4765: client v1.1.0 serves it; the SDK answers only when Personal has none.
+        from backend.providers.garmin_personal import NOT_SERVED
+
+        self.addCleanup(NOT_SERVED.clear)
+        row = {"generic": {"calendarDate": DAY, "vo2MaxPreciseValue": 54.3}}
+        api, sdk = FakePersonalApi(), FakeSdk()
+        sdk.get_max_metrics_range = lambda *_args: [{"from": "sdk"}]  # type: ignore[attr-defined]
+        client = GarminTransportClient(_client(api), sdk)
+
+        api.maxmet = [row]
+        self.assertEqual(client.get_max_metrics_range(DAY, DAY), [row])
+        self.assertIn(
+            f"/metrics-service/metrics/maxmet/daily/{DAY}/{DAY}", api.data_paths()
+        )
+        # A 404, an empty or another answer falls back to the SDK ...
+        answers: list[Any] = [None, [], {"data": []}, ["not a row"]]
+        for answer in answers:
+            with self.subTest(answer=answer):
+                api.maxmet = answer
+                NOT_SERVED.clear()
+                self.assertEqual(
+                    client.get_max_metrics_range(DAY, DAY), [{"from": "sdk"}]
+                )
+        # ... and once known not to be served it is not asked again (no paced request).
+        api.maxmet = None
+        NOT_SERVED.clear()
+        client.get_max_metrics_range(DAY, DAY)
+        self.assertIn("get_max_metrics_range", NOT_SERVED)
+        asked = len(api.data_paths())
+        self.assertEqual(client.get_max_metrics_range(DAY, DAY), [{"from": "sdk"}])
+        self.assertEqual(len(api.data_paths()), asked)
+        NOT_SERVED.clear()
+        # ... a rate limit does not (the ladder handles it) ...
+        api.maxmet = [row]
+        limited = provider_http.ProviderHTTPError("garmin", "rate_limited", 429)
+        with (
+            mock.patch.object(
+                client.personal, "get_max_metrics_range", side_effect=limited
+            ),
+            self.assertRaises(provider_http.ProviderHTTPError),
+        ):
+            client.get_max_metrics_range(DAY, DAY)
+        # ... and without an SDK "not served" raises once, then the method is absent,
+        # so a read never mistakes it for "no rows" (a refresh would prune the stored).
+        api.maxmet = None
+        NOT_SERVED.clear()
+        personal_only = GarminTransportClient(_client(api), None)
+        with self.assertRaises(provider_http.ProviderHTTPError):
+            personal_only.get_max_metrics_range(DAY, DAY)
+        self.assertIsNone(getattr(personal_only, "get_max_metrics_range", None))
+        self.assertIsNotNone(getattr(client, "get_max_metrics_range", None))
+        self.assertEqual(
+            GarminTransportClient(None, sdk).get_max_metrics_range(DAY, DAY),
+            [{"from": "sdk"}],
+        )
+
+    def test_personal_requests_keep_a_second_apart_and_the_ranges_stay_in_the_caps(
+        self,
+    ) -> None:
+        # #4765: Garmin publishes no rate; one request a second is our choice. The caps
+        # are the Personal API's per request (client guides); the app stays below them.
+        from backend.providers import garmin_personal
+        from backend.providers.garmin_personal import RequestPacer
+        from backend.sync.windows import split_date_windows
+
+        clock = [0.0]
+        slept: list[float] = []
+
+        def sleep(seconds: float) -> None:
+            slept.append(seconds)
+            clock[0] += seconds
+
+        pacer = RequestPacer(1.0, lambda: clock[0], sleep)
+        client = GarminPersonalClient(
+            SYNTHETIC_KEY, opener=FakePersonalApi(), pacer=pacer, clock=lambda: 1_000.0
+        )
+        client.get_user_summary(DAY)
+        client.get_heart_rates(DAY)
+        # The key exchange and three reads: every request after the first waits.
+        self.assertEqual(slept, [1.0, 1.0])
+        clock[0] += 5
+        client.get_user_summary(DAY)
+        self.assertEqual(slept, [1.0, 1.0])
+        self.assertEqual(garmin_personal.REQUEST_INTERVAL_SECONDS, 1.0)
+
+        caps = {
+            "sleep": (garmin_personal.SLEEP_RANGE_DAYS, 31),
+            "daily summaries": (garmin_personal.DAILY_SUMMARY_RANGE_DAYS, 31),
+            "body battery": (garmin_personal.BODY_BATTERY_RANGE_DAYS, 31),
+            "HRV": (garmin_personal.HRV_RANGE_DAYS, 365),
+            "weight": (garmin_personal.WEIGHT_RANGE_DAYS, 365),
+        }
+        for name, (used, published) in caps.items():
+            with self.subTest(range=name):
+                self.assertEqual(used, published)
+        windows = split_date_windows(
+            -1,
+            end_date=date(2026, 11, 3),
+            earliest_date=date(2000, 1, 1),
+            chunk_days=90,
+            all_days=-1,
+        )
+        self.assertTrue(all((end - start).days + 1 <= 90 for start, end in windows))
+        with self.assertRaises(ValueError):
+            client.get_hrv_data_range("2025-01-01", "2026-11-03")
+        with self.assertRaises(ValueError):
+            client.get_weigh_ins("2025-01-01", "2026-11-03")
+
     def test_heart_rate_zones_use_the_personal_api_when_a_key_exists(self) -> None:
         api = FakePersonalApi()
         sdk = FakeSdk()
@@ -523,6 +672,10 @@ class PersonalOnlyCollectionTests(unittest.TestCase):
     def test_personal_key_alone_syncs_every_personal_family_without_errors(
         self,
     ) -> None:
+        from backend.providers.garmin_personal import NOT_SERVED
+
+        NOT_SERVED.clear()
+        self.addCleanup(NOT_SERVED.clear)
         api = FakePersonalApi()
         client = GarminTransportClient(_client(api), None)
         day = date.fromisoformat(DAY)
@@ -538,7 +691,12 @@ class PersonalOnlyCollectionTests(unittest.TestCase):
             options=GarminCollectionOptions(),
         )
 
-        self.assertEqual(payload["errors"], [])
+        # A Personal API without the VO2max endpoint answers 404 once; the source is
+        # then absent (never an empty answer that a refresh would prune with).
+        self.assertEqual(
+            [error["source"] for error in payload["errors"]], ["max_metrics"]
+        )
+        self.assertNotIn("max_metrics", payload)
         self.assertEqual([row["activityId"] for row in payload["activities"]], [900001])
         self.assertEqual(
             payload["activity_ratings"],
@@ -563,7 +721,6 @@ class PersonalOnlyCollectionTests(unittest.TestCase):
         for absent in (
             "readiness",
             "race_predictions",
-            "max_metrics",
             "training_status",
         ):
             self.assertNotIn(absent, payload)
@@ -572,11 +729,27 @@ class PersonalOnlyCollectionTests(unittest.TestCase):
         client = GarminTransportClient(_client(FakePersonalApi()), None)
 
         detail = collect_garmin_activity_detail(
-            client, "900001", external_call=_external_call, redact=str
+            client, "900001", external_call=_external_call, redact=str, workouts=True
         )
 
-        self.assertEqual(set(detail), {"activity_id", "details", "fit"})
+        self.assertEqual(set(detail), {"activity_id", "details", "workouts", "fit"})
         self.assertEqual(detail["fit"], _FIT)
+        # The workouts the activity ran (#4797); a 404 answers None, never an error.
+        self.assertEqual(
+            detail["workouts"], [{"workoutId": 77, "workoutName": "Synthetic tempo"}]
+        )
+        self.assertIsNone(_client(FakePersonalApi()).get_activity_workouts("900002"))
+        # Another failure of the optional workouts is no answer, never incomplete.
+        failing = FakePersonalApi()
+        failing.workouts_error = 500
+        detail = collect_garmin_activity_detail(
+            GarminTransportClient(_client(failing), None),
+            "900001",
+            external_call=_external_call,
+            redact=str,
+            workouts=True,
+        )
+        self.assertEqual(set(detail), {"activity_id", "details", "fit"})
 
     def test_activity_detail_with_only_the_sdk_reads_no_fit(self) -> None:
         sdk = FakeSdk()
@@ -684,8 +857,6 @@ class RemoteReaderTransportTests(unittest.TestCase):
         from backend.sync.garmin_service import GarminRemoteReader
 
         settings: dict[str, Any] = {
-            "openai_base_url": "",
-            "openai_model": "",
             "intervals_athlete_id": "",
             "data_retention_days": 30,
             "garmin_email": "athlete@example.invalid",
@@ -761,6 +932,62 @@ class RemoteReaderTransportTests(unittest.TestCase):
         factory.create.assert_not_called()
         # No SDK is set up, so none is missing.
         self.assertFalse(reader._sdk_unavailable(client))
+
+    def test_the_sdk_login_with_stored_tokens_makes_two_garmin_requests(self) -> None:
+        # #4787, recorded against the pinned garminconnect: even with tokens at hand
+        # login() reads the social profile and the user settings from Garmin.
+        from garminconnect import Garmin
+
+        sdk = Garmin("a@example.invalid", "synthetic", return_on_mfa=True)
+        paths: list[str] = []
+
+        def connectapi(path: str, **_kwargs: Any) -> dict[str, Any]:
+            paths.append(path)
+            if "socialProfile" in path:
+                return {"displayName": "x", "fullName": "y", "profileId": 1}
+            return {"userData": {"measurementSystem": "metric"}}
+
+        with (
+            mock.patch.object(sdk.client, "loads"),
+            mock.patch.object(sdk.client, "di_refresh_token", None),
+            mock.patch.object(sdk.client, "connectapi", connectapi),
+        ):
+            self.assertEqual(sdk.login('{"synthetic": true}'), (None, None))
+        self.assertEqual(
+            paths,
+            [
+                "/userprofile-service/socialProfile",
+                "/userprofile-service/userprofile/user-settings",
+            ],
+        )
+
+    def test_the_sdk_logs_in_only_when_a_read_needs_it(self) -> None:
+        # #4787: a lazy transport connects once, on ensure_sdk.
+        factory = self._factory(lambda _argument: (None, None))
+        reader = self._reader(factory)
+
+        client, _argument = reader._authenticated_client(_external_call, lazy=True)
+
+        self.assertIsNone(client.sdk)
+        factory.create.assert_not_called()
+        # A login nothing asked for is no failed login (no retry state is set).
+        self.assertTrue(client.sdk_login_pending)
+        self.assertFalse(reader._sdk_unavailable(client))
+        client.ensure_sdk()
+        client.ensure_sdk()
+        self.assertFalse(client.sdk_login_pending)
+        self.assertIs(client.sdk, factory.create.return_value)
+        factory.create.assert_called_once()
+        # A login that was tried and left no SDK is one.
+        with mock.patch.object(reader, "_login_sdk", return_value=None):
+            failed, _argument = reader._authenticated_client(_external_call, lazy=True)
+            failed.ensure_sdk()
+        self.assertTrue(reader._sdk_unavailable(failed))
+        # An eager client (activity details, writes) logs in at once, as before.
+        factory.create.reset_mock()
+        eager, _argument = reader._authenticated_client(_external_call)
+        self.assertIsNotNone(eager.sdk)
+        factory.create.assert_called_once()
 
 
 class FitCapabilityTests(unittest.TestCase):

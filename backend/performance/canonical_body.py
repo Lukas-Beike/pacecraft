@@ -23,6 +23,7 @@ from backend.athlete.profile import profile_body_fat_history, stored_profile_jso
 from backend.athlete.skinfolds import read_measurements
 from backend.canonical.ordering import observation_order
 from backend.canonical.records import Observation
+from backend.canonical.validation import METRIC_BOUNDS
 from backend.canonical.vocabulary import MetricKind, ProviderId
 from backend.runtime.ports import ObservationReader
 
@@ -49,6 +50,19 @@ class CanonicalBodyInputs:
     entered_weight_kg: Mapping[date, float] = MappingProxyType({})
     entered_body_fat_pct: Mapping[date, float] = MappingProxyType({})
     skinfold_body_fat_pct: Mapping[date, float] = MappingProxyType({})
+    # The newest Garmin value and its day of each body-composition kind (#4799).
+    garmin_composition: Mapping[MetricKind, tuple[date, float]] = MappingProxyType({})
+
+
+COMPOSITION_KINDS = (
+    MetricKind.MUSCLE_MASS,
+    MetricKind.BONE_MASS,
+    MetricKind.BODY_WATER,
+    MetricKind.VISCERAL_FAT,
+    MetricKind.METABOLIC_AGE,
+    MetricKind.PHYSIQUE_RATING,
+    MetricKind.BMI,
+)
 
 
 EMPTY_BODY_INPUTS = CanonicalBodyInputs(
@@ -86,7 +100,18 @@ def read_body_inputs(
         else {}
     )
     entered_fat = _daily(body_fat, None, today, BODY_FAT_BOUNDS)
+    composition: dict[MetricKind, tuple[date, float]] = {}
+    for kind in COMPOSITION_KINDS:
+        found = _daily(
+            reader.observations(db, kind, start=since, end=today),
+            ProviderId.GARMIN,
+            today,
+            METRIC_BOUNDS[kind],
+        )
+        if found:
+            composition[kind] = (max(found), found[max(found)])
     return CanonicalBodyInputs(
+        garmin_composition=composition,
         garmin_weight_kg=_daily(weights, ProviderId.GARMIN, today, WEIGHT_BOUNDS),
         garmin_body_fat_pct=_daily(body_fat, ProviderId.GARMIN, today, BODY_FAT_BOUNDS),
         entered_weight_kg=_daily(weights, None, today, WEIGHT_BOUNDS),

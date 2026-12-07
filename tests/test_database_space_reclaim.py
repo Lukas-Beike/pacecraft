@@ -113,7 +113,6 @@ def _delete_service(
     manager: DatabaseManager, logger: Any | None = None
 ) -> PrivacyDeleteService:
     planning = Mock()
-    openai = Mock()
     return PrivacyDeleteService(
         PrivacyDeleteDependencies(
             database_manager=manager,
@@ -121,7 +120,6 @@ def _delete_service(
             maintenance_gate=MaintenanceGate(),
             profile_mutation_coordinator=threading.RLock(),
             planning_revision_service=planning,
-            openai_client=openai,
             logger=logger or Mock(),
             diagnostics_suspended=nullcontext,
         )

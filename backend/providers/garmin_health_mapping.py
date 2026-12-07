@@ -14,8 +14,9 @@ Mapped sections and their canonical kinds:
   MEAN) and SLEEPING_HR (``avgHeartRate``, MEAN), each with the ``overnight``
   window. Fields are read from the record, else from its ``dailySleepDTO``, so the
   SDK element and the wrapped flat Personal API ``dailySleep`` map alike. Garmin's
-  whole-day pulse-ox and respiration summaries cover another window and are not
-  mapped (athlete decision 2026-11-06). A 0 night value means "not measured" and
+  whole-day pulse-ox and respiration summaries cover another window and never
+  share these night kinds (athlete decision 2026-11-06); the daily summary's
+  pulse ox has its own daytime kinds. A 0 night value means "not measured" and
   is skipped without an issue.
 * ``hrv``: HRV_RMSSD from the last-night average, with method ``rmssd``,
   aggregation MEAN and the ``overnight`` window. Garmin reports no device,
@@ -53,11 +54,22 @@ Mapped sections and their canonical kinds:
   are searched with the legacy reader's depth, visit and list limits; each item of
   a reading or daily-summary list gets its own visit budget. The range answer's
   ``totalAverage``, ``previousDateWeight`` and ``nextDateWeight`` are no weigh-ins.
+  A weigh-in that yields a WEIGHT also yields the present, non-zero ``bodyWater`` (%),
+  ``boneMass`` and ``muscleMass`` (kg, in the weight's unit), ``visceralFat`` and
+  ``physiqueRating`` (Garmin's ratings), ``metabolicAge`` (years) and ``bmi`` (kg/m2)
+  as BODY_WATER, BONE_MASS, MUSCLE_MASS, VISCERAL_FAT, PHYSIQUE_RATING, METABOLIC_AGE
+  and BMI, on the weight's day and instant, with source record ids
+  ``<kind>:<day>:<index>`` (#4799).
 * ``daily_stats``: STEPS, FLOORS, DAILY_ENERGY_TOTAL, DAILY_ENERGY_ACTIVE and
   DAILY_ENERGY_RESTING (kcal, a provider total, never estimated when absent), with
   the aliases of ``backend.providers.garmin_fields``, and STRESS, Garmin's daily mean
   physiological stress on its 0 to 100 scale from ``averageStressLevel`` (the range
-  endpoint's ``stress.avgLevel`` when no flat value is present).
+  endpoint's ``stress.avgLevel`` when no flat value is present). Its hydration
+  (HYDRATION_INTAKE, HYDRATION_GOAL, SWEAT_LOSS, HYDRATION_ACTIVITY_INTAKE in ml),
+  intensity-minute (INTENSITY_MINUTES_MODERATE, _VIGOROUS, _GOAL in min) and whole-day
+  pulse-ox blocks (DAYTIME_SPO2 mean and DAYTIME_SPO2_LOWEST, window ``daytime``) map
+  from the SDK's flat names or the range endpoint's nested ones (#4798); they are
+  never the night SPO2 kinds. A 0 or null is "not measured". ``jetLag`` is not mapped.
 * ``body_battery``: BODY_BATTERY_CHARGED and BODY_BATTERY_DRAINED as daily totals,
   and each ``[timestamp, level]`` of ``bodyBatteryValuesArray`` as a BODY_BATTERY
   sample dated by its own instant in the athlete's zone.
@@ -184,6 +196,8 @@ from backend.providers.garmin_fields import (
     GARMIN_ACTIVE_KCAL_ALIASES,
     GARMIN_BODY_FAT_ALIASES,
     GARMIN_DATE_ALIASES,
+    GARMIN_DAYTIME_SPO2_ALIASES,
+    GARMIN_DAYTIME_SPO2_LOWEST_ALIASES,
     GARMIN_ENDURANCE_SCORE_ALIASES,
     GARMIN_ENDURANCE_WRAPPER_KEYS,
     GARMIN_FLOORS_ALIASES,
@@ -192,6 +206,11 @@ from backend.providers.garmin_fields import (
     GARMIN_FTP_RANGE_VALUE,
     GARMIN_HRV_LAST_NIGHT_ALIASES,
     GARMIN_HRV_WEEKLY_ALIASES,
+    GARMIN_HYDRATION_ACTIVITY_ALIASES,
+    GARMIN_HYDRATION_GOAL_ALIASES,
+    GARMIN_HYDRATION_INTAKE_ALIASES,
+    GARMIN_INTENSITY_GOAL_ALIASES,
+    GARMIN_MODERATE_MINUTES_ALIASES,
     GARMIN_RACE_DISTANCE_ALIASES,
     GARMIN_RACE_TIME_ALIASES,
     GARMIN_READINESS_ALIASES,
@@ -200,7 +219,9 @@ from backend.providers.garmin_fields import (
     GARMIN_SLEEP_DURATION_ALIASES,
     GARMIN_SLEEP_SCORE_ALIASES,
     GARMIN_STEPS_ALIASES,
+    GARMIN_SWEAT_LOSS_ALIASES,
     GARMIN_TOTAL_KCAL_ALIASES,
+    GARMIN_VIGOROUS_MINUTES_ALIASES,
     GARMIN_VO2MAX_ALIASES,
     GARMIN_WEIGHT_UNIT_ALIASES,
     GARMIN_WELLNESS_END_MINUTE,
@@ -261,7 +282,11 @@ from backend.providers.garmin_weight_walk import (
 # stored weight envelope gets its own walk budget, so older weigh-ins are kept.
 # Version 28: the per-day history of the daily training status and the load
 # balance maps each day's answer as its base section (#3729).
-MAPPER_VERSION: Final = 28
+# Version 29: a weigh-in also maps its body water, bone and muscle mass, visceral
+# fat, metabolic age, physique rating and BMI (#4799).
+# Version 30: a day summary also maps its hydration, intensity-minute and
+# whole-day pulse-ox blocks (#4798).
+MAPPER_VERSION: Final = 30
 GARMIN_LABEL: Final = "Garmin Connect"
 
 _DATE_FIELD: Final = "calendarDate"
@@ -278,7 +303,16 @@ _KG_PER_POUND: Final = 0.45359237
 _GRAM_UNITS: Final = frozenset({"gram", "grams", "g"})
 _KILOGRAM_UNITS: Final = frozenset({"kilogram", "kilograms", "kg"})
 _WEIGHT: Final = "weight"
-_BODY_FAT_RECORD: Final = "body_fat"
+# A weigh-in's other measures by their key; a mass key follows the weight's unit (#4799).
+_COMPOSITION_KEYS: Final = (
+    ("bodyWater", MetricKind.BODY_WATER, False),
+    ("boneMass", MetricKind.BONE_MASS, True),
+    ("muscleMass", MetricKind.MUSCLE_MASS, True),
+    ("visceralFat", MetricKind.VISCERAL_FAT, False),
+    ("metabolicAge", MetricKind.METABOLIC_AGE, False),
+    ("physiqueRating", MetricKind.PHYSIQUE_RATING, False),
+    ("bmi", MetricKind.BMI, False),
+)
 _WEIGHT_KEYS: Final = ("weightKg", "weight_kg", "weight")
 _WEIGHT_UNIT_KEYS: Final = GARMIN_WEIGHT_UNIT_ALIASES
 _WEIGHT_VALUE_KEYS: Final = ("weightKg", "weight_kg", "weight", "value")
@@ -317,6 +351,7 @@ _STRESS_ALIASES: Final = ("averageStressLevel",)
 # device, firmware and sensor are not reported with it, so they stay unknown.
 _HRV_CONTEXT: Final = MeasurementContext(window="overnight")
 _NIGHT_CONTEXT: Final = _HRV_CONTEXT
+_DAYTIME_CONTEXT: Final = MeasurementContext(window="daytime")
 # Night values whose 0 means "not measured" (pulse ox off, no recording).
 _UNSET_WHEN_ZERO: Final = frozenset(
     {
@@ -324,6 +359,17 @@ _UNSET_WHEN_ZERO: Final = frozenset(
         MetricKind.SPO2_LOWEST,
         MetricKind.RESPIRATION_RATE,
         MetricKind.SLEEPING_HR,
+        # The day summary's hydration, intensity-minute and daytime pulse-ox
+        # blocks (#4798) report 0 when nothing was measured.
+        MetricKind.HYDRATION_INTAKE,
+        MetricKind.HYDRATION_GOAL,
+        MetricKind.SWEAT_LOSS,
+        MetricKind.HYDRATION_ACTIVITY_INTAKE,
+        MetricKind.INTENSITY_MINUTES_MODERATE,
+        MetricKind.INTENSITY_MINUTES_VIGOROUS,
+        MetricKind.INTENSITY_MINUTES_GOAL,
+        MetricKind.DAYTIME_SPO2,
+        MetricKind.DAYTIME_SPO2_LOWEST,
     }
 )
 _DAILY_STATS: Final = "daily_stats"
@@ -654,6 +700,62 @@ _GROUPED_SECTIONS: Final[Mapping[str, tuple[_Group, ...]]] = {
                     MetricKind.STRESS,
                     _PROVIDER,
                     aggregation=ObservationAggregation.MEAN,
+                ),
+                *(
+                    _Field(names, kind, _PROVIDER, aggregation=aggregation)
+                    for names, kind, aggregation in (
+                        (
+                            GARMIN_HYDRATION_INTAKE_ALIASES,
+                            MetricKind.HYDRATION_INTAKE,
+                            ObservationAggregation.TOTAL,
+                        ),
+                        (
+                            GARMIN_HYDRATION_GOAL_ALIASES,
+                            MetricKind.HYDRATION_GOAL,
+                            None,
+                        ),
+                        (
+                            GARMIN_SWEAT_LOSS_ALIASES,
+                            MetricKind.SWEAT_LOSS,
+                            ObservationAggregation.TOTAL,
+                        ),
+                        (
+                            GARMIN_HYDRATION_ACTIVITY_ALIASES,
+                            MetricKind.HYDRATION_ACTIVITY_INTAKE,
+                            ObservationAggregation.TOTAL,
+                        ),
+                        (
+                            GARMIN_MODERATE_MINUTES_ALIASES,
+                            MetricKind.INTENSITY_MINUTES_MODERATE,
+                            ObservationAggregation.TOTAL,
+                        ),
+                        (
+                            GARMIN_VIGOROUS_MINUTES_ALIASES,
+                            MetricKind.INTENSITY_MINUTES_VIGOROUS,
+                            ObservationAggregation.TOTAL,
+                        ),
+                        (
+                            GARMIN_INTENSITY_GOAL_ALIASES,
+                            MetricKind.INTENSITY_MINUTES_GOAL,
+                            None,
+                        ),
+                    )
+                ),
+                # The whole-day pulse ox covers another window than the night
+                # values: its own kinds, never SPO2 / SPO2_LOWEST.
+                _Field(
+                    GARMIN_DAYTIME_SPO2_ALIASES,
+                    MetricKind.DAYTIME_SPO2,
+                    _DEVICE,
+                    aggregation=_MEAN,
+                    context=_DAYTIME_CONTEXT,
+                ),
+                _Field(
+                    GARMIN_DAYTIME_SPO2_LOWEST_ALIASES,
+                    MetricKind.DAYTIME_SPO2_LOWEST,
+                    _DEVICE,
+                    aggregation=_MINIMUM,
+                    context=_DAYTIME_CONTEXT,
                 ),
             ),
         ),
@@ -1207,6 +1309,30 @@ class _WeightWalk:
             MetricKind.WEIGHT,
             kilograms,
         )
+        self._composition(record, record_day, index, ref, unit)
+
+    def _composition(
+        self,
+        record: Mapping[str, object],
+        day: date,
+        index: int,
+        ref: str,
+        unit: object,
+    ) -> None:
+        """The weigh-in's body water, bone and muscle mass, visceral fat,
+        metabolic age, physique rating and BMI; an unset or zero value is no
+        measure (#4799)."""
+        for key, kind, mass in _COMPOSITION_KEYS:
+            raw = record.get(key)
+            if raw is None or raw == "" or raw == 0:
+                continue
+            number = _decimal(raw)
+            if number is not None and mass:
+                number = _weight_kg(number, unit)
+            if number is None:
+                self._mapping.issue(ref, key, IssueReason.INVALID_NUMBER)
+            elif number:
+                self._emit(record, day, index, ref, key, kind, round(number, 3))
 
     def _body_fat_candidate(
         self, record: Mapping[str, object], day: _Day, index: int
@@ -1267,7 +1393,7 @@ class _WeightWalk:
         kind: MetricKind,
         number: float,
     ) -> None:
-        prefix = _BODY_FAT_RECORD if kind is MetricKind.BODY_FAT else _WEIGHT
+        prefix = _WEIGHT if kind is MetricKind.WEIGHT else kind.value
         entry = _entry(prefix, ref, day, str(index), observed_at=_observed_at(record))
         if _manual_weigh_in(record):
             self._mapping.emit(

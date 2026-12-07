@@ -21,36 +21,14 @@ Configuration loading SHALL use explicit root/data paths and a supplied environm
 - **THEN** each result uses its own inputs rather than a previous configuration singleton
 
 #### Scenario: Blank value
-- **WHEN** `OPENAI_BASE_URL`, `OPENAI_MODEL`, `INTERVALS_ATHLETE_ID` or `GARMINTOKENS` is set to an empty or blank value
-- **THEN** it counts as unset and the documented default applies, so a blank model id is never offered or selected
+- **WHEN** `INTERVALS_ATHLETE_ID` or `GARMINTOKENS` is set to an empty or blank value
+- **THEN** it counts as unset and the documented default applies
 
 Evidence: `backend/config.py::load_local_env`; `backend/config.py::load_config`. Tests: `tests/test_config.py::test_two_loads_use_their_supplied_environment_and_paths`; `tests/test_config.py::test_blank_values_use_their_documented_defaults`; `tests/test_config.py::test_process_values_win_over_persisted_values`; `tests/test_config.py::test_import_has_no_filesystem_side_effect`.
 
-### Requirement: Validated endpoints and server-side credentials
-
-Configuration SHALL accept HTTPS OpenAI base URLs and HTTP only on loopback, reject embedded credentials/query/fragment/traversal components, and expose provider credential status without returning secret values.
-
-#### Scenario: Compatible local endpoint
-- **WHEN** an HTTP OpenAI endpoint targets localhost or a loopback address
-- **THEN** it is accepted and normalized for the Responses client
-
-#### Scenario: Unsafe endpoint
-- **WHEN** the submitted endpoint uses non-loopback HTTP, URL credentials, a query, fragment or traversal path
-- **THEN** configuration rejects it rather than silently changing transport policy
-
-#### Scenario: Credential status read
-- **WHEN** the browser requests provider connection/configuration status
-- **THEN** it receives source/configured metadata without stored credential values
-
-#### Scenario: Garmin Personal API key and expiry
-- **WHEN** the Garmin Personal API key is stored in the app or read from `GARMIN_PERSONAL_API_KEY` with its `GARMIN_PERSONAL_API_KEY_EXPIRES` date
-- **THEN** the key is never returned, the ISO expiry date is the only visible value, and a stored key never takes the environment's expiry, so saving or removing the key clears its expiry
-
-Evidence: `backend/config.py::validated_base_url`; `backend/provider_credentials.py::ProviderCredentialService.status`; `backend/provider_credentials.py::credential_status`; `backend/provider_credentials.py::_unpaired_expiry`. Tests: `tests/test_config.py::test_openai_base_url_requires_https_or_loopback_http`; `tests/test_provider_credentials.py::test_status_never_contains_secret_values`; `tests/test_provider_credentials.py::test_stored_value_overrides_env_and_clearing_restores_env`; `tests/test_garmin_personal_key_status.py::test_a_stored_key_never_takes_the_environment_expiry`; `tests/test_garmin_personal_key_status.py::test_saving_or_removing_the_key_clears_its_expiry`.
-
 ### Requirement: Environment variable defaults and tolerance
 
-Configuration SHALL read the variables of `docs/configuration.md` with the defaults stated there (including `PORT` 8090, `OPENAI_MODEL` `gpt-6-luna`, `OPENAI_BASE_URL` `https://api.openai.com/v1`, `ANTHROPIC_BASE_URL` `https://api.anthropic.com`, `DATA_RETENTION_DAYS` -1, `SYNC_HISTORY_EARLIEST_DATE` 2000-01-01); any other variable defaults to empty. A malformed number, boolean or date SHALL fall back to its default and SHALL NOT stop startup.
+Configuration SHALL read the variables of `docs/configuration.md` with the defaults stated there (including `PORT` 8090, `DATA_RETENTION_DAYS` -1, `SYNC_HISTORY_EARLIEST_DATE` 2000-01-01); any other variable defaults to empty. A malformed number, boolean or date SHALL fall back to its default and SHALL NOT stop startup.
 
 #### Scenario: Unparsable number
 - **WHEN** `PORT` or `DATA_RETENTION_DAYS` is not an integer
@@ -73,7 +51,7 @@ Configuration SHALL read the variables of `docs/configuration.md` with the defau
 - **THEN** that provider counts as not configured
 
 #### Scenario: Trimmed and derived values
-- **WHEN** a Wahoo, Yazio, Anthropic or Garmin Personal API value has surrounding whitespace
+- **WHEN** a Wahoo, Yazio or Garmin Personal API value has surrounding whitespace
 - **THEN** it is stripped; `YAZIO_COUNTRY` is effective only as two letters (else `DE`) and `YAZIO_USER_AGENT` falls back to the built-in client string when empty
 
 #### Scenario: Process-only variables
@@ -111,10 +89,10 @@ The loader SHALL read `KEY=VALUE` lines from `<application directory>/.env` and 
 - **THEN** startup logs a warning with event `config_invalid_trusted_proxy` whose text is fixed
 
 #### Scenario: Unsafe base URL in the environment
-- **WHEN** `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL` fails validation
-- **THEN** the process does not start (error "OPENAI_BASE_URL muss HTTPS oder HTTP auf Loopback verwenden." or the same text for `ANTHROPIC_BASE_URL`)
+- **WHEN** `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL` holds a value the removed endpoint rule would have refused
+- **THEN** the process still starts: the retired setting is ignored (see "Server-side credentials and retired model settings")
 
-Evidence: `backend/config.py` (`load_local_env`, `_parse_local_env_line`, `security_configuration_error`, `refuse_unopenable_database`, `data_dir_env_warning`, `proxy_list_warning`, `validated_base_url`); `server.py::main`. Tests: `tests/test_config.py::test_security_error_order_and_success`; `tests/test_config.py::test_local_env_defines_reports_only_assigned_names`; `tests/test_config.py::test_data_dir_env_warning_never_contains_the_value`; `tests/test_config.py::test_process_values_win_over_persisted_values`; `tests/test_config.py::test_openai_base_url_requires_https_or_loopback_http`; `tests/test_server_sync.py::test_a_wrong_app_password_stops_startup_with_one_plain_reason`; `tests/test_db_encrypted_upgrade_matrix.py::test_the_baseline_restarts_unchanged_and_needs_its_key`. No test pins the quote handling, the other `secure_startup_refused` and warning log events, or the startup failure for an unsafe `ANTHROPIC_BASE_URL`.
+Evidence: `backend/config.py` (`load_local_env`, `_parse_local_env_line`, `security_configuration_error`, `refuse_unopenable_database`, `data_dir_env_warning`, `proxy_list_warning`); `server.py::main`. Tests: `tests/test_config.py::test_security_error_order_and_success`; `tests/test_config.py::test_local_env_defines_reports_only_assigned_names`; `tests/test_config.py::test_data_dir_env_warning_never_contains_the_value`; `tests/test_config.py::test_process_values_win_over_persisted_values`; `tests/test_server_sync.py::test_a_wrong_app_password_stops_startup_with_one_plain_reason`; `tests/test_db_encrypted_upgrade_matrix.py::test_the_baseline_restarts_unchanged_and_needs_its_key`. No test pins the quote handling, the other `secure_startup_refused` and warning log events, or the warning for a proxy entry.
 
 ### Requirement: Ordered startup and durable-work recovery
 
@@ -352,17 +330,31 @@ The running configuration SHALL be the environment snapshot overlaid with the cr
 
 Evidence: `server.py` (`CONFIG_HOLDER`, `initialise_database`, `REDACTOR`); `backend/config.py::ConfigHolder.apply`; `backend/provider_credentials.py::ProviderCredentialService.refresh`; `backend/backup/assembly.py` and `backend/privacy.py` (`refresh_credentials` hooks). Tests: `tests/test_provider_credentials.py::test_stored_value_overrides_env_and_clearing_restores_env`; `tests/test_provider_credentials.py::test_refresh_keeps_runtime_settings_outside_the_credentials`; `tests/test_provider_credentials.py::test_hot_swap_is_visible_to_lambda_readers_without_restart`; `tests/test_provider_credentials.py::test_wipe_then_refresh_returns_to_environment`; `tests/test_provider_credentials.py::test_environment_secret_stays_redacted_while_a_stored_value_overrides_it`; `tests/test_database_restore_service.py` (restore calls the credential refresh). The purge call site has no dedicated test.
 
-### Requirement: Composition limits and file locations
+### Requirement: Server-side credentials and retired model settings
+
+Configuration SHALL expose provider credential status without returning secret values and SHALL ignore the retired model provider settings of the removed in-app Coach (#4404).
+
+#### Scenario: Retired model settings
+- **WHEN** `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`, `ANTHROPIC_API_KEY` or `ANTHROPIC_BASE_URL` is set to a non-blank value, even one the removed endpoint rule would have refused
+- **THEN** it has no effect and startup continues with one warning with event `config_retired_settings` that names the settings, never their values; a credential submission for an `openai_*` or `anthropic_*` field is refused as an unknown field
+
+#### Scenario: Credential status read
+- **WHEN** the browser requests provider connection/configuration status
+- **THEN** it receives source/configured metadata without stored credential values
+
+#### Scenario: Garmin Personal API key and expiry
+- **WHEN** the Garmin Personal API key is stored in the app or read from `GARMIN_PERSONAL_API_KEY` with its `GARMIN_PERSONAL_API_KEY_EXPIRES` date
+- **THEN** the key is never returned, the ISO expiry date is the only visible value, and a stored key never takes the environment's expiry, so saving or removing the key clears its expiry
+
+Evidence: `backend/config.py::RETIRED_MODEL_SETTINGS`; `backend/provider_credentials.py::ProviderCredentialService.status`; `backend/provider_credentials.py::credential_status`; `backend/provider_credentials.py::_unpaired_expiry`. Tests: `tests/test_config.py::test_retired_model_settings_are_ignored_with_one_notice`; `tests/test_provider_credentials.py::test_the_model_provider_fields_are_refused_and_nothing_changes`; `tests/test_provider_credentials.py::test_status_never_contains_secret_values`; `tests/test_provider_credentials.py::test_stored_value_overrides_env_and_clearing_restores_env`; `tests/test_garmin_personal_key_status.py::test_a_stored_key_never_takes_the_environment_expiry`; `tests/test_garmin_personal_key_status.py::test_saving_or_removing_the_key_clears_its_expiry`.
+
+### Requirement: Fixed composition limits and file locations
 
 The composition root SHALL wire these fixed limits and locations; the capabilities that enforce them refer to these values.
 
 #### Scenario: Request and transfer limits
 - **WHEN** the application is assembled
 - **THEN** JSON request bodies are limited to 1,000,000 bytes, database backups and restore uploads to 1,000,000,000 bytes, the privacy export to 100,000,000 bytes, and exports and backups need 10,000,000 free bytes and may take 120 seconds
-
-#### Scenario: Model call limits
-- **WHEN** the application is assembled
-- **THEN** the longest silence allowed between two parts of a streamed model response is 600 seconds, a plain model request may take 180 seconds, and a chat history page holds at most 100 messages
 
 #### Scenario: Retry and polling
 - **WHEN** the application is assembled
@@ -376,4 +368,4 @@ The composition root SHALL wire these fixed limits and locations; the capabiliti
 - **WHEN** the application opens its storage
 - **THEN** the database is `<DATA_DIR>/intervals-coach.db`, the log is `<DATA_DIR>/intervals-coach.log`, and the pool has four readers with a 20-second database timeout
 
-Evidence: `server.py` (constants above `ENV_CONFIG`, `database_manager`, `CHAT_PAGE_MAX`); `backend/http_api/server.py::CoachHTTPServer`. Tests: `tests/test_server_coach.py::test_coach_http_server_retains_threading_contract`; `tests/test_server_providers.py::test_openai_client_composition_keeps_runtime_hooks`. Not verified: how each consuming module applies its value; only the wiring was read, and the limits other than the two tests above have no test that pins them.
+Evidence: `server.py` (constants above `ENV_CONFIG`, `database_manager`); `backend/http_api/server.py::CoachHTTPServer`. Tests: `tests/test_server_coach.py::test_coach_http_server_retains_threading_contract`. Not verified: how each consuming module applies its value; only the wiring was read, and the limits other than the test above have no test that pins them.

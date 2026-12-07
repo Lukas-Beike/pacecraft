@@ -348,6 +348,11 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
         r"|scanned_days\.(get_sleep_data|get_sleep_daily|stored)"
         r"|none_found"
     ),
+    # Key paths and value types of the stored daily summary, record counts, no values (#4798).
+    "garmin_summary_keys": re.compile(
+        r"window_days|records|hydration_row_stored"
+        r"|blocks\.[A-Za-z]+|keys\.[a-z]+\.[A-Za-z0-9_.]+|observations\.[a-z0-9_]+"
+    ),
     # The one-time Garmin LT2 store, counts only (#4135).
     "garmin_threshold_store": re.compile(
         r"status|stored_count|stored_sports\.(run|ride)|history_rows"
@@ -378,7 +383,7 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     "garmin_detail_pending": re.compile(r"incomplete|oldest_hours|retry_in_hours"),
     # Garmin calls of the last hour and day by transport and method, counts only (#4765).
     "garmin_calls": re.compile(
-        r"last_(hour|24h)\.(personal|sdk)\.(total|by_source\.[a-z][a-z0-9_]{0,39})"
+        r"last_(hour|24h)\.(personal|sdk|writes)\.(total|by_source\.[a-z][a-z0-9_]{0,39})"
     ),
     # Window records the next detail mapper bump downloads again (#2220).
     "mapper_replay": re.compile(

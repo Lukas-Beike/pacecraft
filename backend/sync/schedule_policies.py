@@ -116,7 +116,9 @@ class GarminSchedulePolicy:
         and a daily source that failed is read again at most hourly (#4765)."""
         if self._garmin.details_retry_due():
             return True
-        if self._garmin.daily_metrics_retry_due() and marker_due():
+        if (
+            self._garmin.daily_metrics_retry_due() or self._garmin.sdk_read_overdue()
+        ) and marker_due():
             return True
         if self._change_check is None or not self._change_check.active():
             return marker_due()

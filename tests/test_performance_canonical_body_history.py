@@ -45,6 +45,7 @@ from backend.canonical.vocabulary import (
 from backend.http_api.public_performance import PublicPerformanceStateService
 from backend.performance.body import body_history
 from backend.performance.canonical_body import (
+    COMPOSITION_KINDS,
     EMPTY_BODY_INPUTS,
     CanonicalBodyInputs,
     read_body_inputs,
@@ -151,10 +152,9 @@ def _measure(
     record: str | None = None,
     observed_at: datetime | None = None,
 ) -> Observation:
-    unit = "kg" if kind is MetricKind.WEIGHT else "%"
     return Observation(
         kind=kind,
-        value=MetricValue(value=value, unit=unit),
+        value=MetricValue(value=value, unit=kind.unit),
         observed_on=day,
         observed_at=observed_at,
         provenance=Provenance(
@@ -250,7 +250,49 @@ class CanonicalBodyInputTests(unittest.TestCase):
                 (MetricKind.WEIGHT, TODAY - timedelta(days=97), TODAY),
                 (MetricKind.BODY_FAT, TODAY - timedelta(days=90), TODAY),
             ],
-            reader.calls,
+            reader.calls[:2],
+        )
+        # #4799: each composition kind reads the chart's window.
+        self.assertEqual(
+            [(kind, TODAY - timedelta(days=90), TODAY) for kind in COMPOSITION_KINDS],
+            reader.calls[2:],
+        )
+
+    def test_the_newest_garmin_composition_values_reach_the_body_history(self) -> None:
+        days = [TODAY - timedelta(days=offset) for offset in (3, 1)]
+        observations = (
+            _measure(MetricKind.MUSCLE_MASS, 60.0, days[0], provider=ProviderId.GARMIN),
+            _measure(
+                MetricKind.MUSCLE_MASS, 61.25, days[1], provider=ProviderId.GARMIN
+            ),
+            _measure(MetricKind.VISCERAL_FAT, 7, days[0], provider=ProviderId.GARMIN),
+            _measure(MetricKind.BMI, 23.4, days[1]),
+        )
+        inputs = read_body_inputs(BodyReader(observations), "db", TODAY)
+        self.assertEqual(
+            {
+                MetricKind.MUSCLE_MASS: (days[1], 61.25),
+                MetricKind.VISCERAL_FAT: (days[0], 7.0),
+            },
+            dict(inputs.garmin_composition),
+        )
+        composition = _body({}, None, inputs)["composition"]
+        self.assertEqual(
+            {
+                "muscle_mass": {
+                    "value": 61.25,
+                    "unit": "kg",
+                    "date": days[1].isoformat(),
+                    "source": "Garmin Connect",
+                },
+                "visceral_fat": {
+                    "value": 7.0,
+                    "unit": "rating",
+                    "date": days[0].isoformat(),
+                    "source": "Garmin Connect",
+                },
+            },
+            composition,
         )
 
     def test_bounds_and_rounding_follow_the_plausibility_limits(self) -> None:

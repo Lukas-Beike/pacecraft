@@ -38,7 +38,7 @@ async function saveWeightOffline(page, row, kg) {
 
 async function removeWeight(page) {
   await page.evaluate(async () => {
-    const day = new Date().toLocaleDateString("sv-SE");
+    const day = timezoneDateKey(state.data?.profile?.timezone, new Date());
     await api("/api/body/weight/remove", { method: "PUT", body: JSON.stringify({ date: day, confirmed: true }) }).catch(() => null);
   });
 }
@@ -68,7 +68,7 @@ test("@responsive a weight saved offline waits, is sent once after reconnecting 
       method: "PUT",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", "X-CSRF-Token": cookie("ic_csrf"), "Idempotency-Key": key },
-      body: JSON.stringify({ date: new Date().toLocaleDateString("sv-SE"), kg: 99 }),
+      body: JSON.stringify({ date: timezoneDateKey(state.data?.profile?.timezone, new Date()), kg: 99 }),
     });
     return { status: response.status, entries: (await response.json()).entries };
   }, sent[0]);

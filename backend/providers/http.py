@@ -15,9 +15,9 @@ import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, urlparse, urlunparse
+from urllib.parse import parse_qs, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from backend import observability
@@ -85,42 +85,6 @@ class JsonResponse:
 
 _INVALID_JSON_MESSAGE = "provider response is not valid UTF-8 JSON"
 MAX_EXTERNAL_RESPONSE_BYTES = 10_000_000
-
-
-class ProviderErrorDetails(Protocol):
-    def __call__(
-        self, service: str | None, status: int, raw_body: bytes, headers: Any
-    ) -> dict[str, Any] | None: ...
-
-    def cache_key(self) -> Any: ...
-
-    def on_network_error(self, service: str | None) -> None: ...
-
-    def on_client_error(self, service: str | None) -> None: ...
-
-    def on_success(self, service: str | None, response: Any) -> None: ...
-
-
-class _NullProviderErrorDetails(ProviderErrorDetails):
-    def __call__(
-        self, _service: str | None, _status: int, _raw_body: bytes, _headers: Any
-    ) -> dict[str, Any] | None:
-        return None
-
-    def cache_key(self) -> _NullProviderErrorDetails:
-        return self
-
-    def on_network_error(self, _service: str | None) -> None:
-        return None
-
-    def on_client_error(self, _service: str | None) -> None:
-        return None
-
-    def on_success(self, _service: str | None, _response: Any) -> None:
-        return None
-
-
-_NULL_PROVIDER_ERROR_DETAILS = _NullProviderErrorDetails()
 
 
 def _close_response(response: Any) -> None:
@@ -432,7 +396,6 @@ class JsonHttpClient:
         safe_response_headers: Any,
         operation_context: Callable[[], Mapping[str, Any] | None],
         *,
-        provider_error_details: ProviderErrorDetails | None = None,
         opener: Any = urlopen,
         monotonic: Any = time.perf_counter,
     ) -> None:
@@ -443,11 +406,6 @@ class JsonHttpClient:
         self.redact_text = redact_text
         self.safe_response_headers = safe_response_headers
         self.operation_context = operation_context
-        self.provider_error_details = (
-            provider_error_details
-            if provider_error_details is not None
-            else _NULL_PROVIDER_ERROR_DETAILS
-        )
         self.opener = opener
         self.monotonic = monotonic
 
@@ -500,7 +458,7 @@ class JsonHttpClient:
                 "query_keys": request_context.get("query_keys", []),
                 "request_bytes": request_context["request_bytes"],
                 "content_type": request_headers.get("Content-Type"),
-                "request": _captured_request(request_context["service"], payload),
+                "request": observability.diagnostic_capture_response(payload),
                 "binary_request_bytes": len(raw_body) if raw_body else 0,
             },
         )
@@ -514,9 +472,7 @@ class JsonHttpClient:
                 opener=self.opener,
             )
             self._raise_cancelled(cancel_event)
-            return self._success(
-                response, service, request_context, parsed_url, started
-            )
+            return self._success(response, request_context, parsed_url, started)
         except ProviderRequestCancelled as exc:
             raise self._cancelled_error(request_context, parsed_url, started) from exc
         except ProviderResponseTooLarge as exc:
@@ -551,7 +507,6 @@ class JsonHttpClient:
     ) -> None:
         if cancel_event is not None and cancel_event.is_set():
             raise self._cancelled_error(context, parsed_url, started) from error
-        self.provider_error_details.on_network_error(service)
         self.logger.exception(
             "Upstream service is unavailable",
             extra={
@@ -570,7 +525,6 @@ class JsonHttpClient:
         parsed_url: Any,
         started: float,
     ) -> None:
-        self.provider_error_details.on_client_error(service)
         self.logger.exception(
             "External HTTP request failed while processing response",
             extra={
@@ -641,13 +595,11 @@ class JsonHttpClient:
     def _success(
         self,
         response: JsonResponse,
-        service: str | None,
         request_context: dict[str, Any],
         parsed_url: Any,
         started: float,
     ) -> Any:
         result = response.payload if response.response_bytes else None
-        self.provider_error_details.on_success(service, response)
         duration_ms = round((self.monotonic() - started) * 1000, 1)
         self.logger.info(
             "External HTTP request completed",
@@ -691,9 +643,6 @@ class JsonHttpClient:
         raw_body = read_error_body(error, self.max_response_bytes)
         if cancel_event is not None and cancel_event.is_set():
             raise self._cancelled_error(request_context, parsed_url, started) from error
-        details = self.provider_error_details(
-            service, error.code, raw_body, getattr(error, "headers", None)
-        )
         self.logger.exception(
             "Upstream HTTP request failed",
             extra={
@@ -703,7 +652,6 @@ class JsonHttpClient:
                     "status": error.code,
                     "duration_ms": round((self.monotonic() - started) * 1000, 1),
                     "error_type": type(error).__name__,
-                    **({"reason": details["reason"]} if details else {}),
                 },
             },
         )
@@ -716,14 +664,6 @@ class JsonHttpClient:
             headers=getattr(error, "headers", None),
             response_body=raw_body,
         )
-        if details:
-            app_error = ProviderErrorClassifier.classify_upstream(
-                details["message"],
-                reason=details["reason"],
-                upstream_status=error.code,
-                retry_after_seconds=details.get("retry_after_seconds"),
-            )
-            raise app_error from error
         detail = self._interval_error_detail(raw_body)
         message = (
             f"Intervals.icu weist die Anfrage zurück ({error.code}): {detail}"
@@ -797,13 +737,6 @@ def _external_call_error_code(error: BaseException) -> str:
     if isinstance(error, TimeoutError):
         return "timeout"
     return "internal_error"
-
-
-def _captured_request(service: str, payload: Any) -> Any:
-    """Keep the OpenAI request body (sanitized on capture); other services get its shape."""
-    if service == "openai":
-        return payload
-    return observability.diagnostic_capture_response(payload)
 
 
 def external_call(
@@ -945,12 +878,12 @@ def external_call(
 
 
 class JsonHttpClientCache:
-    """Keep the shared transport bound to the active provider-state service."""
+    """Keep the shared transport until one of its owners is replaced."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._client: JsonHttpClient | None = None
-        self._classifier_key: Any = None
+        self._owners: tuple[Any, ...] = ()
 
     def get(
         self,
@@ -962,59 +895,25 @@ class JsonHttpClientCache:
         safe_response_headers: Any,
         operation_context: Callable[[], Mapping[str, Any] | None],
         *,
-        provider_error_details: ProviderErrorDetails | None = None,
         opener: Any = urlopen,
     ) -> JsonHttpClient:
-        active_error_details: ProviderErrorDetails = (
-            provider_error_details
-            if provider_error_details is not None
-            else _NULL_PROVIDER_ERROR_DETAILS
+        owners = (
+            app_version,
+            max_response_bytes,
+            logger,
+            diagnostic_capture,
+            redact_text,
+            safe_response_headers,
+            operation_context,
+            opener,
         )
-        classifier_key = active_error_details.cache_key()
         with self._lock:
-            if self._client is None or self._classifier_key is not classifier_key:
-                self._client = JsonHttpClient(
-                    app_version,
-                    max_response_bytes,
-                    logger,
-                    diagnostic_capture,
-                    redact_text,
-                    safe_response_headers,
-                    operation_context,
-                    provider_error_details=active_error_details,
-                    opener=opener,
-                )
-                self._classifier_key = classifier_key
+            if self._client is None or not all(
+                kept is given for kept, given in zip(self._owners, owners, strict=True)
+            ):
+                self._client = JsonHttpClient(*owners[:7], opener=opener)
+                self._owners = owners
             return self._client
 
 
 JSON_HTTP_CLIENT_CACHE = JsonHttpClientCache()
-
-
-def endpoint(base_url: Any, path: str, *, default_base_url: str) -> str:
-    """Resolve a model provider API path against a configured base URL."""
-    base = str(base_url or default_base_url).strip() or default_base_url
-    parsed = urlparse(base)
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not parsed.netloc
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-    ):
-        raise AppError(
-            500,
-            "Die Basis-URL muss eine gültige HTTP(S)-Basis-URL ohne Zugangsdaten oder Query-Parameter sein.",
-        )
-    normalized_path = "/" + str(path or "").lstrip("/")
-    return urlunparse(
-        (
-            parsed.scheme,
-            parsed.netloc,
-            parsed.path.rstrip("/") + normalized_path,
-            "",
-            "",
-            "",
-        )
-    )

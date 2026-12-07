@@ -110,6 +110,8 @@ class ActivitySummary(TypedDict, total=False):
     heart_rate_zone_times: list[dict[str, Any]]
     pace_zone_times: list[dict[str, Any]]
     planned_event_id: str
+    # The Garmin workout the session ran and its planned unit (#4797).
+    garmin_workout: dict[str, Any]
     purpose: str
     competition_id: str
 

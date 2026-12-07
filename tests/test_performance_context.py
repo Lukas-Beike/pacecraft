@@ -429,6 +429,69 @@ class PerformanceContextTests(unittest.TestCase):
         self.assertTrue(without["available"])
         self.assertIsNone(without["as_of"])
         self.assertEqual(without["source"], "Gespeicherte Provider-Daten")
+        # #4799: Garmin's scale values are named only when it has some.
+        self.assertNotIn("body_composition", without)
+        scale = replace(
+            canonical,
+            body=CanonicalBodyInputs(
+                garmin_weight_kg={today: 70.0},
+                garmin_body_fat_pct={},
+                garmin_composition={MetricKind.BODY_WATER: (today, 55.5)},
+            ),
+        )
+        self.assertEqual(
+            current_performance_context(GarminSyncStatus(), {}, today, canonical=scale)[
+                "body_composition"
+            ],
+            {
+                "body_water": {
+                    "value": 55.5,
+                    "unit": "%",
+                    "date": "2026-09-20",
+                    "source": "Garmin Connect",
+                }
+            },
+        )
+
+    def test_intensity_minutes_and_daytime_spo2_are_named_only_with_values(self):
+        # #4798: the daily summary's blocks, apart from the night recovery values.
+        today = date(2026, 9, 20)
+        canonical = canonical_from_snapshot({}, today)
+        self.assertNotIn(
+            "intensity_minutes",
+            current_performance_context(
+                GarminSyncStatus(), {}, today, canonical=canonical
+            ),
+        )
+        health = {
+            "2026-09-19": {
+                "intensity_moderate_min": 25.0,
+                "intensity_goal_min": 150.0,
+                "daytime_spo2_pct": 95.0,
+                "source": "Garmin Connect",
+            },
+            "2026-08-01": {"intensity_moderate_min": 99.0},
+        }
+        result = current_performance_context(
+            GarminSyncStatus(),
+            {},
+            today,
+            canonical=replace(canonical, daily_health=health),
+        )
+        self.assertEqual(
+            result["intensity_minutes"],
+            {
+                "moderate_min": 25,
+                "goal_min": 150.0,
+                "days": 7,
+                "source": "Garmin Connect",
+            },
+        )
+        self.assertEqual(
+            result["daytime_spo2"],
+            {"date": "2026-09-19", "average_pct": 95.0, "source": "Garmin Connect"},
+        )
+        self.assertNotIn("spo2", result["recovery"])
 
     def test_weekly_hrv_fallback_keeps_its_garmin_freshness(self):
         today = date(2026, 9, 7)

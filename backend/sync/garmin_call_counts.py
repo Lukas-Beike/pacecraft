@@ -6,7 +6,8 @@ The buckets are written to the key/value store (``garmin_calls_<UTC minute>``) b
 timer a minute after the first uncounted call, so a call never waits for the
 database and the writes do not keep the read caches from holding; a restart loses
 at most the last minute. A read through the Personal API counts each HTTP request
-under its method, an SDK method counts once per call. Buckets
+under its method, an SDK method counts once per call, and the calls of the write
+sessions (workout and body push) count under ``writes`` (#4787). Buckets
 older than a day are dropped, so the diagnostics can say how many requests the last
 hour and the last 24 hours held. Counts only: no parameters, no answers.
 """
@@ -29,7 +30,9 @@ FLUSH_SECONDS: Final = 60.0
 HOUR: Final = timedelta(hours=1)
 DAY: Final = timedelta(hours=24)
 _WORD: Final = re.compile(r"[a-z][a-z0-9_]{0,39}")
-TRANSPORTS: Final = ("personal", "sdk")
+TRANSPORTS: Final = ("personal", "sdk", "sdk_write")
+# The report names the calls of the write sessions (workout and body push) ``writes``.
+REPORT_KEYS: Final = {"personal": "personal", "sdk": "sdk", "sdk_write": "writes"}
 
 
 def bucket_stamp(moment: datetime) -> str:
@@ -134,7 +137,7 @@ def summarize_calls(db: Any, now: datetime) -> dict[str, Any]:
         (len(PREFIX), PREFIX, first_day),
     ).fetchall()
     report: dict[str, Any] = {
-        window: {transport: {"total": 0, "by_source": {}} for transport in TRANSPORTS}
+        window: {key: {"total": 0, "by_source": {}} for key in REPORT_KEYS.values()}
         for window in ("last_hour", "last_24h")
     }
     for row in rows:
@@ -144,7 +147,7 @@ def summarize_calls(db: Any, now: datetime) -> dict[str, Any]:
             if transport not in TRANSPORTS or not isinstance(count, int):
                 continue
             for window in windows:
-                part = report[window][transport]
+                part = report[window][REPORT_KEYS[transport]]
                 part["total"] += count
                 part["by_source"][name] = part["by_source"].get(name, 0) + count
     return report

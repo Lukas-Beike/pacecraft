@@ -45,7 +45,7 @@ Shared modules: `backend.canonical`, `backend.change_history`, `backend.config`,
 |  | backend/ Domain Layer                                                               |  |
 |  |   - backend.app       : Shared application context (domain builders read it)        |  |
 |  |   - backend.http_api  : HTTP server, routing, transport and the /mcp endpoint       |  |
-|  |   - backend.coach     : Coach context, tools, MCP surface and packs; in-app chat    |  |
+|  |   - backend.coach     : Coach context, tools, MCP surface and packs                 |  |
 |  |   - backend.sync      : Provider synchronization, scheduling and durable jobs       |  |
 |  |   - backend.providers : External provider adapters and response handling            |  |
 |  |   - backend.athlete   : Profile, check-ins and athlete-local time                  |  |

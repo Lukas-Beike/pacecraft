@@ -3308,6 +3308,11 @@ function renderDiaryEnergy() {
   slot.energyShown = energyRead;
 }
 
+const BODY_COMPOSITION_ROWS = [
+  ["muscle_mass", "Muskelmasse", "kg"], ["bone_mass", "Knochenmasse", "kg"], ["body_water", "Körperwasser", "%"],
+  ["visceral_fat", "Viszeralfett", ""], ["metabolic_age", "Stoffwechselalter", "Jahre"], ["bmi", "BMI", "kg/m²"], ["physique_rating", "Körperbautyp", ""],
+];
+
 function renderBodyAnalysis(body) {
   const root = document.getElementById("bodyAnalysisCharts");
   if (!root) return;
@@ -3331,6 +3336,11 @@ function renderBodyAnalysis(body) {
   const rows = [bodyOverviewRow("weight_kg", "Gewicht", "kg", weight, bodyEditButton("Gewicht eintragen", openWeightDialog)), fatRow];
   // The fat-free mass stays derived from the two values, without a pencil (#3402).
   if (weight.value != null && fat.value != null && !fat.device) rows.push(bodyOverviewRow("lean_mass_kg", "Fettfreie Masse", "kg", { value: bodyLeanMass(weight, fat, energyRead?.body) }, null));
+  // The scale's other values, Garmin's newest each, read-only (#4799).
+  for (const [metric, title, unit] of BODY_COMPOSITION_ROWS) {
+    const read = body?.composition?.[metric];
+    if (read) rows.push(bodyOverviewRow(metric, title, unit, { value: read.value, note: `${read.source} · ${dateLabel(read.date)}` }, null));
+  }
   rows.push(energyGoalRow());
   root.append(h("section", "analysis-chart-card", h("table", { className: "current-performance-table", dataset: { bodyOverview: "" } }, h("caption", null, "Körperwerte"), h("tbody", null, rows))));
   const key = analysisPeriod(bodyHistoryPeriod).key;

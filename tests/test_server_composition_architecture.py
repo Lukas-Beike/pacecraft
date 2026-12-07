@@ -211,44 +211,6 @@ class ServerCompositionArchitectureTests(unittest.TestCase):
         self.assertNotIn("RATE_LIMITER", auth_imports)
         self.assertNotIn("SESSION_AUTH_SERVICE_CACHE", auth_imports)
 
-    def test_provider_state_service_cache_is_owned_by_provider_state(self) -> None:
-        state_tree = _parse(BACKEND_ROOT / "providers" / "state.py")
-        self.assertTrue(
-            any(
-                isinstance(node, ast.ClassDef)
-                and node.name == "ProviderStateServiceCache"
-                for node in state_tree.body
-            )
-        )
-        self.assertTrue(
-            any(
-                isinstance(node, ast.FunctionDef)
-                and node.name == "get_provider_state_service"
-                for node in state_tree.body
-            )
-        )
-        server_tree = _parse(SERVER_PATH)
-        server_assignments = {
-            target.id
-            for node in server_tree.body
-            if isinstance(node, (ast.Assign, ast.AnnAssign))
-            for target in (
-                node.targets if isinstance(node, ast.Assign) else [node.target]
-            )
-            if isinstance(target, ast.Name)
-        }
-        self.assertNotIn("PROVIDER_STATE_SERVICE", server_assignments)
-        service_factory = next(
-            node
-            for node in server_tree.body
-            if isinstance(node, ast.FunctionDef)
-            and node.name == "provider_state_service"
-        )
-        self.assertIn(
-            "provider_state.get_provider_state_service",
-            ast.unparse(service_factory),
-        )
-
     def test_provider_refresh_tracker_cache_is_owned_by_sync_refresh(self) -> None:
         refresh_tree = _parse(BACKEND_ROOT / "sync" / "refresh.py")
         self.assertTrue(

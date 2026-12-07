@@ -11,12 +11,6 @@
 - Docker runs only in CI (#4539). SQLCipher tests run natively on Linux:
   [testing](../docs/testing.md#native-linux-host).
 
-- The one tracked live model run is `tests/coach_live_eval.py` (#2221): started
-  by hand with a dedicated evaluation key, the dialogue catalogue once per run,
-  at most 300 model calls and 5 USD, tool calls only on temporary storage with
-  unconfigured providers; never part of the suite, CI or pre-push. Normal tests
-  stay mocked.
-
 - Format only the files you changed: `python scripts/check_changed.py
   --fix-format` formats the changed Python files, then runs the change's checks
   (affected tests, compile, quality); stderr names each step (#3865). Never run `ruff format tests` or any whole folder (#3382).
@@ -41,7 +35,7 @@
 - Every test must use temporary `DATA_DIR`/database state or isolated patches.
   Never read or modify the real `.env`, `/data`, production database, Garmin
   token store, or runtime logs.
-- Mock all OpenAI, Anthropic, Garmin, Wahoo, Intervals.icu (output only), iCalendar, and
+- Mock all Garmin, Wahoo, Intervals.icu (output only), iCalendar, and
   other network calls.
   Do not use real credentials, external accounts, or live network access.
 - Do not print secrets or full athlete payloads in failures, fixtures, or test

@@ -18,9 +18,7 @@ from backend.config import (
     local_env_defines,
     proxy_list_warning,
     security_configuration_error,
-    validated_base_url,
 )
-from backend.errors import AppError
 
 
 class ConfigTests(unittest.TestCase):
@@ -109,20 +107,9 @@ class ConfigTests(unittest.TestCase):
             config = load_config(
                 root,
                 root,
-                {
-                    "OPENAI_BASE_URL": "  ",
-                    "ANTHROPIC_BASE_URL": " ",
-                    "OPENAI_MODEL": "",
-                    "INTERVALS_ATHLETE_ID": " ",
-                    "GARMINTOKENS": "",
-                },
+                {"INTERVALS_ATHLETE_ID": " ", "GARMINTOKENS": ""},
             )
 
-        self.assertEqual(config.openai_base_url, "https://api.openai.com/v1")
-        self.assertEqual(config.anthropic_base_url, "https://api.anthropic.com")
-        self.assertEqual(config.anthropic_api_key, "")
-        # A blank model id was offered and selected in the settings (#2137).
-        self.assertEqual(config.openai_model, "gpt-6-luna")
         self.assertEqual(config.intervals_athlete_id, "0")
         self.assertEqual(config.garmin_tokenstore, str(root / "garmin_tokens"))
 
@@ -212,9 +199,6 @@ class ConfigTests(unittest.TestCase):
         config = Config(
             8090,
             "",
-            "https://api.openai.com/v1",
-            "model",
-            "",
             "0",
             "",
             "",
@@ -243,31 +227,28 @@ class ConfigTests(unittest.TestCase):
             security_configuration_error(config, sqlcipher_available=True)
         )
 
-    def test_openai_base_url_requires_https_or_loopback_http(self):
-        self.assertEqual(
-            validated_base_url("https://api.example.test/v1/", "OPENAI_BASE_URL"),
-            "https://api.example.test/v1",
-        )
-        self.assertEqual(
-            validated_base_url("http://127.0.0.1:8080/v1", "OPENAI_BASE_URL"),
-            "http://127.0.0.1:8080/v1",
-        )
-        self.assertEqual(
-            validated_base_url("http://[::1]:8080/v1", "OPENAI_BASE_URL"),
-            "http://[::1]:8080/v1",
-        )
-        for value in (
-            "http://192.168.1.5/v1",
-            "http://example.test/v1",
-            "ftp://api.example.test/v1",
-        ):
-            with self.subTest(value=value), self.assertRaises(AppError):
-                validated_base_url(value, "OPENAI_BASE_URL")
+    def test_retired_model_settings_are_ignored_with_one_notice(self):
+        # #4404: the in-app Coach is gone; a base URL its rule would have refused
+        # no longer stops the start, and only the names reach the log.
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            with self.assertRaises(AppError) as raised:
-                load_config(root, root, {"ANTHROPIC_BASE_URL": "http://example.test"})
-        self.assertIn("ANTHROPIC_BASE_URL", raised.exception.message)
+            environ = {
+                "OPENAI_API_KEY": "fake-model-key",
+                "OPENAI_MODEL": "fake-model",
+                "ANTHROPIC_BASE_URL": "http://example.test",
+                "OPENAI_BASE_URL": " ",
+            }
+            with self.assertLogs("intervals_coach", "WARNING") as logged:
+                config = load_config(root, root, environ)
+        self.assertFalse(
+            [name for name in vars(config) if name.startswith(("openai", "anthropic"))]
+        )
+        (record,) = logged.records
+        self.assertEqual(
+            record.context["settings"],  # type: ignore[attr-defined]
+            ["OPENAI_API_KEY", "OPENAI_MODEL", "ANTHROPIC_BASE_URL"],
+        )
+        self.assertNotIn("fake-model", logged.output[0])
 
     def test_obsolete_voice_variables_are_ignored(self):
         # #3045: the voice input is gone; an old .env keeps its lines, even a
@@ -282,7 +263,6 @@ class ConfigTests(unittest.TestCase):
             )
             environ: dict[str, str] = {}
             config = load_config(root, root, environ)
-        self.assertEqual(config.openai_base_url, "https://api.openai.com/v1")
         self.assertFalse(
             [name for name in vars(config) if "transcription" in name.casefold()]
         )

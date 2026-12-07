@@ -25,7 +25,6 @@ _ORDER = {
     "oldest": " ORDER BY created_at",
     "newest": " ORDER BY created_at DESC",
 }
-_RECEIPT = "CASE WHEN json_valid(receipt) THEN receipt END"
 
 
 def _json(value: Any) -> str:
@@ -137,17 +136,6 @@ def interrupted_foreground_rows(db: Any) -> list[Any]:
     ).fetchall()
 
 
-def conversation_in_use(db: Any, conversation_id: str, client_turn_id: str) -> bool:
-    return (
-        db.execute(
-            "SELECT 1 FROM coach_commands WHERE conversation_id=? "
-            "AND client_turn_id!=? LIMIT 1",
-            (conversation_id, client_turn_id),
-        ).fetchone()
-        is not None
-    )
-
-
 def recent_completed_turn_rows(db: Any) -> list[Any]:
     """The latest completed turns that still have a local message."""
     return db.execute(
@@ -170,63 +158,6 @@ def command_export_rows(db: Any) -> Iterable[Any]:
         "SELECT id, client_turn_id, conversation_id, intent, target_system, artifact_id, status, receipt, error_class, created_at, updated_at "
         "FROM coach_commands ORDER BY created_at"
     )
-
-
-def monthly_usage_rows(db: Any, start: str, end: str) -> list[Any]:
-    """Answers and summed usage per model of the turns created in [start, end).
-
-    A turn counts its answer under its model and its tokens under the model of
-    each request (``usage.by_model``, #2638); an older receipt without that map,
-    or a request of unknown model, counts under the turn's model.
-    """
-    tokens = ("input_tokens", "cached_input_tokens", "output_tokens")
-    part = ", ".join(f"json_extract(part.value, '$.{key}') AS {key}" for key in tokens)
-    whole = ", ".join(
-        f"json_extract(receipt, '$.usage.{key}') AS {key}" for key in tokens
-    )
-    zero = ", ".join(["0"] * len(tokens))
-    sums = ", ".join(f"SUM({key}) AS {key}" for key in tokens)
-    return db.execute(
-        "WITH turns AS (SELECT receipt, json_extract(receipt, '$.model') AS model, "
-        "COALESCE(json_extract(receipt, '$.status'), '') "
-        "NOT IN ('failed', 'cancelled') AS answered, "
-        "json_type(receipt, '$.usage.by_model') IS 'object' AS split "
-        "FROM coach_commands WHERE created_at >= ? AND created_at < ? "
-        "AND status='completed' AND json_valid(receipt) "
-        "AND json_type(receipt, '$.usage')='object'), "
-        f"parts AS (SELECT model, answered AS answers, {whole} FROM turns WHERE NOT split "
-        f"UNION ALL SELECT model, answered, {zero} FROM turns WHERE split "
-        "UNION ALL SELECT COALESCE(NULLIF(part.key, ''), turns.model), 0, "
-        f"{part} FROM turns, json_each(turns.receipt, '$.usage.by_model') AS part "
-        "WHERE split) "
-        f"SELECT model, SUM(answers) AS answers, {sums} FROM parts "
-        "GROUP BY model ORDER BY answers DESC, model",
-        (start, end),
-    ).fetchall()
-
-
-def prior_attachment_turn(db: Any, provider: str, message_id: int) -> Any:
-    """The latest prior turn that sent attachments to ``provider``, how many user
-    messages (including ``message_id``) follow it, and how many turns of another
-    provider ran since. Receipts are filtered in SQL so a turn does not decode
-    every stored receipt; the CASE guards skip malformed JSON."""
-    return db.execute(
-        "WITH prior AS (SELECT MAX(messages.id) AS id FROM coach_commands JOIN messages "
-        f"ON messages.id=json_extract({_RECEIPT}, '$.user_message_id') "
-        f"WHERE json_type({_RECEIPT}, '$.user_message_id')='integer' "
-        f"AND json_extract({_RECEIPT}, '$.ai_provider')=? "
-        f"AND (json_extract({_RECEIPT}, '$.openai_reached')=1 "
-        f"OR json_extract({_RECEIPT}, '$.status')='completed') "
-        "AND messages.id<? AND messages.attachments!='[]') "
-        "SELECT prior.id AS id, (SELECT COUNT(*) FROM messages WHERE role='user' "
-        "AND messages.id<=? AND messages.id>prior.id) AS turns, "
-        "(SELECT COUNT(*) FROM coach_commands WHERE json_valid(receipt) "
-        "AND json_extract(receipt, '$.user_message_id')>prior.id "
-        "AND json_extract(receipt, '$.user_message_id')<? "
-        "AND COALESCE(json_extract(receipt, '$.ai_provider'), ?)!=?) AS other_turns "
-        "FROM prior",
-        (provider, message_id, message_id, message_id, provider, provider),
-    ).fetchone()
 
 
 # Coach commands: writes.
@@ -356,28 +287,6 @@ def merge_command_receipt(
         f"{', '.join('?, json(?)' for _ in updates)}), updated_at=? "
         "WHERE client_turn_id=?" + (f" AND {_status(only)}" if only else ""),
         (*values, now, client_turn_id),
-    )
-
-
-_ROTATED = "receipt=json_set(receipt, '$.openai_conversation_rotated', json('true'))"
-
-
-def bind_conversation(
-    db: Any, client_turn_id: str, conversation_id: Any, *, rotated: bool = False
-) -> None:
-    """Bind the turn to ``conversation_id``, flagging the conversation rotated."""
-    db.execute(
-        "UPDATE coach_commands SET conversation_id=?"
-        + (f", {_ROTATED}" if rotated else "")
-        + " WHERE client_turn_id=?",
-        (conversation_id, client_turn_id),
-    )
-
-
-def mark_conversation_rotated(db: Any, client_turn_id: str) -> None:
-    db.execute(
-        f"UPDATE coach_commands SET {_ROTATED} WHERE client_turn_id=?",
-        (client_turn_id,),
     )
 
 

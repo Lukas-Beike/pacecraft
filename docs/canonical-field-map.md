@@ -152,6 +152,13 @@ Each kind has exactly one canonical unit (`MetricKind.unit`) and a plausibility 
 |---|---|---|---|---|---|
 | `weight` | `kg` | 20 to 400 | Body weight. | `garmin_health_mapping.py`, `wahoo_threshold_mapping.py`, `body_entry.py` | read |
 | `body_fat` | `%` | 1 to 80 | Body-fat share of body weight. | `garmin_health_mapping.py`, `body_entry.py` | read |
+| `body_water` | `%` | 20 to 80 | Body-water share of a weigh-in (#4799). | `garmin_health_mapping.py` | read |
+| `bone_mass` | `kg` | 0.5 to 15 | Bone mass of a weigh-in (#4799). | `garmin_health_mapping.py` | read |
+| `muscle_mass` | `kg` | 5 to 150 | Muscle mass of a weigh-in (#4799). | `garmin_health_mapping.py` | read |
+| `visceral_fat` | `rating` | 1 to 59 | Garmin's visceral-fat rating of a weigh-in (#4799). | `garmin_health_mapping.py` | read |
+| `metabolic_age` | `years` | 10 to 120 | Garmin's metabolic age of a weigh-in (#4799). | `garmin_health_mapping.py` | read |
+| `physique_rating` | `rating` | 1 to 9 | Garmin's physique-rating code of a weigh-in (#4799). | `garmin_health_mapping.py` | read |
+| `bmi` | `kg/m2` | 10 to 80 | Body mass index of a weigh-in (#4799). | `garmin_health_mapping.py` | read |
 | `ftp` | `W` | 0 to 2,500 | Functional threshold power; the sport field says ride or run (run FTP = running threshold power). | `garmin_health_mapping.py`, `wahoo_threshold_mapping.py` | read |
 | `threshold_hr` | `bpm` | 20 to 250 | Lactate-threshold heart rate (per sport). | `garmin_health_mapping.py` | read |
 | `max_hr` | `bpm` | 20 to 250 | Maximum heart rate (per sport). | `garmin_health_mapping.py` | read |
@@ -178,6 +185,15 @@ Each kind has exactly one canonical unit (`MetricKind.unit`) and a plausibility 
 | `daily_energy_total` | `kcal` | 0 to 20,000 | Total energy expenditure of the day. | `garmin_health_mapping.py` | read |
 | `daily_energy_active` | `kcal` | 0 to 20,000 | Active energy expenditure of the day. | `garmin_health_mapping.py` | read |
 | `daily_wellness_end` | `min` | 1 to 1,440 | Where the day summary's wellness data ends, in minutes after the day's local midnight; 1,440 for a finished day. | `garmin_health_mapping.py` | read |
+| `hydration_intake` | `ml` | 0 to 20,000 | Fluid intake of the day, as Garmin's hydration log counts it (#4798). | `garmin_health_mapping.py` | read |
+| `hydration_goal` | `ml` | 0 to 20,000 | Garmin's fluid goal of the day (#4798). | `garmin_health_mapping.py` | read |
+| `sweat_loss` | `ml` | 0 to 20,000 | Garmin's estimated sweat loss of the day (#4798). | `garmin_health_mapping.py` | read |
+| `hydration_activity_intake` | `ml` | 0 to 20,000 | Fluid intake Garmin attributes to activities of the day (#4798). | `garmin_health_mapping.py` | read |
+| `intensity_minutes_moderate` | `min` | 0 to 1,440 | Moderate intensity minutes of the day (#4798). | `garmin_health_mapping.py` | read |
+| `intensity_minutes_vigorous` | `min` | 0 to 1,440 | Vigorous intensity minutes of the day (#4798). | `garmin_health_mapping.py` | read |
+| `intensity_minutes_goal` | `min` | 0 to 10,080 | Garmin's weekly intensity-minute goal (#4798). | `garmin_health_mapping.py` | read |
+| `daytime_spo2` | `%` | 50 to 100 | Mean blood-oxygen saturation of the whole-day pulse ox; never the overnight `spo2` (#4798). | `garmin_health_mapping.py` | read |
+| `daytime_spo2_lowest` | `%` | 50 to 100 | Lowest saturation of the whole-day pulse ox; never `spo2_lowest` (#4798). | `garmin_health_mapping.py` | read |
 | `steps` | `count` | 0 to 200,000 | Step count of the day. | `garmin_health_mapping.py` | read |
 | `floors` | `count` | 0 to 1,000 | Floors climbed in the day. | `garmin_health_mapping.py` | read |
 | `stress` | `score` | 0 to 100 | Garmin daily physiological stress level. | `garmin_health_mapping.py` | export only: no reader |
@@ -1768,7 +1784,7 @@ Conventions used in the tables of this part:
 
 Status: Live. `map_garmin_health` is called per stored element by `canonical_plans.py` (ingest and re-projection,
 one-element list per list section, the record itself for single-record sections) and by `snapshot_projection.py`.
-Mapper version: **28** (`MAPPER_VERSION`; 26 maps the day summary's wellness end, #3530; 27 maps weights only from the weigh-in lists, #3718; 28 maps the per-day history of the daily training status and load balance, #3729). Also carries the versions of `garmin_training_mapping.py` (the six
+Mapper version: **30** (`MAPPER_VERSION`; 30 maps the day summary's hydration, intensity-minute and whole-day pulse-ox blocks, #4798; 26 maps the day summary's wellness end, #3530; 27 maps weights only from the weigh-in lists, #3718; 28 maps the per-day history of the daily training status and load balance, #3729; 29 maps a weigh-in's body composition, #4799). Also carries the versions of `garmin_training_mapping.py` (the six
 training sections and the endurance `groupMap`, see "Training sections" below), which is replayed by this module.
 Inputs: the Garmin snapshot as a mapping section name → record or list of records (`GARMIN_HEALTH_SECTION_NAMES`);
 `zone` = athlete zone (`ZoneInfo`), `retrieved_at` = fetch time of that section (`garmin_section_retrieved_at`: the
@@ -1788,7 +1804,7 @@ Evidence: observed `garmin_sleep_daily_2026-11-03`, `garmin_personal_sleep_2026-
 | `sport` | per family | `Sport` member or none | `ride`, `run`, or none (generic). |
 | `method` | only HRV last night: constant `rmssd` | none | Weekly HRV and all other fields have no method. |
 | `aggregation` | per family | none | `mean`, `minimum`, `total`, `sample` only. |
-| `source_record_id` | none | `<section>:<day>` + `:<index>` when the section payload is a list (index = list position; the canonical plan stores list elements one by one, so `0`) + `:<suffix>` | Suffix is the group key (`generic`, `cycling`, `running`, `speed_and_heart_rate`, `power`), the kind value (race predictions, training), the history key (`performance_history`), `level` (Body Battery sample), the node ordinal (heart-rate zones). Weight: `weight:<day>:<n>` with `<n>` = list index of the enclosing list item, else the walk ordinal. Body fat: `body_fat:<day>:<n>` with `<n>` always the walk ordinal (pre-order mapping count), never the list index. |
+| `source_record_id` | none | `<section>:<day>` + `:<index>` when the section payload is a list (index = list position; the canonical plan stores list elements one by one, so `0`) + `:<suffix>` | Suffix is the group key (`generic`, `cycling`, `running`, `speed_and_heart_rate`, `power`), the kind value (race predictions, training), the history key (`performance_history`), `level` (Body Battery sample), the node ordinal (heart-rate zones). Weight: `weight:<day>:<n>` with `<n>` = list index of the enclosing list item, else the walk ordinal. Body fat: `body_fat:<day>:<n>` with `<n>` always the walk ordinal (pre-order mapping count), never the list index. Body composition (#4799): `<kind>:<day>:<n>` with the weight's `<n>`. |
 
 Plausibility (`_within_bounds`, `METRIC_BOUNDS`): a value outside the closed bounds is dropped and reported as
 `OUT_OF_RANGE` (issue names record index and field only). Zero is rejected for every kind except `_ZERO_ALLOWED`:
@@ -1797,7 +1813,8 @@ Plausibility (`_within_bounds`, `METRIC_BOUNDS`): a value outside the closed bou
 `load_balance_aerobic_low`, `load_balance_aerobic_low_target_min`, `load_balance_aerobic_low_target_max`,
 `load_balance_aerobic_high`, `load_balance_aerobic_high_target_min`, `load_balance_aerobic_high_target_max`,
 `load_balance_anaerobic`, `load_balance_anaerobic_target_min`, `load_balance_anaerobic_target_max`,
-`running_tolerance`. `_UNSET_WHEN_ZERO` kinds (`spo2`, `spo2_lowest`, `respiration_rate`, `sleeping_hr`) skip a `0`
+`running_tolerance`. `_UNSET_WHEN_ZERO` kinds (`spo2`, `spo2_lowest`, `respiration_rate`, `sleeping_hr`, and the
+daily summary's hydration, intensity-minute and daytime SpO2 kinds, #4798) skip a `0`
 silently ("not measured", no issue).
 
 Time handling: `_record_day` takes the first present of the section's date keys; `calendarDate` for every section
@@ -1958,6 +1975,7 @@ objects: `totalAverage` (#2467), `previousDateWeight` and `nextDateWeight` (#371
 |---|---|---|---|
 | `weight` | `weightKg` → `weight_kg` → `weight`; a nested object is unwrapped via `weightKg` → `weight_kg` → `weight` → `value` | kg. Unit from `unitKey` → `unit` → `weightUnit` (the nested object's unit wins): `gram`/`grams`/`g` divided by 1000, `kilogram`/`kilograms`/`kg` kept, containing `lb`/`pound` multiplied by 0.45359237; unknown or non-text unit is `UNKNOWN_VALUE`. No unit: above 300 is grams; under `latestWeight` or a nested value object a missing unit is grams. Mapper bounds 30 to 300 kg, then canonical 20 to 400. Not rounded | Src `device_measured`; a record with `sourceType` = `MANUAL` is `provider_reported` with `recorded_by` = `manual`. Observed (`latestWeight.weight` is sanitized to 0; the sibling `nextDateWeight`, `totalAverage` and `minWeight` values are floats in grams). `observed_at` as in the common table. Module docstring says kilograms are rounded to two decimals: the code does not round weight (only body fat). |
 | `body_fat` | `bodyFat` → `body_fat` → `bodyFatPercent` → `bodyFatPercentage` → `fatPercent` (`GARMIN_BODY_FAT_ALIASES`); nested value `value` → `val` → `amount` | percent. Unit from `bodyFatUnit` → `bodyFatUnitKey` (nested: `unitKey` → `unit` → `bodyFatUnit`): `fraction`/`ratio` times 100, `percent`/`%`/no unit kept, any other `UNKNOWN_VALUE`. Mapper bounds 2 to 70, rounded to 2 decimals, canonical 1 to 80 | Same source/provenance rules as weight; date issues are reported once through the weight walk when the record also holds a weight. Observed (`latestWeight.bodyFat`). |
+| `body_water`, `bone_mass`, `muscle_mass`, `visceral_fat`, `metabolic_age`, `physique_rating`, `bmi` (#4799) | `bodyWater`, `boneMass`, `muscleMass`, `visceralFat`, `metabolicAge`, `physiqueRating`, `bmi` of a record that yields a weight | `bone_mass` and `muscle_mass` follow the weight's resolved unit (grams / 1000 for Garmin's range answer, rounded to 3 decimals); the others are stored as given. `null`, empty and `0` are no measure and give no issue; a non-numeric value is `INVALID_NUMBER`. No mapper bounds; canonical bounds as in the kind table | Src `device_measured` (`provider_reported`, recorded by `manual` for a `MANUAL` weigh-in). Same day and `observed_at` as the weight; source record id `<kind>:<day>:<n>` with the weight's `<n>`. The body view and the Coach context read the newest Garmin value and day of each kind within the 91-day body window (`body_composition`). |
 
 #### Daily summary (`daily_stats`)
 
@@ -1965,7 +1983,15 @@ objects: `totalAverage` (#2467), `previousDateWeight` and `nextDateWeight` (#371
 and `""` are dropped; a nested `calories` mapping is removed): `calories.burnedTotal` → `totalKilocalories`,
 `calories.burnedActive` → `activeKilocalories`, `calories.burnedResting` → `bmrKilocalories`,
 `movement.steps.value` → `totalSteps`, `movement.floorsAscended.value` → `floorsAscended`, `stress.avgLevel` →
-`averageStressLevel`. Undated wrappers are replaced by their dated descendants (`_daily_stats_records`, 2000 visits,
+`averageStressLevel`. The hydration, intensity-minute and pulse-ox blocks (#4798) have no recorded answer, so
+each flat name below also tries likely nested paths, the first present one winning:
+`hydration.valueInML` → `hydration.intakeInML` → `valueInML`, `hydration.goalInML` → `goalInML`,
+`hydration.sweatLossInML` → `sweatLossInML`, `hydration.activityIntakeInML` → `activityIntakeInML`,
+`intensityMinutes.moderate` → `intensityMinutes.moderateMinutes` → `moderateIntensityMinutes`,
+`intensityMinutes.vigorous` → `intensityMinutes.vigorousMinutes` → `vigorousIntensityMinutes`,
+`intensityMinutes.goal` → `intensityMinutes.goalMinutes` → `intensityMinutesGoal`,
+`pulseOx.avgValue` → `pulseOx.average` → `averageSpo2`, `pulseOx.lowestValue` → `pulseOx.lowest` → `lowestSpo2`.
+`garmin_summary_keys` in the diagnostics shows the real key tree. Undated wrappers are replaced by their dated descendants (`_daily_stats_records`, 2000 visits,
 500 list items). Day = `calendarDate` → `summaryDate` → `date`. All nested paths observed in
 `garmin_personal_dailysummaries`.
 
@@ -1978,6 +2004,9 @@ and `""` are dropped; a nested `calories` mapping is removed): `calories.burnedT
 | `daily_wellness_end` | primary `wellnessChronology.endTimestampLocal` → `wellnessChronology.endTimestampGmt`; aliases `endTimestampLocal` → `endTimestampGmt` → `wellnessEndTimeLocal` → `wellnessEndTimeGmt`. ISO text (a `…Local` value as local clock time, a `…Gmt` or offset value converted) or epoch milliseconds (UTC) | minutes after the record day's local midnight in the profile's timezone, capped at 1,440; unreadable or not after midnight is no value (`wellness_end_minute`) | Src `provider_reported`. Version 26 (#3530). |
 | `daily_energy_resting` | `bmrKilocalories` → `bmr_kilocalories` → `bmrCalories` → `bmr_calories` → `restingKilocalories` → `resting_kilocalories` → `restingCalories` → `resting_calories` → `basalMetabolicRateKilocalories` | kcal, 0 rejected | Src `provider_reported`; agg `total`. The collector completes range rows that lack it from the per-day `get_user_summary` (summary keys win on overlap, `_with_resting_energy`). |
 | `stress` | `averageStressLevel` | score 0 to 100, 0 kept | Src `provider_reported`; agg `mean`. Garmin's daily mean stress. |
+| `hydration_intake`, `hydration_goal`, `sweat_loss`, `hydration_activity_intake` (#4798) | `valueInML` → `hydrationIntakeInML`; `goalInML` → `hydrationGoalInML`; `sweatLossInML`; `activityIntakeInML` | ml, bounds above 0 to 20000, `0` and `null` not measured and skipped silently | Src `provider_reported`; agg `total` (the goal none). Version 30. |
+| `intensity_minutes_moderate`, `intensity_minutes_vigorous`, `intensity_minutes_goal` (#4798) | `moderateIntensityMinutes`; `vigorousIntensityMinutes`; `intensityMinutesGoal` | min, bounds above 0 to 1440 (goal 10080), `0` skipped silently | Src `provider_reported`; agg `total` (the goal none). Version 30. |
+| `daytime_spo2`, `daytime_spo2_lowest` (#4798) | `averageSpo2`; `lowestSpo2` | percent, bounds 50 to 100, `0` skipped silently | Src `device_measured`; agg `mean` and `minimum`; window `daytime`. Never the night `spo2` / `spo2_lowest` (athlete decision 2026-11-06). Version 30. |
 
 #### Body Battery (`body_battery`)
 
@@ -2082,9 +2111,8 @@ heart-rate/stress/Body Battery/HRV sample arrays, skin temperature, and the SDK 
 `hrvStatus`, `restingHeartRate`, `bodyBatteryChange` (no canonical kind in this wave; HRV, resting HR and Body Battery
 come from their own sections). HRV: `lastNight5MinHigh`, `baseline.*`, `feedbackPhrase`, `hrvReadings`,
 `createTimeStamp`. Daily summary: `heartRate.*` (resting heart rate is read via the `resting_hr` rows),
-`bodyBattery.*`, `respiration.*`, `pulseOx.*`, `intensityMinutes.*`, `hydration.*`, `movement.floorsDescended`,
-`stress.maxLevel` and proportions. Weight: `bmi`, `bodyWater`, `boneMass`, `muscleMass`, `physiqueRating`,
-`visceralFat`, `metabolicAge`, min/max/delta values and `totalAverage` (not entered), `nextDateWeight` (visited by the walk like any
+`bodyBattery.*`, `respiration.*`, the `pulseOx`, `intensityMinutes` and `hydration` keys not named above,
+`jetLag.*` (shape and meaning unknown, #4798), `movement.floorsDescended`, `stress.maxLevel` and proportions. Weight: min/max/delta values and `totalAverage` (not entered), `nextDateWeight` (visited by the walk like any
 dated mapping). `activities` and `gear` sections are ignored here (own mappers). Fitness age (observed
 `garmin_personal_fitnessage`) and profile settings (observed `garmin_personal_userprofile_settings`) have no mapper in
 this module. Zone floors, `restingHeartRateUsed`, `lactateThresholdHeartRateUsed` and `trainingMethod` of the heart-rate

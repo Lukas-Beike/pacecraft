@@ -21,6 +21,7 @@ from backend.providers import garmin as garmin_adapter
 from backend.providers import garmin_morning
 from backend.providers import http as provider_http
 from backend.providers.garmin import (
+    AFTER_NIGHT,
     GARMIN_DAILY_METRIC_SOURCES,
     HISTORY_READ_DAYS,
     WEIGHT_READ_DAYS,
@@ -41,9 +42,12 @@ from backend.providers.garmin_fit_history import (
     FitTransportMissing,
     collect_activity_fit_files,
 )
+from backend.providers.garmin_morning import has_night
 from backend.providers.garmin_personal import (
     PERSONAL_KEY_REJECTED_REASON,
+    PERSONAL_PACER,
     CallCounter,
+    CountedWrites,
     GarminPersonalClient,
     GarminTransportClient,
 )
@@ -80,6 +84,8 @@ STARTUP_REFRESH_AFTER = timedelta(hours=2)
 # Refreshes the athlete asks for read everything, SDK included (#4765); the
 # observer's trigger classes for the manual button and a Coach request.
 EXPLICIT_TRIGGERS = frozenset({"manual", "chat"})
+# The day's first SDK read waits for tonight's night until this athlete-local hour.
+NIGHT_WAIT_UNTIL_HOUR = 11
 
 GARMIN_SYNC_LOCK = threading.Lock()
 
@@ -154,7 +160,9 @@ def _personal_client(
     key = str(getattr(config, "garmin_personal_api_key", "") or "").strip()
     if not key:
         return None
-    return GarminPersonalClient(key, key_result=key_result, on_call=on_call)
+    return GarminPersonalClient(
+        key, key_result=key_result, on_call=on_call, pacer=PERSONAL_PACER
+    )
 
 
 def _verify_personal_key(personal: GarminPersonalClient) -> None:
@@ -249,16 +257,6 @@ def _wellness_hooks(
     )
 
 
-def _sdk_read_wanted(reconcile: bool, retry_due: bool) -> bool:
-    """Whether this current refresh reads the daily metrics and the SDK-only reads
-    (#4765): the day's first one, a retry, and the athlete's own (manual or Coach);
-    an app start never starts it."""
-    trigger = _trigger()
-    if trigger == "startup":
-        return False
-    return reconcile or retry_due or trigger in EXPLICIT_TRIGGERS
-
-
 def _trigger() -> str | None:
     """The observer's trigger class of the running operation."""
     return (operation_context() or {}).get("trigger")
@@ -322,6 +320,10 @@ class GarminRemoteReader:
         """Report each Garmin call of this reader's clients to ``on_call`` (#4765)."""
         self._on_call = on_call
 
+    def counted_writes(self, sdk: Any) -> Any:
+        """``sdk`` for a write session: each method call counts as a write (#4787)."""
+        return CountedWrites(sdk, self._on_call)
+
     def available(self) -> bool:
         return self._client_factory.available() or self._personal_configured()
 
@@ -366,7 +368,7 @@ class GarminRemoteReader:
         status: Callable[[str], None],
         cancel_event: threading.Event | None = None,
         include_recovery: bool | None = None,
-        include_daily_metrics: bool = True,
+        include_daily_metrics: bool | str = True,
         known_activity_ids: frozenset[str] | None = None,
         rated_activity_ids: frozenset[str] = frozenset(),
         body_battery_reconcile_days: int = 0,
@@ -383,7 +385,8 @@ class GarminRemoteReader:
             all_days=self._all_sync_days,
         )
         call_external = self._external_call(cancel_event)
-        client, login_argument = self._authenticated_client(call_external)
+        # The SDK logs in when the run reads the SDK-only sources, not at each refresh.
+        client, login_argument = self._authenticated_client(call_external, lazy=True)
 
         try:
             payload = collect_garmin_data(
@@ -423,9 +426,7 @@ class GarminRemoteReader:
             # when a later request fails.
             _persist_garmin_tokens(self._garmin_tokens, client, login_argument)
         self._raise_if_cancelled(cancel_event)
-        if "daily_metrics_on" in payload["provider_sync"] and self._sdk_unavailable(
-            client
-        ):
+        if "sdk_read_on" in payload["provider_sync"] and self._sdk_unavailable(client):
             # The SDK login failed or needs MFA: the SDK-only reads did not happen.
             # They are retried like a failed source, hourly at most three times a day;
             # the Personal API's daily reads stay done (#4765).
@@ -436,10 +437,12 @@ class GarminRemoteReader:
         return payload, windows
 
     def _sdk_unavailable(self, client: Any) -> bool:
-        """Whether an SDK login is set up but this run's client has no SDK."""
+        """Whether an SDK login is set up but its attempt left this run's client
+        without an SDK (a login no read asked for is no failed login)."""
         return (
             isinstance(client, GarminTransportClient)
             and client.sdk is None
+            and not client.sdk_login_pending
             and self._sdk_configured()
         )
 
@@ -448,11 +451,13 @@ class GarminRemoteReader:
         provider_activity_ids: Sequence[str],
         *,
         strength_ids: Collection[str] = (),
+        workout_ids: Collection[str] = (),
         cancel_event: threading.Event | None = None,
     ) -> Generator[tuple[str, dict[str, Any]]]:
         """Collect the bounded detail sets of several Garmin activities.
 
-        Activities in ``strength_ids`` also get their exercise sets.
+        Activities in ``strength_ids`` also get their exercise sets, those in
+        ``workout_ids`` the workouts they ran (#4797).
 
         One client is authenticated for the whole batch, and the Garmin tokens are
         persisted when the generator finishes or is closed early. A payload gets
@@ -490,6 +495,7 @@ class GarminRemoteReader:
                     capability_failure=record_failure,
                     capability_success=self._state_service.record_capability_success,
                     exercise_sets=provider_activity_id in strength_ids,
+                    workouts=provider_activity_id in workout_ids,
                 )
                 if rate_limit_hits:
                     detail["rate_limited"] = True
@@ -503,12 +509,14 @@ class GarminRemoteReader:
         provider_activity_id: str,
         *,
         strength: bool = False,
+        workouts: bool = False,
         cancel_event: threading.Event | None = None,
     ) -> dict[str, Any]:
         """Collect the bounded detail sets of one Garmin activity."""
         details = self.fetch_activity_details(
             [provider_activity_id],
             strength_ids=(provider_activity_id,) if strength else (),
+            workout_ids=(provider_activity_id,) if workouts else (),
             cancel_event=cancel_event,
         )
         try:
@@ -534,7 +542,10 @@ class GarminRemoteReader:
         if not self.configured():
             raise AppError(503, GARMIN_NOT_CONFIGURED_MESSAGE, reason="not_configured")
         call_external = self._external_call(None)
-        client, login_argument = self._authenticated_client(call_external)
+        # Both sources are Personal API families: with a key, no SDK login (#4787).
+        client, login_argument = self._authenticated_client(
+            call_external, personal_only=True
+        )
         try:
             try:
                 return garmin_adapter.fetch_targeted_nutrition(
@@ -719,7 +730,11 @@ class GarminRemoteReader:
         return call_external
 
     def _authenticated_client(
-        self, call_external: ExternalCall, *, personal_only: bool = False
+        self,
+        call_external: ExternalCall,
+        *,
+        personal_only: bool = False,
+        lazy: bool = False,
     ) -> tuple[GarminTransportClient, str]:
         """Route Garmin reads through the Personal API and, if connected, the SDK.
 
@@ -728,7 +743,8 @@ class GarminRemoteReader:
         the SDK-only families; the Personal API families still sync.
         ``personal_only`` is for batches whose every family the Personal API
         serves: with a key they never log the SDK in, so they cannot record a
-        skipped SDK either.
+        skipped SDK either. ``lazy`` logs the SDK in only when a read needs it:
+        the login reads the profile and the settings from Garmin (#4787).
         """
         personal = self.personal_client()
         login_argument = _garmin_login_argument(self._config, self._garmin_tokens)
@@ -737,6 +753,36 @@ class GarminRemoteReader:
                 GarminTransportClient(personal, None, self._on_call),
                 login_argument,
             )
+        if lazy and personal is not None:
+            return (
+                GarminTransportClient(
+                    personal,
+                    None,
+                    self._on_call,
+                    sdk_login=lambda: self._login_sdk(
+                        call_external, personal, login_argument
+                    ),
+                ),
+                login_argument,
+            )
+        return (
+            GarminTransportClient(
+                personal,
+                self._login_sdk(call_external, personal, login_argument),
+                self._on_call,
+            ),
+            login_argument,
+        )
+
+    def _login_sdk(
+        self,
+        call_external: ExternalCall,
+        personal: GarminPersonalClient | None,
+        login_argument: str,
+    ) -> Any | None:
+        """The logged-in SDK, or None when only the Personal API serves the run (a
+        failed login or a pending MFA); without a Personal API key those raise.
+        ``login_argument`` is the token blob the run's write-back compares."""
         try:
             sdk, mfa_status = garmin_adapter.authenticate_client(
                 self._client_factory,
@@ -764,10 +810,7 @@ class GarminRemoteReader:
                         "context": {"service": GARMIN_ID, "reason": transient},
                     },
                 )
-            return (
-                GarminTransportClient(personal, None, self._on_call),
-                login_argument,
-            )
+            return None
         if mfa_status:
             self._logger.warning(
                 "Garmin login requires MFA",
@@ -779,12 +822,9 @@ class GarminRemoteReader:
             if personal is None:
                 raise AppError(401, GARMIN_MFA_REQUIRED_MESSAGE)
             self._log_sdk_skipped("mfa_required")
-            return (
-                GarminTransportClient(personal, None, self._on_call),
-                login_argument,
-            )
+            return None
         self._state_service.clear_sdk_skipped()
-        return GarminTransportClient(personal, sdk, self._on_call), login_argument
+        return sdk
 
     def _record_key_result(self, accepted: bool) -> None:
         """Keep whether Garmin accepted the Personal API key for the card."""
@@ -1357,7 +1397,7 @@ class GarminSyncSource:
         status: Callable[[str], None],
         cancel_event: threading.Event | None,
         include_recovery: bool | None = None,
-        include_daily_metrics: bool = True,
+        include_daily_metrics: bool | str = True,
         known_activity_ids: frozenset[str] | None = None,
         rated_activity_ids: frozenset[str] = frozenset(),
         body_battery_reconcile_days: int = 0,
@@ -1688,6 +1728,49 @@ class GarminSyncService:
             return GARMIN_RECONCILIATION_DAYS
         return 0
 
+    def _confirm_sdk_read(self, payload: Any) -> None:
+        """A SDK read before tonight's night (a manual refresh at dawn, a new activity)
+        does not satisfy the day: it stays due until one sees the night, or from 11:00
+        local (#4765)."""
+        sync = payload.get("provider_sync") if isinstance(payload, dict) else None
+        if not isinstance(sync, dict) or self._now is None:
+            return
+        now = self._now()
+        if now.hour < NIGHT_WAIT_UNTIL_HOUR and not has_night(
+            payload.get("sleep"), now.date()
+        ):
+            sync.pop("sdk_read_on", None)
+
+    def sdk_read_overdue(self) -> bool:
+        """Whether the day's SDK read is still due at or after 11:00 local, when it no
+        longer waits for the night: the schedule queues the refresh (#4765)."""
+        return (
+            self._now is not None
+            and self._now().hour >= NIGHT_WAIT_UNTIL_HOUR
+            and self._payload_service.sdk_read_due()
+        )
+
+    def _daily_read_mode(self, end_date: date | None, reconcile: bool) -> bool | str:
+        """Whether this refresh reads the daily metrics and the SDK-only reads (#4765).
+
+        Always for a historical chunk (it reads no current metrics), the athlete's own
+        refresh (manual or Coach) and a retry; never at an app start. The day's first
+        read waits until this run's sleep read shows tonight's night (``AFTER_NIGHT``),
+        and from 11:00 local does not wait any longer.
+        """
+        if end_date is not None:
+            return True
+        trigger = _trigger()
+        if trigger == "startup":
+            return False
+        payload = self._payload_service
+        if trigger in EXPLICIT_TRIGGERS or payload.daily_metrics_retry_due():
+            return True
+        if not (reconcile or payload.sdk_read_due()):
+            return False
+        late = self._now is None or self._now().hour >= NIGHT_WAIT_UNTIL_HOUR
+        return True if late else AFTER_NIGHT
+
     def _execute(
         self,
         days: int,
@@ -1712,9 +1795,7 @@ class GarminSyncService:
         )
         if reconcile:
             days = max(days, GARMIN_RECONCILIATION_DAYS)
-        daily_metrics = end_date is not None or _sdk_read_wanted(
-            reconcile, self._payload_service.daily_metrics_retry_due()
-        )
+        daily_metrics = self._daily_read_mode(end_date, reconcile)
         payload, windows, source, historical_cursor = self._source.read(
             days,
             end_date,
@@ -1724,7 +1805,7 @@ class GarminSyncService:
             include_daily_metrics=daily_metrics,
             known_activity_ids=(
                 None
-                if daily_metrics
+                if daily_metrics is True
                 else self._payload_service.known_activity_ids(days)
             ),
             rated_activity_ids=self._payload_service.rated_activity_ids(days),
@@ -1736,6 +1817,7 @@ class GarminSyncService:
             daily_training_days=self._daily_training_days(reconcile),
         )
         self._raise_if_cancelled(cancel_event)
+        self._confirm_sdk_read(payload)
         payload = (
             self._payload_service.prepare_fixture(payload)
             if source == "fixture"

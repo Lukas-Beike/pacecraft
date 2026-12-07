@@ -56,8 +56,7 @@ class PrivacyGetRoutes:
         `POST /api/privacy/delete` requires), `categories` (list of `id`, `label`
         and `records`, including the recovery copies and the server log files),
         `remote_untouched` (list of statements about data at providers that stays
-        unchanged) and `openai_conversation` (statement about the OpenAI
-        conversation).
+        unchanged).
 
         Errors: none beyond the common ones.
         """

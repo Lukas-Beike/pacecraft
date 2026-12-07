@@ -1,5 +1,5 @@
 import unittest
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -99,23 +99,27 @@ class GarminPayloadServiceTests(unittest.TestCase):
         self.assertFalse(self.service.daily_metrics_due())
         self.assertEqual(self.service.automatic_sync_days(2), 2)
 
-    def test_the_days_first_read_waits_for_the_morning(self):
-        # #4765: before 05:00 the night's values do not exist; the SDK read waits.
-        for hour, due in ((4, False), (5, True)):
-            service = GarminPayloadService(
-                self.database,
-                self.key_values,
-                self.sync_state,
-                lambda: date(2026, 9, 20),
-                lambda hour=hour: datetime(2026, 9, 20, hour, 30, tzinfo=UTC),
-            )
-            self.assertEqual(service.daily_metrics_due(), due)
-            # The reconciliation window follows the same rule (Gitar on #4772).
-            seed = self.service.prepare_remote(
-                self.collection_payload("2026-06-28", "2026-09-19")
-            )
-            self.store_garmin_snapshot(seed)
-            self.assertEqual(service.automatic_sync_days(2) == 7, due)
+    def test_the_sdk_only_reads_stay_due_until_one_ran_today(self):
+        # #4765: a run that waited for the night reconciled the window (the day marker
+        # is set) but not the SDK reads; the marker survives runs that skip them.
+        seed = self.collection_payload("2026-06-28", "2026-09-19")
+        seed["provider_sync"]["sdk_read_on"] = "2026-09-19"
+        self.store_garmin_snapshot(self.service.prepare_remote(seed))
+        self.assertTrue(self.service.sdk_read_due())
+
+        waited = self.collection_payload("2026-09-14", "2026-09-20")
+        self.store_garmin_snapshot(self.service.prepare_remote(waited))
+        self.assertFalse(self.service.daily_metrics_due())
+        self.assertTrue(self.service.sdk_read_due())
+
+        read = self.collection_payload("2026-09-19", "2026-09-20")
+        read["provider_sync"]["sdk_read_on"] = "2026-09-20"
+        self.store_garmin_snapshot(self.service.prepare_remote(read))
+        self.assertFalse(self.service.sdk_read_due())
+        later = self.collection_payload("2026-09-19", "2026-09-20")
+        del later["provider_sync"]["daily_metrics_on"]
+        self.store_garmin_snapshot(self.service.prepare_remote(later))
+        self.assertFalse(self.service.sdk_read_due())
 
     def test_skipped_daily_metrics_keep_values_freshness_and_day_marker(self):
         seed_payload = self.collection_payload("2026-06-29", "2026-09-20")

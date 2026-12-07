@@ -108,7 +108,36 @@ _NESTED_DAILY_FIELDS = (
     (("movement", "steps", "value"), "totalSteps"),
     (("movement", "floorsAscended", "value"), "floorsAscended"),
     (("stress", "avgLevel"), "averageStressLevel"),
+    # The hydration, intensity-minute and pulse-ox blocks (#4798). No recorded
+    # answer shows them, so each alias tries the likely nested names in order, the
+    # first present one wins; the flat names are the SDK per-day summary's and
+    # the hydration endpoint's.
+    (("hydration", "valueInML"), "valueInML"),
+    (("hydration", "intakeInML"), "valueInML"),
+    (("hydration", "goalInML"), "goalInML"),
+    (("hydration", "sweatLossInML"), "sweatLossInML"),
+    (("hydration", "activityIntakeInML"), "activityIntakeInML"),
+    (("intensityMinutes", "moderate"), "moderateIntensityMinutes"),
+    (("intensityMinutes", "moderateMinutes"), "moderateIntensityMinutes"),
+    (("intensityMinutes", "vigorous"), "vigorousIntensityMinutes"),
+    (("intensityMinutes", "vigorousMinutes"), "vigorousIntensityMinutes"),
+    (("intensityMinutes", "goal"), "intensityMinutesGoal"),
+    (("intensityMinutes", "goalMinutes"), "intensityMinutesGoal"),
+    (("pulseOx", "avgValue"), "averageSpo2"),
+    (("pulseOx", "average"), "averageSpo2"),
+    (("pulseOx", "lowestValue"), "lowestSpo2"),
+    (("pulseOx", "lowest"), "lowestSpo2"),
 )
+# Flat names of the new daily blocks, one tuple per canonical kind.
+GARMIN_HYDRATION_INTAKE_ALIASES = ("valueInML", "hydrationIntakeInML")
+GARMIN_HYDRATION_GOAL_ALIASES = ("goalInML", "hydrationGoalInML")
+GARMIN_SWEAT_LOSS_ALIASES = ("sweatLossInML",)
+GARMIN_HYDRATION_ACTIVITY_ALIASES = ("activityIntakeInML",)
+GARMIN_MODERATE_MINUTES_ALIASES = ("moderateIntensityMinutes",)
+GARMIN_VIGOROUS_MINUTES_ALIASES = ("vigorousIntensityMinutes",)
+GARMIN_INTENSITY_GOAL_ALIASES = ("intensityMinutesGoal",)
+GARMIN_DAYTIME_SPO2_ALIASES = ("averageSpo2",)
+GARMIN_DAYTIME_SPO2_LOWEST_ALIASES = ("lowestSpo2",)
 
 
 def _nested_value(record: Mapping[str, Any], path: tuple[str, ...]) -> Any:
@@ -179,13 +208,20 @@ def wellness_end_minute(
 def flatten_daily_summary(record: Mapping[str, Any]) -> Mapping[str, Any]:
     """Add the flat per-day aliases for a nested range-endpoint daily record.
 
-    Existing flat keys win, so a per-day summary is returned unchanged.
+    Existing flat keys win, so a per-day summary is returned unchanged. Only a
+    number or text counts at a nested path: an object or list there (an unknown
+    shape, #4798) leaves the next path or the stored flat value standing.
     """
-    extra = {
-        alias: value
-        for path, alias in _NESTED_DAILY_FIELDS
-        if (value := _nested_value(record, path)) not in (None, "")
-    }
+    extra: dict[str, Any] = {}
+    for path, alias in _NESTED_DAILY_FIELDS:
+        value = _nested_value(record, path)
+        if (
+            alias not in extra
+            and isinstance(value, int | float | str)
+            and not isinstance(value, bool)
+            and value != ""
+        ):
+            extra[alias] = value
     if not extra:
         return record
     flat = {

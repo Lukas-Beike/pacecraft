@@ -378,7 +378,7 @@ class GarminNutritionRefreshTests(unittest.TestCase):
         reader._external_call = lambda _cancel: (
             lambda _service, _operation, call, _details: call()
         )
-        reader._authenticated_client = lambda _external: (client, "")
+        reader._authenticated_client = lambda _external, **_options: (client, "")
         reader._garmin_tokens = None
 
         with self.assertRaises(AppError) as raised:
@@ -453,7 +453,7 @@ class GarminNutritionRefreshTests(unittest.TestCase):
         reader._external_call = lambda _cancel: (
             lambda _service, _operation, call, _details: call()
         )
-        reader._authenticated_client = lambda _external: (client, "")
+        reader._authenticated_client = lambda _external, **_options: (client, "")
         reader._garmin_tokens = None
 
         records, complete = reader.fetch_nutrition_data(
@@ -478,7 +478,7 @@ class GarminNutritionRefreshTests(unittest.TestCase):
         reader._external_call = lambda _cancel: (
             lambda _service, _operation, call, _details: call()
         )
-        reader._authenticated_client = lambda _external: (client, "")
+        reader._authenticated_client = lambda _external, **_options: (client, "")
         reader._garmin_tokens = None
 
         records, complete = reader.fetch_nutrition_data(
@@ -502,7 +502,7 @@ class GarminNutritionRefreshTests(unittest.TestCase):
         reader._external_call = lambda _cancel: (
             lambda _service, _operation, call, _details: call()
         )
-        reader._authenticated_client = lambda _external: (client, "")
+        reader._authenticated_client = lambda _external, **_options: (client, "")
         reader._garmin_tokens = None
 
         records, complete = reader.fetch_nutrition_data(
@@ -541,7 +541,7 @@ class GarminNutritionRefreshTests(unittest.TestCase):
         reader._external_call = lambda _cancel: (
             lambda _service, _operation, call, _details: call()
         )
-        reader._authenticated_client = lambda _external: (client, "")
+        reader._authenticated_client = lambda _external, **_options: (client, "")
         reader._garmin_tokens = None
 
         records, _complete = reader.fetch_nutrition_data(
@@ -579,7 +579,7 @@ class GarminNutritionRefreshTests(unittest.TestCase):
         reader._external_call = lambda _cancel: (
             lambda _service, _operation, call, _details: call()
         )
-        reader._authenticated_client = lambda _external: (client, "")
+        reader._authenticated_client = lambda _external, **_options: (client, "")
         reader._garmin_tokens = None
 
         records, complete = reader.fetch_nutrition_data(
@@ -613,7 +613,7 @@ class GarminNutritionRefreshTests(unittest.TestCase):
         reader._external_call = lambda _cancel: (
             lambda _service, _operation, call, _details: call()
         )
-        reader._authenticated_client = lambda _external: (client, "")
+        reader._authenticated_client = lambda _external, **_options: (client, "")
         reader._garmin_tokens = None
 
         records, complete = reader.fetch_nutrition_data(
@@ -643,7 +643,7 @@ class GarminNutritionRefreshTests(unittest.TestCase):
         reader._external_call = lambda _cancel: (
             lambda _service, _operation, call, _details: call()
         )
-        reader._authenticated_client = lambda _external: (client, "")
+        reader._authenticated_client = lambda _external, **_options: (client, "")
         reader._garmin_tokens = None
 
         records, complete = reader.fetch_nutrition_data(

@@ -5,15 +5,13 @@ from unittest.mock import Mock, patch
 
 from backend.providers import http as provider_http
 from backend.providers import intervals_client as intervals_client_module
-from backend.providers.openai_error_classifier import OpenAIErrorClassifier
 from backend.providers.transport_wiring import build_provider_transport
 
 
 class ProviderTransportWiringTests(unittest.TestCase):
     def make_services(self):
         self.late = {
-            name: Mock(name=name)
-            for name in ("provider_state", "current_config", "athlete_now")
+            name: Mock(name=name) for name in ("current_config", "athlete_now")
         }
         self.operation = Mock(name="intervals_operation")
         self.operation_context = Mock(name="operation_context")
@@ -24,7 +22,6 @@ class ProviderTransportWiringTests(unittest.TestCase):
             logger=self.logger,
             diagnostic_capture=self.capture,
             redact_text=str,
-            provider_state=self.late["provider_state"],
             operation_context=self.operation_context,
             current_config=self.late["current_config"],
             athlete_now=self.late["athlete_now"],
@@ -51,10 +48,6 @@ class ProviderTransportWiringTests(unittest.TestCase):
         )
         self.assertIs(args.args[3], self.capture)
         self.assertIs(args.args[6], self.operation_context)
-        details = args.kwargs["provider_error_details"]
-        self.assertIsInstance(details, OpenAIErrorClassifier)
-        # The cache rebinds the transport when the provider state changes.
-        self.assertIs(details.cache_key(), self.late["provider_state"].return_value)
         self.assertIs(args.kwargs["opener"], opener)
 
     def test_observed_opener_binds_the_log_capture_and_operation_context(self):

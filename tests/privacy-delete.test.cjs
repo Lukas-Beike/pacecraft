@@ -26,7 +26,7 @@ async function deleteWith(result) {
 }
 
 test("a deletion that reached every provider shows no problem notice", async () => {
-  const { notice, result, toasts, posts } = await deleteWith({ deleted_categories: { chat: 3 }, remote_delete_attempted: true, remote_conversation_deleted: true });
+  const { notice, result, toasts, posts } = await deleteWith({ deleted_categories: { chat: 3 }, wahoo_revoke_attempted: true, wahoo_revoked: true });
   assert.equal(notice.hidden, true);
   assert.equal(notice.textContent, "");
   assert.equal(result.hidden, false);
@@ -35,10 +35,10 @@ test("a deletion that reached every provider shows no problem notice", async () 
   assert.deepEqual(posts, [["/api/privacy/delete", "POST", { confirm: "LOKALE DATEN LÖSCHEN" }]]);
 });
 
-test("a remote deletion that could not be confirmed is named next to the local result", async () => {
-  const { notice } = await deleteWith({ remote_delete_attempted: true, remote_conversation_deleted: false, wahoo_revoke_attempted: true, wahoo_revoked: false });
+test("a Wahoo revoke that could not be confirmed is named next to the local result", async () => {
+  const { notice } = await deleteWith({ wahoo_revoke_attempted: true, wahoo_revoked: false });
   assert.equal(notice.hidden, false);
-  assert.match(notice.textContent, /^Lokale Daten wurden gelöscht, aber die OpenAI-Konversation konnte remote nicht bestätigt gelöscht werden und der Wahoo-Zugriff konnte bei Wahoo nicht widerrufen werden/);
+  assert.match(notice.textContent, /^Lokale Daten wurden gelöscht, aber der Wahoo-Zugriff konnte bei Wahoo nicht widerrufen werden/);
 });
 
 // Runs the backup restore for a chosen file against a scripted confirmation and server answer.

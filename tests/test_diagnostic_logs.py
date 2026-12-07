@@ -14,10 +14,7 @@ from backend.observability import Redactor
 def _redactor() -> Redactor:
     config = Config(
         port=8090,
-        openai_api_key="sk-test-secret-value",
-        openai_base_url="https://api.openai.com/v1",
-        openai_model="gpt-6-luna",
-        intervals_api_key="",
+        intervals_api_key="sk-test-secret-value",
         intervals_athlete_id="",
         garmin_email="",
         garmin_password="",

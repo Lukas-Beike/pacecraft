@@ -75,6 +75,8 @@ _SESSION_KEYS = (
     "metrics",
     "laps",
     "workout_steps",
+    # The Garmin workout the session ran and its planned unit (#4797).
+    "garmin_workout",
     "zones",
     "analysis",
     "session_report",
@@ -103,6 +105,7 @@ _NUTRITION_DAY_KEYS = (
     "known_intake_totals",
     "known_macro_totals",
     "energy_expenditure",
+    "hydration",
     "sessions",
 )
 # Coaching context sections per task, read through read_coach_context.

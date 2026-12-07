@@ -126,7 +126,6 @@ class ProviderErrorTests(unittest.TestCase):
                 "Intervals.icu ist nicht erreichbar.",
                 "provider_network_error",
             ),
-            "openai": ("OpenAI ist nicht erreichbar.", "network_error"),
             "calendar": (
                 "Der externe Kalender ist nicht erreichbar.",
                 "provider_network_error",
@@ -148,12 +147,12 @@ class ProviderErrorTests(unittest.TestCase):
                 )
 
     def test_http_category_includes_only_truthy_optional_status(self):
-        with_status = errors.provider_error("openai", "http", status=429)
+        with_status = errors.provider_error("intervals", "http", status=429)
         self.assertEqual(
             with_status.message,
-            "OpenAI konnte die Anfrage nicht verarbeiten (HTTP 429).",
+            "Intervals.icu konnte die Anfrage nicht verarbeiten (HTTP 429).",
         )
-        self.assertEqual(with_status.reason, "http_error")
+        self.assertEqual(with_status.reason, "provider_http_error")
         self.assertEqual(with_status.status, 502)
 
         without_status = errors.provider_error("garmin", "http")
@@ -167,11 +166,14 @@ class ProviderErrorTests(unittest.TestCase):
         )
 
     def test_client_category_is_default_for_unknown_categories(self):
-        openai = errors.provider_error("OPENAI", "unexpected", status=503)
+        garmin = errors.provider_error("GARMIN", "unexpected", status=503)
         other = errors.provider_error("not-a-provider", "unexpected")
         self.assertEqual(
-            (openai.message, openai.reason),
-            ("Die Antwort von OpenAI konnte nicht verarbeitet werden.", "client_error"),
+            (garmin.message, garmin.reason),
+            (
+                "Die Antwort von Garmin konnte nicht verarbeitet werden.",
+                "provider_client_error",
+            ),
         )
         self.assertEqual(
             (other.message, other.reason),
@@ -195,10 +197,6 @@ class ErrorConstantTests(unittest.TestCase):
         expected = {
             "INTERVALS_API_KEY_ERROR": (
                 "Intervals.icu ist nicht eingerichtet. "
-                "Zugangsdaten unter Mehr → Anbindungen hinterlegen."
-            ),
-            "OPENAI_API_KEY_ERROR": (
-                "OpenAI ist nicht eingerichtet. "
                 "Zugangsdaten unter Mehr → Anbindungen hinterlegen."
             ),
             "NOT_FOUND_ERROR": "Nicht gefunden.",

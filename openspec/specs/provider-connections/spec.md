@@ -92,7 +92,7 @@ The system SHALL store provider credentials from `PUT /api/settings/credentials`
 Evidence: `backend/provider_credentials.py:validated_changes`, `backend/provider_credentials.py:CREDENTIAL_FIELDS`, `backend/provider_credentials.py:ProviderCredentialService.update`, `backend/provider_credentials.py:credential_status`, `backend/http_api/credentials_put.py:CredentialsPutRoutes`, `backend/sync/executor.py:PerJobOwner`; `tests/test_provider_credentials.py`, `tests/test_sync_live_credentials.py:test_builds_a_fresh_owner_for_every_job`.
 
 ### Requirement: Password re-entry for redirecting credentials
-Setting, not clearing, `wahoo_client_id` or `wahoo_client_secret` SHALL require the APP_PASSWORD again in the body field `app_password`, compared in constant time before anything is written and never stored. A session alone SHALL NOT replace the Wahoo application. The model provider fields (`openai_*`, `anthropic_*`) are refused with HTTP 400.
+Setting, not clearing, `wahoo_client_id` or `wahoo_client_secret` SHALL require the APP_PASSWORD again in the body field `app_password`, compared in constant time before anything is written and never stored. A session alone SHALL NOT replace the Wahoo application. The retired model provider fields (`openai_*`, `anthropic_*`) are refused with HTTP 400 as unknown fields.
 
 #### Scenario: Wrong or missing password
 - **WHEN** the password is absent or wrong
@@ -552,8 +552,8 @@ The Coach SHALL start a Garmin or Wahoo full resync through the same use case as
 - **THEN** no tool checks it: the check button of the card in Anbindungen does
 
 #### Scenario: Full resync
-- **WHEN** the athlete's own message names Garmin or Wahoo and asks for a full resync
-- **THEN** `start_provider_refresh` with `full_resync: true` starts the background resync the route starts (a run in progress is returned instead), under the named provider's refresh scope; any other provider is refused. The write gate enforces the request (#3960): the athlete's own message must name that provider together with a resync word (resync, vollständig, komplett, full), not negated and not an information question; a plain "aktualisiere Garmin", another provider's name or a turn not started by the athlete is refused with `full_resync_not_requested`.
+- **WHEN** a call of `start_provider_refresh` carries `full_resync: true`
+- **THEN** the write gate refuses it for every MCP credential with `full_resync_not_requested` (#3960, #4404), whatever any text says; a full resync stays the athlete's own action in Anbindungen, and a normal refresh passes for a Schreibend credential.
 
 Evidence: `backend/coach/sync_tools.py:CoachSyncToolService._start_full_resync`.
 

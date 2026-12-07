@@ -33,6 +33,7 @@ from backend.providers.garmin_fields import (
     first_present,
     flatten_daily_summary,
 )
+from backend.providers.garmin_morning import has_night
 from backend.providers.garmin_training_mapping import history_element
 from backend.providers.garmin_weight_walk import WALK_DATE_KEYS
 
@@ -66,6 +67,11 @@ TRAINING_HISTORY_SECTIONS: Final = (
 )
 
 
+# ``include_daily_metrics`` value of a run that reads the daily metrics and the SDK-only
+# reads only once its own sleep read shows today's night (#4765).
+AFTER_NIGHT: Final = "after_night"
+
+
 @dataclass(frozen=True)
 class GarminCollectionOptions:
     include_recovery: bool = True
@@ -77,7 +83,8 @@ class GarminCollectionOptions:
     include_historic_metrics: bool | None = None
     # ``False`` skips the slowly changing metrics (``GARMIN_DAILY_METRIC_SOURCES``)
     # unless the run reads an activity outside ``known_activity_ids``.
-    include_daily_metrics: bool = True
+    # ``AFTER_NIGHT``: the day's first read, once this run's sleep shows today's night.
+    include_daily_metrics: bool | str = True
     known_activity_ids: frozenset[str] | None = None
     # Activities whose watch rating is already stored (``activity_ratings``).
     rated_activity_ids: frozenset[str] = frozenset()
@@ -1510,31 +1517,40 @@ def _reread_training_history(
 
 
 def _read_daily_training_days(
-    client: Any, payload: dict[str, Any], days: tuple[str, ...], external_call: Any
+    client: Any,
+    payload: dict[str, Any],
+    days: tuple[str, ...],
+    external_call: Any,
 ) -> dict[str, Any]:
     """Read the daily training status and load balance of earlier ``days`` (#3729).
 
     Each answer is stored as one history element with its ``calendarDate``. The
     first failed call ends the batch; the days read before it count. Returns
-    ``daily_training_read`` (the days read and whether a call failed).
+    ``daily_training_read`` (the days read and whether a call failed). A client
+    that serves neither source (no SDK this run) reads no day, so no day counts.
     """
     if not days:
         return {}
-    calls = (
-        ("daily_training_status", "get_daily_training_status"),
-        ("training_load_balance", "get_training_four_week_load_balance"),
-    )
+    methods = {
+        "daily_training_status": "get_daily_training_status",
+        "training_load_balance": "get_training_four_week_load_balance",
+    }
+    served = {
+        key: fetch
+        for key, method in methods.items()
+        if callable(fetch := getattr(client, method, None))
+    }
+    if not served:
+        return {}
     done: list[str] = []
     failed = False
     for day in days:
         answers: dict[str, Any] = {}
         try:
-            for key, method in calls:
-                fetch = getattr(client, method, None)
-                if callable(fetch):
-                    answers[key] = external_call(
-                        "garmin", key, partial(fetch, day), {"day": day}
-                    )
+            for key, fetch in served.items():
+                answers[key] = external_call(
+                    "garmin", key, partial(fetch, day), {"day": day}
+                )
         except Exception:  # noqa: BLE001 - the batch ends; the cursor stays.
             failed = True
             break
@@ -1759,18 +1775,22 @@ def collect_garmin_activity_detail(
     capability_failure: CapabilityFailure | None = None,
     capability_success: CapabilitySuccess | None = None,
     exercise_sets: bool = False,
+    workouts: bool = False,
 ) -> dict[str, Any]:
     """Collect one Garmin activity's detail parts, keeping each part that succeeds.
 
     Every part is a separate call. ``exercise_sets`` adds the exercise-set part,
-    which the caller requests for strength activities only. A paused part is skipped without a call and
+    which the caller requests for strength activities only; ``workouts`` the
+    workouts the activity ran, which it requests while none are stored. A paused part is skipped without a call and
     its capability is listed in ``skipped``; a failed part is omitted from the
     result and recorded in ``errors`` after redaction. ``errors`` and ``skipped``
     are present only when at least one part failed or was skipped.
     """
     payload: dict[str, Any] = {"activity_id": activity_id, "errors": []}
     skipped: list[str] = []
-    parts = _activity_detail_parts(activity_id, exercise_sets=exercise_sets)
+    parts = _activity_detail_parts(
+        activity_id, exercise_sets=exercise_sets, workouts=workouts
+    )
     for capability, key, method_name, invoke in parts:
         method = getattr(client, method_name, None)
         if not callable(method):
@@ -1791,6 +1811,7 @@ def collect_garmin_activity_detail(
             if capability_failure is not None:
                 capability_failure(capability, exc)
             _add_error(payload, capability, exc, redact, warn)
+    skipped = _without_optional_workouts(payload, skipped)
     if not payload["errors"]:
         del payload["errors"]
     if skipped:
@@ -1798,8 +1819,23 @@ def collect_garmin_activity_detail(
     return payload
 
 
+def _without_optional_workouts(
+    payload: dict[str, Any], skipped: list[str]
+) -> list[str]:
+    """Drop a failed or paused workouts part (#4797): it is optional, so it is no
+    answer a later fetch asks again, never an incomplete detail; a rate limit
+    still stops the fetch. Returns the remaining skipped parts."""
+    payload["errors"] = [
+        error
+        for error in payload["errors"]
+        if error.get("source") != "activity_workouts"
+        or error.get("error_code") == RATE_LIMITED
+    ]
+    return [item for item in skipped if item != "activity_workouts"]
+
+
 def _activity_detail_parts(
-    activity_id: str, *, exercise_sets: bool
+    activity_id: str, *, exercise_sets: bool, workouts: bool = False
 ) -> tuple[tuple[str, str, str, Callable[[Any], Any]], ...]:
     """The detail parts to collect for one activity, in call order."""
     # (capability key, payload key, fetch). The capability key also names the
@@ -1846,6 +1882,17 @@ def _activity_detail_parts(
                 "activity_exercise_sets",
                 "exercise_sets",
                 "get_activity_exercise_sets",
+                lambda method: method(activity_id),
+            ),
+        )
+    if workouts:
+        # The workouts the activity ran, for its planned unit (#4797): asked
+        # only while none are stored for it.
+        parts += (
+            (
+                "activity_workouts",
+                "workouts",
+                "get_activity_workouts",
                 lambda method: method(activity_id),
             ),
         )
@@ -2062,7 +2109,8 @@ def collect_garmin_data(
     )
     # The daily SDK read: the first run of a local day, a new activity, the
     # athlete's own refresh and a retry of a failed source (#4765).
-    read_daily = _daily_read_due(payload, collection_options)
+    read_daily = _daily_read_due(payload, collection_options, today)
+    _ensure_sdk(client, collection_options, read_daily, sdk_allowed)
     _collect_training_load(
         client,
         windows,
@@ -2172,14 +2220,7 @@ def collect_garmin_data(
     _validate_current_metrics(payload, redact, warn)
     if collection_options.include_current_metrics:
         _record_daily_metrics(
-            payload,
-            provider_sync,
-            today,
-            read_daily,
-            body_battery_idle=(
-                collection_options.include_recovery
-                and collection_options.body_battery_reconcile_days <= 0
-            ),
+            payload, provider_sync, today, read_daily, collection_options
         )
     return payload
 
@@ -2229,13 +2270,18 @@ def _record_daily_metrics(
     provider_sync: dict[str, Any],
     today: date,
     read_daily: bool,
-    body_battery_idle: bool = False,
+    options: GarminCollectionOptions,
 ) -> None:
     """Record the daily metric read; failed sources are read again next run.
 
-    ``body_battery_idle`` marks a run that had no Body Battery reconciliation due:
-    the stored reports and their freshness stay.
+    A run without a Body Battery reconciliation due keeps the stored reports and
+    their freshness. A run that waits for the night (``AFTER_NIGHT``) still counts as
+    the day's reconciliation, and the SDK-only reads stay due until one runs: it
+    stamps ``sdk_read_on`` (#4765).
     """
+    body_battery_idle = (
+        options.include_recovery and options.body_battery_reconcile_days <= 0
+    )
     skipped = (
         [
             source
@@ -2251,8 +2297,11 @@ def _record_daily_metrics(
         # Skipped, not failed: the stored values and their freshness stay.
         provider_sync["skipped_sources"] = skipped
     if not read_daily:
+        if options.include_daily_metrics:
+            provider_sync["daily_metrics_on"] = today.isoformat()
         return
     provider_sync["daily_metrics_on"] = today.isoformat()
+    provider_sync["sdk_read_on"] = today.isoformat()
     failed = {
         error.get("source")
         for error in payload.get("errors") or []
@@ -2270,13 +2319,33 @@ def _record_daily_metrics(
         )
 
 
-def _daily_read_due(payload: dict[str, Any], options: GarminCollectionOptions) -> bool:
-    """Whether the run reads the daily metrics and the SDK-only reads: the day's
-    first read, the athlete's own refresh and a retry (``include_daily_metrics``),
-    or a new activity (#4765)."""
-    return options.include_daily_metrics or _reads_new_activity(
-        payload, options.known_activity_ids
-    )
+def _ensure_sdk(
+    client: Any,
+    options: GarminCollectionOptions,
+    read_daily: bool,
+    allowed: CapabilityAllowed,
+) -> None:
+    """Log the SDK in only for a run that reads the SDK-only sources, and not while a
+    rate limit holds the account: a transport made without it (the Personal API
+    alone carries the rest) connects here; the login reads the profile and the
+    settings from Garmin (#4787)."""
+    if read_daily and options.recent and allowed("sdk_login"):
+        ensure = getattr(client, "ensure_sdk", None)
+        if callable(ensure):
+            ensure()
+
+
+def _daily_read_due(
+    payload: dict[str, Any], options: GarminCollectionOptions, today: date
+) -> bool:
+    """Whether the run reads the daily metrics and the SDK-only reads: the athlete's
+    own refresh, a retry or the day's last chance (``include_daily_metrics`` true), a
+    new activity, or the day's first read once this run's sleep shows tonight's night
+    (``AFTER_NIGHT``: readiness and training status exist only then, #4765)."""
+    wanted = options.include_daily_metrics
+    if wanted == AFTER_NIGHT:
+        wanted = has_night(payload.get("sleep"), today)
+    return bool(wanted) or _reads_new_activity(payload, options.known_activity_ids)
 
 
 def _reads_new_activity(

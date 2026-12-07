@@ -1702,6 +1702,122 @@ class DailyStatsTests(unittest.TestCase):
                 )
                 self.assertEqual([], _rows(result))
 
+    def test_daily_stats_map_hydration_intensity_minutes_and_daytime_spo2(
+        self,
+    ) -> None:
+        # #4798: synthetic shapes; no recorded answer shows these blocks. The
+        # SDK's flat names and the range endpoint's nested ones read alike; the
+        # whole-day pulse ox is never the night SPO2.
+        expected = [
+            ("daytime_spo2", 96.0, DAY, "-"),
+            ("daytime_spo2_lowest", 88.0, DAY, "-"),
+            ("hydration_activity_intake", 250.0, DAY, "-"),
+            ("hydration_goal", 2800.0, DAY, "-"),
+            ("hydration_intake", 1500.0, DAY, "-"),
+            ("intensity_minutes_goal", 150.0, DAY, "-"),
+            ("intensity_minutes_moderate", 31.0, DAY, "-"),
+            ("intensity_minutes_vigorous", 12.0, DAY, "-"),
+            ("sweat_loss", 700.0, DAY, "-"),
+        ]
+        flat = {
+            "valueInML": 1500,
+            "goalInML": 2800,
+            "sweatLossInML": 700,
+            "activityIntakeInML": 250,
+            "moderateIntensityMinutes": 31,
+            "vigorousIntensityMinutes": 12,
+            "intensityMinutesGoal": 150,
+            "averageSpo2": 96,
+            "lowestSpo2": 88,
+        }
+        nested = {
+            "hydration": {
+                "intakeInML": 1500,
+                "goalInML": 2800,
+                "sweatLossInML": 700,
+                "activityIntakeInML": 250,
+            },
+            "intensityMinutes": {"moderate": 31, "vigorousMinutes": 12, "goal": 150},
+            "pulseOx": {"avgValue": 96, "lowest": 88},
+            "jetLag": {"someKey": 3},
+        }
+        for label, record in (("flat", flat), ("nested", nested)):
+            with self.subTest(label):
+                result = _map({"daily_stats": [{"calendarDate": DAY, **record}]})
+                self.assertEqual(expected, _rows(result))
+                self.assertEqual([], _issues(result))
+                self.assertTrue(
+                    {"spo2", "spo2_lowest"}.isdisjoint(row[0] for row in _rows(result))
+                )
+        # A flat value wins over its nested alias; the first nested name wins.
+        mixed = _map(
+            {
+                "daily_stats": [
+                    {
+                        "calendarDate": DAY,
+                        "averageSpo2": 97,
+                        "pulseOx": {"avgValue": 90, "average": 91},
+                        "hydration": {"valueInML": 100, "intakeInML": 200},
+                    }
+                ]
+            }
+        )
+        self.assertEqual(
+            [("daytime_spo2", 97.0, DAY, "-"), ("hydration_intake", 100.0, DAY, "-")],
+            _rows(mixed),
+        )
+        # An object at a guessed path is no value: the next path stands.
+        shaped = _map(
+            {
+                "daily_stats": [
+                    {
+                        "calendarDate": DAY,
+                        "intensityMinutes": {
+                            "moderate": {"value": 5},
+                            "moderateMinutes": 31,
+                        },
+                    }
+                ]
+            }
+        )
+        self.assertEqual(
+            [("intensity_minutes_moderate", 31.0, DAY, "-")], _rows(shaped)
+        )
+        self.assertEqual([], _issues(shaped))
+        spo2 = _find(result, MetricKind.DAYTIME_SPO2)
+        self.assertEqual("daytime", spo2.provenance.context.window)
+        self.assertEqual("Garmin Connect", spo2.provenance.label)
+
+    def test_daily_stats_hydration_and_pulse_ox_skip_zero_and_null(self) -> None:
+        result = _map(
+            {
+                "daily_stats": [
+                    {
+                        "calendarDate": DAY,
+                        "hydration": {"valueInML": 0, "goalInML": None},
+                        "intensityMinutes": {"moderate": 0, "vigorous": None},
+                        "pulseOx": {"avgValue": 0, "lowestValue": None},
+                        "moderateIntensityMinutes": 0,
+                    }
+                ]
+            }
+        )
+        self.assertEqual([], _rows(result))
+        self.assertEqual([], _issues(result))
+
+    def test_daytime_spo2_never_joins_the_night_values(self) -> None:
+        # Athlete decision 2026-11-06: the overnight SpO2 stays its own kinds.
+        result = _map(
+            {
+                "sleep": {"calendarDate": DAY, "averageSpO2Value": 95},
+                "daily_stats": [{"calendarDate": DAY, "averageSpo2": 91}],
+            }
+        )
+        self.assertEqual(
+            [("daytime_spo2", 91.0, DAY, "-"), ("spo2", 95.0, DAY, "-")],
+            [row for row in _rows(result) if "spo2" in row[0]],
+        )
+
     def test_daily_stats_counts_are_rounded_like_the_serving_reader(self) -> None:
         result = _map(
             {
@@ -2099,6 +2215,65 @@ class WeighInOnlyTests(unittest.TestCase):
         # The weigh-in line, and so the 6-month deficit, starts at the real one.
         self.assertEqual(list(weighins(_map(sections).records)), [date(2026, 9, 12)])
 
+    def test_a_weigh_in_also_maps_its_body_composition_values(self) -> None:
+        """#4799: grams become kilograms, null and 0 are no measure, an
+        implausible value is an issue, each kind keeps the weight's day."""
+        reading = {
+            **_weigh_in("2026-09-12", 72000.0, 3),
+            "bodyWater": 55.5,
+            "boneMass": 3100,
+            "muscleMass": 61250,
+            "visceralFat": 7,
+            "metabolicAge": 34,
+            "physiqueRating": 0,
+            "bmi": 23.4,
+        }
+        result = _map(
+            {
+                "weight": [
+                    {
+                        "dailyWeightSummaries": [
+                            {"summaryDate": "2026-09-12", "latestWeight": reading}
+                        ]
+                    }
+                ]
+            }
+        )
+        self.assertEqual(
+            _rows(result),
+            [
+                ("bmi", 23.4, "2026-09-12", "-"),
+                ("body_water", 55.5, "2026-09-12", "-"),
+                ("bone_mass", 3.1, "2026-09-12", "-"),
+                ("metabolic_age", 34, "2026-09-12", "-"),
+                ("muscle_mass", 61.25, "2026-09-12", "-"),
+                ("visceral_fat", 7, "2026-09-12", "-"),
+                ("weight", 72.0, "2026-09-12", "-"),
+            ],
+        )
+        self.assertEqual(_issues(result), [])
+        by_kind = {o.kind: o for o in result.records}
+        self.assertEqual(by_kind[MetricKind.MUSCLE_MASS].value.unit, "kg")
+        self.assertEqual(
+            by_kind[MetricKind.MUSCLE_MASS].provenance.source_record_id,
+            "muscle_mass:2026-09-12:0",
+        )
+        self.assertEqual(
+            by_kind[MetricKind.MUSCLE_MASS].observed_at,
+            by_kind[MetricKind.WEIGHT].observed_at,
+        )
+        bad = _map({"weight": [{**reading, "bodyWater": 5, "bmi": "x"}]})
+        self.assertEqual(
+            sorted((field, reason) for _, field, reason in _issues(bad)),
+            [
+                ("bmi", IssueReason.INVALID_NUMBER),
+                ("bodyWater", IssueReason.OUT_OF_RANGE),
+            ],
+        )
+        self.assertEqual(
+            _rows(_map({"weight": [{"calendarDate": DAY, "bmi": 22.0}]})), []
+        )
+
     def test_out_of_window_readings_of_a_range_answer_are_no_weigh_ins(self) -> None:
         envelope = {
             "dailyWeightSummaries": _summaries(date(2026, 9, 12), 1),
@@ -2446,7 +2621,7 @@ class PersonalApiShapeTests(unittest.TestCase):
 
 class ContractTests(unittest.TestCase):
     def test_mapper_version_is_pinned(self) -> None:
-        self.assertEqual(MAPPER_VERSION, 28)
+        self.assertEqual(MAPPER_VERSION, 30)
 
     def test_non_mapping_sections_yield_one_issue(self) -> None:
         for sections in (["sleep"], "sleep", None, 5):

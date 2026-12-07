@@ -917,6 +917,39 @@ class QualityBaselineTests(unittest.TestCase):
         )
         self.assertEqual(self.check(found)[0], 1)
 
+    def test_parameter_findings_are_keyed_by_function_not_by_count(self):
+        # #4788: one more parameter on a function already over the limit is not a
+        # new finding; the function that first crosses the limit, or a renamed one, is.
+        def item(count: int, name: str = "build") -> dict:
+            names = ", ".join(f"p{index}" for index in range(count))
+            return {
+                "filename": "sample.py",
+                "location": {"row": 2, "column": 5},
+                "code": "PLR0913",
+                "message": f"Too many arguments in function definition ({count} > 13)",
+                "source": f"class Box:\n    def {name}({names}): ...\n",
+            }
+
+        def found(count: int, name: str = "build") -> dict:
+            data = item(count, name)
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "sample.py").write_text(data.pop("source"), encoding="utf-8")
+                return quality_baseline.diagnostic("ruff", data, root)
+
+        known = found(14)
+        self.assertEqual(
+            quality_baseline.identity(known), quality_baseline.identity(found(16))
+        )
+        self.assertNotEqual(
+            quality_baseline.identity(known),
+            quality_baseline.identity(found(14, "other")),
+        )
+        # The ratchet still compares by identity: a second function is added debt.
+        added, obsolete = quality_baseline.compare([known], [found(15), found(14, "x")])
+        self.assertEqual([entry["line"] for entry in added], [2])
+        self.assertEqual(obsolete, [])
+
     @patch("tools.quality_baseline.subprocess.run")
     def test_tool_failure_cannot_become_baseline_debt(self, mocked_run):
         mocked_run.return_value.returncode = 2

@@ -12,8 +12,6 @@ from backend.config import Config
 from backend.providers import http as provider_http
 from backend.providers import intervals_client as intervals_client_module
 from backend.providers.observed_opener import Opener, observed_opener
-from backend.providers.openai_error_classifier import OpenAIErrorClassifier
-from backend.runtime import clock as runtime_clock
 from backend.runtime.ports import ProviderOperation
 
 
@@ -33,7 +31,6 @@ def build_provider_transport(
     logger: Any,
     diagnostic_capture: Any,
     redact_text: Callable[[str], str],
-    provider_state: Callable[[], Any],
     operation_context: Callable[[], Mapping[str, Any] | None],
     current_config: Callable[[], Config],
     athlete_now: Callable[[], Any],
@@ -47,10 +44,9 @@ def build_provider_transport(
     safe_response_headers = partial(
         observability.safe_response_headers, redact=redact_text
     )
-    error_details = OpenAIErrorClassifier(provider_state, runtime_clock.utc_now)
 
     def json_http_client() -> provider_http.JsonHttpClient:
-        """Return the cache-owned JSON transport for the current provider state."""
+        """Return the cache-owned JSON transport."""
         return provider_http.JSON_HTTP_CLIENT_CACHE.get(
             app_version,
             max_response_bytes,
@@ -59,7 +55,6 @@ def build_provider_transport(
             redact_text,
             safe_response_headers,
             operation_context,
-            provider_error_details=error_details,
             opener=provider_http.urlopen,
         )
 

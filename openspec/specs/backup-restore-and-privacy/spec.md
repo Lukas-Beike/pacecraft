@@ -100,7 +100,7 @@ The authenticated privacy export SHALL be a bounded ZIP of JSON and JSON Lines m
 
 #### Scenario: Provider settings and format version
 - **WHEN** the archive is exported
-- **THEN** the stored non-secret provider fields (Personal API key expiry date, Intervals.icu athlete id, Wahoo client id, OpenAI base URL) are in `provider_settings.json`, or the file is `{}` without stored credentials, and the manifest names `PRIVACY_EXPORT_FORMAT_VERSION`, which follows the schema version
+- **THEN** the stored non-secret provider fields (Personal API key expiry date, Intervals.icu athlete id, Wahoo client id) are in `provider_settings.json`, or the file is `{}` without stored credentials, and the manifest names `PRIVACY_EXPORT_FORMAT_VERSION`, which follows the schema version
 
 #### Scenario: Members and manifest
 - **WHEN** the archive is exported
@@ -116,7 +116,7 @@ The authenticated privacy export SHALL be a bounded ZIP of JSON and JSON Lines m
 
 #### Scenario: Capture and conversation id in the archive
 - **WHEN** the archive is exported
-- **THEN** `application_state.json` also holds `diagnostic_capture_entries` (the redacted technical capture, up to 2 MiB, which can include sanitized Coach request bodies) and `openai_conversation_id`, because neither is an excluded key
+- **THEN** `application_state.json` also holds `diagnostic_capture_entries` (the redacted technical capture, up to 2 MiB, request and response shapes only) and, until the deletion migration (BR-R1), `openai_conversation_id`, because neither is an excluded key
 
 #### Scenario: Unauthenticated download
 - **WHEN** a privacy download is requested without a valid session
@@ -352,19 +352,19 @@ Local privacy deletion SHALL require the exact backend confirmation text before 
 
 #### Scenario: Preview payload
 - **WHEN** the preview is requested
-- **THEN** it holds `status` "preview", `confirmation_text`, `categories` (`id`, `label`, `records`: the categories of `PRIVACY_DELETE_SCOPE` in order, then `recovery_copies`, `automatic_backups` and `server_logs`), `remote_untouched` (German sentences on Intervals.icu, Garmin, Wahoo and the external calendar) and `openai_conversation` (German text)
+- **THEN** it holds `status` "preview", `confirmation_text`, `categories` (`id`, `label`, `records`: the categories of `PRIVACY_DELETE_SCOPE` in order, then `recovery_copies`, `automatic_backups` and `server_logs`), and `remote_untouched` (German sentences on Intervals.icu, Garmin, Wahoo, the external calendar and a conversation stored at OpenAI, which stays there)
 
 #### Scenario: Order of the steps
-- **WHEN** the exact confirmation is supplied and the maintenance gate is taken, which cancels a running Coach turn first
-- **THEN** the steps run in this order: ask OpenAI to delete the stored conversation, cancel a pending Garmin login, disconnect Wahoo and revoke its grant, one transaction with secure deletion that deletes every row of every table of the scope and the whole key/value store and then writes `garmin_tokenstore_state`, the default profile, the GPS setting `0` only when it was already switched off (absent otherwise, which means on) and the planning reset mark, then after the commit the space reclaim, the recovery copies and markers, the automatic backup copies, the credential refresh and last the log files
+- **WHEN** the exact confirmation is supplied and the maintenance gate is taken
+- **THEN** the steps run in this order: cancel a pending Garmin login, disconnect Wahoo and revoke its grant, one transaction with secure deletion that deletes every row of every table of the scope and the whole key/value store and then writes `garmin_tokenstore_state`, the default profile, the GPS setting `0` only when it was already switched off (absent otherwise, which means on) and the planning reset mark, then after the commit the space reclaim, the recovery copies and markers, the automatic backup copies, the credential refresh and last the log files
 
 #### Scenario: Local transaction fails after the remote steps
-- **WHEN** the local transaction fails after the OpenAI deletion and the Wahoo revoke ran
-- **THEN** the remote steps are not undone, the request ends with an error, local data (including the stored conversation id and tokens) is unchanged, and the athlete repeats the erasure (athlete decision 2026-11-10)
+- **WHEN** the local transaction fails after the Wahoo revoke ran
+- **THEN** the revoke is not undone, the request ends with an error, local data (including the stored conversation id and tokens) is unchanged, and the athlete repeats the erasure (athlete decision 2026-11-10)
 
 #### Scenario: Result payload
 - **WHEN** the erasure completes
-- **THEN** it answers `status` "ok", `local_data_deleted` true, `deleted_categories` (count per category, recovery copies, automatic backups and server logs included), `recovery_copies_failed`, `automatic_backups_failed`, `log_files_failed`, `remote_delete_attempted`, `remote_conversation_deleted`, `wahoo_revoke_attempted`, `wahoo_revoked` and `remote_untouched`
+- **THEN** it answers `status` "ok", `local_data_deleted` true, `deleted_categories` (count per category, recovery copies, automatic backups and server logs included), `recovery_copies_failed`, `automatic_backups_failed`, `log_files_failed`, `wahoo_revoke_attempted`, `wahoo_revoked` and `remote_untouched`
 
 #### Scenario: Login sessions
 - **WHEN** the erasure commits
@@ -374,11 +374,11 @@ Evidence: `backend/privacy.py::PrivacyDeleteService.preview`; `backend/privacy.p
 
 ### Requirement: Remote-erasure and credential outcomes remain separate
 
-Privacy deletion SHALL report local erasure separately from its best-effort OpenAI conversation deletion, preserve the declared untouched remote-provider scope, cancel pending Garmin login and mark legacy Garmin token state disconnected to prevent silent re-import.
+Privacy deletion SHALL report local erasure separately from its best-effort Wahoo revoke, preserve the declared untouched remote-provider scope, cancel pending Garmin login and mark legacy Garmin token state disconnected to prevent silent re-import.
 
 #### Scenario: Remote conversation deletion fails
-- **WHEN** an existing OpenAI conversation cannot be deleted remotely
-- **THEN** local erasure continues and the result reports the remote attempt and failure separately
+- **WHEN** a conversation of an earlier release is stored at OpenAI
+- **THEN** the erasure makes no request to OpenAI and the preview says the conversation stays there (athlete decision 2026-12-05, #4404)
 
 #### Scenario: Pending Garmin login exists
 - **WHEN** local erasure runs while a Garmin login may still complete
@@ -392,7 +392,7 @@ Privacy deletion SHALL report local erasure separately from its best-effort Open
 - **WHEN** a Wahoo grant is stored
 - **THEN** it is revoked at Wahoo before the tokens are wiped; a failing or raising revoke leaves the erasure complete and is reported as `wahoo_revoke_attempted` true and `wahoo_revoked` false; without a grant no revoke is attempted
 
-Evidence: `backend/privacy.py::PrivacyDeleteService.delete`; `backend/privacy.py::PRIVACY_REMOTE_SCOPE`; `backend/provider_credentials.py::GARMIN_TOKENSTORE_DISCONNECTED`. Tests: `tests/test_server_database.py::test_privacy_delete_reports_remote_attempt_and_failure`; `tests/test_privacy_delete_confirmation.py::test_deleted_diagnostic_entries_do_not_return_or_resurrect_after_delete`; `tests/test_privacy_provider_data.py::test_delete_revokes_the_wahoo_grant_before_wiping_the_tokens`; `tests/test_privacy_provider_data.py::test_a_failed_wahoo_revoke_is_reported_and_the_purge_completes`; `tests/test_privacy_provider_data.py::test_a_crashing_wahoo_disconnect_does_not_block_the_purge`; `tests/test_privacy_provider_data.py::test_a_purge_without_a_wahoo_grant_attempts_no_revoke`. No test pins the failure after the remote steps or the order of the steps.
+Evidence: `backend/privacy.py::PrivacyDeleteService.delete`; `backend/privacy.py::PRIVACY_REMOTE_SCOPE`; `backend/provider_credentials.py::GARMIN_TOKENSTORE_DISCONNECTED`. Tests: `tests/test_server_database.py::test_privacy_delete_leaves_a_stored_openai_conversation_at_the_provider`; `tests/test_privacy_delete_confirmation.py::test_deleted_diagnostic_entries_do_not_return_or_resurrect_after_delete`; `tests/test_privacy_provider_data.py::test_delete_revokes_the_wahoo_grant_before_wiping_the_tokens`; `tests/test_privacy_provider_data.py::test_a_failed_wahoo_revoke_is_reported_and_the_purge_completes`; `tests/test_privacy_provider_data.py::test_a_crashing_wahoo_disconnect_does_not_block_the_purge`; `tests/test_privacy_provider_data.py::test_a_purge_without_a_wahoo_grant_attempts_no_revoke`. No test pins the failure after the remote step or the order of the steps.
 
 ### Requirement: Retired backup schema rejection
 
@@ -403,4 +403,3 @@ Restore SHALL reject backups with schema versions older than the baseline v26 (r
 - **THEN** validation fails with the release hint, the staged backup keeps its rows and version, and the active database remains unchanged.
 
 Evidence: `backend/backup/restore_validation.py`; `tests/test_database_restore_validation.py::test_validate_rejects_a_pre_baseline_backup_by_release_without_modifying_it`.
-

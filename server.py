@@ -118,15 +118,10 @@ from backend.provider_credentials import (
 )
 from backend.providers import activity_weather as activity_weather_provider
 from backend.providers import calendar as calendar_provider
-from backend.providers import state as provider_state
 from backend.providers.connection_check_probes import (
     build_probes as build_connection_probes,
 )
 from backend.providers.connection_checks import ProviderConnectionChecks
-from backend.providers.model_wiring import (
-    ModelTransportServices,
-    build_model_transport,
-)
 from backend.providers.transport_wiring import (
     ProviderTransportServices,
     build_provider_transport,
@@ -136,7 +131,6 @@ from backend.push.service import PushService
 from backend.runtime import clock as runtime_clock
 from backend.runtime import events as runtime_events
 from backend.runtime import maintenance as runtime_maintenance
-from backend.settings import SettingsService
 from backend.sync import observation as sync_observation
 from backend.sync import scheduler as sync_scheduler_runtime
 from backend.sync import worker as sync_worker_runtime
@@ -231,7 +225,7 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DB_PATH = DATA_DIR / "intervals-coach.db"
 LOG_PATH = DATA_DIR / "intervals-coach.log"
 APP_NAME = "Pacecraft"
-APP_VERSION = "2.2.74"
+APP_VERSION = "2.2.75"
 MAX_BODY_BYTES = 1_000_000
 
 
@@ -297,17 +291,6 @@ def session_auth_service() -> SessionAuthService:
         CONFIG_HOLDER.value,
         SQLCIPHER_AVAILABLE,
         ATHLETE_SESSION_SERVICE,
-    )
-
-
-def provider_state_service() -> provider_state.ProviderStateService:
-    """Return provider observability state bound to the active database manager."""
-    return provider_state.get_provider_state_service(
-        database_manager(),
-        KEY_VALUE_REPOSITORY,
-        runtime_clock.utc_now,
-        lambda: ATHLETE_CLOCK.now().date(),
-        LOGGER,
     )
 
 
@@ -422,7 +405,6 @@ APP = AppContext(
     log_path=lambda: LOG_PATH,
     app_name=APP_NAME,
     app_version=APP_VERSION,
-    provider_state=provider_state_service,
     athlete=ATHLETE_DATA,
     athlete_profile=ATHLETE_PROFILE_SERVICE,
     planning_revision=PLANNING_REVISION_SERVICE,
@@ -484,9 +466,6 @@ PRIVACY = build_privacy(
         PLANNING_WORKFLOWS.adaptive_replan_preview_service()
     ),
     planning_revision_service=PLANNING_REVISION_SERVICE,
-    # The confirmed purge deletes the remote OpenAI conversation: the athlete's
-    # own erasure, not coaching (#4404 D8).
-    openai_client=lambda: MODEL_TRANSPORT.openai_responses_client(),
     local_now=lambda: ATHLETE_CLOCK.now(),
     diagnostics_suspended=lambda: APP.diagnostic_capture.suspended(),
     refresh_credentials=lambda: PROVIDER_CREDENTIAL_SERVICE.refresh(),
@@ -526,12 +505,6 @@ SYNC_EARLIEST_DATE = CONFIG_HOLDER.value.sync_history_earliest_date
 PLANNED_CALENDAR_FUTURE_DAYS = 35
 SYNC_WINDOW = SyncWindow(
     SYNC_PERIOD_DEFAULTS, ALL_SYNC_DAYS, SYNC_CHUNK_DAYS, SYNC_EARLIEST_DATE
-)
-SETTINGS = SettingsService(
-    CONFIG_HOLDER,
-    lambda key: key_value_service().get(key),
-    lambda key, value: key_value_service().set(key, value),
-    claude_models=lambda: MODEL_TRANSPORT.claude_models().status(),
 )
 
 
@@ -631,7 +604,6 @@ PROVIDER_TRANSPORT = build_provider_transport(
     logger=LOGGER,
     diagnostic_capture=DIAGNOSTIC_CAPTURE,
     redact_text=REDACTOR.redact_text,
-    provider_state=provider_state_service,
     operation_context=sync_observation.operation_context,
     current_config=CONFIG_HOLDER,
     athlete_now=ATHLETE_CLOCK.now,
@@ -660,21 +632,8 @@ WAHOO_SYNC = build_wahoo_sync(
     fit_opener=lambda: PROVIDER_TRANSPORT.observed_opener(WAHOO_ID, include_path=False),
 )
 APP.wahoo = WAHOO_SYNC
-APP.settings = SETTINGS
 NUTRITION_SERVICES: NutritionServices = build_nutrition(APP)
 APP.nutrition = NUTRITION_SERVICES
-MODEL_TRANSPORT: ModelTransportServices = build_model_transport(
-    config=CONFIG_HOLDER,
-    selected_thinking_level=SETTINGS.selected_thinking_level,
-    service_tier=SETTINGS.service_tier,
-    http_client=PROVIDER_TRANSPORT.json_http_client,
-    provider_state=provider_state_service,
-    read_value=lambda key: key_value_service().get(key),
-    write_value=lambda key, value: key_value_service().set(key, value),
-    logger=LOGGER,
-    diagnostic_capture=DIAGNOSTIC_CAPTURE,
-    app_version=APP_VERSION,
-)
 COACH_LOCAL = build_coach_local(APP)
 APP.coach_local = COACH_LOCAL
 PLANNED_UNIT_SYNC = build_planned_unit_sync(APP)

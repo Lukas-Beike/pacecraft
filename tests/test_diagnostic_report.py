@@ -15,7 +15,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from backend.config import DEFAULT_OPENAI_BASE_URL
 from backend.diagnostics.report import (
     DiagnosticReportDependencies,
     DiagnosticReportService,
@@ -142,22 +141,11 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 database_manager=self.manager,
                 key_values=self.key_values,
                 config=SimpleNamespace(
-                    openai_api_key="fake-openai-secret",
-                    openai_base_url="https://proxy.invalid/fake-base-secret/v1",
-                    anthropic_api_key="fake-claude-secret",
-                    anthropic_base_url="https://claude-proxy.invalid/fake-claude-base",
                     wahoo_configured=False,
                     intervals_api_key="fake-intervals-secret",
                     calendar_ical_url="https://calendar.invalid/fake-token",
                     garmin_tokenstore="/does-not-exist/fake-token-store",
                     sync_history_earliest_date=date(2020, 1, 1),
-                ),
-                settings=SimpleNamespace(
-                    selected_model=lambda: "gpt-test",
-                    selected_provider=lambda: "openai",
-                    selected_thinking_level=lambda: "medium",
-                    task_settings=lambda: {"planning": {"model": "gpt-plan"}},
-                    available_model_options=lambda: [{"id": "gpt-test"}],
                 ),
                 app_name="Test Coach",
                 app_version="1.2.3",
@@ -165,9 +153,6 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 garmin_projection=self.garmin_projection,
                 garmin_client_factory=SimpleNamespace(available=lambda: True),
                 garmin_fixture_loader=SimpleNamespace(path=lambda: None),
-                provider_state=SimpleNamespace(
-                    summary=lambda provider: {"provider": provider}
-                ),
                 coach_history=SimpleNamespace(
                     history=lambda: [{"status": "completed"}]
                 ),
@@ -231,7 +216,6 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "app",
                 "runtime",
                 "configuration",
-                "openai",
                 "coach_commands",
                 "sync",
                 "garmin",
@@ -250,6 +234,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "garmin_past_workout_removal",
                 "garmin_daily_calories",
                 "garmin_sleep_temperature_keys",
+                "garmin_summary_keys",
                 "nutrition_expenditure_gaps",
                 "canonical_coverage",
                 "canonical_backfill",
@@ -403,7 +388,6 @@ class DiagnosticReportServiceTests(unittest.TestCase):
 
         serialized = str(report)
         for private in (
-            "fake-openai-secret",
             "fake-provider-secret",
             "fake-intervals-secret",
             "fake-token",
@@ -414,10 +398,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
     def test_note_states_what_the_capture_keeps(self):
         note = self.service.report()["note"]
 
-        # Non-OpenAI requests and all responses: shape only. OpenAI requests may
-        # carry Coach context. Entries expire after seven days.
+        # Requests and responses: shape only. Entries expire after seven days.
         self.assertIn("nur als Form gespeichert", note)
-        self.assertIn("Anfragen an OpenAI können", note)
+        self.assertNotIn("OpenAI", note)
         self.assertIn("7 Tage", note)
         self.assertNotIn("Athleteninhalte", note)
 
@@ -463,8 +446,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # SQLite and SQLCipher versions add two (#4571); the active sessions in
         # all, the last year and the last 12 weeks add three (#4623); the new Garmin
         # activities with incomplete details add two (#4755); the Garmin calls of the
-        # last day add one (#4765).
-        self.assertEqual(len(self.db.queries), 67)
+        # last day add one (#4765); the daily summary key tree reads the stored
+        # summaries once (#4798).
+        self.assertEqual(len(self.db.queries), 68)
         self.assertEqual(
             [query.rsplit("FROM ", 1)[1] for query in count_queries],
             [
@@ -709,34 +693,19 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "last_wahoo_sync_error": "[REDACTED] rejected",
             },
         )
-        self.assertIs(report["configuration"]["openai_base_url_custom"], True)
-        self.assertIs(report["configuration"]["anthropic_configured"], True)
-        self.assertIs(report["configuration"]["anthropic_base_url_custom"], True)
         serialized = json.dumps(report)
         for private in (
-            "fake-claude-secret",
-            "fake-claude-base",
-            "claude-proxy.invalid",
             "fake-wahoo-access-secret",
             "fake-wahoo-refresh-secret",
-            "fake-base-secret",
-            "proxy.invalid",
             "2026-09-23T09:00:00+00:00",
         ):
             self.assertNotIn(private, serialized)
 
-    def test_default_openai_endpoint_is_not_custom(self):
-        self.service._deps.config.openai_base_url = DEFAULT_OPENAI_BASE_URL
-        self.service._deps.config.anthropic_base_url = "https://api.anthropic.com"
-
+    def test_the_configuration_names_no_model_provider(self):
         report = self.service.report()
 
-        self.assertIs(report["configuration"]["openai_base_url_custom"], False)
-        self.assertIs(report["configuration"]["anthropic_base_url_custom"], False)
-        self.assertEqual(report["configuration"]["model_provider"], "openai")
-        self.assertEqual(
-            report["configuration"]["tasks"], {"planning": {"model": "gpt-plan"}}
-        )
+        for retired in ("openai_configured", "anthropic_configured", "model", "tasks"):
+            self.assertNotIn(retired, report["configuration"])
         self.assertEqual(
             report["wahoo"],
             {
@@ -770,7 +739,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
 
         self.assertEqual(report["garmin"], {"status": "unavailable"})
         self.assertIsNone(report["configuration"]["garmin_configured"])
-        self.assertIn("openai_base_url_custom", report["configuration"])
+        self.assertIn("intervals_configured", report["configuration"])
 
     def test_log_files_are_read_before_the_read_snapshot(self):
         self.service._deps = replace(

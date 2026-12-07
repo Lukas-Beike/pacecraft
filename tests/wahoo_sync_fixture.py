@@ -48,9 +48,6 @@ EARLIER_UTC = "2026-10-10T06:00:00.000Z"
 def make_config(*, wahoo: bool = True) -> Config:
     return Config(
         port=8090,
-        openai_api_key="",
-        openai_base_url="https://api.openai.com/v1",
-        openai_model="model",
         intervals_api_key="",
         intervals_athlete_id="0",
         garmin_email="",

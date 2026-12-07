@@ -24,7 +24,7 @@ from backend.canonical.garmin_payload import RETIRED_SNAPSHOT_KEY, STATE_KEY
 from backend.canonical.vocabulary import ProviderId
 from backend.coach.mcp_credentials import stored_scope_counts
 from backend.coach.mcp_surface import SKILL_VERSION
-from backend.config import DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_OPENAI_BASE_URL, Config
+from backend.config import Config
 from backend.db import planning_store
 from backend.db.activity_detail_store import dfa_series_counts
 from backend.db.manager import DatabaseManager, kept_read_counts
@@ -63,11 +63,9 @@ from backend.observability import (
 from backend.planning.library_service import archive_purge_counts
 from backend.provider_credentials import garmin_tokens_connected
 from backend.providers.garmin import GarminClientFactory
-from backend.providers.state import ProviderStateService
 from backend.push.service import diagnostics as push_diagnostics
 from backend.runtime.memory import process_memory, process_settings
 from backend.runtime.ports import ProviderCoverageReader
-from backend.settings import SettingsService
 from backend.sync.activity_routes import summarize_activity_routes
 from backend.sync.activity_weather import summarize_activity_weather
 from backend.sync.cap_origin_backfill import summarize_first_threshold
@@ -90,6 +88,7 @@ from backend.sync.garmin_projection_service import GarminProjectionService
 from backend.sync.garmin_sleep_keys import (
     summarize_sleep_temperature_keys,
 )
+from backend.sync.garmin_summary_keys import summarize_summary_keys
 from backend.sync.garmin_threshold_store import summarize_garmin_threshold_store
 from backend.sync.garmin_wellness_history import summarize_daily_calories
 from backend.sync.jobs import utc_timestamp
@@ -118,14 +117,12 @@ class DiagnosticReportDependencies:
     database_manager: DatabaseManager
     key_values: KeyValueRepository
     config: Config
-    settings: SettingsService
     app_name: str
     app_version: str
     utc_now: Callable[[], str]
     garmin_projection: GarminProjectionService
     garmin_client_factory: GarminClientFactory
     garmin_fixture_loader: GarminFixtureLoader
-    provider_state: ProviderStateService
     coach_history: CoachDiagnosticHistoryService
     redactor: Redactor
     provider_freshness: ProviderFreshnessService
@@ -367,26 +364,11 @@ class DiagnosticReportService:
 
             def configuration() -> dict[str, Any]:
                 return {
-                    "openai_configured": bool(deps.config.openai_api_key),
-                    # Only whether the endpoint differs from the default, never the URL.
-                    "openai_base_url_custom": deps.config.openai_base_url
-                    != DEFAULT_OPENAI_BASE_URL,
-                    "anthropic_configured": bool(deps.config.anthropic_api_key),
-                    "anthropic_base_url_custom": deps.config.anthropic_base_url
-                    != DEFAULT_ANTHROPIC_BASE_URL,
                     "intervals_configured": bool(deps.config.intervals_api_key),
                     "garmin_library_available": deps.garmin_client_factory.available(),
                     "garmin_configured": garmin_status.get("configured"),
                     "garmin_fixture_configured": deps.garmin_fixture_loader.path()
                     is not None,
-                    "model": deps.settings.selected_model(),
-                    "model_provider": deps.settings.selected_provider(),
-                    "thinking_level": deps.settings.selected_thinking_level(),
-                    "tasks": deps.settings.task_settings(),
-                    "available_models": [
-                        option["id"]
-                        for option in deps.settings.available_model_options()
-                    ],
                 }
 
             def sync() -> dict[str, Any]:
@@ -481,9 +463,6 @@ class DiagnosticReportService:
                     lambda: self._backup(db, datetime.fromisoformat(deps.utc_now())),
                 ),
                 "configuration": section("configuration", configuration),
-                "openai": section(
-                    "openai", lambda: deps.provider_state.summary("openai")
-                ),
                 "coach_commands": section("coach_commands", deps.coach_history.history),
                 "sync": section("sync", sync),
                 ProviderId.GARMIN.value: garmin_status,
@@ -542,6 +521,13 @@ class DiagnosticReportService:
                         key_values,
                         db,
                         date.fromisoformat(self._local_today(athlete_profile())),
+                    ),
+                ),
+                # Key names and value types of the stored daily summary, no values (#4798).
+                "garmin_summary_keys": section(
+                    "garmin_summary_keys",
+                    lambda: summarize_summary_keys(
+                        db, date.fromisoformat(self._local_today(athlete_profile()))
                     ),
                 ),
                 "nutrition_expenditure_gaps": section(
@@ -707,9 +693,8 @@ class DiagnosticReportService:
                     "Die Diagnose enthält technische Anfrageformen, Provider-Metadaten und "
                     "Fehlerdetails. Anfragen an Garmin, Wahoo, Intervals.icu und weitere "
                     "Dienste sowie alle Antworten werden nur als Form gespeichert "
-                    "(Feldnamen, Typen, Längen), nie mit Werten. Anfragen an OpenAI können "
-                    "Dialog- und Trainingskontext des Coaches enthalten. Zugangsdaten, "
-                    "Schlüssel, Tokens, Sitzungsdaten und OpenAI-Fehlertexte werden vor dem "
+                    "(Feldnamen, Typen, Längen), nie mit Werten. Zugangsdaten, "
+                    "Schlüssel, Tokens und Sitzungsdaten werden vor dem "
                     "Speichern entfernt. Binäre Inhalte werden ausgelassen; Einträge älter "
                     "als 7 Tage entfallen; Größenlimits und Kürzungen sind ausgewiesen."
                 ),

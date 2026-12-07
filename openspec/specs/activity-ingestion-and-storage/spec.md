@@ -526,6 +526,34 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_stream_backfill.py:test_rearm_leaves_a_walking_chain_until_it_reaches_the_floor`
 - `tests/test_stream_backfill.py:test_rearm_restarts_a_finished_chain_once_per_mapper_version`
 
+### Requirement: Garmin workout of an activity
+The Garmin detail fetch SHALL read the workouts an activity ran only while no answer is stored for it, and never on a mapper replay. The answer SHALL be one raw record per Garmin activity (kind `activity_workouts`) with the planned unit resolved at storage. A session with a stored unit SHALL carry it as `planned_event_id` unless a provider paired it already (#4797).
+
+#### Scenario: Unit of the workout
+- **WHEN** the workouts are stored
+- **THEN** the unit is the one named by the unit token on the description's last line, else the one whose Garmin link holds the workout id.
+
+#### Scenario: Replay or stored answer
+- **WHEN** a mapper replay fetches an activity again, or a fetch runs for an activity whose workouts are stored
+- **THEN** no workouts call is made.
+
+#### Scenario: Workout run on another day
+- **WHEN** a session ran the workout the app sent for a unit of the day before
+- **THEN** the session pairs with that unit, not by day and sport.
+
+#### Scenario: No answer
+- **WHEN** Garmin answers 404 for the workouts
+- **THEN** the detail fetch stays complete and nothing is stored, so a later fetch may ask again.
+
+Evidence:
+- `backend/activities/garmin_workout_links.py:store_workouts`
+- `backend/activities/garmin_workout_links.py:with_garmin_workouts`
+- `backend/sync/garmin_activity_details.py:GarminActivityDetailService.backfill`
+- `tests/test_garmin_activity_detail_backfill.py:test_the_unit_is_found_by_its_token_or_by_its_workout_link`
+- `tests/test_garmin_activity_detail_backfill.py:test_a_replay_or_a_fetch_after_a_stored_answer_asks_no_workouts`
+- `tests/test_garmin_activity_detail_backfill.py:test_a_linked_session_pairs_with_its_unit_on_another_day`
+- `tests/test_garmin_personal_transport.py:test_activity_detail_without_the_sdk_is_complete_with_its_details`
+
 ### Requirement: Hardened FIT decoding
 FIT bytes SHALL be treated as untrusted. The decoder SHALL verify the header and file CRCs, reject an unsupported signature or header size, a truncated file or record and an unknown base type, bound a file to 200,000 data messages, decode invalid sentinels to absent values, and fail only with a value error. It SHALL NOT import application domains.
 

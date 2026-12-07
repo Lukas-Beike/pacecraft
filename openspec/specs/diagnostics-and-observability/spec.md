@@ -84,13 +84,13 @@ Diagnostic capture SHALL sanitize captured details, bound entry count and stored
 
 #### Scenario: Shapes instead of bodies
 - **WHEN** a provider call is captured
-- **THEN** every response and the request bodies of services other than OpenAI are stored as a shape only (`type`, `field_count`, up to 50 field names with a non-standard name as `[nonstandard]`, one sample level, array item count, string length), while request bodies sent to OpenAI are stored sanitized
+- **THEN** every response and request body is stored as a shape only (`type`, `field_count`, up to 50 field names with a non-standard name as `[nonstandard]`, one sample level, array item count, string length)
 
 #### Scenario: Write timing and failure
 - **WHEN** entries are captured
 - **THEN** the list is rewritten at most 30 seconds after a capture as background work that yields to foreground writes, and at shutdown; a failed write keeps the entries pending for the next write, and at most the last 30 seconds are lost when the process is killed
 
-Evidence: `backend/observability.py::DiagnosticCapture.capture`; `backend/observability.py::diagnostic_response_shape`; `backend/providers/http.py::_captured_request`; `server.py` (`DIAGNOSTIC_CAPTURE_FLUSH_DELAY_SECONDS`); `backend/observability.py::DiagnosticCapture._bounded_entry`; `backend/observability.py::DiagnosticCapture.flush`; `backend/observability.py::DiagnosticCapture.close`. Tests: `tests/test_observability.py::test_detail_capture_retains_evidence_and_removes_nested_and_encoded_credentials`; `tests/test_observability.py::test_capture_limits_bytes_preserves_error_and_persists_failure_before_restart`; `tests/test_observability.py::test_diagnostic_capture_is_bounded_and_keeps_recording`; `tests/test_observability.py::test_capture_drops_entries_older_than_seven_days`; `tests/test_observability.py::test_stored_entries_older_than_seven_days_are_removed_on_load`; `tests/test_observability.py::test_capture_flush_stays_within_the_two_mebibyte_default`; `tests/test_observability.py::test_capture_retains_error_markers_when_error_itself_exceeds_entry_limit`; `tests/test_observability.py::test_diagnostic_shapes_are_bounded_and_keep_only_structure`; `tests/test_observability.py::test_diagnostic_capture_delay_merges_a_burst_into_one_write_off_thread`; `tests/test_observability.py::test_diagnostic_capture_retries_failed_flush_without_losing_dirty_entries`.
+Evidence: `backend/observability.py::DiagnosticCapture.capture`; `backend/observability.py::diagnostic_response_shape`; `backend/providers/http.py::JsonHttpClient.request`; `server.py` (`DIAGNOSTIC_CAPTURE_FLUSH_DELAY_SECONDS`); `backend/observability.py::DiagnosticCapture._bounded_entry`; `backend/observability.py::DiagnosticCapture.flush`; `backend/observability.py::DiagnosticCapture.close`. Tests: `tests/test_observability.py::test_detail_capture_retains_evidence_and_removes_nested_and_encoded_credentials`; `tests/test_observability.py::test_capture_limits_bytes_preserves_error_and_persists_failure_before_restart`; `tests/test_observability.py::test_diagnostic_capture_is_bounded_and_keeps_recording`; `tests/test_observability.py::test_capture_drops_entries_older_than_seven_days`; `tests/test_observability.py::test_stored_entries_older_than_seven_days_are_removed_on_load`; `tests/test_observability.py::test_capture_flush_stays_within_the_two_mebibyte_default`; `tests/test_observability.py::test_capture_retains_error_markers_when_error_itself_exceeds_entry_limit`; `tests/test_observability.py::test_diagnostic_shapes_are_bounded_and_keep_only_structure`; `tests/test_observability.py::test_diagnostic_capture_delay_merges_a_burst_into_one_write_off_thread`; `tests/test_observability.py::test_diagnostic_capture_retries_failed_flush_without_losing_dirty_entries`.
 
 ### Requirement: Local diagnostic report without provider refresh
 
@@ -126,7 +126,7 @@ The diagnostic report SHALL compose local configuration flags, provider/job stat
 
 #### Scenario: Configuration and database sections
 - **WHEN** the report is generated
-- **THEN** `configuration` holds booleans and names only (`openai_configured`, `openai_base_url_custom` and `anthropic_base_url_custom`, true only when the endpoint differs from the default and never the URL, `anthropic_configured`, `intervals_configured`, `garmin_library_available`, `garmin_configured`, `garmin_fixture_configured`, the selected model, provider and thinking level, the task settings and the available model ids), and `database` holds `schema_version`, the row counts of messages, workout library, competitions, check-ins, activity feedback and change history, `stored_payload_bytes`, `workout_library_state`, `workout_library_archive` (counts only: `waiting` archived templates no provider holds and `last_purged`, #3141) and `external_calendar_events`
+- **THEN** `configuration` holds booleans and names only (`intervals_configured`, `garmin_library_available`, `garmin_configured` and `garmin_fixture_configured`), and `database` holds `schema_version`, the row counts of messages, workout library, competitions, check-ins, activity feedback and change history, `stored_payload_bytes`, `workout_library_state`, `workout_library_archive` (counts only: `waiting` archived templates no provider holds and `last_purged`, #3141) and `external_calendar_events`
 
 #### Scenario: Provider sync times
 - **WHEN** the report is generated
@@ -184,11 +184,15 @@ The diagnostic report SHALL include the state of the local method passes as coun
 - **WHEN** a Garmin detail fetch brings no full-resolution streams, because its original-file call failed or hit a rate limit
 - **THEN** a stored full stream set and its laps stay instead of the chart streams and splits, the fetch counts as incomplete, and `garmin_detail_fallback` counts the sets `kept` out and those `stored` where nothing better was stored, as numbers only (#3122)
 
+#### Scenario: Garmin daily-summary key tree
+- **WHEN** the diagnostics report is built
+- **THEN** `garmin_summary_keys` lists the key paths of the newest stored Garmin daily summary grouped by value type (`number`, `string`, `bool`, `null`, `object`, `list`), each with the number of summaries of the last 90 days that carried it, at most 4 levels and 200 paths with keys of letters, digits and underscores only, plus how many of those summaries carried the `hydration`, `intensityMinutes`, `pulseOx` and `jetLag` blocks and how many observations each new hydration, intensity-minute and daytime SpO2 kind has; it holds no value and makes no Garmin call, and `hydration_row_stored` says raw hydration rows are not stored (#4798).
+
 #### Scenario: Failing section
 - **WHEN** reading the local load state fails
 - **THEN** that section reports `{"status": "unavailable"}` and the rest of the report is still returned
 
-Evidence: `backend/diagnostics/report.py::DiagnosticReportService.report`; `backend/sync/local_load.py::summarize_local_load`; `backend/sync/session_metrics.py::summarize_session_metrics`; `backend/sync/session_analysis_stage.py::summarize_session_analysis`; `backend/diagnostics/plan_sync.py::summarize_garmin_own_workouts`. Tests: `tests/test_diagnostic_report.py::test_report_shape_counts_redaction_and_privacy`; `tests/test_garmin_strength_push.py::test_deleted_and_vanished_units_are_removed_on_the_next_sync`.
+Evidence: `backend/diagnostics/report.py::DiagnosticReportService.report`; `backend/sync/garmin_summary_keys.py::summarize_summary_keys`; `tests/test_garmin_summary_keys.py`; `backend/sync/local_load.py::summarize_local_load`; `backend/sync/session_metrics.py::summarize_session_metrics`; `backend/sync/session_analysis_stage.py::summarize_session_analysis`; `backend/diagnostics/plan_sync.py::summarize_garmin_own_workouts`. Tests: `tests/test_diagnostic_report.py::test_report_shape_counts_redaction_and_privacy`; `tests/test_garmin_strength_push.py::test_deleted_and_vanished_units_are_removed_on_the_next_sync`.
 
 ### Requirement: Diagnostics and log routes
 
@@ -270,11 +274,11 @@ Coach diagnostic history SHALL project bounded command/step/error metadata using
 
 #### Scenario: Error fields
 - **WHEN** a stored turn or step error is projected
-- **THEN** it keeps only `type`, `reason` and `validation_reason` (letters and underscores, at most 80), `provider_error_code` from the fixed list of known OpenAI response codes (anything else is omitted), an integer `status` from 100 to 599 and the last 8 code locations (`server.py` or `backend/…py`, function name, line number)
+- **THEN** it keeps only `type`, `reason` and `validation_reason` (letters and underscores, at most 80), an integer `status` from 100 to 599 and the last 8 code locations (`server.py` or `backend/…py`, function name, line number)
 
 #### Scenario: Classified exceptions and request context
 - **WHEN** an exception or request context is captured for diagnostics
-- **THEN** the exception keeps its type, an integer status, the codes `reason`, `category` and `validation_reason` (`[a-z_]{1,80}`), a known `provider_error_code` and the three typed provider fields (`[a-z0-9_.\[\]-]{1,160}`), and the context keeps only `window_start`, `window_end`, `date`, `latest`, `range_supported`, `email_configured` and `tokenstore_exists`, text cut to 40 characters
+- **THEN** the exception keeps its type, an integer status and the codes `reason`, `category` and `validation_reason` (`[a-z_]{1,80}`), and the context keeps only `window_start`, `window_end`, `date`, `latest`, `range_supported`, `email_configured` and `tokenstore_exists`, text cut to 40 characters
 
 Evidence: `backend/diagnostics/history.py::CoachDiagnosticHistoryService`; `backend/observability.py::safe_diagnostic_error`; `backend/observability.py::safe_diagnostic_context`. Tests: `tests/test_diagnostic_history_service.py`; `tests/test_diagnostic_history_service.py::test_limits_to_20_rows_40_steps_and_8_frames`; `tests/test_diagnostic_history_service.py::test_order_is_deterministic_for_equal_timestamps`; `tests/test_diagnostic_history_service.py::test_malformed_receipt_fields_fail_closed`; `tests/test_observability.py::test_safe_diagnostic_context_and_error_never_retain_values_or_text`.
 

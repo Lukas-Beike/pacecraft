@@ -242,15 +242,12 @@ class PerJobOwnerTests(unittest.TestCase):
 
 class NotConfiguredMessageTests(unittest.TestCase):
     def test_messages_name_no_environment_variable(self) -> None:
-        for message in (errors.INTERVALS_API_KEY_ERROR, errors.OPENAI_API_KEY_ERROR):
-            with self.subTest(message=message):
-                self.assertNotIn("INTERVALS_API_KEY", message)
-                self.assertNotIn("OPENAI_API_KEY", message)
-                self.assertIn("Mehr → Anbindungen", message)
+        message = errors.INTERVALS_API_KEY_ERROR
+        self.assertNotIn("INTERVALS_API_KEY", message)
+        self.assertIn("Mehr → Anbindungen", message)
 
     def test_messages_name_the_provider(self) -> None:
         self.assertTrue(errors.INTERVALS_API_KEY_ERROR.startswith("Intervals.icu"))
-        self.assertTrue(errors.OPENAI_API_KEY_ERROR.startswith("OpenAI"))
 
 
 if __name__ == "__main__":

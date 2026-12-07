@@ -653,6 +653,38 @@ class ProdChecksTests(unittest.TestCase):
         self.assertNotIn("date_range", joined)
         self.assertNotIn("planted", joined)
 
+    def test_the_summary_key_section_prints_paths_types_and_counts_only(self):
+        # #4798: key names, value types and counts; an unknown field never prints.
+        report = {
+            "garmin_summary_keys": {
+                "window_days": 90,
+                "records": 12,
+                "blocks": {"hydration": 10, "intensityMinutes": 0, "jetLag": 1},
+                "keys": {
+                    "number": {"hydration.valueInML": 10},
+                    "object": {"hydration": 10},
+                },
+                "hydration_row_stored": False,
+                "observations": {"hydration_intake": 9},
+                "planted": "value",
+            }
+        }
+        joined = "\n".join(
+            text for _, text in prod_diagnostics.section_lines(
+                report, "garmin_summary_keys"
+            )
+        )  # fmt: skip
+        for line in (
+            "garmin_summary_keys.keys.number.hydration.valueInML 10",
+            "garmin_summary_keys.keys.object.hydration 10",
+            "garmin_summary_keys.blocks.jetLag 1",
+            "garmin_summary_keys.hydration_row_stored false",
+            "garmin_summary_keys.observations.hydration_intake 9",
+            "garmin_summary_keys.records 12",
+        ):
+            self.assertIn(line, joined)
+        self.assertNotIn("planted", joined)
+
     def test_push_notifications_print_counts_only(self):
         # #3914: device and delivery counts are readable on prod; nothing else is.
         report = {
@@ -996,7 +1028,11 @@ class ProdChecksTests(unittest.TestCase):
         calls = {"total": 4, "by_source": {"get_activities_by_date": 4}}
         report = {
             "garmin_calls": {
-                "last_hour": {"personal": calls, "sdk": {"total": 0, "by_source": {}}},
+                "last_hour": {
+                    "personal": calls,
+                    "sdk": {"total": 0, "by_source": {}},
+                    "writes": {"total": 2, "by_source": {"upload_workout": 2}},
+                },
                 "last_24h": {"personal": calls, "sdk": {"total": 0, "by_source": {}}},
             }
         }
@@ -1010,6 +1046,10 @@ class ProdChecksTests(unittest.TestCase):
             lines,
         )
         self.assertIn(("info", "garmin_calls.last_hour.sdk.total 0"), lines)
+        self.assertIn(("info", "garmin_calls.last_hour.writes.total 2"), lines)
+        self.assertIn(
+            ("info", "garmin_calls.last_hour.writes.by_source.upload_workout 2"), lines
+        )
 
     def test_post_release_sections_print_counts_and_state_words_only(self):
         # Shapes as the report builds them, with planted text, ids and times.
@@ -1700,7 +1740,6 @@ NOT_SECTIONED: dict[str, str] = {
             "local_load",
             "logs",
             "lt1_ride_coverage",
-            "openai",
             "session_analysis",
             "session_metrics",
             "session_rebundle",

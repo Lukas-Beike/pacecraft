@@ -485,7 +485,7 @@ class CoachToolRoundBuilderTests(unittest.TestCase):
         self.ctx.database.assert_not_called()
         self.ctx.coach_planning_tools.training_patch_service.assert_not_called()
 
-    def test_the_write_gate_has_no_classifier(self) -> None:
+    def test_the_write_gate_takes_only_the_read_tools_and_the_logger(self) -> None:
         ctx = self.ctx
         with patch.object(tool_wiring, "CoachWriteGateService") as gate:
             self.services.mcp_writes()

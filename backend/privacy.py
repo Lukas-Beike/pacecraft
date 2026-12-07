@@ -33,7 +33,6 @@ from backend.provider_credentials import (
     GARMIN_TOKENSTORE_DISCONNECTED,
     GARMIN_TOKENSTORE_STATE_KEY,
 )
-from backend.providers.openai_requests import OpenAIResponsesClient
 from backend.runtime import clock as runtime_clock
 from backend.runtime import maintenance as runtime_maintenance
 from backend.runtime.maintenance import MaintenanceGate
@@ -167,6 +166,7 @@ PRIVACY_REMOTE_SCOPE = (
         "App wird bei Wahoo widerrufen."
     ),
     "Externe Kalenderquelle und deren Anbieter bleiben unverändert.",
+    "Eine bei OpenAI gespeicherte Konversation bleibt dort; diese App löscht sie nicht.",
 )
 
 
@@ -177,7 +177,6 @@ class PrivacyDeleteDependencies:
     maintenance_gate: MaintenanceGate
     profile_mutation_coordinator: AbstractContextManager[Any]
     planning_revision_service: PlanningRevisionService
-    openai_client: OpenAIResponsesClient
     logger: logging.Logger
     diagnostics_suspended: Callable[[], AbstractContextManager[None]]
     # Re-derives the runtime configuration once stored credentials are wiped.
@@ -264,13 +263,6 @@ class PrivacyDeleteService:
             "confirmation_text": PRIVACY_DELETE_CONFIRMATION_TEXT,
             "categories": categories,
             "remote_untouched": list(PRIVACY_REMOTE_SCOPE),
-            "openai_conversation": (
-                "Eine vorhandene OpenAI-Konversation wird vor dem Löschen zum Löschen angefragt; "
-                "ein Fehlschlag wird separat ausgewiesen. Gewöhnliche Coach-Antworten speichert "
-                "OpenAI nicht (store: false). Antworten des Anhang-Dialogs und von "
-                "Hintergrundläufen liegen dort bis zur Aufbewahrungsfrist von OpenAI; diese App "
-                "löscht sie nicht einzeln."
-            ),
         }
 
     def gps_state(self) -> dict[str, Any]:
@@ -395,24 +387,6 @@ class PrivacyDeleteService:
             dependencies.maintenance_gate.restore(),
             dependencies.profile_mutation_coordinator,
         ):
-            with dependencies.database_manager.reader() as db:
-                conversation_id = (
-                    dependencies.key_value_repository.get(db, "openai_conversation_id")
-                    or ""
-                )
-            remote_delete_attempted = bool(conversation_id)
-            remote_deleted = False
-            if conversation_id:
-                try:
-                    remote_deleted = dependencies.openai_client.delete_conversation(
-                        conversation_id
-                    )
-                except Exception:
-                    dependencies.logger.warning(
-                        "Remote OpenAI conversation could not be deleted",
-                        extra={"event": "privacy_remote_delete_failed"},
-                        exc_info=True,
-                    )
             if dependencies.cancel_garmin_login is not None:
                 dependencies.cancel_garmin_login()
             wahoo_revoke_attempted = False
@@ -477,8 +451,6 @@ class PrivacyDeleteService:
                 "recovery_copies_failed": recovery_copies_failed,
                 "automatic_backups_failed": automatic_backups_failed,
                 "log_files_failed": log_files_failed,
-                "remote_delete_attempted": remote_delete_attempted,
-                "remote_conversation_deleted": remote_deleted,
                 "wahoo_revoke_attempted": wahoo_revoke_attempted,
                 "wahoo_revoked": wahoo_revoked,
                 "remote_untouched": list(PRIVACY_REMOTE_SCOPE),
@@ -498,7 +470,6 @@ def build_privacy(
     competition_service: Callable[[], CompetitionService],
     adaptive_preview_service: Callable[[], AdaptiveReplanPreviewService],
     planning_revision_service: PlanningRevisionService,
-    openai_client: Callable[[], OpenAIResponsesClient],
     local_now: Callable[[], datetime],
     diagnostics_suspended: Callable[[], AbstractContextManager[None]],
     refresh_credentials: Callable[[], Any],
@@ -536,7 +507,6 @@ def build_privacy(
                 maintenance_gate=runtime_maintenance.MAINTENANCE_GATE,
                 profile_mutation_coordinator=profile_service().mutation_coordinator,
                 planning_revision_service=planning_revision_service,
-                openai_client=openai_client(),
                 logger=logger,
                 diagnostics_suspended=diagnostics_suspended,
                 refresh_credentials=refresh_credentials,

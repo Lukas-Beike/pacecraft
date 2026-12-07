@@ -12,6 +12,7 @@ from backend.activities.activity_summary import (
     ActivitySummary,
 )
 from backend.activities.detail_contract import measured_order
+from backend.activities.garmin_workout_links import stored_links
 from backend.activities.matching import match_planned_workouts
 from backend.activities.read_service import ActivityReadService, ActivitySummarySource
 from backend.activities.route_store import stored_route_block, stored_route_visits
@@ -27,7 +28,7 @@ from backend.canonical.activity_summary import (
 from backend.canonical.local_time import local_date
 from backend.canonical.planning_fields import TEMPLATE_ID
 from backend.canonical.records import ActivityRecord
-from backend.canonical.vocabulary import MetricKind, Sport
+from backend.canonical.vocabulary import GARMIN_ID, MetricKind, Sport
 from backend.db import activity_detail_store
 from backend.errors import AppError
 from backend.performance import step_test
@@ -502,7 +503,18 @@ class ActivityAnalysisReadService(ActivityReadService):
         summary = requested_summary()
         _add_purpose(document["session"], summary)
         document.update(_summary_blocks(summary))
+        document.update(self._garmin_workout(summary))
         return {"ok": True, **document, "data_scope": _data_scope(document, records)}
+
+    def _garmin_workout(self, summary: ActivitySummary | None) -> dict[str, Any]:
+        """The Garmin workout the session ran, with its steps (#4797), as the
+        detail's ``garmin_workout`` block; empty without one."""
+        if summary is None or "garmin_workout" not in summary:
+            return {}
+        garmin_id = str(summary.get("record_ids", {}).get(GARMIN_ID) or "")
+        with self._database_manager.reader() as db:
+            link = stored_links(db, [garmin_id]).get(garmin_id)
+        return {} if link is None else {"garmin_workout": link}
 
     def _recovery_inputs(
         self, inputs: Mapping[str, Any], today: date, wanted: bool

@@ -190,11 +190,6 @@ class _PlanningRevision:
         return None
 
 
-class _OpenAI:
-    def delete_conversation(self, _conversation_id):
-        raise AssertionError("no conversation was stored")
-
-
 def seed_provider_rows(db):
     db.execute(
         "INSERT INTO provider_records(provider, record_kind, source_record_id, payload, "
@@ -425,7 +420,6 @@ class PrivacyExportProviderTests(ProviderDataFixture):
             {
                 "garmin_personal_api_key_expires": "2027-01-31",
                 "intervals_athlete_id": "i12345",
-                "openai_base_url": "https://llm.example.invalid/v1",
                 "wahoo_client_id": "wahoo-client-1",
             },
         )
@@ -672,7 +666,6 @@ class PrivacyDeleteProviderTests(ProviderDataFixture):
                 key_value_repository=self.key_values,
                 maintenance_gate=_Gate(),
                 planning_revision_service=_PlanningRevision(),
-                openai_client=_OpenAI(),
                 logger=logging.getLogger("test.privacy.provider"),
                 diagnostics_suspended=nullcontext,
                 **extra,

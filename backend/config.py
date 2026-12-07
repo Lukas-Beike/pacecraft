@@ -14,41 +14,19 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
 
-from backend.errors import AppError, SchemaRefusedError
+from backend.errors import SchemaRefusedError
 
-DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
-DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 DEFAULT_SYNC_HISTORY_EARLIEST_DATE = date(2000, 1, 1)
+# The in-app Coach's model settings (#4404); a value left in `.env` is ignored.
+RETIRED_MODEL_SETTINGS = (
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "OPENAI_MODEL",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_BASE_URL",
+)
 _LOGGER = logging.getLogger("intervals_coach")
-
-
-def validated_base_url(value: str, setting: str) -> str:
-    """Accept HTTPS endpoints and HTTP endpoints on loopback only."""
-    candidate = str(value or "").strip().rstrip("/")
-    try:
-        parsed = urlsplit(candidate)
-        host = parsed.hostname or ""
-        loopback_host = host.casefold() == "localhost"
-        if not loopback_host:
-            try:
-                loopback_host = ipaddress.ip_address(host).is_loopback
-            except ValueError:
-                loopback_host = False
-        if (
-            parsed.scheme != "https" and not (parsed.scheme == "http" and loopback_host)
-        ) or not host:
-            raise ValueError
-        if parsed.username or parsed.password or parsed.query or parsed.fragment:
-            raise ValueError
-        if any(part in {".", ".."} for part in parsed.path.split("/")):
-            raise ValueError
-    except ValueError as exc:
-        raise AppError(
-            500, f"{setting} muss HTTPS oder HTTP auf Loopback verwenden."
-        ) from exc
-    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), "", ""))
 
 
 def _read_local_env(path: Path) -> list[str]:
@@ -158,9 +136,6 @@ def _env_date(environ: Mapping[str, str], name: str, default: date) -> date:
 @dataclass(frozen=True)
 class Config:
     port: int
-    openai_api_key: str
-    openai_base_url: str
-    openai_model: str
     intervals_api_key: str
     intervals_athlete_id: str
     garmin_email: str
@@ -175,8 +150,6 @@ class Config:
     wahoo_client_secret: str = ""
     wahoo_redirect_uri: str = ""
     garmin_personal_api_key: str = ""
-    anthropic_api_key: str = ""
-    anthropic_base_url: str = DEFAULT_ANTHROPIC_BASE_URL
     # ISO date the athlete entered for the key's expiry; Garmin does not report it.
     garmin_personal_api_key_expires: str = ""
     yazio_email: str = ""
@@ -404,18 +377,20 @@ def load_config(
     target = environ if environ is not None else os.environ
     load_local_env(root, data_dir, target)
     value = target.get
+    if ignored := [name for name in RETIRED_MODEL_SETTINGS if value(name, "").strip()]:
+        _LOGGER.warning(
+            "Ignoring settings of the removed in-app Coach",
+            extra={
+                "event": "config_retired_settings",
+                "context": {"settings": ignored},
+            },
+        )
     trusted_proxies, invalid_trusted_proxies = _env_networks(
         target, "TRUSTED_PROXY_IPS"
     )
     mcp_networks, invalid_mcp_networks = _env_networks(target, "MCP_ALLOWED_NETWORKS")
     return Config(
         port=_env_int(target, "PORT", 8090),
-        openai_api_key=value("OPENAI_API_KEY", ""),
-        openai_base_url=validated_base_url(
-            value("OPENAI_BASE_URL", "").strip() or DEFAULT_OPENAI_BASE_URL,
-            "OPENAI_BASE_URL",
-        ),
-        openai_model=_env_text(target, "OPENAI_MODEL", "gpt-6-luna"),
         intervals_api_key=value("INTERVALS_API_KEY", ""),
         intervals_athlete_id=_env_text(target, "INTERVALS_ATHLETE_ID", "0"),
         garmin_email=value("GARMIN_EMAIL", ""),
@@ -433,11 +408,6 @@ def load_config(
         wahoo_client_secret=value("WAHOO_CLIENT_SECRET", "").strip(),
         wahoo_redirect_uri=value("WAHOO_REDIRECT_URI", "").strip(),
         garmin_personal_api_key=value("GARMIN_PERSONAL_API_KEY", "").strip(),
-        anthropic_api_key=value("ANTHROPIC_API_KEY", "").strip(),
-        anthropic_base_url=validated_base_url(
-            value("ANTHROPIC_BASE_URL", "").strip() or DEFAULT_ANTHROPIC_BASE_URL,
-            "ANTHROPIC_BASE_URL",
-        ),
         garmin_personal_api_key_expires=value(
             "GARMIN_PERSONAL_API_KEY_EXPIRES", ""
         ).strip(),

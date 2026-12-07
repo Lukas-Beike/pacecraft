@@ -16,6 +16,10 @@ Each strength exercise SHALL resolve to one Garmin catalogue exercise before exp
 - **WHEN** a later catalogue no longer knows the stored `garmin_exercise` name of a saved unit
 - **THEN** the stored name stays valid with its stored pair, so the unit stays pushable instead of `no_structure`; a request that sends an unknown name is still rejected.
 
+#### Scenario: Category-only catalogue entry
+- **WHEN** a catalogue entry has no exercise (category only, such as "Calf Raise"), or a stored or remembered pair is not a named pair of the current catalogue
+- **THEN** it is never resolved, suggested or sent, because Garmin keeps it as a blank step; the unit is `unmapped` and asks for a new pairing (#4796).
+
 #### Scenario: Confirmed once, remembered
 - **WHEN** the athlete picks a catalogue exercise for one unit's exercise through the calendar or the Coach
 - **THEN** the same exercise name in other active units and templates resolves to it without asking again; the newest confirmation wins and deleted or archived units do not count.
@@ -44,8 +48,8 @@ A strength or run planned unit SHALL reach Garmin only through an explicit `plan
 - **THEN** the step carries `weightValue` 40.0 with the kilogram unit, and units sent in an earlier form show as changed so the athlete can send them again.
 
 #### Scenario: Coach request
-- **WHEN** the Coach sends units after the athlete named Garmin or the watch
-- **THEN** the same job is queued without a card, with the payload hashes stored when the request ran; a call that explicitly removes a workout is queued only after the athlete approves its card (see coach-tool-authority CA5).
+- **WHEN** a Schreibend MCP call sends units or explicitly removes a workout (`push_strength_to_garmin`)
+- **THEN** the same job is queued without a card, with the payload hashes stored when the request ran, within the call's bounds (see coach-tool-authority CA5, CA16); an explicit removal is queued the same way, not on a card (athlete, 2026-12-07, #2342).
 
 #### Scenario: Run unit
 - **WHEN** a future, active run unit with step text is pushed

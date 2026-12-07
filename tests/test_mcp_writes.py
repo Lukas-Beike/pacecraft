@@ -38,7 +38,7 @@ from backend.coach.mcp_packs import McpContextPacks
 from backend.coach.mcp_snapshots import McpSnapshotStore
 from backend.coach.proposal_creation import CoachProposalCreationService
 from backend.coach.turn_undo import CoachTurnUndoService
-from backend.coach.write_gate import MCP_AUTHORITY, check_write
+from backend.coach.write_gate import check_write
 from backend.db import snapshot_rows
 from backend.db.remote_links import RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
@@ -1503,22 +1503,23 @@ class McpWriteTests(unittest.TestCase):
             self.call("lookup_food", {"query": "Hafer"})
 
     def test_a_full_resync_is_denied(self) -> None:
-        decision = check_write(
-            "start_provider_refresh",
-            MCP_AUTHORITY,
-            arguments={"full_resync": True, "_request": {"target": "garmin"}},
-        )
-        self.assertEqual(decision.reason, "full_resync_not_requested")
-
-    def test_guards_keyed_on_the_athlete_stay_closed_for_mcp(self) -> None:
-        for tool, reason in (
-            ("delete_competition", "impact_not_confirmed"),
-            ("sync_competitions", "remote_not_requested"),
+        resync = {"full_resync": True, "_request": {"target": "garmin"}}
+        for full, reason in (
+            (True, "full_resync_not_requested"),
+            (False, "mcp_scope_denied"),
         ):
-            with self.subTest(tool=tool):
-                decision = check_write(tool, MCP_AUTHORITY, arguments={})
-                self.assertFalse(decision.allowed)
+            with self.subTest(full=full):
+                decision = check_write(
+                    "start_provider_refresh", full=full, arguments=resync
+                )
                 self.assertEqual(decision.reason, reason)
+
+    def test_a_read_credential_is_denied_every_write(self) -> None:
+        for tool in ("delete_competition", "sync_competitions", "update_profile"):
+            with self.subTest(tool=tool):
+                decision = check_write(tool, full=False, arguments={})
+                self.assertFalse(decision.allowed)
+                self.assertEqual(decision.reason, "mcp_scope_denied")
 
     def test_a_replace_archives_the_one_named_plan_and_undoes_from_its_snapshot(
         self,

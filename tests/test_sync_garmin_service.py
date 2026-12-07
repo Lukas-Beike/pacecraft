@@ -16,7 +16,7 @@ from support import garmin_services, make_config
 
 from backend.config import Config
 from backend.errors import AppError
-from backend.providers.garmin import HISTORY_READ_DAYS, WEIGHT_READ_DAYS
+from backend.providers.garmin import AFTER_NIGHT, HISTORY_READ_DAYS, WEIGHT_READ_DAYS
 from backend.sync import garmin
 from backend.sync.executor import GarminSyncJobOwner
 from backend.sync.garmin import TRAINING_REFETCH_DAYS, WEIGHT_REFETCH_DAYS
@@ -88,12 +88,14 @@ class _PayloadService:
         *,
         daily_metrics_due: bool = True,
         daily_metrics_retry_due: bool = False,
+        sdk_read_due: bool = False,
         known_activity_ids: frozenset[str] = frozenset(),
         body_battery_due: bool = False,
         weight_refetch_due: bool = False,
         training_refetch_due: bool = False,
     ) -> None:
         self.payload = payload or {}
+        self._sdk_read_due = sdk_read_due
         self._body_battery_due = body_battery_due
         self._weight_refetch_due = weight_refetch_due
         self._training_refetch_due = training_refetch_due
@@ -109,6 +111,9 @@ class _PayloadService:
 
     def daily_metrics_retry_due(self) -> bool:
         return self._daily_metrics_retry_due
+
+    def sdk_read_due(self) -> bool:
+        return self._sdk_read_due
 
     def body_battery_reconciliation_due(self) -> bool:
         return self._body_battery_due
@@ -203,8 +208,6 @@ class _RemoteReader:
 
 def _config(**changes) -> Config:
     overrides: dict[str, Any] = {
-        "openai_base_url": "",
-        "openai_model": "",
         "intervals_athlete_id": "",
         "data_retention_days": 30,
         "garmin_email": "athlete@example.invalid",
@@ -420,6 +423,47 @@ class GarminSyncServiceTests(unittest.TestCase):
         self.assertFalse(self.remote.daily_metrics[0])
         # ... and widens no window: the day's own run does that once.
         self.assertEqual(self.remote.arguments[:2], (2, None))
+
+    def test_the_days_sdk_read_waits_for_the_night_until_eleven(self):
+        # #4765: readiness and training status exist only once the watch synced the
+        # night; before 11:00 the read waits for this run's sleep read, then it goes.
+        def mode(hour, **due):
+            self.make_service(
+                payload=_PayloadService(**due),
+                now=lambda: datetime(2026, 9, 20, hour, 0, tzinfo=UTC),
+            ).sync(days=2)
+            return self.remote.daily_metrics[0]
+
+        self.assertEqual(mode(7, daily_metrics_due=True), AFTER_NIGHT)
+        self.assertIs(mode(11, daily_metrics_due=True), True)
+        # The window was reconciled by an earlier run; the SDK reads are still due.
+        self.assertEqual(
+            mode(8, daily_metrics_due=False, sdk_read_due=True), AFTER_NIGHT
+        )
+        self.assertFalse(mode(8, daily_metrics_due=False, sdk_read_due=False))
+        # A retry and the athlete's own refresh do not wait.
+        self.assertIs(
+            mode(7, daily_metrics_due=False, daily_metrics_retry_due=True), True
+        )
+
+        # A read before tonight's night does not satisfy the day; from 11:00 it does.
+        night = [
+            {"dailySleepDTO": {"calendarDate": "2026-09-20", "sleepTimeSeconds": 9}}
+        ]
+        for hour, sleep, kept in ((7, [], False), (7, night, True), (11, [], True)):
+            service = self.make_service(
+                now=lambda hour=hour: datetime(2026, 9, 20, hour, 0, tzinfo=UTC)
+            )
+            payload = {"provider_sync": {"sdk_read_on": "2026-09-20"}, "sleep": sleep}
+            service._confirm_sdk_read(payload)
+            self.assertEqual("sdk_read_on" in payload["provider_sync"], kept)
+        # The schedule queues the still-due read from 11:00.
+        for hour, overdue in ((10, False), (11, True)):
+            service = self.make_service(
+                payload=_PayloadService(sdk_read_due=True),
+                now=lambda hour=hour: datetime(2026, 9, 20, hour, 0, tzinfo=UTC),
+            )
+            self.assertEqual(service.sdk_read_overdue(), overdue)
 
     def test_body_battery_reconciles_the_recent_week_once_per_local_day(self):
         self.make_service(payload=_PayloadService(body_battery_due=True)).sync(days=2)

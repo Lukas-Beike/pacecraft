@@ -143,8 +143,6 @@ def _owner(
 
 def _config():
     return make_config(
-        openai_base_url="",
-        openai_model="",
         intervals_athlete_id="",
         data_retention_days=30,
         garmin_email="athlete@example.invalid",
@@ -173,8 +171,9 @@ class GarminActivityDetailJobTests(unittest.TestCase):
             result,
             {"status": "completed", "activity_id": ACTIVITY, "kinds": KINDS},
         )
+        # No workouts are stored yet, so the fetch asks for them (#4797).
         self.reader.fetch_activity_detail.assert_called_once_with(
-            ACTIVITY, strength=False
+            ACTIVITY, strength=False, workouts=True
         )
         with self.manager.reader() as db:
             items = detail_sets_for(db, GARMIN_ID, ACTIVITY)
@@ -404,8 +403,9 @@ class GarminActivityDetailJobTests(unittest.TestCase):
         result = self.service().refresh(session)
 
         self.assertEqual(result["activity_id"], ACTIVITY)
+        # No workouts are stored yet, so the fetch asks for them (#4797).
         self.reader.fetch_activity_detail.assert_called_once_with(
-            ACTIVITY, strength=False
+            ACTIVITY, strength=False, workouts=True
         )
 
     def test_mfa_required_from_the_reader_propagates_as_401(self) -> None:
