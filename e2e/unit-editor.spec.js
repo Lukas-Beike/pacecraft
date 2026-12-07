@@ -257,6 +257,8 @@ test("@responsive Einplanen sends the chosen plan and offers Trotzdem einplanen 
   const day = card.locator(".planned-move-days button[data-day]").nth(1);
   const dayKey = await day.getAttribute("data-day");
   await day.click();
+  // The route handler records the POST asynchronously, after the click returns.
+  await expect.poll(() => posts.length).toBeGreaterThanOrEqual(1);
   expect(posts[0]).toEqual({ date: dayKey, plan_id: "11111111-1111-1111-1111-111111111111" });
   await expect(card.locator(":scope > .planned-move-status")).toContainText("Krankheit gemeldet");
   await card.getByRole("button", { name: "Trotzdem einplanen" }).click();
@@ -313,6 +315,7 @@ test("@responsive the calendar applies a shown replan preview and Rückgängig t
   const receipt = page.locator("#plannedCalendar .planned-move-status").first();
   await expect(receipt).toContainText("Angepasst: 2 Einheiten");
   await receipt.getByRole("button", { name: "Rückgängig" }).click();
+  await expect.poll(() => posts.length).toBe(3);
   expect(posts.at(-1)).toEqual(["undo", { changes: [{ id: "c1", after_hash: "h1" }, { id: "c2", after_hash: "h2" }] }]);
   await expect(receipt).toContainText("Zurückgenommen.");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
