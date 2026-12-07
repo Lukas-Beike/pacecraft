@@ -61,7 +61,6 @@ SCHEMA_SOURCE = "backend/db/schema.py"
 RELEASE = r"\d+\.\d+\.\d+"
 
 COUNTS = (
-    "messages",
     "workout_library",
     "competitions",
     "athlete_checkins",
@@ -86,6 +85,16 @@ STUCK_HOURS = 2
 OPEN_JOB = {"queued", "running", "pending"}
 WORD = re.compile(r"[a-z][a-z_]{0,31}")
 ERROR_KIND = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,63}")
+# Key trees by value type, counts and skip state of the stored daily summary and of
+# the raw daily families (#4798, #4800); no value, no date.
+SUMMARY_KEY_FIELDS = (
+    r"window_days|records|hydration_row_stored",
+    r"blocks\.[A-Za-z]+",
+    r"observations\.[a-z0-9_]+",
+    r"keys\.[a-z]+\.[A-Za-z0-9_.]+",
+    r"families\.[a-z0-9_]+\.(stored|empty_days|failed|skipped)",
+    r"families\.[a-z0-9_]+\.keys\.[a-z]+\.[A-Za-z0-9_.]+",
+)
 # MCP use, budgets and skill version, counts only (#4401).
 MCP_FIELDS = (
     r"status",
@@ -351,17 +360,17 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     "garmin_illness_push": re.compile(
         r"status|sent|cleared|not_tracked|failed|retried|logged_days|pending_days"
     ),
+    # Garmin's sleep times from the planned bedtime, counts only (#4802).
+    "garmin_sleep_push": re.compile(
+        r"status|sent|restored|unsupported|failed|retried|pending"
+    ),
     # Key paths of the sleep answers that match skin or temp, no values (#4017).
     "garmin_sleep_temperature_keys": re.compile(
         r"collectors\.(get_sleep_data|get_sleep_daily|stored)\.[A-Za-z0-9_.]+"
         r"|scanned_days\.(get_sleep_data|get_sleep_daily|stored)"
         r"|none_found"
     ),
-    # Key paths and value types of the stored daily summary, record counts, no values (#4798).
-    "garmin_summary_keys": re.compile(
-        r"window_days|records|hydration_row_stored"
-        r"|blocks\.[A-Za-z]+|keys\.[a-z]+\.[A-Za-z0-9_.]+|observations\.[a-z0-9_]+"
-    ),
+    "garmin_summary_keys": re.compile("|".join(SUMMARY_KEY_FIELDS)),
     # The one-time Garmin LT2 store, counts only (#4135).
     "garmin_threshold_store": re.compile(
         r"status|stored_count|stored_sports\.(run|ride)|history_rows"

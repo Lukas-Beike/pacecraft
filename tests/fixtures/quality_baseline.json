@@ -656,12 +656,6 @@
     },
     {
       "tool": "mypy",
-      "path": "tests/test_coach_planning_action_tools.py",
-      "code": "arg-type",
-      "message_sha256": "e07c3f3a1a82f81edbd6276e64568a3ce217078721bfbcbb1f22886d9865a857"
-    },
-    {
-      "tool": "mypy",
       "path": "tests/test_sync_status.py",
       "code": "arg-type",
       "message_sha256": "e448ed489639feb4c56dd713bd205b70f34ab80003ecf79ee72675a2ed5358ee"
@@ -1777,7 +1771,7 @@
     "percent_covered": 93.54855670645145
   },
   "instruction_words": {
-    "AGENTS.md": 1970,
+    "AGENTS.md": 1969,
     ".github/AGENTS.md": 286,
     "backend/AGENTS.md": 228,
     "e2e/AGENTS.md": 183,

@@ -90,6 +90,7 @@ def build_sync_job_execution(
             body_push=ctx.garmin.body_push_service(),
             nutrition_push=ctx.garmin.nutrition_push_service(),
             illness_push=ctx.garmin.illness_push_service(),
+            sleep_push=ctx.garmin.sleep_push_service(),
         )
 
     def executor() -> sync_executor.SyncJobExecutor:

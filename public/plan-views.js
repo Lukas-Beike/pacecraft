@@ -3371,9 +3371,106 @@ function plannedNoSourceState(entries) {
   return createEmptyState("Noch keine Aktivitäten", "Verbinde Garmin oder Wahoo, dann erscheinen deine Einheiten hier.", h("a", { className: "secondary-button", href: "#more/connections" }, "Datenquelle verbinden"));
 }
 
+// "Offen" (#4585): one row per group of the briefing's kinds, with the summed count and a link to the
+// screen that owns it; a kind that is zero, not covered or unavailable adds nothing, and without a row the
+// card is not there. The orange count marks what is overdue or at risk.
+const OFFEN_ROWS = Object.freeze([
+  ["Einheiten ohne Feedback", ["sessions_without_feedback"], false],
+  ["Verpasst oder verschoben", ["missed_units", "moved_units"], true],
+  ["Schwellenwerte", ["threshold_offers", "stale_thresholds"], false],
+  ["Infektionshinweis", ["infection_hint"], true],
+  ["Konflikte und Fehler", ["sync_conflicts", "failed_jobs"], true],
+  ["Nicht gesendet (14 Tage)", ["units_not_pushed"], false],
+  ["Unvollständige Produkte", ["incomplete_products"], false],
+  ["Messlücken", ["energy_gaps"], false],
+  ["Wartung fällig", ["maintenance_due"], false],
+]);
+
+function offenRows(briefing) {
+  const items = briefing?.items || {};
+  return OFFEN_ROWS.flatMap(([label, kinds, warn]) => {
+    const open = kinds.map((kind) => items[kind]).filter((item) => item?.status === "ok" && item.count > 0 && /^#[a-z]+\/[a-z]+$/.test(item.screen));
+    if (!open.length) return [];
+    const count = open.reduce((sum, item) => sum + item.count, 0);
+    return [{ label, warn, href: open[0].screen, count: open.some((item) => item.at_least) ? `${count}+` : String(count) }];
+  });
+}
+
+// Read with every load of the plan (state-loader.js), apart from it: the calendar never waits for this heavy
+// read. The latest answer wins and a failed read leaves the card as it was. The answer is also kept in the
+// shown data, so the device snapshot stores it and the next start draws the card with the calendar.
+let offenSequence = 0;
+let offenAnswer = null;
+
+async function refreshOffen() {
+  const sequence = ++offenSequence;
+  const session = state.sessionGeneration;
+  try {
+    const briefing = await api("/api/briefing");
+    if (sequence !== offenSequence || session !== state.sessionGeneration) return;
+    offenAnswer = { session, briefing };
+    if (state.data) state.data.briefing = briefing;
+    renderOffen(briefing);
+    scheduleStateSnapshotSave();
+  } catch {
+    // The card keeps its last rows; without any, the reserved slot is given up rather than left blank.
+    if (sequence === offenSequence && session === state.sessionGeneration && renderedOffen === OFFEN_UNKNOWN) {
+      offenAnswer = { session, briefing: { items: {} } };
+      renderOffen(offenAnswer.briefing);
+    }
+  }
+}
+
+// The card sits in a slot above the calendar that is reserved (CSS) until the answer is known and while it holds
+// the card, so the answer fills it in place. A change of the card, a collapse included, waits while a "…" menu
+// is open: that menu is positioned once under its button and must not move.
+const OFFEN_UNKNOWN = "unknown";
+let renderedOffen = null;
+let deferredOffen = null;
+
+function offenMenuOpen() {
+  try { return Boolean(document.querySelector(".unit-action-menu:popover-open")); } catch { return false; }
+}
+
+// A menu that a calendar render removes closes without a toggle event, so the wait polls.
+function releaseOffen() {
+  if (!deferredOffen) return;
+  if (offenMenuOpen()) { setTimeout(releaseOffen, 250); return; }
+  const { briefing } = deferredOffen;
+  deferredOffen = null;
+  renderOffen(briefing);
+}
+
+function renderOffen(briefing) {
+  const root = $("#planOffen");
+  if (!root) return;
+  const rows = offenRows(briefing);
+  const signature = briefing ? JSON.stringify(rows) : OFFEN_UNKNOWN;
+  if (signature === renderedOffen) { deferredOffen = null; return; }
+  if (offenMenuOpen()) {
+    if (!deferredOffen) setTimeout(releaseOffen, 250);
+    deferredOffen = { briefing };
+    return;
+  }
+  renderedOffen = signature;
+  deferredOffen = null;
+  root.className = briefing && !rows.length ? "" : "offen-slot";
+  root.replaceChildren(...(rows.length ? [h("section", { className: "library-card offen-card", "aria-labelledby": "planOffenTitle" },
+    h("div", null, h("h4", { id: "planOffenTitle" }, "Offen")),
+    h("div", "offen-list", rows.map((row) => h("a", { href: row.href },
+      h("span", null, row.label),
+      h("span", "offen-end", h("span", `offen-count${row.warn ? " is-warn" : ""}`, row.count), h("span", { className: "offen-go", "aria-hidden": "true" }, "›"))))))] : []));
+}
+
+// The latest answer of this session, else the one the shown data (the device snapshot) carries.
+function knownOffen() {
+  return offenAnswer?.session === state.sessionGeneration ? offenAnswer.briefing : state.data?.briefing;
+}
+
 function renderPlanned(trainingCalendar) {
   const root = $("#plannedCalendar");
   if (!root) return;
+  renderOffen(knownOffen());
   if (trainingCalendar !== renderedCalendar) {
     resetOlderSessions();
     plannedSessionReads.clear();
@@ -4104,21 +4201,104 @@ function racePlanCaffeine(caffeine, competition, reload) {
   return [heading, rows, ...(over ? [over] : []), actions, status];
 }
 
-// Read on every opening, so the plan follows weight and competition changes; nothing is kept in memory.
+
+const RACE_READINESS_PHASES = { base: "Grundlage", build: "Aufbau", peak: "Spitze", taper: "Tapering" };
+// Garmin's run predictions by race distance in meters; a race within 5 % of one counts as that distance.
+const RACE_READINESS_GARMIN = [["run_5k_seconds", 5000], ["run_10k_seconds", 10000], ["run_half_marathon_seconds", 21097.5], ["run_marathon_seconds", 42195]];
+
+// The readiness rows as [label, value, note, warn]; a part without data (unavailable, not for the sport) has no row.
+// Garmin's prediction and the critical power or speed fit are separate rows, never one number.
+function raceReadinessRows(readiness) {
+  const { season = {}, longest_session: longest = {}, taper = {}, predictions = {} } = readiness;
+  return [
+    raceReadinessPhase(season),
+    raceReadinessLongest(longest),
+    raceReadinessTaper(taper, season.phase),
+    raceReadinessLast(readiness.last_comparable_result),
+    raceReadinessGarmin(predictions.garmin, longest.race_distance_m ?? (Number(readiness.competition?.distance) || (readiness.race_plan?.pacing?.sections?.at(-1)?.to_km ?? 0) * 1000)),
+    raceReadinessModel(predictions.critical_power_model),
+  ].filter(Boolean);
+}
+
+function raceReadinessPhase(season) {
+  const days = season.days_to_race;
+  if (!RACE_READINESS_PHASES[season.phase] || days == null) return null;
+  let togo = "heute";
+  if (season.weeks_to_go >= 1) togo = `noch ${AppFormat.plural(season.weeks_to_go, "Woche", "Wochen")}`;
+  else if (days >= 1) togo = `noch ${AppFormat.plural(days, "Tag", "Tage")}`;
+  return ["Phase", `${RACE_READINESS_PHASES[season.phase]} · ${togo}`];
+}
+
+function raceReadinessLongest(longest) {
+  const byDistance = longest.distance_share != null;
+  const share = byDistance ? longest.distance_share : longest.duration_share;
+  const amount = byDistance ? AppFormat.distance(longest.longest_distance_m) : AppFormat.duration(longest.longest_duration_s);
+  if (!amount || share == null) return null;
+  const session = (longest.sessions || []).find((row) => (byDistance ? row.distance_meters === longest.longest_distance_m : row.duration_seconds === longest.longest_duration_s));
+  return ["Längste Einheit", `${amount} · ${AppFormat.percent(share * 100, { digits: 0 })} der ${byDistance ? "Distanz" : "Dauer"}`, session?.date ? dateLabel(session.date) : null];
+}
+
+// The taper rule is for an A race and is judged from the peak phase on.
+function raceReadinessTaper(taper, phase) {
+  if (taper.status !== "ok" || !taper.rule_applies || !["peak", "taper"].includes(phase)) return null;
+  const [low, high] = taper.target_reduction_pct;
+  return ["Taper-Umfang", `${AppFormat.duration(taper.final_minutes * 60)} · ${AppFormat.signed(-taper.reduction_pct)} %`, `Regel ${low}–${high} %`, taper.position !== "within"];
+}
+
+function raceReadinessLast(last) {
+  const result = last?.status === "ok" ? competitionResult(last.result) : null;
+  return result ? ["Letztes ähnliches Rennen", result, dateLabel(last.competition?.event_date)] : null;
+}
+
+function raceReadinessGarmin(garmin, meters) {
+  const predicted = RACE_READINESS_GARMIN.find(([, distance]) => Math.abs(distance - meters) <= distance * 0.05);
+  const seconds = predicted && garmin?.metrics?.[predicted[0]]?.value;
+  return seconds > 0 ? ["Prognose Garmin", AppFormat.clock(seconds), garmin.source] : null;
+}
+
+// Critical speed (run) or power (ride) of the first fit that holds; a model estimate, not a race time.
+function raceReadinessModel(model) {
+  const fit = (model?.fits || []).find((row) => row.status === "ok");
+  if (fit?.cs_mps > 0) return ["CP/CS", AppFormat.pace(1000 / fit.cs_mps), "experimentell", true];
+  return fit?.cp_watts > 0 ? ["CP/CS", `${Math.round(fit.cp_watts)} W`, "experimentell", true] : null;
+}
+
+function raceReadinessRow([label, value, note, warn]) {
+  return h("div", null, h("span", "race-plan-label", h("span", { className: warn ? "race-plan-dot warn" : "race-plan-dot", "aria-hidden": "true" }), label), h("strong", null, value, note ? h("small", null, note) : null));
+}
+
+// Pacing, fuelling, caffeine and weather of the race plan, behind "Details"; `open` keeps it open across a reload.
+function raceReadinessDetails(readiness, competition, reload, open) {
+  const plan = readiness.race_plan || {};
+  const parts = [
+    ...(plan.pacing ? racePlanPacing(plan.pacing) : []),
+    ...(plan.carbohydrates ? racePlanCarbohydrates(plan.carbohydrates, competition) : []),
+    ...racePlanCaffeine(plan.caffeine, competition, reload),
+    ...(readiness.race_weather && readiness.race_weather.status !== "unavailable" ? racePlanWeather(readiness.race_weather) : []),
+  ];
+  return parts.length ? [h("details", { className: "race-plan-more", open }, h("summary", null, "Details"), ...parts)] : [];
+}
+
+// Read when the card opens, not polled; on every opening, so the card follows weight and competition changes. Nothing
+// is kept in memory, and a card without data stays hidden.
 function loadRacePlan(section, competition) {
   if (section.dataset.state === "loading") return;
   section.dataset.state = "loading";
-  const status = h("output", null, "Rennplan wird berechnet …");
-  section.replaceChildren(h("h4", null, "Rennplan"), status);
-  api(`/api/competitions/${encodeURIComponent(competition.id)}/race-plan`, { timeoutMs: DATA_LOAD_TIMEOUT_MS }).then((payload) => {
-    const plan = payload.race_plan;
+  const status = h("output", null, "Bereitschaft wird geladen …");
+  const open = Boolean(section.querySelector(".race-plan-more[open]"));
+  section.hidden = false;
+  section.replaceChildren(h("h4", null, "Bereitschaft"), status);
+  api(`/api/competitions/${encodeURIComponent(competition.id)}/readiness`, { timeoutMs: DATA_LOAD_TIMEOUT_MS }).then((payload) => {
+    const rows = raceReadinessRows(payload.readiness);
+    const details = raceReadinessDetails(payload.readiness, competition, () => loadRacePlan(section, competition), open);
     section.dataset.state = "ready";
-    section.replaceChildren(h("h4", null, "Rennplan"), ...racePlanPacing(plan.pacing), ...racePlanCarbohydrates(plan.carbohydrates, competition), ...racePlanCaffeine(plan.caffeine, competition, () => loadRacePlan(section, competition)), ...racePlanWeather(plan.weather));
+    section.hidden = !rows.length && !details.length;
+    section.replaceChildren(h("h4", null, "Bereitschaft"), rows.length ? h("div", "race-plan-rows", rows.map(raceReadinessRow)) : null, ...details);
   }).catch(() => {
     section.dataset.state = "failed";
     const retry = h("button", { type: "button", className: "secondary-button" }, "Erneut laden");
     retry.addEventListener("click", () => loadRacePlan(section, competition));
-    status.textContent = "Rennplan konnte nicht geladen werden.";
+    status.textContent = "Bereitschaft konnte nicht geladen werden.";
     section.append(retry);
   });
 }

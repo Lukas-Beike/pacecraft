@@ -134,6 +134,52 @@ test("an area is reported loading only while a request for it is in flight", asy
   assert.equal(context.areaLoading("plan"), false);
 });
 
+// #4585: the Offen read is heavy; the calendar renders from the plan alone, and the answer fills its card in place.
+test("the plan renders without waiting for the Offen read, which starts with it", async () => {
+  const { context, calls, renders, respond } = loader();
+  let reads = 0;
+  context.refreshOffen = () => { reads += 1; return new Promise(() => {}); };
+  const loading = context.load("/api/bootstrap?local=1", ["plan"]);
+  respond("/api/bootstrap?local=1", {});
+  respond("/api/plan?local=1", { training_calendar: [{ id: "u1" }] });
+  await loading;
+  assert.equal(reads, 1);
+  assert.equal(renders.length, 1);
+  assert.deepEqual(plain(renders[0].training_calendar), [{ id: "u1" }]);
+  assert.deepEqual(plain(calls), ["/api/plan?local=1", "/api/bootstrap?local=1"]);
+});
+
+test("an Offen answer that arrives before a later render is not taken back by it", async () => {
+  const { context, state, renders, respond } = loader();
+  state.data = { briefing: { items: { old: true } } };
+  context.refreshOffen = () => { state.data.briefing = { items: { fresh: true } }; return Promise.resolve(); };
+  const loading = context.load("/api/bootstrap?local=1", ["plan"]);
+  respond("/api/bootstrap?local=1", {});
+  respond("/api/plan?local=1", { training_calendar: [] });
+  await loading;
+  assert.deepEqual(plain(renders[0].briefing), { items: { fresh: true } });
+});
+
+test("the shown snapshot's card carries over to the loaded render, data from before a privacy deletion does not", async () => {
+  const kept = loader();
+  kept.state.data = { briefing: { items: { snapshot: true } } };
+  kept.state.replaceDataOnLoad = true;
+  kept.context.markStateSnapshotShown(true);
+  const first = kept.context.load("/api/bootstrap?local=1", ["plan"]);
+  kept.respond("/api/bootstrap?local=1", {});
+  kept.respond("/api/plan?local=1", {});
+  await first;
+  assert.deepEqual(plain(kept.renders[0].briefing), { items: { snapshot: true } });
+  const dropped = loader();
+  dropped.state.data = { briefing: { items: { deleted: true } } };
+  dropped.state.replaceDataOnLoad = true;
+  const second = dropped.context.load("/api/bootstrap?local=1", ["plan"]);
+  dropped.respond("/api/bootstrap?local=1", {});
+  dropped.respond("/api/plan?local=1", {});
+  await second;
+  assert.equal(dropped.renders[0].briefing, undefined);
+});
+
 test("the state snapshot is saved only after a full load and marks an update across assets", () => {
   const first = loader();
   first.state.data = { messages: [{ id: 1 }] };

@@ -777,7 +777,7 @@ class ServerDatabaseTests(ServerTestCase):
                 names = set(archive.namelist())
                 manifest = json.loads(archive.read("manifest.json"))
                 self.assertEqual(manifest["format"], "intervals-coach-privacy-export")
-                self.assertEqual(manifest["format_version"], 24)
+                self.assertEqual(manifest["format_version"], 25)
                 self.assertEqual(manifest["status"], "complete")
                 self.assertIn("snapshots.jsonl", names)
                 self.assertIn("remote_links.jsonl", names)
@@ -1118,8 +1118,9 @@ class ServerDatabaseTests(ServerTestCase):
     def test_privacy_delete_rolls_back_earlier_table_deletes_on_sql_failure(self):
         with server.database_manager().unit_of_work() as db:
             db.execute(
-                "INSERT INTO messages(role, content, created_at) "
-                "VALUES ('user', 'Synthetic private message', '2026-09-01T00:00:00Z')"
+                "INSERT INTO activity_feedback(activity_id, notes, created_at, "
+                "updated_at) VALUES ('act-1', 'Synthetic private note', "
+                "'2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z')"
             )
         snapshot_seed.save_snapshot(
             server.SYNC_PERSISTENCE.state_repository(),
@@ -1145,9 +1146,9 @@ class ServerDatabaseTests(ServerTestCase):
                 db.execute("DROP TRIGGER synthetic_privacy_abort")
         with server.database_manager().unit_of_work() as db:
             self.assertGreater(
-                db.execute("SELECT COUNT(*) AS count FROM messages").fetchone()[
-                    "count"
-                ],
+                db.execute(
+                    "SELECT COUNT(*) AS count FROM activity_feedback"
+                ).fetchone()["count"],
                 0,
             )
             self.assertGreater(

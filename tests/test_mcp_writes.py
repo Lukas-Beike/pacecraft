@@ -39,7 +39,7 @@ from backend.coach.mcp_snapshots import McpSnapshotStore
 from backend.coach.proposal_creation import CoachProposalCreationService
 from backend.coach.turn_undo import CoachTurnUndoService
 from backend.coach.write_gate import check_write
-from backend.db import snapshot_rows
+from backend.db import migrations, snapshot_rows
 from backend.db.remote_links import RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError, DatabaseBusyError
@@ -1656,6 +1656,15 @@ class McpWriteTests(unittest.TestCase):
         )
         self.assertTrue(staged["ok"], staged)
         artifact = staged["artifact_id"]
+        # Staged before the v35 upgrade: its rewrite keeps the MCP draft's
+        # credential conversation, which the commit checks (#4404).
+        with server.database_manager().unit_of_work() as db:
+            migrations._v35_rows(db)
+            row = db.execute(
+                "SELECT conversation_id FROM coach_plan_artifacts WHERE id=?",
+                (artifact,),
+            ).fetchone()
+        self.assertTrue(str(row["conversation_id"]).startswith("mcp:"))
         commit = {
             "artifact_id": artifact,
             "_request": _request([f"artifact:{artifact}"], period=period),

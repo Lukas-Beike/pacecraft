@@ -69,10 +69,6 @@ class ServerRuntimeTests(ServerTestCase):
     def test_unlimited_retention_does_not_delete_history(self):
         with server.database_manager().unit_of_work() as db:
             db.execute(
-                "INSERT INTO messages(role, content, created_at) VALUES (?, ?, ?)",
-                ("user", "old chat", "2000-01-01T00:00:00+00:00"),
-            )
-            db.execute(
                 "INSERT INTO snapshots(payload, created_at) VALUES (?, ?)",
                 (
                     json.dumps({"synced_at": "2000-01-01T00:00:00+00:00"}),
@@ -86,12 +82,6 @@ class ServerRuntimeTests(ServerTestCase):
         ):
             server.initialise_database()
         with server.database_manager().unit_of_work() as db:
-            self.assertEqual(
-                db.execute(
-                    "SELECT COUNT(*) AS count FROM messages WHERE content = 'old chat'"
-                ).fetchone()["count"],
-                1,
-            )
             self.assertEqual(
                 db.execute(
                     "SELECT COUNT(*) AS count FROM snapshots WHERE created_at LIKE '2000-%'"

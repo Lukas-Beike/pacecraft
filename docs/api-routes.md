@@ -57,6 +57,7 @@ handler's docstring. Regenerate it with
 | PUT | `/api/body/weight` | Session + CSRF | before access | Save one weight the athlete entered; one of the same day is replaced. |
 | PUT | `/api/body/weight/remove` | Session + CSRF | before access | Remove the entered weight of one day. |
 | GET | `/api/bootstrap` | Session | no | Initial authenticated client state. |
+| GET | `/api/briefing` | Session | no | What needs the athlete's attention now, the list the calendar shows as "Offen" (#4585). A read; nothing is written or sent, no model runs. |
 | GET | `/api/change-history` | Session | no | One newest-first page of the local change history. |
 | POST | `/api/change-history/undo` | Session + CSRF | after access | Apply an undo from the change history. |
 | POST | `/api/change-history/undo-batch` | Session + CSRF | after access | Undo the changes of one write together, as a period replacement returns them. |
@@ -68,6 +69,7 @@ handler's docstring. Regenerate it with
 | PUT | `/api/competitions/caffeine/remove` | Session + CSRF | before access | Remove the confirmed caffeine line of one race plan. |
 | PUT | `/api/competitions/remove` | Session + CSRF | before access | Delete one local competition. |
 | GET | `/api/competitions/{id}/race-plan` | Session | no | Race plan of one stored competition, computed from local data. |
+| GET | `/api/competitions/{id}/readiness` | Session | no | Readiness of one stored competition, read from local data. |
 | POST | `/api/competitions/{id}/resolve` | Session + CSRF | after access | Keep the local competition or take the Intervals.icu one; nothing is sent. |
 | GET | `/api/diagnostics` | Session | no | Diagnostic report. |
 | POST | `/api/diagnostics/delete` | Session + CSRF | after access | Clear the stored diagnostics. |
@@ -721,6 +723,22 @@ keys include `state_versions`, `app`, `planned`, `calendar`,
 
 Errors: none beyond the common ones.
 
+### `GET /api/briefing`
+
+Request: no parameters.
+
+Response: 200 `{"as_of", "open_kinds", "items"}`. `items` holds each kind
+(`sessions_without_feedback`, `session_analysis`, `missed_units`,
+`moved_units`, `threshold_offers`, `stale_thresholds`, `infection_hint`,
+`sync_conflicts`, `failed_jobs`, `units_not_pushed`, `incomplete_products`,
+`energy_gaps`, `maintenance_due`) as `{"status", "count", "samples",
+"read", "screen"}`: `status` `ok`, `not_covered` (no source answers the
+kind) or `unavailable` (its source failed), both without a count and
+never zero; `samples` at most 5 identifiers; `screen` the route hash that
+owns the kind; `open_kinds` the kinds with a count above zero.
+
+Errors: none beyond the common ones.
+
 ### `GET /api/change-history`
 
 Request: optional query `limit` (1 to 100, default 30) and `cursor` (the
@@ -918,6 +936,23 @@ fetches race-day forecasts.
 
 Errors: 404 `competition_not_found` "Dieser Wettkampf ist lokal nicht
 vorhanden." when the id is unknown.
+
+### `GET /api/competitions/{id}/readiness`
+
+Request: path `id`, the competition id; no body.
+
+Response: 200 with `ok` and `readiness`, the facts of
+`race_readiness`: `competition`, `season` (`phase`, `weeks_to_go`),
+`race_plan` and `race_weather` (as in `GET
+/api/competitions/{id}/race-plan`), `longest_session`, `taper`,
+`last_comparable_result` and `predictions` (`garmin` and
+`critical_power_model`, never combined). A part that cannot be read
+carries `status` `unavailable`. It changes no state and calls no
+provider.
+
+Errors: 404 `unknown_competition` "Der Wettkampf ist nicht bekannt."
+when the id is unknown; 503 `pack_unavailable` when a local read
+is not available.
 
 ### `POST /api/competitions/{id}/resolve`
 
@@ -2321,7 +2356,9 @@ characters. Fields: `name`, `goals`, `sports`, `training_background`,
 (50 to 250), `sex`
 (`male`, `female` or empty), `birth_year` (a whole year, 1920 to 2010),
 `coaching_style`, `timezone` (IANA name), `weather_location`,
-`sleep_target_hours` (4 to 12), `fueling_tolerance`, `energy_goal`
+`sleep_target_hours` (4 to 12), `planned_bedtime` (`HH:MM` or empty;
+with the sleep target it sets Garmin's sleep times, #4802; the answer
+then names `remote_garmin_sleep`), `fueling_tolerance`, `energy_goal`
 (`lose`, `hold`, `build` or empty) with `energy_goal_kcal` (whole kcal per
 day, 0 to 1500, required for `lose` and `build`, empty for `hold`),
 `learned_everyday_checked` (`YYYY-MM-DD` the athlete took the learned
@@ -2654,7 +2691,9 @@ Response: 200 with `status`, `phase`, `progress` (0 to 100),
 `body_push`: `garmin` (`running` and `pending` ISO days, `outcomes` per
 day) and `wahoo` (`running`, `pending`, last `outcome`) of the body
 value pushes, and `garmin_meals` (`running` and `pending` diary entry
-ids, `outcomes` per entry) of the diary meals' Garmin pushes (#4802).
+ids, `outcomes` per entry) of the diary meals' Garmin pushes, and
+`garmin_sleep` (the same keyed `profile`, plus `kept_days`) of Garmin's
+sleep times from the planned bedtime (#4802).
 
 Errors: none beyond the common ones.
 

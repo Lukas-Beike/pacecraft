@@ -177,6 +177,8 @@ function rememberViewCache(path, value, epoch) {
 function loadStateRequests(areas, query) {
   const requests = [];
   if (areas.has("plan")) requests.push(["plan", api(`/api/plan${query}`)]);
+  // The Offen list is read beside the plan, outside the areas: a failed read never fails the load (#4585).
+  if (areas.has("plan")) void globalThis.refreshOffen?.();
   if (areas.has("weather") && !areas.has("plan")) requests.push(["weather", api(`/api/weather${query}`)]);
   if (areas.has("library")) requests.push(["library", api("/api/library?limit=100")]);
   if (areas.has("performance")) requests.push(["performance", api("/api/performance")]);
@@ -249,6 +251,10 @@ function withLoadedRaceResults(competitions, loaded) {
 }
 
 function renderLoadedState(payload, liveAreasOnly, options) {
+  // The Offen answer (#4585) is read on its own and written to the shown data when it arrives, so a payload
+  // built before that must not take it back; the card then stays and only updates in place. Data left from
+  // before a privacy deletion is not carried; the shown device snapshot is.
+  if (state.data?.briefing !== undefined && (!state.replaceDataOnLoad || stateSnapshotShown)) payload.briefing = state.data.briefing;
   if (!liveAreasOnly) state.replaceDataOnLoad = false;
   render(payload, options);
 }

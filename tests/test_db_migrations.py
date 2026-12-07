@@ -43,6 +43,7 @@ from backend.db.schema_history import (
     SHAPE_SCHEMA_V31,
     SHAPE_SCHEMA_V32,
     SHAPE_SCHEMA_V33,
+    SHAPE_SCHEMA_V34,
     released_shape,
     signature_digest,
 )
@@ -466,6 +467,321 @@ def product_sizes(db) -> list[tuple]:
     ]
 
 
+# The retired in-app Coach's state (#4404, BR-R1), named as the deletion list of
+# 2026-12-07 names it; schema v35 deletes these and keeps everything else.
+RETIRED_TABLES = ("messages", "coach_action_proposals")
+RETIRED_KV_KEYS = (
+    "openai_conversation_id", "chat_generation", "last_chat_reset_at",
+    "coach_pending_request", "last_coach_ai_provider", "morning_checkin_date",
+    "morning_checkin_status", "openai_status", "anthropic_status", "openai_usage",
+    "anthropic_usage", "openai_rate_limits", "claude_models",
+    "selected_model_openai", "selected_model_planning", "selected_model_nutrition",
+    "selected_thinking_level", "selected_thinking_level_planning",
+    "selected_thinking_level_nutrition", "selected_service_tier",
+    "coach_automatic_turns", "coach_automatic_sessions",
+    "coach_automatic_turn_counts", "morning_checkin_running",
+    "morning_checkin_attempted", "morning_checkin_attempted_at",
+    "morning_checkin_error", "morning_checkin_attempt_count", "selected_model",
+    "selected_ai_provider",
+)  # fmt: skip
+# Neighbours that stay: exact key names only, never a prefix (#4404).
+KEPT_KV = {
+    "profile": '{"coaching_style":"direkt","name":"Läuferin"}',
+    "mcp_credentials": '{"c1":{"scope":"full"}}',
+    "coach_plan_constraints:x": '{"max_hours":8}',
+    "push_preferences": '{"coach_answer":true,"new_unit":true}',
+    "push_counts": '{"coach_answer":3}',
+    "morning_checkin_dates": '["2026-10-16"]',
+    "selected_model_openai_note": "behalten",
+}
+CHANGE_ID = "11111111-1111-4111-8111-111111111111"
+IN_APP_SUMMARY = {"labels": ["Profil geändert"], "undoable": True, "undone_at": None}
+IN_APP_CHANGE = {
+    "id": CHANGE_ID,
+    "after_hash": "a" * 64,
+    "entity_type": "profile",
+    "action": "update",
+    "detail": {"fields": ["coaching_style"]},
+}
+IN_APP_RECEIPT = {
+    "status": "completed",
+    "model": "gpt-x",
+    "message": {"role": "assistant", "content": "Die ganze Antwort des Coaches"},
+    "usage": {"input_tokens": 1200, "output_tokens": 300},
+    "openai_response_id": "resp_1",
+    "response_input": [{"role": "user", "content": "Bitte ändern"}],
+    "previous_response_id": "resp_0",
+    "pending_tool_outputs": [],
+    "change_summary": IN_APP_SUMMARY,
+    "command_receipts": [
+        {
+            "tool": "update_profile",
+            "changes": [IN_APP_CHANGE],
+            "record_ids": ["profile"],
+            "request": {"summary": "Stil ändern", "constraints": ["kurz"]},
+            "diagnostic_error": None,
+            "result": {
+                "ok": True,
+                "status": "applied",
+                "message": "Gespeichert",
+                "refreshed_athlete_context": {"profile": {"name": "Läuferin"}},
+            },
+        },
+        {"tool": "read_profile", "result": "Profiltext", "question": "Wirklich?"},
+        "kein Schritt",
+    ],
+}
+# The allowlist: the status and change summary, and per step its tool, changes,
+# record ids, snapshot and the result's ok and status (BR-R1).
+IN_APP_KEPT = {
+    "status": "completed",
+    "change_summary": IN_APP_SUMMARY,
+    "command_receipts": [
+        {
+            "tool": "update_profile",
+            "changes": [IN_APP_CHANGE],
+            "record_ids": ["profile"],
+            "result": {"ok": True, "status": "applied"},
+        },
+        {"tool": "read_profile"},
+    ],
+}
+MCP_RECEIPT = {
+    "status": "completed",
+    "message": "Über MCP",
+    "usage": {"calls": 2},
+    "change_summary": IN_APP_SUMMARY,
+    "command_receipts": [
+        {"tool": "save_checkin", "changes": [], "result": {"ok": True, "x": 1}}
+    ],
+}
+# One JSON list for every external call: only the model calls go (#4404).
+CAPTURES = [
+    {"timestamp": STAMP, "event": "external_http_request",
+     "details": {"service": "openai", "request": {"input": "Hallo"}}},
+    {"timestamp": STAMP, "event": "external_http_request",
+     "details": {"service": "garmin", "path": "/Größe"}},
+    {"timestamp": STAMP, "event": "anthropic_request_failed", "details": {}},
+    {"timestamp": STAMP, "event": "external_http_request",
+     "details": {"service": "anthropic-check"}},
+    {"timestamp": STAMP, "event": "sync_started"},
+    {"timestamp": STAMP, "event": "openai_status", "details": {"service": "intervals"}},
+    {"timestamp": STAMP, "event": "external_http_request",
+     "details": {"service": "openai-check"}},
+    {"timestamp": STAMP, "event": "external_http_request",
+     "details": {"service": "intervals"}},
+    {"timestamp": STAMP, "event": "external_http_request",
+     "details": {"service": "anthropic"}},
+]  # fmt: skip
+KEPT_CAPTURES = [CAPTURES[1], CAPTURES[4], CAPTURES[7]]
+
+
+def capture_text(entries: list) -> str:
+    """As the diagnostic capture writes its list (``observability``)."""
+    return json.dumps(entries, ensure_ascii=False, separators=(",", ":"))
+
+
+def snapshot_text(value: dict) -> str:
+    """As the MCP snapshot store writes a turn's entries (``mcp_snapshots._text``)."""
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
+    )
+
+
+def mcp_snapshot(in_app_conversation: str | None) -> dict:
+    """An MCP undo copy holding an in-app and an MCP plan draft."""
+    return {
+        "calls": [
+            {
+                "rows": {
+                    "coach_plan_artifacts": {
+                        "draft-app": {
+                            "before": {
+                                "id": "draft-app",
+                                "conversation_id": in_app_conversation,
+                                "status": "draft",
+                                "payload": '{"plan_name":"Basis"}',
+                            },
+                            "after": "b" * 64,
+                        },
+                        "draft-mcp": {
+                            "before": {"id": "draft-mcp", "conversation_id": "mcp:c1"},
+                            "after": "c" * 64,
+                        },
+                    },
+                    "planned_units": {"u1": {"before": None, "after": "d" * 64}},
+                }
+            }
+        ]
+    }
+
+
+def add_coach_conversation_rows(db) -> None:
+    """The retired in-app Coach's data next to MCP rows and kept neighbours."""
+    db.executemany(
+        "INSERT INTO messages(role, content, attachments, client_turn_id, created_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        [
+            ("user", "Bitte ändern", '[{"name":"foto.jpg","data":"AAAA"}]',
+             "turn-app", STAMP),
+            ("assistant", "Erledigt", "[]", "turn-app", STAMP),
+        ],
+    )  # fmt: skip
+    db.execute(
+        "INSERT INTO coach_action_proposals(id, session_csrf_hash, action_type, "
+        "target_system, object_ids, diff, payload, payload_hash, status, "
+        "expires_at, created_at) VALUES ('card-1', 's', 'undo_change', 'local', "
+        "'[]', '[]', '{}', 'h', 'preview', 1.0, ?)",
+        (STAMP,),
+    )
+    credentials = {
+        "openai_api_key": "fake-openai",
+        "openai_base_url": "https://llm.example.test",
+        "anthropic_api_key": "fake-anthropic",
+        "anthropic_base_url": "https://claude.example.test",
+        "garmin_email": "athlete@example.test",
+        "intervals_api_key": "fake-intervals",
+        "wahoo_client_id": "fake-wahoo",
+    }
+    db.executemany(
+        "INSERT INTO kv(key, value, updated_at) VALUES (?, ?, ?)",
+        [
+            *((key, '"retired"', STAMP) for key in RETIRED_KV_KEYS),
+            *((key, value, STAMP) for key, value in KEPT_KV.items()),
+            # As ``provider_credentials`` writes it.
+            ("provider_credentials",
+             json.dumps(credentials, separators=(",", ":"), sort_keys=True), STAMP),
+            ("diagnostic_capture_entries", capture_text(CAPTURES), STAMP),
+            ("mcp_snapshot:mcp:c1:turn-1",
+             snapshot_text(mcp_snapshot("conv_openai_1")), STAMP),
+            ("mcp_snapshot:mcp:c1:turn-2", snapshot_text(mcp_snapshot(None)), STAMP),
+        ],
+    )  # fmt: skip
+    db.executemany(
+        "INSERT INTO coach_plan_artifacts(id, conversation_id, client_turn_id, "
+        "base_revision, status, payload, created_at, updated_at) "
+        'VALUES (?, ?, ?, 0, ?, \'{"plan_name":"Basis"}\', ?, ?)',
+        [
+            ("draft-app", "conv_openai_1", "turn-app", "draft", STAMP, STAMP),
+            ("draft-mcp", "mcp:c1", "mcp:c1:turn-1", "draft", STAMP, STAMP),
+            ("done-app", None, "turn-old", "committed", STAMP, STAMP),
+        ],
+    )
+    db.executemany(
+        "INSERT INTO coach_commands(id, client_turn_id, conversation_id, intent, "
+        "target_system, status, receipt, created_at, updated_at) "
+        "VALUES (?, ?, ?, '{\"operation\":\"x\"}', 'local', 'completed', ?, ?, ?)",
+        [
+            ("cmd-app", "turn-app", "conv_openai_1",
+             json.dumps(IN_APP_RECEIPT, ensure_ascii=False, separators=(",", ":")),
+             STAMP, STAMP),
+            # A pure chat turn: it keeps its row with its status only.
+            ("cmd-chat", "auto:morning:2026-10-16", "conv_openai_1",
+             '{"status":"completed","message":{"content":"Guten Morgen"}}',
+             STAMP, STAMP),
+            ("cmd-broken", "turn-broken", None, "kein JSON", STAMP, STAMP),
+            ("cmd-empty", "turn-empty", "conv_2", None, STAMP, STAMP),
+            ("cmd-mcp", "mcp:c1:turn-1", "mcp:c1",
+             json.dumps(MCP_RECEIPT, ensure_ascii=True), STAMP, STAMP),
+        ],
+    )  # fmt: skip
+
+
+# Schema v34, since release 2.2.28, has no fixture of its own either: v33 after
+# its feel step, with the in-app Coach's conversations of #4404.
+def populated_v34_database(db) -> None:
+    populated_v33_database(db)
+    migrations._feedback_feel(db)
+    db.execute("PRAGMA user_version = 34")
+    add_coach_conversation_rows(db)
+    db.commit()
+
+
+def assert_coach_conversations_retired(case, db, before: dict) -> None:
+    """After v35: the retired data is gone; every kept key/value entry, Coach
+    command and plan draft keeps its values, but the rewritten ones.
+
+    ``before`` holds the user tables' rows before the upgrade (``table_rows``);
+    ``db`` may return positional rows or the app's dicts.
+    """
+
+    def rows(sql: str) -> list[tuple]:
+        return [
+            tuple(row.values() if isinstance(row, dict) else row)
+            for row in db.execute(sql)
+        ]
+
+    tables = {
+        row[0] for row in rows("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    case.assertFalse(tables & set(RETIRED_TABLES))
+    kv = dict(rows("SELECT key, value FROM kv"))
+    old_kv = {row[0]: row[1] for row in before["kv"]}
+    case.assertFalse(set(kv) & set(RETIRED_KV_KEYS))
+    for key, value in KEPT_KV.items():
+        case.assertEqual(kv[key], value)
+    case.assertEqual(
+        kv["provider_credentials"],
+        '{"garmin_email":"athlete@example.test","intervals_api_key":"fake-intervals",'
+        '"wahoo_client_id":"fake-wahoo"}',
+    )
+    case.assertEqual(kv["diagnostic_capture_entries"], capture_text(KEPT_CAPTURES))
+    # An MCP undo copy keeps even an in-app conversation id: its receipt holds its hash.
+    case.assertEqual(
+        kv["mcp_snapshot:mcp:c1:turn-1"], snapshot_text(mcp_snapshot("conv_openai_1"))
+    )
+    changed = {"provider_credentials", "diagnostic_capture_entries"}
+    case.assertEqual(
+        {key: value for key, value in kv.items() if key not in changed},
+        {
+            key: value
+            for key, value in old_kv.items()
+            if key not in changed and key not in RETIRED_KV_KEYS
+        },
+    )
+    # Every updated_at stays as it was.
+    case.assertLessEqual(
+        set(rows("SELECT key, updated_at FROM kv")),
+        {(row[0], row[2]) for row in before["kv"]},
+    )
+    names = [row[1] for row in rows("PRAGMA table_info(coach_commands)")]
+    commands = {
+        row[0]: dict(zip(names, row, strict=True))
+        for row in rows("SELECT * FROM coach_commands")
+    }
+    case.assertEqual(json.loads(commands["cmd-app"]["receipt"]), IN_APP_KEPT)
+    case.assertEqual(
+        {key: (row["receipt"], row["conversation_id"]) for key, row in commands.items()
+         if key != "cmd-app" and key != "cmd-mcp"},
+        {
+            "cmd-chat": ('{"status":"completed"}', None),
+            "cmd-broken": ("{}", None),
+            "cmd-empty": (None, None),
+        },
+    )  # fmt: skip
+    case.assertIsNone(commands["cmd-app"]["conversation_id"])
+    old_commands = {row[0]: row for row in before["coach_commands"]}
+    # An MCP turn stays byte-identical, every column.
+    case.assertEqual(tuple(commands["cmd-mcp"].values()), old_commands["cmd-mcp"])
+    # Every row stays; only the receipt and the conversation id change.
+    case.assertEqual(set(commands), set(old_commands))
+    for key, row in commands.items():
+        old = dict(zip(names, old_commands[key], strict=True))
+        case.assertEqual(
+            {name: value for name, value in row.items()
+             if name not in {"receipt", "conversation_id"}},
+            {name: value for name, value in old.items()
+             if name not in {"receipt", "conversation_id"}},
+        )  # fmt: skip
+    case.assertEqual(
+        rows("SELECT * FROM coach_plan_artifacts ORDER BY id"),
+        sorted(
+            (row[0], None, *row[2:]) if row[0] == "draft-app" else tuple(row)
+            for row in before["coach_plan_artifacts"]
+        ),
+    )
+
+
 def assert_step_failure_leaves_unchanged(case, populate, version, prefixes) -> None:
     """A step failing after each of ``prefixes``, or at the final validation,
     leaves the populated ``version`` database unchanged; a retry then upgrades it."""
@@ -530,8 +846,8 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         db = self.connect()
         initialize_schema(db)
         db.execute(
-            "INSERT INTO messages(role, content, created_at) "
-            "VALUES ('user', 'Hallo', '2026-10-16T08:00:00Z')"
+            "INSERT INTO kv(key, value, updated_at) "
+            "VALUES ('profile', 'Hallo', '2026-10-16T08:00:00Z')"
         )
         db.commit()
         return db
@@ -592,9 +908,8 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
         )
         self.assertTrue(database_schema_is_current(db))
-        self.assertEqual(
-            db.execute("SELECT content FROM messages").fetchone()[0], "Hallo"
-        )
+        # The baseline's chat message goes with its table (#4404).
+        self.assertFalse(set(RETIRED_TABLES) & set(self.user_tables(db, retired=True)))
         assert_device_workout_columns_empty(self, db)
         # The canonical reader serves the upgraded activity (#3927).
         (activity,) = CanonicalTableReader().activities(db)
@@ -825,12 +1140,9 @@ class DatabaseSchemaGateTests(unittest.TestCase):
 
     def test_unknown_schema_shape_is_rejected_without_modification(self):
         changes = (
-            "ALTER TABLE messages ADD COLUMN unknown TEXT",
+            "ALTER TABLE kv ADD COLUMN unknown TEXT",
             "CREATE TABLE unknown_table(id INTEGER PRIMARY KEY)",
-            (
-                "CREATE TRIGGER unknown_trigger AFTER INSERT ON messages "
-                "BEGIN SELECT 1; END"
-            ),
+            ("CREATE TRIGGER unknown_trigger AFTER INSERT ON kv BEGIN SELECT 1; END"),
         )
         for change in changes:
             with self.subTest(change=change):
@@ -875,21 +1187,24 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             ]
         return rows
 
-    def user_tables(self, db):
+    def user_tables(self, db, *, retired=False):
+        # Schema v35 drops the retired tables (#4404); the tests of earlier
+        # steps compare every other table, and the v35 tests check the drop.
         return sorted(
             row[0]
             for row in db.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table' "
                 "AND name NOT LIKE 'sqlite_%'"
             )
+            if retired or row[0] not in RETIRED_TABLES
         )
 
     def test_a_previous_shape_upgrades_in_one_step_with_its_rows(self):
         db = self.connect()
         previous_shape_database(db)
         db.execute(
-            "INSERT INTO messages(role, content, created_at) "
-            "VALUES ('user', 'Hallo', '2026-10-16T08:00:00Z')"
+            "INSERT INTO kv(key, value, updated_at) "
+            "VALUES ('profile', 'Hallo', '2026-10-16T08:00:00Z')"
         )
         db.commit()
         with registered_previous_shape(db):
@@ -900,7 +1215,8 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
         )
         self.assertEqual(
-            db.execute("SELECT content FROM messages").fetchone()[0], "Hallo"
+            db.execute("SELECT value FROM kv WHERE key = 'profile'").fetchone()[0],
+            "Hallo",
         )
 
     def test_lost_savepoint_does_not_mask_the_original_upgrade_error(self):
@@ -939,6 +1255,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             populated_v31_database,
             populated_v32_database,
             populated_v33_database,
+            populated_v34_database,
         ):
             with (
                 self.subTest(populate=populate.__name__),
@@ -1474,6 +1791,69 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             ("ALTER TABLE activity_feedback ADD COLUMN feel",),
         )
 
+    def test_frozen_v34_shape_is_v33_after_its_feel_step(self):
+        db = self.connect()
+        populated_v34_database(db)
+        self.assertEqual(
+            released_shape(database_schema_signature(db)), SHAPE_SCHEMA_V34
+        )
+
+    def test_populated_v34_coach_conversations_go_and_every_other_row_stays(self):
+        # #4404, BR-R1: messages, chat cards, provider state, model credentials,
+        # captured model requests and in-app conversation text go; every other
+        # table keeps every row and value.
+        db = self.connect()
+        populated_v34_database(db)
+        tables = self.user_tables(db, retired=True)
+        self.assertLessEqual(set(RETIRED_TABLES), set(tables))
+        columns = self.table_columns(db, tables)
+        before = self.table_rows(db, tables, columns)
+        migrate_schema(db)
+        db.commit()
+        self.assertTrue(database_schema_is_current(db))
+        self.assertEqual(
+            db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
+        )
+        assert_coach_conversations_retired(self, db, before)
+        rewritten = {*RETIRED_TABLES, "kv", "coach_commands", "coach_plan_artifacts"}
+        kept = [table for table in tables if table not in rewritten]
+        self.assertEqual(
+            self.user_tables(db, retired=True),
+            [table for table in tables if table not in RETIRED_TABLES],
+        )
+        self.assertEqual(
+            self.table_rows(db, kept, columns), {table: before[table] for table in kept}
+        )
+        self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_populated_baseline_coach_conversations_go_through_every_step(self):
+        db = self.connect()
+        populated_baseline_database(db)
+        add_coach_conversation_rows(db)
+        db.commit()
+        before = self.table_rows(db, ["kv", "coach_commands", "coach_plan_artifacts"])
+        migrate_schema(db)
+        db.commit()
+        self.assertTrue(database_schema_is_current(db))
+        assert_coach_conversations_retired(self, db, before)
+
+    def test_coach_conversation_step_failing_at_any_point_leaves_v34_unchanged(self):
+        # After each statement kind of the step, and at the final validation.
+        assert_step_failure_leaves_unchanged(
+            self,
+            populated_v34_database,
+            34,
+            (
+                "DROP TABLE messages",
+                "DROP TABLE coach_action_proposals",
+                "DELETE FROM kv WHERE key IN",
+                "UPDATE kv SET value = ? WHERE key = 'provider_credentials'",
+                "UPDATE coach_commands",
+                "UPDATE coach_plan_artifacts",
+                "UPDATE kv SET value = ? WHERE key = 'diagnostic_capture_entries'",
+            ),
+        )
+
     def test_populated_v28_database_gains_an_empty_location_with_every_row(self):
         db = self.connect()
         populated_v28_database(db)
@@ -1558,6 +1938,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             populated_v31_database,
             populated_v32_database,
             populated_v33_database,
+            populated_v34_database,
         ):
             with self.subTest(populate=populate.__name__):
                 self.assert_encrypted_upgrade(populate)
@@ -1584,13 +1965,25 @@ class DatabaseSchemaGateTests(unittest.TestCase):
                 "password": password,
                 "configure": configure_cipher,
             }
+            # The v35 step rewrites these tables of a v34 database (#4404).
+            rewritten = (
+                {"kv", "coach_commands", "coach_plan_artifacts"}
+                if populate is populated_v34_database
+                else set()
+            )
+            kept = [table for table in tables if table not in rewritten]
             for _start in range(2):
                 manager = temp_database(self, path=path, **options)
                 try:
                     with manager.unit_of_work() as db:
                         migrate_schema(db)
                         self.assertTrue(database_schema_is_current(db))
-                        self.assertEqual(self.table_rows(db, tables, columns), before)
+                        self.assertEqual(
+                            self.table_rows(db, kept, columns),
+                            {table: before[table] for table in kept},
+                        )
+                        if rewritten:
+                            assert_coach_conversations_retired(self, db, before)
                         self.assertEqual(
                             db.execute("PRAGMA cipher_integrity_check").fetchall(), []
                         )

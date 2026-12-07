@@ -179,7 +179,9 @@ async function saveProfile(event) {
     setDirtyIndicator("profileDirtyIndicator", state.profileDirty);
     // The birth year and the sex decide the skinfold body fat and sites (#3099).
     if (Object.hasOwn(changed, "birth_year") || Object.hasOwn(changed, "sex")) resetSkinfolds();
-    toast("Profil gespeichert");
+    // A new bedtime or sleep target shows Garmin's sleep times like the weight's line (#4802).
+    if (saved.remote_garmin_sleep) showBodyReceipt({ text: "Profil gespeichert", done: "gespeichert", garmin: saved.remote_garmin_sleep, source: "garmin_sleep" }, "profile");
+    else toast("Profil gespeichert");
     setSaving(button, false);
     await load();
     if (thresholds) await loadZones();

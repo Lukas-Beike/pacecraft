@@ -112,7 +112,7 @@ def snapshot(db: Any) -> dict[str, Any]:
     released = gate.DatabaseSchemaGateTests(
         "test_current_schema_is_accepted_repeatedly_without_changes"
     )
-    tables = released.user_tables(db)
+    tables = released.user_tables(db, retired=True)
     return released.table_rows(db, tables, released.table_columns(db, tables))
 
 

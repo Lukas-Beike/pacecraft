@@ -14,7 +14,6 @@ from backend.coach.authorization import (
     structured_action_payload,
 )
 from backend.coach.mcp_undo import McpUndoService
-from backend.coach.proposal_creation import CoachProposalCreationService
 from backend.errors import STRUCTURED_AUTHORIZATION_ERROR, AppError
 from backend.history.undo_service import HistoryUndoService
 from backend.planning.adaptive_preview_service import AdaptiveReplanPreviewService
@@ -30,7 +29,6 @@ class CoachPlanningActionToolService:
         adaptive_apply_service: Callable[[], CoachAdaptiveApplyService],
         training_plan_service: Callable[[], TrainingPlanService],
         history_undo_service: Callable[[], HistoryUndoService],
-        proposal_creation_service: Callable[[], CoachProposalCreationService],
         calendar_decisions: Callable[[], Any] | None = None,
         mcp_undo: Callable[[], McpUndoService] | None = None,
     ) -> None:
@@ -41,14 +39,12 @@ class CoachPlanningActionToolService:
         self._adaptive_apply_service = adaptive_apply_service
         self._training_plan_service = training_plan_service
         self._history_undo_service = history_undo_service
-        self._proposal_creation_service = proposal_creation_service
 
     def execute(
         self,
         name: str,
         arguments: dict[str, Any],
         intent: dict[str, Any],
-        client_turn_id: str,
         session_csrf_hash: str,
     ) -> dict[str, Any] | None:
         if name == "classify_calendar_event":
@@ -62,9 +58,7 @@ class CoachPlanningActionToolService:
             return {"ok": True, **self._adaptive_preview_service().preview()}
 
         if name == "apply_adaptive_replan":
-            return self._adaptive_apply_service().apply(
-                arguments, intent, client_turn_id
-            )
+            return self._adaptive_apply_service().apply(arguments, intent)
 
         if name == "update_training_plan":
             if name not in authorized_operations(intent):
@@ -142,12 +136,10 @@ class CoachPlanningActionToolService:
             result = self._history_undo_service().apply(payload)
             # The service result carries the status ("undone").
             return {"ok": True, "change": preview.get("change"), **result}
-        proposal = self._proposal_creation_service().create(
-            preview.pop("proposal"), session_csrf_hash
-        )
+        # No chat card is stored any more (#4404): the preview stays a preview.
+        preview.pop("proposal", None)
         return {
             "ok": True,
             **preview,
             **({"confirmation_required": True} if deletes_record else {}),
-            "proposed_action": proposal["proposed_action"],
         }

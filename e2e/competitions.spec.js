@@ -23,21 +23,32 @@ async function overview(page) {
     return route.fulfill({ json: { ...data, competitions: events } });
   });
   const racePlans = [];
-  await page.route("**/api/competitions/*/race-plan", (route) => {
-    racePlans.push(new URL(route.request().url()).pathname);
-    return route.fulfill({ json: { ok: true, race_plan: {
-      pacing: { status: "ready", method: "equal_effort", profile_rejected: false, sections: [
-        { from_km: 0, to_km: 10, grade_pct: 0, pace_s_per_km: 330, time_s: 3300 },
-        { from_km: 10, to_km: 12.5, grade_pct: 4, pace_s_per_km: 408, time_s: 1020 },
-      ] },
-      carbohydrates: { source: "Thomas, Erdman und Burke 2016", weight: { kg: 70, source: "Profil" }, during: { step: "moderate", low_g: 30, high_g: 60 }, before: [
-        { kind: "daily", days_before: 1, g_per_kg: [7, 12], grams: [490, 840] },
-        { kind: "meal", hours_before: [4, 1], g_per_kg: [1, 4], grams: [70, 280] },
-      ] },
-      caffeine: { source: "ISSN 2021 · Spriet 2014 · EFSA 2015", efsa_single_dose_mg: 200, confirmed: null, proposal: { status: "ready", weight_kg: 70, doses: [
-        { kind: "pre", mg: 210, minutes_from_start: -60, above_efsa_single_dose: true },
-      ] } },
-      weather: { status: "ready", name: "Musterstadt", country: "Deutschland", day: { icon: "⛅", condition: "Teilweise bewölkt", temperature_min: 8, temperature_max: 14, wind_speed_max: 12, precipitation_probability_max: 10 } },
+  await page.route("**/api/competitions/*/readiness", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    racePlans.push(path);
+    // A competition without any data: every part unavailable, as the server reports it.
+    if (path.includes("/b/")) return route.fulfill({ json: { ok: true, readiness: { status: "ok", season: { phase: "completed", days_to_race: -1 }, race_plan: { status: "unavailable" }, race_weather: { status: "unavailable" }, longest_session: { status: "unavailable" }, taper: { status: "race_passed" }, last_comparable_result: { status: "distance_or_sport_unknown" }, predictions: { garmin: { status: "not_for_sport" }, critical_power_model: { status: "unavailable" } } } } });
+    return route.fulfill({ json: { ok: true, readiness: {
+      status: "ok",
+      season: { phase: "taper", days_to_race: 9, weeks_to_go: 1 },
+      longest_session: { status: "observations", longest_duration_s: 5400, duration_share: 1.5, race_duration_s: 3600, sessions: [{ date: "2026-11-26", duration_seconds: 5400 }] },
+      taper: { status: "ok", rule_applies: true, final_minutes: 195, reduction_pct: 50, target_reduction_pct: [40, 60], position: "within" },
+      last_comparable_result: { status: "ok", competition: { event_date: "2026-05-10" }, result: { sport: "run", duration_s: 6600, distance_m: 21100, avg_speed_mps: 21100 / 6600 } },
+      predictions: { garmin: { status: "not_for_sport" }, critical_power_model: { source: "model", fits: [{ sport: "run", status: "ok", cs_mps: 3.9 }] } },
+      race_plan: {
+        pacing: { status: "ready", method: "equal_effort", profile_rejected: false, sections: [
+          { from_km: 0, to_km: 10, grade_pct: 0, pace_s_per_km: 330, time_s: 3300 },
+          { from_km: 10, to_km: 12.5, grade_pct: 4, pace_s_per_km: 408, time_s: 1020 },
+        ] },
+        carbohydrates: { source: "Thomas, Erdman und Burke 2016", weight: { kg: 70, source: "Profil" }, during: { step: "moderate", low_g: 30, high_g: 60 }, before: [
+          { kind: "daily", days_before: 1, g_per_kg: [7, 12], grams: [490, 840] },
+          { kind: "meal", hours_before: [4, 1], g_per_kg: [1, 4], grams: [70, 280] },
+        ] },
+        caffeine: { source: "ISSN 2021 · Spriet 2014 · EFSA 2015", efsa_single_dose_mg: 200, confirmed: null, proposal: { status: "ready", weight_kg: 70, doses: [
+          { kind: "pre", mg: 210, minutes_from_start: -60, above_efsa_single_dose: true },
+        ] } },
+      },
+      race_weather: { status: "ready", name: "Musterstadt", country: "Deutschland", day: { icon: "⛅", condition: "Teilweise bewölkt", temperature_min: 8, temperature_max: 14, wind_speed_max: 12, precipitation_probability_max: 10 } },
     } } });
   });
   // Use the athlete-local day supplied by the disposable fixture.
@@ -74,6 +85,13 @@ test("@responsive competition summaries, saved details and archive stay compact 
   await expect(alpha).toContainText("<img src=x onerror=alert(1)>");
   await expect(alpha.locator("img")).toHaveCount(0);
   const plan = alpha.locator(".race-plan");
+  const rows = plan.locator(":scope > .race-plan-rows > div");
+  await expect(plan.locator("h4")).toHaveText("Bereitschaft");
+  // Run: the Garmin prediction row is left out; the fit is its own row, labelled experimental.
+  await expect(rows).toHaveText([/Phase\s*Tapering · noch 1 Woche/, /Längste Einheit\s*1 h 30 min · 150 % der Dauer/, /Taper-Umfang\s*3 h 15 min · −50 %\s*Regel 40–60 %/, /Letztes ähnliches Rennen\s*1:50:00 · 21,1 km · 5:13 \/km/, /CP\/CS\s*4:16 \/km\s*experimentell/]);
+  const details = plan.locator("details.race-plan-more");
+  await expect(details).not.toHaveAttribute("open", "");
+  await details.locator("summary").click();
   await expect(plan).toContainText("gleiche Anstrengung");
   await expect(plan.locator("tbody tr").nth(1)).toHaveText(/km 10–12,5\s*\+4 %\s*6:48 \/km\s*17:00/);
   await expect(plan).toContainText("490–840 g/Tag");
@@ -83,11 +101,20 @@ test("@responsive competition summaries, saved details and archive stay compact 
   await expect(plan).toContainText("210 mg");
   await expect(plan).toContainText("Einzeldosen bis 200 mg gelten für gesunde Erwachsene als unbedenklich (EFSA 2015)");
   await expect(plan.getByRole("button", { name: "Übernehmen" })).toBeVisible();
+  // The caffeine proposal sits in the details too, with its take-over button.
+  await expect(plan).toContainText("60 min vor dem Start · 210 mg");
+  await expect(plan.getByRole("button", { name: "Übernehmen" })).toBeVisible();
   await expect(plan).toContainText("Open-Meteo · Musterstadt, Deutschland");
   await expect(plan).toContainText("8–14 °C · Wind 12 km/h · Regen 10 %");
   await expect(alpha.locator(".competition-card-facts")).toContainText("Musterstadt");
-  expect(tracked.racePlans).toEqual(["/api/competitions/a/race-plan"]);
+  expect(tracked.racePlans).toEqual(["/api/competitions/a/readiness"]);
   await expect(beta).not.toHaveAttribute("open", "");
+  // A card without any data stays hidden.
+  const betaRead = page.waitForResponse("**/api/competitions/b/readiness");
+  await beta.locator(":scope > summary").click();
+  await betaRead;
+  await expect(beta.locator(".race-plan")).toBeHidden();
+  await beta.locator(":scope > summary").click();
   const archive = root.locator(".competition-archive");
   await expect(archive).not.toHaveAttribute("open", "");
   await archive.locator(":scope > summary").click();
@@ -95,13 +122,13 @@ test("@responsive competition summaries, saved details and archive stay compact 
   await expect(archive.locator("summary").filter({ hasText: "Alt" }).first()).toContainText("0 km");
   await expect(archive.locator(".race-plan")).toHaveCount(0);
   await expect(root.locator("svg:not(.message-action-icon), form, .season-evidence")).toHaveCount(0);
-  await expect(root).not.toContainText(/Wochenumfang|Szenarien vergleichen|Zieldistanzvergleich|Taper/);
+  await expect(root).not.toContainText(/Wochenumfang|Szenarien vergleichen|Zieldistanzvergleich|Zusätzliche Entlastung/);
   for (const theme of ["dark", "light"]) {
     await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; document.documentElement.style.fontSize = "200%"; }, theme);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
-  await alpha.locator("summary").focus();
+  await alpha.locator(":scope > summary").focus();
   await page.keyboard.press("Enter");
   await expect(alpha).not.toHaveAttribute("open", "");
   expect(tracked.reads).toEqual([]);

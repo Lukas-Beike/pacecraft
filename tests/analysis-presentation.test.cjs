@@ -1235,7 +1235,7 @@ test("a followed body push ends with its outcome, never on an older status, and 
   const toasts = [];
   const toastNode = { classList: { contains: () => true, add(name) { toastNode.added = name; } } };
   const clock = { now: 1000 };
-  const fns = extractFunctions("analysis.js", ["bodyPushName", "GARMIN_PUSH_STATES", "WAHOO_PUSH_STATES", "bodyPushFollows", "bodyPushText", "bodyPushFailed", "renderBodyPushLine", "settleBodyPush", "followBodyPush"], {
+  const fns = extractFunctions("analysis.js", ["bodyPushName", "GARMIN_PUSH_STATES", "WAHOO_PUSH_STATES", "bodyPushFollows", "bodyPushText", "bodyPushFailed", "renderBodyPushLine", "followedGarmin", "keptDaysNote", "settleBodyPush", "followBodyPush"], {
     document: { querySelector: () => toastNode },
     toast: (text, error) => toasts.push([text, error]),
     h: () => ({}),
@@ -1302,6 +1302,18 @@ test("a followed body push ends with its outcome, never on an older status, and 
   const before = toasts.length;
   assert.equal(fns.followBodyPush({ garmin_meals: { running: [], outcomes: { "entry-3": "sent" }, pending: [] } }, 1000), false);
   assert.equal(toasts.length, before);
+  // The sleep times follow `profile` and name the days Garmin kept (#4802).
+  const sleep = { ...follow({ garmin: "running" }), day: "profile", source: "garmin_sleep" };
+  set(sleep);
+  fns.followBodyPush({ garmin_sleep: { running: [], outcomes: { profile: "sent" }, pending: [], kept_days: 2 } }, 1000);
+  assert.equal(sleep.line.text, "✓ In Garmin gespeichert · 2 Tage behalten eigene Zeiten");
+  // Garmin without sleep times: said so, never blank, never failed.
+  const none = { ...follow({ garmin: "running" }), day: "profile", source: "garmin_sleep" };
+  set(none);
+  toastNode.added = undefined;
+  fns.followBodyPush({ garmin_sleep: { running: [], outcomes: { profile: "unsupported" }, pending: [], kept_days: 0 } }, 1000);
+  assert.equal(none.line.text, "Garmin bietet keine Schlafzeiten an – nichts gesendet.");
+  assert.equal(toastNode.added, undefined);
 });
 
 const FIT_FUNCTIONS = ["ANALYSIS_PERIODS", "analysisPeriod", "verlaufPeriod", "verlaufHead", "FIT_SOURCE_NAMES", "FIT_COLORS", "deficitDay", "energyKcalRange", "energyKcalSpan", "energyFitSources", "energyFitSigned", "energyFitSpan", "energyFitVerdict", "energyFitDomain", "energyFitMark", "energyFitLane", "energyFitAxis", "energyFitOwnRow", "energyFitLabel", "energyFitSourceRow", "energyFitLegend", "energyFitNoteText", "energyFitScale"];

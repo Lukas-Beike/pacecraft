@@ -108,6 +108,7 @@ $("#firstThresholdEditor").addEventListener("input", recordThresholdEdit);
 $("#profileForm").addEventListener("input", (event) => {
   if (event.target.form !== event.currentTarget) return;
   state.profileDirty = true; setDirtyIndicator("profileDirtyIndicator", true);
+  if (["planned_bedtime", "sleep_target_hours"].includes(event.target.name)) renderPlannedWake(event.currentTarget);
 });
 // A closed profile section or a closed editor in it cannot show its invalid field: open them first.
 $("#profileForm").addEventListener("invalid", (event) => {

@@ -32,11 +32,11 @@ The keys of the `kv` table are listed in [kv-catalogue.md](kv-catalogue.md).
 ## Current schema
 
 <!-- BEGIN GENERATED SCHEMA -->
-Schema version: `34` (`PRAGMA user_version`).
+Schema version: `35` (`PRAGMA user_version`).
 
-Shape digest: `2bbd36d829599a19a27cc8261b8f98656e8bbd10e95ed46f4a6df835e9c3c68a`.
+Shape digest: `3664db077c0d5865130c00c263c53f3a42d29a5441e89d8b7401e70f98a50d4f`.
 
-48 tables and 36 named indexes, in signature order.
+46 tables and 36 named indexes, in signature order.
 
 ### index `idx_activity_feedback_session`
 
@@ -529,26 +529,6 @@ CREATE TABLE change_history (
 );
 ```
 
-### table `coach_action_proposals`
-
-```sql
-CREATE TABLE coach_action_proposals (
-    id TEXT PRIMARY KEY,
-    session_csrf_hash TEXT NOT NULL,
-    action_type TEXT NOT NULL,
-    target_system TEXT NOT NULL,
-    object_ids TEXT NOT NULL,
-    diff TEXT NOT NULL,
-    payload TEXT NOT NULL,
-    payload_hash TEXT NOT NULL,
-    action_token_hash TEXT,
-    status TEXT NOT NULL,
-    expires_at REAL NOT NULL,
-    created_at TEXT NOT NULL,
-    used_at TEXT
-);
-```
-
 ### table `coach_commands`
 
 ```sql
@@ -712,19 +692,6 @@ CREATE TABLE kv (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
-);
-```
-
-### table `messages`
-
-```sql
-CREATE TABLE messages (
-    attachments TEXT NOT NULL DEFAULT '[]',
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
-    content TEXT NOT NULL,
-    client_turn_id TEXT,
-    created_at TEXT NOT NULL
 );
 ```
 

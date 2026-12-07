@@ -16,7 +16,7 @@ required when the athlete explicitly chooses to start over. Future schema
 changes add explicit, versioned and transactional migrations from the baseline
 with upgrade regression tests; the baseline moves only after the athlete
 confirms a newer production schema from the diagnostics report.
-The current schema is version 34. This table is the only place that lists
+The current schema is version 35. This table is the only place that lists
 which releases wrote each schema; other documents name a schema by the release
 that introduced it ("v29, since 2.1.17"), so a release with an unchanged schema
 needs no documentation edit (#3130).
@@ -38,8 +38,9 @@ needs no documentation edit (#3130).
 | 32 | 2.1.28 to 2.1.50 |
 | 33 | 2.1.51 to 2.2.27 |
 | 34 | since 2.2.28 |
+| 35 | not released yet |
 
-Versions 27 to 33 keep only their shape digests; each enters the chain at its own
+Versions 27 to 34 keep only their shape digests; each enters the chain at its own
 upgrade step. Version 10 adds canonical activity detail
 (streams, laps and zone times), version 11 the food-database mirror, version 12
 stores the Garmin collection as one keyed row per element instead of one large
@@ -105,6 +106,21 @@ Version 34 adds the athlete's own feel after a session (#4199):
 `activity_feedback.feel`, Garmin's five-step scale from 1 (very strong) to 5
 (very weak), or NULL (not stated). The upgrade adds only an empty column and
 changes no row. The privacy export gains the column (export format 24).
+Version 35 stores no conversations of the retired in-app Coach any more
+(#4404, named exception, athlete 2026-11-30: no export). Its upgrade drops `messages` (with their
+attachments, a JSON column) and `coach_action_proposals` (the chat cards),
+deletes the Coach's provider state, model selection and usage keys by their
+exact names, the OpenAI and Anthropic fields of `provider_credentials` and the
+captured OpenAI and Anthropic requests of `diagnostic_capture_entries`. An
+in-app `coach_commands` receipt keeps only its status, its change summary and,
+per step, the tool, changes, record ids, snapshot and the result's `ok` and
+`status`, which the turn undo reads; every row stays. A conversation id that
+does not start with `mcp:` becomes NULL in `coach_commands` and
+`coach_plan_artifacts`. MCP turns and their undo snapshots (`mcp_snapshot:*`)
+stay byte-identical. A restored older backup takes the same step. The
+pre-migration copy and the newest restore copy keep the conversations until a
+newer copy replaces them. The privacy export drops `messages.jsonl` and
+`coach_action_proposals.jsonl` (export format 25).
 Release
 2.0.5 upgrades a version 21 to 25 database or backup to it in place within one
 transaction, and a failed upgrade leaves it unchanged. Change-history entries

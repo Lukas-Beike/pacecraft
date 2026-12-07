@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-101 keys and 29 key patterns; `<value>` stands for a value the code computes.
+134 keys and 29 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -28,20 +28,28 @@ read. A new key needs no entry: it appears here when its write is added.
 | `activity_routes` | backend/activities/route_store.py:save_index | backend/activities/route_store.py:clear_routes | yes | - | - |
 | `activity_routes_state` | backend/sync/activity_routes.py:ActivityRoutesStage._save | backend/activities/route_store.py:clear_routes | yes | - | - |
 | `activity_weather_state` | backend/sync/activity_weather.py:ActivityWeatherStage._save | - | yes | - | - |
+| `anthropic_status` | - | backend/db/migrations.py:_v35_rows | no | - | - |
+| `anthropic_usage` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `calendar_weather_history` | backend/weather/service.py:WeatherCacheStore.store_refresh | - | yes | - | - |
 | `canonical_backfill_state` | backend/sync/canonical_backfill.py:CanonicalBackfill._save | - | yes | - | - |
 | `canonical_coverage:<value>` | backend/sync/canonical_coverage_store.py:CanonicalCoverageStore.persist | - | yes | - | - |
 | `cap_origin_backfill_state` | backend/sync/cap_origin_backfill.py:CapOriginBackfill._save | - | yes | - | - |
+| `chat_generation` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `checkin_complaints:<value>` | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | yes | - | - |
 | `checkin_day_status:<value>` | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | yes | - | - |
 | `checkin_symptoms:<value>` | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | yes | - | - |
 | `checkin_tags:<value>` | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | yes | - | - |
+| `claude_models` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `coach_automatic_sessions` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `coach_automatic_turn_counts` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `coach_automatic_turns` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `coach_pending_request` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `coach_plan_constraints:<value>` | backend/coach/training_patch.py:CoachTrainingPatchService._store_constraints<br>backend/planning/replacement_service.py:StructuredTrainingPlanReplacementService._copy_constraints | - | yes | - | - |
 | `competition_tombstone:<value>` | backend/db/repositories.py:CompetitionRepository.add_tombstone<br>backend/db/repositories.py:CompetitionRepository.clear_tombstone_label | backend/db/repositories.py:CompetitionRepository.clear_tombstone_label<br>backend/db/snapshot_rows.py:drop_unnamed_labels | yes | - | - |
 | `competition_weather` | backend/weather/competition_forecast.py:CompetitionWeather.refresh | - | yes | - | - |
 | `database_backup_automatic_failure` | backend/backup/wiring.py:build_backup.record_failure | - | yes | - | - |
 | `database_backup_last` | backend/backup/database.py:DatabaseBackupService.record_delivered | - | yes | - | - |
-| `diagnostic_capture_entries` | backend/observability.py:DiagnosticCapture.__init__ | - | yes | - | - |
+| `diagnostic_capture_entries` | backend/db/migrations.py:_v35_captures<br>backend/observability.py:DiagnosticCapture.__init__ | - | yes | - | - |
 | `equipment:<value>` | backend/athlete/equipment.py:EquipmentService.save<br>backend/athlete/equipment.py:_insert_initial_garmin_item<br>backend/athlete/equipment.py:_refresh_garmin_distances<br>backend/athlete/equipment_history.py:_EquipmentRecordHistory._write | backend/athlete/equipment_history.py:_EquipmentRecordHistory._delete | yes | - | - |
 | `equipment_assignment:<value>` | backend/athlete/equipment.py:EquipmentService.assign<br>backend/athlete/equipment.py:_write_rule_chunk<br>backend/athlete/equipment_history.py:_EquipmentRecordHistory._write | backend/athlete/equipment.py:EquipmentService.assign<br>backend/athlete/equipment_history.py:EquipmentRuleApplyHistory.restore_in_transaction<br>backend/athlete/equipment_history.py:_EquipmentRecordHistory._delete | yes | - | - |
 | `equipment_maintenance:<value>` | backend/athlete/equipment.py:EquipmentService.maintain<br>backend/athlete/equipment_history.py:_EquipmentRecordHistory._write | backend/athlete/equipment_history.py:_EquipmentRecordHistory._delete | yes | - | - |
@@ -62,6 +70,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `garmin_capability_body_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_illness_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_nutrition_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
+| `garmin_capability_sleep_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_wellness_backfill_<value>` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_detail_fallback` | backend/sync/garmin_activity_details.py:GarminActivityDetailService._count_fallback | - | yes | - | - |
 | `garmin_detail_issue_kinds` | backend/sync/garmin_activity_details.py:GarminActivityDetailService._count_issues | - | yes | - | - |
@@ -81,6 +90,8 @@ read. A new key needs no entry: it appears here when its write is added.
 | `garmin_run_sent:<value>` | backend/sync/garmin_strength_push.py:GarminStrengthPushService._save_link | - | yes | - | - |
 | `garmin_sdk_skipped` | backend/sync/garmin.py:GarminSyncStateService.clear_sdk_skipped<br>backend/sync/garmin.py:GarminSyncStateService.record_sdk_skipped | backend/sync/garmin_login.py:GarminTokenStore.store | yes | - | - |
 | `garmin_sdk_threshold_failures` | backend/sync/garmin.py:GarminSyncStateService._track_threshold_reads | - | yes | - | - |
+| `garmin_sleep_first_push` | backend/sync/garmin_sleep_push.py:GarminSleepPushService._first_link<br>backend/sync/garmin_sleep_push.py:GarminSleepPushService.changed | - | yes | - | - |
+| `garmin_sleep_push_counts` | backend/sync/garmin_sleep_push.py:GarminSleepPushService._bump | - | yes | - | - |
 | `garmin_sleep_temperature_keys` | backend/sync/garmin_sleep_keys.py:SleepKeyRecorder.observe | - | yes | - | - |
 | `garmin_state` | backend/db/garmin_store.py:write_state | - | no | - | - |
 | `garmin_sync_status` | backend/sync/garmin_service.py:GarminSyncLifecycleState.set_sync_status | - | no | - | - |
@@ -92,6 +103,8 @@ read. A new key needs no entry: it appears here when its write is added.
 | `intervals_competition_sync_failure` | backend/sync/competitions.py:CompetitionSyncService._record_failure<br>backend/sync/competitions.py:CompetitionSyncService.sync | - | yes | - | - |
 | `intervals_last_output_failed_at` | backend/sync/executor.py:IntervalsJobAdapter.execute | - | yes | - | - |
 | `intervals_last_output_ok_at` | backend/sync/executor.py:IntervalsJobAdapter.execute<br>backend/sync/state.py:SyncStateRepository.adopt_intervals_export_time | - | yes | - | - |
+| `last_chat_reset_at` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `last_coach_ai_provider` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `last_competition_sync_at` | backend/sync/competitions.py:CompetitionSyncService.sync | - | yes | - | - |
 | `last_competition_sync_error` | backend/sync/competitions.py:CompetitionSyncService.sync | - | yes | - | - |
 | `last_external_calendar_sync_at` | backend/sync/external_calendar.py:ExternalCalendarSyncService._sync_locked | - | yes | - | - |
@@ -112,9 +125,20 @@ read. A new key needs no entry: it appears here when its write is added.
 | `mcp_write_state` | backend/coach/mcp_snapshots.py:McpSnapshotStore.forget_removed<br>backend/coach/mcp_writes.py:McpWriteService._record<br>backend/coach/mcp_writes.py:McpWriteService._reserve<br>backend/coach/mcp_writes.py:McpWriteService.cancel_jobs | - | yes | - | - |
 | `metric_export_baseline:intervals:<value>` | backend/sync/metric_export.py:MetricExportService._record | - | yes | - | - |
 | `morning_body_battery_history` | backend/performance/morning_battery_service.py:MorningBatteryStore.persist | - | yes | - | - |
+| `morning_checkin_attempt_count` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `morning_checkin_attempted` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `morning_checkin_attempted_at` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `morning_checkin_date` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `morning_checkin_error` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `morning_checkin_running` | - | backend/db/migrations.py:_v35_rows | no | - | - |
+| `morning_checkin_status` | - | backend/db/migrations.py:_v35_rows | no | - | - |
 | `nutrition_product_cleanup:<value>` | backend/nutrition/product_cleanup.py:ProductCleanupService.run | backend/nutrition/product_cleanup.py:ProductCleanupService._prune_runs<br>backend/nutrition/product_cleanup.py:ProductCleanupService.restore_in_transaction | yes | - | - |
+| `openai_conversation_id` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `openai_rate_limits` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `openai_status` | - | backend/db/migrations.py:_v35_rows | no | - | - |
+| `openai_usage` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `profile` | backend/db/bootstrap.py:apply_startup_invariants<br>backend/db/repositories.py:ProfileRepository.set<br>backend/privacy.py:PrivacyDeleteService.delete | - | no | yes | rewritten |
-| `provider_credentials` | backend/provider_credentials.py:ProviderCredentialService.update | backend/provider_credentials.py:ProviderCredentialService.update | no | - | - |
+| `provider_credentials` | backend/db/migrations.py:_v35_credentials<br>backend/provider_credentials.py:ProviderCredentialService.update | backend/db/migrations.py:_v35_credentials<br>backend/provider_credentials.py:ProviderCredentialService.update | no | - | - |
 | `push_counts` | backend/push/service.py:PushService.settle | - | yes | - | - |
 | `push_preferences` | backend/push/service.py:PushService.set_preferences | - | yes | - | - |
 | `push_seeded` | backend/push/service.py:PushService.seed | - | yes | - | - |
@@ -123,6 +147,15 @@ read. A new key needs no entry: it appears here when its write is added.
 | `push_vapid_private_key` | backend/push/service.py:PushService._private_key | - | no | - | - |
 | `race_caffeine:<value>` | backend/planning/race_caffeine.py:RaceCaffeineService.restore_in_transaction<br>backend/planning/race_caffeine.py:RaceCaffeineService.save | backend/planning/race_caffeine.py:RaceCaffeineService.remove<br>backend/planning/race_caffeine.py:RaceCaffeineService.restore_in_transaction | yes | - | - |
 | `rating_backfill_removal_state` | backend/sync/rating_backfill_removal.py:RatingBackfillRemoval._save | - | yes | - | - |
+| `selected_ai_provider` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `selected_model` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `selected_model_nutrition` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `selected_model_openai` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `selected_model_planning` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `selected_service_tier` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `selected_thinking_level` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `selected_thinking_level_nutrition` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `selected_thinking_level_planning` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `session_analysis_state` | backend/sync/session_analysis_stage.py:SessionAnalysisStage._save | - | yes | - | - |
 | `session_metrics_state` | backend/sync/session_metrics.py:SessionMetricsStage._save | - | yes | - | - |
 | `session_rebundle_state` | backend/sync/session_rebundle.py:SessionRebundle._save | - | yes | - | - |

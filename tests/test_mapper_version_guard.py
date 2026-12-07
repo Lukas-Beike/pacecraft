@@ -121,7 +121,7 @@ PINNED: Final[dict[str, tuple[tuple[int, ...], str]]] = {
     ),
     "canonical.vocabulary": (
         (13, 14, 21, 30, 8, 2),
-        "983876c9f881d4bd5bbc6b56c702e7ccb11bdb570a82a17d55c1c5afdf24d655",
+        "95840592f84a99a4ac69a2e680d861ba05ee10e298c62658f0f71bb02f6b1310",
     ),
     "fit_activity_detail_mapping": (
         (13, 14),

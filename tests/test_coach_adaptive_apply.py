@@ -43,65 +43,25 @@ class CoachAdaptiveApplyTests(unittest.TestCase):
         self.preview.latest_preview.return_value = {
             "id": "adjustment-1",
             "status": "preview",
-            "published_message_id": 10,
         }
-        self.rows(current=20, published=10, first_reply=20)
         self.illness_sync.complete.return_value = {"updated": 1}
 
-    def rows(self, *, current, published, first_reply):
-        self.db.execute.side_effect = [
-            Mock(fetchone=Mock(return_value={"id": current})),
-            Mock(fetchone=Mock(return_value={"id": published})),
-            Mock(fetchone=Mock(return_value={"id": first_reply})),
-        ]
-
-    def test_later_turn_apply_succeeds_without_remote_sync(self):
-        self.assertEqual(
-            self.service.apply(
-                {"adjustment_id": "adjustment-1"}, self.intent, "turn-2"
-            ),
-            {"ok": True, "updated": 1},
-        )
-        self.illness_sync.apply_local.assert_called_once_with("adjustment-1")
-        self.illness_sync.complete.assert_called_once_with(
-            self.illness_sync.apply_local.return_value,
-            sync_illness_to_intervals=False,
-        )
-
-    def test_same_turn_or_missing_provenance_cannot_apply(self):
-        self.rows(current=10, published=10, first_reply=20)
-        with self.assertRaises(AppError) as raised:
-            self.service.apply({"adjustment_id": "adjustment-1"}, self.intent, "turn-1")
-        self.assertEqual(raised.exception.reason, "adaptive_approval_required")
-        self.illness_sync.apply_local.assert_not_called()
-
-    def test_only_the_first_athlete_message_after_the_preview_can_approve(self):
-        self.rows(current=30, published=10, first_reply=20)
-        self.intent["request"]["source_message_ids"] = [20, 30]
-        with self.assertRaises(AppError) as raised:
-            self.service.apply({"adjustment_id": "adjustment-1"}, self.intent, "turn-3")
-        self.assertEqual(raised.exception.status, 403)
-        self.assertEqual(raised.exception.reason, "adaptive_approval_required")
-        self.illness_sync.apply_local.assert_not_called()
-
-    def test_a_missing_publication_or_later_message_cannot_approve(self):
-        for published, first_reply in ((None, None), (10, None)):
-            with self.subTest(published=published):
-                self.db.execute.side_effect = [
-                    Mock(fetchone=Mock(return_value={"id": 20})),
-                    Mock(
-                        fetchone=Mock(
-                            return_value={"id": published} if published else None
-                        )
-                    ),
-                    Mock(fetchone=Mock(return_value={"id": first_reply})),
-                ]
+    def test_without_a_full_mcp_credential_no_preview_is_approved(self):
+        # #4404: the in-app approval by the next athlete message is gone with
+        # the stored messages; every other call is refused, unread.
+        for request in (
+            {"source_message_ids": [20]},
+            {"source_message_ids": [-1]},
+            {},
+        ):
+            with self.subTest(request=request):
+                intent = {**self.intent, "request": request}
                 with self.assertRaises(AppError) as raised:
-                    self.service.apply(
-                        {"adjustment_id": "adjustment-1"}, self.intent, "turn-2"
-                    )
+                    self.service.apply({"adjustment_id": "adjustment-1"}, intent)
+                self.assertEqual(raised.exception.status, 403)
                 self.assertEqual(raised.exception.reason, "adaptive_approval_required")
         self.illness_sync.apply_local.assert_not_called()
+        self.db.execute.assert_not_called()
 
     def test_a_full_mcp_credential_names_a_fresh_preview_and_ends_no_pause(self):
         # No athlete message exists over MCP (#4402): the latest preview, at
@@ -130,7 +90,7 @@ class CoachAdaptiveApplyTests(unittest.TestCase):
             with self.subTest(arguments=arguments, created=created):
                 latest["created_at"] = created
                 with self.assertRaises(AppError) as raised:
-                    service.apply(arguments, intent, "")
+                    service.apply(arguments, intent)
                 self.assertEqual(raised.exception.reason, "adaptive_approval_required")
         latest["created_at"] = "2026-09-07T11:31:00+00:00"
         self.preview.latest_illness_pause.return_value = (
@@ -138,21 +98,19 @@ class CoachAdaptiveApplyTests(unittest.TestCase):
             {"start_date": "2026-09-05", "end_date": "2026-09-10"},
         )
         with self.assertRaises(AppError) as raised:
-            service.apply(approved, intent, "")
+            service.apply(approved, intent)
         self.assertEqual(raised.exception.reason, "illness_pause_end_denied")
         self.illness_sync.apply_local.assert_not_called()
         # The same approved window carried on is no end of the pause.
         latest["illness_pause"] = {"end_date": "2026-09-10", "approved": True}
-        self.assertEqual(
-            service.apply(approved, intent, ""), {"ok": True, "updated": 1}
-        )
+        self.assertEqual(service.apply(approved, intent), {"ok": True, "updated": 1})
         self.illness_sync.apply_local.assert_called_once_with("adjustment-1")
         # No stored message is read: the in-app rule does not apply.
         self.db.execute.assert_not_called()
         # An applied preview is no longer the latest preview: it applies once.
         latest["status"] = "applied"
         with self.assertRaises(AppError) as raised:
-            service.apply(approved, intent, "")
+            service.apply(approved, intent)
         self.assertEqual(raised.exception.status, 409)
 
     def test_a_full_mcp_credential_never_changes_an_illness_return_stage(self):
@@ -173,15 +131,13 @@ class CoachAdaptiveApplyTests(unittest.TestCase):
         intent = {**self.intent, "mcp_full": True, "request": {}}
         approved = {"adjustment_id": "adjustment-1", "approved": True}
         with self.assertRaises(AppError) as raised:
-            service.apply(approved, intent, "")
+            service.apply(approved, intent)
         self.assertEqual(raised.exception.reason, "illness_return_denied")
         self.assertIn("Pacecraft-App", raised.exception.message)
         self.illness_sync.apply_local.assert_not_called()
         # A held stage (nothing pending) is no stage change.
         latest["illness_return"] = {"stage": 2, "pending": False}
-        self.assertEqual(
-            service.apply(approved, intent, ""), {"ok": True, "updated": 1}
-        )
+        self.assertEqual(service.apply(approved, intent), {"ok": True, "updated": 1})
 
     def test_a_named_illness_action_lifts_only_its_own_refusal(self):
         # #4432: end_pause and approve_return, derived from the stored preview
@@ -214,7 +170,7 @@ class CoachAdaptiveApplyTests(unittest.TestCase):
                 "request": {},
                 "mcp_illness_action": action,
             }
-            return service.apply(approved, intent, "")
+            return service.apply(approved, intent)
 
         for action, ends_pause, pending in (
             ("approve_return", True, False),
@@ -273,7 +229,6 @@ class CoachAdaptiveApplyTests(unittest.TestCase):
             self.service.apply(
                 {"adjustment_id": "adjustment-1", "sync_illness_to_intervals": True},
                 self.intent,
-                "turn-2",
             )
         self.assertEqual(raised.exception.reason, "intent_scope_denied")
         self.preview.latest_preview.assert_not_called()
@@ -291,12 +246,6 @@ class AdaptiveApplyPlanGuardTests(unittest.TestCase):
         path = Path(temporary) / "guard.sqlite3"
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("CREATE TABLE synthetic_writes (value TEXT NOT NULL)")
-            db.execute(
-                "CREATE TABLE messages (id INTEGER PRIMARY KEY, role TEXT, "
-                "client_turn_id TEXT)"
-            )
-            db.execute("INSERT INTO messages VALUES (10, 'assistant', NULL)")
-            db.execute("INSERT INTO messages VALUES (20, 'user', 'turn-2')")
         self.manager = temp_database(
             self,
             path=path,
@@ -314,12 +263,15 @@ class AdaptiveApplyPlanGuardTests(unittest.TestCase):
             today=lambda: date(2026, 11, 2),
             estimate_unit=lambda unit: estimate_planned_unit(unit, ZoneSettings()),
         )
+        # A full MCP credential's approval: the fresh preview, approved (#4402).
         preview = Mock()
         preview.latest_preview.return_value = {
             "id": "adjustment-1",
             "status": "preview",
-            "published_message_id": 10,
+            "created_at": "2026-11-02T11:50:00+00:00",
+            "checkin_date": "2026-11-02",
         }
+        preview.latest_illness_pause.return_value = None
         self.sync = Mock()
         self.sync.apply_local.side_effect = self.apply_local
         self.sync.complete.return_value = {"updated": 2}
@@ -328,12 +280,14 @@ class AdaptiveApplyPlanGuardTests(unittest.TestCase):
             self.sync,
             self.manager,
             lambda: self.guard,
+            now=lambda: datetime(2026, 11, 2, 12, 0, tzinfo=UTC),
         )
         self.intent = {
             "operation": "apply_adaptive_replan",
             "target_system": "local",
             "authorization_scope": ["adaptive_replan:adjustment-1"],
-            "request": {"source_message_ids": [20]},
+            "request": {"source_message_ids": [-1]},
+            "mcp_full": True,
         }
 
     def apply_local(self, adjustment_id):
@@ -367,7 +321,8 @@ class AdaptiveApplyPlanGuardTests(unittest.TestCase):
 
     def apply(self, **arguments):
         return self.service.apply(
-            {"adjustment_id": "adjustment-1", **arguments}, self.intent, "turn-2"
+            {"adjustment_id": "adjustment-1", "approved": True, **arguments},
+            self.intent,
         )
 
     def test_new_finding_is_returned_as_a_note(self):

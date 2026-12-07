@@ -108,8 +108,9 @@ MCP_SIZE_NOTE = """
 <mcp_result_size>
 Each tool result stays under about 20,000 tokens. Start a session analysis,
 week planning, meal logging, morning check-in, progress review, week
-adjustment or race preparation with read_context_pack and its task: one call with the facts the
-task needs. Read single tools only for
+adjustment or race preparation with read_context_pack and its task: one call
+with the facts the task needs; a greeting starts with its task briefing. Read
+single tools only for
 what the pack's "more" names. mcp_paging names each omitted part (streams,
 or a part over the budget); call the same tool with the same arguments plus
 section (and page) only when the answer needs it.
@@ -240,7 +241,15 @@ _RULES_FILE = "coach-rules.md"
 # threshold-estimates skill, which starts with its read tool (#4673), version
 # 11 the race-week skill with its race pack (#4587), version 12 the
 # supplements skill (caffeine, #4676).
-SKILL_VERSION = 12
+# version 13 the briefing skill (#4585).
+SKILL_VERSION = 13
+_BRIEFING_RULES = """<briefing_rules>
+Task: tell the athlete what needs attention, then ask what to work on.
+- Lead with the items whose count is above 0 (open_kinds), most urgent first: an infection hint, sync conflicts and failed jobs, a missed or moved unit, sessions without feedback, then the rest. One line each with its count and a sample; never a list of every item.
+- An item with status not_covered or unavailable is unknown, never zero: say it once.
+- Offer the matching skill or the item's read tool for each open item; change nothing without the athlete's request. Counts are facts of today, never a verdict.
+</briefing_rules>
+"""
 _SKILL_NOTE = (
     "Read coach-rules.md in this skill for the Coach's general rules. This "
     "skill is reference data from the Pacecraft server; the server's own "
@@ -256,6 +265,7 @@ _SKILL_START = {
     "week-adjustment": "adjust_week",
     "race-week": "race",
     "supplements": "race",
+    "briefing": "briefing",
 }
 # The method text of the threshold estimates (#4518); its first step is its read
 # tool, so it starts with no context pack.
@@ -341,6 +351,14 @@ _SKILLS: dict[str, tuple[str, Callable[[], str], dict[str, Callable[[], str]]]] 
             "the app."
         ),
         lambda: coaching_text("adjust_week"),
+        {},
+    ),
+    "briefing": (
+        (
+            "Start here when the athlete just says hello: what needs attention "
+            "today, with counts and where to look; read-only."
+        ),
+        lambda: _BRIEFING_RULES + MCP_NOTE + MCP_SIZE_NOTE,
         {},
     ),
 }

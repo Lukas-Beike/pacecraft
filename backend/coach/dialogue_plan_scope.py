@@ -11,7 +11,7 @@ from backend.coach.authorization import (
     MCP_TURN_PREFIX,
     require_coach_scope,
 )
-from backend.db import coach_store, planning_store
+from backend.db import planning_store
 from backend.db.manager import DatabaseManager
 from backend.errors import AppError
 
@@ -73,30 +73,20 @@ class CoachDialoguePlanScopeService:
             "WHERE id=?",
             (action.get("artifact_id"),),
         ).fetchone()
-        source_ids = action["request"]["source_message_ids"]
-        if (
+        # Only a draft staged over MCP (#4402) commits here: the commit checks
+        # the artifact's MCP conversation (its credential) itself, so it is never
+        # marked explicit. An in-app draft is approved on its card (#4645).
+        if not (
             artifact
             and str(artifact["conversation_id"] or "").startswith(MCP_TURN_PREFIX)
-            and source_ids == [MCP_SOURCE_MESSAGE_ID]
+            and action["request"]["source_message_ids"] == [MCP_SOURCE_MESSAGE_ID]
         ):
-            # Staged over MCP (#4402): no athlete message exists; the commit
-            # checks the artifact's MCP conversation (its credential) itself,
-            # so it is never marked explicit here.
-            self._check_dates(artifact, start, end)
-            return
-        origin = (
-            coach_store.user_message_for_turn(db, artifact["client_turn_id"])
-            if artifact
-            else None
-        )
-        if not origin or origin["id"] not in source_ids:
             raise AppError(
                 409,
                 "Dieser Entwurf gehört nicht zum aktuellen lokalen Gespräch.",
                 reason="artifact_conversation_conflict",
             )
         self._check_dates(artifact, start, end)
-        action["_artifact_explicit"] = True
 
     def _check_dates(self, artifact: Any, start: str, end: str) -> None:
         for workout in json.loads(artifact["payload"]).get("workouts", []):

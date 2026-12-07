@@ -11,7 +11,6 @@ from support import temp_database
 
 from backend.coach.change_receipts import change_summary
 from backend.coach.planning_action_tools import CoachPlanningActionToolService
-from backend.coach.proposal_creation import CoachProposalCreationService
 from backend.db import row_factory
 from backend.db.repositories import PlanningStateRepository
 from backend.db.schema import initialize_schema
@@ -41,21 +40,17 @@ class CoachPlanningActionToolServiceTests(unittest.TestCase):
                 "payload": {"change_id": "change-1"},
             },
         }
-        self.proposals = Mock()
-        self.proposals.create.return_value = {"proposed_action": {"id": "proposal-1"}}
         self.factories = {
             "preview": Mock(return_value=self.preview),
             "adaptive_apply": Mock(return_value=self.adaptive_apply),
             "plans": Mock(return_value=self.plans),
             "history": Mock(return_value=self.history),
-            "proposals": Mock(return_value=self.proposals),
         }
         self.service = CoachPlanningActionToolService(
             self.factories["preview"],
             self.factories["adaptive_apply"],
             self.factories["plans"],
             self.factories["history"],
-            self.factories["proposals"],
         )
 
     def test_preview_returns_local_preview_only_after_operation_and_scope_checks(
@@ -68,7 +63,6 @@ class CoachPlanningActionToolServiceTests(unittest.TestCase):
                 "operation": "preview_adaptive_replan",
                 "authorization_scope": ["adaptive_replan"],
             },
-            "turn-1",
             "csrf-hash-1",
         )
 
@@ -131,7 +125,7 @@ class CoachPlanningActionToolServiceTests(unittest.TestCase):
                 "other",
                 ["change:change-1"],
                 denied,
-                ("history", "proposals"),
+                ("history",),
             ),
             (
                 "undo_training_change",
@@ -139,7 +133,7 @@ class CoachPlanningActionToolServiceTests(unittest.TestCase):
                 "undo_training_change",
                 ["change:change-2"],
                 denied,
-                ("history", "proposals"),
+                ("history",),
             ),
         )
         for tool, arguments, operation, scope, expected, untouched in cases:
@@ -149,7 +143,6 @@ class CoachPlanningActionToolServiceTests(unittest.TestCase):
                         tool,
                         arguments,
                         {"operation": operation, "authorization_scope": scope},
-                        "turn-1",
                         "csrf-hash-1",
                     )
 
@@ -167,12 +160,12 @@ class CoachPlanningActionToolServiceTests(unittest.TestCase):
         }
 
         result = self.service.execute(
-            "apply_adaptive_replan", arguments, intent, "turn-2", "csrf-hash-1"
+            "apply_adaptive_replan", arguments, intent, "csrf-hash-1"
         )
 
         self.assertEqual(result, {"ok": True, "updated": 1})
         self.factories["adaptive_apply"].assert_called_once_with()
-        self.adaptive_apply.apply.assert_called_once_with(arguments, intent, "turn-2")
+        self.adaptive_apply.apply.assert_called_once_with(arguments, intent)
 
     def test_apply_propagates_authorization_failure_from_adaptive_owner(self) -> None:
         denied = AppError(403, "denied", reason="intent_scope_denied")
@@ -183,7 +176,6 @@ class CoachPlanningActionToolServiceTests(unittest.TestCase):
                 "apply_adaptive_replan",
                 {"adjustment_id": "adjustment-1"},
                 {"operation": "other", "authorization_scope": []},
-                "turn-2",
                 "csrf-hash-1",
             )
 
@@ -200,7 +192,7 @@ class CoachPlanningActionToolServiceTests(unittest.TestCase):
         }
 
         result = self.service.execute(
-            "update_training_plan", arguments, intent, "turn-1", "csrf-hash-1"
+            "update_training_plan", arguments, intent, "csrf-hash-1"
         )
 
         self.assertEqual(result, {"ok": True, "status": "updated", "plan_id": "plan-1"})
@@ -215,15 +207,13 @@ class CoachPlanningActionToolServiceTests(unittest.TestCase):
                 "operation": "update_training_plan",
                 "authorization_scope": ["local_plan"],
             },
-            "turn-1",
             "csrf-hash-1",
         )
 
         self.plans.update.assert_called_once_with("plan-1", arguments["payload"])
 
-    def test_undo_creates_session_bound_proposal_and_excludes_raw_proposal(
-        self,
-    ) -> None:
+    def test_undo_returns_the_preview_without_its_raw_proposal(self) -> None:
+        # No chat card is stored any more (#4404).
         result = self.service.execute(
             "undo_training_change",
             {"change_id": "change-1"},
@@ -231,7 +221,6 @@ class CoachPlanningActionToolServiceTests(unittest.TestCase):
                 "operation": "undo_training_change",
                 "authorization_scope": ["change:change-1"],
             },
-            "turn-1",
             "csrf-hash-1",
         )
 
@@ -241,15 +230,10 @@ class CoachPlanningActionToolServiceTests(unittest.TestCase):
                 "ok": True,
                 "status": "preview",
                 "change": {"id": "change-1"},
-                "proposed_action": {"id": "proposal-1"},
             },
         )
         self.history.preview.assert_called_once_with("change-1")
-        self.proposals.create.assert_called_once_with(
-            {"action_type": "undo_change", "payload": {"change_id": "change-1"}},
-            "csrf-hash-1",
-        )
-        self.assertNotIn("proposal", result)
+        self.history.apply.assert_not_called()
 
     def test_undo_applies_directly_when_apply_is_true(self) -> None:
         self.history.preview.return_value = {
@@ -275,7 +259,6 @@ class CoachPlanningActionToolServiceTests(unittest.TestCase):
                 "operation": "undo_training_change",
                 "authorization_scope": ["change:change-1"],
             },
-            "turn-1",
             "csrf-hash-1",
         )
         self.assertEqual(
@@ -304,9 +287,8 @@ class CoachPlanningActionToolServiceTests(unittest.TestCase):
                 "expected_current_hash": "current-hash",
             }
         )
-        self.proposals.create.assert_not_called()
 
-    def test_create_undo_with_apply_is_only_offered_as_a_card(self) -> None:
+    def test_create_undo_with_apply_stays_a_preview(self) -> None:
         proposal = {
             "action_type": "undo_change",
             "payload": {"change_id": "change-1", "expected_current_hash": "hash"},
@@ -324,7 +306,6 @@ class CoachPlanningActionToolServiceTests(unittest.TestCase):
                 "operation": "undo_training_change",
                 "authorization_scope": ["change:change-1"],
             },
-            "turn-1",
             "csrf-hash-1",
         )
 
@@ -335,16 +316,12 @@ class CoachPlanningActionToolServiceTests(unittest.TestCase):
                 "status": "preview",
                 "change": {"id": "change-1", "action": "create"},
                 "confirmation_required": True,
-                "proposed_action": {"id": "proposal-1"},
             },
         )
         self.history.apply.assert_not_called()
-        self.proposals.create.assert_called_once_with(proposal, "csrf-hash-1")
 
     def test_unknown_name_returns_none_without_constructing_any_owner(self) -> None:
-        result = self.service.execute(
-            "not_a_misc_tool", {}, {}, "turn-1", "csrf-hash-1"
-        )
+        result = self.service.execute("not_a_misc_tool", {}, {}, "csrf-hash-1")
 
         self.assertIsNone(result)
         for factory in self.factories.values():
@@ -388,9 +365,8 @@ class CoachUndoToolPersistenceTests(unittest.TestCase):
             revisions,
             profile_mutation_coordinator=threading.RLock(),
         )
-        proposals = CoachProposalCreationService(self.manager)
         self.service = CoachPlanningActionToolService(
-            Mock(), Mock(), Mock(), lambda: self.undo, lambda: proposals
+            Mock(), Mock(), Mock(), lambda: self.undo
         )
         self.local_id = self.units.create(
             {
@@ -414,13 +390,12 @@ class CoachUndoToolPersistenceTests(unittest.TestCase):
                 "operation": "undo_training_change",
                 "authorization_scope": [f"change:{change_id}"],
             },
-            "turn-1",
             "csrf-hash-1",
         )
         assert result is not None
         return result
 
-    def stored(self) -> tuple[list[str], list[str], int]:
+    def stored(self) -> tuple[list[str], list[str]]:
         with self.manager.reader() as db:
             names = [
                 row["name"]
@@ -434,19 +409,15 @@ class CoachUndoToolPersistenceTests(unittest.TestCase):
                     "SELECT action FROM change_history ORDER BY rowid"
                 )
             ]
-            proposals = db.execute(
-                "SELECT COUNT(*) AS count FROM coach_action_proposals"
-            ).fetchone()["count"]
-        return names, actions, proposals
+        return names, actions
 
-    def test_create_undo_deletes_nothing_until_a_card_is_confirmed(self) -> None:
+    def test_create_undo_deletes_nothing(self) -> None:
         result = self.undo_with_apply("create")
 
         self.assertEqual(result["status"], "preview")
         self.assertTrue(result["confirmation_required"])
-        card = result["proposed_action"]
-        self.assertEqual(card["action_type"], "undo_change")
-        self.assertEqual(self.stored(), (["Lauf"], ["create"], 1))
+        self.assertNotIn("proposed_action", result)
+        self.assertEqual(self.stored(), (["Lauf"], ["create"]))
 
     def test_update_undo_with_apply_still_runs_directly(self) -> None:
         self.units.update(self.local_id, {"name": "Umbenannt"})
@@ -455,7 +426,7 @@ class CoachUndoToolPersistenceTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "undone")
         self.assertNotIn("proposed_action", result)
-        self.assertEqual(self.stored(), (["Lauf"], ["create", "update", "undo"], 0))
+        self.assertEqual(self.stored(), (["Lauf"], ["create", "update", "undo"]))
 
 
 if __name__ == "__main__":

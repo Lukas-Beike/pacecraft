@@ -44,13 +44,8 @@ GPS_TRACKS_DELETE_CONFIRMATION_TEXT = "GPS-SPUREN LÖSCHEN"
 PRIVACY_DELETE_SCOPE = (
     (
         "chats",
-        "Chats, Coach-Werkzeug- und Aktionsprotokolle",
-        (
-            "messages",
-            "coach_commands",
-            "coach_plan_artifacts",
-            "coach_action_proposals",
-        ),
+        "Coach-Werkzeug- und Aktionsprotokolle",
+        ("coach_commands", "coach_plan_artifacts"),
     ),
     ("snapshots", "Trainings-Snapshots", ("snapshots",)),
     (
@@ -146,7 +141,12 @@ _REMOTE_LINK_KINDS_BY_CATEGORY = {
     "nutrition": (RemoteEntityKind.NUTRITION_ENTRY,),
     # The check-in days' Garmin illness log links (#4802).
     "checkins": (RemoteEntityKind.LIFESTYLE_ILLNESS,),
-    "provider_data": (RemoteEntityKind.OBSERVATION, RemoteEntityKind.BODY_COMPOSITION),
+    "provider_data": (
+        RemoteEntityKind.OBSERVATION,
+        RemoteEntityKind.BODY_COMPOSITION,
+        # The planned bedtime's Garmin sleep times (#4802).
+        RemoteEntityKind.SLEEP_SCHEDULE,
+    ),
 }
 # Not a database table: files beside the database, reported next to the categories.
 RECOVERY_COPIES_CATEGORY = "recovery_copies"

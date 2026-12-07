@@ -107,11 +107,6 @@ def wire_card_flow(case: unittest.TestCase) -> CardFlow:
             (RACE,),
         )
         db.execute(
-            "INSERT INTO messages(id, role, content, client_turn_id, created_at) "
-            "VALUES (1, 'user', 'Sync diese Woche', ?, 'now')",
-            (TURN,),
-        )
-        db.execute(
             "INSERT INTO coach_commands(id, client_turn_id, conversation_id, intent, "
             "target_system, status, receipt, created_at, updated_at) "
             "VALUES ('command-1', ?, ?, '{}', 'intervals', 'complete', ?, 'now', 'now')",
@@ -155,13 +150,7 @@ def wire_card_flow(case: unittest.TestCase) -> CardFlow:
             sync_job_ids=kwargs["sync_job_ids"],
         )
     )
-    clock = [1000.0]
-    creation = CoachProposalCreationService(
-        database,
-        now=lambda: clock[0],
-        utc_now=NOW.isoformat,
-        today=lambda: date(2026, 11, 9),
-    )
+    creation = CoachProposalCreationService(database, today=lambda: date(2026, 11, 9))
     preparation = CoachStructuredToolPreparationService(
         CoachDialogueActionService(
             database,
@@ -253,15 +242,6 @@ def run_in_turn(flow: CardFlow, call: dict[str, Any]) -> dict[str, Any]:
         sync_job_ids=[],
         cancel_event=None,
     )
-
-
-def card_count(flow: CardFlow) -> int:
-    with flow.database.reader() as db:
-        return int(
-            db.execute("SELECT COUNT(*) AS n FROM coach_action_proposals").fetchone()[
-                "n"
-            ]
-        )
 
 
 def queued_jobs(flow: CardFlow, job_type: str | None = None) -> list[dict[str, Any]]:
@@ -410,7 +390,6 @@ class McpFullSyncBoundsTests(unittest.TestCase):
         self.assertEqual("mcp_sync_bounds", caught.exception.reason)
         self.assertIn("Pacecraft-App", str(caught.exception))
         self.assertEqual([], queued_jobs(self.flow))
-        self.assertEqual(0, card_count(self.flow))
 
     def test_a_sync_in_its_window_runs_without_a_card_and_counts_its_effects(
         self,
@@ -435,7 +414,6 @@ class McpFullSyncBoundsTests(unittest.TestCase):
             },
             result["sync_counts"],
         )
-        self.assertEqual(0, card_count(self.flow))
         self.assertEqual(1, len(queued_jobs(self.flow, "plan_push")))
         skipped = run_in_turn(self.flow, _ride_sync(self.flow, WEEK[1][0]))
         self.assertEqual(0, skipped["sync_counts"]["created"])
@@ -517,7 +495,6 @@ class McpFullSyncBoundsTests(unittest.TestCase):
             },
             result["sync_counts"],
         )
-        self.assertEqual(0, card_count(self.flow))
         # A workout this app never sent, named by the client, is refused.
         self.flow = wire_card_flow(self)
         self.refused(_garmin_removal(self.flow, STRENGTH_IDS[1]))

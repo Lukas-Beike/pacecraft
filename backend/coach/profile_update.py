@@ -9,6 +9,7 @@ from backend.athlete.profile import (
     BODY_FIELDS,
     COACH_READ_ONLY_FIELDS,
     DEFAULT_PROFILE,
+    REMOTE_SLEEP_FIELD,
     THRESHOLD_RECEIPT_FIELD,
     THRESHOLDS_FIELD,
     ProfileService,
@@ -108,17 +109,21 @@ class CoachProfileUpdateService:
         ):
             current = self._profile.get()
             fields = _changed_fields(changes, current)
-            saved: dict[str, Any] = (
+            saved: dict[str, Any] = dict(
                 self._profile.save({**current, **fields}) if fields else current
             )
+            # The sleep times' Garmin state names the write, not a field (#4802).
+            remote = saved.pop(REMOTE_SLEEP_FIELD, None)
             if thresholds is not None:
                 saved = dict(self._profile.patch({THRESHOLDS_FIELD: thresholds}))
                 receipt = saved.pop(THRESHOLD_RECEIPT_FIELD)
+                saved.pop(REMOTE_SLEEP_FIELD, None)
         result = {
             "ok": True,
             "stored_locally": True,
             "updated_fields": sorted(fields),
             "profile": coach_profile(saved),
+            **({} if remote is None else {REMOTE_SLEEP_FIELD: remote}),
         }
         if receipt is None:
             return result

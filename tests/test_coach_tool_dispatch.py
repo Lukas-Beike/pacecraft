@@ -157,7 +157,6 @@ class CoachToolDispatchServiceTests(unittest.TestCase):
             "undo_training_change",
             {"change_id": "c-1"},
             self.intent,
-            "turn-1",
             "csrf-1",
         )
 

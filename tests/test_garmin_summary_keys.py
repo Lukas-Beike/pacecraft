@@ -21,12 +21,14 @@ from backend.canonical.vocabulary import (
 )
 from backend.db import canonical_store, garmin_store
 from backend.providers.canonical_plans import current_observation_mapper_versions
+from backend.providers.garmin_daily_families import FAMILY_SECTIONS
 from backend.sync.garmin_summary_keys import key_tree, summarize_summary_keys
 
 TODAY = date(2026, 11, 23)
 # Fake values that must never appear in the summary.
 SECRET_TEXT = "value-that-must-never-appear"
 SECRET_NUMBER = 7654321
+SECRET_DAY = "2026-11-02"
 
 
 class KeyTreeTests(unittest.TestCase):
@@ -154,6 +156,98 @@ class SummaryKeysDiagnosticsTests(unittest.TestCase):
         self.assertNotIn(SECRET_TEXT, text)
         self.assertNotIn(str(SECRET_NUMBER), text)
         self.assertNotIn("2026-11", text)
+
+    def test_each_raw_family_shows_its_key_tree_and_skip_state_without_values(
+        self,
+    ) -> None:
+        # #4800: the raw daily families, the menstrual cycle included.
+        answers = {
+            "hrv_readings": {
+                "calendarDate": SECRET_DAY,
+                "hrvReadings": [{"readingValue": SECRET_NUMBER, "at": SECRET_TEXT}],
+            },
+            "wellness_activities": [
+                {"id": "a1", "calories": SECRET_NUMBER},
+                {"id": "a2", "calories": 1},
+            ],
+            "menstrual_cycle": {
+                "summary": {"phase": SECRET_TEXT, "cycleStart": SECRET_DAY},
+                "dayview": {SECRET_DAY: {"flow": SECRET_NUMBER}},
+            },
+        }
+        with self.manager.unit_of_work() as db:
+            for section, value in answers.items():
+                garmin_store.put_section(
+                    db,
+                    section,
+                    split_section(value),
+                    fetched_at="2026-11-23T07:00:00+00:00",
+                    now="2026-11-23T08:00:00+00:00",
+                    mapper_version=1,
+                    replace=False,
+                )
+            garmin_store.write_state(
+                db,
+                {
+                    "provider_sync": {
+                        "daily_families": {
+                            "food_logs": {"empty": 7, "on": "2026-11-20"},
+                            "fitness_age": {"empty": 7, "on": "2026-11-10"},
+                            # Read today with an answer: not skipped (Gitar, #4817).
+                            "weight_goal": {"empty": 0, "on": "2026-11-23"},
+                            "user_settings": {
+                                "empty": 2,
+                                "on": "2026-11-22",
+                                "failed": 3,
+                            },
+                        }
+                    }
+                },
+                now="2026-11-23T08:00:00+00:00",
+            )
+        families = self.summary()["families"]
+
+        self.assertEqual(set(families), set(FAMILY_SECTIONS))
+        self.assertEqual(
+            families["hrv_readings"],
+            {
+                "stored": 1,
+                "empty_days": 0,
+                "failed": 0,
+                "skipped": False,
+                "keys": {
+                    "list": {"hrvReadings": 1},
+                    "number": {"hrvReadings._item.readingValue": 1},
+                    "string": {"calendarDate": 1, "hrvReadings._item.at": 1},
+                },
+            },
+        )
+        self.assertEqual(
+            families["wellness_activities"]["keys"],
+            {"number": {"calories": 2}, "string": {"id": 2}},
+        )
+        # A date used as a key name never appears; the cycle's own key names do.
+        self.assertEqual(
+            families["menstrual_cycle"]["keys"],
+            {
+                "object": {"summary": 1, "dayview": 1},
+                "string": {"summary.phase": 1, "summary.cycleStart": 1},
+            },
+        )
+        # Seven empty days put a family in the skip (probed weekly, whether or not
+        # its probe is due today); a family read today is not skipped.
+        self.assertEqual(
+            (families["food_logs"]["stored"], families["food_logs"]["empty_days"]),
+            (0, 7),
+        )
+        self.assertIs(families["food_logs"]["skipped"], True)
+        self.assertIs(families["fitness_age"]["skipped"], True)
+        self.assertIs(families["weight_goal"]["skipped"], False)
+        self.assertEqual(families["user_settings"]["empty_days"], 2)
+        self.assertEqual(families["user_settings"]["failed"], 3)
+        text = json.dumps(self.summary())
+        for secret in (SECRET_TEXT, str(SECRET_NUMBER), SECRET_DAY, "2026-11"):
+            self.assertNotIn(secret, text)
 
     def test_observations_of_the_new_kinds_are_counted(self) -> None:
         with self.manager.unit_of_work() as db:

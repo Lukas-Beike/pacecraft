@@ -1495,6 +1495,8 @@ class LegacyPercentTests(unittest.TestCase):
         # How a pre-#3915 save projected this profile (no bpm field yet).
         old = normalize_profile({**stored, FIRST_THRESHOLD_FIELD: ""})
         old.pop(FIRST_THRESHOLD_FIELD)
+        # Nor the fields added later, such as the planned bedtime (#4802).
+        old.pop("planned_bedtime")
         old["first_threshold_pct"] = "88"
         old[FIRST_THRESHOLD_ORIGIN_FIELD] = "measured"
         recorded = change_history.audit_hash(

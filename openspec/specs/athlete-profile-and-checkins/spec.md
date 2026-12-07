@@ -646,6 +646,19 @@ With a Garmin SDK login set up, a check-in that reports an illness SHALL log "ye
 
 Evidence: `backend/sync/garmin_illness_push.py:GarminIllnessPushService`, `backend/athlete/checkins.py:CheckinService._write`; `tests/test_garmin_illness_push.py`.
 
+### Requirement: Planned bedtime and Garmin's sleep times
+The profile SHALL keep a planned bedtime (`planned_bedtime`, `HH:MM`) beside the sleep target and show "Aufstehen (berechnet)", the bedtime plus the target, only while both are set; the summary reads "Schlaf 22:30–06:30" (athlete decision B, #4802). With a Garmin SDK login set up, a change of either SHALL set Garmin's user-settings sleep times to them, never a recorded night.
+
+#### Scenario: Days of their own
+- **WHEN** a Garmin per-day sleep window differs from the previous default and from the times the app last sent
+- **THEN** it stays, and the receipt line names how many days kept their own times.
+
+#### Scenario: Empty bedtime
+- **WHEN** the bedtime or the sleep target is empty
+- **THEN** nothing is written to Garmin and the computed field is hidden.
+
+Evidence: `backend/athlete/profile.py:planned_wake_time`, `backend/sync/garmin_sleep_push.py:GarminSleepPushService`; `tests/test_garmin_sleep_push.py`, `tests/test_athlete_profile.py:test_planned_bedtime_is_hh_mm_and_gives_the_wake_time`, `tests/settings-hub.test.cjs`.
+
 ### Requirement: Undo of equipment changes
 Item saves, assignments and maintenance entries SHALL be undoable from the change history, and an undo SHALL be refused when a later state stands in its way.
 
