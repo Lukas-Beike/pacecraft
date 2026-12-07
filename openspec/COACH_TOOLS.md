@@ -910,7 +910,7 @@ effect `local_write`; gate domain `planning`; counts no records toward the bulk 
 
 effect `remote_write`; gate domain `remote_intervals`; receipt „Plansynchronisierung beauftragt“; proposal card „Plan synchronisieren“; not fully tracked (no turn undo).
 
-- `entries` (array; ≥1 items; ≤100 items)
+- `entries` (array; ≥1 items)
 - `entries[].library_workout_id`* (string; uuid)
 - `entries[].expected_payload_hash`* (string; pattern `^[0-9a-f]{64}$`)
 - `reason` (string)

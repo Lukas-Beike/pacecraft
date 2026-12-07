@@ -42,7 +42,6 @@ def _tools():
             checkin_text_limits={},
             checkin_score_fields=(),
             training_change_limit=366,
-            library_bulk_max_entries=100,
             training_plan_statuses=(),
         )
     }
@@ -143,7 +142,6 @@ class CoachToolSchemaTests(unittest.TestCase):
             checkin_text_limits={},
             checkin_score_fields=(),
             training_change_limit=366,
-            library_bulk_max_entries=100,
             training_plan_statuses=(),
         )
         update = next(tool for tool in tools if tool["name"] == "update_profile")
@@ -220,7 +218,6 @@ class CoachToolSchemaTests(unittest.TestCase):
             checkin_text_limits={},
             checkin_score_fields=(),
             training_change_limit=366,
-            library_bulk_max_entries=100,
             training_plan_statuses=(),
             dialogue_tools=dialogue_tools,
         )
@@ -304,7 +301,6 @@ class CoachToolSchemaTests(unittest.TestCase):
                 checkin_text_limits=CHECKIN_TEXT_LIMITS,
                 checkin_score_fields=CHECKIN_SCORE_FIELDS,
                 training_change_limit=366,
-                library_bulk_max_entries=100,
                 training_plan_statuses=(),
             )
         }["save_checkin"]

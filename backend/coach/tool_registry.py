@@ -21,7 +21,6 @@ def build_tool_contracts(
     checkin_text_limits: dict[str, int],
     checkin_score_fields: tuple[str, ...],
     training_change_limit: int,
-    library_bulk_max_entries: int,
     training_plan_statuses: Any,
     dialogue_tools: Callable[..., list[dict[str, Any]]],
 ):
@@ -30,7 +29,6 @@ def build_tool_contracts(
         checkin_text_limits=checkin_text_limits,
         checkin_score_fields=checkin_score_fields,
         training_change_limit=training_change_limit,
-        library_bulk_max_entries=library_bulk_max_entries,
         training_plan_statuses=training_plan_statuses,
     )
     coach_canonical_tool_names = tuple(tool["name"] for tool in coach_structured_tools)

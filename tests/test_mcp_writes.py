@@ -346,6 +346,8 @@ class McpWriteTests(unittest.TestCase):
         self.assertNotEqual(later, after_undo)
 
     def test_no_count_of_writes_in_a_day_or_a_turn_denies_a_write(self) -> None:
+        # The retired cap counters an older release stored go with the next write.
+        _set_state({"daily": {"day": "2026-01-01", "count": 3}, "full_caps": {"x": 1}})
         # 65 meals in one day and turn: past the former 25 writes of a turn and
         # the 60 of a day (#4836).
         for number in range(65):

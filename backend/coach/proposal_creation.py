@@ -550,7 +550,7 @@ def _with_intervals_leftovers(
         intent,
         [item for item in orphans if item.local_id not in chosen],
         None,
-        planning_library.LIBRARY_BULK_MAX_ENTRIES - len(given),
+        len(orphans),
     )
     return {**approved, "entries": [*given, *sync_entries(extra)]}
 

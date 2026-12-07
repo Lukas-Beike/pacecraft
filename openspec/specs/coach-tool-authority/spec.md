@@ -637,7 +637,6 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `backend/coach/proposal_creation.py:CoachProposalCreationService.prepare_remote_write`
 - `backend/coach/proposal_execution.py:CoachProposalExecutionService._dispatch_action`
 - `backend/coach/proposal_execution.py:CoachProposalExecutionService._validate_remote_write_provenance`
-- `backend/planning/library.py:LIBRARY_BULK_MAX_ENTRIES`
 - `tests/test_coach_proposal_creation.py:test_all_pending_plan_approval_freezes_and_displays_pending_entries`
 - `tests/test_coach_proposal_creation.py:test_competition_remote_write_binds_dirty_rows_and_tombstones_to_approval`
 - `tests/test_coach_proposal_creation.py:test_illness_sync_is_built_from_the_stored_preview`
