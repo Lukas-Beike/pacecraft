@@ -300,6 +300,18 @@ class ProdChecksTests(unittest.TestCase):
             lines,
         )
 
+    def test_the_garmin_meals_answer_shape_prints_its_paths_and_types(self):
+        # #4831: key paths and value types only, never a value.
+        report = {
+            "garmin_nutrition_push": {
+                "meals_shape": {"meals[].mealId": "int", "x": "secret"}
+            }
+        }
+        self.assertEqual(
+            [("info", 'garmin_nutrition_push.meals_shape.meals[].mealId "int"')],
+            prod_diagnostics.section_lines(report, "garmin_nutrition_push"),
+        )
+
     def test_a_stale_or_busy_garmin_day_summary_fails_by_day(self):
         # #4471: by day with a key, once the day cadence ran 40 minutes (since
         # 05:00 or the restart), today's summary read over 30 minutes ago or not

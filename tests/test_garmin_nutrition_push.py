@@ -18,6 +18,7 @@ from backend.sync.executor import GarminJobAdapter
 from backend.sync.garmin_nutrition_push import (
     BACKFILL_KEY,
     GarminNutritionPushService,
+    _key_tree,
     _Shape,
     push_state,
     quick_add,
@@ -363,7 +364,11 @@ class GarminNutritionPushTests(unittest.TestCase):
         self.assertEqual(self.sdk.writes()[1][2], 31)
         with self.manager.reader() as db:
             tree = summarize_nutrition_push(db)["meals_shape"]
-        self.assertEqual(tree, [{"id": "float"}])
+        self.assertEqual(tree, {"[].id": "float"})
+        # A key that is data (a date) never reaches the diagnostics.
+        self.assertEqual(
+            _key_tree({"2026-12-07": {"mealId": 1}}), {"<key>.mealId": "int"}
+        )
 
     def test_an_unusable_meals_answer_pauses_instead_of_retrying_forever(self):
         self.sdk.get_nutrition_daily_meals = lambda day: {"meals": [{"x": 1}]}
@@ -372,7 +377,7 @@ class GarminNutritionPushTests(unittest.TestCase):
         self.assertEqual(self.link(entry["id"]).sync_state, RemoteLinkState.PENDING)
         counts = self.counts()
         self.assertEqual((counts["error__Shape"], counts["error_shape_meals"]), (1, 1))
-        self.assertEqual(counts["meals_shape"], {"meals": [{"x": "int"}]})
+        self.assertEqual(counts["meals_shape"], {"meals[].x": "int"})
         # The ladder counts it as unsupported, so repeats pause the source.
         self.assertEqual(capability_failure_class(_Shape("meals")), "unsupported")
         # Values the SDK refuses before any request leave nothing sent.

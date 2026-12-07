@@ -356,7 +356,7 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     # The diary meals mirrored to Garmin's food log, counts only (#4802).
     "garmin_nutrition_push": re.compile(
         r"status|sent|removed|failed|failed_[a-z_]+|error_[A-Za-z0-9_]+|retried|linked_entries"
-        r"|pending_entries|backfill_done|meals_shape"
+        r"|pending_entries|backfill_done|meals_shape(\..+)?"
     ),
     # The check-in illness logged in Garmin's lifestyle log, counts only (#4802).
     "garmin_illness_push": re.compile(
@@ -479,6 +479,7 @@ STATES |= {
     "behind",
     "counted",
 }
+VALUE_TYPES = ("str", "int", "float", "bool", "NoneType", "list", "dict")
 FAIL_STATES = {"failed", "unavailable", "blocked"}
 # By day today's Garmin summary is read every 10 minutes: over 30 minutes old,
 # or 3 reads in a row kept from storing, fails the check (#4471).
@@ -714,7 +715,11 @@ def section_lines(
     lines = []
     for leaf in leaves(section):
         path, value = aged(leaf, now or datetime.now(UTC))
-        if allowed.fullmatch(path) and (printable(value) or version_text(path, value)):
+        if allowed.fullmatch(path) and (
+            printable(value)
+            or version_text(path, value)
+            or (path.startswith("meals_shape.") and value in VALUE_TYPES)
+        ):
             state = "FAIL" if value in FAIL_STATES else "info"
             lines.append((state, f"{name}.{path} {json.dumps(value)}"))
     return lines or [("info", f"section {name} empty")]

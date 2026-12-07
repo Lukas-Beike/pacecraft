@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 from collections import Counter
 from collections.abc import Callable, Mapping
@@ -459,7 +460,8 @@ class GarminNutritionPushService:
         except Exception as error:  # noqa: BLE001 - provider boundary, text never kept
             if isinstance(error, _Unlinked):
                 reason = "unlinked"
-            else:
+            elif not (isinstance(error, _Shape) and error.site == "add"):
+                # One entry's refused values say nothing about Garmin's capability.
                 self._record(error)
             self._store(
                 entry_id,
@@ -639,18 +641,24 @@ def _grams(value: Any) -> float | None:
     return round(float(value), 1)
 
 
-def _key_tree(value: Any, depth: int = 4) -> Any:
-    """The keys and value types of an answer, never a value."""
-    if isinstance(value, Mapping):
-        if depth <= 0:
-            return "dict"
-        return {
-            str(key)[:40]: _key_tree(item, depth - 1)
-            for key, item in list(value.items())[:40]
-        }
-    if isinstance(value, list | tuple):
-        return [_key_tree(value[0], depth - 1)] if value and depth > 0 else "list"
-    return type(value).__name__
+_KEY_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,39}")
+
+
+def _key_tree(value: Any, path: str = "", depth: int = 4) -> dict[str, str]:
+    """The key paths and value types of an answer, never a value: a key that
+    is not a plain name (data as a key) shows as ``<key>``."""
+    if isinstance(value, Mapping) and depth > 0:
+        tree: dict[str, str] = {}
+        for key, item in list(value.items())[:40]:
+            name = str(key)
+            if not _KEY_NAME.fullmatch(name) or re.search(r"\d{3}", name):
+                name = "<key>"
+            tree.update(_key_tree(item, f"{path}.{name}" if path else name, depth - 1))
+        return tree
+    if isinstance(value, list | tuple) and value and depth > 0:
+        return _key_tree(value[0], f"{path}[]", depth - 1)
+    kind = "dict" if isinstance(value, Mapping) else type(value).__name__
+    return {path or "answer": kind}
 
 
 def _id_of(row: Mapping[str, Any]) -> int | None:
