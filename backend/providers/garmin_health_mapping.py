@@ -363,6 +363,8 @@ _UNSET_WHEN_ZERO: Final = frozenset(
         MetricKind.SPO2_LOWEST,
         MetricKind.RESPIRATION_RATE,
         MetricKind.SLEEPING_HR,
+        # A hand-logged stress level of 0 is "not logged" (#4801).
+        MetricKind.MANUAL_STRESS,
         # The day summary's hydration, intensity-minute and daytime pulse-ox
         # blocks (#4798) report 0 when nothing was measured.
         MetricKind.HYDRATION_INTAKE,

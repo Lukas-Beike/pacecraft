@@ -161,7 +161,7 @@ PINNED: Final[dict[str, tuple[tuple[int, ...], str]]] = {
     ),
     "garmin_health_mapping": (
         (31,),
-        "e5187fe98a21be8ebd8c05855f0d8148e106f8639326db02741a2bf1ee90063c",
+        "14c040c28aa4663ed07aa84ec8b30a9aa5b4f4cb09115ef7fb5c52726e5536fa",
     ),
     "garmin_performance_fields": (
         (31,),

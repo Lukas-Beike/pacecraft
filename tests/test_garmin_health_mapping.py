@@ -573,6 +573,7 @@ class AliasAndUnitTests(unittest.TestCase):
                     {"calendarDate": DAY, "manualStressLevel": 72},
                     # Not logged, or no day: nothing to map.
                     {"calendarDate": "2026-10-09", "manualStressLevel": None},
+                    {"calendarDate": "2026-10-10", "manualStressLevel": 0},
                 ]
             }
         )
