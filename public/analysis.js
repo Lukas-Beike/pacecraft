@@ -2255,7 +2255,9 @@ function renderBodyPushLine(line, targets, done) {
 // One followed receipt against a sync status asked for after its save: a push that stopped running
 // takes its day's outcome (after a restart: still pending is failed, else done).
 function settleBodyPush(follow, pushes) {
-  const { garmin = {}, wahoo = {} } = pushes;
+  // A diary meal's push is followed by its entry id in the meals' Garmin state (#4802).
+  const { wahoo = {} } = pushes;
+  const garmin = (follow.meal ? pushes.garmin_meals : pushes.garmin) || {};
   if (follow.targets.garmin === "running" && !garmin.running?.includes(follow.day)) {
     const outcome = garmin.outcomes?.[follow.day] ?? (garmin.pending?.includes(follow.day) ? "pending" : "sent");
     follow.targets.garmin = GARMIN_PUSH_STATES[outcome];
@@ -2270,7 +2272,7 @@ function settleBodyPush(follow, pushes) {
 function followBodyPush(pushes, requestedAt = Date.now()) {
   const toastNode = document.querySelector("#toast");
   bodyPushFollows = bodyPushFollows.filter((follow) => {
-    const shown = follow.line.isConnected && toastNode?.classList.contains("show");
+    const shown = follow.line.isConnected && (follow.inline || toastNode?.classList.contains("show"));
     if (Date.now() > follow.until) {
       if (shown) { follow.line.classList.remove("is-loading"); follow.line.replaceChildren("Wird im Hintergrund weiter übertragen."); }
       return false;
@@ -2282,7 +2284,7 @@ function followBodyPush(pushes, requestedAt = Date.now()) {
     if (!shown) toast(bodyPushText(follow.targets, follow.done), failed);
     else {
       renderBodyPushLine(follow.line, follow.targets, follow.done);
-      if (failed) toastNode.classList.add("error");
+      if (failed && !follow.inline) toastNode.classList.add("error");
     }
     return false;
   });

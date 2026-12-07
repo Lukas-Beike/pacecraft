@@ -38,6 +38,10 @@ With a Garmin SDK login set up, saving, changing or removing a diary meal SHALL 
 - **WHEN** a push fails, Garmin's pause holds, the login cannot write now, or a change is undone
 - **THEN** the meal stays pending and the next Garmin refresh retries it (5 per refresh, 30 days); that refresh also sends the unlinked meals of the last 7 days once.
 
+#### Scenario: Receipt line
+- **WHEN** a meal is saved or removed with a Garmin login set up
+- **THEN** the answer names `remote_garmin` and the receipt shows the weight's Garmin line, followed through `body_push.garmin_meals` until it reads saved or failed and retried.
+
 #### Scenario: Log the app did not write
 - **WHEN** an add's answer was lost and the day holds no single quick add with its time, kcal and name
 - **THEN** nothing is linked and nothing is deleted.

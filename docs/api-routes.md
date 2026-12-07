@@ -2652,7 +2652,8 @@ Response: 200 with `status`, `phase`, `progress` (0 to 100),
 (`active`, `running_operations`), `jobs` (the recent sync jobs) and
 `body_push`: `garmin` (`running` and `pending` ISO days, `outcomes` per
 day) and `wahoo` (`running`, `pending`, last `outcome`) of the body
-value pushes.
+value pushes, and `garmin_meals` (`running` and `pending` diary entry
+ids, `outcomes` per entry) of the diary meals' Garmin pushes (#4802).
 
 Errors: none beyond the common ones.
 

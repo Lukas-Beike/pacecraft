@@ -1283,6 +1283,18 @@ test("a followed body push ends with its outcome, never on an older status, and 
   set(current);
   assert.equal(fns.followBodyPush({ garmin: { running: [], outcomes: { [day]: "pending" }, pending: [day] } }, 1000), false);
   assert.deepEqual(toasts.at(-1), ["Garmin-Sync fehlgeschlagen – wird erneut versucht.", true]);
+  // A diary meal's line follows its entry in the meals' state, in the nutrition status, not the toast (#4802).
+  toastNode.added = undefined;
+  const meal = { ...follow({ garmin: "running" }), day: "entry-1", meal: true, inline: true };
+  set(meal);
+  assert.equal(fns.followBodyPush({ garmin: { running: [], outcomes: { [day]: "sent" }, pending: [] }, garmin_meals: { running: ["entry-1"], outcomes: {}, pending: [] } }, 1000), true);
+  assert.equal(fns.followBodyPush({ garmin_meals: { running: [], outcomes: { "entry-1": "pending" }, pending: ["entry-1"] } }, 1000), false);
+  assert.equal(meal.line.text, "Garmin-Sync fehlgeschlagen – wird erneut versucht.");
+  assert.equal(toastNode.added, undefined);
+  const sent = { ...follow({ garmin: "running" }), day: "entry-2", meal: true, inline: true };
+  set(sent);
+  fns.followBodyPush({ garmin_meals: { running: [], outcomes: { "entry-2": "sent" }, pending: [] } }, 1000);
+  assert.equal(sent.line.text, "✓ In Garmin gespeichert");
 });
 
 const FIT_FUNCTIONS = ["ANALYSIS_PERIODS", "analysisPeriod", "verlaufPeriod", "verlaufHead", "FIT_SOURCE_NAMES", "FIT_COLORS", "deficitDay", "energyKcalRange", "energyKcalSpan", "energyFitSources", "energyFitSigned", "energyFitSpan", "energyFitVerdict", "energyFitDomain", "energyFitMark", "energyFitLane", "energyFitAxis", "energyFitOwnRow", "energyFitLabel", "energyFitSourceRow", "energyFitLegend", "energyFitNoteText", "energyFitScale"];

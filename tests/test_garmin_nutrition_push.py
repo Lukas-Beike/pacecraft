@@ -17,6 +17,7 @@ from backend.sync.executor import GarminJobAdapter
 from backend.sync.garmin_nutrition_push import (
     BACKFILL_KEY,
     GarminNutritionPushService,
+    push_state,
     quick_add,
     summarize_nutrition_push,
 )
@@ -163,6 +164,18 @@ class GarminNutritionPushTests(unittest.TestCase):
         self.assertEqual(link.sync_state, RemoteLinkState.SYNCED)
         self.assertEqual(link.remote_id, "501")
         self.assertEqual(self.counts()["sent"], 1)
+        # The save's receipt names its Garmin state, and the sync status how the
+        # push ended (#4802); a removal's receipt too.
+        self.assertEqual(entry["remote_garmin"], "running")
+        with self.manager.reader() as db:
+            state = push_state(db)
+        self.assertEqual(state["outcomes"][entry["id"]], "sent")
+        self.assertNotIn(entry["id"], state["running"])
+        removed = self.diary.delete_meal(entry["id"])
+        self.assertEqual(removed["remote_garmin"], "running")
+        # Without a Garmin login a receipt names nothing.
+        self.login = False
+        self.assertNotIn("remote_garmin", self.log(description="Brot"))
 
     def test_a_change_replaces_the_log_and_a_removal_deletes_it(self):
         entry = self.log()
