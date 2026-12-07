@@ -193,6 +193,8 @@ class SummaryKeysDiagnosticsTests(unittest.TestCase):
                         "daily_families": {
                             "food_logs": {"empty": 7, "on": "2026-11-20"},
                             "fitness_age": {"empty": 7, "on": "2026-11-10"},
+                            # Read today with an answer: not skipped (Gitar, #4817).
+                            "weight_goal": {"empty": 0, "on": "2026-11-23"},
                             "user_settings": {
                                 "empty": 2,
                                 "on": "2026-11-22",
@@ -232,13 +234,15 @@ class SummaryKeysDiagnosticsTests(unittest.TestCase):
                 "string": {"summary.phase": 1, "summary.cycleStart": 1},
             },
         )
-        # Seven empty days skip a family for a week after its last read.
+        # Seven empty days put a family in the skip (probed weekly, whether or not
+        # its probe is due today); a family read today is not skipped.
         self.assertEqual(
             (families["food_logs"]["stored"], families["food_logs"]["empty_days"]),
             (0, 7),
         )
         self.assertIs(families["food_logs"]["skipped"], True)
-        self.assertIs(families["fitness_age"]["skipped"], False)
+        self.assertIs(families["fitness_age"]["skipped"], True)
+        self.assertIs(families["weight_goal"]["skipped"], False)
         self.assertEqual(families["user_settings"]["empty_days"], 2)
         self.assertEqual(families["user_settings"]["failed"], 3)
         text = json.dumps(self.summary())

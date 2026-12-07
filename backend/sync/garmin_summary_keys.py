@@ -22,7 +22,10 @@ from typing import Any, Final
 from backend.canonical.vocabulary import GARMIN_ID, MetricKind
 from backend.db import canonical_store, garmin_store
 from backend.providers.canonical_plans import current_observation_mapper_versions
-from backend.providers.garmin_daily_families import FAMILY_SECTIONS, family_due
+from backend.providers.garmin_daily_families import (
+    EMPTY_DAYS_BEFORE_SKIP,
+    FAMILY_SECTIONS,
+)
 
 MAX_DEPTH: Final = 4
 MAX_PATHS: Final = 200
@@ -117,9 +120,9 @@ def _keys_by_type(records: list[Mapping[str, Any]]) -> dict[str, dict[str, int]]
     return keys
 
 
-def _family_summaries(db: Any, today: date) -> dict[str, dict[str, Any]]:
-    """Per raw daily family (#4800): stored elements, empty days, whether it is
-    skipped today, and the key tree of its stored answer; never a value or a day."""
+def _family_summaries(db: Any) -> dict[str, dict[str, Any]]:
+    """Per raw daily family (#4800): stored elements, empty days, whether the
+    empty-day rule skips it, and the key tree of its stored answer; never a value or a day."""
     stored = garmin_store.read_sections(db, FAMILY_SECTIONS)
     state = (garmin_store.read_state(db).get("provider_sync") or {}).get(
         "daily_families"
@@ -134,11 +137,14 @@ def _family_summaries(db: Any, today: date) -> dict[str, dict[str, Any]]:
         ]
         entry = state.get(section) if isinstance(state, Mapping) else None
         entry = entry if isinstance(entry, Mapping) else {}
+        empty_days = int(entry.get("empty") or 0)
         summaries[section] = {
             "stored": len(records),
-            "empty_days": int(entry.get("empty") or 0),
+            "empty_days": empty_days,
             "failed": int(entry.get("failed") or 0),
-            "skipped": not family_due(entry, today),
+            # Skipped by the empty-day rule (probed weekly); a family read today
+            # is not skipped.
+            "skipped": empty_days >= EMPTY_DAYS_BEFORE_SKIP,
             "keys": _keys_by_type(records),
         }
     return summaries
@@ -153,7 +159,7 @@ def summarize_summary_keys(db: Any, today: date) -> dict[str, Any]:
     observations of each new kind. Raw hydration rows are not stored: only the
     day summary's own ``hydration`` block is. ``families`` does the same for each
     raw daily family of #4800 over its stored answer, plus its empty-day count, its
-    failed reads in a row and whether the family is skipped today.
+    failed reads in a row and whether the empty-day rule skips it.
     """
     records = _records(db, today)
     return {
@@ -168,5 +174,5 @@ def summarize_summary_keys(db: Any, today: date) -> dict[str, Any]:
         "keys": _keys_by_type(records),
         "hydration_row_stored": False,
         "observations": _observation_counts(db),
-        "families": _family_summaries(db, today),
+        "families": _family_summaries(db),
     }
