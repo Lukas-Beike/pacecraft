@@ -1529,11 +1529,15 @@ def _read_daily_training_days(
     ``daily_training_read`` (the days read and whether a call failed). A client
     that serves neither source (no SDK this run) reads no day, so no day counts.
     """
-    calls = (
-        ("daily_training_status", "get_daily_training_status"),
-        ("training_load_balance", "get_training_four_week_load_balance"),
-    )
-    served = any(callable(getattr(client, method, None)) for _, method in calls)
+    methods = {
+        "daily_training_status": "get_daily_training_status",
+        "training_load_balance": "get_training_four_week_load_balance",
+    }
+    served = {
+        key: fetch
+        for key, method in methods.items()
+        if callable(fetch := getattr(client, method, None))
+    }
     if not days or not served:
         return {}
     done: list[str] = []
@@ -1541,12 +1545,10 @@ def _read_daily_training_days(
     for day in days:
         answers: dict[str, Any] = {}
         try:
-            for key, method in calls:
-                fetch = getattr(client, method, None)
-                if callable(fetch):
-                    answers[key] = external_call(
-                        "garmin", key, partial(fetch, day), {"day": day}
-                    )
+            for key, fetch in served.items():
+                answers[key] = external_call(
+                    "garmin", key, partial(fetch, day), {"day": day}
+                )
         except Exception:  # noqa: BLE001 - the batch ends; the cursor stays.
             failed = True
             break
