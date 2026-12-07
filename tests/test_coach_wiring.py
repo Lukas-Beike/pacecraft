@@ -252,8 +252,6 @@ class CoachProposalBuilderTests(unittest.TestCase):
         kwargs = create.call_args.kwargs
         self.assertNotIn("nutrition_diary_service", kwargs)
         self.assertEqual(kwargs["today"](), "2026-09-26")
-        with patch.object(wiring.time, "time", return_value=42.0):
-            self.assertEqual(kwargs["now"](), 42.0)
 
 
 class CoachPlanningToolBuilderTests(unittest.TestCase):
@@ -453,7 +451,6 @@ class CoachToolDispatchBuilderTests(unittest.TestCase):
             planning.adaptive_apply_service,
             ctx.planning.training_plan,
             history.undo_service,
-            ctx.coach_proposals.creation_service,
             calendar_decisions=ANY,
             mcp_undo=ANY,
         )

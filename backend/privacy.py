@@ -44,13 +44,8 @@ GPS_TRACKS_DELETE_CONFIRMATION_TEXT = "GPS-SPUREN LÖSCHEN"
 PRIVACY_DELETE_SCOPE = (
     (
         "chats",
-        "Chats, Coach-Werkzeug- und Aktionsprotokolle",
-        (
-            "messages",
-            "coach_commands",
-            "coach_plan_artifacts",
-            "coach_action_proposals",
-        ),
+        "Coach-Werkzeug- und Aktionsprotokolle",
+        ("coach_commands", "coach_plan_artifacts"),
     ),
     ("snapshots", "Trainings-Snapshots", ("snapshots",)),
     (

@@ -225,7 +225,6 @@ def build_coach_tool_dispatch(
                 planning_tools.adaptive_apply_service,
                 planning.training_plan,
                 history.undo_service,
-                ctx.coach_proposals.creation_service,
                 calendar_decisions=lambda: ctx.external_calendar.decisions(),
                 mcp_undo=lambda: McpUndoService(
                     ctx.database,

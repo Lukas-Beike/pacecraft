@@ -203,7 +203,6 @@ class DiagnosticReportService:
             ]
 
         counts: dict[str, Any] = {
-            "messages": count("messages"),
             "workout_library": planning_store.library_count(db),
             "competitions": count("competitions"),
             "athlete_checkins": count("athlete_checkins"),

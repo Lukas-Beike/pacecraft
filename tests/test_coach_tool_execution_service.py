@@ -188,7 +188,6 @@ class StructuredToolExecutionTests(unittest.TestCase):
         )
 
         self.assertEqual(result, {"ok": True, "status": "queued"})
-        self.proposal_creation.create_remote_write.assert_not_called()
         name, arguments = self.tool_dispatch.execute.call_args.args
         self.assertEqual(
             (name, arguments, self.tool_dispatch.execute.call_args.kwargs["intent"]),
@@ -198,6 +197,21 @@ class StructuredToolExecutionTests(unittest.TestCase):
                 {"bound": True},
             ),
         )
+
+    def test_an_explicit_garmin_removal_without_a_card_is_refused(self) -> None:
+        # #4404: its chat card is gone; nothing is bound or sent.
+        self.proposal_creation.removes_garmin_workouts.return_value = True
+        action = {"intent": "remote_sync", "request": {"remote_write": True}}
+
+        with self.assertRaises(AppError) as raised:
+            self.execute("push_strength_to_garmin", {"entries": []}, action=action)
+
+        self.assertEqual(
+            (raised.exception.status, raised.exception.reason),
+            (403, "intent_scope_denied"),
+        )
+        self.proposal_creation.prepare_remote_write.assert_not_called()
+        self.tool_dispatch.execute.assert_not_called()
 
     def test_only_the_athletes_own_request_names_a_provider_or_session(self) -> None:
         # #3080: scripted turns; the model's copy of the argument is replaced.

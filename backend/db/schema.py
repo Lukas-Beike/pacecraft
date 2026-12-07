@@ -19,7 +19,7 @@ from backend.canonical.vocabulary import (
     ProviderRecordState,
 )
 
-CURRENT_SCHEMA_VERSION = 34
+CURRENT_SCHEMA_VERSION = 35
 
 # Provider-neutral canonical tables (schema version 6). Only closed lifecycle
 # enums are CHECKed here; they are generated from backend.canonical.vocabulary so
@@ -739,14 +739,6 @@ def _create_schema_statements(db: Any) -> None:
         value TEXT NOT NULL,
         updated_at TEXT NOT NULL
     );
-    CREATE TABLE messages (
-        attachments TEXT NOT NULL DEFAULT '[]',
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
-        content TEXT NOT NULL,
-        client_turn_id TEXT,
-        created_at TEXT NOT NULL
-    );
     CREATE TABLE snapshots (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         payload TEXT NOT NULL,
@@ -897,21 +889,6 @@ def _create_schema_statements(db: Any) -> None:
         status TEXT NOT NULL,
         created_at TEXT NOT NULL,
         applied_at TEXT
-    );
-    CREATE TABLE coach_action_proposals (
-        id TEXT PRIMARY KEY,
-        session_csrf_hash TEXT NOT NULL,
-        action_type TEXT NOT NULL,
-        target_system TEXT NOT NULL,
-        object_ids TEXT NOT NULL,
-        diff TEXT NOT NULL,
-        payload TEXT NOT NULL,
-        payload_hash TEXT NOT NULL,
-        action_token_hash TEXT,
-        status TEXT NOT NULL,
-        expires_at REAL NOT NULL,
-        created_at TEXT NOT NULL,
-        used_at TEXT
     );
     CREATE TABLE change_history (
         id TEXT PRIMARY KEY,

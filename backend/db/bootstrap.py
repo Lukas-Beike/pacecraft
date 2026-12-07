@@ -83,9 +83,6 @@ def initialize_application_database(
     if retention_days > 0:
         bounded_retention_days = max(30, min(retention_days, 3650))
         cutoff = (current_time - timedelta(days=bounded_retention_days)).isoformat()
-        messages_deleted = db.execute(
-            "DELETE FROM messages WHERE created_at < ?", (cutoff,)
-        ).rowcount
         # The newest snapshot is the latest provider state, even when it is old.
         snapshots_deleted = db.execute(
             "DELETE FROM snapshots WHERE created_at < ? "
@@ -114,21 +111,15 @@ def initialize_application_database(
             "(SELECT artifact_id FROM coach_commands WHERE artifact_id IS NOT NULL)",
             (cutoff,),
         ).rowcount
-        proposals_deleted = db.execute(
-            "DELETE FROM coach_action_proposals WHERE expires_at <= ?",
-            (current_time.timestamp(),),
-        ).rowcount
         LOGGER.info(
             "Data retention purge completed",
             extra={
                 "event": "data_retention_purged",
                 "context": {
                     "retention_days": bounded_retention_days,
-                    "messages_deleted": messages_deleted,
                     "snapshots_deleted": snapshots_deleted,
                     "coach_commands_deleted": commands_deleted,
                     "coach_plan_artifacts_deleted": artifacts_deleted,
-                    "coach_action_proposals_deleted": proposals_deleted,
                 },
             },
         )

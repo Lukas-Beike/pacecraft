@@ -12,6 +12,7 @@ from support import dispatch_route
 
 from backend import change_history
 from backend.coach.change_receipts import change_summary
+from backend.db import migrations
 from backend.errors import AppError
 
 _ROUTE = "/api/change-history/undo-turn"
@@ -107,6 +108,47 @@ class CoachTurnUndoTests(ServerTestCase):
         with self.assertRaises(AppError) as repeated:
             self._undo(turn_id)
         self.assertEqual(repeated.exception.status, 409)
+
+    def test_an_in_app_turn_rewritten_by_schema_v35_still_undoes_together(
+        self,
+    ) -> None:
+        # #4404, BR-R1: the upgrade keeps only what undo reads of an in-app
+        # receipt; the conversation text, usage and context go.
+        turn_id = self._coach_turn()
+        with server.database_manager().unit_of_work() as db:
+            stored = json.loads(
+                db.execute(
+                    "SELECT receipt FROM coach_commands WHERE client_turn_id=?",
+                    (turn_id,),
+                ).fetchone()["receipt"]
+            )
+            for step in stored["command_receipts"]:
+                step["request"] = {"summary": "Ändere Profil und Vorlage"}
+                step["result"]["refreshed_athlete_context"] = {"profile": {}}
+            stored |= {"status": "completed", "message": "Antwort", "usage": {"n": 1}}
+            db.execute(
+                "UPDATE coach_commands SET receipt=?, conversation_id='conv_1' "
+                "WHERE client_turn_id=?",
+                (json.dumps(stored), turn_id),
+            )
+            migrations._v35_rows(db)
+            receipt = json.loads(
+                db.execute(
+                    "SELECT receipt FROM coach_commands WHERE client_turn_id=?",
+                    (turn_id,),
+                ).fetchone()["receipt"]
+            )
+        self.assertEqual(set(receipt), {"status", "change_summary", "command_receipts"})
+        self.assertEqual(
+            [set(step) for step in receipt["command_receipts"]],
+            [{"tool", "changes", "result"}] * 2,
+        )
+
+        result = self._undo(turn_id)
+
+        self.assertEqual(result["status"], "undone")
+        self.assertEqual(server.ATHLETE_DATA.profile().get()["name"], "Ada")
+        self.assertFalse(self._library())
 
     def test_a_record_changed_after_the_turn_aborts_the_whole_undo(self) -> None:
         turn_id = self._coach_turn()

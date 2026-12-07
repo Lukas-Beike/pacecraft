@@ -314,12 +314,12 @@
 - **Accessible Keyboard Shortcuts**: Desktop navigation supporting Esc for modal dismissal and ARIA live announcements.
 
 ## Privacy, Security & Data Management
-- **SQLCipher AES-256 Encryption**: Complete encryption of all athlete data, metrics, database-stored provider credentials (API keys and secrets entered in the UI), provider tokens (Wahoo and Garmin), chat history, and attachments at rest using `APP_PASSWORD`. Only a legacy Garmin token file, if one still exists, is plaintext and not covered; see [setup](setup.md#garmin-authentication--mfa-setup).
+- **SQLCipher AES-256 Encryption**: Complete encryption of all athlete data, metrics, database-stored provider credentials (API keys and secrets entered in the UI), and provider tokens (Wahoo and Garmin) at rest using `APP_PASSWORD`. Only a legacy Garmin token file, if one still exists, is plaintext and not covered; see [setup](setup.md#garmin-authentication--mfa-setup).
 - **Database Key Placement**: Keep `APP_PASSWORD` in the container environment or the project-root `.env`. If it is found in `DATA_DIR/.env`, beside the encrypted database, startup logs a warning (never the value), because a copy of the data directory would then include its key.
 - **Strict Session Security**: High-security session cookies hardened with `HttpOnly`, `SameSite=Strict`, and optional `Secure` flags.
 - **Bounded HTTP Input**: At most 32 active handlers, with a 20-second limit for the request headers and a separate 20-second limit for each 1 MiB piece of a request body, so a slow but steady upload is not cut off. Login admission is checked before reading its body; these input limits do not shorten Coach responses or SSE streams.
 - **Zero Third-Party Trackers**: Self-hosted architecture containing zero tracking scripts, third-party analytics, external CDNs, or telemetry reporting.
-- **Comprehensive Privacy Export**: Single-click export producing a complete, unencrypted ZIP archive of JSON and JSON Lines files of all profile records, workouts, metrics, and chat history.
+- **Comprehensive Privacy Export**: Single-click export producing a complete, unencrypted ZIP archive of JSON and JSON Lines files of all profile records, workouts and metrics.
 - **Confirmed Local Data Purge**: Irreversible deletion of all local athlete data, including stored provider credentials and Garmin tokens, guarded by an explicit typed confirmation phrase (`LOKALE DATEN LÖSCHEN`). The Garmin account and Intervals.icu/Wahoo accounts themselves are not changed, but the app's Wahoo grant is revoked at Wahoo first (best effort; a failure is reported and does not stop the purge).
 - **Zero-Downtime Maintenance Mode**: Process-level maintenance gate that prevents concurrent writes and ensures transaction safety during database restoration.
 - **Pre-Restore Rollback Copies**: Automated creation of a safety copy of the existing database before executing any database restore or replacement.

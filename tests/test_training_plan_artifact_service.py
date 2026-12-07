@@ -384,9 +384,8 @@ class TrainingPlanArtifactServiceTests(unittest.TestCase):
 
     # The athlete's approval of a draft by its status alone, whoever staged it (#4645).
 
-    def test_lists_a_draft_staged_over_mcp_without_a_message_row(self) -> None:
+    def test_lists_a_draft_staged_over_mcp(self) -> None:
         self.stage(conversation_id="mcp:credential-1")
-        self.assertEqual(self.count("messages"), 0)
 
         drafts = self.service.drafts()
 
@@ -517,6 +516,27 @@ class TrainingPlanArtifactServiceTests(unittest.TestCase):
         replay = self.service.approve(ARTIFACT_ID)
         self.assertEqual(replay["status"], "already_applied")
         self.assertEqual(self.count("training_plans"), 1)
+
+    def test_approve_commits_an_in_app_draft_whose_conversation_schema_v35_cleared(
+        self,
+    ) -> None:
+        # #4404: the upgrade sets an in-app draft's conversation id to NULL;
+        # its card still lists it and "Übernehmen" still commits it.
+        self.stage()
+        with self.database_manager.unit_of_work() as db:
+            db.execute("UPDATE coach_plan_artifacts SET conversation_id = NULL")
+
+        self.assertEqual(
+            [draft["id"] for draft in self.service.drafts()], [ARTIFACT_ID]
+        )
+        result = self.service.approve(ARTIFACT_ID)
+
+        self.assertEqual(result["status"], "committed")
+        self.assertEqual(self.count("planned_units"), 1)
+        self.assertEqual(
+            self.row("SELECT conversation_id, status FROM coach_plan_artifacts"),
+            {"conversation_id": None, "status": "committed"},
+        )
 
     def test_approve_refuses_a_stale_draft_and_keeps_it_open(self) -> None:
         self.stage()

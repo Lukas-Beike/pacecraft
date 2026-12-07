@@ -5,7 +5,7 @@ and frozen as a test fixture. Older databases and backups are rejected unchanged
 them with release 2.0.5 first. The baseline keeps its frozen fixture in
 tests/fixtures and its digest in backend.db.schema_history; each later schema
 adds one upgrade step here, so the baseline reaches the current schema.
-Released later schemas (v27 to v33) keep only their digests and enter the
+Released later schemas (v27 to v34) keep only their digests and enter the
 chain there.
 """
 
@@ -35,6 +35,7 @@ from backend.db.schema_history import (
     SHAPE_SCHEMA_V31,
     SHAPE_SCHEMA_V32,
     SHAPE_SCHEMA_V33,
+    SHAPE_SCHEMA_V34,
     released_shape,
 )
 from backend.errors import SchemaRefusedError
@@ -508,6 +509,154 @@ def _feedback_feel(db: Any) -> None:
     execute_ddl(db, _V34_FEEDBACK_FEEL_DDL)
 
 
+_V35_CREDENTIAL_FIELDS: Final = (
+    "openai_api_key",
+    "openai_base_url",
+    "anthropic_api_key",
+    "anthropic_base_url",
+)
+_V35_CAPTURE_SERVICES: Final = frozenset(
+    {"openai", "anthropic", "openai-check", "anthropic-check"}
+)
+# What the turn undo, the retention purge and the change list read of an
+# in-app receipt; everything else is conversation text or provider state.
+_V35_RECEIPT_FIELDS: Final = ("status", "change_summary")
+_V35_STEP_FIELDS: Final = ("tool", "changes", "record_ids", "snapshot")
+_V35_RESULT_FIELDS: Final = ("ok", "status")
+
+
+def _v35_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _v35_loaded(text: Any) -> Any:
+    try:
+        return json.loads(text)
+    except TypeError, ValueError:
+        return None
+
+
+def _v35_step(step: dict[str, Any]) -> dict[str, Any]:
+    kept: dict[str, Any] = {key: step[key] for key in _V35_STEP_FIELDS if key in step}
+    result = step.get("result")
+    if isinstance(result, dict):
+        kept["result"] = {
+            key: result[key] for key in _V35_RESULT_FIELDS if key in result
+        }
+    return kept
+
+
+def _v35_receipt(text: Any) -> str:
+    """An in-app receipt by allowlist; one that is no JSON object keeps nothing."""
+    receipt = _v35_loaded(text)
+    receipt = receipt if isinstance(receipt, dict) else {}
+    kept: dict[str, Any] = {
+        key: receipt[key] for key in _V35_RECEIPT_FIELDS if key in receipt
+    }
+    steps = receipt.get("command_receipts")
+    if isinstance(steps, list):
+        kept["command_receipts"] = [
+            _v35_step(step) for step in steps if isinstance(step, dict)
+        ]
+    return _v35_json(kept)
+
+
+def _v35_kv_value(db: Any, key: str) -> Any:
+    row = db.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+    return None if row is None else _v35_loaded(row["value"])
+
+
+def _v35_credentials(db: Any) -> None:
+    """Drop the model fields; the rest is written as ``provider_credentials`` writes it."""
+    stored = _v35_kv_value(db, "provider_credentials")
+    if not isinstance(stored, dict) or not set(_V35_CREDENTIAL_FIELDS) & set(stored):
+        return
+    kept = {k: v for k, v in stored.items() if k not in _V35_CREDENTIAL_FIELDS}
+    if not kept:
+        db.execute("DELETE FROM kv WHERE key = 'provider_credentials'")
+        return
+    db.execute(
+        "UPDATE kv SET value = ? WHERE key = 'provider_credentials'",
+        (json.dumps(kept, separators=(",", ":"), sort_keys=True),),
+    )
+
+
+def _v35_model_capture(entry: Any) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    event, details = entry.get("event"), entry.get("details")
+    return (isinstance(event, str) and event.startswith(("openai_", "anthropic_"))) or (
+        isinstance(details, dict) and details.get("service") in _V35_CAPTURE_SERVICES
+    )
+
+
+def _v35_captures(db: Any) -> None:
+    """Drop the captured model requests; every other entry stays in order."""
+    entries = _v35_kv_value(db, "diagnostic_capture_entries")
+    if not isinstance(entries, list):
+        return
+    kept = [entry for entry in entries if not _v35_model_capture(entry)]
+    if len(kept) != len(entries):
+        db.execute(
+            "UPDATE kv SET value = ? WHERE key = 'diagnostic_capture_entries'",
+            (_v35_json(kept),),
+        )
+
+
+def _retire_coach_conversations(db: Any) -> None:
+    """Schema v35: the retired in-app Coach's conversations go (#4404, BR-R1).
+
+    Messages with their attachments, the chat cards, the provider state and
+    usage, the model credential fields, the captured model requests and the
+    conversation text of in-app receipts are deleted; each in-app receipt keeps
+    its change list for undo. A conversation id that does not start with
+    ``mcp:`` becomes NULL. MCP turns (``mcp:`` ids) stay byte-identical.
+    """
+    db.execute("DROP TABLE messages")
+    db.execute("DROP TABLE coach_action_proposals")
+    _v35_rows(db)
+
+
+def _v35_rows(db: Any) -> None:
+    """The v35 step's rewrite of the rows that stay (key/value, receipts, drafts)."""
+    # The provider state, model selection, usage and automatic turns, each key
+    # by its exact name, never by a pattern.
+    db.execute(
+        "DELETE FROM kv WHERE key IN ("
+        "'openai_conversation_id', 'chat_generation', 'last_chat_reset_at', "
+        "'coach_pending_request', 'last_coach_ai_provider', "
+        "'morning_checkin_date', 'morning_checkin_status', "
+        "'openai_status', 'anthropic_status', 'openai_usage', 'anthropic_usage', "
+        "'openai_rate_limits', 'claude_models', "
+        "'selected_model_openai', 'selected_model_planning', "
+        "'selected_model_nutrition', 'selected_thinking_level', "
+        "'selected_thinking_level_planning', 'selected_thinking_level_nutrition', "
+        "'selected_service_tier', 'coach_automatic_turns', "
+        "'coach_automatic_sessions', 'coach_automatic_turn_counts', "
+        "'morning_checkin_running', 'morning_checkin_attempted', "
+        "'morning_checkin_attempted_at', 'morning_checkin_error', "
+        "'morning_checkin_attempt_count', 'selected_model', 'selected_ai_provider')"
+    )
+    _v35_credentials(db)
+    commands = db.execute(
+        "SELECT id, receipt FROM coach_commands WHERE client_turn_id IS NULL "
+        "OR substr(client_turn_id, 1, 4) <> 'mcp:'"
+    ).fetchall()
+    for command in commands:
+        receipt = command["receipt"]
+        db.execute(
+            "UPDATE coach_commands SET receipt = ?, conversation_id = NULL WHERE id = ?",
+            (None if receipt is None else _v35_receipt(receipt), command["id"]),
+        )
+    db.execute(
+        "UPDATE coach_plan_artifacts SET conversation_id = NULL "
+        "WHERE conversation_id IS NOT NULL AND substr(conversation_id, 1, 4) <> 'mcp:'"
+    )
+    # The MCP undo copies (``mcp_snapshot:*``) stay as they are: an MCP receipt
+    # keeps the hash of its copy, so a rewrite would break that turn's undo.
+    _v35_captures(db)
+
+
 # Released shape -> (next shape, step).
 UPGRADE_STEPS: Final[Mapping[str, tuple[str, Callable[[Any], None]]]] = {
     SHAPE_SCHEMA_V26: (SHAPE_SCHEMA_V27, _canonical_products),
@@ -517,5 +666,6 @@ UPGRADE_STEPS: Final[Mapping[str, tuple[str, Callable[[Any], None]]]] = {
     SHAPE_SCHEMA_V30: (SHAPE_SCHEMA_V31, _device_workout),
     SHAPE_SCHEMA_V31: (SHAPE_SCHEMA_V32, _session_fuelling),
     SHAPE_SCHEMA_V32: (SHAPE_SCHEMA_V33, _product_sizes),
-    SHAPE_SCHEMA_V33: (SHAPE_CURRENT, _feedback_feel),
+    SHAPE_SCHEMA_V33: (SHAPE_SCHEMA_V34, _feedback_feel),
+    SHAPE_SCHEMA_V34: (SHAPE_CURRENT, _retire_coach_conversations),
 }

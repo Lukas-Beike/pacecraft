@@ -755,15 +755,16 @@ class BackendLayerContractTests(unittest.TestCase):
             r"(?i:planned_units|workout_library)",
             {"backend/db/planning_store.py", "backend/db/schema.py"},
         )
-        # ChatRepository and StateVersionRepository keep their message reads and
-        # writes; the retention purge stays with the startup invariants.
+        # The retention purge stays with the startup invariants; the v35 step
+        # rewrites the in-app receipts and drops ``messages`` (#4404), which no
+        # other statement names any more.
         self._assert_only_in(
-            r"(?i:coach_commands)|messages",
+            r"(?i:coach_commands|coach_action_proposals)|messages",
             {
                 "backend/db/coach_store.py",
-                "backend/db/repositories.py",
                 "backend/db/bootstrap.py",
                 "backend/db/schema.py",
+                "backend/db/migrations.py",
             },
         )
         # #2120: the sync domain owns its job tables. The export keeps its column

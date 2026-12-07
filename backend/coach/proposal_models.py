@@ -24,9 +24,6 @@ LOCAL_COACH_WRITE_TOOLS = frozenset(
 )
 
 
-COACH_ACTION_TTL_SECONDS = 600
-
-
 def _preview_nutrient(value: Any) -> str:
     return str(value) if value is not None else "unbekannt"
 
@@ -45,24 +42,3 @@ def coach_action_hash(payload: Any) -> str:
         default=str,
     )
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
-
-
-def coach_action_view(row: dict[str, Any]) -> dict[str, Any]:
-    """Expose proposal metadata without returning its private action payload."""
-    return {
-        "id": row["id"],
-        "action_type": row["action_type"],
-        "target_system": row["target_system"],
-        "object_ids": json.loads(row["object_ids"]),
-        "diff": json.loads(row["diff"]),
-        "payload_hash": row["payload_hash"],
-        "expires_at": row["expires_at"],
-        "status": row["status"],
-    }
-
-
-def prune_expired_coach_proposals(db: Any, now: float) -> int:
-    """Delete expired authorization artifacts, leaving durable plan drafts alone."""
-    return db.execute(
-        "DELETE FROM coach_action_proposals WHERE expires_at<=?", (now,)
-    ).rowcount

@@ -89,7 +89,7 @@ class CoachToolDispatchService:
             if sync_result is not None:
                 return sync_result
         planning_result = self._planning_actions.execute(
-            name, arguments, intent, client_turn_id, session_csrf_hash
+            name, arguments, intent, session_csrf_hash
         )
         if planning_result is not None:
             return planning_result

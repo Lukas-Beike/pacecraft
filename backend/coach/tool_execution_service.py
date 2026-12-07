@@ -28,6 +28,7 @@ from backend.coach.tool_specs import (
 )
 from backend.coach.training_patch import CoachTrainingPatchService
 from backend.db.manager import DatabaseManager
+from backend.errors import AppError
 from backend.planning.plan_guard_service import (
     PLAN_FINDINGS_ARGUMENT,
     PlanGuardService,
@@ -151,15 +152,17 @@ class CoachStructuredToolExecutionService:
                     "client_turn_id": client_turn_id,
                     "session_csrf_hash": session_csrf_hash,
                 }
-                # The athlete's named sync is the approval (#2342); only an
-                # explicit Garmin removal, or a retry of one, still asks on a card.
+                # The athlete's named sync is the approval (#2342); an explicit
+                # Garmin removal outside a full MCP credential's sync had a card,
+                # which no longer exists (#4404), so it is refused.
                 if self._proposal_creation.removes_garmin_workouts(
                     name, arguments, action
                 ):
-                    proposal = self._proposal_creation.create_remote_write(
-                        name, arguments, action, **binding
+                    raise AppError(
+                        403,
+                        "Garmin-Workouts in der Pacecraft-App entfernen.",
+                        reason="intent_scope_denied",
                     )
-                    return {**proposal, "ok": True, "status": "approval_required"}
                 prepared = self._proposal_creation.prepare_remote_write(
                     name, arguments, action, **binding, card=False
                 )

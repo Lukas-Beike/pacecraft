@@ -123,10 +123,8 @@ EXPORTED_TABLE_MEMBERS: dict[str, tuple[str, ...]] = {
     "competitions": ("competitions.jsonl",),
     "competition_sync_tombstones": ("competition_sync_tombstones.jsonl",),
     "remote_links": ("remote_links.jsonl",),
-    "messages": ("messages.jsonl",),
     "coach_plan_artifacts": ("coach_plan_artifacts.jsonl",),
     "coach_commands": ("coach_commands.jsonl",),
-    "coach_action_proposals": ("coach_action_proposals.jsonl",),
     "snapshots": ("snapshots.jsonl",),
     "workout_library": ("workout_library.jsonl",),
     "planned_units": ("planned_units.jsonl",),
@@ -158,14 +156,9 @@ EXPORT_EXCLUDED_TABLES: dict[str, str] = {
 # an explicitly selected table fails the guard until it is exported or listed.
 EXPORT_COLUMNS_NOT_EXPORTED: dict[str, dict[str, str]] = {
     "competition_sync_tombstones": {"id": "surrogate key"},
-    "messages": {"id": "surrogate key", "client_turn_id": "idempotency key"},
     "activity_stream_channels": {
         "detail_kind": "constant for stream channels",
         "data": "exported decoded as values",
-    },
-    "coach_action_proposals": {
-        "session_csrf_hash": "credential hash binding the proposal to a session",
-        "action_token_hash": "credential hash of the one-use action token",
     },
     "provider_records": {"observed_on": "index copy of a day inside the payload"},
     "kv": {"updated_at": "bookkeeping"},
@@ -187,6 +180,7 @@ EXPORT_FORMAT_FOR_SCHEMA = {
     32: 22,
     33: 23,
     34: 24,
+    35: 25,
 }
 
 # Key/value families (exact key or prefix ending in ":") and what the privacy
@@ -469,14 +463,6 @@ class DataKindFixture(unittest.TestCase):
             "('race-1', 'Synthetic Race', '2026-10-10', 'run', 'A', '10 km', '', '', '', ?, ?)",
             (STAMP, STAMP),
         )
-        self.db.execute(
-            "INSERT INTO coach_action_proposals(id, session_csrf_hash, action_type, "
-            "target_system, object_ids, diff, payload, payload_hash, action_token_hash, "
-            "status, expires_at, created_at) VALUES ('prop-1', 'synthetic-session-hash', "
-            "'local_coach_write', 'local', '[]', '{}', '{}', 'payload-hash', "
-            "'synthetic-token-hash', 'ready', 1.0, ?)",
-            (STAMP,),
-        )
         self.db.commit()
 
     def _seed_everything(self) -> None:
@@ -649,13 +635,7 @@ class CoverageGuardTests(DataKindFixture):
                 )
                 self.assertEqual(keys & allowed, set(), "a listed column is exported")
             checked.add(table)
-        self.assertLessEqual(
-            {"snapshots", "workout_library", "competitions", "coach_action_proposals"},
-            checked,
-        )
-        exported = b"".join(archive.read(name) for name in archive.namelist())
-        self.assertNotIn(b"synthetic-session-hash", exported)
-        self.assertNotIn(b"synthetic-token-hash", exported)
+        self.assertLessEqual({"snapshots", "workout_library", "competitions"}, checked)
 
     def test_explicit_export_columns_cover_every_column_but_the_listed_ones(self):
         source = _export_source()
@@ -685,7 +665,6 @@ class CoverageGuardTests(DataKindFixture):
                 "observations",
                 "activity_records",
                 "provider_sync_cursors",
-                "messages",
                 "coach_commands",
                 "planned_units",
                 "workout_library",

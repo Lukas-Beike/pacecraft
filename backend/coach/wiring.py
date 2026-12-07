@@ -8,8 +8,6 @@ applies without a restart. A service that another Coach service needs later
 
 from __future__ import annotations
 
-import time
-import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -38,7 +36,6 @@ from backend.performance.canonical_inputs import CanonicalPerformanceSource
 from backend.performance.wiring import threshold_estimates_reader
 from backend.planning.compact_activities import ActivitySummarySource
 from backend.planning.wiring import PlanGuardServices
-from backend.runtime import clock as runtime_clock
 
 
 @dataclass(frozen=True)
@@ -278,18 +275,8 @@ def build_coach_read_tools(
 def build_coach_proposals(ctx: AppContext) -> CoachProposalServices:
     """Fresh proposal-creation services."""
     local_date = athlete_today(ctx)
-    utc_now = runtime_clock.utc_now
-
-    def now() -> float:
-        return time.time()
 
     def creation_service() -> CoachProposalCreationService:
-        return CoachProposalCreationService(
-            ctx.database(),
-            now=now,
-            utc_now=utc_now,
-            uuid_factory=uuid.uuid4,
-            today=local_date,
-        )
+        return CoachProposalCreationService(ctx.database(), today=local_date)
 
     return CoachProposalServices(creation_service)
