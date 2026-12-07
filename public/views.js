@@ -145,7 +145,7 @@ function profileSleepTarget(hours) {
 function profileWakeTime(bedtime, hours) {
   const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(bedtime || ""));
   const target = Number(hours);
-  if (!match || !(target > 0)) return "";
+  if (!match || !Number.isFinite(target) || target <= 0) return "";
   const minutes = (Number(match[1]) * 60 + Number(match[2]) + Math.round(target * 60)) % 1440;
   return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }

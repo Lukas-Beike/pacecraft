@@ -2277,7 +2277,7 @@ function followedGarmin(follow, pushes) {
 
 // Days the athlete set differently in Garmin keep their sleep times (#4802); "" otherwise.
 function keptDaysNote(days, state) {
-  if (!(days > 0) || state !== "done") return "";
+  if (state !== "done" || !Number.isFinite(days) || days <= 0) return "";
   return `${days} ${days === 1 ? "Tag behält" : "Tage behalten"} eigene Zeiten`;
 }
 
