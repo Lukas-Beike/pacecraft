@@ -172,7 +172,7 @@ class GarminIllnessPushService:
             self._settle(day, held, wanted)
             return UNCHANGED
         if self._paused():
-            self._count("failed", retry)
+            # No write was tried: not a failure; the day waits for the refresh.
             return PENDING
         try:
             with self._sdk_session() as sdk:
