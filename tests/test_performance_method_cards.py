@@ -356,7 +356,7 @@ METHOD_NUMBER_PINS = {
     "backend/performance/session_metrics.py": (5, "57491cb2710b5ca7"),
     "backend/performance/session_rpe_load.py": (2, "7e3368a32fa787cc"),
     "backend/performance/smoothed_load.py": (2, "aac35004aec8956b"),
-    "backend/planning/race_caffeine.py": (1, "a1510fcc787d47a8"),
+    "backend/planning/race_caffeine.py": (1, "41140342f062320d"),
     "backend/planning/race_plan.py": (1, "5c7d87b6d937b018"),
     "backend/sync/activity_routes.py": (1, "301570f9ec84277f"),
     "backend/weather/activity_weather_store.py": (2, "50ba7552149ae3ae"),
