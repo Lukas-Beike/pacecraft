@@ -4177,7 +4177,7 @@ function raceReadinessDetails(readiness, competition, reload, open) {
     ...(plan.pacing ? racePlanPacing(plan.pacing) : []),
     ...(plan.carbohydrates ? racePlanCarbohydrates(plan.carbohydrates, competition) : []),
     ...racePlanCaffeine(plan.caffeine, competition, reload),
-    ...(readiness.race_weather ? racePlanWeather(readiness.race_weather) : []),
+    ...(readiness.race_weather && readiness.race_weather.status !== "unavailable" ? racePlanWeather(readiness.race_weather) : []),
   ];
   return parts.length ? [h("details", { className: "race-plan-more", open }, h("summary", null, "Details"), ...parts)] : [];
 }

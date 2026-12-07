@@ -375,6 +375,8 @@ test("race readiness details show the race-day weather without a course profile"
   assert.equal(details.length, 1);
   assert.match(details[0].textContent, /Wetter/);
   assert.equal(rendered.raceReadinessDetails({ race_plan: {} }, { event_date: "2026-12-20" }).length, 0);
+  // An unavailable forecast alone does not make a card appear.
+  assert.equal(rendered.raceReadinessDetails({ race_plan: {}, race_weather: { status: "unavailable" } }, { event_date: "2026-12-20" }).length, 0);
 });
 
 test("race readiness shows one row per available part, never a blended prediction", () => {
