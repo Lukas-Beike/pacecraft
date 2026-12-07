@@ -63,6 +63,16 @@ RETRY_DAYS: Final = 30
 BACKFILL_DAYS: Final = 7
 BACKFILL_KEY: Final = "garmin_nutrition_backfill_done"
 COUNTS_KEY: Final = "garmin_nutrition_push_counts"
+FAIL_REASONS: Final = (
+    "not_ready",
+    "busy",
+    "paused",
+    "session",
+    "write",
+    "unlinked",
+)
+# The fixed codes of a write session that could not start (counted by name only).
+SESSION_CODES: Final = frozenset({"garmin_busy", "garmin_sdk_required"})
 SENT, REMOVED, UNCHANGED, PENDING, NOT_SENDABLE, OFF = (
     "sent",
     "removed",
@@ -327,10 +337,12 @@ class GarminNutritionPushService:
         try:
             if not self._write_ready():
                 return (
-                    PENDING if self._mark_pending(entry_id, linked_only=True) else OFF
+                    PENDING
+                    if self._mark_pending(entry_id, "not_ready", linked_only=True)
+                    else OFF
                 )
             if not GARMIN_WRITE_LOCK.acquire(timeout=_LOCK_WAIT_S):
-                self._mark_pending(entry_id)
+                self._mark_pending(entry_id, "busy")
                 return PENDING
             try:
                 return self._push(entry_id, retry)
@@ -418,15 +430,34 @@ class GarminNutritionPushService:
                 self._store(entry_id, known, done=True)
             return kept
         if self._paused():
-            self._store(entry_id, known, done=False, outcome="failed", retry=retry)
+            self._store(
+                entry_id,
+                known,
+                done=False,
+                outcome="failed",
+                retry=retry,
+                reason="paused",
+            )
             return PENDING
+        reason = "session"
         try:
             with self._sdk_session() as sdk:
+                reason = "write"
                 self._apply(sdk, entry_id, known, wanted)
         except Exception as error:  # noqa: BLE001 - provider boundary, text never kept
-            if not isinstance(error, _Unlinked):
+            if isinstance(error, _Unlinked):
+                reason = "unlinked"
+            else:
                 self._record(error)
-            self._store(entry_id, known, done=False, outcome="failed", retry=retry)
+            self._store(
+                entry_id,
+                known,
+                done=False,
+                outcome="failed",
+                retry=retry,
+                reason=reason,
+                error=error,
+            )
             return PENDING
         self._record(None)
         outcome = SENT if wanted else REMOVED
@@ -505,12 +536,16 @@ class GarminNutritionPushService:
     def _record(self, error: BaseException | None) -> None:
         record_write(self._sync_state, CAPABILITY_SOURCE, error, "nutrition")
 
-    def _mark_pending(self, entry_id: str, *, linked_only: bool = False) -> bool:
+    def _mark_pending(
+        self, entry_id: str, reason: str, *, linked_only: bool = False
+    ) -> bool:
         with self._database_manager.reader() as db:
             link = self._links.get(db, KIND, entry_id, GARMIN)
         if linked_only and link is None:
             return False
-        self._store(entry_id, _Known.of(link), done=False, outcome="failed")
+        self._store(
+            entry_id, _Known.of(link), done=False, outcome="failed", reason=reason
+        )
         return True
 
     def _store(
@@ -521,8 +556,11 @@ class GarminNutritionPushService:
         done: bool = False,
         outcome: str | None = None,
         retry: bool = False,
+        reason: str | None = None,
+        error: BaseException | None = None,
     ) -> None:
-        """Store the entry's link (and count a final outcome) in one transaction;
+        """Store the entry's link (and count a final outcome, a failure with its
+        reason: not_ready, busy, paused, session or write, #4831) in one transaction;
         a finished entry without a linked or sending log has no link."""
         settled = done and known.sending is None
         with self._database_manager.unit_of_work() as db:
@@ -544,9 +582,26 @@ class GarminNutritionPushService:
                 )
             if outcome is not None:
                 counts = _counts(self._key_values, db)
-                for name in (outcome, *(["retried"] if retry else [])):
+                for name in _count_names(outcome, reason, error, retry):
                     counts[name] = int(counts.get(name) or 0) + 1
                 self._key_values.set(db, COUNTS_KEY, json.dumps(counts, sort_keys=True))
+
+
+def _count_names(
+    outcome: str, reason: str | None, error: BaseException | None, retry: bool
+) -> list[str]:
+    """The counters one final outcome raises; an error counts by class name only."""
+    names = [outcome]
+    if reason:
+        names.append(f"{outcome}_{reason}")
+    if error:
+        names.append(f"error_{type(error).__name__[:40]}")
+        code = getattr(error, "reason", None)
+        if code in SESSION_CODES:
+            names.append(f"error_{code}")
+    if retry:
+        names.append("retried")
+    return names
 
 
 def _grams(value: Any) -> float | None:
@@ -708,9 +763,20 @@ def summarize_nutrition_push(db: Any) -> dict[str, Any]:
     counts = _counts(key_values, db)
     links = RemoteLinkRepository().list_for_provider(db, GARMIN, KIND)
     pending = [link for link in links if link.sync_state is RemoteLinkState.PENDING]
-    names = ("sent", "removed", "failed", "retried")
+    names = (
+        "sent",
+        "removed",
+        "failed",
+        *(f"failed_{reason}" for reason in FAIL_REASONS),
+        "retried",
+    )
     return {
         **{name: int(counts.get(name) or 0) for name in names},
+        **{
+            name: int(count or 0)
+            for name, count in sorted(counts.items())
+            if name.startswith("error_")
+        },
         "linked_entries": len(links) - len(pending),
         "pending_entries": len(pending),
         "backfill_done": bool(key_values.get(db, BACKFILL_KEY)),

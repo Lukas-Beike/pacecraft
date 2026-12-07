@@ -239,6 +239,10 @@ class GarminNutritionPushTests(unittest.TestCase):
         self.ready = False
         entry = self.log()
         self.assertEqual(self.link(entry["id"]).sync_state, RemoteLinkState.PENDING)
+        # The failure count names why (#4831): the write gate, not Garmin.
+        self.assertEqual(
+            (self.counts()["failed"], self.counts()["failed_not_ready"]), (1, 1)
+        )
         # Its receipt line ends pending (retried), never blank (Gitar).
         with self.manager.reader() as db:
             self.assertEqual(
@@ -248,6 +252,9 @@ class GarminNutritionPushTests(unittest.TestCase):
         self.sdk.fail = _limited()
         second = self.log(description="Reis")
         self.assertEqual(self.link(second["id"]).sync_state, RemoteLinkState.PENDING)
+        self.assertEqual(self.counts()["failed_write"], 1)
+        # The class of the failure is counted, never its text.
+        self.assertEqual(self.counts()["error_Exception"], 1)
         self.sdk.fail = None
         # The pause holds: the refresh writes nothing.
         self.assertEqual(self.push.retry_pending(), 0)

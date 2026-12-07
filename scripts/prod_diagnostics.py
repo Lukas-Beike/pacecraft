@@ -356,8 +356,8 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     ),
     # The diary meals mirrored to Garmin's food log, counts only (#4802).
     "garmin_nutrition_push": re.compile(
-        r"status|sent|removed|failed|retried|linked_entries|pending_entries"
-        r"|backfill_done"
+        r"status|sent|removed|failed|failed_[a-z_]+|error_[A-Za-z0-9_]+|retried|linked_entries"
+        r"|pending_entries|backfill_done"
     ),
     # The check-in illness logged in Garmin's lifestyle log, counts only (#4802).
     "garmin_illness_push": re.compile(
