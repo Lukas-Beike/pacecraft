@@ -133,6 +133,8 @@ def normalized_doses(doses: Any, weight_kg: float) -> list[dict[str, Any]]:
             or not _whole(minutes)
             or mg <= 0
             or abs(minutes) > _MAX_MINUTES
+            # A pre-start dose is at or before the start, a late one after it.
+            or (minutes > 0) != (item["kind"] == "late")
         ):
             raise AppError(400, "Eine Koffeingabe ist ungültig.")
         result.append(_dose(item["kind"], mg, minutes))

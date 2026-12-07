@@ -328,7 +328,7 @@ class RaceCaffeineServiceTests(unittest.TestCase):
     def test_malformed_doses_a_missing_weight_and_an_unknown_race_are_refused(self):
         for doses in (None, [], [pre(100), late(50), pre(10)], [pre(100), pre(50)],
                       [{"kind": "x", "mg": 100, "minutes_from_start": 0}],
-                      [pre(0)], [pre(-5)], [pre(True)], [pre("100")], [pre(100, 99999)], ["pre"]):  # fmt: skip
+                      [pre(0)], [pre(-5)], [pre(True)], [pre("100")], [pre(100, 99999)], ["pre"], [pre(100, 140)], [late(50, -10)]):  # fmt: skip
             with self.subTest(doses=doses), self.assertRaises(AppError) as refused:
                 self.service.save(self.competition_id, doses)
             self.assertEqual(400, refused.exception.status)
