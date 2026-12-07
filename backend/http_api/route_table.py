@@ -53,6 +53,7 @@ HEAVY_READ_ROUTES = frozenset(
         "/api/analysis/trends",
         "/api/analysis/week-review",
         "/api/body/energy",
+        "/api/competitions/{id}/readiness",
         "/api/performance",
         "/api/thresholds/estimates",
     }

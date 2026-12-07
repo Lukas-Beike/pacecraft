@@ -26,7 +26,7 @@ from backend.errors import INTERNAL_SERVER_ERROR, AppError
 from backend.http_api.activity_route_post import ActivityRoutePostRoutes
 from backend.http_api.adaptive_replan_post import AdaptiveReplanPostRoutes
 from backend.http_api.analysis import AnalysisRoutes
-from backend.http_api.athlete_get import AthleteGetRoutes
+from backend.http_api.athlete_get import AthleteGetRoutes, RaceReadinessGetRoutes
 from backend.http_api.athlete_put import AthletePutRoutes
 from backend.http_api.auth_post import AuthPostRoutes
 from backend.http_api.bootstrap_state import (
@@ -377,6 +377,21 @@ def _race_results_read(
     )
 
 
+def _context_packs(ctx: Any) -> McpContextPacks:
+    """The context packs over the Coach's own local read tools."""
+    return McpContextPacks(
+        lambda: ctx.coach_read_tools.read_service(),
+        lambda: _local_today(ctx),
+        _race_plan_read(ctx),
+        _race_results_read(ctx),
+    )
+
+
+def _race_readiness_read(ctx: Any) -> Callable[[str], dict[str, Any]]:
+    """The readiness of a competition, the same facts as the race pack."""
+    return lambda competition_id: _context_packs(ctx).race_readiness(competition_id)
+
+
 def _step_test(ctx: Any, activity_id: str) -> Any:
     """The run step test result of one session (#3833), for an adoption."""
     return ctx.activity_reads.activity_read().step_test_for(
@@ -506,6 +521,7 @@ def _read_routes(
             race_plan=_race_plan_read(ctx),
         ),
         ThresholdEstimatesGetRoutes(threshold_estimates_reader(ctx)),
+        RaceReadinessGetRoutes(_race_readiness_read(ctx)),
         HistoryGetRoutes(ctx.history.change_history_service),
         DiagnosticsGetRoutes(
             ctx.diagnostics.recent_log_entries_service,
@@ -691,12 +707,7 @@ def _mcp_routes(ctx: Any, session_auth_service: Callable[[], Any]) -> McpRoutes:
         lambda: ctx.coach_dialogue_tools,
         lambda: ctx.coach_read_tools.read_service(),
         lambda: ctx.coach_tool_rounds.mcp_writes(),
-        lambda: McpContextPacks(
-            lambda: ctx.coach_read_tools.read_service(),
-            lambda: _local_today(ctx),
-            _race_plan_read(ctx),
-            _race_results_read(ctx),
-        ),
+        lambda: _context_packs(ctx),
     )
     return McpRoutes(
         ctx.config,
@@ -750,6 +761,7 @@ def build_http_api(
         state_events_get,
         athlete_get,
         threshold_estimates_get,
+        race_readiness_get,
         history_get,
         diagnostics_get,
         analysis,
@@ -809,6 +821,7 @@ def build_http_api(
                 state_events_get,
                 athlete_get,
                 threshold_estimates_get,
+                race_readiness_get,
                 history_get,
                 diagnostics_get,
                 privacy_get,

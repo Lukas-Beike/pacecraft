@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import unittest
+from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
+from backend.errors import AppError
+from backend.http_api import wiring
 from backend.http_api.wiring import build_public_state
 
 
@@ -94,6 +97,58 @@ class PublicStateWiringTests(unittest.TestCase):
             owners["key_value_service"].return_value,
         )
         self.assertIs(version_service._profile_service, profile_service)
+
+    def test_race_readiness_reads_through_the_local_read_tools(self):
+        competitions = [
+            {
+                "id": "c1",
+                "name": "Halbmarathon",
+                "event_date": "2026-09-27",
+                "sport": "run",
+                "priority": "A",
+                "distance": "21097",
+            }
+        ]
+        calls = []
+
+        def execute(name, arguments):
+            calls.append(name)
+            return {"competitions": competitions} if name == "list_competitions" else {}
+
+        reads = Mock(execute=Mock(side_effect=execute))
+        ctx = SimpleNamespace(
+            coach_read_tools=SimpleNamespace(read_service=lambda: reads),
+            clock=SimpleNamespace(now=lambda: datetime(2026, 9, 9, 12, tzinfo=UTC)),
+        )
+        with (
+            patch.object(wiring, "_race_plan_read", return_value=lambda _id: None),
+            patch.object(wiring, "_race_results_read", return_value=lambda rows: rows),
+        ):
+            readiness = wiring._race_readiness_read(ctx)
+            result = readiness("c1")
+            # 2026-09-09 to 2026-09-27 are 18 days, 2 whole weeks, the peak phase.
+            self.assertEqual(
+                ("ok", "requested", "c1", 18, 2, "peak"),
+                (
+                    result["status"],
+                    result["selection"],
+                    result["competition"]["id"],
+                    result["season"]["days_to_race"],
+                    result["season"]["weeks_to_go"],
+                    result["season"]["phase"],
+                ),
+            )
+            with self.assertRaises(AppError) as unknown:
+                readiness("other")
+            self.assertEqual(404, unknown.exception.status)
+            reads.execute.side_effect = lambda *_: None
+            with self.assertRaises(AppError) as unreadable:
+                readiness("c1")
+            self.assertEqual(
+                (503, "pack_unavailable"),
+                (unreadable.exception.status, unreadable.exception.reason),
+            )
+        self.assertIn("get_training_report", calls)
 
 
 if __name__ == "__main__":

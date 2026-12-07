@@ -665,6 +665,10 @@ class McpContextPacks:
             ).get("block_review"),
         }
 
+    def race_readiness(self, competition_id: Any) -> dict[str, Any]:
+        """The readiness facts the race pack and the readiness card share."""
+        return self._race(self._read_tools(), competition_id)
+
     def _race(self, reads: CoachReadToolService, competition_id: Any) -> dict[str, Any]:
         """The readiness facts of one competition (planning.race_readiness)."""
         if self._race_plan is None or self._race_results is None:

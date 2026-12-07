@@ -6,7 +6,7 @@ from unittest.mock import Mock
 from support import dispatch_route
 
 from backend.errors import AppError
-from backend.http_api.athlete_get import AthleteGetRoutes
+from backend.http_api.athlete_get import AthleteGetRoutes, RaceReadinessGetRoutes
 from backend.http_api.route_table import Access
 from backend.http_api.threshold_estimates_get import ThresholdEstimatesGetRoutes
 
@@ -85,6 +85,36 @@ class AthleteGetRoutesTests(unittest.TestCase):
             dispatch_route(routes, self.handler, "/api/competitions/other/race-plan")
         self.assertEqual(
             (404, "competition_not_found"),
+            (raised.exception.status, raised.exception.reason),
+        )
+
+    def test_race_readiness_reads_one_competition_and_passes_unknown_ids_on(
+        self,
+    ) -> None:
+        path = "/api/competitions/race%201/readiness"
+        self.assertFalse(dispatch_route(self.routes, self.handler, path))
+
+        def readiness(competition_id: str) -> dict:
+            if competition_id != "race 1":
+                raise AppError(404, "Unbekannt.", reason="unknown_competition")
+            return {"status": "ok", "season": {"phase": "taper", "weeks_to_go": 1}}
+
+        routes = RaceReadinessGetRoutes(readiness)
+        self.assertTrue(dispatch_route(routes, self.handler, path))
+        self.handler.send_json.assert_called_once_with(
+            200,
+            {
+                "ok": True,
+                "readiness": {
+                    "status": "ok",
+                    "season": {"phase": "taper", "weeks_to_go": 1},
+                },
+            },
+        )
+        with self.assertRaises(AppError) as raised:
+            dispatch_route(routes, self.handler, "/api/competitions/other/readiness")
+        self.assertEqual(
+            (404, "unknown_competition"),
             (raised.exception.status, raised.exception.reason),
         )
 

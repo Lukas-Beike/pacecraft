@@ -84,7 +84,8 @@ async function applyTheme(page, theme) {
 async function settle(page, route, opened = false) {
   await waitForSettledState(page);
   const panel = page.locator(".panel.active");
-  await expect(panel.locator(".loading-state, [aria-busy='true'], .skeleton")).toHaveCount(0);
+  // A competition card's readiness read (#4587) is a heavy read that starts when the card opens; the next view must not run beside it.
+  await expect(panel.locator(".loading-state, [aria-busy='true'], .skeleton, .race-plan[data-state='loading']")).toHaveCount(0);
   if (opened) for (const selector of READY[route] || []) await expect(panel.locator(selector).first()).toBeVisible();
 }
 
@@ -406,7 +407,11 @@ test.describe("colour contrast sweep", () => {
     for (const route of ["plan/season", "more/connections", "more/operations", "nutrition/diary"]) {
       await showView(page, route);
       await applyTheme(page, "light");
-      const buttons = await page.locator(".panel.active .secondary-button:visible").evaluateAll((nodes) => nodes.map((node) => {
+      // One evaluation selects and reads, so a re-render cannot detach a button between the two (a detached node reads "").
+      const buttons = await page.evaluate(() => [...document.querySelectorAll(".panel.active .secondary-button")].filter((node) => {
+        const box = node.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && getComputedStyle(node).visibility !== "hidden";
+      }).map((node) => {
         let holder = node.parentElement;
         while (holder && /rgba\([^)]*,\s*0\)|transparent/.test(getComputedStyle(holder).backgroundColor)) holder = holder.parentElement;
         return { text: node.textContent.trim().slice(0, 24), border: getComputedStyle(node).borderTopColor, card: getComputedStyle(holder || document.body).backgroundColor };
