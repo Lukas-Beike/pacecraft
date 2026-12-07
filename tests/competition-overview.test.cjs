@@ -408,6 +408,9 @@ test("race readiness shows one row per available part, never a blended predictio
     "Prognose Garmin | 1:44:10 | Garmin Connect",
     "CP/CS | 4:16 /km | experimentell | true",
   ]);
+  // Without a preparation record the stored race distance still picks Garmin's prediction.
+  const stored = rendered.raceReadinessRows({ ...readiness, longest_session: { status: "unavailable" }, competition: { distance: "21097" } });
+  assert.ok(stored.some((row) => row.join(" | ") === "Prognose Garmin | 1:44:10 | Garmin Connect"));
   const early = rendered.raceReadinessRows({ ...readiness, season: { phase: "build", days_to_race: 60, weeks_to_go: 8 } });
   assert.equal(early.some((row) => row[0] === "Taper-Umfang"), false);
   const outside = rendered.raceReadinessRows({ ...readiness, taper: { ...readiness.taper, position: "below", reduction_pct: 20 } }).find((row) => row[0] === "Taper-Umfang");

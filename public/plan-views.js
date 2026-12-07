@@ -4118,7 +4118,7 @@ function raceReadinessRows(readiness) {
     raceReadinessLongest(longest),
     raceReadinessTaper(taper, season.phase),
     raceReadinessLast(readiness.last_comparable_result),
-    raceReadinessGarmin(predictions.garmin, longest.race_distance_m ?? (readiness.race_plan?.pacing?.sections?.at(-1)?.to_km ?? 0) * 1000),
+    raceReadinessGarmin(predictions.garmin, longest.race_distance_m ?? (Number(readiness.competition?.distance) || (readiness.race_plan?.pacing?.sections?.at(-1)?.to_km ?? 0) * 1000)),
     raceReadinessModel(predictions.critical_power_model),
   ].filter(Boolean);
 }
