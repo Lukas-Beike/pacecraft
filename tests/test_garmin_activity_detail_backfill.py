@@ -17,8 +17,13 @@ from canonical_detail_support import NOW, ZONE, open_manager, seed_intervals_act
 from support import garmin_services, make_config
 from test_garmin_activity_detail_job import _collected, _grades, _with_fit
 
-from backend.activities.garmin_workout_links import stored_links, with_garmin_workouts
+from backend.activities.garmin_workout_links import (
+    stored_links,
+    unlinked_ids,
+    with_garmin_workouts,
+)
 from backend.activities.matching import match_planned_workouts
+from backend.calendar.canonical import canonical_planned_workouts
 from backend.canonical.mapping import IssueReason, MappingIssue
 from backend.canonical.vocabulary import GARMIN_ID, ActivityRecordState, RecordingOrigin
 from backend.db.activity_detail_store import (
@@ -27,6 +32,7 @@ from backend.db.activity_detail_store import (
     detail_sets_for,
 )
 from backend.errors import AppError
+from backend.planning.target_snapshot import freeze_targets
 from backend.providers import canonical_plans as plans
 from backend.providers.canonical_plans import ACTIVITY_RECORD_KIND
 from backend.providers.garmin_activity_detail_mapping import MAPPER_VERSION
@@ -1347,6 +1353,50 @@ class WorkoutLinkTests(_Base):
             {"1001": {"planned_unit_id": "unit-a"}},
         )
         self.assertEqual(paired[0]["planned_event_id"], "unit-c")
+
+    def test_a_unit_holding_a_remote_event_pairs_and_freezes_by_its_local_id(
+        self,
+    ) -> None:
+        # The calendar names such a unit by its Intervals.icu event id (Fable).
+        local = [
+            {"id": "unit-a", "date": "2026-10-16", "sport": "run", "type": "Run",
+             "description": "- 10m Z2 HR", "remote_event_id": "ev-9",
+             "planned_duration_s": 600},
+            {"id": "unit-c", "date": "2026-10-17", "sport": "run", "type": "Run",
+             "description": "- 10m Z2 HR", "planned_duration_s": 600},
+        ]  # fmt: skip
+        session = {
+            "id": "act_1",
+            "type": "Run",
+            "sport": "run",
+            "started_at_local": "2026-10-17T07:00:00",
+            "moving_time": 600,
+            "record_ids": {GARMIN_ID: "1001"},
+        }
+        linked = with_garmin_workouts(
+            [session], {"1001": {"planned_unit_id": "unit-a"}}
+        )
+        planned = canonical_planned_workouts(local)
+        matches = match_planned_workouts(planned, linked)
+        self.assertEqual([planned[index]["local_id"] for index in matches], ["unit-a"])
+        frozen = freeze_targets(local, linked, "act_1", {}, NOW)
+        self.assertEqual(frozen and frozen["planned_unit_id"], "unit-a")
+
+    def test_an_empty_answer_is_stored_and_a_missing_one_asked_again(self) -> None:
+        _seed(
+            self.manager,
+            [("1001", "2026-10-18 07:00:00"), ("1002", "2026-10-17 07:00:00")],
+        )
+        self.service(
+            _Details(
+                {
+                    "1001": _payload("1001", workouts=[]),
+                    "1002": _payload("1002", workouts=None),
+                }
+            )
+        ).backfill()
+        with self.manager.reader() as db:
+            self.assertEqual(unlinked_ids(db, ["1001", "1002"]), {"1002"})
 
 
 def _seed_outdated(case: _Base, rows: list[tuple[str, str]]) -> None:

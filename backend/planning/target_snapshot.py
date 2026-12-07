@@ -8,7 +8,11 @@ from backend.activities.activity_summary import (
     stored_activity_key,
 )
 from backend.activities.identity import activity_kind
-from backend.activities.matching import match_planned_workouts, record_date
+from backend.activities.matching import (
+    event_ids,
+    match_planned_workouts,
+    record_date,
+)
 from backend.activities.session_purpose import summary_is_not_training
 from backend.activities.workout_text import WorkoutTextError, structured_steps
 from backend.calendar.canonical import canonical_planned_workouts
@@ -60,7 +64,7 @@ def _matching_basis(
     paired = str(row.get("planned_event_id") or "")
     if paired:
         if (
-            paired != str(event.get("id"))
+            paired not in event_ids(event)
             or sum(
                 str(item.get("planned_event_id") or "") == paired for item in activities
             )

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from backend.canonical.planning_fields import UNIT_TOKEN_PREFIX
 from backend.canonical.vocabulary import GARMIN_ID, RemoteEntityKind
@@ -110,16 +110,16 @@ def unlinked_ids(db: Any, garmin_activity_ids: Iterable[str]) -> set[str]:
 
 
 def with_garmin_workouts(
-    summaries: Sequence[dict[str, Any]], links: Mapping[str, Mapping[str, Any]]
+    summaries: Sequence[Mapping[str, Any]], links: Mapping[str, Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
     """Add each session's Garmin workout; its planned unit pairs it (``planned_event_id``)
-    unless a provider already paired the session."""
-    result = []
+    unless a provider already paired the session. Unlinked summaries stay as they are."""
+    result: list[dict[str, Any]] = []
     for summary in summaries:
         garmin_id = (summary.get("record_ids") or {}).get(GARMIN_ID)
         link = links.get(str(garmin_id)) if garmin_id else None
         if link is None:
-            result.append(summary)
+            result.append(cast(dict[str, Any], summary))
             continue
         # Lists carry name and unit; the session details read the steps.
         shown = {key: value for key, value in link.items() if key != "steps"}

@@ -75,6 +75,8 @@ _SESSION_KEYS = (
     "metrics",
     "laps",
     "workout_steps",
+    # The Garmin workout the session ran and its planned unit (#4797).
+    "garmin_workout",
     "zones",
     "analysis",
     "session_report",

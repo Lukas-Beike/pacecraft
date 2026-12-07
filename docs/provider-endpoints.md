@@ -74,6 +74,7 @@ Official read-only API, base `https://personal.connectapi.garmin.com`. Used when
 | P13 | `GET /biometric-service/heartRateZones/v2` | read | Heart-rate zones per sport | `get_heart_rate_zones` <- `providers/garmin.py:_collect_profile_metrics` | common |
 | P14 | `GET /wellness-service/wellness/bodyBattery/reports/daily?startDate&endDate` | read | Body Battery reports | `get_body_battery` <- `_collect_body_battery`, `fetch_daytime_values`, `garmin_morning.py`, `garmin_wellness_history.py` | common |
 | P15 | `GET /weight-service/weight/range/{start}/{end}?includeAll=true` | read | Weigh-ins, last 90 days | `get_weigh_ins` <- `_collect_current_metrics`, `fetch_targeted_nutrition`, `garmin_wellness_history.py` | common |
+| P16 | `GET /activity-service/activity/{id}/workouts` | read | The workouts an activity ran, for its planned unit (#4797); asked only while none are stored, never on a replay; a 404 is "no answer" | `get_activity_workouts` <- `providers/garmin.py:collect_garmin_activity_detail` | common |
 
 Personal-only batches (wellness history, FIT backfill, change check) never log the SDK in. A rejected key (401/403 on P1) reads as `rejected` in the card.
 
