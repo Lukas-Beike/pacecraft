@@ -8,7 +8,8 @@ Personal API; an SDK-only setup reads none of them.
 A family that answered nothing (404 or empty) on 7 days in a row is skipped from
 then on and read once more 7 days after its last read. A family is read once a
 local day. Its state, per family ``{"empty": consecutive empty days, "on": the day
-of the last answer, "failed": consecutive failed reads (only while it fails)}``, is
+of the last read, failed or not, "failed": consecutive failed reads (only while it
+fails)}``, is
 kept in the Garmin ``provider_sync`` as ``daily_families``.
 
 Only a rate limit lands in the payload ``errors``; any other failure of a raw family
@@ -71,7 +72,8 @@ FAMILY_SECTIONS: Final = tuple(family.section for family in FAMILIES)
 
 def family_due(entry: Mapping[str, Any], today: date) -> bool:
     """Whether a family is read today: not twice a day, and until it answered nothing
-    on 7 days in a row, then 7 days after its last answer."""
+    on 7 days in a row, then 7 days after its last read (a failed weekly probe
+    waits another week, which saves the calls of a skipped family)."""
     if entry.get("on") == today.isoformat():
         return False
     try:
@@ -148,8 +150,8 @@ def collect_daily_families(
     Only a daily run (``daily``) of a current read (``current``) with a Personal API
     client reads. A rate limit goes to ``on_rate_limit`` (the run's errors), any
     other failure to ``warn`` (a log) and the family's ``failed`` count; the
-    family keeps its last answer day, so it is read again, and never stops the
-    others.
+    family is stamped with today, so it is read again on its next due day, and
+    never stops the others.
     """
     if not (daily and current) or not isinstance(
         getattr(client, "personal", None), GarminPersonalClient
