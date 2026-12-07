@@ -978,9 +978,11 @@ class RawDailyReadTests(unittest.TestCase):
         self.assertEqual(warnings, [("hrv_readings", "Garmin raw read failed")])
         self.assertNotIn("hrv_readings", payload)
         self.assertEqual(payload["fitness_age"]["sampleKey"], RAW_VALUE)
-        # The count of failed reads in a row, no answer day, so it is read again.
+        # The count of failed reads in a row and the day of the attempt, so it is
+        # read again tomorrow, not on every run of today (Gitar, #4817).
         self.assertEqual(
-            payload["provider_sync"]["daily_families"]["hrv_readings"], {"failed": 1}
+            payload["provider_sync"]["daily_families"]["hrv_readings"],
+            {"on": "2026-11-03", "failed": 1},
         )
         self.assertNotIn("daily_metrics_retry", payload["provider_sync"])
 
@@ -995,17 +997,17 @@ class RawDailyReadTests(unittest.TestCase):
             [(e["source"], e.get("error_code")) for e in payload["errors"]],
         )
 
-    def test_a_family_is_read_once_a_day_and_a_failed_one_again(self) -> None:
+    def test_a_family_is_read_once_a_day_and_a_failed_one_the_next_day(self) -> None:
         api = FakePersonalApi()
         _answer_raw(api)
         api.failing[RAW_PATHS[0]] = 500
         client = GarminTransportClient(_client(api), None)
         day = date.fromisoformat(DAY)
 
-        def read(state: dict[str, Any]) -> dict[str, Any]:
+        def read(state: dict[str, Any], on: date = day) -> dict[str, Any]:
             return collect_daily_families(
                 client,
-                day,
+                on,
                 {},
                 state,
                 _external_call,
@@ -1017,14 +1019,18 @@ class RawDailyReadTests(unittest.TestCase):
 
         state = read({})
         self.assertEqual(len(api.data_paths()), len(RAW_PATHS))
-        # The same day again: only the failed family is asked.
+        self.assertEqual(state["hrv_readings"], {"on": DAY, "failed": 1})
+        # The same day again: nothing is asked, the failed family neither.
         del api.failing[RAW_PATHS[0]]
         state = read(state)
-        self.assertEqual(api.data_paths()[len(RAW_PATHS) :], [RAW_PATHS[0]])
-        self.assertEqual(state["hrv_readings"], {"empty": 0, "on": DAY})
-        # And not a third time.
-        read(state)
-        self.assertEqual(len(api.data_paths()), len(RAW_PATHS) + 1)
+        self.assertEqual(len(api.data_paths()), len(RAW_PATHS))
+        # The next day every family is read once, the failed one included.
+        next_day = day + timedelta(days=1)
+        state = read(state, next_day)
+        self.assertEqual(len(api.data_paths()), 2 * len(RAW_PATHS))
+        # (The fake answers only DAY's dated paths, so the dated reads count empty.)
+        self.assertEqual(state["hrv_readings"]["on"], next_day.isoformat())
+        self.assertNotIn("failed", state["hrv_readings"])
 
     def test_a_run_outside_the_daily_set_reads_none(self) -> None:
         api = FakePersonalApi()

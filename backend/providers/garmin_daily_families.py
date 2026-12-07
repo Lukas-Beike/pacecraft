@@ -112,16 +112,22 @@ def _note_failure(
     exc: Exception,
     on_rate_limit: Callable[[str, Exception], None],
     warn: Callable[[str, str, BaseException], None] | None,
+    today: date,
 ) -> None:
     """A rate limit is an error of the run; any other failure is logged with a fixed
-    text (Garmin's answer is never logged) and counted, keeping the last answer day."""
+    text (Garmin's answer is never logged), counted and stamped with the day, so a
+    failing family is asked again tomorrow, not on every run of today (Gitar, #4817)."""
     if capability_failure_class(exc) == RATE_LIMITED:
         on_rate_limit(section, exc)
         return
     if warn:
         warn(section, "Garmin raw read failed", exc)
     entry = state.get(section, {})
-    state[section] = {**entry, "failed": int(entry.get("failed") or 0) + 1}
+    state[section] = {
+        **entry,
+        "on": today.isoformat(),
+        "failed": int(entry.get("failed") or 0) + 1,
+    }
 
 
 def collect_daily_families(
@@ -165,7 +171,7 @@ def collect_daily_families(
                 external_call("garmin", family.section, fetch, None),
             )
         except Exception as exc:  # noqa: BLE001 - one family never stops the others.
-            _note_failure(state, family.section, exc, on_rate_limit, warn)
+            _note_failure(state, family.section, exc, on_rate_limit, warn, today)
             continue
         empty = 0
         if answer is None:
