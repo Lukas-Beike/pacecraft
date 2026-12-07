@@ -86,19 +86,25 @@ def sdk_skipped_view(raw: object) -> dict[str, str] | None:
     return {"reason": str(reason), "at": at}
 
 
+def sdk_login_configured(config: Any, read_value: Callable[[str], str | None]) -> bool:
+    """Whether an SDK login is set up (stored tokens or credentials, not after a
+    disconnect), whether or not the latest refresh could use it; a Garmin test
+    file never writes."""
+    if config.garmin_fixture_path:
+        return False
+    return garmin_tokens_connected(read_value, config.garmin_tokenstore) or (
+        bool(config.garmin_email)
+        and read_value(GARMIN_TOKENSTORE_STATE_KEY) != GARMIN_TOKENSTORE_DISCONNECTED
+    )
+
+
 def sdk_write_ready(config: Any, read_value: Callable[[str], str | None]) -> bool:
     """Whether the SDK login can write Garmin workouts; the Personal API key cannot.
 
     True with stored tokens or credentials (not after a disconnect) while the
     latest refresh recorded no SDK skip. A Garmin test file never writes.
     """
-    if config.garmin_fixture_path:
-        return False
-
-    login = garmin_tokens_connected(read_value, config.garmin_tokenstore) or (
-        bool(config.garmin_email)
-        and read_value(GARMIN_TOKENSTORE_STATE_KEY) != GARMIN_TOKENSTORE_DISCONNECTED
-    )
+    login = sdk_login_configured(config, read_value)
     try:
         skipped = sdk_skipped_view(json.loads(read_value(SDK_SKIPPED_KEY) or "null"))
     except TypeError, ValueError:

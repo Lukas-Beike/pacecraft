@@ -30,7 +30,10 @@ from backend.sync import garmin, garmin_service
 from backend.sync.garmin_activity_details import GarminActivityDetailService
 from backend.sync.garmin_call_counts import GarminCallCounts
 from backend.sync.garmin_change_check import GarminChangeCheck
-from backend.sync.garmin_personal_status import sdk_write_ready
+from backend.sync.garmin_personal_status import (
+    sdk_login_configured,
+    sdk_write_ready,
+)
 from backend.sync.garmin_projection_service import (
     GarminCanonicalSources,
     GarminProjectionService,
@@ -278,6 +281,9 @@ def build_garmin(
             sdk_write_ready_now,
             _datetime_now,
             session_start=partial(_diary_session_start, ctx),
+            login_configured=lambda db: sdk_login_configured(
+                ctx.config(), lambda key: ctx.key_values.get(db, key)
+            ),
         )
 
     # One counter for the process: it adds in memory and writes once a minute.

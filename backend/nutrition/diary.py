@@ -138,10 +138,11 @@ class NutritionDiaryService:
         activity_summaries: Callable[[Any, date, date], Iterable[Any]] | None = None,
         references: ActivityReferenceResolver | None = None,
         own_day_totals: OwnDayTotals | None = None,
-        on_change: Callable[[str], None] | None = None,
+        on_change: Callable[[Any, str, bool], None] | None = None,
     ) -> None:
-        # Told each committed entry change, also an undone one: the Garmin food
-        # log mirror (#4802).
+        # Told each entry change inside its transaction, also an undone one, and
+        # whether to push it once committed (an undo waits for the next refresh):
+        # the Garmin food log mirror (#4802).
         self._on_change = on_change
         # Without a session source every session slot entry stays unattached.
         self._activity_summaries = activity_summaries
@@ -638,7 +639,7 @@ class NutritionDiaryService:
                 change_history.record_change(
                     db, ENTITY_TYPE, clean_id, "delete", existing, None
                 )
-                self._changed(clean_id)
+                self._changed(db, clean_id)
         if not deleted:
             raise AppError(404, ENTRY_NOT_FOUND)
         return {"status": "ok", "deleted_id": clean_id}
@@ -791,14 +792,13 @@ class NutritionDiaryService:
         change_history.record_change(
             db, ENTITY_TYPE, str(created["id"]), "create", None, created
         )
-        self._changed(str(created["id"]))
+        self._changed(db, str(created["id"]))
         return created
 
-    def _changed(self, entry_id: str) -> None:
-        """Tell the entry's change once its transaction commits."""
+    def _changed(self, db: Any, entry_id: str, *, push: bool = True) -> None:
+        """Tell the entry's change inside its transaction."""
         if self._on_change is not None:
-            on_change = self._on_change
-            self._database_manager.after_commit(lambda: on_change(entry_id))
+            self._on_change(db, entry_id, push)
 
     def _update(
         self,
@@ -814,7 +814,7 @@ class NutritionDiaryService:
             change_history.record_change(
                 db, ENTITY_TYPE, str(existing["id"]), "update", existing, updated
             )
-            self._changed(str(existing["id"]))
+            self._changed(db, str(existing["id"]))
         return updated
 
     def current(
@@ -832,8 +832,8 @@ class NutritionDiaryService:
         target: dict[str, Any] | None,
     ) -> dict[str, Any] | None:
         """Put one entry back as recorded; the day is marked for sync again, and
-        Garmin follows the undo (#4802)."""
-        self._changed(entity_id)
+        Garmin follows the undo with its next refresh (#4802, as #3640)."""
+        self._changed(db, entity_id, push=False)
         if target is None:
             self._nutrition_repository.delete(db, entity_id)
             return None

@@ -19,8 +19,13 @@ records what is being sent; an add whose answer was lost is searched for in the
 day's food log on the next try and linked, never sent twice, and an add Garmin
 accepted but whose log cannot be found yet is only searched for later.
 
-Pushes run after the local commit on their own thread, one at a time across the
-Garmin writes of this module (``GARMIN_WRITE_LOCK``). A failure or Garmin's
+With an SDK login set up, each change marks the entry's link pending inside the
+diary's own transaction, so a restart, a local fault or a login that cannot
+write now never loses it. A save pushes after the local commit on its own
+thread; an undo waits for the next refresh (as #3640). Pushes run one at a time
+across the Garmin writes of #4802 (``GARMIN_WRITE_LOCK``). Only a log the answer
+names, or the one quick add of the day with the add's time, kcal and name, is
+linked, and only a linked log is deleted. A failure or Garmin's
 rate-limit pause leaves the link pending; the next Garmin refresh retries at
 most ``RETRY_BATCH`` entries of the last ``RETRY_DAYS`` days, and sends the
 entries of the last ``BACKFILL_DAYS`` days once (``BACKFILL_KEY``). Pacecraft
@@ -167,14 +172,15 @@ class _Known:
             return _Known(None, None, None)
         return _Known(link.remote_id, link.baseline_hash, link.remote_external_id)
 
-    def settled_as(self, link: RemoteLink | None, target: str | None) -> bool:
-        if link is None:
-            return target is None
-        return (
-            link.sync_state is RemoteLinkState.SYNCED
-            and self.baseline == target
-            and self.sending is None
-        )
+
+def _needs_garmin(known: _Known, target: str | None) -> bool:
+    """Whether Garmin must be called: a linked log of other values, an add on
+    its way, or a wanted add without a linked log."""
+    return bool(
+        (known.remote_id is not None and known.baseline != target)
+        or known.sending
+        or (target is not None and known.remote_id is None)
+    )
 
 
 class _Unlinked(Exception):
@@ -193,8 +199,12 @@ class GarminNutritionPushService:
         now: Callable[[], datetime],
         session_start: Callable[[Mapping[str, Any]], str | None] = lambda _e: None,
         start: Callable[[Callable[[], None]], None] | None = None,
+        login_configured: Callable[[Any], bool] = lambda _db: True,
     ) -> None:
         self._database_manager = database_manager
+        # Whether a Garmin SDK login is set up (not whether it works now): without
+        # one a new entry gets no link at all.
+        self._login_configured = login_configured
         self._sdk_session = sdk_session
         self._sync_state = sync_state
         self._write_ready = write_ready
@@ -209,16 +219,40 @@ class GarminNutritionPushService:
         self._entries = NutritionRepository(lambda: self._now().isoformat())
         self._key_values = KeyValueRepository(lambda: self._now().isoformat())
 
-    def changed(self, entry_id: str) -> None:
-        """Push one committed diary change on its own thread; never raises."""
+    def changed(self, db: Any, entry_id: str, push: bool = True) -> None:
+        """Mark one diary change pending inside its own transaction, so a restart,
+        a local fault or a missing write login never loses it; a save then pushes
+        on its own thread once committed, an undo waits for the next refresh."""
+        link = self._links.get(db, KIND, entry_id, GARMIN)
+        if link is None and not self._login_configured(db):
+            return
+        known = _Known.of(link)
+        self._links.upsert(
+            db,
+            RemoteLink(
+                KIND,
+                entry_id,
+                GARMIN,
+                RemoteLinkState.PENDING,
+                remote_id=known.remote_id,
+                remote_external_id=known.sending,
+                baseline_hash=known.baseline,
+            ),
+        )
+        if push:
+            self._database_manager.after_commit(lambda: self._start_push(entry_id))
 
+    def _start_push(self, entry_id: str) -> None:
         def run() -> None:
             self.push(entry_id)
 
         try:
             self._start(run)
-        except Exception:  # noqa: BLE001 - the local save stands
-            self._mark_pending(entry_id)
+        except Exception:  # noqa: BLE001 - the pending link stays for the next refresh
+            _LOGGER.warning(
+                "Garmin nutrition push not started",
+                extra={"event": "garmin_nutrition_push_error"},
+            )
 
     def push(self, entry_id: str, *, retry: bool = False) -> str:
         """Bring Garmin's quick add of ``entry_id`` in line with the diary."""
@@ -302,15 +336,22 @@ class GarminNutritionPushService:
                 self._key_values.set(db, BACKFILL_KEY, today.isoformat())
         return waiting[:limit]
 
-    def _push(self, entry_id: str, retry: bool) -> str:
+    def _wanted(self, entry_id: str) -> tuple[RemoteLink | None, bool, QuickAdd | None]:
+        """The entry's link, whether the entry exists, and its quick add."""
         with self._database_manager.reader() as db:
             link = self._links.get(db, KIND, entry_id, GARMIN)
             entry = self._entries.get(db, entry_id)
-        known = _Known.of(link)
         start = self._session_start(entry) if entry is not None else None
-        wanted = quick_add(entry, start)
-        if known.settled_as(link, wanted.fingerprint() if wanted else None):
-            return UNCHANGED if entry is None or wanted else NOT_SENDABLE
+        return link, entry is not None, quick_add(entry, start)
+
+    def _push(self, entry_id: str, retry: bool) -> str:
+        link, exists, wanted = self._wanted(entry_id)
+        known = _Known.of(link)
+        kept = NOT_SENDABLE if exists and wanted is None else UNCHANGED
+        if not _needs_garmin(known, wanted.fingerprint() if wanted else None):
+            if link is not None and link.sync_state is RemoteLinkState.PENDING:
+                self._store(entry_id, known, done=True)
+            return kept
         if self._paused():
             self._store(entry_id, known, done=False, outcome="failed", retry=retry)
             return PENDING
@@ -325,7 +366,7 @@ class GarminNutritionPushService:
         self._record(None)
         outcome = SENT if wanted else REMOVED
         self._store(entry_id, known, done=True, outcome=outcome, retry=retry)
-        return outcome if wanted or entry is None else NOT_SENDABLE
+        return NOT_SENDABLE if kept == NOT_SENDABLE else outcome
 
     def _apply(
         self, sdk: Any, entry_id: str, known: _Known, wanted: QuickAdd | None
@@ -344,6 +385,9 @@ class GarminNutritionPushService:
             stale = _find(sdk, sent, self._taken(entry_id))
             if stale is not None:
                 _delete(sdk, sent.day, stale)
+            elif str(known.sending).startswith(ACCEPTED):
+                # Garmin holds it but it cannot be found yet: search again later.
+                raise _Unlinked
             known.sending = None
             self._store(entry_id, known)
         if wanted is not None and known.remote_id is None:
@@ -502,26 +546,31 @@ def _walk(node: Any, key: str) -> list[str]:
 
 
 def _find(sdk: Any, wanted: QuickAdd, taken: set[str]) -> str | None:
-    """The newest quick add of the day with the add's time and kcal no other entry holds."""
+    """The one quick add of the day with the add's time, kcal and name that no
+    other entry holds; None when there is none or more than one, so a log the
+    app did not write is never linked or deleted."""
     log = sdk.get_nutrition_daily_food_log(wanted.day)
-    matches: list[str] = []
+    matches: set[str] = set()
     stack = [log]
     while stack:
         current = stack.pop()
         if isinstance(current, Mapping):
             log_id = current.get("logId")
             if log_id and str(log_id) not in taken and _matches(current, wanted):
-                matches.append(str(log_id))
+                matches.add(str(log_id))
             stack.extend(current.values())
         elif isinstance(current, list):
             stack.extend(current)
-    return max(matches, key=lambda item: (len(item), item)) if matches else None
+    return matches.pop() if len(matches) == 1 else None
 
 
 def _matches(item: Mapping[str, Any], wanted: QuickAdd) -> bool:
-    if str(item.get("logCategory") or "QUICK_ADD") != "QUICK_ADD":
+    if item.get("logCategory") != "QUICK_ADD":
         return False
     if str(item.get("mealTime") or "")[:5] != wanted.time[:5]:
+        return False
+    name = item.get("name")
+    if isinstance(name, str) and name.strip() and name.strip() != wanted.name:
         return False
     content = item.get("nutritionContent")
     calories = item.get("calories")

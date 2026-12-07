@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-96 keys and 29 key patterns; `<value>` stands for a value the code computes.
+99 keys and 29 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -60,6 +60,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `garmin_capability_<value>` | backend/sync/garmin.py:GarminSyncStateService._migrate_legacy_rate_limit<br>backend/sync/garmin.py:GarminSyncStateService.record_capability_failure | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability__rate_limited_until` | backend/sync/garmin.py:GarminSyncStateService._extend_rate_limit | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_body_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
+| `garmin_capability_nutrition_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_wellness_backfill_<value>` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_detail_fallback` | backend/sync/garmin_activity_details.py:GarminActivityDetailService._count_fallback | - | yes | - | - |
 | `garmin_detail_issue_kinds` | backend/sync/garmin_activity_details.py:GarminActivityDetailService._count_issues | - | yes | - | - |
@@ -69,6 +70,8 @@ read. A new key needs no entry: it appears here when its write is added.
 | `garmin_last_rate_limit_at` | backend/sync/garmin.py:GarminSyncStateService.record_capability_failure | - | yes | - | - |
 | `garmin_metric_export_enabled` | backend/sync/metric_export_consent.py:store_fields | - | yes | - | - |
 | `garmin_metric_export_fields` | backend/sync/metric_export_consent.py:store_fields | - | yes | - | - |
+| `garmin_nutrition_backfill_done` | backend/sync/garmin_nutrition_push.py:GarminNutritionPushService._backfill_ids | - | yes | - | - |
+| `garmin_nutrition_push_counts` | backend/sync/garmin_nutrition_push.py:GarminNutritionPushService._store | - | yes | - | - |
 | `garmin_oauth_tokens` | backend/sync/garmin_login.py:GarminTokenStore.store<br>backend/sync/garmin_login.py:GarminTokenStore.write_back | backend/sync/garmin_login.py:GarminTokenStore.clear | no | - | - |
 | `garmin_own_cleanup` | backend/sync/garmin_own_cleanup.py:GarminOwnCleanup._save<br>backend/sync/garmin_own_cleanup.py:GarminOwnCleanup._save_run | - | yes | - | - |
 | `garmin_personal_key_rejected` | backend/sync/garmin.py:GarminSyncStateService.record_personal_key_result | backend/provider_credentials.py:ProviderCredentialService._reset_replaced_personal_key | yes | - | - |

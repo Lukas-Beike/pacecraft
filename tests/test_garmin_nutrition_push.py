@@ -57,7 +57,7 @@ class FakeSdk:
         if self.fail:
             raise self.fail
         self._next += 1
-        item = {"logId": str(self._next), "logCategory": "QUICK_ADD",
+        item = {"logId": str(self._next), "logCategory": "QUICK_ADD", "name": name,
                 "mealTime": meal_time, "mealId": meal_id, "calories": calories}  # fmt: skip
         self.days.setdefault(cdate, []).append(item)
         if self.fail_after_add:
@@ -116,6 +116,8 @@ class GarminNutritionPushTests(unittest.TestCase):
         self.sdk = FakeSdk()
         self.state = FakeSyncState()
         self.ready = True
+        # An SDK login is set up, whether or not it can write now.
+        self.login = True
 
         @contextlib.contextmanager
         def session():
@@ -129,6 +131,7 @@ class GarminNutritionPushTests(unittest.TestCase):
             lambda: self.ready,
             lambda: NOW,
             start=lambda run: run(),
+            login_configured=lambda _db: self.login,
         )
         self.diary, _ = build_nutrition_services(
             self.manager, NOW.isoformat, lambda: NOW, on_change=self.push.changed
@@ -205,9 +208,14 @@ class GarminNutritionPushTests(unittest.TestCase):
         self.assertEqual(self.link(entry["id"]).remote_id, "501")
 
     def test_nothing_is_written_while_paused_or_without_a_write_login(self):
+        # Without any SDK login a meal gets no link at all.
+        self.login = False
+        self.assertIsNone(self.link(self.log(description="Brot")["id"]))
+        self.login = True
+        # A login that cannot write now keeps the meal pending for later.
         self.ready = False
         entry = self.log()
-        self.assertIsNone(self.link(entry["id"]))
+        self.assertEqual(self.link(entry["id"]).sync_state, RemoteLinkState.PENDING)
         self.ready = True
         self.sdk.fail = _limited()
         second = self.log(description="Reis")
@@ -216,12 +224,18 @@ class GarminNutritionPushTests(unittest.TestCase):
         # The pause holds: the refresh writes nothing.
         self.assertEqual(self.push.retry_pending(), 0)
         self.assertEqual(len(self.sdk.writes()), 1)
+        # Once it ends, the refresh sends both waiting meals, and the one-time
+        # backfill the meal saved without a login.
+        self.state.limited_at = None
+        self.assertEqual(self.push.retry_pending(), 3)
+        self.assertEqual(self.link(entry["id"]).sync_state, RemoteLinkState.SYNCED)
 
     def test_the_backfill_sends_the_last_days_once_and_skips_linked_entries(self):
-        self.ready = False
+        # Meals saved before the release have no link.
+        self.login = False
         first = self.log()
         self.log(meal_date="2026-11-01", description="Alt")
-        self.ready = True
+        self.login = True
         self.assertEqual(self.push.retry_pending(), 1)
         self.assertEqual(self.link(first["id"]).sync_state, RemoteLinkState.SYNCED)
         # The next refresh finds none left and ends the backfill for good.
@@ -229,17 +243,54 @@ class GarminNutritionPushTests(unittest.TestCase):
         with self.manager.reader() as db:
             self.assertTrue(self.counts()["backfill_done"])
             self.assertIsNotNone(self.push._key_values.get(db, BACKFILL_KEY))
-        self.ready = False
+        self.login = False
         self.log(description="Neu")
-        self.ready = True
+        self.login = True
         self.assertEqual(self.push.retry_pending(), 0)
         self.assertEqual(len(self.sdk.writes()), 1)
 
-    def test_an_undo_follows_to_garmin(self):
+    def test_an_undo_reaches_garmin_with_the_next_refresh(self):
         entry = self.log()
         with self.manager.unit_of_work() as db:
             self.diary.restore_in_transaction(db, entry["id"], entry, None)
+        # The undo itself writes nothing; the entry waits for the refresh.
+        self.assertEqual(len(self.sdk.writes()), 1)
+        self.assertEqual(self.link(entry["id"]).sync_state, RemoteLinkState.PENDING)
+        self.assertEqual(self.push.retry_pending(), 1)
         self.assertEqual(self.sdk.writes()[-1], ("delete", DAY, "501"))
+        self.assertIsNone(self.link(entry["id"]))
+
+    def test_an_accepted_add_not_found_yet_is_never_left_behind(self):
+        self.sdk.answer_log_id = False
+        hidden = self.sdk.get_nutrition_daily_food_log
+        self.sdk.get_nutrition_daily_food_log = lambda cdate: {}
+        entry = self.log()
+        # Changed and then removed before the add can be found: kept pending.
+        self.diary.update_meal(entry["id"], {"kcal": 700})
+        self.diary.delete_meal(entry["id"])
+        self.assertEqual(self.link(entry["id"]).sync_state, RemoteLinkState.PENDING)
+        self.assertEqual([call[0] for call in self.sdk.writes()], ["add"])
+        # Once Garmin's log shows it, the refresh deletes exactly that log.
+        self.sdk.get_nutrition_daily_food_log = hidden
+        self.push.retry_pending()
+        self.assertEqual(self.sdk.writes()[-1], ("delete", DAY, "501"))
+        self.assertEqual(self.sdk.days[DAY], [])
+
+    def test_a_log_the_app_did_not_write_is_never_linked_or_deleted(self):
+        own = {"logId": "900", "logCategory": "QUICK_ADD", "name": "Eigener Eintrag",
+               "mealTime": "12:10:00", "calories": 650}  # fmt: skip
+        twin = {**own, "logId": "901", "name": "Pasta"}
+        self.sdk.days[DAY] = [own, twin, {**twin, "logId": "902"}]
+        self.sdk.answer_log_id = False
+        self.sdk.fail_after_add = TimeoutError("lost")
+        entry = self.log()
+        self.sdk.fail_after_add = None
+        self.push.retry_pending()
+        # Three candidates share name, time and kcal: none is linked.
+        self.assertIsNone(self.link(entry["id"]).remote_id)
+        self.diary.delete_meal(entry["id"])
+        self.assertNotIn("delete", [call[0] for call in self.sdk.writes()])
+        self.assertIn(own, self.sdk.days[DAY])
 
     def test_the_refresh_job_retries_the_pending_meals(self):
         jobs = SimpleNamespace(execute=lambda job, payload, reason: {"status": "ok"})
