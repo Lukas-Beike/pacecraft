@@ -3371,9 +3371,106 @@ function plannedNoSourceState(entries) {
   return createEmptyState("Noch keine Aktivitäten", "Verbinde Garmin oder Wahoo, dann erscheinen deine Einheiten hier.", h("a", { className: "secondary-button", href: "#more/connections" }, "Datenquelle verbinden"));
 }
 
+// "Offen" (#4585): one row per group of the briefing's kinds, with the summed count and a link to the
+// screen that owns it; a kind that is zero, not covered or unavailable adds nothing, and without a row the
+// card is not there. The orange count marks what is overdue or at risk.
+const OFFEN_ROWS = Object.freeze([
+  ["Einheiten ohne Feedback", ["sessions_without_feedback"], false],
+  ["Verpasst oder verschoben", ["missed_units", "moved_units"], true],
+  ["Schwellenwerte", ["threshold_offers", "stale_thresholds"], false],
+  ["Infektionshinweis", ["infection_hint"], true],
+  ["Konflikte und Fehler", ["sync_conflicts", "failed_jobs"], true],
+  ["Nicht gesendet (14 Tage)", ["units_not_pushed"], false],
+  ["Unvollständige Produkte", ["incomplete_products"], false],
+  ["Messlücken", ["energy_gaps"], false],
+  ["Wartung fällig", ["maintenance_due"], false],
+]);
+
+function offenRows(briefing) {
+  const items = briefing?.items || {};
+  return OFFEN_ROWS.flatMap(([label, kinds, warn]) => {
+    const open = kinds.map((kind) => items[kind]).filter((item) => item?.status === "ok" && item.count > 0 && /^#[a-z]+\/[a-z]+$/.test(item.screen));
+    if (!open.length) return [];
+    const count = open.reduce((sum, item) => sum + item.count, 0);
+    return [{ label, warn, href: open[0].screen, count: open.some((item) => item.at_least) ? `${count}+` : String(count) }];
+  });
+}
+
+// Read with every load of the plan (state-loader.js), apart from it: the calendar never waits for this heavy
+// read. The latest answer wins and a failed read leaves the card as it was. The answer is also kept in the
+// shown data, so the device snapshot stores it and the next start draws the card with the calendar.
+let offenSequence = 0;
+let offenAnswer = null;
+
+async function refreshOffen() {
+  const sequence = ++offenSequence;
+  const session = state.sessionGeneration;
+  try {
+    const briefing = await api("/api/briefing");
+    if (sequence !== offenSequence || session !== state.sessionGeneration) return;
+    offenAnswer = { session, briefing };
+    if (state.data) state.data.briefing = briefing;
+    renderOffen(briefing);
+    scheduleStateSnapshotSave();
+  } catch {
+    // The card keeps its last rows; without any, the reserved slot is given up rather than left blank.
+    if (sequence === offenSequence && session === state.sessionGeneration && renderedOffen === OFFEN_UNKNOWN) {
+      offenAnswer = { session, briefing: { items: {} } };
+      renderOffen(offenAnswer.briefing);
+    }
+  }
+}
+
+// The card sits in a slot above the calendar that is reserved (CSS) until the answer is known and while it holds
+// the card, so the answer fills it in place. A change of the card, a collapse included, waits while a "…" menu
+// is open: that menu is positioned once under its button and must not move.
+const OFFEN_UNKNOWN = "unknown";
+let renderedOffen = null;
+let deferredOffen = null;
+
+function offenMenuOpen() {
+  try { return Boolean(document.querySelector(".unit-action-menu:popover-open")); } catch { return false; }
+}
+
+// A menu that a calendar render removes closes without a toggle event, so the wait polls.
+function releaseOffen() {
+  if (!deferredOffen) return;
+  if (offenMenuOpen()) { setTimeout(releaseOffen, 250); return; }
+  const { briefing } = deferredOffen;
+  deferredOffen = null;
+  renderOffen(briefing);
+}
+
+function renderOffen(briefing) {
+  const root = $("#planOffen");
+  if (!root) return;
+  const rows = offenRows(briefing);
+  const signature = briefing ? JSON.stringify(rows) : OFFEN_UNKNOWN;
+  if (signature === renderedOffen) { deferredOffen = null; return; }
+  if (offenMenuOpen()) {
+    if (!deferredOffen) setTimeout(releaseOffen, 250);
+    deferredOffen = { briefing };
+    return;
+  }
+  renderedOffen = signature;
+  deferredOffen = null;
+  root.className = briefing && !rows.length ? "" : "offen-slot";
+  root.replaceChildren(...(rows.length ? [h("section", { className: "library-card offen-card", "aria-labelledby": "planOffenTitle" },
+    h("div", null, h("h4", { id: "planOffenTitle" }, "Offen")),
+    h("div", "offen-list", rows.map((row) => h("a", { href: row.href },
+      h("span", null, row.label),
+      h("span", "offen-end", h("span", `offen-count${row.warn ? " is-warn" : ""}`, row.count), h("span", { className: "offen-go", "aria-hidden": "true" }, "›"))))))] : []));
+}
+
+// The latest answer of this session, else the one the shown data (the device snapshot) carries.
+function knownOffen() {
+  return offenAnswer?.session === state.sessionGeneration ? offenAnswer.briefing : state.data?.briefing;
+}
+
 function renderPlanned(trainingCalendar) {
   const root = $("#plannedCalendar");
   if (!root) return;
+  renderOffen(knownOffen());
   if (trainingCalendar !== renderedCalendar) {
     resetOlderSessions();
     plannedSessionReads.clear();

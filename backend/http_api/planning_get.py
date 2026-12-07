@@ -22,7 +22,9 @@ class PlanningGetRoutes:
         planned_unit_service: Callable[[], Any] | None = None,
         library_plan_service: Callable[[], Any] | None = None,
         plan_guard_service: Callable[[], Any] | None = None,
+        briefing: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
+        self._briefing_read = briefing
         self._plan_guard_service = plan_guard_service
         self._planned_unit_service = planned_unit_service
         self._library_plan_service = library_plan_service
@@ -58,7 +60,34 @@ class PlanningGetRoutes:
             routes.append(
                 Route("GET", "/api/plan/checks", Access.SESSION, self._plan_checks)
             )
+        if self._briefing_read is not None:
+            routes.append(
+                Route(
+                    "GET", "/api/briefing", Access.SESSION, self._briefing, heavy=True
+                )
+            )
         return routes
+
+    def _briefing(self, handler: Any, _request: RouteRequest) -> None:
+        """What needs the athlete's attention now, the list the calendar shows as
+        "Offen" (#4585). A read; nothing is written or sent, no model runs.
+
+        Request: no parameters.
+
+        Response: 200 `{"as_of", "open_kinds", "items"}`. `items` holds each kind
+        (`sessions_without_feedback`, `session_analysis`, `missed_units`,
+        `moved_units`, `threshold_offers`, `stale_thresholds`, `infection_hint`,
+        `sync_conflicts`, `failed_jobs`, `units_not_pushed`, `incomplete_products`,
+        `energy_gaps`, `maintenance_due`) as `{"status", "count", "samples",
+        "read", "screen"}`: `status` `ok`, `not_covered` (no source answers the
+        kind) or `unavailable` (its source failed), both without a count and
+        never zero; `samples` at most 5 identifiers; `screen` the route hash that
+        owns the kind; `open_kinds` the kinds with a count above zero.
+
+        Errors: none beyond the common ones.
+        """
+        assert self._briefing_read is not None
+        handler.send_json(200, self._briefing_read())
 
     def _plan_checks(self, handler: Any, _request: RouteRequest) -> None:
         """The plan checks' findings on the planned units now. A read; nothing is written.

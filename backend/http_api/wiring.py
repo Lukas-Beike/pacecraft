@@ -17,7 +17,7 @@ from backend.calendar import local as calendar_local
 from backend.canonical.records import Observation
 from backend.canonical.vocabulary import ProviderId
 from backend.coach.mcp_credentials import McpCredentialStore
-from backend.coach.mcp_packs import McpContextPacks
+from backend.coach.mcp_packs import McpContextPacks, read_briefing
 from backend.coach.mcp_snapshots import McpSnapshotStore
 from backend.coach.mcp_surface import McpCoachSurface
 from backend.coach.turn_undo import CoachTurnUndoService
@@ -95,15 +95,18 @@ from backend.http_api.training_plan_post import TrainingPlanPostRoutes
 from backend.http_api.wahoo import WahooGetRoutes, WahooPostRoutes
 from backend.nutrition.macro_context import body_weight, macro_context
 from backend.performance import step_test
+from backend.performance.briefing import BriefingSources
 from backend.performance.canonical_current import read_zone_thresholds
 from backend.performance.canonical_inputs import (
     CanonicalPerformanceSource,
     resolve_reader,
 )
+from backend.performance.infection_hint import infection_hint_reader
 from backend.performance.season_inputs import SeasonSource
 from backend.performance.wiring import threshold_estimates_reader
 from backend.planning import season as planning_season
 from backend.planning.adaptive_replan_action import AdaptiveReplanActionService
+from backend.planning.changes import TRAINING_CHANGE_LIMIT
 from backend.planning.compact_activities import ActivitySummarySource
 from backend.planning.planned_unit_edit_service import PlannedUnitEditService
 from backend.planning.race_plan import read_race_plan
@@ -366,6 +369,36 @@ def _race_plan_read(ctx: Any) -> Callable[[str], dict[str, Any] | None]:
     )
 
 
+def briefing_sources(ctx: Any) -> BriefingSources:
+    """The owners' reads behind the briefing of what needs attention (#4585)."""
+
+    def week_plan() -> dict[str, Any]:
+        reports = ctx.performance.training_reports()
+        return reports.report.week_review("current", reports.timezone())["plan"]
+
+    return BriefingSources(
+        unrated_sessions=lambda day: (
+            ctx.activity_reads.activity_read().unrated_sessions(day)
+        ),
+        week_plan=week_plan,
+        threshold_offers=lambda: ctx.athlete.second_threshold(
+            ctx.performance.curve_records
+        ).offers(),
+        threshold_warnings=lambda: ctx.athlete.zones().threshold_warnings(),
+        infection_hint=lambda: infection_hint_reader(
+            ctx.database(),
+            ctx.key_values,
+            lambda: ctx.canonical_read,
+            lambda: _local_today(ctx),
+        )(),
+        sync_jobs=lambda: ctx.sync_job_queue.service().list(),
+        planned_units=lambda: ctx.planning.planned_unit().list(
+            TRAINING_CHANGE_LIMIT, future_only=True, push_state=True
+        ),
+        equipment=lambda: ctx.athlete.equipment().read(),
+    )
+
+
 def _race_results_read(
     ctx: Any,
 ) -> Callable[[list[dict[str, Any]]], list[dict[str, Any]]]:
@@ -384,6 +417,7 @@ def _context_packs(ctx: Any) -> McpContextPacks:
         lambda: _local_today(ctx),
         _race_plan_read(ctx),
         _race_results_read(ctx),
+        briefing_sources(ctx),
     )
 
 
@@ -489,6 +523,11 @@ def _read_routes(
             ctx.planning.planned_unit,
             ctx.planning_workflows.workout_library_plan_service,
             ctx.plan_guard.plan_guard_service,
+            lambda: read_briefing(
+                ctx.coach_read_tools.read_service(),
+                briefing_sources(ctx),
+                _local_today(ctx),
+            ),
         ),
         SyncGetRoutes(
             ctx.sync_job_queue.service,
