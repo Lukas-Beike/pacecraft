@@ -269,6 +269,19 @@ class ScopeMatrixTests(unittest.TestCase):
         # The default scope of the gate is the closed one.
         self.assertEqual(LESEND, gate.check_write("update_profile").reason)
 
+    def test_only_the_boolean_true_is_the_full_scope(self):
+        # A truthy value that is no `True` (a scope name, 1, a list) is closed.
+        for scope in ("full", 1, ["full"], object()):
+            for tool, arguments, _reason in MATRIX:
+                with self.subTest(scope=scope, tool=tool):
+                    state = gate.TurnGateState()
+                    decision = _check(
+                        tool, full=scope, state=state, arguments=arguments
+                    )
+                    self.assertFalse(decision.allowed)
+                    self.assertEqual(LESEND, decision.reason)
+                    self.assertEqual((0, 0), (state.writes_count, state.records_count))
+
     def test_a_denied_call_counts_nothing_and_an_allowed_one_counts_once(self):
         for tool, arguments, reason in MATRIX:
             if tool in gate.UNGATED_TOOLS:

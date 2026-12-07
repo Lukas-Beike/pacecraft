@@ -70,6 +70,26 @@ class TurnWriteGateTests(unittest.TestCase):
             "mcp_scope_denied",
         )
 
+    def test_only_the_boolean_true_opens_a_full_gate(self) -> None:
+        service = CoachWriteGateService(READ_ONLY, Mock(spec=logging.Logger))
+        for scope in ("full", 1, ["full"]):
+            with self.subTest(scope=scope):
+                gate = service.open_mcp_turn([], full=scope)  # type: ignore[arg-type]
+                self.assertEqual(
+                    denied(gate, "update_profile", {})["gate_reason"],
+                    "mcp_scope_denied",
+                )
+                direct = CoachTurnWriteGate(
+                    command_receipts=[],
+                    read_only_tools=READ_ONLY,
+                    logger=Mock(spec=logging.Logger),
+                    full=scope,  # type: ignore[arg-type]
+                )
+                self.assertEqual(
+                    denied(direct, "update_profile", {})["gate_reason"],
+                    "mcp_scope_denied",
+                )
+
     def test_unknown_non_read_tool_fails_closed(self) -> None:
         denial = denied(make_gate(), "brand_new_write_tool", {})
         self.assertEqual(denial["gate_reason"], "unknown_tool")

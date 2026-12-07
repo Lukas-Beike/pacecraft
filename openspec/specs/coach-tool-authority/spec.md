@@ -397,8 +397,8 @@ The system SHALL check the resulting future plan of every Coach tool write that 
 - **THEN** the write is saved and the result carries the finding in `plan_check_notes`; the receipt persists only its safe structured summary, and the override holds for that call only.
 
 #### Scenario: Unconfirmed deviation
-- **WHEN** the write produced a blocking illness_hard finding and its call names no matching `illness_action`, whatever `accept_plan_findings` lists
-- **THEN** nothing is saved, the tool result is a failure with reason `illness_not_confirmed`, and the guidance names the Pacecraft app; no wording, classifier or model confirms it.
+- **WHEN** the write produced a blocking illness_hard finding that `accept_plan_findings` lists and its call names no matching `illness_action`
+- **THEN** nothing is saved and the tool result is a failure with reason `illness_not_confirmed`, whose German message tells the client to ask once and resend with `illness_action: override`, or to save a lighter plan; no wording, classifier or model confirms it. A finding that `accept_plan_findings` does not list fails as `plan_check_failed`.
 
 #### Scenario: Listing without a finding
 - **WHEN** a call lists illness_hard in `accept_plan_findings` but the write produced no blocking illness_hard finding and names no `illness_action`

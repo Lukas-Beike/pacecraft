@@ -495,12 +495,13 @@ def check_write(
 ) -> GateDecision:
     """Allow a write tool call of an MCP credential by its scope.
 
-    ``full`` is the Schreibend scope; without it every write is denied. An
+    Only ``full is True`` is the Schreibend scope; any other value, a truthy
+    one included, is the closed one and denies every write. An
     allowed call counts toward the per-turn cap and the bulk record count. A
     full call is denied last when the tool's MCP scope does not offer it,
     whatever allowed it before, so every earlier denial keeps its reason.
     """
-    if not full:
+    if full is not True:
         return GateDecision(False, TOOL_DOMAIN.get(tool_name), "mcp_scope_denied")
     state = state if state is not None else TurnGateState()
     counts = (

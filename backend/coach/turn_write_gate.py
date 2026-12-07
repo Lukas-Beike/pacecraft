@@ -62,7 +62,7 @@ class CoachTurnWriteGate:
         logger: logging.Logger,
         full: bool = False,
     ) -> None:
-        self._full = full
+        self._full = full is True
         # A resumed turn already spent part of its write and bulk budget; only
         # a call that did not fail counts toward the bulk budget (#2335).
         writes = [
@@ -174,5 +174,5 @@ class CoachWriteGateService:
             command_receipts=command_receipts,
             read_only_tools=self._read_only_tools,
             logger=self._logger,
-            full=full,
+            full=full is True,
         )
