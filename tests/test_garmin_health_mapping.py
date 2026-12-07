@@ -1702,6 +1702,122 @@ class DailyStatsTests(unittest.TestCase):
                 )
                 self.assertEqual([], _rows(result))
 
+    def test_daily_stats_map_hydration_intensity_minutes_and_daytime_spo2(
+        self,
+    ) -> None:
+        # #4798: synthetic shapes; no recorded answer shows these blocks. The
+        # SDK's flat names and the range endpoint's nested ones read alike; the
+        # whole-day pulse ox is never the night SPO2.
+        expected = [
+            ("daytime_spo2", 96.0, DAY, "-"),
+            ("daytime_spo2_lowest", 88.0, DAY, "-"),
+            ("hydration_activity_intake", 250.0, DAY, "-"),
+            ("hydration_goal", 2800.0, DAY, "-"),
+            ("hydration_intake", 1500.0, DAY, "-"),
+            ("intensity_minutes_goal", 150.0, DAY, "-"),
+            ("intensity_minutes_moderate", 31.0, DAY, "-"),
+            ("intensity_minutes_vigorous", 12.0, DAY, "-"),
+            ("sweat_loss", 700.0, DAY, "-"),
+        ]
+        flat = {
+            "valueInML": 1500,
+            "goalInML": 2800,
+            "sweatLossInML": 700,
+            "activityIntakeInML": 250,
+            "moderateIntensityMinutes": 31,
+            "vigorousIntensityMinutes": 12,
+            "intensityMinutesGoal": 150,
+            "averageSpo2": 96,
+            "lowestSpo2": 88,
+        }
+        nested = {
+            "hydration": {
+                "intakeInML": 1500,
+                "goalInML": 2800,
+                "sweatLossInML": 700,
+                "activityIntakeInML": 250,
+            },
+            "intensityMinutes": {"moderate": 31, "vigorousMinutes": 12, "goal": 150},
+            "pulseOx": {"avgValue": 96, "lowest": 88},
+            "jetLag": {"someKey": 3},
+        }
+        for label, record in (("flat", flat), ("nested", nested)):
+            with self.subTest(label):
+                result = _map({"daily_stats": [{"calendarDate": DAY, **record}]})
+                self.assertEqual(expected, _rows(result))
+                self.assertEqual([], _issues(result))
+                self.assertTrue(
+                    {"spo2", "spo2_lowest"}.isdisjoint(row[0] for row in _rows(result))
+                )
+        # A flat value wins over its nested alias; the first nested name wins.
+        mixed = _map(
+            {
+                "daily_stats": [
+                    {
+                        "calendarDate": DAY,
+                        "averageSpo2": 97,
+                        "pulseOx": {"avgValue": 90, "average": 91},
+                        "hydration": {"valueInML": 100, "intakeInML": 200},
+                    }
+                ]
+            }
+        )
+        self.assertEqual(
+            [("daytime_spo2", 97.0, DAY, "-"), ("hydration_intake", 100.0, DAY, "-")],
+            _rows(mixed),
+        )
+        # An object at a guessed path is no value: the next path stands.
+        shaped = _map(
+            {
+                "daily_stats": [
+                    {
+                        "calendarDate": DAY,
+                        "intensityMinutes": {
+                            "moderate": {"value": 5},
+                            "moderateMinutes": 31,
+                        },
+                    }
+                ]
+            }
+        )
+        self.assertEqual(
+            [("intensity_minutes_moderate", 31.0, DAY, "-")], _rows(shaped)
+        )
+        self.assertEqual([], _issues(shaped))
+        spo2 = _find(result, MetricKind.DAYTIME_SPO2)
+        self.assertEqual("daytime", spo2.provenance.context.window)
+        self.assertEqual("Garmin Connect", spo2.provenance.label)
+
+    def test_daily_stats_hydration_and_pulse_ox_skip_zero_and_null(self) -> None:
+        result = _map(
+            {
+                "daily_stats": [
+                    {
+                        "calendarDate": DAY,
+                        "hydration": {"valueInML": 0, "goalInML": None},
+                        "intensityMinutes": {"moderate": 0, "vigorous": None},
+                        "pulseOx": {"avgValue": 0, "lowestValue": None},
+                        "moderateIntensityMinutes": 0,
+                    }
+                ]
+            }
+        )
+        self.assertEqual([], _rows(result))
+        self.assertEqual([], _issues(result))
+
+    def test_daytime_spo2_never_joins_the_night_values(self) -> None:
+        # Athlete decision 2026-11-06: the overnight SpO2 stays its own kinds.
+        result = _map(
+            {
+                "sleep": {"calendarDate": DAY, "averageSpO2Value": 95},
+                "daily_stats": [{"calendarDate": DAY, "averageSpo2": 91}],
+            }
+        )
+        self.assertEqual(
+            [("daytime_spo2", 91.0, DAY, "-"), ("spo2", 95.0, DAY, "-")],
+            [row for row in _rows(result) if "spo2" in row[0]],
+        )
+
     def test_daily_stats_counts_are_rounded_like_the_serving_reader(self) -> None:
         result = _map(
             {
@@ -2505,7 +2621,7 @@ class PersonalApiShapeTests(unittest.TestCase):
 
 class ContractTests(unittest.TestCase):
     def test_mapper_version_is_pinned(self) -> None:
-        self.assertEqual(MAPPER_VERSION, 29)
+        self.assertEqual(MAPPER_VERSION, 30)
 
     def test_non_mapping_sections_yield_one_issue(self) -> None:
         for sections in (["sleep"], "sleep", None, 5):

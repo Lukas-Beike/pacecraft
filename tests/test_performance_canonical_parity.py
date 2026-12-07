@@ -69,8 +69,9 @@ _NO_RECOVERY = CanonicalRecoveryInputs(
 # kinds, the four history-chart kinds and the five personal-record kinds, #2806),
 # the daily totals (with resting energy and the wellness end, #3530) and the
 # recovery kinds not read before (the weekly HRV average), and the seven Garmin
-# body-composition kinds (#4799).
-_UNIT_READS = 53
+# body-composition kinds (#4799), and the nine daily hydration, intensity-minute
+# and daytime SpO2 kinds (#4798).
+_UNIT_READS = 62
 
 
 class StubObservationReader(ObservationReader):

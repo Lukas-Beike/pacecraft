@@ -471,6 +471,10 @@ def current_performance_context(
         ),
         **_sync_status(canonical),
         "metrics": metrics,
+        # Garmin's intensity minutes and whole-day SpO2 of the daily summary (#4798).
+        **performance_daily_health.recent_day_wellness(
+            canonical.daily_health or {}, today
+        ),
         # Garmin's newest weigh-in composition values, when it has any (#4799).
         **(
             {"body_composition": found}

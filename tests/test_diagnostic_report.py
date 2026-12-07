@@ -234,6 +234,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "garmin_past_workout_removal",
                 "garmin_daily_calories",
                 "garmin_sleep_temperature_keys",
+                "garmin_summary_keys",
                 "nutrition_expenditure_gaps",
                 "canonical_coverage",
                 "canonical_backfill",
@@ -445,8 +446,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # SQLite and SQLCipher versions add two (#4571); the active sessions in
         # all, the last year and the last 12 weeks add three (#4623); the new Garmin
         # activities with incomplete details add two (#4755); the Garmin calls of the
-        # last day add one (#4765).
-        self.assertEqual(len(self.db.queries), 67)
+        # last day add one (#4765); the daily summary key tree reads the stored
+        # summaries once (#4798).
+        self.assertEqual(len(self.db.queries), 68)
         self.assertEqual(
             [query.rsplit("FROM ", 1)[1] for query in count_queries],
             [
