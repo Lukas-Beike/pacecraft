@@ -76,6 +76,8 @@ class GarminServices:
     body_push_service: Callable[[], Any]
     # Mirrors the athlete's diary meals to Garmin's food log (#4802).
     nutrition_push_service: Callable[[], Any]
+    # Logs the check-in illness in Garmin's lifestyle log (#4802).
+    illness_push_service: Callable[[], Any]
     remote_reader: Callable[[], GarminRemoteReader]
     check_stored_login: Callable[[], None]
     change_check: Callable[[], GarminChangeCheck]
@@ -281,6 +283,23 @@ def build_garmin(
             sdk_write_ready_now,
             _datetime_now,
             session_start=partial(_diary_session_start, ctx),
+            login_configured=lambda db: sdk_login_configured(
+                ctx.config(), lambda key: ctx.key_values.get(db, key)
+            ),
+        )
+
+    def illness_push_service() -> Any:
+        """The check-in illness's Garmin lifestyle log; it opens no connection yet."""
+        from backend.sync.garmin_illness_push import GarminIllnessPushService
+        from backend.sync.garmin_strength_push import GarminSdkWriteSession
+
+        return GarminIllnessPushService(
+            ctx.database(),
+            GarminSdkWriteSession(remote_reader(), fixture_loader(), tokens),
+            sync_state_service(),
+            sdk_write_ready_now,
+            _datetime_now,
+            lambda db, day: ctx.athlete.checkin().reports_illness(db, day),
             login_configured=lambda db: sdk_login_configured(
                 ctx.config(), lambda key: ctx.key_values.get(db, key)
             ),
@@ -499,6 +518,7 @@ def build_garmin(
         sdk_write_ready_now,
         body_push_service,
         nutrition_push_service,
+        illness_push_service,
         remote_reader,
         check_stored_login,
         change_check,

@@ -372,6 +372,9 @@ ATHLETE_DATA = build_athlete_data(
     load_inputs_changed=lambda: CANONICAL_BACKFILL.worker.start(),
     metric_export=lambda: METRIC_EXPORT_RUNNER,
     threshold_warnings=lambda: THRESHOLD_WARNINGS.read(),
+    checkin_changed=lambda db, day, push: APP.garmin.illness_push_service().changed(
+        db, day, push
+    ),
 )
 ATHLETE_PROFILE_SERVICE = ATHLETE_DATA.profile_for(database_manager)
 # Declared ahead of its first lambda reference; assigned by build_canonical_read below.

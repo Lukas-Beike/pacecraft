@@ -288,6 +288,8 @@ def build_athlete_data(
     metric_export: Callable[[], Any],
     # The stale-threshold and Garmin SDK warning shown with the zones (#1768).
     threshold_warnings: Callable[[], dict[str, Any] | None],
+    # Told each check-in day change in its transaction: the Garmin illness log (#4802).
+    checkin_changed: Callable[[Any, str, bool], None] | None = None,
 ) -> AthleteDataServices:
     """Fresh athlete and activity services per call over shared repositories.
 
@@ -457,7 +459,13 @@ def build_athlete_data(
         session_corrections=lambda: SessionCorrectionService(
             database_manager(), utc_now, event_buffer, on_change=load_inputs_changed
         ),
-        checkin=lambda: CheckinService(database_manager(), checkins, local_date),
+        checkin=lambda: CheckinService(
+            database_manager(),
+            checkins,
+            local_date,
+            # The Garmin lifestyle log follows the day's illness (#4802).
+            on_change=checkin_changed,
+        ),
         first_threshold=first_threshold,
         second_threshold=second_threshold,
         threshold_estimates=threshold_estimates,

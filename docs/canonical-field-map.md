@@ -499,6 +499,7 @@ Kind of local entity that a provider-neutral remote link refers to.
 | `observation` |  |
 | `body_composition` |  |
 | `nutrition_entry` |  |
+| `lifestyle_illness` |  |
 
 ### `RemoteLinkState`
 

@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-99 keys and 29 key patterns; `<value>` stands for a value the code computes.
+101 keys and 29 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -32,10 +32,10 @@ read. A new key needs no entry: it appears here when its write is added.
 | `canonical_backfill_state` | backend/sync/canonical_backfill.py:CanonicalBackfill._save | - | yes | - | - |
 | `canonical_coverage:<value>` | backend/sync/canonical_coverage_store.py:CanonicalCoverageStore.persist | - | yes | - | - |
 | `cap_origin_backfill_state` | backend/sync/cap_origin_backfill.py:CapOriginBackfill._save | - | yes | - | - |
-| `checkin_complaints:<value>` | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | yes | - | - |
-| `checkin_day_status:<value>` | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | yes | - | - |
-| `checkin_symptoms:<value>` | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | yes | - | - |
-| `checkin_tags:<value>` | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | yes | - | - |
+| `checkin_complaints:<value>` | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | yes | - | - |
+| `checkin_day_status:<value>` | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | yes | - | - |
+| `checkin_symptoms:<value>` | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | yes | - | - |
+| `checkin_tags:<value>` | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | yes | - | - |
 | `coach_plan_constraints:<value>` | backend/coach/training_patch.py:CoachTrainingPatchService._store_constraints<br>backend/planning/replacement_service.py:StructuredTrainingPlanReplacementService._copy_constraints | - | yes | - | - |
 | `competition_tombstone:<value>` | backend/db/repositories.py:CompetitionRepository.add_tombstone<br>backend/db/repositories.py:CompetitionRepository.clear_tombstone_label | backend/db/repositories.py:CompetitionRepository.clear_tombstone_label<br>backend/db/snapshot_rows.py:drop_unnamed_labels | yes | - | - |
 | `competition_weather` | backend/weather/competition_forecast.py:CompetitionWeather.refresh | - | yes | - | - |
@@ -60,6 +60,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `garmin_capability_<value>` | backend/sync/garmin.py:GarminSyncStateService._migrate_legacy_rate_limit<br>backend/sync/garmin.py:GarminSyncStateService.record_capability_failure | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability__rate_limited_until` | backend/sync/garmin.py:GarminSyncStateService._extend_rate_limit | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_body_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
+| `garmin_capability_illness_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_nutrition_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_wellness_backfill_<value>` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_detail_fallback` | backend/sync/garmin_activity_details.py:GarminActivityDetailService._count_fallback | - | yes | - | - |
@@ -67,6 +68,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `garmin_equipment_initialized` | backend/athlete/equipment.py:EquipmentService.sync_garmin_snapshot | - | yes | - | - |
 | `garmin_full_resync_running` | backend/sync/state.py:settle_interrupted_sync_state | - | no | - | - |
 | `garmin_full_resync_status` | backend/sync/state.py:settle_interrupted_sync_state | - | no | - | - |
+| `garmin_illness_push_counts` | backend/sync/garmin_illness_push.py:GarminIllnessPushService._count | - | yes | - | - |
 | `garmin_last_rate_limit_at` | backend/sync/garmin.py:GarminSyncStateService.record_capability_failure | - | yes | - | - |
 | `garmin_metric_export_enabled` | backend/sync/metric_export_consent.py:store_fields | - | yes | - | - |
 | `garmin_metric_export_fields` | backend/sync/metric_export_consent.py:store_fields | - | yes | - | - |

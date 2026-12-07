@@ -84,6 +84,7 @@ from backend.sync.garmin_activity_details import (
 )
 from backend.sync.garmin_body_push import summarize_body_push
 from backend.sync.garmin_call_counts import summarize_calls
+from backend.sync.garmin_illness_push import summarize_illness_push
 from backend.sync.garmin_nutrition_push import summarize_nutrition_push
 from backend.sync.garmin_projection_service import GarminProjectionService
 from backend.sync.garmin_sleep_keys import (
@@ -542,6 +543,10 @@ class DiagnosticReportService:
                 # The diary meals mirrored to Garmin's food log, counts only (#4802).
                 "garmin_nutrition_push": section(
                     "garmin_nutrition_push", lambda: summarize_nutrition_push(db)
+                ),
+                # The check-in illness logged in Garmin, counts only (#4802).
+                "garmin_illness_push": section(
+                    "garmin_illness_push", lambda: summarize_illness_push(db)
                 ),
                 # The one-off Garmin history re-reads, counts only (#3729).
                 "garmin_history_refetch": section(

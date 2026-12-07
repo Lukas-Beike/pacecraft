@@ -247,6 +247,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "curve_build",
                 "garmin_body_push",
                 "garmin_nutrition_push",
+                "garmin_illness_push",
                 "garmin_history_refetch",
                 "wahoo_weight_push",
                 "mcp",
@@ -449,8 +450,8 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # activities with incomplete details add two (#4755); the Garmin calls of the
         # last day add one (#4765); the daily summary key tree reads the stored
         # summaries once (#4798); the diary meals' Garmin mirror reads its counts,
-        # links and backfill mark (#4802).
-        self.assertEqual(len(self.db.queries), 71)
+        # links and backfill mark, the illness log its counts and links (#4802).
+        self.assertEqual(len(self.db.queries), 73)
         self.assertEqual(
             [query.rsplit("FROM ", 1)[1] for query in count_queries],
             [
@@ -469,6 +470,8 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "kv WHERE key = ?",
                 # The diary meals' Garmin counts and backfill mark (#4802).
                 "kv WHERE key = ?",
+                "kv WHERE key = ?",
+                # The illness log's Garmin counts (#4802).
                 "kv WHERE key = ?",
                 # The competition sync failure and last success (#3838).
                 "kv WHERE key = ?",

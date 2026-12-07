@@ -545,12 +545,17 @@ class GarminJobAdapter:
         plan_push: GarminStrengthPushOwner | None = None,
         body_push: GarminBodyPushOwner | None = None,
         nutrition_push: GarminBodyPushOwner | None = None,
+        illness_push: GarminBodyPushOwner | None = None,
     ) -> None:
         self._jobs = jobs
         self._plan_push = plan_push
-        self._body_push = body_push
-        # The diary meals' pending Garmin writes and one-time backfill (#4802).
-        self._nutrition_push = nutrition_push
+        # The pending named Garmin writes a refresh retries: the body (#3403),
+        # the diary meals with their one-time backfill and the illness (#4802).
+        self._write_retries = tuple(
+            owner
+            for owner in (body_push, nutrition_push, illness_push)
+            if owner is not None
+        )
 
     def execute(
         self,
@@ -573,10 +578,9 @@ class GarminJobAdapter:
             self._plan_push.auto_send()
             # And the athlete's check or confirmed clean-up (#4456).
             self._plan_push.own_cleanup()
-        if job_type == "refresh" and self._body_push is not None:
-            self._body_push.retry_pending()
-        if job_type == "refresh" and self._nutrition_push is not None:
-            self._nutrition_push.retry_pending()
+        if job_type == "refresh":
+            for owner in self._write_retries:
+                owner.retry_pending()
         return result
 
 

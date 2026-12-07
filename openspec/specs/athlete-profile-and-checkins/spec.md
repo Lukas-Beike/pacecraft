@@ -633,6 +633,19 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_athlete_checkins.py:test_undo_of_a_first_check_in_removes_it_with_status_and_tags`
 - `tests/test_athlete_checkins.py:test_unchanged_save_records_nothing`
 
+### Requirement: Check-in illness in Garmin's lifestyle log
+With a Garmin SDK login set up, a check-in that reports an illness SHALL log "yes" on the one illness behaviour the athlete already tracks in Garmin's lifestyle log, and removing the illness SHALL clear a day the app logged (athlete, 2026-12-07, #4802). The tracked list SHALL never change, and nothing else is written to the lifestyle log.
+
+#### Scenario: Untracked behaviour
+- **WHEN** Garmin has no single tracked illness behaviour
+- **THEN** nothing is written and the diagnostics count the day as `not_tracked`.
+
+#### Scenario: Waiting day
+- **WHEN** the push fails, Garmin's pause holds or the change is an undo
+- **THEN** the day stays pending and the next Garmin refresh writes it.
+
+Evidence: `backend/sync/garmin_illness_push.py:GarminIllnessPushService`, `backend/athlete/checkins.py:CheckinService._write`; `tests/test_garmin_illness_push.py`.
+
 ### Requirement: Undo of equipment changes
 Item saves, assignments and maintenance entries SHALL be undoable from the change history, and an undo SHALL be refused when a later state stands in its way.
 
