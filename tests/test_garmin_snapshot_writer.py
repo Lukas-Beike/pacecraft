@@ -191,6 +191,72 @@ class WriteTests(WriterFixture):
         )
         self.assertEqual((mapped.records, mapped.issues), ((), ()))
 
+    def test_the_sdk_raw_sections_are_replaced_and_the_hand_logged_stress_accumulates(
+        self,
+    ) -> None:
+        # #4801: four SDK answers are kept raw, the hand-logged stress is mapped and
+        # its days accumulate like the other bounded windows.
+        raw = {
+            "health_status": {"metrics": [{"value": 61}]},
+            "stamina_curve": {"latest": {"curve": [1]}},
+            "body_battery_message": {"calendarDate": "2026-10-10", "deltaValue": 7},
+            "exercise_stats": [
+                {
+                    "calendarDate": "2026-10-09",
+                    "exerciseSummaries": [{"category": "A"}],
+                },
+                {
+                    "calendarDate": "2026-10-10",
+                    "exerciseSummaries": [{"category": "B"}],
+                },
+            ],
+        }
+        self.writer.write(self.db, payload(**raw))
+        self.writer.write(
+            self.db,
+            payload(
+                exercise_stats=[{"calendarDate": "2026-10-10", "exerciseSummaries": []}]
+            ),
+        )
+        view = garmin_store.read_view(self.db, set(raw))
+        self.assertEqual(view["health_status"], raw["health_status"])
+        self.assertEqual(view["body_battery_message"], raw["body_battery_message"])
+        # The whole section is replaced: the earlier day went with the old answer.
+        self.assertEqual(
+            view["exercise_stats"],
+            [{"calendarDate": "2026-10-10", "exerciseSummaries": []}],
+        )
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM observations").fetchone()[0], 0
+        )
+
+        self.writer.write(
+            self.db,
+            payload(
+                manual_stress=[{"calendarDate": "2026-10-09", "manualStressLevel": 30}]
+            ),
+        )
+        self.writer.write(
+            self.db,
+            payload(
+                manual_stress=[{"calendarDate": "2026-10-10", "manualStressLevel": 55}]
+            ),
+        )
+        self.assertEqual(
+            garmin_store.read_view(self.db, {"manual_stress"})["manual_stress"],
+            [
+                {"calendarDate": "2026-10-09", "manualStressLevel": 30},
+                {"calendarDate": "2026-10-10", "manualStressLevel": 55},
+            ],
+        )
+        rows = self.db.execute(
+            "SELECT metric, value FROM observations ORDER BY observed_on"
+        ).fetchall()
+        self.assertEqual(
+            [(row["metric"], row["value"]) for row in rows],
+            [("manual_stress", 30.0), ("manual_stress", 55.0)],
+        )
+
     def test_a_raw_family_answer_replaces_its_whole_section_not_only_its_days(
         self,
     ) -> None:

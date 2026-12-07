@@ -48,6 +48,7 @@ from backend.errors import AppError
 from backend.performance import report_service
 from backend.performance.report_service import TrainingReportReadService
 from backend.planning.leg_strength import classify, completed_unit, sides
+from backend.providers.garmin_exercise_stats import exercise_stats
 
 STAMP = "2026-11-07T08:00:00+00:00"
 ACTIVE = StrengthSetType.ACTIVE
@@ -741,6 +742,105 @@ class HardSetsTests(unittest.TestCase):
         (week,) = progress["hard_sets"]["weeks"]
         self.assertEqual((week["done"]["legs"], week["planned"]["legs"]), (1, 0))
         self.assertNotIn("mapping", progress["hard_sets"])
+
+
+class GarminExerciseStatsTests(unittest.TestCase):
+    """Garmin's strength totals per exercise, read from the stored section (#4801)."""
+
+    TODAY = date(2026, 11, 20)
+
+    @staticmethod
+    def day(calendar_date: str, *summaries: dict[str, Any]) -> dict[str, Any]:
+        return {"calendarDate": calendar_date, "exerciseSummaries": list(summaries)}
+
+    def test_each_exercise_lists_its_newest_days_and_its_heaviest_weight(self) -> None:
+        bench = {"category": "BENCH_PRESS", "subCategory": "BARBELL_BENCH_PRESS"}
+        rows = [
+            self.day(
+                "2026-11-02",
+                {
+                    **bench,
+                    "totalSets": 3,
+                    "totalReps": 24,
+                    "totalVolume": 1920.0,
+                    "maxWeight": 90.0,
+                    "totalTimeInSeconds": 400,
+                },
+            ),
+            self.day(
+                "2026-11-18",
+                {**bench, "totalSets": 4, "totalReps": 20, "maxWeight": 70.0},
+                {"category": "PULL_UP", "totalSets": 5, "totalReps": 30},
+            ),
+            # Older than 28 days (the window starts 2026-10-24), a future day,
+            # and rows that are no rows.
+            self.day("2026-10-23", {**bench, "maxWeight": 150.0}),
+            self.day("2026-11-21", {**bench, "maxWeight": 160.0}),
+            {"calendarDate": "2026-11-10", "exerciseSummaries": [{"totalSets": 9}]},
+            "junk",
+        ]
+
+        stats = exercise_stats(rows, self.TODAY)
+
+        self.assertEqual(
+            stats,
+            {
+                "source": "Garmin Connect",
+                "days": 28,
+                "exercises": [
+                    {
+                        "exercise": "BENCH_PRESS/BARBELL_BENCH_PRESS",
+                        "days": [
+                            {
+                                "date": "2026-11-18",
+                                "sets": 4,
+                                "reps": 20,
+                                "max_weight": 70.0,
+                            },
+                            {
+                                "date": "2026-11-02",
+                                "sets": 3,
+                                "reps": 24,
+                                "volume": 1920.0,
+                                "max_weight": 90.0,
+                                "seconds": 400,
+                            },
+                        ],
+                        "max_weight": 90.0,
+                    },
+                    {
+                        "exercise": "PULL_UP",
+                        "days": [{"date": "2026-11-18", "sets": 5, "reps": 30}],
+                    },
+                ],
+            },
+        )
+
+    def test_the_brief_keeps_few_days_and_exercises_and_no_answer_gives_none(
+        self,
+    ) -> None:
+        rows = [
+            self.day(
+                f"2026-11-{day:02d}",
+                *(
+                    {"category": f"EX_{index}", "maxWeight": float(day)}
+                    for index in range(12)
+                ),
+            )
+            for day in range(1, 11)
+        ]
+
+        stats = exercise_stats(rows, self.TODAY)
+
+        assert stats is not None
+        self.assertEqual(len(stats["exercises"]), 10)
+        self.assertEqual({len(item["days"]) for item in stats["exercises"]}, {6})
+        self.assertEqual(stats["exercises"][0]["days"][0]["date"], "2026-11-10")
+        # The heaviest weight counts the days past the six shown.
+        self.assertEqual(stats["exercises"][0]["max_weight"], 10.0)
+        no_exercise: list[Any] = [None, [], {}, [self.day("2026-11-10")]]
+        for empty in no_exercise:
+            self.assertIsNone(exercise_stats(empty, self.TODAY))
 
 
 class StrengthAnalysisTests(unittest.TestCase):

@@ -196,6 +196,8 @@ class MetricKind(StrEnum):
     STEPS = "steps"
     FLOORS = "floors"
     STRESS = "stress"
+    # The stress level the athlete logged by hand in Garmin Connect (#4801).
+    MANUAL_STRESS = "manual_stress"
     RACE_PREDICTION_5K = "race_prediction_5k"
     RACE_PREDICTION_10K = "race_prediction_10k"
     RACE_PREDICTION_HALF = "race_prediction_half"
@@ -332,6 +334,7 @@ _METRIC_UNITS: Final[Mapping[MetricKind, str]] = {
     MetricKind.STEPS: "count",
     MetricKind.FLOORS: "count",
     MetricKind.STRESS: "score",
+    MetricKind.MANUAL_STRESS: "score",
     MetricKind.RACE_PREDICTION_5K: "s",
     MetricKind.RACE_PREDICTION_10K: "s",
     MetricKind.RACE_PREDICTION_HALF: "s",
@@ -503,6 +506,10 @@ EXPORT_ONLY_METRIC_KINDS: Final[Mapping[MetricKind, str]] = {
     MetricKind.STRESS: (
         "Garmin daily physiological stress, stored for export and history; no "
         "reader showed it before the canonical model"
+    ),
+    MetricKind.MANUAL_STRESS: (
+        "the stress level the athlete logged by hand in Garmin Connect, stored "
+        "for export and history; no reader shows it yet (#4801)"
     ),
     MetricKind.BODY_BATTERY_CHARGED: (
         "Garmin daily charged total, stored for export and history; no reader "

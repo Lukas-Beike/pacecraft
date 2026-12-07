@@ -127,6 +127,7 @@ class CanonicalVocabularyTests(unittest.TestCase):
                 "steps": "count",
                 "floors": "count",
                 "stress": "score",
+                "manual_stress": "score",
                 "race_prediction_5k": "s",
                 "race_prediction_10k": "s",
                 "race_prediction_half": "s",

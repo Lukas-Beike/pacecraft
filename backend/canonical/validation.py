@@ -122,6 +122,8 @@ METRIC_BOUNDS: Final[Mapping[MetricKind, tuple[float, float]]] = {
     MetricKind.STEPS: (0.0, 200_000.0),
     MetricKind.FLOORS: (0.0, 1_000.0),
     MetricKind.STRESS: (0.0, 100.0),
+    # Garmin documents no scale for the hand-logged level: the stress score's.
+    MetricKind.MANUAL_STRESS: (0.0, 100.0),
     MetricKind.RACE_PREDICTION_5K: RACE_PREDICTION_BOUNDS,
     MetricKind.RACE_PREDICTION_10K: RACE_PREDICTION_BOUNDS,
     MetricKind.RACE_PREDICTION_HALF: RACE_PREDICTION_BOUNDS,

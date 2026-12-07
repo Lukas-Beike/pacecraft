@@ -95,6 +95,9 @@ SUMMARY_KEY_FIELDS = (
     r"keys\.[a-z]+\.[A-Za-z0-9_.]+",
     r"families\.[a-z0-9_]+\.(stored|empty_days|failed|skipped)",
     r"families\.[a-z0-9_]+\.keys\.[a-z]+\.[A-Za-z0-9_.]+",
+    # The raw SDK-only activity parts (#4801).
+    r"activity_parts\.[a-z0-9_]+\.stored",
+    r"activity_parts\.[a-z0-9_]+\.keys\.[a-z]+\.[A-Za-z0-9_.]+",
 )
 # MCP use, budgets and skill version, counts only (#4401).
 MCP_FIELDS = (
