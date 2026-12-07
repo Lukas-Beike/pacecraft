@@ -379,6 +379,15 @@ test("race readiness details show the race-day weather without a course profile"
   assert.equal(rendered.raceReadinessDetails({ race_plan: {}, race_weather: { status: "unavailable" } }, { event_date: "2026-12-20" }).length, 0);
 });
 
+test("race readiness details carry the caffeine line from the readiness payload and keep their open state", () => {
+  const caffeine = { source: "s", efsa_single_dose_mg: 200, proposal: { status: "ready", doses: [{ kind: "pre", mg: 210, minutes_from_start: -60 }] }, confirmed: { doses: [{ kind: "pre", mg: 210, minutes_from_start: -60 }] } };
+  const details = rendered.raceReadinessDetails({ race_plan: { caffeine } }, { id: "a", event_date: "2026-12-20" }, () => {}, true);
+  assert.equal(details.length, 1);
+  assert.equal(details[0].open, true);
+  assert.match(details[0].textContent, /Koffein.*60 min vor dem Start.*210 mg/);
+  assert.equal(rendered.raceReadinessDetails({ race_plan: {} }, { id: "a" }, () => {}, false).length, 0);
+});
+
 test("race readiness shows one row per available part, never a blended prediction", () => {
   rendered.dateLabel = (value) => `am ${value}`;
   const readiness = {
