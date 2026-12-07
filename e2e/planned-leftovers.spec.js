@@ -11,11 +11,13 @@ test("@responsive the week button removes old Garmin and Wahoo entries although 
   const posted = await stubSyncJobs(page);
   const garminOld = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";
   const wahooOld = "bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb";
+  const today = await appToday(request);
+  // Fourteen days before the fixture's day, so it lies before this week whatever day the clock is pinned to.
+  const oldDay = new Date(Date.parse(today + "T12:00:00Z") - 14 * 86_400_000).toISOString().slice(0, 10);
   const cleanup = {
-    garmin: [{ id: garminOld, name: "Kraft A", date: "2026-11-05" }],
+    garmin: [{ id: garminOld, name: "Kraft A", date: oldDay }],
     wahoo: [{ id: wahooOld, name: "Gelöschter Wahoo-Plan", date: "" }],
   };
-  const today = await appToday(request);
   let carrier = "";
   // Every unit is synced; the nearest future one carries the leftovers, as the server projects it.
   const mark = (node) => {
