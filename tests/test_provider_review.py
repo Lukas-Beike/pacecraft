@@ -33,6 +33,10 @@ from backend.sync import garmin_service
 from backend.sync.worker import SyncJobWorker
 
 server = fixtures.server
+# The write-revision bumps of one mocked Garmin sync of three activities: 23 were
+# measured on 2026-12-07 (#4788), the bound leaves a little headroom. Raise it only
+# for a deliberate new write step, never for a write per call or per record.
+GARMIN_SYNC_REVISION_BUMPS = 28
 
 
 class ProviderReviewTests(unittest.TestCase):
@@ -602,6 +606,53 @@ class ProviderReviewTests(unittest.TestCase):
                     context.count(f'"started_at_local":"{day.isoformat()}T10:00:00"'),
                     1,
                 )
+
+    def test_one_mocked_garmin_sync_bumps_the_write_revision_a_bounded_number_of_times(
+        self,
+    ):
+        # #4788: every bump refills the read caches (the 2.2.67 class of bug), so a
+        # write per Garmin call, or per record, must show here as a grown count.
+        now = server.ATHLETE_CLOCK.now()
+        day = now.date() - timedelta(days=1)
+        activities = [
+            {
+                "activityId": 500 + index,
+                "activityName": f"Synthetic ride {index}",
+                "startTimeLocal": f"{day.isoformat()} 0{index + 6}:00:00",
+                "activityType": {"typeKey": "cycling"},
+                "duration": 3600,
+                "distance": 30000,
+            }
+            for index in range(3)
+        ]
+        payload = {
+            "synced_at": now.astimezone(UTC).isoformat(),
+            "start": day.isoformat(),
+            "end": now.date().isoformat(),
+            "activities": activities,
+            "errors": [],
+            "provider_sync": {"pagination": {"activities": {"complete": True}}},
+        }
+        client = Mock()
+        client.login.return_value = (False, None)
+        manager = server.database_manager()
+        before = manager.write_revision
+        with (
+            patch.object(
+                garmin_provider.GarminClientFactory, "available", return_value=True
+            ),
+            patch.object(
+                garmin_provider.GarminClientFactory, "create", return_value=client
+            ),
+            patch.object(garmin_service, "collect_garmin_data", return_value=payload),
+        ):
+            result = server.GARMIN_ASSEMBLY.sync_service().sync(days=2)
+        bumps = manager.write_revision - before
+
+        self.assertEqual(result["status"], "ok")
+        # A fixed number of units of work for the run, not one per record or call.
+        self.assertGreater(bumps, 0)
+        self.assertLessEqual(bumps, GARMIN_SYNC_REVISION_BUMPS)
 
 
 class GarminRangeContractTests(unittest.TestCase):
