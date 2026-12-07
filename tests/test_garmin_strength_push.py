@@ -132,14 +132,16 @@ class MappingTests(unittest.TestCase):
 
     def test_the_athletes_upper_body_exercises_resolve(self) -> None:
         expected = {
-            "Hyperextensions": "Hyperextension",
+            "Hyperextensions": "GHD Back Extensions",
+            "Schulterdrücken": "Barbell Overhead Press",
+            "Wadenheben": "Standing Calf Raise",
             "Schrägbankdrücken": "Incline Barbell Bench Press",
             "Lat-Pulldown": "Lat Pull-down",
             "Lat Pulldowns": "Lat Pull-down",
             "Face Pulls": "Face Pull",
             "Dips": "Body-weight Dip",
             "Enges Rudern im Sitzen": "V-grip Cable Row",
-            "Seitenheben": "Lateral Raise",
+            "Seitenheben": "Dumbbell Lateral Raise",
             "Bizeps am Seilzug": "Cable Biceps Curl",
         }
         for name, catalogue_name in expected.items():
@@ -511,11 +513,12 @@ class StructureTests(unittest.TestCase):
                 strength_structure.normalize_structure(
                     [{**SQUAT, "garmin_exercise": "Frnt Squat", "garmin_pair": pair}]
                 )
-        # A stored structure keeps its pair after a catalogue rename (#2135).
+        # A stored structure keeps its pair after a catalogue rename (#2135);
+        # the pair itself is one Garmin keeps (#4796).
         renamed = {
             **SQUAT,
             "garmin_exercise": "Retired Squat",
-            "garmin_pair": {"category": "SQUAT", "exercise": "RETIRED"},
+            "garmin_pair": {"category": "SQUAT", "exercise": "BARBELL_BACK_SQUAT"},
         }
         self.assertEqual(
             [renamed],
@@ -523,6 +526,32 @@ class StructureTests(unittest.TestCase):
         )
         payload = {"sport": "WeightTraining", "strength_structure": [renamed]}
         self.assertIsNone(pushable_fingerprint(payload, {})[1])
+
+    def test_a_category_only_entry_is_never_resolved_suggested_or_sent(self) -> None:
+        # "Calf Raise" is category-only in the catalogue: Garmin keeps a blank step.
+        with self.assertRaises(AppError):
+            strength_structure.normalize_structure(
+                [{**SQUAT, "garmin_exercise": "Calf Raise"}]
+            )
+        self.assertNotIn("Calf Raise", mapping.suggestions("calf raise"))
+        self.assertTrue(all(entry.exercise for entry in mapping._INDEX.values()))
+        # A pair stored under an older catalogue that is now category-only, or
+        # one Garmin never kept, asks for a new pairing instead of a blank step.
+        for pair in (
+            {"category": "CALF_RAISE", "exercise": "CALF_RAISE"},
+            {"category": "SHOULDER_PRESS", "exercise": "BARBELL_SHOULDER_PRESS"},
+        ):
+            old = {**SQUAT, "garmin_exercise": "Calf Raise", "garmin_pair": pair}
+            payload = {"sport": "WeightTraining", "strength_structure": [old]}
+            with self.subTest(pair=pair):
+                self.assertIsNone(mapping.push_exercise(old))
+                self.assertEqual("unmapped", pushable_fingerprint(payload, {})[1])
+                stored = mapping.stored_pair(old)
+                assert stored is not None
+                remembered = {mapping.name_key("Wadenheben"): stored}
+                self.assertIsNone(
+                    mapping.push_exercise({"name": "Wadenheben"}, remembered)
+                )
 
     def test_a_reconcile_keeps_a_structure_with_a_retired_garmin_name(self) -> None:
         stored = {

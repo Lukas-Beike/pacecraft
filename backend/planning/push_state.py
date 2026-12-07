@@ -41,7 +41,7 @@ from backend.providers.garmin_strength_workout import (
     PAYLOAD_VERSION,
     GarminExercise,
     GarminStrengthMappingError,
-    resolve_exercise,
+    push_exercise,
     resolved_exercises,
     suggestions,
 )
@@ -233,7 +233,7 @@ def garmin_fingerprint(
         "exercises": exercises,
         "payload_version": PAYLOAD_VERSION,
     }
-    pairs = [resolve_exercise(item, remembered) for item in exercises]
+    pairs = [push_exercise(item, remembered) for item in exercises]
     if all(pairs):
         content["pairs"] = [[pair.category, pair.exercise] for pair in pairs if pair]
     return _digest(content)
@@ -313,7 +313,7 @@ def unmapped_exercises(
             "suggestions": suggestions(item.get("garmin_exercise") or item["name"]),
         }
         for index, item in enumerate(exercises or [])
-        if resolve_exercise(item, remembered) is None
+        if push_exercise(item, remembered) is None
     ]
 
 

@@ -384,9 +384,9 @@ curl-cffi==0.17.0 \
     # via
     #   -r requirements.in
     #   garminconnect
-garminconnect==0.3.21 \
-    --hash=sha256:218f9da0bbfb7022e3a5c2f4ea58168a65de2d5293546ec87ab848e207e7acf9 \
-    --hash=sha256:376582e43f1ba0acdcd4d5215c466b8dafbab2eb8467e2bbfcdfeab6cbe908a1
+garminconnect==0.3.22 \
+    --hash=sha256:27139088246cf332cd231ebc59325c494ae013feb4af50954140a0491e76c956 \
+    --hash=sha256:6c636e69897c276950ce442086470cac142b790dc53171be5e740595ee67bb0d
     # via -r requirements.in
 idna==3.19 \
     --hash=sha256:5e0811a4383b21dc5838069f801c4fb62113b7447663d2530d2bd6e77b49bf15 \
