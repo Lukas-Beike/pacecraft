@@ -493,6 +493,11 @@ every named number the code fixes. A test fails when it is out of date.
 | `FEEDBACK_CONTENT_FIELDS` | `('notes', 'session_rpe', 'deviation_reason', 'purpose', 'feel')` | `backend/activities/feedback.py` |  |
 | `FEEL_RANGE` | `range(1, 6)` | `backend/activities/feedback.py` | The athlete's feel after a session (#4199), Garmin's scale: 1 very strong, 2 strong, 3 normal, 4 weak, 5 very weak. |
 | `ACTIVITY_FEEDBACK_TEXT_LIMITS` | `{'activity_name': 200, 'activity_date': 40, 'notes': 4000}` | `backend/activities/feedback.py` |  |
+| `RECORD_KIND` | `'activity_workouts'` | `backend/activities/garmin_workout_links.py` |  |
+| `PAYLOAD_VERSION` | `1` | `backend/activities/garmin_workout_links.py` | Raw records of this kind have no canonical mapper; the version marks the shape. |
+| `MAX_WORKOUTS` | `3` | `backend/activities/garmin_workout_links.py` | Bounds of what is stored and shown: an activity runs one workout, rarely two. |
+| `MAX_STEPS` | `100` | `backend/activities/garmin_workout_links.py` |  |
+| `MAX_TEXT` | `200` | `backend/activities/garmin_workout_links.py` |  |
 | `HR_CAP_PERCENT` | `{'recovery': 80.0, 'easy': 84.0, 'endurance': 84.0, 'long': 84.0}` | `backend/activities/hr_cap.py` | Default upper limit in percent of the threshold HR by the unit's session_focus. The athlete decides these values (easy and long 84 %, #3915: below the LT1 stand-in of 85 %; endurance "Grundlage" lies below LT1 like easy, #4292); change them here only. |
 | `MEASURED_MARGIN_PCT` | `0.0` | `backend/activities/hr_cap.py` | With a measured or adopted first threshold: the easy, endurance and long cap is that threshold's percent of the threshold HR minus this margin (percentage points), and the recovery cap is the lower of its default and the easy cap minus the gap. The athlete decides no margin: the cap is LT1 itself (#4254, was 3 since #3915). |
 | `RECOVERY_BELOW_EASY_PCT` | `7.0` | `backend/activities/hr_cap.py` |  |

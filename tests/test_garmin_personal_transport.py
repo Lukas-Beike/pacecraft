@@ -112,6 +112,8 @@ class FakePersonalApi:
         self.activities = [_activity()]
         # Daily VO2max rows (client v1.1.0); None answers 404 like an account without.
         self.maxmet: Any = None
+        # An HTTP status the workouts of an activity answer with (#4797).
+        self.workouts_error = 0
 
     def __call__(self, request: Any, timeout: float) -> _Response:
         parsed = urlparse(request.full_url)
@@ -149,6 +151,12 @@ class FakePersonalApi:
                     "minHR": 97,
                 },
             }
+        if path == "/activity-service/activity/900001/workouts":
+            if self.workouts_error:
+                raise HTTPError(
+                    path, self.workouts_error, "Error", Message(), io.BytesIO()
+                )
+            return [{"workoutId": 77, "workoutName": "Synthetic tempo"}]
         if path.startswith("/activity-service/activity/") and path.endswith("/details"):
             return {
                 "activityId": 900001,
@@ -721,11 +729,27 @@ class PersonalOnlyCollectionTests(unittest.TestCase):
         client = GarminTransportClient(_client(FakePersonalApi()), None)
 
         detail = collect_garmin_activity_detail(
-            client, "900001", external_call=_external_call, redact=str
+            client, "900001", external_call=_external_call, redact=str, workouts=True
         )
 
-        self.assertEqual(set(detail), {"activity_id", "details", "fit"})
+        self.assertEqual(set(detail), {"activity_id", "details", "workouts", "fit"})
         self.assertEqual(detail["fit"], _FIT)
+        # The workouts the activity ran (#4797); a 404 answers None, never an error.
+        self.assertEqual(
+            detail["workouts"], [{"workoutId": 77, "workoutName": "Synthetic tempo"}]
+        )
+        self.assertIsNone(_client(FakePersonalApi()).get_activity_workouts("900002"))
+        # Another failure of the optional workouts is no answer, never incomplete.
+        failing = FakePersonalApi()
+        failing.workouts_error = 500
+        detail = collect_garmin_activity_detail(
+            GarminTransportClient(_client(failing), None),
+            "900001",
+            external_call=_external_call,
+            redact=str,
+            workouts=True,
+        )
+        self.assertEqual(set(detail), {"activity_id", "details", "fit"})
 
     def test_activity_detail_with_only_the_sdk_reads_no_fit(self) -> None:
         sdk = FakeSdk()

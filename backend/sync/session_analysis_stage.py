@@ -40,6 +40,11 @@ from typing import Any, Final
 
 from backend.activities.activity_summary import activity_summaries
 from backend.activities.detail_merge import MergedDetail, merge_details
+from backend.activities.garmin_workout_links import (
+    garmin_ids,
+    stored_links,
+    with_garmin_workouts,
+)
 from backend.activities.stream_zones import LABEL as ZONE_LABEL
 from backend.activities.stream_zones import zone_sources, zone_times
 from backend.activities.zone_settings import ZoneSettings
@@ -364,9 +369,9 @@ class SessionAnalysisStage:
             for session_id, records in self._reader.activity_sessions(db)
             if records
         }
-        summaries = activity_summaries(
-            records_by_id.items(), self._zone_provider() or UTC
-        )
+        bare = activity_summaries(records_by_id.items(), self._zone_provider() or UTC)
+        # The Garmin workout a session ran pairs its frozen targets too (#4797).
+        summaries = with_garmin_workouts(bare, stored_links(db, garmin_ids(bare)))
         ids = [str(summary["id"]) for summary in summaries]
         keys = activity_detail_store.analysis_set_keys(db, ids)
         rows = activity_detail_store.analysis_rows_for(db, ids)

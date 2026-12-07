@@ -36,6 +36,11 @@ from typing import Any, Final, cast
 
 from backend.activities.activity_summary import ActivitySummary, activity_summaries
 from backend.activities.feedback import session_purpose_marks
+from backend.activities.garmin_workout_links import (
+    garmin_ids,
+    stored_links,
+    with_garmin_workouts,
+)
 from backend.activities.session_purpose import (
     with_competitions,
     with_marked_purposes,
@@ -237,7 +242,13 @@ class CanonicalReadSelector(
             ),
         )
         marks = session_purpose_marks(db)
-        loaded = tuple(with_marked_purposes(loaded, marks))
+        # The Garmin workout a session ran pairs it with its planned unit (#4797).
+        loaded = tuple(
+            with_marked_purposes(
+                with_garmin_workouts(loaded, stored_links(db, garmin_ids(loaded))),
+                marks,
+            )
+        )
         days = sorted(filter(None, (summary_local_date(row) for row in loaded)))
         if not days:
             return cast(tuple[ActivitySummary, ...], loaded)

@@ -1775,18 +1775,22 @@ def collect_garmin_activity_detail(
     capability_failure: CapabilityFailure | None = None,
     capability_success: CapabilitySuccess | None = None,
     exercise_sets: bool = False,
+    workouts: bool = False,
 ) -> dict[str, Any]:
     """Collect one Garmin activity's detail parts, keeping each part that succeeds.
 
     Every part is a separate call. ``exercise_sets`` adds the exercise-set part,
-    which the caller requests for strength activities only. A paused part is skipped without a call and
+    which the caller requests for strength activities only; ``workouts`` the
+    workouts the activity ran, which it requests while none are stored. A paused part is skipped without a call and
     its capability is listed in ``skipped``; a failed part is omitted from the
     result and recorded in ``errors`` after redaction. ``errors`` and ``skipped``
     are present only when at least one part failed or was skipped.
     """
     payload: dict[str, Any] = {"activity_id": activity_id, "errors": []}
     skipped: list[str] = []
-    parts = _activity_detail_parts(activity_id, exercise_sets=exercise_sets)
+    parts = _activity_detail_parts(
+        activity_id, exercise_sets=exercise_sets, workouts=workouts
+    )
     for capability, key, method_name, invoke in parts:
         method = getattr(client, method_name, None)
         if not callable(method):
@@ -1807,6 +1811,7 @@ def collect_garmin_activity_detail(
             if capability_failure is not None:
                 capability_failure(capability, exc)
             _add_error(payload, capability, exc, redact, warn)
+    skipped = _without_optional_workouts(payload, skipped)
     if not payload["errors"]:
         del payload["errors"]
     if skipped:
@@ -1814,8 +1819,23 @@ def collect_garmin_activity_detail(
     return payload
 
 
+def _without_optional_workouts(
+    payload: dict[str, Any], skipped: list[str]
+) -> list[str]:
+    """Drop a failed or paused workouts part (#4797): it is optional, so it is no
+    answer a later fetch asks again, never an incomplete detail; a rate limit
+    still stops the fetch. Returns the remaining skipped parts."""
+    payload["errors"] = [
+        error
+        for error in payload["errors"]
+        if error.get("source") != "activity_workouts"
+        or error.get("error_code") == RATE_LIMITED
+    ]
+    return [item for item in skipped if item != "activity_workouts"]
+
+
 def _activity_detail_parts(
-    activity_id: str, *, exercise_sets: bool
+    activity_id: str, *, exercise_sets: bool, workouts: bool = False
 ) -> tuple[tuple[str, str, str, Callable[[Any], Any]], ...]:
     """The detail parts to collect for one activity, in call order."""
     # (capability key, payload key, fetch). The capability key also names the
@@ -1862,6 +1882,17 @@ def _activity_detail_parts(
                 "activity_exercise_sets",
                 "exercise_sets",
                 "get_activity_exercise_sets",
+                lambda method: method(activity_id),
+            ),
+        )
+    if workouts:
+        # The workouts the activity ran, for its planned unit (#4797): asked
+        # only while none are stored for it.
+        parts += (
+            (
+                "activity_workouts",
+                "workouts",
+                "get_activity_workouts",
                 lambda method: method(activity_id),
             ),
         )

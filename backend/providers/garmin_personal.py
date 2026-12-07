@@ -79,6 +79,8 @@ PERSONAL_METHODS: Final = frozenset(
         "get_activities_by_date",
         "get_activity",
         "get_activity_details",
+        # The workouts an activity ran (#4797); the SDK of 0.3.22 serves them too.
+        "get_activity_workouts",
         "get_sleep_daily",
         "get_sleep_data",
         "get_hrv_data_range",
@@ -453,6 +455,21 @@ class GarminPersonalClient:
             f"/activity-service/activity/{quote(str(int(activity_id)))}/details",
             {"maxChartSize": int(maxchart), "maxPolylineSize": int(maxpoly)},
         )
+
+    def get_activity_workouts(self, activity_id: str) -> Any:
+        """The workouts the activity was recorded from (#4797); empty without one.
+
+        A 404 returns None, so an activity Garmin serves no list for never makes
+        the detail fetch incomplete.
+        """
+        try:
+            return self._get(
+                f"/activity-service/activity/{quote(str(int(activity_id)))}/workouts"
+            )
+        except provider_http.ProviderHTTPError as error:
+            if error.status == 404:
+                return None
+            raise
 
     def download_activity_fit(self, activity_id: str) -> bytes | None:
         """Return the original FIT file of one activity, or None when it has none.

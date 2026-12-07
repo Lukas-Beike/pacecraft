@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -90,17 +90,27 @@ def _activities_by_paired_event_id(
     return by_paired_id
 
 
+def event_ids(event: Mapping[str, Any]) -> set[str]:
+    """The ids a session may be paired to the event by: its own and, for a local
+    unit that holds a remote event, the unit's local id (a Garmin workout, #4797)."""
+    return {
+        str(value)
+        for key in ("id", "event_id", "local_id")
+        if (value := event.get(key)) not in (None, "")
+    }
+
+
 def _paired_activity_match(
     event: dict[str, Any],
     activity_rows: list[dict[str, Any]],
     by_paired_id: dict[str, list[int]],
     unused: set[int],
 ) -> int | None:
-    event_id = first_present(event, ("id", "event_id"))
-    if event_id in (None, ""):
-        return None
     candidates = [
-        index for index in by_paired_id.get(str(event_id), []) if index in unused
+        index
+        for event_id in event_ids(event)
+        for index in by_paired_id.get(event_id, [])
+        if index in unused
     ]
     if not candidates:
         return None
@@ -248,9 +258,10 @@ def match_planned_workouts(
     workout_rows = _planned_workout_rows(planned)
     by_paired_id = _activities_by_paired_event_id(activity_rows)
     planned_ids = frozenset(
-        str(event_id)
+        event_id
         for event in planned
-        if (event_id := first_present(event, ("id", "event_id"))) is not None
+        if isinstance(event, dict)
+        for event_id in event_ids(event)
     )
 
     # planned_event_id is the reliable provider association.

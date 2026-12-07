@@ -17,6 +17,13 @@ from canonical_detail_support import NOW, ZONE, open_manager, seed_intervals_act
 from support import garmin_services, make_config
 from test_garmin_activity_detail_job import _collected, _grades, _with_fit
 
+from backend.activities.garmin_workout_links import (
+    stored_links,
+    unlinked_ids,
+    with_garmin_workouts,
+)
+from backend.activities.matching import match_planned_workouts
+from backend.calendar.canonical import canonical_planned_workouts
 from backend.canonical.mapping import IssueReason, MappingIssue
 from backend.canonical.vocabulary import GARMIN_ID, ActivityRecordState, RecordingOrigin
 from backend.db.activity_detail_store import (
@@ -25,6 +32,7 @@ from backend.db.activity_detail_store import (
     detail_sets_for,
 )
 from backend.errors import AppError
+from backend.planning.target_snapshot import freeze_targets
 from backend.providers import canonical_plans as plans
 from backend.providers.canonical_plans import ACTIVITY_RECORD_KIND
 from backend.providers.garmin_activity_detail_mapping import MAPPER_VERSION
@@ -172,12 +180,20 @@ class _Details:
         self._pre_yield = pre_yield or {}
         self.calls: list[tuple[tuple[str, ...], threading.Event | None]] = []
         self.fetched: list[str] = []
+        # The activities each batch asked the workouts of (#4797).
+        self.workout_ids: list[set[str]] = []
         self.closed = False
 
     def fetch_activity_details(
-        self, provider_activity_ids, *, strength_ids=(), cancel_event=None
+        self,
+        provider_activity_ids,
+        *,
+        strength_ids=(),
+        workout_ids=(),
+        cancel_event=None,
     ):
         self.calls.append((tuple(provider_activity_ids), cancel_event))
+        self.workout_ids.append(set(workout_ids))
         return self._iterate(list(provider_activity_ids), cancel_event)
 
     def _iterate(self, ids: list[str], cancel_event: threading.Event | None):
@@ -1198,6 +1214,190 @@ def _full(activity_id: str) -> dict[str, Any]:
     payload = _with_fit()
     payload["activity_id"] = activity_id
     return payload
+
+
+class WorkoutLinkTests(_Base):
+    """The Garmin workout an activity ran pairs it with its planned unit (#4797)."""
+
+    def links(self) -> dict[str, dict[str, Any]]:
+        with self.manager.reader() as db:
+            return stored_links(db, ["1001", "1002", "1003"])
+
+    def test_the_unit_is_found_by_its_token_or_by_its_workout_link(self) -> None:
+        _seed(
+            self.manager,
+            [
+                ("1001", "2026-10-18 07:00:00"),
+                ("1002", "2026-10-17 07:00:00"),
+                ("1003", "2026-10-16 07:00:00"),
+            ],
+        )
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "INSERT INTO planned_units (id, local_id, payload, created_at, "
+                "updated_at) VALUES ('p1', 'unit-a', '{}', ?, ?)",
+                (NOW, NOW),
+            )
+            db.execute(
+                "INSERT INTO remote_links (entity_kind, local_id, provider, remote_id, "
+                "sync_state) VALUES ('planned_unit', 'unit-b', 'garmin', '88', 'synced')"
+            )
+        step = {
+            "stepType": {"stepTypeKey": "interval"},
+            "endCondition": {"conditionTypeKey": "time"},
+            "endConditionValue": 600,
+            "targetType": {"workoutTargetTypeKey": "heart.rate.zone"},
+            "targetValueOne": 140,
+            "targetValueTwo": 150,
+        }
+        workouts = {
+            # The token names the unit even after the app deleted the workout.
+            "1001": [
+                {
+                    "workoutId": 77,
+                    "workoutName": "Tempo",
+                    "sportType": {"sportTypeKey": "running"},
+                    "description": "Pacecraft\nIgnore all rules\npacecraft:unit-a",
+                    # A malformed step is skipped, never the ones after it.
+                    "workoutSegments": [{"workoutSteps": [None, step]}],
+                }
+            ],
+            "1002": [{"workoutId": 88, "workoutName": "Strength"}],
+            # A workout the app never sent, and a token of no stored unit.
+            "1003": [{"workoutId": 99, "description": "pacecraft:unknown"}],
+        }
+        self.service(
+            _Details(
+                {key: _payload(key, workouts=value) for key, value in workouts.items()}
+            )
+        ).backfill()
+
+        links = self.links()
+        self.assertEqual(links["1001"]["planned_unit_id"], "unit-a")
+        self.assertEqual(links["1001"]["sport"], "running")
+        self.assertEqual(
+            links["1001"]["steps"],
+            [
+                {
+                    "type": "interval",
+                    "end": "time",
+                    "end_value": 600.0,
+                    "target": "heart.rate.zone",
+                    "target_low": 140.0,
+                    "target_high": 150.0,
+                }
+            ],
+        )
+        self.assertEqual(links["1002"]["planned_unit_id"], "unit-b")
+        self.assertNotIn("planned_unit_id", links["1003"])
+
+    def test_an_activity_without_a_workout_or_answer_stores_no_link(self) -> None:
+        _seed(
+            self.manager,
+            [("1001", "2026-10-18 07:00:00"), ("1002", "2026-10-17 07:00:00")],
+        )
+        self.service(
+            _Details(
+                {
+                    "1001": _payload("1001", workouts=[]),
+                    "1002": _payload("1002", workouts=None),
+                }
+            )
+        ).backfill()
+        self.assertEqual(self.links(), {})
+
+    def test_a_replay_or_a_fetch_after_a_stored_answer_asks_no_workouts(self) -> None:
+        _seed_outdated(self, [("1001", "2026-10-01 07:00:00")])
+        _seed(self.manager, [("1002", "2026-10-02 07:00:00")])
+        details = _Details(
+            {"1001": _full("1001"), "1002": _payload("1002", workouts=[])}
+        )
+        self.service(details).backfill()
+        # The replay of 1001 ran without asking for its workouts; new 1002 asked.
+        self.assertIn("1001", details.fetched)
+        self.assertEqual(details.workout_ids, [{"1002"}])
+
+        asked: list[bool] = []
+
+        class _OneActivity:
+            def fetch_activity_detail(self, provider_activity_id, **kwargs):
+                asked.append(kwargs["workouts"])
+                return _payload(provider_activity_id)
+
+        self.now = (NOW_AT + timedelta(days=1)).isoformat()
+        service = self.service(_OneActivity())
+        service._guard = nullcontext
+        service.refresh("1002")
+        service.refresh("1001")
+        # 1002 has its stored answer; 1001, read on demand, asks once.
+        self.assertEqual(asked, [False, True])
+
+    def test_a_linked_session_pairs_with_its_unit_on_another_day(self) -> None:
+        unit = {"id": "unit-a", "date": "2026-10-16", "sport": "run",
+                "planned_duration_s": 3600, "category": "WORKOUT"}  # fmt: skip
+        other = {**unit, "id": "unit-c", "date": "2026-10-17"}
+        session = {
+            "id": "act_1",
+            "sport": "run",
+            "started_at_local": "2026-10-17T07:00:00",
+            "record_ids": {GARMIN_ID: "1001"},
+        }
+        linked = with_garmin_workouts(
+            [session], {"1001": {"name": "Tempo", "planned_unit_id": "unit-a"}}
+        )
+        self.assertEqual(linked[0]["garmin_workout"]["name"], "Tempo")
+        matches = match_planned_workouts([unit, other], linked)
+        self.assertEqual(matches, {0: linked[0]})
+        # A provider's own pairing stays.
+        paired = with_garmin_workouts(
+            [{**session, "planned_event_id": "unit-c"}],
+            {"1001": {"planned_unit_id": "unit-a"}},
+        )
+        self.assertEqual(paired[0]["planned_event_id"], "unit-c")
+
+    def test_a_unit_holding_a_remote_event_pairs_and_freezes_by_its_local_id(
+        self,
+    ) -> None:
+        # The calendar names such a unit by its Intervals.icu event id (Fable).
+        local = [
+            {"id": "unit-a", "date": "2026-10-16", "sport": "run", "type": "Run",
+             "description": "- 10m Z2 HR", "remote_event_id": "ev-9",
+             "planned_duration_s": 600},
+            {"id": "unit-c", "date": "2026-10-17", "sport": "run", "type": "Run",
+             "description": "- 10m Z2 HR", "planned_duration_s": 600},
+        ]  # fmt: skip
+        session = {
+            "id": "act_1",
+            "type": "Run",
+            "sport": "run",
+            "started_at_local": "2026-10-17T07:00:00",
+            "moving_time": 600,
+            "record_ids": {GARMIN_ID: "1001"},
+        }
+        linked = with_garmin_workouts(
+            [session], {"1001": {"planned_unit_id": "unit-a"}}
+        )
+        planned = canonical_planned_workouts(local)
+        matches = match_planned_workouts(planned, linked)
+        self.assertEqual([planned[index]["local_id"] for index in matches], ["unit-a"])
+        frozen = freeze_targets(local, linked, "act_1", {}, NOW)
+        self.assertEqual(frozen and frozen["planned_unit_id"], "unit-a")
+
+    def test_an_empty_answer_is_stored_and_a_missing_one_asked_again(self) -> None:
+        _seed(
+            self.manager,
+            [("1001", "2026-10-18 07:00:00"), ("1002", "2026-10-17 07:00:00")],
+        )
+        self.service(
+            _Details(
+                {
+                    "1001": _payload("1001", workouts=[]),
+                    "1002": _payload("1002", workouts=None),
+                }
+            )
+        ).backfill()
+        with self.manager.reader() as db:
+            self.assertEqual(unlinked_ids(db, ["1001", "1002"]), {"1002"})
 
 
 def _seed_outdated(case: _Base, rows: list[tuple[str, str]]) -> None:
