@@ -581,6 +581,32 @@ class ServerFrontendTests(ServerTestCase):
         self.assertIn("interactive-widget=resizes-content", markup)
         self.assertIn("globalThis.visualViewport", app_source)
 
+    def test_no_spec_names_today_in_utc_or_the_browser_zone(self):
+        # The app's day is the profile's zone; UTC and the browser zone lag it for the first hours after
+        # the athlete's midnight, so every night's matrix turned red in that window (#4775, #4784).
+        # A spec takes the day from appToday, todayIn or timezoneDateKey. A past offset from now counts
+        # (Date.now() - 3 days); a far future date and a fixed instant do not.
+        today_in_utc = re.compile(
+            r"new Date\((?:Date\.now\(\)\s*-.*?)?\)\."
+            r"(?:toISOString\(\)\.slice|toLocale\w*DateString)\("
+            r"|localDateKey\(new Date\(\)\)"
+        )
+        for past in (
+            "new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10)",
+            "new Date(Date.now()-3*864e5).toISOString().slice(0, 10)",
+            "new Date(Date.now() - Math.abs(back)).toISOString().slice(0, 10)",
+        ):
+            self.assertTrue(today_in_utc.search(past), past)
+        found = [
+            f"{spec.name}:{number}"
+            for spec in sorted((server.PUBLIC_DIR.parent / "e2e").rglob("*.js"))
+            for number, line in enumerate(
+                spec.read_text(encoding="utf-8").splitlines(), 1
+            )
+            if today_in_utc.search(line)
+        ]
+        self.assertEqual([], found, "take the day from appToday or timezoneDateKey")
+
     def test_no_spec_skips_an_assertion_silently_by_viewport(self):
         # A project or viewport condition that jumps past an assertion hides a
         # failure on that viewport; skip the whole test with test.skip(condition,

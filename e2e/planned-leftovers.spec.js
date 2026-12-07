@@ -1,4 +1,4 @@
-const { test, expect } = require("@playwright/test");
+const { test, expect, appToday } = require("./helpers/today");
 const { stubSyncJobs } = require("./helpers/sync-jobs");
 
 // Routes miss requests that pass through the service worker's fetch listener; this spec
@@ -15,6 +15,7 @@ test("@responsive the week button removes old Garmin and Wahoo entries although 
     garmin: [{ id: garminOld, name: "Kraft A", date: "2026-11-05" }],
     wahoo: [{ id: wahooOld, name: "Gelöschter Wahoo-Plan", date: "" }],
   };
+  const today = await appToday(request);
   let carrier = "";
   // Every unit is synced; the nearest future one carries the leftovers, as the server projects it.
   const mark = (node) => {
@@ -31,7 +32,6 @@ test("@responsive the week button removes old Garmin and Wahoo entries although 
     const response = await route.fetch();
     const body = await response.json();
     if (!carrier) {
-      const today = new Date().toISOString().slice(0, 10);
       carrier = (body.planned || []).filter((unit) => unit.local_id && unit.push_pending && String(unit.date || "") > today).map((unit) => unit.local_id)[0] || "";
     }
     mark(body);

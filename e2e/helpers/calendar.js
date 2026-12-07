@@ -1,6 +1,7 @@
 "use strict";
 
 const { expect } = require("@playwright/test");
+const { appToday } = require("./today");
 const { waitForSettledState } = require("./settled-state");
 
 async function openCalendar(page, request) {
@@ -65,6 +66,7 @@ async function showPauseDays(page) {
 // strength unit in the response, opens the calendar and returns the units' dates and the Garmin-exercise posts.
 async function openBlockedStrengthUnits(page, request) {
   expect((await request.get("/api/fixture/demo")).ok()).toBeTruthy();
+  const today = await appToday(request);
   let marked = [];
   let markedDates = [];
   const changes = [
@@ -84,7 +86,6 @@ async function openBlockedStrengthUnits(page, request) {
     const response = await route.fetch();
     const body = await response.json();
     if (!marked.length) {
-      const today = new Date().toISOString().slice(0, 10);
       const units = (body.planned || []).filter((unit) => unit.local_id && unit.push_pending && String(unit.date || "") > today).slice(0, 2);
       marked = units.map((unit) => unit.local_id);
       markedDates = units.map((unit) => String(unit.date).slice(0, 10));
