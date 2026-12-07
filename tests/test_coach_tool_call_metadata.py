@@ -49,8 +49,8 @@ class StructuredToolCallMetadataTests(unittest.TestCase):
                 }
             )
         )
-        projected = structured_tool_call_metadata(item, self.tools, [])
-        repeated = structured_tool_call_metadata(item, self.tools, [])
+        projected = structured_tool_call_metadata(item, self.tools)
+        repeated = structured_tool_call_metadata(item, self.tools)
         arguments = json.loads(item["arguments"])
         repair_key = coach_repair_key("update_profile", arguments)
 
@@ -101,30 +101,13 @@ class StructuredToolCallMetadataTests(unittest.TestCase):
                     structured_tool_call_metadata,
                     self.item(call_id=call_id),
                     self.tools,
-                    [],
                 )
 
     def test_accepts_maximum_call_id_length(self) -> None:
         projected = structured_tool_call_metadata(
-            self.item(call_id="x" * 200), self.tools, []
+            self.item(call_id="x" * 200), self.tools
         )
         self.assertEqual(len(projected["call_id"]), 200)
-
-    def test_command_limit_allows_only_existing_replay_id(self) -> None:
-        receipts = [{"call_id": f"old-{index}"} for index in range(40)]
-        self.assert_app_error(
-            400,
-            "command_limit",
-            structured_tool_call_metadata,
-            self.item(),
-            self.tools,
-            receipts,
-        )
-        replay = self.item(call_id="old-0")
-        self.assertEqual(
-            structured_tool_call_metadata(replay, self.tools, receipts)["call_id"],
-            "old-0",
-        )
 
     def test_rejects_tool_outside_allowlist(self) -> None:
         self.assert_app_error(
@@ -133,17 +116,16 @@ class StructuredToolCallMetadataTests(unittest.TestCase):
             structured_tool_call_metadata,
             {**self.item(), "name": "delete_account"},
             self.tools,
-            [],
         )
 
     def test_preserves_json_and_object_argument_errors(self) -> None:
         with self.assertRaises(json.JSONDecodeError):
-            structured_tool_call_metadata(self.item(arguments="{"), self.tools, [])
+            structured_tool_call_metadata(self.item(arguments="{"), self.tools)
         with self.assertRaisesRegex(ValueError, "arguments_object"):
-            structured_tool_call_metadata(self.item(arguments="[]"), self.tools, [])
+            structured_tool_call_metadata(self.item(arguments="[]"), self.tools)
 
     def test_command_step_carries_the_keys_result_and_record_counts(self) -> None:
-        metadata = structured_tool_call_metadata(self.item(), self.tools, [])
+        metadata = structured_tool_call_metadata(self.item(), self.tools)
         result = {"ok": True}
         changes = [{"kind": "profile"}]
 

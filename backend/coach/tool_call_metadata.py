@@ -51,7 +51,6 @@ def command_step(
 def structured_tool_call_metadata(
     item: dict[str, Any],
     tools: list[dict[str, Any]],
-    command_receipts: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """Validate a tool call and derive the stable receipt/replay keys."""
     name = str(item.get("name") or "")
@@ -61,12 +60,6 @@ def structured_tool_call_metadata(
             400,
             "Ein Werkzeugaufruf konnte nicht zugeordnet werden.",
             reason="invalid_tool_call",
-        )
-    if len(command_receipts) >= 40 and not any(
-        entry.get("call_id") == call_id for entry in command_receipts
-    ):
-        raise AppError(
-            400, "Der Coach-Auftrag enthält zu viele Schritte.", reason="command_limit"
         )
     if name not in {tool["name"] for tool in tools}:
         raise AppError(

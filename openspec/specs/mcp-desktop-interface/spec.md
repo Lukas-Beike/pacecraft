@@ -218,16 +218,16 @@ The system SHALL let an MCP client analyse sessions, read nutrition and read pla
 - **THEN** every scope that reads gets the rows of `GET /api/thresholds/estimates` for that window unchanged, any other `weeks` answers 400, and nothing is stored
 
 #### Scenario: Meal logging
-- **WHEN** a `full` credential logs or edits a meal within the budgets
+- **WHEN** a `full` credential logs or edits a meal
 - **THEN** it may look up foods within 30 calls per hour, the entry is saved with its receipt, and a delete of a product is denied; an entry or template is removed only as MD19 names it
 
 #### Scenario: Single future unit
-- **WHEN** a `full` credential creates or edits one future unit within the budgets
+- **WHEN** a `full` credential creates or edits one future unit
 - **THEN** the plan guard checks it and it is saved with its receipt
 
 #### Scenario: Week plan
-- **WHEN** an MCP client writes a week plan beyond 7 counted records or commits or replaces a whole plan
-- **THEN** it runs only as a `full` credential's bulk or whole-plan call within the MD15 caps; a `read` credential is denied without effect
+- **WHEN** an MCP client commits or replaces a whole plan
+- **THEN** it runs only as a `full` credential's whole-plan call (MD15); a `read` credential is denied without effect
 
 Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_surface.py:McpCoachSurface.call`
@@ -244,8 +244,8 @@ The system SHALL check every MCP write with the Coach write gate by the credenti
 - **THEN** it runs in the Coach's transaction with the plan guard and returns the Coach result with a receipt
 
 #### Scenario: Removing or bulk call
-- **WHEN** an offered tool's call archives, deletes or replaces records, or would exceed a turn or daily budget or a tool's own bulk threshold
-- **THEN** it is denied with `impact_not_confirmed` or `cap_exceeded`, nothing is written, and the guidance names the Pacecraft app
+- **WHEN** an offered tool's call archives, deletes or replaces records, or is a bulk call, that no table names
+- **THEN** it is denied with `impact_not_confirmed`, nothing is written, and the guidance names the Pacecraft app; no count of writes or records makes a call bulk
 
 #### Scenario: Guards keyed on an athlete-started turn
 - **WHEN** a call needs what an athlete's message or a classifier once confirmed (full resync, illness override without a named `illness_action`, approval, an unnamed sync, delete or bulk change)
@@ -278,20 +278,16 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_read_credential_is_denied_every_write`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_server_sets_provenance_and_never_a_remote_write`
 
-### Requirement: MD5 One MCP turn, budgets, receipts and undo
-The system SHALL group all MCP writes into one server-owned turn that opens with a write and closes after 30 minutes without one or when its whole-turn undo runs, stored as a `coach_commands` row with the Coach's 25 writes, 7 counted records, effect-key replay and change summary, plus daily budgets per domain (writes/records: nutrition 60/40, checkin 20/20, planning 20/15, body 10/10, profile 10/10, competition 5/5, other 10/10), counted per UTC day.
+### Requirement: MD5 One MCP turn, receipts and undo
+The system SHALL group all MCP writes into one server-owned turn that opens with a write and closes after 30 minutes without one or when its whole-turn undo runs, stored as a `coach_commands` row with the Coach's effect-key replay and change summary.
 
 #### Scenario: Receipt per write
 - **WHEN** an MCP write commits
 - **THEN** its result carries `receipt` with the MCP turn id, the change labels and `undoable`, and its change history rows carry the source `mcp:<credential id>`
 
-#### Scenario: Budgets across credentials
+#### Scenario: Many writes
 - **WHEN** several credentials write, or writes continue after a turn closed
-- **THEN** they share the one open turn and each domain's daily budget, a call over its domain's budget is denied without effect while other domains stay open, and the state of an older release starts the day at zero
-
-#### Scenario: Timezone change (#4525)
-- **WHEN** a budget is spent and an MCP call moves the profile timezone across a date line
-- **THEN** the budget day stays the UTC day and the next write over that budget is still `cap_exceeded`
+- **THEN** they share the one open turn, and no count of writes or records in a turn or a day denies a call
 
 #### Scenario: Replay
 - **WHEN** a call repeats an earlier successful effect of the turn within 120 seconds (a client retry); a later identical call is a new entry
@@ -315,18 +311,15 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_local_write_runs_with_a_receipt_and_its_mcp_source`
 - `tests/test_mcp_writes.py:McpWriteTests.test_an_identical_call_is_replayed_within_the_turn`
 - `tests/test_mcp_writes.py:McpWriteTests.test_records_written_via_mcp_are_named_in_the_coach_context`
-- `tests/test_mcp_writes.py:McpWriteTests.test_the_daily_budget_holds_across_turns`
+- `tests/test_mcp_writes.py:McpWriteTests.test_no_count_of_writes_in_a_day_or_a_turn_denies_a_write`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_turn_closes_after_idle_time_and_after_its_undo`
-- `backend/coach/mcp_writes.py:DOMAIN_BUDGETS`
-- `backend/coach/mcp_writes.py:McpWriteService._budget_day`
-- `tests/test_mcp_writes.py:McpWriteTests.test_a_timezone_change_never_resets_the_daily_budgets`
 
 ### Requirement: MD21 Profile, thresholds and zones over MCP
 The system SHALL offer `update_profile` and `save_zones` (`save`, `adopt_first_threshold`, `adopt_lt2`) to `full` credentials only (#4525, athlete 2026-12-04): `update_profile` takes the optional `thresholds` of `PUT /api/profile` and runs them through the one threshold change use case, which the in-app Coach is refused (`thresholds_mcp_only`); removing zones and `replace: true` stay in the app, and a zone preview waits in Zonen & Schwellen, where the athlete applies it.
 
 #### Scenario: Thresholds as one profile write
 - **WHEN** a `full` credential changes the profile and the run LT1 and LT2 in one `update_profile` call
-- **THEN** zones, an own indoor set and the run cap move as in the app, the call is one turn step counted once in the `profile` budget, its result carries `threshold_receipt` (text with the cap line and "wird an Intervals.icu übertragen" for a consented field, hints, previews, no undo batch), and the whole-turn undo restores profile, LT1, zones and indoor set and reports `remote_untouched: false` when a consented field was restored
+- **THEN** zones, an own indoor set and the run cap move as in the app, the call is one turn step, its result carries `threshold_receipt` (text with the cap line and "wird an Intervals.icu übertragen" for a consented field, hints, previews, no undo batch), and the whole-turn undo restores profile, LT1, zones and indoor set and reports `remote_untouched: false` when a consented field was restored
 
 #### Scenario: LT1 over MCP
 - **WHEN** a `full` credential sets, replaces or clears `thresholds.run.lt1_hr`, or names `first_threshold_hr` or `first_threshold_origin` as a field
@@ -354,7 +347,7 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_coach_profile_update.py:CoachProfileUpdateTests.test_thresholds_come_only_from_a_schreibend_mcp_call`
 
 ### Requirement: MD22 Further local writes over MCP
-The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4594), each as one budgeted write of its tool's domain with receipt and undo and never a delete: `save_equipment` (create and edit), `assign_activity_equipment` and `log_equipment_maintenance`. Retiring equipment (`status` archived, `action` delete) is a delete no MCP credential confirms, and a kind's default rule stays in the app.
+The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4594), each as one write of its tool's domain with receipt and undo and never a delete: `save_equipment` (create and edit), `assign_activity_equipment` and `log_equipment_maintenance`. Retiring equipment (`status` archived, `action` delete) is a delete no MCP credential confirms, and a kind's default rule stays in the app.
 
 #### Scenario: Equipment over MCP
 - **WHEN** a `full` credential creates or edits equipment, assigns it to a session or planned unit, or logs maintenance
@@ -370,7 +363,7 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_a_tool_without_the_scope_is_denied_for_a_read_credential`
 
 ### Requirement: MD12 MCP write surface and its limits
-The system SHALL offer to `full` credentials ("Schreibend", #4519) the local write tools whose spec names the `full` MCP scope, `lookup_food` and `calculate_food_nutrition` within 30 calls per hour across all credentials, and a provider refresh only as MD15 caps it; `read` credentials SHALL keep the read surface only, and a write SHALL re-check its credential under the process-wide write lock.
+The system SHALL offer to `full` credentials ("Schreibend", #4519) the local write tools whose spec names the `full` MCP scope, `lookup_food` and `calculate_food_nutrition` within 30 calls per hour across all credentials, and a normal provider refresh; `read` credentials SHALL keep the read surface only, and a write SHALL re-check its credential under the process-wide write lock.
 
 #### Scenario: Scope split
 - **WHEN** a `read` and a `full` credential list tools
@@ -394,11 +387,11 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_revoked_credential_writes_nothing`
 
 ### Requirement: MD23 Product upkeep over MCP
-The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4595) `fill_nutrition_product_gaps` and the `favorite` action of `manage_nutrition_products`: a gap fill writes only empty fields and never replaces a known value, a bulk gap fill is capped and snapshotted (`MCP_FULL_ALLOWED`), and every other action of the product tool is denied (`MCP_FULL_ACTIONS`).
+The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4595) `fill_nutrition_product_gaps` and the `favorite` action of `manage_nutrition_products`: a gap fill writes only empty fields and never replaces a known value, a bulk gap fill is snapshotted (`MCP_FULL_ALLOWED`), and every other action of the product tool is denied (`MCP_FULL_ACTIONS`).
 
 #### Scenario: Bulk gap fill
 - **WHEN** a `full` credential fills gaps of two products in one call, or of a second product within the open MCP turn (the tool's per-turn threshold)
-- **THEN** only empty fields change, the call spends one bulk of the shared rolling cap and one nutrition write, runs in a turn of its own with an undo snapshot of the touched `nutrition_products` rows, its receipt is undoable, the whole-turn undo restores the rows as they were, and the fourth call within 24 hours is denied with `cap_exceeded`
+- **THEN** only empty fields change, the call runs in a turn of its own with an undo snapshot of the touched `nutrition_products` rows, its receipt is undoable, and the whole-turn undo restores the rows as they were
 
 #### Scenario: Single product
 - **WHEN** the first product of an open MCP turn is filled
@@ -411,11 +404,11 @@ The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4595) `f
 Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/write_gate.py:MCP_FULL_ACTIONS`
 - `backend/coach/mcp_snapshots.py:capture`
-- `tests/test_mcp_writes.py:McpWriteTests.test_product_gaps_fill_as_one_capped_bulk_that_undoes_from_its_snapshot`
+- `tests/test_mcp_writes.py:McpWriteTests.test_product_gaps_fill_as_one_bulk_that_undoes_from_its_snapshot`
 - `tests/test_mcp_writes.py:McpWriteTests.test_only_the_favorite_action_of_the_product_tool_is_offered`
 
 ### Requirement: MD24 Unit refinement over MCP
-The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4596) `classify_calendar_event`, `split_activity_session`, `merge_activity_sessions` and `rename_activity_route`, each as one budgeted write of its tool's domain with a receipt and never a delete: deleting a session stays in the app, and a classification that removes decisions is denied (`MCP_FULL_NO_CLEAR`).
+The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4596) `classify_calendar_event`, `split_activity_session`, `merge_activity_sessions` and `rename_activity_route`, each as one write of its tool's domain with a receipt and never a delete: deleting a session stays in the app, and a classification that removes decisions is denied (`MCP_FULL_NO_CLEAR`).
 
 #### Scenario: Classification
 - **WHEN** a `full` credential classifies one occurrence of an event with `impact` block, short, easy or none
@@ -441,9 +434,9 @@ The system SHALL offer `undo_training_change` to `full` credentials only (athlet
 - **WHEN** a `full` credential previews the undo of its own change or turn and applies it with the preview's digest
 - **THEN** the records are restored with a receipt of its own turn, and an apply without the digest, with another one, of a creation, of another credential's change or turn, of a turn with an untracked write, or of what is undone already is refused and writes nothing
 
-#### Scenario: Budget and history
+#### Scenario: Records and history
 - **WHEN** a client previews and applies undos
-- **THEN** they count no record of the turn and spend the `undo` domain's own daily budget (20 writes), no other domain's, an undo that would end a reported illness is refused, and `list_change_history` entries carry a value-free `line` (kind and action)
+- **THEN** they count no record of the turn, an undo that would end a reported illness is refused, and `list_change_history` entries carry a value-free `line` (kind and action)
 
 Evidence:
 - `backend/coach/mcp_undo.py:McpUndoService`
@@ -544,24 +537,18 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_mcp.py:SurfaceTests.test_skills_and_prompts_name_only_offered_tools`
 
 ### Requirement: MD18 MCP diagnostics
-The system SHALL report MCP use in the app diagnostics as counts only (#4401): calls per known tool, result sizes in character buckets, denials by reason, cap hits and protocol revisions since start, plus today's use of each domain budget and the skill version; never an argument, a result, a credential or text.
+The system SHALL report MCP use in the app diagnostics as counts only (#4401): calls per known tool, result sizes in character buckets, denials by reason, cap hits (rate-limited calls) and protocol revisions since start, plus the skill version; never an argument, a result, a credential or text.
 
 #### Scenario: Counted calls
 - **WHEN** MCP clients list, call and are denied tools
 - **THEN** the diagnostics `mcp` section counts each call under its tool name (an unknown name as `unknown`), its result size bucket, a denial under its reason and the request's protocol revision
 
-#### Scenario: Budget use
-- **WHEN** the diagnostics are read during a day with MCP writes
-- **THEN** the `mcp` section names per domain the writes and records used and their budgets, read from `mcp_write_state`
-
 Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
-- `backend/coach/mcp_writes.py:McpWriteService.budget_use`
 - `backend/diagnostics/report.py:DiagnosticReportService`
 - `backend/http_api/mcp.py:McpRoutes._counted`
 - `backend/observability.py:McpUsageCounts`
 - `tests/test_diagnostic_report.py:DiagnosticReportServiceTests.test_report_shape_counts_redaction_and_privacy`
 - `tests/test_mcp.py:EndpointTests.test_initialize_lists_and_calls_read_tools`
-- `tests/test_mcp_writes.py:McpWriteTests.test_the_daily_budget_holds_across_turns`
 
 ### Requirement: MD23 Two MCP access levels
 The system SHALL offer exactly two MCP credential scopes (athlete decision 2026-12-04, #4519): `read` ("Lesend") and the writing scope `full` ("Schreibend", the former "Vollzugriff" of #4402); a stored credential of the former middle scope `read_write` SHALL only read and never be widened, and the diagnostics SHALL count the stored credentials per scope.
@@ -582,9 +569,9 @@ The system SHALL offer the MCP scope `full` ("Schreibend", #4402, #4519): create
 - **WHEN** the athlete creates a `full` credential with the app password, the confirmation and a client address
 - **THEN** it is stored with that client and listed with the marked "Schreibend" chip and its address; a create without the confirmation or address, with the label of an existing credential (409 `mcp_label_taken`), or with an address that is invalid, outside `MCP_ALLOWED_NETWORKS`, a default gateway, a trusted proxy, loopback or one of the server's own addresses fails with 400 or 409 and stores nothing
 
-#### Scenario: Several full credentials share the limits
+#### Scenario: Several full credentials
 - **WHEN** two full credentials, each bound to its own client (two may share one address, never a label), write
-- **THEN** the daily domain budgets and the rolling caps are spent jointly, never once per credential; each step names its credential, a call replays only that credential's own identical step, the turn's receipt keeps each writing credential's label so "Änderungen über MCP" names it after a revoke, and revoking one leaves the other's authority and queued jobs intact
+- **THEN** each step names its credential, a call replays only that credential's own identical step, the turn's receipt keeps each writing credential's label so "Änderungen über MCP" names it after a revoke, and revoking one leaves the other's authority and queued jobs intact
 
 #### Scenario: Bound to one client
 - **WHEN** the full token is presented from a socket peer other than its bound address
@@ -627,22 +614,18 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_mcp.py:EndpointTests.test_a_full_credential_is_told_and_its_calls_carry_the_peer`
 - `tests/test_mcp.py:EndpointTests.test_a_full_credential_names_an_allowed_client_and_is_bound_to_it`
 - `tests/test_mcp.py:EndpointTests.test_settings_routes_create_list_and_revoke`
-- `tests/test_mcp_writes.py:McpWriteTests.test_a_full_sync_is_bounded_capped_announced_and_cancelled_on_revoke`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_full_sync_is_bounded_announced_and_cancelled_on_revoke`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_authority_is_read_from_the_store_with_its_bound_client`
-- `tests/test_mcp_writes.py:McpWriteTests.test_several_full_credentials_share_the_limits_and_are_named`
+- `tests/test_mcp_writes.py:McpWriteTests.test_several_full_credentials_are_named`
 - `tests/test_sync_jobs.py:SyncJobStoreTests.test_a_cancelled_running_job_fails_when_it_returns_to_the_queue`
 - `tests/test_sync_jobs.py:SyncJobStoreTests.test_cancel_fails_only_jobs_that_have_not_started`
 
-### Requirement: MD15 Full-scope caps, snapshots and visibility
-The system SHALL cap a full credential's operations over a rolling 24 hours across credentials, reserved before the call runs or queues a job and never refunded: 3 bulk, 3 approvals, 4 syncs, 4 refreshes (#4402); SHALL bound its syncs before their cap is spent; SHALL snapshot the rows each bulk or named removing call changes; and SHALL push bulk calls, approvals, syncs with their counts and cap hits as `mcp_action` without a switch.
-
-#### Scenario: Cap reached
-- **WHEN** a full credential's bulk call or approval would pass its rolling 24-hour cap
-- **THEN** it is denied before it runs with `cap_exceeded` and guidance naming the app, the diagnostics count the cap hit, an `mcp_action` push names it, and a bulk call's records count against the tool's own limits, not the domain record budget
+### Requirement: MD15 Full-scope snapshots and visibility
+The system SHALL bound a full credential's syncs before they run; SHALL snapshot the rows each bulk or named removing call changes; and SHALL push bulk calls, approvals and syncs with their counts as `mcp_action` without a switch.
 
 #### Scenario: Undo snapshot
 - **WHEN** a full credential's bulk call or named delete or archive commits
-- **THEN** the rows it changed (as they were, and the digest of what it left) are kept under `mcp_snapshot:<turn>` with the receipt keeping only that reference and its sha256; an entry over 2 MiB, a turn over 4 MiB or a failed store refuses the call with nothing written; snapshots stay 30 days and the newest 3 always, and the local data purge deletes them with the key/value table
+- **THEN** the rows it changed (as they were, and the digest of what it left) are kept under `mcp_snapshot:<turn>` with the receipt keeping only that reference and its sha256; a failed store refuses the call with nothing written; snapshots stay 30 days and the newest 3 always, and the local data purge deletes them with the key/value table
 
 #### Scenario: Undo from the snapshot
 - **WHEN** the athlete undoes an MCP turn with snapshotted calls
@@ -658,30 +641,29 @@ The system SHALL cap a full credential's operations over a rolling 24 hours acro
 
 #### Scenario: Bounded sync
 - **WHEN** a full credential runs `start_intervals_plan_sync`, `sync_competitions` or `push_strength_to_garmin`
-- **THEN** it runs without a card at any date (#4432) only when a plan sync is `created` or `selected` and no repair, it carries at most 14 deletions at Intervals.icu and at most 7 removals of the app's own linked Garmin workouts, no unit it names is past the export horizon, hidden before today or a Garmin send before today or 14 or more days ahead (#4456), and no competition is in `conflict` (a competition sync sends the whole manifest and marks nothing `local_override`, so a race already at Intervals.icu ends in conflict for the app); otherwise it is refused with guidance naming the app before a job is queued, and the receipt and an `mcp_action` push name its created, changed and deleted counts
+- **THEN** it runs without a card at any date (#4432) only when a plan sync is `created` or `selected` and no repair, it carries at most 7 removals of the app's own linked Garmin workouts, no unit it names is past the export horizon, hidden before today or a Garmin send before today or 14 or more days ahead (#4456), and no competition is in `conflict` (a competition sync sends the whole manifest and marks nothing `local_override`, so a race already at Intervals.icu ends in conflict for the app); otherwise it is refused with guidance naming the app before a job is queued, and the receipt and an `mcp_action` push name its created, changed and deleted counts
 
 #### Scenario: Leftovers the server adds
 - **WHEN** a full credential's Intervals.icu plan sync or Garmin send would also remove the provider leftovers of units deleted or replaced since (#4424)
-- **THEN** it carries the nearest of them within the 14 or 7 limit left after what the client names; the rest waits for a sync in the app, counted as `left_for_app` in the receipt and named in the push, and the app's own sync carries all of them as before
+- **THEN** it carries the nearest of them, a Garmin send within the 7-removal limit left after what the client names; the rest waits for a sync in the app, counted as `left_for_app` in the receipt and named in the push
 
 #### Scenario: Illness pause sync
 - **WHEN** a full credential's `apply_adaptive_replan` names `sync_illness_to_intervals` with `remote_write` and the `intervals_sync` scope (#4432)
-- **THEN** it runs only where the approval runs without an illness decision, spends a sync and an approval of the caps before it runs, writes the new pause to Intervals.icu only after the local apply committed (a failed write keeps the apply and its receipt says so), and an `mcp_action` push names the approval and the pause's dates; `read_write` is refused
+- **THEN** it runs only where the approval runs without an illness decision, writes the new pause to Intervals.icu only after the local apply committed (a failed write keeps the apply and its receipt says so), and an `mcp_action` push names the approval and the pause's dates; `read_write` is refused
 
 #### Scenario: Status of a queued job
 - **WHEN** a `full` credential calls `get_sync_job`
 - **THEN** it answers only for a job an MCP call queued (kept for a revoke, or a step of the open MCP turn), with its id, provider, type, status and progress, never its payload or provider text; any other job is refused with `sync_job_unknown`
 
-#### Scenario: Sync and refresh caps
-- **WHEN** a full credential's sync or refresh would pass 4 within 24 rolling hours
-- **THEN** it is denied with `cap_exceeded` before a job is queued; a sync its bounds refuse spends nothing, a failed one still counts, a job retry by the sync worker counts nothing, and a refresh keeps its receipted step without a push or domain budget and never runs a full resync
+#### Scenario: Refresh
+- **WHEN** a full credential calls `start_provider_refresh`
+- **THEN** it keeps its receipted step without a push and never runs a full resync
 
 Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/mcp_snapshots.py:McpSnapshotStore.restore`
 - `backend/coach/mcp_snapshots.py:McpSnapshotStore.store`
 - `backend/coach/mcp_writes.py:McpWriteService._admit`
 - `backend/coach/mcp_writes.py:McpWriteService._announce`
-- `backend/coach/mcp_writes.py:McpWriteService._reserve`
 - `backend/coach/mcp_writes.py:McpWriteService._sync_job`
 - `backend/coach/mcp_writes.py:McpWriteService.recent_turns`
 - `backend/coach/proposal_creation.py:CoachProposalCreationService.mcp_sync_bounds`
@@ -695,35 +677,34 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_far_future_unit_and_leftover_are_synced`
 - `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_garmin_removal_takes_only_own_workouts_up_to_seven`
 - `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_a_sync_in_its_window_runs_without_a_card_and_counts_its_effects`
-- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_more_deletions_than_14_named_by_the_client_refuse_the_sync`
+- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_any_number_of_intervals_deletions_named_by_the_client_runs`
 - `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_past_units_are_refused_never_counted`
-- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_the_nearest_14_intervals_leftovers_go_and_the_rest_waits`
+- `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_every_intervals_leftover_goes_with_the_sync`
 - `tests/test_coach_plan_sync_card_flow.py:McpFullSyncBoundsTests.test_the_whole_competition_manifest_goes_unless_a_race_conflicts`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_bulk_call_keeps_its_own_turn_whatever_is_written_next`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_failed_illness_sync_keeps_the_local_apply_and_says_so`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_full_apply_syncs_its_new_illness_pause_with_its_dates`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_full_refresh_keeps_its_step_without_a_push_or_a_full_resync`
-- `tests/test_mcp_writes.py:McpWriteTests.test_a_full_sync_is_bounded_capped_announced_and_cancelled_on_revoke`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_full_sync_is_bounded_announced_and_cancelled_on_revoke`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_replace_archives_the_one_named_plan_and_undoes_from_its_snapshot`
-- `tests/test_mcp_writes.py:McpWriteTests.test_a_snapshot_over_its_limit_refuses_the_call_before_any_write`
 - `tests/test_mcp_writes.py:McpWriteTests.test_an_undo_refuses_a_plan_changed_since_and_keeps_everything`
 - `tests/test_mcp_writes.py:McpWriteTests.test_single_undos_of_a_restored_bulk_call_fail_without_a_write`
 - `tests/test_mcp_writes.py:McpWriteTests.test_snapshots_are_kept_30_days_and_always_the_newest_three`
-- `tests/test_mcp_writes.py:McpWriteTests.test_the_rolling_caps_deny_before_running_and_tell_the_athlete`
-- `tests/test_mcp_writes.py:McpWriteTests.test_the_sync_and_refresh_caps_deny_before_anything_is_queued`
+- `tests/test_mcp_writes.py:McpWriteTests.test_whole_plans_have_no_limit_within_24_hours`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_sync_and_a_refresh_have_no_limit_in_24_hours`
 - `tests/test_push.py:PushServiceTests.test_the_mcp_action_push_has_no_switch_and_is_always_sent`
 - `tests/test_sync_competitions.py:CompetitionSyncReconcilerTests.test_an_unmarked_identity_match_ends_in_conflict_without_an_upsert`
 
 ### Requirement: MD20 Full-scope illness actions
-The system SHALL let a `full` MCP credential override an illness block, end or shorten a reported illness in a check-in, and end an approved pause or approve the illness-return stage in a replan apply only when `illness_action` matches the effect the server derives from the stored before and after state (athlete decision 2026-12-01, #4432). All illness actions share a cap of 3 per rolling 24 hours, and each is pushed with its action and dates.
+The system SHALL let a `full` MCP credential override an illness block, end or shorten a reported illness in a check-in, and end an approved pause or approve the illness-return stage in a replan apply only when `illness_action` matches the effect the server derives from the stored before and after state (athlete decision 2026-12-01, #4432). Each is pushed with its action and dates.
 
 #### Scenario: Matching action
-- **WHEN** a full call carries the `illness_action` that matches its derived effect within the cap
+- **WHEN** a full call carries the `illness_action` that matches its derived effect
 - **THEN** the action runs for that call only, an `mcp_action` push names it and its dates (for example "Über MCP: Krankheit beendet (07.09.–09.09.)"), its change history carries `mcp:<id>`, and the receipt's `illness_note` names an affected illness pause already synced to Intervals.icu
 
 #### Scenario: Missing, mismatched or no effect
-- **WHEN** the argument is missing, does not match the derived effect, has no illness effect, passes the cap, or comes from a reading credential or another tool
-- **THEN** the call is refused and rolled back (`illness_action_mismatch`, `cap_exceeded`, or the unchanged `illness_not_confirmed`, `illness_clear_denied`, `illness_pause_end_denied`, `illness_return_denied`); a named attempt spends its cap slot also when refused, but a replan apply whose illness decision does not match the latest preview is refused before any slot is spent
+- **WHEN** the argument is missing, does not match the derived effect, has no illness effect, or comes from a reading credential or another tool
+- **THEN** the call is refused and rolled back (`illness_action_mismatch`, or the unchanged `illness_not_confirmed`, `illness_clear_denied`, `illness_pause_end_denied`, `illness_return_denied`); a replan apply whose illness decision does not match the latest preview is refused before it runs
 
 #### Scenario: The illness end a check-in moves
 - **WHEN** a check-in changes the last day from today on that the plan guard reads the illness as reported
@@ -742,20 +723,20 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_change_history.py:ChangeHistoryTests.test_an_mcp_collection_stamps_every_source_it_records`
 - `tests/test_coach_adaptive_apply.py:CoachAdaptiveApplyTests.test_a_named_illness_action_lifts_only_its_own_refusal`
 - `tests/test_mcp.py:SurfaceTests.test_only_vollzugriff_is_offered_the_illness_action`
-- `tests/test_mcp_writes.py:McpWriteTests.test_a_named_end_ends_the_illness_once_capped_pushed_and_recorded`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_named_end_ends_the_illness_pushed_and_recorded`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_named_override_holds_for_its_own_call_only`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_named_shorten_keeps_the_illness_until_its_new_end`
-- `tests/test_mcp_writes.py:McpWriteTests.test_a_replan_illness_decision_is_capped_pushed_and_notes_a_synced_pause`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_replan_illness_decision_is_pushed_and_notes_a_synced_pause`
 - `tests/test_mcp_writes.py:McpWriteTests.test_only_a_full_credential_names_an_illness_action_on_its_tools`
 - `tests/test_plan_guard_service.py:PlanBriefTests.test_reported_until_is_the_last_day_from_today_the_illness_is_read`
 - `tests/test_sync_adaptive.py:IllnessPauseSyncServiceTests.test_a_failing_sync_marker_keeps_the_remote_result`
 
 ### Requirement: MD19 Full-scope deletes and archives
-The system SHALL let a `full` MCP credential use only the named removing (tool, action) pairs: a planned unit's delete change, a library archive, a plan archived by status, and meal, meal-template and competition deletes (athlete decision 2026-12-01, #4432). Each runs in its own MCP turn after a snapshot of its rows (a delete tool's by id), with no separate daily cap. Every other removing spelling and body, skinfold, feedback, zone and session deletes stay denied.
+The system SHALL let a `full` MCP credential use only the named removing (tool, action) pairs: a planned unit's delete change, a library archive, a plan archived by status, and meal, meal-template and competition deletes (athlete decision 2026-12-01, #4432). Each runs in its own MCP turn after a snapshot of its rows (a delete tool's by id). Every other removing spelling and body, skinfold, feedback, zone and session deletes stay denied.
 
 #### Scenario: A named delete
 - **WHEN** a full credential calls one of the named removing pairs
-- **THEN** it runs in its own turn after a snapshot, the removed rows are counted by kind from the snapshot diff in its transaction, and its receipt and an `mcp_action` push name the counts; the snapshot limits refuse it before any write, and the domain budgets still apply
+- **THEN** it runs in its own turn after a snapshot, the removed rows are counted by kind from the snapshot diff in its transaction, and its receipt and an `mcp_action` push name the counts
 
 #### Scenario: Restored as it was
 - **WHEN** the athlete undoes an MCP delete turn of a competition, unit, template, meal or meal template before a sync carried it

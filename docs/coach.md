@@ -4,7 +4,7 @@ The app calls no model provider (#4404). Coaching runs in the athlete's MCP clie
 
 - **Context packs**: `read_context_pack` returns one bounded, app-computed read per task (`session_analysis`, `week_planning`, `meals`, `checkin`, `progress_review`, `adjust_week`), under 58,000 characters, naming what it cut and the tools that read more (`backend/coach/mcp_packs.py`, #4640).
 - **Playbooks and skills**: `get_coaching_playbook`, the MCP prompts and ten skills carry the method texts for session analysis, week planning, meal logging, the morning check-in, the progress review and the week adjustment, plus the skill `threshold-estimates` ("Schwellen aus Einheiten") for the threshold estimates, `supplements` (caffeine ranges with sources, "test in training first"; the dose is the app's confirmed line) and `briefing` (what needs attention, when the athlete just says hello) (`backend/coach/mcp_surface.py`).
-- **Guards**: an MCP call has no stored athlete message; the server's write gate, scopes (Lesend, Schreibend), budgets and receipts decide what it may do. Scheduled client runs use a "Lesend" access only; the server cannot tell a scheduled call from another, so this is a rule for the athlete's routines ([MCP clients](setup.md#mcp-clients)).
+- **Guards**: an MCP call has no stored athlete message; the server's write gate, scopes (Lesend, Schreibend) and receipts decide what it may do. Scheduled client runs use a "Lesend" access only; the server cannot tell a scheduled call from another, so this is a rule for the athlete's routines ([MCP clients](setup.md#mcp-clients)).
 
 ## Context and budgets
 
@@ -19,7 +19,7 @@ The context is a strictly bounded projection of local data, not a dump of the da
 - **On-Demand Details**: `read_coach_context` loads selected omitted local sections without a provider refresh. Its output is bounded to 40,000 characters and marks incomplete results.
 - **Library Selection**: Template descriptions are included for planning, not ordinary reads; library read tools stay available when details are needed.
 - **Metric Sanitization**: Raw JSON payloads from providers are stripped down to core athletic parameters (FTP, TSS, RPE, Heart Rate, Power Zones, Duration, Distance).
-- **Size Diagnostics**: Context sections and tool-schema sizes are counted without athlete content; the diagnostics report counts MCP calls, denials and budget use, never content. Character counts are not token measurements.
+- **Size Diagnostics**: Context sections and tool-schema sizes are counted without athlete content; the diagnostics report counts MCP calls and denials, never content. Character counts are not token measurements.
 
 ## Tools and reversible changesets
 

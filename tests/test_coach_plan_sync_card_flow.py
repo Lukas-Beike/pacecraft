@@ -376,10 +376,10 @@ def _unit_id(index: int) -> str:
 
 class McpFullSyncBoundsTests(unittest.TestCase):
     """A full MCP credential's sync (#4402, #4432): no card, at any date, at
-    most 14 deletions at Intervals.icu and 7 removals of the app's own Garmin
-    workouts. What the client names is refused past those bounds before
-    anything is queued; of the leftovers the server adds, the nearest are
-    carried within them and the rest is counted as left for the app (#4424)."""
+    most 7 removals of the app's own Garmin workouts. What the client names is
+    refused past that bound before anything is queued; of the Garmin leftovers
+    the server adds, the nearest are carried within it and the rest is counted
+    as left for the app (#4424)."""
 
     def setUp(self) -> None:
         self.flow = wire_card_flow(self)
@@ -436,9 +436,7 @@ class McpFullSyncBoundsTests(unittest.TestCase):
         )
         self.assertEqual({far, late}, _queued_units(self.flow))
 
-    def test_more_deletions_than_14_named_by_the_client_refuse_the_sync(
-        self,
-    ) -> None:
+    def test_any_number_of_intervals_deletions_named_by_the_client_runs(self) -> None:
         hidden = [_unit_id(300 + index) for index in range(15)]
         for index, local_id in enumerate(hidden):
             _add_unit(
@@ -448,9 +446,12 @@ class McpFullSyncBoundsTests(unittest.TestCase):
                 archived=True,
                 remote_event_id=f"e-{index}",
             )
-        self.refused(_ride_sync(self.flow, *hidden))
+        result = run_in_turn(self.flow, _ride_sync(self.flow, *hidden))
+        self.assertEqual("queued", result["status"], result)
+        self.assertEqual(15, result["sync_counts"]["deleted"])
+        self.assertEqual(set(hidden), _queued_units(self.flow))
 
-    def test_the_nearest_14_intervals_leftovers_go_and_the_rest_waits(self) -> None:
+    def test_every_intervals_leftover_goes_with_the_sync(self) -> None:
         for index in range(16):
             _add_unit(
                 self.flow,
@@ -460,23 +461,9 @@ class McpFullSyncBoundsTests(unittest.TestCase):
                 remote_event_id=f"e-{index}",
             )
         result = run_in_turn(self.flow, _ride_sync(self.flow, WEEK[4][0]))
-        self.assertEqual(14, result["sync_counts"]["deleted"])
-        self.assertEqual(2, result["sync_counts"]["left_for_app"])
-        # Nearest first: the two latest wait.
-        self.assertNotIn(_unit_id(114), _queued_units(self.flow))
-        self.assertNotIn(_unit_id(115), _queued_units(self.flow))
-        # The app's own sync carries every leftover, as before.
-        self.flow = wire_card_flow(self)
-        for index in range(16):
-            _add_unit(
-                self.flow,
-                _unit_id(100 + index),
-                f"2026-11-{10 + index}",
-                local_deleted=True,
-                remote_event_id=f"e-{index}",
-            )
-        run_in_turn(self.flow, _named_plan_sync_call(self.flow))
-        self.assertEqual(17, len(_queued_units(self.flow)))
+        self.assertEqual(16, result["sync_counts"]["deleted"])
+        self.assertEqual(0, result["sync_counts"]["left_for_app"])
+        self.assertIn(_unit_id(115), _queued_units(self.flow))
 
     def test_a_garmin_removal_takes_only_own_workouts_up_to_seven(
         self,
