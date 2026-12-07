@@ -1529,6 +1529,8 @@ def _read_daily_training_days(
     ``daily_training_read`` (the days read and whether a call failed). A client
     that serves neither source (no SDK this run) reads no day, so no day counts.
     """
+    if not days:
+        return {}
     methods = {
         "daily_training_status": "get_daily_training_status",
         "training_load_balance": "get_training_four_week_load_balance",
@@ -1538,7 +1540,7 @@ def _read_daily_training_days(
         for key, method in methods.items()
         if callable(fetch := getattr(client, method, None))
     }
-    if not days or not served:
+    if not served:
         return {}
     done: list[str] = []
     failed = False
