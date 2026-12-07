@@ -12,7 +12,7 @@ from backend.activities.activity_summary import (
     ActivitySummary,
 )
 from backend.activities.detail_contract import measured_order
-from backend.activities.garmin_workout_links import stored_links
+from backend.activities.garmin_workout_links import linked_unit_ids, stored_links
 from backend.activities.matching import match_planned_workouts
 from backend.activities.read_service import ActivityReadService, ActivitySummarySource
 from backend.activities.route_store import stored_route_block, stored_route_visits
@@ -162,11 +162,14 @@ class ActivityAnalysisReadService(ActivityReadService):
             return None
         # One day around, so a provider link to a neighbouring day's unit counts.
         first, last = day - timedelta(days=1), day + timedelta(days=1)
-        return paired_unit(
-            self._planned_units().list_between(first, last),
-            self.summaries_between(first, last) or [],
-            session.get("activity_id"),
-        )
+        planned = self._planned_units()
+        units = planned.list_between(first, last)
+        summaries = self.summaries_between(first, last) or []
+        # The unit its Garmin workout names, whatever the day distance (#4809).
+        linked = linked_unit_ids(summaries, session.get("activity_id"), units)
+        if linked:
+            units = [*units, *planned.list_by_ids(linked)]
+        return paired_unit(units, summaries, session.get("activity_id"))
 
     def step_test(
         self, document: Mapping[str, Any], unit: Mapping[str, Any] | None

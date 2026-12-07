@@ -125,10 +125,17 @@ def _is_unpaired(activity: dict[str, Any], planned_ids: frozenset[str]) -> bool:
 
     An activity paired to an event that is not in the planned list (a remote
     calendar event the local library does not hold) is free; one paired to a
-    listed event belongs to that event only.
+    listed event belongs to that event only. One paired through the Garmin
+    workout it ran belongs to that local unit whatever the day distance, so it is
+    never free when the list misses the unit (#4809).
     """
     paired_id = first_present(activity, ("planned_event_id",))
-    return paired_id is None or str(paired_id) not in planned_ids
+    if paired_id is None:
+        return True
+    workout = activity.get("garmin_workout")
+    if isinstance(workout, dict) and workout.get("planned_unit_id") == paired_id:
+        return False
+    return str(paired_id) not in planned_ids
 
 
 def _same_day_candidates(

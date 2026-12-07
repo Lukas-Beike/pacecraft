@@ -131,6 +131,28 @@ def with_garmin_workouts(
     return result
 
 
+def linked_unit_ids(
+    summaries: Iterable[Mapping[str, Any]],
+    session_id: Any,
+    known: Iterable[Mapping[str, Any]],
+) -> list[str]:
+    """The unit a session ran through its Garmin workout when ``known`` misses
+    it, so a pairing over a day window still finds it (#4809)."""
+    held = {str(unit.get("id")) for unit in known}
+    for summary in summaries:
+        if str(summary.get("id")) != str(session_id):
+            continue
+        workout = summary.get("garmin_workout")
+        unit_id = workout.get("planned_unit_id") if isinstance(workout, dict) else None
+        if (
+            unit_id
+            and summary.get("planned_event_id") == unit_id
+            and unit_id not in held
+        ):
+            return [str(unit_id)]
+    return []
+
+
 def garmin_ids(summaries: Iterable[Mapping[str, Any]]) -> list[str]:
     """The Garmin activity ids of the sessions."""
     return [

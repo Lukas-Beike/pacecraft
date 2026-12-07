@@ -5,7 +5,7 @@ from __future__ import annotations
 import builtins
 import json
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date
 from typing import Any
 
@@ -572,6 +572,20 @@ class PlannedUnitService:
                 wahoo_orphans,
             )
         return [payload for _row, payload in pairs]
+
+    def list_by_ids(self, local_ids: Iterable[str]) -> builtins.list[dict[str, Any]]:
+        """The unarchived planned units with these local ids, whatever their day:
+        the units sessions ran through their Garmin workout (#4809)."""
+        wanted = sorted({str(item) for item in local_ids if item})
+        if not wanted:
+            return []
+        with self._database_manager.reader() as db:
+            rows = planning_store.planned_unit_rows_by_ids(db, wanted)
+            payloads = [
+                payload for row in rows if (payload := planned_unit_payload(row, False))
+            ]
+            _without_deleted_plans(db, payloads)
+        return payloads
 
     def list_between(
         self, start: date, end: date, *, trained_versions: bool = False
