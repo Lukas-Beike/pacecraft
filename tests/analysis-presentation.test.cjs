@@ -1235,7 +1235,7 @@ test("a followed body push ends with its outcome, never on an older status, and 
   const toasts = [];
   const toastNode = { classList: { contains: () => true, add(name) { toastNode.added = name; } } };
   const clock = { now: 1000 };
-  const fns = extractFunctions("analysis.js", ["bodyPushName", "GARMIN_PUSH_STATES", "WAHOO_PUSH_STATES", "bodyPushFollows", "bodyPushText", "bodyPushFailed", "renderBodyPushLine", "keptDaysNote", "settleBodyPush", "followBodyPush"], {
+  const fns = extractFunctions("analysis.js", ["bodyPushName", "GARMIN_PUSH_STATES", "WAHOO_PUSH_STATES", "bodyPushFollows", "bodyPushText", "bodyPushFailed", "renderBodyPushLine", "followedGarmin", "keptDaysNote", "settleBodyPush", "followBodyPush"], {
     document: { querySelector: () => toastNode },
     toast: (text, error) => toasts.push([text, error]),
     h: () => ({}),

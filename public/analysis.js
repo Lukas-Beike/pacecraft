@@ -2258,7 +2258,7 @@ function renderBodyPushLine(line, targets, done, note = "") {
 function settleBodyPush(follow, pushes) {
   // A diary meal (by entry id) or the sleep times (`profile`) follow their own Garmin state (#4802).
   const { wahoo = {} } = pushes;
-  const garmin = (follow.meal ? pushes.garmin_meals : pushes[follow.source || "garmin"]) || {};
+  const garmin = followedGarmin(follow, pushes);
   if (follow.targets.garmin === "running" && !garmin.running?.includes(follow.day)) {
     const outcome = garmin.outcomes?.[follow.day] ?? (garmin.pending?.includes(follow.day) ? "pending" : "sent");
     follow.targets.garmin = GARMIN_PUSH_STATES[outcome];
@@ -2266,6 +2266,13 @@ function settleBodyPush(follow, pushes) {
     follow.note = keptDaysNote(garmin.kept_days, follow.targets.garmin);
   }
   if (follow.targets.wahoo === "running" && !wahoo.running) follow.targets.wahoo = WAHOO_PUSH_STATES[wahoo.outcome] || (wahoo.pending ? "failed" : "done");
+}
+
+// The Garmin state a followed receipt reads: a meal's, the sleep times' (its source) or the body's.
+function followedGarmin(follow, pushes) {
+  if (follow.meal) return pushes.garmin_meals || {};
+  if (follow.source) return pushes[follow.source] || {};
+  return pushes.garmin || {};
 }
 
 // Days the athlete set differently in Garmin keep their sleep times (#4802); "" otherwise.
