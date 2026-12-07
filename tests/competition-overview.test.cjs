@@ -370,6 +370,13 @@ test("race plan weather shows the race-day forecast or names what is missing", (
   assert.equal(rendered.racePlanWeather(undefined).length, 0);
 });
 
+test("race readiness details show the race-day weather without a course profile", () => {
+  const details = rendered.raceReadinessDetails({ race_plan: {}, race_weather: { status: "pending" } }, { event_date: "2026-12-20" });
+  assert.equal(details.length, 1);
+  assert.match(details[0].textContent, /Wetter/);
+  assert.equal(rendered.raceReadinessDetails({ race_plan: {} }, { event_date: "2026-12-20" }).length, 0);
+});
+
 test("race readiness shows one row per available part, never a blended prediction", () => {
   rendered.dateLabel = (value) => `am ${value}`;
   const readiness = {
