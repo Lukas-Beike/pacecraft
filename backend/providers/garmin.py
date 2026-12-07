@@ -1775,18 +1775,22 @@ def collect_garmin_activity_detail(
     capability_failure: CapabilityFailure | None = None,
     capability_success: CapabilitySuccess | None = None,
     exercise_sets: bool = False,
+    workouts: bool = False,
 ) -> dict[str, Any]:
     """Collect one Garmin activity's detail parts, keeping each part that succeeds.
 
     Every part is a separate call. ``exercise_sets`` adds the exercise-set part,
-    which the caller requests for strength activities only. A paused part is skipped without a call and
+    which the caller requests for strength activities only; ``workouts`` the
+    workouts the activity ran, which it requests while none are stored. A paused part is skipped without a call and
     its capability is listed in ``skipped``; a failed part is omitted from the
     result and recorded in ``errors`` after redaction. ``errors`` and ``skipped``
     are present only when at least one part failed or was skipped.
     """
     payload: dict[str, Any] = {"activity_id": activity_id, "errors": []}
     skipped: list[str] = []
-    parts = _activity_detail_parts(activity_id, exercise_sets=exercise_sets)
+    parts = _activity_detail_parts(
+        activity_id, exercise_sets=exercise_sets, workouts=workouts
+    )
     for capability, key, method_name, invoke in parts:
         method = getattr(client, method_name, None)
         if not callable(method):
@@ -1815,7 +1819,7 @@ def collect_garmin_activity_detail(
 
 
 def _activity_detail_parts(
-    activity_id: str, *, exercise_sets: bool
+    activity_id: str, *, exercise_sets: bool, workouts: bool = False
 ) -> tuple[tuple[str, str, str, Callable[[Any], Any]], ...]:
     """The detail parts to collect for one activity, in call order."""
     # (capability key, payload key, fetch). The capability key also names the
@@ -1862,6 +1866,17 @@ def _activity_detail_parts(
                 "activity_exercise_sets",
                 "exercise_sets",
                 "get_activity_exercise_sets",
+                lambda method: method(activity_id),
+            ),
+        )
+    if workouts:
+        # The workouts the activity ran, for its planned unit (#4797): asked
+        # only while none are stored for it.
+        parts += (
+            (
+                "activity_workouts",
+                "workouts",
+                "get_activity_workouts",
                 lambda method: method(activity_id),
             ),
         )

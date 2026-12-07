@@ -19,6 +19,9 @@ KEY_SESSION: Final = "key_session"
 TEMPLATE_ID: Final = "template_id"
 # The athlete's own labels of a planned unit: local only, never sent to a provider.
 TAGS: Final = "tags"
+# Starts the last description line of a Garmin workout the app sent for a unit,
+# followed by the unit's local id (#4456, read back by #4797).
+UNIT_TOKEN_PREFIX: Final = "pacecraft:"
 # The label of a control run: an easy run at a fixed heart rate on one route.
 CONTROL_RUN_TAG: Final = "control_run"
 # The two classification keys; the structure is a third local key of strength, the

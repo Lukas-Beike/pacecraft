@@ -22,7 +22,11 @@ from backend.activities.hr_cap import stored_cap, without_origin
 from backend.activities.hr_cap_export import capped_description
 from backend.activities.workout_text import structured_blocks
 from backend.activities.zone_settings import ZoneSettings
-from backend.canonical.planning_fields import HR_CAP, STRENGTH_STRUCTURE
+from backend.canonical.planning_fields import (
+    HR_CAP,
+    STRENGTH_STRUCTURE,
+    UNIT_TOKEN_PREFIX,
+)
 from backend.canonical.vocabulary import (
     WAHOO_ID,
     Environment,
@@ -69,7 +73,7 @@ GARMIN_HORIZON_DAYS: Final = 14
 def unit_token(local_id: str) -> str:
     """The last description line naming the unit a Garmin workout was sent for,
     so an upload whose answer was lost is found again instead of repeated."""
-    return f"pacecraft:{local_id}"
+    return f"{UNIT_TOKEN_PREFIX}{local_id}"
 
 
 def beyond_garmin_horizon(planned_date: Any, today: date) -> bool:

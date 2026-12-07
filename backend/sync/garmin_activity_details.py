@@ -37,6 +37,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
+from backend.activities.garmin_workout_links import store_workouts, unlinked_ids
 from backend.canonical.activity_detail import (
     ActivityLapSet,
     ActivityStreamSet,
@@ -218,6 +219,7 @@ class GarminActivityDetailService:
                 db, GARMIN_ID, ACTIVITY_RECORD_KIND, provider_activity_id
             )
             strength = bool(strength_record_ids(db, GARMIN_ID, (provider_activity_id,)))
+            workouts = bool(unlinked_ids(db, [provider_activity_id]))
         if _within_cooldown(stored, current_summary, _aware(self._utc_now())):
             return {
                 "status": "unchanged",
@@ -227,7 +229,7 @@ class GarminActivityDetailService:
 
         with self._guard():
             collected = self._reader.fetch_activity_detail(
-                provider_activity_id, strength=strength
+                provider_activity_id, strength=strength, workouts=workouts
             )
             now = self._utc_now()
             mapped = _map_collected(collected, recorded_by=recorded_by, now=now)
@@ -245,6 +247,7 @@ class GarminActivityDetailService:
     ) -> dict[str, Any]:
         """Store one on-demand fetch and name its outcome; a complete one settles the
         retry entry an earlier incomplete fetch left."""
+        self._store_workouts(provider_activity_id, collected, now)
         self._count_fit(provider_activity_id, collected)
         self._count_issues(mapped)
         keep_file_sets = self._keeps_file_sets(provider_activity_id, mapped)
@@ -413,8 +416,15 @@ class GarminActivityDetailService:
         by_id = {item["provider_activity_id"]: item for item in batch}
         with self._database_manager.reader() as db:
             strength_ids = strength_record_ids(db, GARMIN_ID, by_id)
+            # A replay never asks for the workouts; a retry only while none are stored.
+            workout_ids = unlinked_ids(
+                db, [key for key, item in by_id.items() if not item["replay"]]
+            )
         details = self._reader.fetch_activity_details(
-            list(by_id), strength_ids=strength_ids, cancel_event=cancel_event
+            list(by_id),
+            strength_ids=strength_ids,
+            workout_ids=workout_ids,
+            cancel_event=cancel_event,
         )
         seen = 0
         # True while a fetched activity is stored: it is already counted then.
@@ -465,6 +475,20 @@ class GarminActivityDetailService:
             # Closing the generator persists the Garmin tokens on early stop.
             details.close()
 
+    def _store_workouts(
+        self, provider_activity_id: str, collected: dict[str, Any], now: str
+    ) -> None:
+        """Store the workouts the activity ran with its planned unit (#4797)."""
+        if "workouts" in collected:
+            with self._database_manager.unit_of_work() as db:
+                store_workouts(
+                    db,
+                    provider_activity_id,
+                    collected["workouts"],
+                    fetched_at=now,
+                    observed_on=None,
+                )
+
     def _count_fit(self, provider_activity_id: str, collected: dict[str, Any]) -> None:
         """Count the downloaded FIT file for the diagnostics inventory (#2220)."""
         if self._key_values is not None and isinstance(collected.get("fit"), bytes):
@@ -493,6 +517,7 @@ class GarminActivityDetailService:
             recorded_by=_recorded_by(candidate["recorded_by"]),
             now=observed,
         )
+        self._store_workouts(provider_activity_id, collected, observed)
         self._count_fit(provider_activity_id, collected)
         self._count_issues(mapped)
         keep_file_sets = self._keeps_file_sets(provider_activity_id, mapped)
