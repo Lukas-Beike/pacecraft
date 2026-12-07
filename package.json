@@ -9,7 +9,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@fission-ai/openspec": "2.3.0",
-    "@playwright/test": "1.65.1",
+    "@playwright/test": "1.65.2",
     "eslint": "10.16.0",
     "eslint-plugin-sonarjs": "4.2.3",
     "modern-web-guidance": "1.0.3"
