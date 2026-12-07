@@ -24,6 +24,9 @@ Mapped sections and their canonical kinds:
   from the weekly average; it covers a different window, so it is its own kind
   and never a stand-in for the last-night value.
 * ``resting_hr``: RESTING_HR.
+* ``manual_stress``: MANUAL_STRESS from ``manualStressLevel``, the level the athlete
+  logged by hand in Garmin Connect, on its ``calendarDate`` (provider-reported; a
+  0 is "not logged", and no scale beyond the validation bounds is assumed) (#4801).
 * ``readiness``: READINESS of the day's morning reading: Garmin re-scores readiness
   during the day, and only the wake-up reading (else the earliest) is kept.
 * ``max_metrics``: VO2MAX from the generic, cycling and running objects.
@@ -286,7 +289,8 @@ from backend.providers.garmin_weight_walk import (
 # fat, metabolic age, physique rating and BMI (#4799).
 # Version 30: a day summary also maps its hydration, intensity-minute and
 # whole-day pulse-ox blocks (#4798).
-MAPPER_VERSION: Final = 30
+# Version 31: the hand-logged stress levels map as MANUAL_STRESS (#4801).
+MAPPER_VERSION: Final = 31
 GARMIN_LABEL: Final = "Garmin Connect"
 
 _DATE_FIELD: Final = "calendarDate"
@@ -624,6 +628,12 @@ _GROUPED_SECTIONS: Final[Mapping[str, tuple[_Group, ...]]] = {
             ),
         ),
     ),
+    "manual_stress": (
+        _Group(
+            None,
+            (_Field(("manualStressLevel",), MetricKind.MANUAL_STRESS, _PROVIDER),),
+        ),
+    ),
     "readiness": (
         _Group(
             None, (_Field(GARMIN_READINESS_ALIASES, MetricKind.READINESS, _PROVIDER),)
@@ -821,6 +831,7 @@ _SECTION_ORDER: Final = (
     "sleep",
     "hrv",
     "resting_hr",
+    "manual_stress",
     "readiness",
     "max_metrics",
     _RUNNING_THRESHOLD,

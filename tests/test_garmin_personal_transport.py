@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 
 from support import load_provider_fixture
 
-from backend.canonical.garmin_payload import REPLACE_SECTIONS
+from backend.canonical.garmin_payload import MERGE_SECTIONS, REPLACE_SECTIONS
 from backend.canonical.section_items import merge_records, record_identity
 from backend.providers import http as provider_http
 from backend.providers.garmin import (
@@ -826,6 +826,7 @@ RAW_READS = (
         ],
     ),
 )
+PERSONAL_SECTIONS = [section for section, *_rest in RAW_READS]
 RAW_PATHS = [path for *_head, paths in RAW_READS for path in paths]
 RAW_VALUE = 7654321
 
@@ -900,15 +901,20 @@ class RawDailyReadTests(unittest.TestCase):
     def test_the_sections_are_registered_as_latest_answers_of_the_daily_set(
         self,
     ) -> None:
+        personal = [family for family in FAMILIES if not family.sdk]
+        self.assertEqual([family.section for family in personal], PERSONAL_SECTIONS)
         self.assertEqual(
-            list(FAMILY_SECTIONS), [section for section, *_rest in RAW_READS]
-        )
-        self.assertEqual(
-            [family.method for family in FAMILIES],
+            [family.method for family in personal],
             [method for _section, method, *_rest in RAW_READS],
         )
+        # The Personal families come first, then the SDK ones (#4801).
+        self.assertEqual(list(FAMILIES[: len(personal)]), personal)
         for section in FAMILY_SECTIONS:
-            self.assertIn(section, REPLACE_SECTIONS)
+            # The hand-logged stress is mapped, so it accumulates by day.
+            self.assertIn(
+                section,
+                MERGE_SECTIONS if section == "manual_stress" else REPLACE_SECTIONS,
+            )
             self.assertIn(section, GARMIN_DAILY_METRIC_SOURCES)
 
     def test_a_daily_run_reads_the_families_and_keeps_only_real_answers(self) -> None:
@@ -930,7 +936,7 @@ class RawDailyReadTests(unittest.TestCase):
         self.assertEqual(
             [error["source"] for error in payload["errors"]], ["max_metrics"]
         )
-        for section in FAMILY_SECTIONS:
+        for section in PERSONAL_SECTIONS:
             if section in empty:
                 self.assertNotIn(section, payload)
             else:
@@ -947,7 +953,7 @@ class RawDailyReadTests(unittest.TestCase):
                     "empty": int(section in empty),
                     "on": DAY,
                 }
-                for section in FAMILY_SECTIONS
+                for section in PERSONAL_SECTIONS
             },
         )
 
@@ -1126,6 +1132,262 @@ class RawDailyReadTests(unittest.TestCase):
         self.assertEqual(state["hrv_readings"], {"empty": 0, "on": later.isoformat()})
         self.assertEqual(state["fitness_age"]["empty"], 9)
         self.assertEqual(errors, [])
+
+
+SDK_VALUE = 8765432
+SDK_DAY = "2031-04-05"
+# The SDK reads of the daily set (#4801): section, method, the arguments of a run
+# on DAY (2026-11-03: 28 days from 2026-10-07, 7 days from 2026-10-28).
+SDK_READS = (
+    ("health_status", "get_health_status", (DAY,)),
+    ("stamina_curve", "get_stamina_curve_change", ("2026-10-07", DAY)),
+    ("body_battery_message", "get_body_battery_message", ()),
+    ("manual_stress", "get_manual_stress_levels", ("2026-10-28", DAY)),
+    (
+        "exercise_stats",
+        "get_exercise_stats",
+        ("2026-10-07", DAY, "daily", "strength_training"),
+    ),
+)
+SDK_ANSWERS: dict[str, Any] = {
+    "get_health_status": {"calendarDate": DAY, "metrics": [{"value": SDK_VALUE}]},
+    "get_stamina_curve_change": {"latest": {"curve": [{"stamina": SDK_VALUE}]}},
+    "get_body_battery_message": {"calendarDate": DAY, "deltaValue": SDK_VALUE},
+    "get_manual_stress_levels": [
+        {"calendarDate": "2026-11-02", "manualStressLevel": 40}
+    ],
+    "get_exercise_stats": [
+        {
+            "calendarDate": "2026-11-01",
+            "exerciseSummaries": [{"category": "BENCH_PRESS", "totalSets": 3}],
+        }
+    ],
+}
+
+
+class GarminConnectNotFoundError(Exception):
+    """Named like the SDK's 404 error, which the capability rules read by name."""
+
+
+class RateLimitedError(Exception):
+    status = 429
+
+
+class RawSdk(FakeSdk):
+    """The SDK's five daily reads of #4801: records each call and its arguments."""
+
+    def __init__(
+        self,
+        answers: dict[str, Any] | None = None,
+        failing: dict[str, Exception] | None = None,
+    ) -> None:
+        super().__init__()
+        self.answers = {**SDK_ANSWERS, **(answers or {})}
+        self.failing = failing or {}
+        self.arguments: dict[str, tuple[Any, ...]] = {}
+
+    def _read(self, name: str, *args: Any) -> Any:
+        self.calls.append(name)
+        self.arguments[name] = args
+        if name in self.failing:
+            raise self.failing[name]
+        return self.answers[name]
+
+    def get_health_status(self, *args: Any) -> Any:
+        return self._read("get_health_status", *args)
+
+    def get_stamina_curve_change(self, *args: Any) -> Any:
+        return self._read("get_stamina_curve_change", *args)
+
+    def get_body_battery_message(self, *args: Any) -> Any:
+        return self._read("get_body_battery_message", *args)
+
+    def get_manual_stress_levels(self, *args: Any) -> Any:
+        return self._read("get_manual_stress_levels", *args)
+
+    def get_exercise_stats(self, *args: Any) -> Any:
+        return self._read("get_exercise_stats", *args)
+
+
+class SdkDailyReadTests(unittest.TestCase):
+    """The SDK reads join the day's SDK read; Personal first, no login for them (#4801)."""
+
+    def setUp(self) -> None:
+        NOT_SERVED.clear()
+        self.addCleanup(NOT_SERVED.clear)
+        self.log: list[tuple[str, str]] = []
+
+    def transport(self, sdk: Any, *, login: Any = None) -> GarminTransportClient:
+        api = FakePersonalApi()
+        _answer_raw(api)
+        personal = GarminPersonalClient(
+            SYNTHETIC_KEY,
+            opener=api,
+            clock=lambda: 1_000.0,
+            on_call=lambda transport, name: self.log.append((transport, name)),
+        )
+        return GarminTransportClient(
+            personal,
+            sdk,
+            lambda transport, name: self.log.append((transport, name)),
+            sdk_login=login,
+        )
+
+    def test_a_daily_run_reads_them_last_with_their_windows_counted_as_sdk_reads(
+        self,
+    ) -> None:
+        sdk = RawSdk()
+
+        payload = _collect_raw(self.transport(sdk))
+
+        for section, method, arguments in SDK_READS:
+            self.assertEqual(sdk.arguments[method], arguments)
+            self.assertEqual(payload[section], SDK_ANSWERS[method])
+        self.assertEqual(
+            self.log[-5:], [("sdk", method) for _s, method, _a in SDK_READS]
+        )
+        self.assertEqual(
+            [
+                name
+                for kind, name in self.log
+                if kind == "sdk" and name in sdk.arguments
+            ],
+            [method for _s, method, _a in SDK_READS],
+        )
+        self.assertEqual(
+            {
+                section: state
+                for section, state in payload["provider_sync"]["daily_families"].items()
+                if section in {s for s, *_rest in SDK_READS}
+            },
+            {section: {"empty": 0, "on": DAY} for section, *_rest in SDK_READS},
+        )
+
+    def test_they_wait_for_a_daily_run_and_for_an_sdk_login(self) -> None:
+        sdk = RawSdk()
+        logins: list[bool] = []
+
+        def login() -> RawSdk:
+            logins.append(True)
+            return sdk
+
+        client = self.transport(sdk, login=login)
+        client.sdk = None
+
+        # A refresh outside the daily set neither logs the SDK in nor reads.
+        payload = _collect_raw(
+            client,
+            GarminCollectionOptions(
+                include_daily_metrics=False, known_activity_ids=frozenset({"900001"})
+            ),
+        )
+        self.assertEqual((logins, sdk.calls), ([], []))
+        self.assertFalse({s for s, *_rest in SDK_READS} & set(payload))
+
+        # Without an SDK (no login set up) the Personal families still run.
+        bare = self.transport(None)
+        payload = _collect_raw(bare)
+        self.assertEqual(sdk.calls, [])
+        self.assertFalse({s for s, *_rest in SDK_READS} & set(payload))
+        self.assertEqual(
+            set(payload["provider_sync"]["daily_families"]), set(PERSONAL_SECTIONS)
+        )
+
+        # The day's SDK read logs in once and then reads them.
+        _collect_raw(client)
+        self.assertEqual(logins, [True])
+        self.assertEqual(sdk.calls[-5:], [method for _s, method, _a in SDK_READS])
+
+    def test_each_is_read_once_a_day(self) -> None:
+        sdk = RawSdk()
+        client = self.transport(sdk)
+        day = date.fromisoformat(DAY)
+
+        def read(state: dict[str, Any], on: date) -> dict[str, Any]:
+            return collect_daily_families(
+                client,
+                on,
+                {},
+                state,
+                _external_call,
+                lambda *_args: None,
+                None,
+                daily=True,
+                current=True,
+            )["daily_families"]
+
+        state = read({}, day)
+        state = read(state, day)
+        self.assertEqual(len(sdk.calls), 5)
+        read(state, day + timedelta(days=1))
+        self.assertEqual(len(sdk.calls), 10)
+
+    def test_a_failure_never_fails_the_run_but_a_rate_limit_does(self) -> None:
+        warnings: list[tuple[str, str]] = []
+        sdk = RawSdk(failing={"get_health_status": RuntimeError("SYNTHETIC-SECRET")})
+
+        payload = collect_garmin_data(
+            self.transport(sdk),
+            [(date.fromisoformat(DAY), date.fromisoformat(DAY))],
+            start=date.fromisoformat(DAY),
+            today=date.fromisoformat(DAY),
+            synced_at="2026-11-06T08:00:00Z",
+            external_call=_external_call,
+            redact=str,
+            warn=lambda source, message, _exc: warnings.append((source, message)),
+            options=GarminCollectionOptions(),
+        )
+
+        self.assertEqual(
+            [item for item in warnings if item[1] == "Garmin raw read failed"],
+            [("health_status", "Garmin raw read failed")],
+        )
+        self.assertNotIn("health_status", payload)
+        self.assertEqual(payload["exercise_stats"], SDK_ANSWERS["get_exercise_stats"])
+        self.assertEqual(
+            payload["provider_sync"]["daily_families"]["health_status"],
+            {"on": DAY, "failed": 1},
+        )
+        self.assertNotIn("health_status", [e["source"] for e in payload["errors"]])
+
+        limited = _collect_raw(
+            self.transport(RawSdk(failing={"get_exercise_stats": RateLimitedError()}))
+        )
+        self.assertIn(
+            ("exercise_stats", "rate_limited"),
+            [(e["source"], e.get("error_code")) for e in limited["errors"]],
+        )
+
+    def test_an_sdk_404_or_an_empty_answer_counts_an_empty_day_and_skips_after_seven(
+        self,
+    ) -> None:
+        sdk = RawSdk(
+            answers={"get_manual_stress_levels": [], "get_body_battery_message": {}},
+            failing={"get_health_status": GarminConnectNotFoundError()},
+        )
+        client = self.transport(sdk)
+        state: dict[str, Any] = {}
+        first = date.fromisoformat(DAY)
+        for offset in range(EMPTY_DAYS_BEFORE_SKIP + 3):
+            state = collect_daily_families(
+                client,
+                first + timedelta(days=offset),
+                {},
+                state,
+                _external_call,
+                lambda *_args: None,
+                None,
+                daily=True,
+                current=True,
+            )["daily_families"]
+
+        for section in ("health_status", "manual_stress", "body_battery_message"):
+            self.assertEqual(state[section]["empty"], EMPTY_DAYS_BEFORE_SKIP)
+            self.assertNotIn("failed", state[section])
+            method = {s: m for s, m, _a in SDK_READS}[section]
+            # Read on each of the first 7 days, then skipped until its probe.
+            self.assertEqual(sdk.calls.count(method), EMPTY_DAYS_BEFORE_SKIP)
+        self.assertEqual(sdk.calls.count("get_exercise_stats"), 10)
 
 
 class FitDownloadTests(unittest.TestCase):

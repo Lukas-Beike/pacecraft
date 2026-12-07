@@ -1,9 +1,17 @@
-"""The raw Garmin reads of the once-a-day set and their call saving (#4800).
+"""The raw Garmin reads of the once-a-day set and their call saving (#4800, #4801).
 
 Eight Personal API families are read as they come, with no mapping yet: each
 answer is one snapshot section named after its family. The families belong to the
 daily metrics (``GARMIN_DAILY_METRIC_SOURCES``) and exist only through the
 Personal API; an SDK-only setup reads none of them.
+
+Five more reads of the unofficial SDK (``sdk=True``, #4801) follow the same rules:
+Personal API first, the SDK only for what it lacks. They run in the day's SDK read,
+so a run without an SDK login skips them silently (no login just for them), and
+each SDK call is counted in ``garmin_calls`` as an SDK read. Four are stored raw
+(``health_status``, ``stamina_curve``, ``body_battery_message``, ``exercise_stats``);
+``manual_stress`` is mapped by the health mapper. A later probe may find that the
+Personal API serves some of them; the entry then loses its ``sdk`` flag.
 
 A family that answered nothing (404 or empty) on 7 days in a row is skipped from
 then on and read once more 7 days after its last read. A family is read once a
@@ -24,7 +32,11 @@ from datetime import date, timedelta
 from functools import partial
 from typing import Any, Final
 
-from backend.providers.garmin_capability import RATE_LIMITED, capability_failure_class
+from backend.providers.garmin_capability import (
+    NOT_FOUND,
+    RATE_LIMITED,
+    capability_failure_class,
+)
 from backend.providers.garmin_fields import GARMIN_DATE_ALIASES
 from backend.providers.garmin_personal import GarminPersonalClient
 
@@ -32,6 +44,10 @@ EMPTY_DAYS_BEFORE_SKIP: Final = 7
 REPROBE_AFTER_DAYS: Final = 7
 # The wellness activity summaries cover the last week, ending today.
 WELLNESS_ACTIVITY_DAYS: Final = 7
+# The hand-logged stress levels cover the last week; the strength exercise totals
+# and the stamina curve change the last 28 days, each ending today.
+MANUAL_STRESS_DAYS: Final = 7
+EXERCISE_STATS_DAYS: Final = 28
 
 ExternalCall = Callable[[str, str, Callable[[], Any], dict[str, Any] | None], Any]
 
@@ -41,6 +57,13 @@ class Family:
     section: str
     method: str
     arguments: Callable[[date], tuple[str, ...]]
+    # Read through the unofficial SDK, not the Personal API (#4801).
+    sdk: bool = False
+
+
+def _window(day: date, days: int) -> tuple[str, str]:
+    """The ISO first and last day of the ``days`` days ending ``day``."""
+    return (day - timedelta(days=days - 1)).isoformat(), day.isoformat()
 
 
 FAMILIES: Final = (
@@ -66,6 +89,28 @@ FAMILIES: Final = (
         lambda day: ((day - timedelta(days=1)).isoformat(),),
     ),
     Family("menstrual_cycle", "get_menstrual_cycle", lambda day: (day.isoformat(),)),
+    # The SDK families come after the Personal ones (#4801).
+    Family("health_status", "get_health_status", lambda day: (day.isoformat(),), True),
+    Family(
+        "stamina_curve",
+        "get_stamina_curve_change",
+        lambda day: _window(day, EXERCISE_STATS_DAYS),
+        True,
+    ),
+    Family("body_battery_message", "get_body_battery_message", lambda day: (), True),
+    # Mapped (MANUAL_STRESS), so it is no raw section.
+    Family(
+        "manual_stress",
+        "get_manual_stress_levels",
+        lambda day: _window(day, MANUAL_STRESS_DAYS),
+        True,
+    ),
+    Family(
+        "exercise_stats",
+        "get_exercise_stats",
+        lambda day: (*_window(day, EXERCISE_STATS_DAYS), "daily", "strength_training"),
+        True,
+    ),
 )
 FAMILY_SECTIONS: Final = tuple(family.section for family in FAMILIES)
 
@@ -147,38 +192,59 @@ def collect_daily_families(
     """Read the families that are due into ``payload``; return the ``provider_sync``
     part ``{"daily_families": state}``, or nothing when nothing was read.
 
-    Only a daily run (``daily``) of a current read (``current``) with a Personal API
-    client reads. A rate limit goes to ``on_rate_limit`` (the run's errors), any
-    other failure to ``warn`` (a log) and the family's ``failed`` count; the
-    family is stamped with today, so it is read again on its next due day, and
-    never stops the others.
+    Only a daily run (``daily``) of a current read (``current``) reads: a Personal
+    family needs a Personal API client, an SDK family a logged-in SDK (the transport
+    lacks its method otherwise, and it is skipped silently). A rate limit goes to
+    ``on_rate_limit`` (the run's errors), any other failure to ``warn`` (a log) and
+    the family's ``failed`` count; the family is stamped with today, so it is read
+    again on its next due day, and never stops the others.
     """
-    if not (daily and current) or not isinstance(
-        getattr(client, "personal", None), GarminPersonalClient
-    ):
+    served = _served(client) if daily and current else []
+    if not served:
         return {}
     state: dict[str, dict[str, Any]] = {
         family.section: dict(previous[family.section])
         for family in FAMILIES
         if isinstance(previous.get(family.section), Mapping)
     }
-    for family in FAMILIES:
+    for family in served:
         entry = state.get(family.section, {})
         if not family_due(entry, today):
             continue
         fetch = partial(getattr(client, family.method), *family.arguments(today))
         try:
-            answer = _answer(
-                family.section,
-                external_call("garmin", family.section, fetch, None),
-            )
+            answer = _answer_or_none(family.section, external_call, fetch)
         except Exception as exc:  # noqa: BLE001 - one family never stops the others.
             _note_failure(state, family.section, exc, on_rate_limit, warn, today)
             continue
-        empty = 0
-        if answer is None:
-            empty = int(entry.get("empty") or 0) + 1
-        else:
+        if answer is not None:
             payload[family.section] = answer
-        state[family.section] = {"empty": empty, "on": today.isoformat()}
+        state[family.section] = {
+            "empty": 0 if answer is not None else int(entry.get("empty") or 0) + 1,
+            "on": today.isoformat(),
+        }
     return {"daily_families": state}
+
+
+def _answer_or_none(
+    section: str, external_call: ExternalCall, fetch: Callable[[], Any]
+) -> dict[str, Any] | list[Any] | None:
+    """The family's answer; an SDK 404 is "no answer", as the Personal transport
+    reads its own."""
+    try:
+        return _answer(section, external_call("garmin", section, fetch, None))
+    except Exception as exc:
+        if capability_failure_class(exc) == NOT_FOUND:
+            return None
+        raise
+
+
+def _served(client: Any) -> list[Family]:
+    """The families this transport serves: a Personal family needs the Personal API,
+    an SDK family a logged-in SDK (the transport lacks its method otherwise)."""
+    personal = isinstance(getattr(client, "personal", None), GarminPersonalClient)
+    return [
+        family
+        for family in FAMILIES
+        if (callable(getattr(client, family.method, None)) if family.sdk else personal)
+    ]

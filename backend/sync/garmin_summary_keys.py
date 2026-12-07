@@ -9,7 +9,9 @@ objects contributes the keys of its first item under ``_item``. Counts say
 how many of the summaries stored in the last 90 days carried each path and each
 mapped block, and how many observations each new kind has. The raw daily families
 of #4800 get the same key tree of their stored answer, each with its empty-day
-count and skip state. No Garmin call is made.
+count and skip state, and the raw SDK-only activity parts of #4801 the same tree
+of their newest stored answers with the number of activities each is stored for.
+No Garmin call is made.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from collections.abc import Mapping
 from datetime import date, timedelta
 from typing import Any, Final
 
+from backend.activities import garmin_activity_parts as activity_parts
 from backend.canonical.vocabulary import GARMIN_ID, MetricKind
 from backend.db import canonical_store, garmin_store
 from backend.providers.canonical_plans import current_observation_mapper_versions
@@ -150,6 +153,21 @@ def _family_summaries(db: Any) -> dict[str, dict[str, Any]]:
     return summaries
 
 
+def _activity_part_summaries(db: Any) -> dict[str, dict[str, Any]]:
+    """Per raw SDK-only activity part (#4801): the activities it is stored for (an
+    empty answer counts) and the key tree of the newest answers; never a value."""
+    summaries: dict[str, dict[str, Any]] = {}
+    for part, answers in activity_parts.stored_answers(db).items():
+        records = [
+            item
+            for answer in answers
+            for item in (answer if isinstance(answer, list) else [answer])
+            if isinstance(item, Mapping)
+        ]
+        summaries[part] = {"stored": len(answers), "keys": _keys_by_type(records)}
+    return summaries
+
+
 def summarize_summary_keys(db: Any, today: date) -> dict[str, Any]:
     """Key paths of the newest stored daily summary, never a value (#4798).
 
@@ -175,4 +193,5 @@ def summarize_summary_keys(db: Any, today: date) -> dict[str, Any]:
         "hydration_row_stored": False,
         "observations": _observation_counts(db),
         "families": _family_summaries(db),
+        "activity_parts": _activity_part_summaries(db),
     }

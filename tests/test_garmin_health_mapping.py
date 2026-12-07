@@ -563,6 +563,47 @@ class AliasAndUnitTests(unittest.TestCase):
                 result = _map({"resting_hr": {"calendarDate": DAY, alias: 48}})
                 self.assertEqual(_rows(result), [("resting_hr", 48.0, DAY, "-")])
 
+    def test_hand_logged_stress_maps_per_day_as_provider_reported_manual_stress(
+        self,
+    ) -> None:
+        result = _map(
+            {
+                "manual_stress": [
+                    {"calendarDate": "2026-10-08", "manualStressLevel": 35},
+                    {"calendarDate": DAY, "manualStressLevel": 72},
+                    # Not logged, or no day: nothing to map.
+                    {"calendarDate": "2026-10-09", "manualStressLevel": None},
+                ]
+            }
+        )
+
+        self.assertEqual(
+            _rows(result),
+            [
+                ("manual_stress", 35.0, "2026-10-08", "-"),
+                ("manual_stress", 72.0, DAY, "-"),
+            ],
+        )
+        self.assertEqual(
+            {
+                (obs.value.unit, obs.provenance.provider, obs.provenance.label)
+                for obs in result.records
+            },
+            {("score", ProviderId.GARMIN, GARMIN_LABEL)},
+        )
+        self.assertEqual(
+            {obs.provenance.source_kind for obs in result.records},
+            {SourceKind.PROVIDER_REPORTED},
+        )
+        # A value past the 0 to 100 bounds is reported, never stored.
+        wild = _map(
+            {"manual_stress": [{"calendarDate": DAY, "manualStressLevel": 500}]}
+        )
+        self.assertEqual(wild.records, ())
+        self.assertEqual(
+            [reason for _, _, reason in _issues(wild)], [IssueReason.OUT_OF_RANGE]
+        )
+
     def test_numeric_text_is_accepted(self) -> None:
         result = _map({"readiness": {"calendarDate": DAY, "score": "75"}})
 
@@ -2621,7 +2662,7 @@ class PersonalApiShapeTests(unittest.TestCase):
 
 class ContractTests(unittest.TestCase):
     def test_mapper_version_is_pinned(self) -> None:
-        self.assertEqual(MAPPER_VERSION, 30)
+        self.assertEqual(MAPPER_VERSION, 31)
 
     def test_non_mapping_sections_yield_one_issue(self) -> None:
         for sections in (["sleep"], "sleep", None, 5):
