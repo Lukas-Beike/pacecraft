@@ -915,6 +915,9 @@ class RawDailyReadTests(unittest.TestCase):
         api = FakePersonalApi()
         _answer_raw(api, unanswered=("user_settings",))
         api.raw[RAW_READS[6][3][0]] = []
+        # A date shell is no answer either (Gitar on #4817).
+        api.raw[RAW_READS[0][3][0]] = {"calendarDate": DAY, "hrvReadings": [{}]}
+        empty = ("user_settings", "food_logs", RAW_READS[0][0])
         client = GarminTransportClient(_client(api), None)
 
         payload = _collect_raw(client)
@@ -928,7 +931,7 @@ class RawDailyReadTests(unittest.TestCase):
             [error["source"] for error in payload["errors"]], ["max_metrics"]
         )
         for section in FAMILY_SECTIONS:
-            if section in ("user_settings", "food_logs"):
+            if section in empty:
                 self.assertNotIn(section, payload)
             else:
                 self.assertEqual(
@@ -941,7 +944,7 @@ class RawDailyReadTests(unittest.TestCase):
             payload["provider_sync"]["daily_families"],
             {
                 section: {
-                    "empty": int(section in ("user_settings", "food_logs")),
+                    "empty": int(section in empty),
                     "on": DAY,
                 }
                 for section in FAMILY_SECTIONS

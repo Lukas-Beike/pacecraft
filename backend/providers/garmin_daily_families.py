@@ -24,6 +24,7 @@ from functools import partial
 from typing import Any, Final
 
 from backend.providers.garmin_capability import RATE_LIMITED, capability_failure_class
+from backend.providers.garmin_fields import GARMIN_DATE_ALIASES
 from backend.providers.garmin_personal import GarminPersonalClient
 
 EMPTY_DAYS_BEFORE_SKIP: Final = 7
@@ -89,11 +90,20 @@ def _answer(section: str, value: Any) -> dict[str, Any] | list[Any] | None:
         return None
     if not isinstance(value, dict | list):
         raise TypeError(f"Invalid Garmin {section} response")
-    if isinstance(value, dict) and all(
-        item in (None, "", [], {}) for item in value.values()
-    ):
-        return None
-    return value or None
+    return None if _hollow(value) else value
+
+
+def _hollow(value: Any) -> bool:
+    """Whether an answer holds nothing but its day: empty values, date keys and
+    parts that are themselves hollow (Gitar on #4817), so a date shell neither
+    replaces the stored answer nor resets the empty-day count."""
+    if isinstance(value, dict):
+        return all(
+            key in GARMIN_DATE_ALIASES or _hollow(item) for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return all(_hollow(item) for item in value)
+    return value in (None, "")
 
 
 def _note_failure(
