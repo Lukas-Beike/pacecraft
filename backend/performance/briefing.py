@@ -227,9 +227,18 @@ def _conflicts(read: ReadTool, units: list[dict[str, Any]] | None) -> dict[str, 
         for row in read("list_competitions", {}).get("competitions") or []
         if row.get("sync_state") == "conflict"
     ]
-    # Without the units no total is given; the known competition conflicts still show.
+    # Without the units the known competition conflicts are a lower bound, never zero.
     if units is None:
-        return {"status": "unavailable", "known_competitions": competitions[:SAMPLES]}
+        if not competitions:
+            return {"status": "unavailable"}
+        return _item(
+            len(competitions),
+            competitions,
+            "list_competitions, list_planned_workouts",
+            _SEASON_SCREEN,
+            at_least=True,
+            units="unavailable",
+        )
     local = [
         {"kind": "planned_unit", "id": unit.get("id"), "date": unit.get("date")}
         for unit in units

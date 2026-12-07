@@ -2898,13 +2898,19 @@ class ResultSizeTests(unittest.TestCase):
         self.assertEqual("unavailable", facts["maintenance_due"]["status"])
         self.assertEqual("unavailable", facts["units_not_pushed"]["status"])
         self.assertNotIn("maintenance_due", facts["open_kinds"])
-        # Without the units no total is given; the known competition conflict stays.
+        # Without the units the known competition conflict is a lower bound ("1+"),
+        # still open, never a complete total.
         conflicts = facts["sync_conflicts"]
-        self.assertEqual("unavailable", conflicts["status"])
-        self.assertNotIn("count", conflicts)
         self.assertEqual(
-            ["competition"], [row["kind"] for row in conflicts["known_competitions"]]
+            (1, True, "unavailable", ["competition"]),
+            (
+                conflicts["count"],
+                conflicts["at_least"],
+                conflicts["units"],
+                [row["kind"] for row in conflicts["samples"]],
+            ),
         )
+        self.assertIn("sync_conflicts", facts["open_kinds"])
         with self.assertRaises(AppError):
             _briefing_pack(_briefing_reads(), None)
 
