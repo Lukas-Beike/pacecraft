@@ -1,16 +1,16 @@
 """Coach writes over MCP (#4389): the Coach's own path under the MCP authority.
 
-An MCP call has no stored athlete message. The athlete's MCP credential stands
-in for it, but only for ordinary local writes and the app's own body push
-(#3403/#3559): the turn's write gate uses the MCP authority (no classifier, no
-named sync, never ``athlete_started``), so deletes, archives, bulk and
+The credential's scope is the only authority (#4404): the turn's write gate
+decides a call by it and by the tables of ``write_gate``, nothing else. A
+"Lesend" credential writes nothing. A "Schreibend" one ("full", the only writing
+level since #4519; the former "Vollzugriff" of #4402) runs ordinary local
+writes and the app's own body push (#3403/#3559); deletes, archives, bulk and
 whole-plan changes, other remote writes, approvals and the illness override
-stay denied. Every other step is the Coach's: request
+stay denied unless a table names them. Every other step is the Coach's: request
 validation, preparation, replay, the plan guard, the transaction, the change
 history and the receipt.
 
-A full credential ("Schreibend", the only writing level since #4519; the
-former "Vollzugriff" of #4402) also runs the planning bulk changes,
+A full credential also runs the planning bulk changes,
 whole plans, preview approvals, bounded syncs and a normal refresh that
 ``write_gate.MCP_FULL_ALLOWED`` names, each reserved against a rolling 24-hour
 cap before it runs or its job is queued, each bulk call with an undo snapshot
@@ -896,9 +896,9 @@ class McpWriteService:
             else nullcontext(),
             transaction as db,
             recorder as changes,
-            # No athlete message, no classifier: an illness finding is never
-            # overridden over MCP, whatever accept_plan_findings says, but by a
-            # full credential's named override (#4432).
+            # An illness finding is never overridden over MCP, whatever
+            # accept_plan_findings says, but by a full credential's named
+            # override (#4432).
             illness_confirmation(confirm),
         ):
             # The rows a bulk or removing call may change, for its undo.

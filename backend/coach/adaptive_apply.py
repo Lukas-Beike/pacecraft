@@ -41,10 +41,10 @@ def _parse_time(value: Any) -> datetime | None:
 class CoachAdaptiveApplyService:
     """Own the authorization and next-message approval boundary for adaptive apply.
 
-    The write gate's classifier confirms that the athlete's message asks to apply
-    the change; this service enforces that it is the first athlete message after
-    the preview was published, so no later message can approve an older preview.
-    A full MCP credential has its own explicit rule (``_require_mcp_approval``).
+    A full MCP credential approves by its own explicit rule
+    (``_require_mcp_approval``); otherwise the call must come from the first
+    athlete message after the preview was published, so no later message can
+    approve an older preview.
     """
 
     def __init__(

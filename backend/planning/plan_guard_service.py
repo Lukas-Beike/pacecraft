@@ -84,17 +84,16 @@ class PlanCheckError(AppError):
 
 
 class IllnessNotConfirmedError(PlanCheckError):
-    """The plan overrides a reported illness without the athlete asking for it."""
+    """The plan overrides a reported illness without a named override."""
 
     def __init__(self, findings: list[dict[str, Any]]) -> None:
         super().__init__(
             findings,
             message=(
-                "Nicht gespeichert: Die Nachricht verlangt nicht ausdrücklich "
-                "hartes oder langes Training trotz der gemeldeten Krankheit. "
-                "accept_plan_findings nicht setzen. Einmal knapp fragen, "
-                "ob wirklich so trainiert werden soll, "
-                "oder einen leichteren Plan speichern."
+                "Nicht gespeichert: Training trotz der gemeldeten Krankheit braucht "
+                "eine ausdrückliche Bestätigung. Einmal knapp fragen und mit "
+                "illness_action: override erneut senden, oder einen leichteren "
+                "Plan speichern."
             ),
             reason="illness_not_confirmed",
         )

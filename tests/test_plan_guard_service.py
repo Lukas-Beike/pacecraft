@@ -415,6 +415,8 @@ class PlanGuardWriteTests(unittest.TestCase):
                 "replace_training_plan", accept_plan_findings=["illness_hard"]
             )
         self.assertEqual("illness_not_confirmed", raised.exception.reason)
+        self.assertIn("illness_action: override", raised.exception.message)
+        self.assertNotIn("Nachricht", raised.exception.message)
         self.assertEqual("illness_hard", raised.exception.findings[0]["code"])
         self.assertEqual(0, self.stored())
         self.assertEqual([], self.published)

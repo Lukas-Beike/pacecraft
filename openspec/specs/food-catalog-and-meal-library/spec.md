@@ -562,7 +562,7 @@ The Coach SHALL do Produkte's card and list actions through the same use cases a
 
 #### Scenario: Deletes and the clean-up
 - **WHEN** the call archives, forgets or cleans up
-- **THEN** the write gate needs the athlete's confirmed delete request in `nutrition`, the clean-up also a confirmed bulk request, and the clean-up stays one undoable run; its preview and a run that finds nothing change nothing and show no receipt.
+- **THEN** the write gate denies each for every MCP credential, because no pair names these deletes (`impact_not_confirmed`; only the favourite passes, #4595), and the clean-up stays one undoable run; its preview and a run that finds nothing change nothing and show no receipt.
 
 #### Scenario: Re-check
 - **WHEN** the athlete wants a product or every product re-checked online

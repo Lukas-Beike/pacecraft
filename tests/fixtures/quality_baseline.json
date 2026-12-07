@@ -1358,12 +1358,6 @@
     },
     {
       "tool": "eslint",
-      "path": "backend/coach/write_gate.py",
-      "code": "sonarjs/regex-complexity",
-      "message_sha256": "8866b62264d03f9689ceea3d2dce60703087007f752878e6cc580e4e636d4000"
-    },
-    {
-      "tool": "eslint",
       "path": "scripts/gh_cli.py",
       "code": "sonarjs/regex-complexity",
       "message_sha256": "9117bd35a3831099712556380f43b3c5dbc858b68a9607ea7e2ff7e5a18b0d77"
@@ -1391,18 +1385,6 @@
       "path": "backend/planning/session_focus.py",
       "code": "sonarjs/regex-complexity",
       "message_sha256": "c57ccd4aaa854eea98f7506ae7b41231a10d3c835b5dabec72ea943a3d0ae20b"
-    },
-    {
-      "tool": "eslint",
-      "path": "backend/coach/write_gate.py",
-      "code": "sonarjs/regex-complexity",
-      "message_sha256": "cf91c4ab550de4b64f53b5642f8a2a3e434a948ea7284e379e9aa43e012ac621"
-    },
-    {
-      "tool": "eslint",
-      "path": "backend/coach/write_gate.py",
-      "code": "sonarjs/regex-complexity",
-      "message_sha256": "d898906c8291a94b2d019af5d0492f8c12a76d55c61623c2eba7c2ce8d408f00"
     },
     {
       "tool": "eslint",

@@ -237,7 +237,7 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `backend/coach/read_tools.py:CoachReadToolService.execute`, `tests/test_second_threshold_estimate.py:ThresholdEstimatesTests.test_the_read_tool_returns_the_estimates_of_the_window_unchanged`
 
 ### Requirement: MD4 Guard tiers over MCP
-The system SHALL check every MCP write with the Coach write gate under an authority marked `mcp_origin` with `athlete_started` false, no remote request and no classifier, admitting offered local writes and the #3403/#3559 body push (athlete decision 2026-11-30); deletes, archives, whole-plan and bulk writes, remote writes or syncs, approvals and illness overrides beyond what `MCP_FULL_ALLOWED`, `MCP_FULL_DELETES` and `MCP_FULL_ILLNESS_ACTIONS` name (MD14, MD15, MD19) SHALL be denied.
+The system SHALL check every MCP write with the Coach write gate by the credential's scope alone, denying every write of a Lesend credential and admitting for a Schreibend one the offered local writes and the #3403/#3559 body push (athlete decision 2026-11-30); deletes, archives, whole-plan and bulk writes, remote writes or syncs, approvals and illness overrides beyond what `MCP_FULL_ALLOWED`, `MCP_FULL_DELETES` and `MCP_FULL_ILLNESS_ACTIONS` name (MD14, MD15, MD19) SHALL be denied.
 
 #### Scenario: Ordinary local write
 - **WHEN** a `full` credential calls an offered local write with valid scope, objects and period
@@ -248,8 +248,8 @@ The system SHALL check every MCP write with the Coach write gate under an author
 - **THEN** it is denied with `impact_not_confirmed` or `cap_exceeded`, nothing is written, and the guidance names the Pacecraft app
 
 #### Scenario: Guards keyed on an athlete-started turn
-- **WHEN** a guard decides by `athlete_started` (connection check, full resync, illness override, approval)
-- **THEN** an MCP call is denied by it
+- **WHEN** a call needs what an athlete's message or a classifier once confirmed (full resync, illness override without a named `illness_action`, approval, an unnamed sync, delete or bulk change)
+- **THEN** an MCP call is denied by the gate, which reads no wording
 
 #### Scenario: Remote write and approvals
 - **WHEN** the MCP tool list is built for a `full` credential
@@ -271,11 +271,11 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `backend/coach/mcp_writes.py:McpWriteService.call`
 - `backend/coach/tool_wiring.py:build_coach_command_tools`
 - `backend/coach/turn_write_gate.py:CoachWriteGateService.open_mcp_turn`
-- `backend/coach/write_gate.py:MCP_AUTHORITY`
+- `backend/coach/write_gate.py:check_write`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_body_entry_is_pushed_like_the_app_and_a_replace_is_denied`
 - `tests/test_mcp_writes.py:McpWriteTests.test_skinfolds_are_saved_and_pushed_like_the_app`
 - `tests/test_mcp_writes.py:McpWriteTests.test_body_dates_outside_the_last_30_days_are_refused`
-- `tests/test_mcp_writes.py:McpWriteTests.test_guards_keyed_on_the_athlete_stay_closed_for_mcp`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_read_credential_is_denied_every_write`
 - `tests/test_mcp_writes.py:McpWriteTests.test_the_server_sets_provenance_and_never_a_remote_write`
 
 ### Requirement: MD5 One MCP turn, budgets, receipts and undo
@@ -367,7 +367,7 @@ The system SHALL offer to `full` credentials only (athlete 2026-12-05, #4594), e
 Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/tool_specs.py:MCP_SCOPES`
 - `tests/test_mcp_writes.py:McpWriteTests.test_equipment_is_kept_over_mcp_and_retiring_it_stays_in_the_app`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_a_tool_without_the_scope_is_denied_inside_the_gate`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_a_tool_without_the_scope_is_denied_for_a_read_credential`
 
 ### Requirement: MD12 MCP write surface and its limits
 The system SHALL offer to `full` credentials ("Schreibend", #4519) the local write tools whose spec names the `full` MCP scope, `lookup_food` and `calculate_food_nutrition` within 30 calls per hour across all credentials, and a provider refresh only as MD15 caps it; `read` credentials SHALL keep the read surface only, and a write SHALL re-check its credential under the process-wide write lock.
