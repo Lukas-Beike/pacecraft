@@ -33,6 +33,19 @@ DAILY_HEALTH_KINDS: Mapping[MetricKind, str] = {
     # Where the day summary's wellness data ends, minutes after midnight (#3530).
     MetricKind.DAILY_WELLNESS_END: "wellness_end_min",
 }
+# The day summary's hydration, intensity-minute and whole-day SpO2 values (#4798),
+# read with the totals but no part of the energy fetch time.
+DAILY_WELLNESS_KINDS: Mapping[MetricKind, str] = {
+    MetricKind.HYDRATION_INTAKE: "hydration_ml",
+    MetricKind.HYDRATION_GOAL: "hydration_goal_ml",
+    MetricKind.SWEAT_LOSS: "sweat_loss_ml",
+    MetricKind.HYDRATION_ACTIVITY_INTAKE: "hydration_activity_ml",
+    MetricKind.INTENSITY_MINUTES_MODERATE: "intensity_moderate_min",
+    MetricKind.INTENSITY_MINUTES_VIGOROUS: "intensity_vigorous_min",
+    MetricKind.INTENSITY_MINUTES_GOAL: "intensity_goal_min",
+    MetricKind.DAYTIME_SPO2: "daytime_spo2_pct",
+    MetricKind.DAYTIME_SPO2_LOWEST: "daytime_spo2_lowest_pct",
+}
 
 
 def complete_garmin_day(values: Mapping[str, Any]) -> bool:
@@ -41,6 +54,84 @@ def complete_garmin_day(values: Mapping[str, Any]) -> bool:
     holds part of the day's resting and total kcal (#3597)."""
     end = values.get("wellness_end_min")
     return not isinstance(end, int | float) or end >= 1440
+
+
+def hydration_day(values: Mapping[str, Any]) -> dict[str, Any]:
+    """One day's Garmin hydration in ml (intake, goal, sweat loss, activity
+    intake) with its source; empty when the day holds none (#4798)."""
+    found = {
+        key: number
+        for key, name in (
+            ("intake_ml", "hydration_ml"),
+            ("goal_ml", "hydration_goal_ml"),
+            ("sweat_loss_ml", "sweat_loss_ml"),
+            ("activity_intake_ml", "hydration_activity_ml"),
+        )
+        if (number := _as_number(values.get(name))) is not None
+    }
+    return {**found, "source": values.get("source")} if found else {}
+
+
+def recent_day_wellness(
+    health_by_date: Mapping[str, Mapping[str, Any]], today: date, days: int = 7
+) -> dict[str, Any]:
+    """Minutes of moderate and vigorous activity over the last ``days`` days up to
+    ``today``, and the newest day's whole-day SpO2 (Garmin's own, never the night
+    values), omitting what no day holds (#4798)."""
+    first = today - timedelta(days=days - 1)
+    window = sorted(
+        (day, values)
+        for text, values in health_by_date.items()
+        if (day := _day(text)) is not None and first <= day <= today
+    )
+    result: dict[str, Any] = {}
+    totals = {
+        key: [n for _, v in window if (n := _as_number(v.get(name))) is not None]
+        for key, name in (
+            ("moderate_min", "intensity_moderate_min"),
+            ("vigorous_min", "intensity_vigorous_min"),
+        )
+    }
+    goal = next(
+        (
+            n
+            for _, v in reversed(window)
+            if (n := _as_number(v.get("intensity_goal_min"))) is not None
+        ),
+        None,
+    )
+    if any(totals.values()):
+        result["intensity_minutes"] = {
+            **{key: round(sum(found)) for key, found in totals.items() if found},
+            **({"goal_min": goal} if goal is not None else {}),
+            "days": days,
+            "source": GARMIN_PERFORMANCE_SOURCE,
+        }
+    for day, values in reversed(window):
+        average = _as_number(values.get("daytime_spo2_pct"))
+        lowest = _as_number(values.get("daytime_spo2_lowest_pct"))
+        if average is not None or lowest is not None:
+            result["daytime_spo2"] = {
+                "date": day.isoformat(),
+                **{
+                    key: number
+                    for key, number in (
+                        ("average_pct", average),
+                        ("lowest_pct", lowest),
+                    )
+                    if number is not None
+                },
+                "source": values.get("source") or GARMIN_PERFORMANCE_SOURCE,
+            }
+            break
+    return result
+
+
+def _day(text: str) -> date | None:
+    try:
+        return date.fromisoformat(iso_date_prefix(text))
+    except ValueError:
+        return None
 
 
 def _metric(
@@ -87,13 +178,15 @@ def read_daily_health_with_retrievals(
     """
     latest: dict[str, dict[str, Observation]] = {}
     retrievals: dict[str, datetime | None] = {}
-    for kind, name in DAILY_HEALTH_KINDS.items():
+    for kind, name in {**DAILY_HEALTH_KINDS, **DAILY_WELLNESS_KINDS}.items():
         for item in reader.observations(db, kind, start=start, end=end):
             day_text = item.observed_on.isoformat()
             day = latest.setdefault(day_text, {})
             if name not in day or _order(item) >= _order(day[name]):
                 day[name] = item
-            if item.provenance.provider is ProviderId.GARMIN:
+            if kind in DAILY_HEALTH_KINDS and (
+                item.provenance.provider is ProviderId.GARMIN
+            ):
                 _add_retrieval(retrievals, day_text, item.provenance.retrieved_at)
     health_by_date: dict[str, dict[str, Any]] = {}
     for record_date, values in sorted(latest.items()):

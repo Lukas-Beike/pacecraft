@@ -184,11 +184,15 @@ The diagnostic report SHALL include the state of the local method passes as coun
 - **WHEN** a Garmin detail fetch brings no full-resolution streams, because its original-file call failed or hit a rate limit
 - **THEN** a stored full stream set and its laps stay instead of the chart streams and splits, the fetch counts as incomplete, and `garmin_detail_fallback` counts the sets `kept` out and those `stored` where nothing better was stored, as numbers only (#3122)
 
+#### Scenario: Garmin daily-summary key tree
+- **WHEN** the diagnostics report is built
+- **THEN** `garmin_summary_keys` lists the key paths of the newest stored Garmin daily summary grouped by value type (`number`, `string`, `bool`, `null`, `object`, `list`), each with the number of summaries of the last 90 days that carried it, at most 4 levels and 200 paths with keys of letters, digits and underscores only, plus how many of those summaries carried the `hydration`, `intensityMinutes`, `pulseOx` and `jetLag` blocks and how many observations each new hydration, intensity-minute and daytime SpO2 kind has; it holds no value and makes no Garmin call, and `hydration_row_stored` says raw hydration rows are not stored (#4798).
+
 #### Scenario: Failing section
 - **WHEN** reading the local load state fails
 - **THEN** that section reports `{"status": "unavailable"}` and the rest of the report is still returned
 
-Evidence: `backend/diagnostics/report.py::DiagnosticReportService.report`; `backend/sync/local_load.py::summarize_local_load`; `backend/sync/session_metrics.py::summarize_session_metrics`; `backend/sync/session_analysis_stage.py::summarize_session_analysis`; `backend/diagnostics/plan_sync.py::summarize_garmin_own_workouts`. Tests: `tests/test_diagnostic_report.py::test_report_shape_counts_redaction_and_privacy`; `tests/test_garmin_strength_push.py::test_deleted_and_vanished_units_are_removed_on_the_next_sync`.
+Evidence: `backend/diagnostics/report.py::DiagnosticReportService.report`; `backend/sync/garmin_summary_keys.py::summarize_summary_keys`; `tests/test_garmin_summary_keys.py`; `backend/sync/local_load.py::summarize_local_load`; `backend/sync/session_metrics.py::summarize_session_metrics`; `backend/sync/session_analysis_stage.py::summarize_session_analysis`; `backend/diagnostics/plan_sync.py::summarize_garmin_own_workouts`. Tests: `tests/test_diagnostic_report.py::test_report_shape_counts_redaction_and_privacy`; `tests/test_garmin_strength_push.py::test_deleted_and_vanished_units_are_removed_on_the_next_sync`.
 
 ### Requirement: Diagnostics and log routes
 

@@ -15,6 +15,7 @@ from backend.nutrition.models import validate_iso_date
 from backend.performance.canonical_inputs import resolve_reader
 from backend.performance.daily_health import (
     daily_energy_expenditure,
+    hydration_day,
     read_daily_health_with_retrievals,
 )
 from backend.runtime.ports import ObservationReader
@@ -71,6 +72,9 @@ class NutritionSyncStatusService:
             measured=measured.get(validated_date, {}),
             measured_history=measured,
         )
+        # Garmin's hydration of the day, when it reports any (#4798).
+        if hydration := hydration_day(measured.get(validated_date, {})):
+            summary["hydration"] = hydration
         return summary
 
     def _filtered_energy(

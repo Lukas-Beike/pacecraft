@@ -348,6 +348,11 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
         r"|scanned_days\.(get_sleep_data|get_sleep_daily|stored)"
         r"|none_found"
     ),
+    # Key paths and value types of the stored daily summary, record counts, no values (#4798).
+    "garmin_summary_keys": re.compile(
+        r"window_days|records|hydration_row_stored"
+        r"|blocks\.[A-Za-z]+|keys\.[a-z]+\.[A-Za-z0-9_.]+|observations\.[a-z0-9_]+"
+    ),
     # The one-time Garmin LT2 store, counts only (#4135).
     "garmin_threshold_store": re.compile(
         r"status|stored_count|stored_sports\.(run|ride)|history_rows"

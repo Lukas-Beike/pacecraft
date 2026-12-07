@@ -12,7 +12,9 @@ from canonical_daily_health_support import (
 from backend.performance.daily_health import (
     daily_energy_expenditure,
     garmin_daily_health_metrics,
+    hydration_day,
     read_daily_health_by_date,
+    recent_day_wellness,
 )
 from backend.performance.freshness import GarminSyncStatus
 
@@ -72,6 +74,68 @@ class GarminDailyHealthTests(unittest.TestCase):
         self.assertEqual(result["total_kcal"], 1720)
         self.assertEqual(result["status"], "measured")
         self.assertEqual(mapped_health(snapshot)["2026-08-31"]["steps"], 5000)
+
+    def test_hydration_intensity_minutes_and_daytime_spo2_read_from_the_summary(self):
+        # #4798: synthetic nested and flat shapes through the real mapper.
+        snapshot = {
+            "daily_stats": [
+                {
+                    "calendarDate": "2026-08-29",
+                    "moderateIntensityMinutes": 20,
+                    "vigorousIntensityMinutes": 5,
+                    "intensityMinutesGoal": 150,
+                    "averageSpo2": 95,
+                    "lowestSpo2": 88,
+                },
+                {
+                    "calendarDate": "2026-08-30",
+                    "hydration": {"valueInML": 1800, "goalInML": 2500},
+                    "intensityMinutes": {"moderate": 10, "vigorous": 0},
+                },
+                {
+                    "calendarDate": "2026-08-31",
+                    "hydration": {"sweatLossInML": 600, "activityIntakeInML": 300},
+                    "pulseOx": {"avgValue": 0},
+                },
+            ]
+        }
+        health = mapped_health(snapshot)
+
+        self.assertEqual(
+            hydration_day(health["2026-08-30"]),
+            {"intake_ml": 1800, "goal_ml": 2500, "source": "Garmin Connect"},
+        )
+        self.assertEqual(
+            hydration_day(health["2026-08-31"]),
+            {
+                "sweat_loss_ml": 600,
+                "activity_intake_ml": 300,
+                "source": "Garmin Connect",
+            },
+        )
+        self.assertEqual(hydration_day(health["2026-08-29"]), {})
+        self.assertEqual(
+            recent_day_wellness(health, date(2026, 8, 31)),
+            {
+                "intensity_minutes": {
+                    "moderate_min": 30,
+                    "vigorous_min": 5,
+                    "goal_min": 150,
+                    "days": 7,
+                    "source": "Garmin Connect",
+                },
+                # A 0 pulse ox of the newest day is no reading: the older day shows.
+                "daytime_spo2": {
+                    "date": "2026-08-29",
+                    "average_pct": 95,
+                    "lowest_pct": 88,
+                    "source": "Garmin Connect",
+                },
+            },
+        )
+        # Outside the window, and without any value, nothing is reported.
+        self.assertEqual(recent_day_wellness(health, date(2026, 9, 20)), {})
+        self.assertEqual(recent_day_wellness({}, date(2026, 8, 31)), {})
 
     def test_daily_expenditure_does_not_invent_a_total_or_reuse_another_date(self):
         snapshot = {
@@ -552,8 +616,9 @@ class CanonicalDailyHealthParityTests(unittest.TestCase):
         )
 
         self.assertEqual(list(canonical), ["2026-09-20"])
-        # Steps, floors, three energy kinds and the wellness end (#3530).
-        self.assertEqual(len(self.reader.calls), 6)
+        # Steps, floors, three energy kinds and the wellness end (#3530), and the
+        # nine hydration, intensity-minute and daytime SpO2 kinds (#4798).
+        self.assertEqual(len(self.reader.calls), 15)
         self.assertTrue(all(call[1:] == window for call in self.reader.calls))
 
     def test_metrics_window_ignores_the_snapshot_daily_stats(self) -> None:

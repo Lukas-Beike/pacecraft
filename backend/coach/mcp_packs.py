@@ -103,6 +103,7 @@ _NUTRITION_DAY_KEYS = (
     "known_intake_totals",
     "known_macro_totals",
     "energy_expenditure",
+    "hydration",
     "sessions",
 )
 # Coaching context sections per task, read through read_coach_context.

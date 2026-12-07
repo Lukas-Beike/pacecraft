@@ -182,6 +182,17 @@ class MetricKind(StrEnum):
     # Where the day summary's wellness data ends, in minutes after the day's
     # local midnight; 1440 for a finished day (#3530).
     DAILY_WELLNESS_END = "daily_wellness_end"
+    # The day summary's hydration, intensity-minute and whole-day pulse-ox blocks
+    # (#4798). The daytime SpO2 never shares the overnight SPO2 kinds.
+    HYDRATION_INTAKE = "hydration_intake"
+    HYDRATION_GOAL = "hydration_goal"
+    SWEAT_LOSS = "sweat_loss"
+    HYDRATION_ACTIVITY_INTAKE = "hydration_activity_intake"
+    INTENSITY_MINUTES_MODERATE = "intensity_minutes_moderate"
+    INTENSITY_MINUTES_VIGOROUS = "intensity_minutes_vigorous"
+    INTENSITY_MINUTES_GOAL = "intensity_minutes_goal"
+    DAYTIME_SPO2 = "daytime_spo2"
+    DAYTIME_SPO2_LOWEST = "daytime_spo2_lowest"
     STEPS = "steps"
     FLOORS = "floors"
     STRESS = "stress"
@@ -309,6 +320,15 @@ _METRIC_UNITS: Final[Mapping[MetricKind, str]] = {
     MetricKind.DAILY_ENERGY_TOTAL: "kcal",
     MetricKind.DAILY_ENERGY_ACTIVE: "kcal",
     MetricKind.DAILY_WELLNESS_END: "min",
+    MetricKind.HYDRATION_INTAKE: "ml",
+    MetricKind.HYDRATION_GOAL: "ml",
+    MetricKind.SWEAT_LOSS: "ml",
+    MetricKind.HYDRATION_ACTIVITY_INTAKE: "ml",
+    MetricKind.INTENSITY_MINUTES_MODERATE: "min",
+    MetricKind.INTENSITY_MINUTES_VIGOROUS: "min",
+    MetricKind.INTENSITY_MINUTES_GOAL: "min",
+    MetricKind.DAYTIME_SPO2: "%",
+    MetricKind.DAYTIME_SPO2_LOWEST: "%",
     MetricKind.STEPS: "count",
     MetricKind.FLOORS: "count",
     MetricKind.STRESS: "score",

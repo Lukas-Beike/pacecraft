@@ -63,6 +63,33 @@ class NutritionGarminExpenditureTests(unittest.TestCase):
         self.assertTrue(expenditure["provisional"])
         self.assertEqual(expenditure["status"], "measured")
 
+    def test_day_summary_names_garmins_hydration_only_when_it_has_some(self) -> None:
+        # #4798: synthetic nested shape; the day without hydration has no key.
+        reader = MappedDailyReader(
+            {
+                "daily_stats": [
+                    {
+                        "date": "2026-09-24",
+                        "totalKilocalories": 2100,
+                        "hydration": {"valueInML": 1800, "goalInML": 2600},
+                    },
+                    {"date": "2026-09-23", "totalKilocalories": 2000},
+                ]
+            }
+        )
+        service, _ = build_nutrition_services(
+            self.manager,
+            lambda: self.fixed_now,
+            lambda: datetime(2026, 9, 24, 12, 0, tzinfo=UTC),
+            observation_reader=lambda: reader,
+        )
+
+        self.assertEqual(
+            service.sync_status.get_day_summary("2026-09-24")["hydration"],
+            {"intake_ml": 1800, "goal_ml": 2600, "source": "Garmin Connect"},
+        )
+        self.assertNotIn("hydration", service.sync_status.get_day_summary("2026-09-23"))
+
     def test_day_and_week_read_measured_energy_from_observations(self) -> None:
         reader = MappedDailyReader(
             {

@@ -88,6 +88,7 @@ from backend.sync.garmin_projection_service import GarminProjectionService
 from backend.sync.garmin_sleep_keys import (
     summarize_sleep_temperature_keys,
 )
+from backend.sync.garmin_summary_keys import summarize_summary_keys
 from backend.sync.garmin_threshold_store import summarize_garmin_threshold_store
 from backend.sync.garmin_wellness_history import summarize_daily_calories
 from backend.sync.jobs import utc_timestamp
@@ -520,6 +521,13 @@ class DiagnosticReportService:
                         key_values,
                         db,
                         date.fromisoformat(self._local_today(athlete_profile())),
+                    ),
+                ),
+                # Key names and value types of the stored daily summary, no values (#4798).
+                "garmin_summary_keys": section(
+                    "garmin_summary_keys",
+                    lambda: summarize_summary_keys(
+                        db, date.fromisoformat(self._local_today(athlete_profile()))
                     ),
                 ),
                 "nutrition_expenditure_gaps": section(
