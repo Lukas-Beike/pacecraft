@@ -587,12 +587,16 @@ class ServerFrontendTests(ServerTestCase):
         # A spec takes the day from appToday, todayIn or timezoneDateKey. A past offset from now counts
         # (Date.now() - 3 days); a far future date and a fixed instant do not.
         today_in_utc = re.compile(
-            r"new Date\((?:Date\.now\(\) -[^)]*)?\)\."
+            r"new Date\((?:Date\.now\(\)\s*-.*?)?\)\."
             r"(?:toISOString\(\)\.slice|toLocale\w*DateString)\("
             r"|localDateKey\(new Date\(\)\)"
         )
-        past = "new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10)"
-        self.assertTrue(today_in_utc.search(past))
+        for past in (
+            "new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10)",
+            "new Date(Date.now()-3*864e5).toISOString().slice(0, 10)",
+            "new Date(Date.now() - Math.abs(back)).toISOString().slice(0, 10)",
+        ):
+            self.assertTrue(today_in_utc.search(past), past)
         found = [
             f"{spec.name}:{number}"
             for spec in sorted((server.PUBLIC_DIR.parent / "e2e").rglob("*.js"))
