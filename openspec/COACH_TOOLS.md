@@ -122,7 +122,7 @@ effect `conditional_remote_write`; gate domain `planning`; counts no records tow
 
 ### `apply_training_patch`
 
-effect `local_write`; gate domain `planning`; plan checked; records counted from `changes`, `workouts`; receipt „Geplante Einheiten angepasst“; proposal card „Geplante Einheiten anpassen“; not fully tracked (no turn undo).
+effect `local_write`; gate domain `planning`; plan checked; bulk from 8 records; records counted from `changes`, `workouts`; receipt „Geplante Einheiten angepasst“; proposal card „Geplante Einheiten anpassen“; not fully tracked (no turn undo).
 
 - `changes` (array; ≥0 items; ≤366 items)
 - `changes[].local_id` (string)
@@ -208,7 +208,7 @@ effect `local_write`; gate domain `planning`; plan checked; records counted from
 
 ### `apply_workout_library_plan`
 
-effect `local_write`; gate domain `planning`; plan checked; records counted from `entries`; receipt „Vorlagen eingeplant“; proposal card „Vorlagen einplanen“; not fully tracked (no turn undo).
+effect `local_write`; gate domain `planning`; plan checked; bulk from 8 records; records counted from `entries`; receipt „Vorlagen eingeplant“; proposal card „Vorlagen einplanen“; not fully tracked (no turn undo).
 
 - `entries` (array; ≥1 items; ≤14 items)
 - `entries[].library_workout_id`* (string; uuid)

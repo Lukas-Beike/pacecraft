@@ -11,7 +11,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
-from zoneinfo import ZoneInfo
 
 from support import (
     canonical_backfill_stopped,
@@ -261,9 +260,6 @@ class McpWriteTests(unittest.TestCase):
                 result = self.call(tool, arguments)
                 self.assertTrue(result["ok"], result)
                 self.assertTrue(result["receipt"]["labels"])
-        with server.database_manager().reader() as db:
-            state = json.loads(server.APP.key_values.get(db, "mcp_write_state") or "{}")
-        self.assertEqual(state["daily"]["domains"]["nutrition"]["writes"], 2)
 
     def test_records_written_via_mcp_are_named_in_the_coach_context(self) -> None:
         self.call("save_nutrition_entry", _meal())
@@ -310,9 +306,9 @@ class McpWriteTests(unittest.TestCase):
             ]
         self.assertEqual(count, 2)
 
-    def test_several_full_credentials_share_the_limits_and_are_named(self) -> None:
+    def test_several_full_credentials_are_named(self) -> None:
         # Two Schreibend credentials (#4533): another client's identical call
-        # is its own, both are named by label, budgets and caps are joint.
+        # is its own, both are named by label.
         other = "e5f6a7b8"
         first = self.service.call(
             CREDENTIAL, PEER, "save_nutrition_entry", _meal(), "Container"
@@ -333,24 +329,6 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(
             [step["credential"] for step in _steps(second)], [CREDENTIAL, other]
         )
-        self.assertEqual(_state()["daily"]["domains"]["nutrition"]["writes"], 2)
-        _set_state(
-            {"daily": {"day": "2026-09-07", "domains": {"nutrition": {"writes": 59}}}}
-        )
-        self.assertTrue(self.call("save_nutrition_entry", _meal("A"))["ok"])
-        denied = self.service.call(
-            other, "192.168.1.31", "save_nutrition_entry", _meal("B"), "Desktop"
-        )
-        self.assertEqual(denied["gate_reason"], "cap_exceeded")
-        now = self.clock.value
-        _set_state({"full_caps": {"refresh": [now - 30, now - 20, now - 10]}})
-        self.assertEqual(
-            self.call("start_provider_refresh", _refresh())["status"], "queued"
-        )
-        capped = self.service.call(
-            other, "192.168.1.31", "start_provider_refresh", _refresh(), "Desktop"
-        )
-        self.assertEqual(capped["gate_reason"], "cap_exceeded")
 
     def test_the_turn_closes_after_idle_time_and_after_its_undo(self) -> None:
         first = self.call("save_nutrition_entry", _meal("A"))["receipt"]["mcp_turn_id"]
@@ -367,96 +345,20 @@ class McpWriteTests(unittest.TestCase):
         ]
         self.assertNotEqual(later, after_undo)
 
-    def test_the_daily_budget_holds_across_turns(self) -> None:
-        def spent(domain: str, writes: int, records: int) -> None:
-            daily = {
-                "day": "2026-09-07",
-                "domains": {domain: {"writes": writes, "records": records}},
-            }
-            with server.database_manager().unit_of_work() as db:
-                server.APP.key_values.set(
-                    db, "mcp_write_state", json.dumps({"daily": daily})
-                )
-
-        # Nutrition: 60 writes and 40 records a day (#4401).
-        spent("nutrition", 60, 3)
-        denied = self.call("save_nutrition_entry", _meal())
-        self.assertEqual(denied["gate_reason"], "cap_exceeded")
-        self.assertIn("Budget", denied["message"])
-        spent("nutrition", 3, 40)
-        denied = self.call("save_nutrition_entry", _meal())
-        self.assertEqual(denied["gate_reason"], "impact_not_confirmed")
-        # Another domain's spent budget leaves nutrition open.
-        spent("planning", 20, 15)
-        self.assertTrue(self.call("save_nutrition_entry", _meal())["ok"])
-        with server.database_manager().reader() as db:
-            use = self.service.budget_use(db)
-        self.assertEqual(
-            use["nutrition"],
-            {"writes": 1, "write_budget": 60, "records": 1, "record_budget": 40},
-        )
-        self.assertEqual(use["planning"]["writes"], 20)
-        # The state of an older release (one global count) starts at zero.
-        with server.database_manager().unit_of_work() as db:
-            server.APP.key_values.set(
-                db,
-                "mcp_write_state",
-                json.dumps({"daily": {"day": "2026-09-07", "writes": 25}}),
-            )
-        self.assertTrue(self.call("save_nutrition_entry", _meal("Rice"))["ok"])
-        spent("nutrition", 3, 40)
-        denied = self.call("save_nutrition_entry", _meal("Bread"))
-        self.assertEqual(denied["gate_reason"], "impact_not_confirmed")
+    def test_no_count_of_writes_in_a_day_or_a_turn_denies_a_write(self) -> None:
+        # 65 meals in one day and turn: past the former 25 writes of a turn and
+        # the 60 of a day (#4836).
+        for number in range(65):
+            result = self.call("save_nutrition_entry", _meal(f"Meal {number}"))
+            self.assertTrue(result["ok"], (number, result))
         with server.database_manager().reader() as db:
             count = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()[
                 "n"
             ]
-        self.assertEqual(count, 2)
-
-    def test_a_timezone_change_never_resets_the_daily_budgets(self) -> None:
-        # Fable P1 on #4525: the budgets count the UTC day. 12:00 UTC on
-        # 2026-09-07 is 02:00 on 2026-09-08 at UTC+14.
-        self.enterContext(
-            patch.object(
-                server.ATHLETE_CLOCK,
-                "now",
-                side_effect=lambda: datetime(2026, 9, 7, 12, tzinfo=UTC).astimezone(
-                    ZoneInfo(server.APP.athlete.profile().get()["timezone"])
-                ),
-            )
-        )
-        _set_state(
-            {
-                "daily": {
-                    "day": "2026-09-07",
-                    "domains": {"nutrition": {"writes": 60, "records": 3}},
-                }
-            }
-        )
-        self.assertEqual(
-            self.call("save_nutrition_entry", _meal())["gate_reason"], "cap_exceeded"
-        )
-        timezone = server.APP.athlete.profile().get()["timezone"]
-        moved = self.call(
-            "update_profile",
-            {
-                "changes": [
-                    {
-                        "field": "timezone",
-                        "expected_value": timezone,
-                        "value": "Pacific/Kiritimati",
-                    }
-                ],
-                "_request": _request(["local_profile"]),
-            },
-        )
-        self.assertTrue(moved["ok"], moved)
-        self.assertEqual("2026-09-08", self.service._local_day())
-        denied = self.call("save_nutrition_entry", _meal())
-        self.assertEqual(denied["gate_reason"], "cap_exceeded")
-        self.assertEqual(
-            {"writes": 1, "records": 1}, _state()["daily"]["domains"]["profile"]
-        )
+        self.assertEqual(count, 65)
+        self.assertEqual(1, len(self.service.recent_turns()["turns"]))
+        self.assertNotIn("daily", _state())
+        self.assertNotIn("full_caps", _state())
 
     def test_thresholds_are_one_profile_write_with_their_receipt_and_undo(
         self,
@@ -513,9 +415,6 @@ class McpWriteTests(unittest.TestCase):
             self.assertEqual(
                 ["first_threshold", "profile", "zone_configuration"],
                 sorted({change["entity_type"] for change in step["changes"]}),
-            )
-            self.assertEqual(
-                {"writes": 1, "records": 1}, _state()["daily"]["domains"]["profile"]
             )
             self.assertTrue(result["receipt"]["undoable"])
             undone = _undo(result["receipt"]["mcp_turn_id"])
@@ -679,9 +578,6 @@ class McpWriteTests(unittest.TestCase):
             [change["entity_type"] for change in step["changes"]],
         )
         self.assertEqual(170.0, _threshold_view()["hr"])
-        self.assertEqual(
-            {"writes": 1, "records": 1}, _state()["daily"]["domains"]["profile"]
-        )
         # Without a consented field the receipt names no export.
         self.assertNotIn("export", self.call("save_zones", {**zones, "threshold": 172}))
         # Replacing a measured or entered value is a delete MCP never confirms.
@@ -768,9 +664,6 @@ class McpWriteTests(unittest.TestCase):
             self.assertTrue(result["receipt"]["labels"])
             self.assertTrue(result["receipt"]["undoable"])
         self.assertEqual(
-            {"writes": 4, "records": 4}, _state()["daily"]["domains"]["profile"]
-        )
-        self.assertEqual(
             4, self.history_sources().count("mcp:" + CREDENTIAL), self.history_sources()
         )
         # Retiring is a delete: denied whatever the spelling, nothing written.
@@ -793,9 +686,6 @@ class McpWriteTests(unittest.TestCase):
                     },
                 )
                 self.assertEqual("impact_not_confirmed", denied["gate_reason"])
-        self.assertEqual(
-            {"writes": 4, "records": 4}, _state()["daily"]["domains"]["profile"]
-        )
         # The same values again record nothing and leave the turn undoable.
         again = self.call(
             "save_equipment",
@@ -837,10 +727,10 @@ class McpWriteTests(unittest.TestCase):
         )
         self.assertEqual("archived", kept["equipment"]["status"])
 
-    def test_product_gaps_fill_as_one_capped_bulk_that_undoes_from_its_snapshot(
+    def test_product_gaps_fill_as_one_bulk_that_undoes_from_its_snapshot(
         self,
     ) -> None:
-        # #4595: two or more products are one bulk of the shared cap; only empty
+        # #4595: two or more products are one bulk; only empty
         # fields change, and the whole-turn undo restores the rows it read.
         ids = []
         for name, kcal in (("Synthetic skyr", 60), ("Synthetic oats", 350)):
@@ -891,15 +781,12 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(
             (10, 60), (after[ids[0]]["protein_g"], after[ids[1]]["carbs_g"])
         )
-        # One bulk: one write and no counted records of the nutrition budget.
-        domains = _state()["daily"]["domains"]["nutrition"]
-        self.assertEqual({"writes": 3, "records": 2}, domains)
         # A bulk keeps a turn of its own with its snapshot.
         self.assertTrue(self.service.recent_turns()["turns"][0]["undoable"])
         self.assertEqual("undone", _undo(filled["receipt"]["mcp_turn_id"])["status"])
         self.assertEqual(before, rows())
-        # The rolling cap of bulk calls is shared; the fourth is denied.
-        for index in range(2):
+        # No limit on bulk calls in 24 hours: five more run, each undoable.
+        for index in range(5):
             again = fill(
                 [
                     {"id": ids[0], "values": {"fat_g": index + 1}, "origin": "manual"},
@@ -908,15 +795,6 @@ class McpWriteTests(unittest.TestCase):
             )
             self.assertTrue(again["ok"], again)
             _undo(again["receipt"]["mcp_turn_id"])
-        self.assertEqual(
-            "cap_exceeded",
-            fill(
-                [
-                    {"id": ids[0], "values": {"fat_g": 3}, "origin": "manual"},
-                    {"id": ids[1], "values": {"fat_g": 2}, "origin": "manual"},
-                ]
-            )["gate_reason"],
-        )
 
     def test_a_second_product_within_the_open_turn_is_a_bulk_too(self) -> None:
         # The tool's threshold counts per turn: the first single fill is an
@@ -1031,9 +909,6 @@ class McpWriteTests(unittest.TestCase):
         self.assertTrue(decided["ok"], decided)
         self.assertTrue(decided["receipt"]["labels"])
         self.assertEqual([("uid-team", "short")], stored())
-        self.assertEqual(
-            {"writes": 1, "records": 1}, _state()["daily"]["domains"]["planning"]
-        )
         cleared = classify(None)
         self.assertEqual("impact_not_confirmed", cleared["gate_reason"])
         # A series decision would delete the event's occurrence decisions.
@@ -1127,9 +1002,6 @@ class McpWriteTests(unittest.TestCase):
         )
         self.assertEqual(("r1", "Deichrunde"), (renamed["route_id"], renamed["label"]))
         self.assertTrue(renamed["receipt"]["labels"])
-        self.assertEqual(
-            {"writes": 3, "records": 3}, _state()["daily"]["domains"]["profile"]
-        )
         self.assertEqual(2, len(members()))
 
     def test_a_credential_undoes_its_own_change_with_a_bound_preview(self) -> None:
@@ -1315,13 +1187,6 @@ class McpWriteTests(unittest.TestCase):
             for row in server.APP.history.change_history_service().list()
             if row["action"] == "update"
         ]
-        # Seven more records fill the turn; an undo counts none and still runs.
-        for index in range(5):
-            self.assertTrue(
-                self.call("save_nutrition_entry", _meal(f"Fill {index}"))["ok"]
-            )
-        blocked = self.call("save_nutrition_entry", _meal("One too many"))
-        self.assertEqual("impact_not_confirmed", blocked["gate_reason"])
 
         def undo(**extra: Any) -> dict[str, Any]:
             return self.call(
@@ -1391,9 +1256,6 @@ class McpWriteTests(unittest.TestCase):
             ).fetchone()
         steps = json.loads(row["receipt"])["command_receipts"]
         self.assertIs(steps[-1]["result"]["ok"], False)
-        self.assertEqual(
-            state["daily"]["domains"]["nutrition"], {"writes": 1, "records": 0}
-        )
 
     def test_a_write_after_a_concurrent_undo_opens_a_new_turn(self) -> None:
         first = self.call("save_nutrition_entry", _meal("A"))["receipt"]["mcp_turn_id"]
@@ -1551,7 +1413,6 @@ class McpWriteTests(unittest.TestCase):
                 )
             ],
         )
-        self.assertEqual(len(_state()["full_caps"]["bulk"]), 1)
         with server.database_manager().reader() as db:
             row = db.execute(
                 "SELECT receipt FROM coach_commands WHERE client_turn_id = ?",
@@ -1731,21 +1592,6 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(_planning_rows(), changed)
         self.assertEqual(_plans(), {"Alter Plan": "archived", "Neuer Plan": "planned"})
 
-    def test_a_snapshot_over_its_limit_refuses_the_call_before_any_write(self) -> None:
-        _full(self)
-        plan = _old_plan()
-        before = _planning_rows()
-        with patch.object(mcp_snapshots, "CALL_LIMIT", 10):
-            refused = self.call(
-                "replace_training_plan",
-                _replace([f"training_plan:{plan}"]),
-            )
-        self.assertIs(refused["ok"], False)
-        self.assertEqual(refused["reason"], "snapshot_too_large")
-        self.assertEqual(_planning_rows(), before)
-        # The reservation counts on the attempt: never refunded.
-        self.assertEqual(len(_state()["full_caps"]["bulk"]), 1)
-
     def test_snapshots_are_kept_30_days_and_always_the_newest_three(self) -> None:
         _full(self)
         with server.database_manager().unit_of_work() as db:
@@ -1784,30 +1630,19 @@ class McpWriteTests(unittest.TestCase):
             },
         )
 
-    def test_the_rolling_caps_deny_before_running_and_tell_the_athlete(self) -> None:
+    def test_whole_plans_have_no_limit_within_24_hours(self) -> None:
         _full(self)
         plan = _old_plan()
-        now = self.clock.value
-        # Three bulk operations within 24 hours; an older one no longer counts.
-        _set_state(
-            {"full_caps": {"bulk": [now - 86_401, now - 30, now - 20, now - 10]}}
-        )
-        before = _planning_rows()
-        denied = self.call("replace_training_plan", _replace([f"training_plan:{plan}"]))
-        self.assertEqual(denied["gate_reason"], "cap_exceeded")
-        self.assertIn("MCP-Limit der letzten 24 Stunden", denied["message"])
-        self.assertEqual(_planning_rows(), before)
-        self.assertEqual(
-            [push.body for push in self.pushes], ["Über MCP: Limit erreicht"]
-        )
-        self.clock.value += 86_400
-        allowed = self.call(
-            "replace_training_plan", _replace([f"training_plan:{plan}"])
-        )
-        self.assertTrue(allowed["ok"], allowed)
-        self.assertEqual(_state()["full_caps"]["bulk"], [self.clock.value])
+        for _ in range(5):
+            replaced = self.call(
+                "replace_training_plan", _replace([f"training_plan:{plan}"])
+            )
+            self.assertTrue(replaced["ok"], replaced)
+            undone = _undo(replaced["receipt"]["mcp_turn_id"])
+            self.assertEqual("undone", undone["status"])
+        self.assertEqual(5, len(self.pushes))
 
-    def test_a_named_preview_is_approved_once_within_its_cap(self) -> None:
+    def test_a_named_preview_is_approved_once(self) -> None:
         _full(self)
         preview = self.call(
             "preview_adaptive_replan", {"_request": _request(["adaptive_replan"])}
@@ -1828,11 +1663,11 @@ class McpWriteTests(unittest.TestCase):
         self.clock.value += mcp_writes.REPLAY_SECONDS + 1
         again = self.call("apply_adaptive_replan", {**apply, "approved": True})
         self.assertIs(again["ok"], False)
-        # Every attempt reserved an approval: the fourth is over the cap.
-        self.assertEqual(len(_state()["full_caps"]["approval"]), 3)
+        # No count of attempts denies one: the stored preview decides.
         self.clock.value += mcp_writes.REPLAY_SECONDS + 1
-        capped = self.call("apply_adaptive_replan", {**apply, "approved": True})
-        self.assertEqual(capped["gate_reason"], "cap_exceeded")
+        later = self.call("apply_adaptive_replan", {**apply, "approved": True})
+        self.assertIs(later["ok"], False)
+        self.assertEqual(later.get("gate_reason"), again.get("gate_reason"))
 
     def test_a_full_apply_syncs_its_new_illness_pause_with_its_dates(self) -> None:
         _full(self)
@@ -1867,9 +1702,6 @@ class McpWriteTests(unittest.TestCase):
             f"Über MCP: Vorschlag übernommen, Krankheitspause {days[0]}–{days[1]} "
             "zu Intervals.icu synchronisiert",
         )
-        # A remote sync and an approval: both caps are spent (#4432).
-        caps = _state()["full_caps"]
-        self.assertEqual((len(caps["remote"]), len(caps["approval"])), (1, 1))
 
     def test_a_failed_illness_sync_keeps_the_local_apply_and_says_so(self) -> None:
         _full(self)
@@ -1912,7 +1744,7 @@ class McpWriteTests(unittest.TestCase):
         with self.assertRaises(AppError):
             self.service.call(credential, PEER, "save_nutrition_entry", _meal("B"))
 
-    def test_a_full_sync_is_bounded_capped_announced_and_cancelled_on_revoke(
+    def test_a_full_sync_is_bounded_announced_and_cancelled_on_revoke(
         self,
     ) -> None:
         _race("r1", "2026-09-20")
@@ -1991,8 +1823,6 @@ class McpWriteTests(unittest.TestCase):
         refused = self.call("sync_competitions", _sync())
         self.assertEqual(refused["reason"], "mcp_sync_bounds")
         self.assertEqual(_jobs(), {job: ("queued", None)})
-        # Its bounds come before its cap: the refusal spends no slot.
-        self.assertEqual(len(_state()["full_caps"]["remote"]), 1)
         # A revoke cancels the queued job of its own credential only, and keeps
         # its record when the cancel fails.
         self.assertEqual(self.service.cancel_jobs("other"), 0)
@@ -2009,21 +1839,18 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(_jobs(), {job: ("failed", "credential_revoked")})
         self.assertEqual(_state()["full_jobs"], [])
 
-    def test_the_sync_and_refresh_caps_deny_before_anything_is_queued(self) -> None:
+    def test_a_sync_and_a_refresh_have_no_limit_in_24_hours(self) -> None:
         _full(self)
         _race("r1", "2026-09-20")
-        now = self.clock.value
-        stamps = [now - 40, now - 30, now - 20, now - 10]
-        _set_state({"full_caps": {"remote": stamps, "refresh": stamps}})
         for tool, arguments in (
             ("sync_competitions", _sync()),
             ("start_provider_refresh", _refresh()),
         ):
             with self.subTest(tool=tool):
-                denied = self.call(tool, arguments)
-                self.assertEqual(denied["gate_reason"], "cap_exceeded")
-                self.assertIn("4 Synchronisierungen", denied["message"])
-        self.assertEqual(_jobs(), {})
+                for _ in range(6):
+                    self.clock.value += mcp_writes.REPLAY_SECONDS + 1
+                    result = self.call(tool, arguments)
+                    self.assertEqual(result["status"], "queued", result)
 
     def test_a_full_refresh_keeps_its_step_without_a_push_or_a_full_resync(
         self,
@@ -2040,9 +1867,6 @@ class McpWriteTests(unittest.TestCase):
             [step["tool"] for step in _steps(refreshed)], ["start_provider_refresh"]
         )
         self.assertEqual(self.pushes, [])
-        self.assertEqual(len(_state()["full_caps"]["refresh"]), 1)
-        # No domain budget: the cap counts a refresh.
-        self.assertNotIn("None", _state()["daily"]["domains"])
         resync = self.call(
             "start_provider_refresh", {**_refresh(), "full_resync": True}
         )
@@ -2081,7 +1905,7 @@ class McpWriteTests(unittest.TestCase):
             arguments["illness_action"] = illness_action
         return self.call("save_checkin", arguments)
 
-    def test_a_named_end_ends_the_illness_once_capped_pushed_and_recorded(
+    def test_a_named_end_ends_the_illness_pushed_and_recorded(
         self,
     ) -> None:
         # #4432: today 07.09.; a check-in reports the illness through 09.09.
@@ -2114,12 +1938,11 @@ class McpWriteTests(unittest.TestCase):
                 if row["id"] not in known
             }
         self.assertEqual(sources, {"mcp:" + CREDENTIAL})
-        # Every named attempt reserved the shared illness cap, also refused ones.
-        self.assertEqual(len(_state()["full_caps"]["illness"]), 3)
+        # No count of named decisions denies one: a fourth attempt ends it too.
         self.assertTrue(self.checkin(illness="Fieber")["ok"])
-        capped = self.checkin(illness_action="end", clear_fields=["illness"], notes="y")
-        self.assertEqual(capped["gate_reason"], "cap_exceeded")
-        self.assertEqual(_checkin_illness(), "Fieber")
+        again = self.checkin(illness_action="end", clear_fields=["illness"], notes="y")
+        self.assertTrue(again["ok"], again)
+        self.assertEqual(_checkin_illness(), "")
 
     def test_only_a_full_credential_names_an_illness_action_on_its_tools(
         self,
@@ -2144,7 +1967,6 @@ class McpWriteTests(unittest.TestCase):
                 denied = self.call(name, arguments)
                 self.assertEqual(denied["gate_reason"], "illness_action_mismatch")
         self.assertEqual(_checkin_illness(), "Erkältung")
-        self.assertNotIn("illness", _state().get("full_caps", {}))
 
     def test_a_named_shorten_keeps_the_illness_until_its_new_end(self) -> None:
         # A check-in alone moves the end only to "not reported" today, so the
@@ -2216,7 +2038,7 @@ class McpWriteTests(unittest.TestCase):
             ["Über MCP: Krankheitssperre übergangen (07.09.–09.09.)"],
         )
 
-    def test_a_replan_illness_decision_is_capped_pushed_and_notes_a_synced_pause(
+    def test_a_replan_illness_decision_is_pushed_and_notes_a_synced_pause(
         self,
     ) -> None:
         # A real applied pause 05.09.-10.09., synced to Intervals.icu; a new
@@ -2290,9 +2112,6 @@ class McpWriteTests(unittest.TestCase):
                 "Über MCP: Vorschlag übernommen",
             ],
         )
-        # A refused illness decision spends no slot (Fable on #4437).
-        caps = _state()["full_caps"]
-        self.assertEqual((len(caps["illness"]), len(caps["approval"])), (1, 1))
         with server.database_manager().reader() as db:
             rows = [
                 row
@@ -2310,7 +2129,7 @@ class McpWriteTests(unittest.TestCase):
     def test_a_named_meal_delete_runs_alone_and_undoes_only_from_its_snapshot(
         self,
     ) -> None:
-        # #4432: own turn, snapshot, counts in receipt and push, no daily cap.
+        # #4432: own turn, snapshot, counts in receipt and push.
         _full(self)
         saved = self.call("save_nutrition_entry", _meal())
         with server.database_manager().reader() as db:
@@ -2333,7 +2152,6 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(
             _state()["removed"], {"day": "2026-09-07", "turns": {turn: {"meal": 1}}}
         )
-        self.assertNotIn("bulk", _state().get("full_caps", {}))
         # The next write opens a new turn; the card still lists the delete.
         self.clock.value += 5
         later = self.call("save_nutrition_entry", _meal("Rice"))

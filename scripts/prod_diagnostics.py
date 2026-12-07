@@ -108,7 +108,6 @@ MCP_FIELDS = (
     r"denials_by_reason\.[a-z_]+",
     r"result_size_chars\.[<>=0-9]+",
     r"protocol_revisions\.[a-z0-9-]+",
-    r"budget_use\.[a-z_]+\.[a-z_]+",
     # The stored credentials per level, the narrowed read_write ones too (#4519).
     r"credentials_by_scope\.(read|full|read_write)",
 )

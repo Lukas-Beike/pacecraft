@@ -13,7 +13,7 @@ Two levels exist (athlete, 2026-12-04, #4519): ``read`` ("Lesend") and
 credentials may exist (athlete, 2026-12-04, #4533), each with its own label,
 expiring after 30 idle days and bound to one client address (two may share
 one): from any other socket peer its token authenticates nothing, before its
-last use is touched. Their budgets and caps are shared (``mcp_writes``). A ``read_write`` credential of the former
+last use is touched. A ``read_write`` credential of the former
 middle level is never escalated: it stays stored as created but reads only,
 shown as ``read`` and marked ``narrowed``.
 """

@@ -13,10 +13,8 @@ deterministic guards below alone, and denies whatever it does not name:
   resync and a Garmin push without entries are denied unconditionally;
   nothing is confirmed by a model or by an athlete's wording.
 
-Per turn, 25 allowed writes (``WRITE_CAP``) and 7 counted records
-(``BULK_THRESHOLD``) bound the calls; the budgets across turns, the rolling
-24-hour caps, receipts and the whole-turn undo stay with the MCP write service.
-Inputs are plain values; the module imports nothing from ``server.py`` or other
+No count of writes or records denies or reclassifies a call; receipts and the
+whole-turn undo stay with the MCP write service. Inputs are plain values; the module imports nothing from ``server.py`` or other
 backend packages except the stdlib-only vocabulary and tool specs
 (``backend/coach/tool_specs.py``).
 """
@@ -93,7 +91,7 @@ MCP_FULL_ALLOWED: dict[str, frozenset[str]] = {
     ),
     # Its illness pause sync to Intervals.icu is a remote sync (#4432).
     "apply_adaptive_replan": frozenset({APPROVAL, REMOTE}),
-    # Two or more products at once: one capped bulk with an undo snapshot (#4595).
+    # Two or more products at once: one bulk with an undo snapshot (#4595).
     "fill_nutrition_product_gaps": frozenset({BULK}),
 }
 # The actions of a multi-action tool a full credential may name (#4595): any
@@ -134,10 +132,6 @@ MCP_FULL_DELETES: dict[str, frozenset[str]] = {
     "delete_competition": frozenset({"delete"}),
 }
 
-WRITE_CAP = 25
-# More records than one week of daily sessions in a turn is a bulk change.
-BULK_THRESHOLD = 7
-
 _REMOVING_ACTIONS = frozenset({"archive", "delete"})
 # Plan status spellings that archive: "archived" and the German alias that
 # backend/planning/training_plans.py maps to it (TRAINING_PLAN_STATUS_ALIASES).
@@ -148,8 +142,6 @@ _ARCHIVED_STATUSES = frozenset({"archived", "archiviert"})
 class TurnGateState:
     """Mutable per-turn state."""
 
-    writes_count: int = 0
-    records_count: int = 0
     # Records per tool, for a tool's own bulk threshold.
     tool_records: dict[str, int] = field(default_factory=dict)
     # The record ids a distinct-record tool already touched in the turn.
@@ -279,7 +271,6 @@ def count_records(
     state: TurnGateState, tool_name: str, records: int, ids: frozenset[str]
 ) -> None:
     """Add a call's records to the turn: live, and again when a turn resumes."""
-    state.records_count += records
     state.tool_records[tool_name] = state.tool_records.get(tool_name, 0) + records
     if tool_name in DISTINCT_RECORD_TOOLS:
         state.tool_record_ids[tool_name] = (
@@ -300,21 +291,19 @@ def resumed_records(
 def call_impact(
     tool_name: str,
     arguments: Mapping[str, Any] | None,
-    records_so_far: int = 0,
     tool_records_so_far: int = 0,
     seen_ids: frozenset[str] = frozenset(),
 ) -> frozenset[str]:
     """The high-impact kinds of one local call: ``delete`` and/or ``bulk``.
 
     ``tool_records_so_far`` counts the records this tool already touched in the
-    turn, for a tool that counts as bulk from fewer records than the rest;
+    turn, for a tool that counts as bulk from a number of records;
     ``seen_ids`` are those records, which a distinct-record tool counts once.
     """
     impact = set()
     if _removes_records(tool_name, arguments):
         impact.add(DELETE)
     records = _new_records(tool_name, arguments, seen_ids)
-    # A tool may count as bulk from fewer records than the general threshold.
     bulk_from = BULK_FROM.get(tool_name)
     if (
         tool_name in WHOLE_PLAN_TOOLS
@@ -323,7 +312,6 @@ def call_impact(
             tool_name == "manage_nutrition_products"
             and _payload_action(arguments) == "cleanup"
         )
-        or (records and records_so_far + records > BULK_THRESHOLD)
         or (bulk_from and tool_records_so_far + records >= bulk_from)
     ):
         impact.add(BULK)
@@ -421,7 +409,7 @@ def _check_provider_job(
 
 
 def _check_garmin_write(
-    tool_name: str, state: TurnGateState, arguments: Mapping[str, Any] | None
+    tool_name: str, arguments: Mapping[str, Any] | None
 ) -> GateDecision:
     """Allow a Garmin push only for a tool ``MCP_FULL_ALLOWED`` names a remote
     write, with at least one upload or removal entry; its bounds are checked
@@ -430,8 +418,6 @@ def _check_garmin_write(
         garmin_effects(arguments)
     ):
         return GateDecision(False, REMOTE_GARMIN, REMOTE_GARMIN_DENIAL)
-    state.writes_count += 1
-    state.records_count += record_count(tool_name, arguments)
     return GateDecision(True, REMOTE_GARMIN, "ok")
 
 
@@ -450,11 +436,7 @@ def _records_and_impact(
     if domain == REMOTE_INTERVALS:
         return records, frozenset()
     return records, call_impact(
-        tool_name,
-        arguments,
-        state.records_count,
-        state.tool_records.get(tool_name, 0),
-        seen,
+        tool_name, arguments, state.tool_records.get(tool_name, 0), seen
     )
 
 
@@ -467,11 +449,8 @@ def _check(
     domain = TOOL_DOMAIN.get(tool_name)
     if domain is None:
         return GateDecision(False, None, "unknown_tool")
-    # An own undo is bounded by its domain's daily budget, not the turn's cap (#4597).
-    if state.writes_count >= WRITE_CAP and domain != UNDO:
-        return GateDecision(False, domain, "cap_exceeded")
     if domain == REMOTE_GARMIN:
-        return _check_garmin_write(tool_name, state, arguments)
+        return _check_garmin_write(tool_name, arguments)
     # A remote write needs a tool MCP_FULL_ALLOWED names one; a flag on another
     # tool (``remote_write`` or the illness sync) never grants it (#4402).
     remote = domain == REMOTE_INTERVALS or _remote_effect(arguments)
@@ -481,7 +460,6 @@ def _check(
     denied = _mcp_full_denial(tool_name, impact, arguments)
     if denied:
         return GateDecision(False, domain, denied)
-    state.writes_count += 1
     count_records(state, tool_name, records, record_ids(tool_name, arguments))
     return GateDecision(True, domain, "ok")
 
@@ -497,26 +475,16 @@ def check_write(
 
     Only ``full is True`` is the Schreibend scope; any other value, a truthy
     one included, is the closed one and denies every write. An
-    allowed call counts toward the per-turn cap and the bulk record count. A
+    allowed call counts toward its tool's own bulk record count. A
     full call is denied last when the tool's MCP scope does not offer it,
     whatever allowed it before, so every earlier denial keeps its reason.
     """
     if full is not True:
         return GateDecision(False, TOOL_DOMAIN.get(tool_name), "mcp_scope_denied")
     state = state if state is not None else TurnGateState()
-    counts = (
-        state.writes_count,
-        state.records_count,
-        dict(state.tool_records),
-        dict(state.tool_record_ids),
-    )
+    counts = (dict(state.tool_records), dict(state.tool_record_ids))
     decision = _check(tool_name, state, arguments)
     if decision.allowed and MCP_SCOPES.get(tool_name) != MCP_FULL:
-        (
-            state.writes_count,
-            state.records_count,
-            state.tool_records,
-            state.tool_record_ids,
-        ) = counts
+        state.tool_records, state.tool_record_ids = counts
         return GateDecision(False, decision.domain, "mcp_scope_denied")
     return decision

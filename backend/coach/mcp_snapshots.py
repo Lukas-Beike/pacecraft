@@ -7,10 +7,10 @@ inside its own transaction, and keeps each row it changed: the row as it was
 (None for one it created) and the sha256 of the row it left; a record's remote
 links ride along and are restored with it.
 The entries of one MCP turn live under ``mcp_snapshot:<turn id>``; the call's
-receipt step keeps only the key, the entry's index and its sha256. An entry
-over 2 MiB, a turn over 4 MiB or a failed store raises inside the call's
-transaction: the store follows the call's writes in that one transaction, so
-a refused store leaves nothing written, as a store before the call would.
+receipt step keeps only the key, the entry's index and its sha256. A failed
+store raises inside the call's transaction: the store follows the call's
+writes in that one transaction, so a refused store leaves nothing written, as
+a store before the call would.
 
 The whole-turn undo restores the entries newest first, all-or-nothing, and
 only from them, never also from the call's change history: it refuses when a
@@ -46,8 +46,6 @@ SNAPSHOT_PREFIX = rows_store.SNAPSHOT_PREFIX
 # The MCP write state; its "removed" feeds the evening digest (#4432).
 MCP_STATE_KEY = "mcp_write_state"
 _GARMIN = ProviderId.GARMIN.value
-CALL_LIMIT = 2 * 1024 * 1024
-TURN_LIMIT = 4 * 1024 * 1024
 RETENTION_SECONDS = 30 * 86400
 KEEP_NEWEST = 3
 # What a sync writes on a unit or template it carries (#4438): its sync
@@ -234,15 +232,6 @@ class McpSnapshotStore:
         calls = self._calls(db, key)
         entry = {"rows": rows}
         text = _text({"calls": [*calls, entry]})
-        if len(_text(entry).encode("utf-8")) > CALL_LIMIT or (
-            len(text.encode("utf-8")) > TURN_LIMIT
-        ):
-            raise AppError(
-                409,
-                "Diese Änderung ist zu groß für eine Sicherung über MCP; in der "
-                "Pacecraft-App erledigen.",
-                reason="snapshot_too_large",
-            )
         try:
             self._key_values.set(db, key, text)
             self._key_values.delete_prefix_before(
