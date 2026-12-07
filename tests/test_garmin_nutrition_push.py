@@ -13,10 +13,12 @@ from support import temp_database
 
 from backend.canonical.vocabulary import RemoteEntityKind, RemoteLinkState
 from backend.db.remote_links import RemoteLinkRepository
+from backend.providers.garmin_capability import capability_failure_class
 from backend.sync.executor import GarminJobAdapter
 from backend.sync.garmin_nutrition_push import (
     BACKFILL_KEY,
     GarminNutritionPushService,
+    _Shape,
     push_state,
     quick_add,
     summarize_nutrition_push,
@@ -347,6 +349,38 @@ class GarminNutritionPushTests(unittest.TestCase):
         self.assertTrue(
             self.link(second["id"]).remote_external_id.startswith("accepted:")
         )
+
+    def test_the_documented_meals_shape_and_odd_ids_find_the_meal(self):
+        # garminconnect 0.3.22: a dict with a meals list; ids may be strings.
+        odd = {"meals": [{"mealId": "21", "name": "Mittagessen", "enabled": True}],
+               "dailyViewType": "x"}  # fmt: skip
+        self.sdk.get_nutrition_daily_meals = lambda day: odd
+        self.log()
+        self.assertEqual(self.sdk.writes()[0][2], 21)
+        # A bare list is read too; the answer's key tree (never a value) is kept.
+        self.sdk.get_nutrition_daily_meals = lambda day: [{"id": 31.0}]
+        self.log(description="Reis")
+        self.assertEqual(self.sdk.writes()[1][2], 31)
+        with self.manager.reader() as db:
+            tree = summarize_nutrition_push(db)["meals_shape"]
+        self.assertEqual(tree, [{"id": "float"}])
+
+    def test_an_unusable_meals_answer_pauses_instead_of_retrying_forever(self):
+        self.sdk.get_nutrition_daily_meals = lambda day: {"meals": [{"x": 1}]}
+        entry = self.log()
+        self.assertEqual(self.sdk.writes(), [])
+        self.assertEqual(self.link(entry["id"]).sync_state, RemoteLinkState.PENDING)
+        counts = self.counts()
+        self.assertEqual((counts["error__Shape"], counts["error_shape_meals"]), (1, 1))
+        self.assertEqual(counts["meals_shape"], {"meals": [{"x": "int"}]})
+        # The ladder counts it as unsupported, so repeats pause the source.
+        self.assertEqual(capability_failure_class(_Shape("meals")), "unsupported")
+        # Values the SDK refuses before any request leave nothing sent.
+        self.sdk.get_nutrition_daily_meals = lambda day: MEALS
+        self.sdk.fail = ValueError("name too long")
+        second = self.log(description="Reis")
+        self.assertIsNone(self.link(second["id"]).remote_external_id)
+        self.assertEqual(self.counts()["error_shape_add"], 1)
 
     def test_the_refresh_job_retries_the_pending_meals(self):
         jobs = SimpleNamespace(execute=lambda job, payload, reason: {"status": "ok"})
