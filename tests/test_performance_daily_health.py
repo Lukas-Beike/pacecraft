@@ -99,7 +99,9 @@ class GarminDailyHealthTests(unittest.TestCase):
                 },
             ]
         }
-        health = mapped_health(snapshot)
+        health = read_daily_health_by_date(
+            MappedDailyReader(snapshot), None, wellness=True
+        )
 
         self.assertEqual(
             hydration_day(health["2026-08-30"]),
@@ -616,10 +618,15 @@ class CanonicalDailyHealthParityTests(unittest.TestCase):
         )
 
         self.assertEqual(list(canonical), ["2026-09-20"])
-        # Steps, floors, three energy kinds and the wellness end (#3530), and the
-        # nine hydration, intensity-minute and daytime SpO2 kinds (#4798).
-        self.assertEqual(len(self.reader.calls), 15)
+        # Steps, floors, three energy kinds and the wellness end (#3530).
+        self.assertEqual(len(self.reader.calls), 6)
         self.assertTrue(all(call[1:] == window for call in self.reader.calls))
+        # Only a reader that uses them adds the nine hydration, intensity-minute
+        # and daytime SpO2 kinds (#4798), so the planning day rows stay as before.
+        read_daily_health_by_date(
+            self.reader, "db", start=window[0], end=window[1], wellness=True
+        )
+        self.assertEqual(len(self.reader.calls), 6 + 15)
 
     def test_metrics_window_ignores_the_snapshot_daily_stats(self) -> None:
         end = date(2026, 9, 20)

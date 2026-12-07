@@ -390,7 +390,11 @@ def read_performance_inputs(
         activities=activities,
         garmin=read_garmin_state(reader, db).metrics,
         daily_health=read_daily_health_by_date(
-            reader, db, start=as_of - timedelta(days=DAILY_HEALTH_DAYS), end=as_of
+            reader,
+            db,
+            start=as_of - timedelta(days=DAILY_HEALTH_DAYS),
+            end=as_of,
+            wellness=True,
         ),
         body=read_body_inputs(reader, db, as_of, history_days or WINDOW_DAYS),
         recovery=read_recovery_inputs(

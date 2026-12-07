@@ -62,7 +62,12 @@ class NutritionSyncStatusService:
             # The Garmin state carries only the daily-stats sync status.
             garmin_snapshot = garmin_store.read_state(db)
             measured = self._filtered_energy(
-                db, snapshot_start, validated_date, garmin_snapshot, [validated_date]
+                db,
+                snapshot_start,
+                validated_date,
+                garmin_snapshot,
+                [validated_date],
+                wellness=True,
             )
         add_intake_totals(summary)
         summary["energy_expenditure"] = daily_energy_expenditure(
@@ -84,8 +89,11 @@ class NutritionSyncStatusService:
         end: str,
         state: dict[str, Any],
         dates: list[str],
+        *,
+        wellness: bool = False,
     ) -> dict[str, dict[str, Any]]:
-        """Read the canonical daily energy of the inclusive ISO date range.
+        """Read the canonical daily energy of the inclusive ISO date range, and
+        the day summary's hydration and other ``wellness`` kinds when asked.
 
         A day a current targeted refresh read without a Garmin daily total is
         emptied (``_filter_targeted_missing_energy``).
@@ -95,6 +103,7 @@ class NutritionSyncStatusService:
             db,
             start=date.fromisoformat(start),
             end=date.fromisoformat(end),
+            wellness=wellness,
         )
         return _filter_targeted_missing_energy(measured, state, dates, retrievals)
 

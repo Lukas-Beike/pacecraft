@@ -152,15 +152,19 @@ def read_daily_health_by_date(
     *,
     start: date | None = None,
     end: date | None = None,
+    wellness: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Build the date-indexed daily totals from the canonical observations.
 
     ``reader`` must already be the source chosen for the unit of work. Each day
     maps ``steps``, ``floors``, ``calories``, ``active_kcal`` and ``resting_kcal``
     to its value. Per day and kind the latest observation wins; ``source`` names
-    the providers of the day's values.
+    the providers of the day's values. Only a reader that uses them asks for the
+    ``wellness`` kinds (#4798), so the day rows of other readers stay as before.
     """
-    return read_daily_health_with_retrievals(reader, db, start=start, end=end)[0]
+    return read_daily_health_with_retrievals(
+        reader, db, start=start, end=end, wellness=wellness
+    )[0]
 
 
 def read_daily_health_with_retrievals(
@@ -169,16 +173,18 @@ def read_daily_health_with_retrievals(
     *,
     start: date | None = None,
     end: date | None = None,
+    wellness: bool = False,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, datetime | None]]:
     """Return ``read_daily_health_by_date`` and the Garmin fetch time of each day.
 
     The second mapping holds, per ISO day with a stored Garmin daily total, the
     latest fetch time among them (None when none carries one). Each kind is read
-    once for both.
+    once for both; the ``wellness`` kinds never count as a fetch time.
     """
     latest: dict[str, dict[str, Observation]] = {}
     retrievals: dict[str, datetime | None] = {}
-    for kind, name in {**DAILY_HEALTH_KINDS, **DAILY_WELLNESS_KINDS}.items():
+    kinds = {**DAILY_HEALTH_KINDS, **(DAILY_WELLNESS_KINDS if wellness else {})}
+    for kind, name in kinds.items():
         for item in reader.observations(db, kind, start=start, end=end):
             day_text = item.observed_on.isoformat()
             day = latest.setdefault(day_text, {})

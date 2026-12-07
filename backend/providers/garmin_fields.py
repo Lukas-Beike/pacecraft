@@ -208,13 +208,18 @@ def wellness_end_minute(
 def flatten_daily_summary(record: Mapping[str, Any]) -> Mapping[str, Any]:
     """Add the flat per-day aliases for a nested range-endpoint daily record.
 
-    Existing flat keys win, so a per-day summary is returned unchanged.
+    Existing flat keys win, so a per-day summary is returned unchanged. Only a
+    number or text counts at a nested path: an object or list there (an unknown
+    shape, #4798) leaves the next path or the stored flat value standing.
     """
     extra: dict[str, Any] = {}
     for path, alias in _NESTED_DAILY_FIELDS:
-        if alias not in extra and (value := _nested_value(record, path)) not in (
-            None,
-            "",
+        value = _nested_value(record, path)
+        if (
+            alias not in extra
+            and isinstance(value, int | float | str)
+            and not isinstance(value, bool)
+            and value != ""
         ):
             extra[alias] = value
     if not extra:

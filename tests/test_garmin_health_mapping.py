@@ -1766,6 +1766,24 @@ class DailyStatsTests(unittest.TestCase):
             [("daytime_spo2", 97.0, DAY, "-"), ("hydration_intake", 100.0, DAY, "-")],
             _rows(mixed),
         )
+        # An object at a guessed path is no value: the next path stands.
+        shaped = _map(
+            {
+                "daily_stats": [
+                    {
+                        "calendarDate": DAY,
+                        "intensityMinutes": {
+                            "moderate": {"value": 5},
+                            "moderateMinutes": 31,
+                        },
+                    }
+                ]
+            }
+        )
+        self.assertEqual(
+            [("intensity_minutes_moderate", 31.0, DAY, "-")], _rows(shaped)
+        )
+        self.assertEqual([], _issues(shaped))
         spo2 = _find(result, MetricKind.DAYTIME_SPO2)
         self.assertEqual("daytime", spo2.provenance.context.window)
         self.assertEqual("Garmin Connect", spo2.provenance.label)
