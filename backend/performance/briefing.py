@@ -5,7 +5,7 @@ kind of open item its count, a few sample identifiers, the read tool that
 reads more and the screen that owns it. Every kind is answered by a source
 that already exists (feedback, the week's plan review, threshold offers and
 staleness, the infection hint, sync state, push state, the product catalogue,
-the energy view, equipment); a kind that no source answers says so
+equipment); a kind that no source answers says so
 (``not_covered``) and a source that fails says ``unavailable``. Nothing is
 estimated, written or sent.
 """
@@ -33,11 +33,6 @@ _SEASON_SCREEN: Final = "#plan/season"
 # list_incomplete_nutrition_products answers at most this many products.
 PRODUCT_LIMIT: Final = 50
 _MOVED_FIELDS: Final = frozenset({"date", "starts_at_local"})
-# A window without an estimate for want of weigh-ins (not of logged meals).
-_WEIGHIN_GAPS: Final = frozenset({"weighins", "weight_span"})
-# The only reason of ``skinfold_missing`` that is a measurement gap: a skinfold was
-# recorded once and the newest is too old (athlete: none ever recorded is no gap).
-_SKINFOLD_GAP: Final = "skinfold_too_old"
 NOT_COVERED_ANALYSIS: Final = (
     "No source lists which sessions lack an analysis; read the session with "
     "get_activity_details."
@@ -54,9 +49,24 @@ KINDS: Final = (
     "failed_jobs",
     "units_not_pushed",
     "incomplete_products",
-    "energy_gaps",
     "maintenance_due",
 )
+# The tab that shows each kind (#4834); the Offen card of the calendar keeps the
+# session kinds, the infection hint has its own calendar card.
+TABS: Final = {
+    "sessions_without_feedback": "Kalender",
+    "session_analysis": "Kalender",
+    "missed_units": "Kalender",
+    "moved_units": "Kalender",
+    "infection_hint": "Kalender",
+    "sync_conflicts": "Kalender",
+    "failed_jobs": "Kalender",
+    "units_not_pushed": "Kalender",
+    "threshold_offers": "Analyse",
+    "stale_thresholds": "Analyse",
+    "incomplete_products": "Ernährung",
+    "maintenance_due": "Mehr",
+}
 
 
 @dataclass(frozen=True)
@@ -113,7 +123,6 @@ def briefing(read: ReadTool, sources: BriefingSources, today: date) -> dict[str,
         "failed_jobs": lambda: _failed_jobs(sources),
         "units_not_pushed": lambda: _not_pushed(units, today),
         "incomplete_products": lambda: _products(read),
-        "energy_gaps": lambda: _energy_gaps(read, today),
         "maintenance_due": lambda: _maintenance(sources),
     }
     items = {kind: _answered(builders[kind]) for kind in KINDS}
@@ -122,6 +131,10 @@ def briefing(read: ReadTool, sources: BriefingSources, today: date) -> dict[str,
         "open_kinds": [
             kind for kind, item in items.items() if (item.get("count") or 0) > 0
         ],
+        "tabs": {
+            tab: [kind for kind in KINDS if TABS[kind] == tab]
+            for tab in dict.fromkeys(TABS[kind] for kind in KINDS)
+        },
         "items": items,
     }
     if sources.recorded:
@@ -308,30 +321,6 @@ def _products(read: ReadTool) -> dict[str, Any]:
         "list_incomplete_nutrition_products",
         "#nutrition/products",
         at_least=len(found) >= PRODUCT_LIMIT,
-    )
-
-
-def _energy_gaps(read: ReadTool, today: date) -> dict[str, Any]:
-    """Weigh-in gaps of the energy view's windows, and a recorded skinfold gone stale."""
-    energy = read(
-        "read_nutrition",
-        {"energy": True, "date": (today - timedelta(days=1)).isoformat()},
-    ).get("energy")
-    if not isinstance(energy, dict):
-        return {"status": "unavailable"}
-    gaps: list[dict[str, Any]] = [
-        {"gap": "weigh_ins", "window_end": window.get("end"), "reason": reason}
-        for window in energy.get("window_basis") or []
-        if (reason := window.get("insufficient")) in _WEIGHIN_GAPS
-    ]
-    if energy.get("skinfold_missing") == _SKINFOLD_GAP:
-        gaps.append({"gap": "skinfold", "reason": _SKINFOLD_GAP})
-    return _item(
-        len(gaps),
-        gaps,
-        "read_nutrition with energy true",
-        "#nutrition/body",
-        windows=len(energy.get("window_basis") or []),
     )
 
 

@@ -74,11 +74,12 @@ class PlanningGetRoutes:
 
         Request: no parameters.
 
-        Response: 200 `{"as_of", "open_kinds", "items"}`. `items` holds each kind
+        Response: 200 `{"as_of", "open_kinds", "tabs", "items"}`. `tabs` names
+        the kinds each tab shows (Kalender, Analyse, Ernährung, Mehr). `items` holds each kind
         (`sessions_without_feedback`, `session_analysis`, `missed_units`,
         `moved_units`, `threshold_offers`, `stale_thresholds`, `infection_hint`,
         `sync_conflicts`, `failed_jobs`, `units_not_pushed`, `incomplete_products`,
-        `energy_gaps`, `maintenance_due`) as `{"status", "count", "samples",
+        `maintenance_due`) as `{"status", "count", "samples",
         "read", "screen"}`: `status` `ok`, `not_covered` (no source answers the
         kind) or `unavailable` (its source failed), both without a count and
         never zero; `samples` at most 5 identifiers; `screen` the route hash that

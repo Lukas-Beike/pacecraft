@@ -520,7 +520,7 @@ The system SHALL serve the skills as version 13 (`metadata.version` in the front
 
 #### Scenario: Briefing pack
 - **WHEN** a client reads the `briefing` pack
-- **THEN** it holds per kind of open item its count, up to 5 sample ids, the read tool and the screen that owns it (sessions without feedback, missed and moved units, threshold offers, stale thresholds, infection hint, sync conflicts, failed jobs, units not yet pushed, incomplete products, weigh-in gaps and a recorded skinfold gone stale, never one for skinfolds not yet recorded, maintenance due), and a kind no source answers is named `not_covered`, an unreadable one `unavailable`, never zero
+- **THEN** it holds per kind of open item its count, up to 5 sample ids, the read tool and the screen that owns it (sessions without feedback, missed and moved units, threshold offers, stale thresholds, infection hint, sync conflicts, failed jobs, units not yet pushed, incomplete products, maintenance due), grouped by the tab that shows them (`tabs`: Kalender, Analyse, Ernährung, Mehr; #4834), and a kind no source answers is named `not_covered`, an unreadable one `unavailable`, never zero
 
 #### Scenario: Pack first
 - **WHEN** a client reads a skill's SKILL.md
