@@ -234,6 +234,9 @@ class AthleteDataServices:
     activity_feedback: Callable[[], ActivityFeedbackService]
     session_corrections: Callable[[], SessionCorrectionService]
     checkin: Callable[[], CheckinService]
+    # Told each check-in day change in its transaction (db, ISO day, push); the
+    # composition root adds the Garmin illness log (#4802).
+    checkin_hooks: list[Callable[[Any, str, bool], None]]
     first_threshold: Callable[[], FirstThresholdService]
     # The local LT2 estimates read the session curves of the performance services.
     second_threshold: Callable[
@@ -288,8 +291,6 @@ def build_athlete_data(
     metric_export: Callable[[], Any],
     # The stale-threshold and Garmin SDK warning shown with the zones (#1768).
     threshold_warnings: Callable[[], dict[str, Any] | None],
-    # Told each check-in day change in its transaction: the Garmin illness log (#4802).
-    checkin_changed: Callable[[Any, str, bool], None] | None = None,
 ) -> AthleteDataServices:
     """Fresh athlete and activity services per call over shared repositories.
 
@@ -298,6 +299,13 @@ def build_athlete_data(
     """
     profiles = ProfileRepository(key_values)
     checkins = CheckinRepository(utc_now)
+    # Told each check-in day change in its transaction; the composition root adds
+    # the Garmin illness log once the context exists (#4802).
+    checkin_hooks: list[Callable[[Any, str, bool], None]] = []
+
+    def checkin_changed(db: Any, day: str, push: bool) -> None:
+        for hook in checkin_hooks:
+            hook(db, day, push)
 
     def activity_summaries() -> tuple[ActivitySummary, ...]:
         with database_manager().reader() as db:
@@ -471,6 +479,7 @@ def build_athlete_data(
         threshold_estimates=threshold_estimates,
         profile=profile,
         profile_for=profile_for,
+        checkin_hooks=checkin_hooks,
         first_thresholds=first_thresholds,
         threshold_change=threshold_change,
         skinfolds=lambda on_change=None: SkinfoldService(

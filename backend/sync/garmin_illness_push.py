@@ -208,18 +208,25 @@ class GarminIllnessPushService:
         settled: bool,
         behaviour: str | None = None,
     ) -> None:
-        remote_id = behaviour if settled else (link.remote_id if link else None)
+        """A settled day holds the behaviour logged now; a pending one keeps what
+        its link held."""
+        baseline: str | None
+        if settled:
+            remote_id, baseline, state = behaviour, LOGGED, RemoteLinkState.SYNCED
+        elif link is not None:
+            remote_id, baseline = link.remote_id, link.baseline_hash
+            state = RemoteLinkState.PENDING
+        else:
+            remote_id, baseline, state = None, None, RemoteLinkState.PENDING
         self._links.upsert(
             db,
             RemoteLink(
                 KIND,
                 day,
                 GARMIN,
-                RemoteLinkState.SYNCED if settled else RemoteLinkState.PENDING,
+                state,
                 remote_id=remote_id,
-                baseline_hash=LOGGED
-                if settled
-                else (link.baseline_hash if link else None),
+                baseline_hash=baseline,
                 last_synced_at=self._now().isoformat() if settled else None,
             ),
         )
