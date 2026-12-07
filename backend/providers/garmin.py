@@ -1517,7 +1517,10 @@ def _reread_training_history(
 
 
 def _read_daily_training_days(
-    client: Any, payload: dict[str, Any], days: tuple[str, ...], external_call: Any
+    client: Any,
+    payload: dict[str, Any],
+    days: tuple[str, ...],
+    external_call: Any,
 ) -> dict[str, Any]:
     """Read the daily training status and load balance of earlier ``days`` (#3729).
 
@@ -2070,6 +2073,7 @@ def collect_garmin_data(
     # The daily SDK read: the first run of a local day, a new activity, the
     # athlete's own refresh and a retry of a failed source (#4765).
     read_daily = _daily_read_due(payload, collection_options, today)
+    _ensure_sdk(client, collection_options, read_daily, sdk_allowed)
     _collect_training_load(
         client,
         windows,
@@ -2155,9 +2159,9 @@ def collect_garmin_data(
             read,
             sdk_allowed,
         )
-    daily_read = _read_daily_training_days(
-        client, payload, collection_options.daily_training_days, read
-    )
+    # A run that does not read the SDK-only sources reads no day (#4787).
+    daily_days = collection_options.daily_training_days if read_daily else ()
+    daily_read = _read_daily_training_days(client, payload, daily_days, read)
     provider_sync: dict[str, Any] = {
         "pagination": pagination,
         **weight_window,
@@ -2276,6 +2280,22 @@ def _record_daily_metrics(
             for error in payload.get("errors") or []
             if isinstance(error, dict)
         )
+
+
+def _ensure_sdk(
+    client: Any,
+    options: GarminCollectionOptions,
+    read_daily: bool,
+    allowed: CapabilityAllowed,
+) -> None:
+    """Log the SDK in only for a run that reads the SDK-only sources, and not while a
+    rate limit holds the account: a transport made without it (the Personal API
+    alone carries the rest) connects here; the login reads the profile and the
+    settings from Garmin (#4787)."""
+    if read_daily and options.recent and allowed("sdk_login"):
+        ensure = getattr(client, "ensure_sdk", None)
+        if callable(ensure):
+            ensure()
 
 
 def _daily_read_due(

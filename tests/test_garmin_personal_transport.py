@@ -36,6 +36,7 @@ from backend.providers.garmin_personal import (
     PERSONAL_BASE_URL,
     PERSONAL_METHODS,
     TOKEN_PATH,
+    CountedWrites,
     GarminPersonalClient,
     GarminTransportClient,
     fit_from_archive,
@@ -474,6 +475,25 @@ class TransportRoutingTests(unittest.TestCase):
         )
         self.assertIsNotNone(GarminTransportClient(quiet, None).get_user_summary(DAY))
 
+    def test_every_write_of_a_write_session_is_counted_under_writes(self) -> None:
+        # #4787: the workout and body pushes count per method, not as reads.
+        calls: list[tuple[str, str]] = []
+        sdk = mock.Mock()
+        sdk.upload_workout.return_value = {"workoutId": 1}
+        counted = CountedWrites(
+            sdk, lambda transport, name: calls.append((transport, name))
+        )
+
+        self.assertEqual(counted.upload_workout({"x": 1}), {"workoutId": 1})
+        counted.delete_workout(1)
+        sdk.client = "not callable, not counted"
+        self.assertEqual(counted.client, "not callable, not counted")
+
+        self.assertEqual(
+            calls, [("sdk_write", "upload_workout"), ("sdk_write", "delete_workout")]
+        )
+        sdk.delete_workout.assert_called_once_with(1)
+
     def test_the_daily_vo2max_comes_from_the_personal_api_with_the_sdk_as_fallback(
         self,
     ) -> None:
@@ -882,6 +902,54 @@ class RemoteReaderTransportTests(unittest.TestCase):
         factory.create.assert_not_called()
         # No SDK is set up, so none is missing.
         self.assertFalse(reader._sdk_unavailable(client))
+
+    def test_the_sdk_login_with_stored_tokens_makes_two_garmin_requests(self) -> None:
+        # #4787, recorded against the pinned garminconnect: even with tokens at hand
+        # login() reads the social profile and the user settings from Garmin.
+        from garminconnect import Garmin
+
+        sdk = Garmin("a@example.invalid", "synthetic", return_on_mfa=True)
+        paths: list[str] = []
+
+        def connectapi(path: str, **_kwargs: Any) -> dict[str, Any]:
+            paths.append(path)
+            if "socialProfile" in path:
+                return {"displayName": "x", "fullName": "y", "profileId": 1}
+            return {"userData": {"measurementSystem": "metric"}}
+
+        with (
+            mock.patch.object(sdk.client, "loads"),
+            mock.patch.object(sdk.client, "di_refresh_token", None),
+            mock.patch.object(sdk.client, "connectapi", connectapi),
+        ):
+            self.assertEqual(sdk.login('{"synthetic": true}'), (None, None))
+        self.assertEqual(
+            paths,
+            [
+                "/userprofile-service/socialProfile",
+                "/userprofile-service/userprofile/user-settings",
+            ],
+        )
+
+    def test_the_sdk_logs_in_only_when_a_read_needs_it(self) -> None:
+        # #4787: a lazy transport connects once, on ensure_sdk.
+        factory = self._factory(lambda _argument: (None, None))
+        reader = self._reader(factory)
+
+        client, _argument = reader._authenticated_client(_external_call, lazy=True)
+
+        self.assertIsNone(client.sdk)
+        factory.create.assert_not_called()
+        self.assertTrue(reader._sdk_unavailable(client))
+        client.ensure_sdk()
+        client.ensure_sdk()
+        self.assertIs(client.sdk, factory.create.return_value)
+        factory.create.assert_called_once()
+        # An eager client (activity details, writes) logs in at once, as before.
+        factory.create.reset_mock()
+        eager, _argument = reader._authenticated_client(_external_call)
+        self.assertIsNotNone(eager.sdk)
+        factory.create.assert_called_once()
 
 
 class FitCapabilityTests(unittest.TestCase):

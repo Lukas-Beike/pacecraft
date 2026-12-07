@@ -47,6 +47,7 @@ from backend.providers.garmin_personal import (
     PERSONAL_KEY_REJECTED_REASON,
     PERSONAL_PACER,
     CallCounter,
+    CountedWrites,
     GarminPersonalClient,
     GarminTransportClient,
 )
@@ -319,6 +320,10 @@ class GarminRemoteReader:
         """Report each Garmin call of this reader's clients to ``on_call`` (#4765)."""
         self._on_call = on_call
 
+    def counted_writes(self, sdk: Any) -> Any:
+        """``sdk`` for a write session: each method call counts as a write (#4787)."""
+        return CountedWrites(sdk, self._on_call)
+
     def available(self) -> bool:
         return self._client_factory.available() or self._personal_configured()
 
@@ -380,7 +385,8 @@ class GarminRemoteReader:
             all_days=self._all_sync_days,
         )
         call_external = self._external_call(cancel_event)
-        client, login_argument = self._authenticated_client(call_external)
+        # The SDK logs in when the run reads the SDK-only sources, not at each refresh.
+        client, login_argument = self._authenticated_client(call_external, lazy=True)
 
         try:
             payload = collect_garmin_data(
@@ -714,7 +720,11 @@ class GarminRemoteReader:
         return call_external
 
     def _authenticated_client(
-        self, call_external: ExternalCall, *, personal_only: bool = False
+        self,
+        call_external: ExternalCall,
+        *,
+        personal_only: bool = False,
+        lazy: bool = False,
     ) -> tuple[GarminTransportClient, str]:
         """Route Garmin reads through the Personal API and, if connected, the SDK.
 
@@ -723,7 +733,8 @@ class GarminRemoteReader:
         the SDK-only families; the Personal API families still sync.
         ``personal_only`` is for batches whose every family the Personal API
         serves: with a key they never log the SDK in, so they cannot record a
-        skipped SDK either.
+        skipped SDK either. ``lazy`` logs the SDK in only when a read needs it:
+        the login reads the profile and the settings from Garmin (#4787).
         """
         personal = self.personal_client()
         login_argument = _garmin_login_argument(self._config, self._garmin_tokens)
@@ -732,6 +743,31 @@ class GarminRemoteReader:
                 GarminTransportClient(personal, None, self._on_call),
                 login_argument,
             )
+        if lazy and personal is not None:
+            return (
+                GarminTransportClient(
+                    personal,
+                    None,
+                    self._on_call,
+                    sdk_login=lambda: self._login_sdk(call_external, personal),
+                ),
+                login_argument,
+            )
+        return (
+            GarminTransportClient(
+                personal,
+                self._login_sdk(call_external, personal),
+                self._on_call,
+            ),
+            login_argument,
+        )
+
+    def _login_sdk(
+        self, call_external: ExternalCall, personal: GarminPersonalClient | None
+    ) -> Any | None:
+        """The logged-in SDK, or None when only the Personal API serves the run (a
+        failed login or a pending MFA); without a Personal API key those raise."""
+        login_argument = _garmin_login_argument(self._config, self._garmin_tokens)
         try:
             sdk, mfa_status = garmin_adapter.authenticate_client(
                 self._client_factory,
@@ -759,10 +795,7 @@ class GarminRemoteReader:
                         "context": {"service": GARMIN_ID, "reason": transient},
                     },
                 )
-            return (
-                GarminTransportClient(personal, None, self._on_call),
-                login_argument,
-            )
+            return None
         if mfa_status:
             self._logger.warning(
                 "Garmin login requires MFA",
@@ -774,12 +807,9 @@ class GarminRemoteReader:
             if personal is None:
                 raise AppError(401, GARMIN_MFA_REQUIRED_MESSAGE)
             self._log_sdk_skipped("mfa_required")
-            return (
-                GarminTransportClient(personal, None, self._on_call),
-                login_argument,
-            )
+            return None
         self._state_service.clear_sdk_skipped()
-        return GarminTransportClient(personal, sdk, self._on_call), login_argument
+        return sdk
 
     def _record_key_result(self, accepted: bool) -> None:
         """Keep whether Garmin accepted the Personal API key for the card."""
