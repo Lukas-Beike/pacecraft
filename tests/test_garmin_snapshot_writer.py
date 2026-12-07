@@ -191,6 +191,27 @@ class WriteTests(WriterFixture):
         )
         self.assertEqual((mapped.records, mapped.issues), ((), ()))
 
+    def test_a_raw_family_answer_replaces_its_whole_section_not_only_its_days(
+        self,
+    ) -> None:
+        # #4800: rows of earlier days would otherwise accumulate for good.
+        self.writer.write(
+            self.db,
+            payload(
+                food_logs=[
+                    {"id": "a1", "calendarDate": "2026-10-01"},
+                    {"id": "a2", "calendarDate": "2026-10-09"},
+                ]
+            ),
+        )
+        self.writer.write(
+            self.db, payload(food_logs=[{"id": "a3", "calendarDate": "2026-10-09"}])
+        )
+        self.assertEqual(
+            garmin_store.read_view(self.db, {"food_logs"})["food_logs"],
+            [{"id": "a3", "calendarDate": "2026-10-09"}],
+        )
+
     def test_sync_time_is_read_in_the_zone_from_the_provider(self) -> None:
         self.writer.write(self.db, payload())
         self.zone_provider.assert_called_once_with()

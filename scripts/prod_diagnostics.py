@@ -93,7 +93,7 @@ SUMMARY_KEY_FIELDS = (
     r"blocks\.[A-Za-z]+",
     r"observations\.[a-z0-9_]+",
     r"keys\.[a-z]+\.[A-Za-z0-9_.]+",
-    r"families\.[a-z0-9_]+\.(stored|empty_days|skipped)",
+    r"families\.[a-z0-9_]+\.(stored|empty_days|failed|skipped)",
     r"families\.[a-z0-9_]+\.keys\.[a-z]+\.[A-Za-z0-9_.]+",
 )
 # MCP use, budgets and skill version, counts only (#4401).

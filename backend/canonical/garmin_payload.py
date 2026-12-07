@@ -45,6 +45,19 @@ MERGE_SECTIONS: Final = (
     "daily_training_status_history",
     "training_load_balance_history",
 )
+# Raw Personal API answers, kept as read and mapped by nothing yet (#4800); the
+# families of ``backend/providers/garmin_daily_families.py``. A non-empty answer
+# replaces the whole stored section, whatever the days of its rows.
+RAW_FAMILY_SECTIONS: Final = (
+    "hrv_readings",
+    "spo2_acclimation",
+    "user_settings",
+    "fitness_age",
+    "weight_goal",
+    "wellness_activities",
+    "food_logs",
+    "menstrual_cycle",
+)
 # The provider's current answer replaces the stored one.
 REPLACE_SECTIONS: Final = (
     "training_load_balance",
@@ -64,16 +77,7 @@ REPLACE_SECTIONS: Final = (
     "training_readiness_history",
     "weekly_training_status",
     "performance_history",
-    # Raw Personal API answers, kept as read and mapped by nothing yet (#4800); the
-    # families of ``backend/providers/garmin_daily_families.py``.
-    "hrv_readings",
-    "spo2_acclimation",
-    "user_settings",
-    "fitness_age",
-    "weight_goal",
-    "wellness_activities",
-    "food_logs",
-    "menstrual_cycle",
+    *RAW_FAMILY_SECTIONS,
 )
 SECTIONS: Final = frozenset((*MERGE_SECTIONS, *REPLACE_SECTIONS))
 # The athlete's ratings of single activities (summaryDTO), read per activity.

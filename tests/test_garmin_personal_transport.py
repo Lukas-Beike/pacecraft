@@ -52,6 +52,7 @@ from backend.providers.garmin_personal import (
     fit_from_archive,
     wrap_daily_sleep,
 )
+from backend.sync.garmin import collection_complete
 from tests.test_garmin_activity_detail_mapping import _synthetic_fit
 
 SYNTHETIC_KEY = "synthetic-personal-key"
@@ -808,7 +809,13 @@ RAW_READS = (
         ("2026-10-28", DAY),
         [f"/wellnessactivity-service/activity/summary/range/2026-10-28/{DAY}"],
     ),
-    ("food_logs", "get_food_logs", (DAY,), [f"/nutrition-service/food/logs/{DAY}"]),
+    # Yesterday's log: the first read of a day is in the morning.
+    (
+        "food_logs",
+        "get_food_logs",
+        ("2026-11-02",),
+        ["/nutrition-service/food/logs/2026-11-02"],
+    ),
     (
         "menstrual_cycle",
         "get_menstrual_cycle",
@@ -914,6 +921,8 @@ class RawDailyReadTests(unittest.TestCase):
 
         self.assertEqual(api.data_paths().count(RAW_PATHS[0]), 1)
         self.assertLessEqual(set(RAW_PATHS), set(api.data_paths()))
+        # The families come last, after every read the app maps (#4800).
+        self.assertEqual(api.data_paths()[-len(RAW_PATHS) :], RAW_PATHS)
         # Only the max metrics endpoint fails here, as without the families.
         self.assertEqual(
             [error["source"] for error in payload["errors"]], ["max_metrics"]
@@ -939,21 +948,80 @@ class RawDailyReadTests(unittest.TestCase):
             },
         )
 
-    def test_a_failed_family_never_fails_the_others(self) -> None:
+    def test_a_failed_family_is_logged_and_counted_but_never_fails_the_run(
+        self,
+    ) -> None:
+        api = FakePersonalApi()
+        _answer_raw(api)
+        api.maxmet = [{"generic": {"calendarDate": DAY, "vo2MaxPreciseValue": 54.3}}]
+        api.failing[RAW_PATHS[0]] = 500
+        warnings: list[tuple[str, str]] = []
+
+        payload = collect_garmin_data(
+            GarminTransportClient(_client(api), None),
+            [(date.fromisoformat(DAY), date.fromisoformat(DAY))],
+            start=date.fromisoformat(DAY),
+            today=date.fromisoformat(DAY),
+            synced_at="2026-11-06T08:00:00Z",
+            external_call=_external_call,
+            redact=str,
+            warn=lambda source, message, _exc: warnings.append((source, message)),
+            options=GarminCollectionOptions(),
+        )
+
+        # No error of the run: it stays complete, so its cursor advances.
+        self.assertEqual(payload["errors"], [])
+        self.assertTrue(collection_complete(payload))
+        self.assertEqual(warnings, [("hrv_readings", "Garmin raw read failed")])
+        self.assertNotIn("hrv_readings", payload)
+        self.assertEqual(payload["fitness_age"]["sampleKey"], RAW_VALUE)
+        # The count of failed reads in a row, no answer day, so it is read again.
+        self.assertEqual(
+            payload["provider_sync"]["daily_families"]["hrv_readings"], {"failed": 1}
+        )
+        self.assertNotIn("daily_metrics_retry", payload["provider_sync"])
+
+    def test_a_rate_limited_family_is_an_error_of_the_run(self) -> None:
+        api = FakePersonalApi()
+        _answer_raw(api)
+        api.failing[RAW_PATHS[0]] = 429
+        payload = _collect_raw(GarminTransportClient(_client(api), None))
+
+        self.assertIn(
+            ("hrv_readings", "rate_limited"),
+            [(e["source"], e.get("error_code")) for e in payload["errors"]],
+        )
+
+    def test_a_family_is_read_once_a_day_and_a_failed_one_again(self) -> None:
         api = FakePersonalApi()
         _answer_raw(api)
         api.failing[RAW_PATHS[0]] = 500
-        payload = _collect_raw(GarminTransportClient(_client(api), None))
+        client = GarminTransportClient(_client(api), None)
+        day = date.fromisoformat(DAY)
 
-        self.assertIn("hrv_readings", [e["source"] for e in payload["errors"]])
-        self.assertNotIn("hrv_readings", payload)
-        self.assertEqual(payload["fitness_age"]["sampleKey"], RAW_VALUE)
-        # The failed family keeps its state, is read again tomorrow and never starts a
-        # retry run of the daily set.
-        self.assertNotIn("hrv_readings", payload["provider_sync"]["daily_families"])
-        self.assertNotIn(
-            "hrv_readings", payload["provider_sync"].get("daily_metrics_retry", [])
-        )
+        def read(state: dict[str, Any]) -> dict[str, Any]:
+            return collect_daily_families(
+                client,
+                day,
+                {},
+                state,
+                _external_call,
+                lambda *_args: None,
+                None,
+                daily=True,
+                current=True,
+            )["daily_families"]
+
+        state = read({})
+        self.assertEqual(len(api.data_paths()), len(RAW_PATHS))
+        # The same day again: only the failed family is asked.
+        del api.failing[RAW_PATHS[0]]
+        state = read(state)
+        self.assertEqual(api.data_paths()[len(RAW_PATHS) :], [RAW_PATHS[0]])
+        self.assertEqual(state["hrv_readings"], {"empty": 0, "on": DAY})
+        # And not a third time.
+        read(state)
+        self.assertEqual(len(api.data_paths()), len(RAW_PATHS) + 1)
 
     def test_a_run_outside_the_daily_set_reads_none(self) -> None:
         api = FakePersonalApi()
@@ -1016,16 +1084,18 @@ class RawDailyReadTests(unittest.TestCase):
                 state,
                 _external_call,
                 lambda source, _exc: errors.append(source),
+                None,
                 daily=True,
                 current=True,
             )["daily_families"]
 
         for offset in range(EMPTY_DAYS_BEFORE_SKIP):
-            # A second read of the same day counts as one empty day.
+            # A second read of the same day asks nothing and counts no empty day.
             state = read(first + timedelta(days=offset))
             state = read(first + timedelta(days=offset))
         self.assertEqual({entry["empty"] for entry in state.values()}, {7})
         before = len(api.data_paths())
+        self.assertEqual(before, 7 * len(RAW_PATHS))
 
         # Skipped from now on: no request on the following days up to the probe.
         for offset in range(EMPTY_DAYS_BEFORE_SKIP, EMPTY_DAYS_BEFORE_SKIP + 6):

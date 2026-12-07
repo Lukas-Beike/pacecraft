@@ -193,7 +193,11 @@ class SummaryKeysDiagnosticsTests(unittest.TestCase):
                         "daily_families": {
                             "food_logs": {"empty": 7, "on": "2026-11-20"},
                             "fitness_age": {"empty": 7, "on": "2026-11-10"},
-                            "user_settings": {"empty": 2, "on": "2026-11-22"},
+                            "user_settings": {
+                                "empty": 2,
+                                "on": "2026-11-22",
+                                "failed": 3,
+                            },
                         }
                     }
                 },
@@ -207,6 +211,7 @@ class SummaryKeysDiagnosticsTests(unittest.TestCase):
             {
                 "stored": 1,
                 "empty_days": 0,
+                "failed": 0,
                 "skipped": False,
                 "keys": {
                     "list": {"hrvReadings": 1},
@@ -235,6 +240,7 @@ class SummaryKeysDiagnosticsTests(unittest.TestCase):
         self.assertIs(families["food_logs"]["skipped"], True)
         self.assertIs(families["fitness_age"]["skipped"], False)
         self.assertEqual(families["user_settings"]["empty_days"], 2)
+        self.assertEqual(families["user_settings"]["failed"], 3)
         text = json.dumps(self.summary())
         for secret in (SECRET_TEXT, str(SECRET_NUMBER), SECRET_DAY, "2026-11"):
             self.assertNotIn(secret, text)

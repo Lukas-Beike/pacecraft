@@ -6,9 +6,13 @@ daily metrics (``GARMIN_DAILY_METRIC_SOURCES``) and exist only through the
 Personal API; an SDK-only setup reads none of them.
 
 A family that answered nothing (404 or empty) on 7 days in a row is skipped from
-then on and read once more 7 days after its last read. Its state, per family
-``{"empty": consecutive empty days, "on": the day of the last read}``, is kept in
-the Garmin ``provider_sync`` as ``daily_families``.
+then on and read once more 7 days after its last read. A family is read once a
+local day. Its state, per family ``{"empty": consecutive empty days, "on": the day
+of the last answer, "failed": consecutive failed reads (only while it fails)}``, is
+kept in the Garmin ``provider_sync`` as ``daily_families``.
+
+Only a rate limit lands in the payload ``errors``; any other failure of a raw family
+is logged and counted in ``failed``, so it never makes a run partial.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ from datetime import date, timedelta
 from functools import partial
 from typing import Any, Final
 
+from backend.providers.garmin_capability import RATE_LIMITED, capability_failure_class
 from backend.providers.garmin_personal import GarminPersonalClient
 
 EMPTY_DAYS_BEFORE_SKIP: Final = 7
@@ -52,15 +57,22 @@ FAMILIES: Final = (
             day.isoformat(),
         ),
     ),
-    Family("food_logs", "get_food_logs", lambda day: (day.isoformat(),)),
+    # Yesterday's log: the day's first run is in the morning, when today's is empty.
+    Family(
+        "food_logs",
+        "get_food_logs",
+        lambda day: ((day - timedelta(days=1)).isoformat(),),
+    ),
     Family("menstrual_cycle", "get_menstrual_cycle", lambda day: (day.isoformat(),)),
 )
 FAMILY_SECTIONS: Final = tuple(family.section for family in FAMILIES)
 
 
 def family_due(entry: Mapping[str, Any], today: date) -> bool:
-    """Whether a family is read today: until it answered nothing on 7 days in a row,
-    then 7 days after its last read."""
+    """Whether a family is read today: not twice a day, and until it answered nothing
+    on 7 days in a row, then 7 days after its last answer."""
+    if entry.get("on") == today.isoformat():
+        return False
     try:
         if int(entry.get("empty") or 0) < EMPTY_DAYS_BEFORE_SKIP:
             return True
@@ -84,13 +96,32 @@ def _answer(section: str, value: Any) -> dict[str, Any] | list[Any] | None:
     return value or None
 
 
+def _note_failure(
+    state: dict[str, dict[str, Any]],
+    section: str,
+    exc: Exception,
+    on_rate_limit: Callable[[str, Exception], None],
+    warn: Callable[[str, str, BaseException], None] | None,
+) -> None:
+    """A rate limit is an error of the run; any other failure is logged with a fixed
+    text (Garmin's answer is never logged) and counted, keeping the last answer day."""
+    if capability_failure_class(exc) == RATE_LIMITED:
+        on_rate_limit(section, exc)
+        return
+    if warn:
+        warn(section, "Garmin raw read failed", exc)
+    entry = state.get(section, {})
+    state[section] = {**entry, "failed": int(entry.get("failed") or 0) + 1}
+
+
 def collect_daily_families(
     client: Any,
     today: date,
     payload: dict[str, Any],
     previous: Mapping[str, Any],
     external_call: ExternalCall,
-    on_error: Callable[[str, Exception], None],
+    on_rate_limit: Callable[[str, Exception], None],
+    warn: Callable[[str, str, BaseException], None] | None,
     *,
     daily: bool,
     current: bool,
@@ -99,8 +130,10 @@ def collect_daily_families(
     part ``{"daily_families": state}``, or nothing when nothing was read.
 
     Only a daily run (``daily``) of a current read (``current``) with a Personal API
-    client reads. A failed read leaves its family's state as it was; it never stops
-    the others.
+    client reads. A rate limit goes to ``on_rate_limit`` (the run's errors), any
+    other failure to ``warn`` (a log) and the family's ``failed`` count; the
+    family keeps its last answer day, so it is read again, and never stops the
+    others.
     """
     if not (daily and current) or not isinstance(
         getattr(client, "personal", None), GarminPersonalClient
@@ -122,13 +155,11 @@ def collect_daily_families(
                 external_call("garmin", family.section, fetch, None),
             )
         except Exception as exc:  # noqa: BLE001 - one family never stops the others.
-            on_error(family.section, exc)
+            _note_failure(state, family.section, exc, on_rate_limit, warn)
             continue
         empty = 0
         if answer is None:
-            # Several reads of one day count as one empty day.
-            same_day = entry.get("on") == today.isoformat()
-            empty = int(entry.get("empty") or 0) + (0 if same_day else 1)
+            empty = int(entry.get("empty") or 0) + 1
         else:
             payload[family.section] = answer
         state[family.section] = {"empty": empty, "on": today.isoformat()}

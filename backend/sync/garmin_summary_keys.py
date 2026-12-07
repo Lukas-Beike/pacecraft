@@ -137,6 +137,7 @@ def _family_summaries(db: Any, today: date) -> dict[str, dict[str, Any]]:
         summaries[section] = {
             "stored": len(records),
             "empty_days": int(entry.get("empty") or 0),
+            "failed": int(entry.get("failed") or 0),
             "skipped": not family_due(entry, today),
             "keys": _keys_by_type(records),
         }
@@ -151,8 +152,8 @@ def summarize_summary_keys(db: Any, today: date) -> dict[str, Any]:
     summaries carrying each mapped block and ``observations`` the stored
     observations of each new kind. Raw hydration rows are not stored: only the
     day summary's own ``hydration`` block is. ``families`` does the same for each
-    raw daily family of #4800 over its stored answer, plus its empty-day count and
-    whether the family is skipped today.
+    raw daily family of #4800 over its stored answer, plus its empty-day count, its
+    failed reads in a row and whether the family is skipped today.
     """
     records = _records(db, today)
     return {

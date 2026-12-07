@@ -2177,16 +2177,6 @@ def collect_garmin_data(
             include_daily=read_daily,
             weight_days=collection_options.weight_days,
         )
-    daily_families = collect_daily_families(
-        client,
-        today,
-        payload,
-        collection_options.daily_families,
-        read,
-        lambda source, exc: _add_error(payload, source, exc, redact, warn),
-        daily=read_daily,
-        current=collection_options.include_current_metrics,
-    )
     include_historic_metrics = collection_options.include_historic_metrics
     if include_historic_metrics is None:
         include_historic_metrics = read_daily and (
@@ -2222,7 +2212,6 @@ def collect_garmin_data(
         **weight_window,
         **training_window,
         **daily_read,
-        **daily_families,
     }
     _record_device_sync(
         provider_sync,
@@ -2235,6 +2224,20 @@ def collect_garmin_data(
     )
     if _reconciles_body_battery(collection_options) and "body_battery" in pagination:
         provider_sync["body_battery_reconciled_on"] = today.isoformat()
+    # Last: a rate limit on a raw family never skips a read the app maps (#4800).
+    provider_sync.update(
+        collect_daily_families(
+            client,
+            today,
+            payload,
+            collection_options.daily_families,
+            read,
+            lambda source, exc: _add_error(payload, source, exc, redact, warn),
+            warn,
+            daily=read_daily,
+            current=collection_options.include_current_metrics,
+        )
+    )
     payload["provider_sync"] = provider_sync
     _validate_current_metrics(payload, redact, warn)
     if collection_options.include_current_metrics:

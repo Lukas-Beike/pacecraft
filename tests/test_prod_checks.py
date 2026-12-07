@@ -671,6 +671,7 @@ class ProdChecksTests(unittest.TestCase):
                     "food_logs": {
                         "stored": 2,
                         "empty_days": 7,
+                        "failed": 2,
                         "skipped": True,
                         "keys": {"number": {"calories": 2}},
                         "planted": "value",
@@ -692,6 +693,7 @@ class ProdChecksTests(unittest.TestCase):
         for line in (
             "garmin_summary_keys.families.food_logs.stored 2",
             "garmin_summary_keys.families.food_logs.empty_days 7",
+            "garmin_summary_keys.families.food_logs.failed 2",
             "garmin_summary_keys.families.food_logs.skipped true",
             "garmin_summary_keys.families.food_logs.keys.number.calories 2",
             "garmin_summary_keys.families.menstrual_cycle.keys.string.summary.phase 1",
