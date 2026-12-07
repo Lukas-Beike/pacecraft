@@ -120,7 +120,7 @@ class GarminIllnessPushTests(unittest.TestCase):
         self.assertEqual(self.sdk.writes(), [("log", 9, DAY, True)])
         link = self.link()
         self.assertEqual(
-            (link.sync_state, link.remote_id), (RemoteLinkState.SYNCED, "9")
+            (link.sync_state, link.remote_id), (RemoteLinkState.SYNCED, f"9:{DAY}")
         )
         # Another save of the same day writes the same entry, harmlessly.
         self.checkins.save({"checkin_date": DAY, "illness": "Erkältung", "stress": 3})
@@ -163,6 +163,42 @@ class GarminIllnessPushTests(unittest.TestCase):
         self.assertEqual(self.link().sync_state, RemoteLinkState.PENDING)
         self.push.retry_pending()
         self.assertEqual(self.sdk.writes()[-1], ("clear", 9, DAY))
+
+    def test_two_ill_days_both_settle_and_each_clears_alone(self):
+        # The behaviour is the same on every day: each day's link stays unique.
+        self.checkins.save({"checkin_date": "2026-11-15", "illness": "Fieber"})
+        self.checkins.save({"checkin_date": DAY, "illness": "Fieber"})
+        self.assertEqual(self.link(DAY).sync_state, RemoteLinkState.SYNCED)
+        self.checkins.save({"checkin_date": DAY, "illness": "keine"})
+        self.assertEqual(self.sdk.writes()[-1], ("clear", 9, DAY))
+        self.assertEqual(self.link("2026-11-15").sync_state, RemoteLinkState.SYNCED)
+        self.assertIn((9, "2026-11-15"), self.sdk.log)
+
+    def test_an_undo_during_the_push_keeps_the_day_pending(self):
+        log = self.sdk.log_lifestyle_behavior
+
+        def undone_meanwhile(behavior_id, cdate, logged=True):
+            log(behavior_id, cdate, logged)
+            with self.manager.unit_of_work() as db:
+                self.checkins.restore_in_transaction(db, DAY, None, None)
+
+        self.sdk.log_lifestyle_behavior = undone_meanwhile
+        self.checkins.save({"checkin_date": DAY, "illness": "Fieber"})
+        # Garmin holds the log, the check-in no illness: the refresh clears it.
+        self.assertEqual(self.link().sync_state, RemoteLinkState.PENDING)
+        self.sdk.log_lifestyle_behavior = log
+        self.push.retry_pending()
+        self.assertEqual(self.sdk.writes()[-1], ("clear", 9, DAY))
+        self.assertIsNone(self.link())
+
+    def test_a_lost_log_is_cleared_when_the_illness_goes_before_the_retry(self):
+        self.sdk.fail = TimeoutError("lost")
+        self.checkins.save({"checkin_date": DAY, "illness": "Fieber"})
+        self.assertEqual(self.link().baseline_hash, "sending")
+        self.sdk.fail = None
+        self.checkins.save({"checkin_date": DAY, "illness": "keine"})
+        self.assertEqual(self.sdk.writes()[-1], ("clear", 9, DAY))
+        self.assertIsNone(self.link())
 
     def test_the_refresh_job_retries_the_pending_days(self):
         jobs = SimpleNamespace(execute=lambda job, payload, reason: {"status": "ok"})

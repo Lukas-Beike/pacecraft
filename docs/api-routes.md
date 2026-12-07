@@ -808,7 +808,8 @@ numbers `soreness`, `stress`, `motivation`, `session_rpe` (0 to 10) and
 `available_minutes` (0 to 1440), and the texts `day_form`, `illness`,
 `pain`, `availability_notes`, `notes`. An omitted field keeps its stored
 value; `clear_fields` lists the fields (scores, minutes and texts) to
-empty. Nothing is written remotely; planning reads illness and rest from
+empty. Only an illness reaches a provider: Garmin's lifestyle log, on a
+tracked illness behaviour (#4802); planning reads illness and rest from
 the check-in as before.
 
 Response: 200 `{"status": "ok", "stored_locally": true, "checkin",
@@ -1260,8 +1261,8 @@ until two later check-ins have none).
 Records illness in today's check-in like a
 check-in or Coach turn: other answers stay and an earlier illness text
 is kept, the new text joining it. Planning then pauses as for any
-reported illness, through the adaptive preview and its approval.
-Nothing is written remotely.
+reported illness, through the adaptive preview and its approval. The
+illness reaches Garmin's lifestyle log like any check-in's (#4802).
 
 Response: 200 `{"status": "ok", "checkin", "change"}`; `checkin` is
 today's stored check-in, `change` the undo reference (`null` when the

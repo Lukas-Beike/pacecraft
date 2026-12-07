@@ -485,7 +485,7 @@ class GarminNutritionPushService:
                     meal_time=wanted.time,
                 )
             except Exception as error:
-                if _refused(error):
+                if refused_write(error):
                     known.sending = None  # nothing landed: the next try sends it
                 raise
             found = _log_id(response) or _find(sdk, wanted, taken)
@@ -597,7 +597,7 @@ def _meal_id(meals: Any, wanted: QuickAdd) -> int:
     return int(rows[0]["mealId"])
 
 
-def _refused(error: BaseException) -> bool:
+def refused_write(error: BaseException) -> bool:
     """Whether Garmin surely did not apply a write: a 4xx answer, as the library
     itself tells a refusal from a write that may have landed, except a 408
     timeout, which may still be applied."""

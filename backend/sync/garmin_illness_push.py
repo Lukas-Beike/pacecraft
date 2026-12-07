@@ -8,9 +8,11 @@ written; the tracked list is never changed, and nothing else in the lifestyle lo
 is touched.
 
 Garmin's log of a behaviour and day is one entry its PUT replaces and its DELETE
-clears, so a lost answer is harmless: the next try writes the same again. The
-link (``remote_links``, entity ``lifestyle_illness``, local id = the ISO day)
-holds the behaviour the app logged. With an SDK login set up, a check-in change
+clears. The link (``remote_links``, entity ``lifestyle_illness``, local id = the
+ISO day) holds the behaviour the app logged as ``<behaviour>:<day>`` (unique per
+day) and marks it ``sending`` before the PUT, so a log whose answer was lost is
+cleared too when the illness goes; only a 4xx refusal drops the mark. A check-in
+that changes while its push runs (an undo) leaves the day pending. With an SDK login set up, a check-in change
 marks the day pending inside its own transaction; a save then pushes after the
 commit on its own thread, an undo waits for the next Garmin refresh (as #3640).
 Pushes run one at a time with the other #4802 writes (``GARMIN_WRITE_LOCK``);
@@ -27,6 +29,7 @@ import logging
 import threading
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
@@ -34,7 +37,7 @@ from backend.canonical.vocabulary import ProviderId, RemoteEntityKind, RemoteLin
 from backend.db.remote_links import RemoteLink, RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
 from backend.sync.garmin import GARMIN_CAPABILITY_PAUSE_SECONDS
-from backend.sync.garmin_nutrition_push import GARMIN_WRITE_LOCK
+from backend.sync.garmin_nutrition_push import GARMIN_WRITE_LOCK, refused_write
 
 GARMIN: Final = ProviderId.GARMIN.value
 KIND: Final = RemoteEntityKind.LIFESTYLE_ILLNESS
@@ -43,6 +46,8 @@ RETRY_BATCH: Final = 5
 RETRY_DAYS: Final = 30
 COUNTS_KEY: Final = "garmin_illness_push_counts"
 LOGGED: Final = "yes"
+# A log on its way: it may have landed, so removing the illness clears it too.
+SENDING: Final = "sending"
 SENT, CLEARED, UNCHANGED, PENDING, NOT_TRACKED, OFF = (
     "sent",
     "cleared",
@@ -96,7 +101,7 @@ class GarminIllnessPushService:
             not self._login_configured(db) or not self._reports_illness(db, day)
         ):
             return
-        self._store_link(db, day, link, settled=False)
+        self._hold(db, day, _held(link), settled=False)
         if push:
             self._database_manager.after_commit(lambda: self._start_push(day))
 
@@ -162,71 +167,75 @@ class GarminIllnessPushService:
             wanted = self._reports_illness(db, day)
         if link is None:
             return UNCHANGED
-        logged = link.remote_id is not None and link.baseline_hash == LOGGED
-        if wanted == logged and link.sync_state is RemoteLinkState.SYNCED:
+        held = _held(link)
+        if wanted == (held.baseline == LOGGED) and held.baseline != SENDING:
+            self._settle(day, held, wanted)
             return UNCHANGED
         if self._paused():
             self._count("failed", retry)
             return PENDING
         try:
             with self._sdk_session() as sdk:
-                outcome, behaviour = self._apply(sdk, day, link, wanted)
+                outcome = self._apply(sdk, day, held, wanted)
         except Exception as error:  # noqa: BLE001 - provider boundary, text never kept
             self._record(error)
             self._count("failed", retry)
             return PENDING
         self._record(None)
-        with self._database_manager.unit_of_work() as db:
-            if behaviour is None:
-                self._links.delete(db, KIND, day, GARMIN)
-            else:
-                self._store_link(db, day, None, settled=True, behaviour=behaviour)
+        self._settle(day, held, wanted)
         self._count(outcome, retry)
         return outcome
 
-    def _apply(
-        self, sdk: Any, day: str, link: RemoteLink, wanted: bool
-    ) -> tuple[str, str | None]:
-        """Log or clear the day; returns the outcome and the behaviour now logged."""
+    def _apply(self, sdk: Any, day: str, held: _Held, wanted: bool) -> str:
+        """Log or clear the day; ``held`` follows what Garmin holds now."""
         if not wanted:
-            if link.remote_id is not None and link.baseline_hash == LOGGED:
-                sdk.clear_lifestyle_behavior_log(int(link.remote_id), day)
-                return CLEARED, None
-            return UNCHANGED, None
-        behaviour = link.remote_id or _tracked_illness(sdk.get_lifestyle_behaviors(day))
+            if held.behaviour is None:
+                return UNCHANGED
+            # A log that may have landed (sending) is cleared too.
+            sdk.clear_lifestyle_behavior_log(int(held.behaviour), day)
+            held.behaviour, held.baseline = None, None
+            return CLEARED
+        behaviour = held.behaviour or _tracked_illness(sdk.get_lifestyle_behaviors(day))
         if behaviour is None:
-            return NOT_TRACKED, None
-        sdk.log_lifestyle_behavior(int(behaviour), day, logged=True)
-        return SENT, str(behaviour)
+            return NOT_TRACKED
+        # Before the PUT: a log whose answer is lost is cleared with the illness.
+        held.behaviour, held.baseline = behaviour, SENDING
+        with self._database_manager.unit_of_work() as db:
+            self._hold(db, day, held, settled=False)
+        try:
+            sdk.log_lifestyle_behavior(int(behaviour), day, logged=True)
+        except Exception as error:
+            if refused_write(error):
+                held.behaviour, held.baseline = None, None
+                with self._database_manager.unit_of_work() as db:
+                    self._hold(db, day, held, settled=False)
+            raise
+        held.baseline = LOGGED
+        return SENT
 
-    def _store_link(
-        self,
-        db: Any,
-        day: str,
-        link: RemoteLink | None,
-        *,
-        settled: bool,
-        behaviour: str | None = None,
-    ) -> None:
-        """A settled day holds the behaviour logged now; a pending one keeps what
-        its link held."""
-        baseline: str | None
-        if settled:
-            remote_id, baseline, state = behaviour, LOGGED, RemoteLinkState.SYNCED
-        elif link is not None:
-            remote_id, baseline = link.remote_id, link.baseline_hash
-            state = RemoteLinkState.PENDING
-        else:
-            remote_id, baseline, state = None, None, RemoteLinkState.PENDING
+    def _settle(self, day: str, held: _Held, applied: bool) -> None:
+        """Store what Garmin holds; a check-in that changed meanwhile (an undo
+        during the push) keeps the day pending for the next push."""
+        with self._database_manager.unit_of_work() as db:
+            if self._reports_illness(db, day) != applied:
+                self._hold(db, day, held, settled=False)
+            elif held.behaviour is None:
+                self._links.delete(db, KIND, day, GARMIN)
+            else:
+                self._hold(db, day, held, settled=True)
+
+    def _hold(self, db: Any, day: str, held: _Held, *, settled: bool) -> None:
+        """Store the day's link: the behaviour Garmin holds (unique per day,
+        ``<behaviour>:<day>``) and whether it is logged or on its way."""
         self._links.upsert(
             db,
             RemoteLink(
                 KIND,
                 day,
                 GARMIN,
-                state,
-                remote_id=remote_id,
-                baseline_hash=baseline,
+                RemoteLinkState.SYNCED if settled else RemoteLinkState.PENDING,
+                remote_id=None if held.behaviour is None else f"{held.behaviour}:{day}",
+                baseline_hash=held.baseline,
                 last_synced_at=self._now().isoformat() if settled else None,
             ),
         )
@@ -264,6 +273,20 @@ class GarminIllnessPushService:
             for name in (outcome, *(["retried"] if retry else [])):
                 counts[name] = int(counts.get(name) or 0) + 1
             self._key_values.set(db, COUNTS_KEY, json.dumps(counts, sort_keys=True))
+
+
+@dataclass(slots=True)
+class _Held:
+    """What Garmin's lifestyle log holds for one day, as far as the app knows."""
+
+    behaviour: str | None
+    baseline: str | None
+
+
+def _held(link: RemoteLink | None) -> _Held:
+    if link is None or not link.remote_id:
+        return _Held(None, None)
+    return _Held(link.remote_id.split(":", 1)[0], link.baseline_hash)
 
 
 def _tracked_illness(behaviours: Any) -> str | None:
