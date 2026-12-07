@@ -98,17 +98,16 @@ _ALIAS_GROUPS: Final = {
         "bulgarian split squat",
         "bulgarische kniebeuge",
     ),
-    "Calf Raise": ("wadenheben", "calf raise"),
+    "Standing Calf Raise": ("wadenheben", "calf raise"),
     "Leg Press": ("beinpresse", "leg press"),
     "Leg Curl": ("beinbeuger", "leg curl"),
     "Barbell Hip Thrust with Bench": ("hip thrust",),
     "Pull-up": ("klimmzuge", "klimmzug", "pull-up", "pull-ups"),
     "Push-up": ("liegestutze", "liegestutz", "push-up", "push-ups"),
     "Bent-over Row with Barbell": ("rudern", "langhantelrudern", "bent-over row"),
-    "Barbell Shoulder Press": ("schulterdrucken",),
-    "Barbell Overhead Press": ("overhead press",),
+    "Barbell Overhead Press": ("schulterdrucken", "overhead press"),
     "Lat Pull-down": ("latziehen", "lat pulldown", "latzug"),
-    "Hyperextension": ("ruckenstrecker",),
+    "GHD Back Extensions": ("ruckenstrecker", "hyperextension"),
     "Body-weight Dip": ("dip", "barrenstutz"),
     "Seated Cable Row": ("rudern im sitzen", "kabelrudern", "seated row"),
     "V-grip Cable Row": (
@@ -117,7 +116,7 @@ _ALIAS_GROUPS: Final = {
         "rudern im sitzen eng",
         "close-grip seated cable row",
     ),
-    "Lateral Raise": ("seitheben", "seitenheben"),
+    "Dumbbell Lateral Raise": ("seitheben", "seitenheben", "lateral raise"),
     "Cable Biceps Curl": (
         "bizeps am seilzug",
         "bizepscurl am seilzug",
@@ -183,6 +182,8 @@ def catalogue_available() -> bool:
 
 
 def _by_folded_name() -> dict[str, GarminExercise]:
+    """Named catalogue entries only: a category-only entry (empty ``exercise``)
+    becomes a blank step at Garmin, so it is never resolved or suggested."""
     if _catalogue is None:
         return {}
     return {
@@ -190,10 +191,17 @@ def _by_folded_name() -> dict[str, GarminExercise]:
             item["name"], item["category"], item["exercise"]
         )
         for item in _catalogue.EXERCISES
+        if item["exercise"]
     }
 
 
 _INDEX: Final = _by_folded_name()
+# Every pair Garmin keeps; the catalogue lists only pairs verified against it.
+_SENDABLE: Final = frozenset(
+    (item["category"], item["exercise"])
+    for item in (_catalogue.EXERCISES if _catalogue is not None else ())
+    if item["exercise"]
+)
 
 
 def _by_key() -> dict[str, GarminExercise]:
@@ -273,6 +281,22 @@ def resolve_exercise(
     if (by_name := catalogue_exercise(item.get("name"))) is not None:
         return by_name
     return _loose_match(item.get("name"))
+
+
+def push_exercise(
+    item: Mapping[str, Any],
+    remembered: Mapping[str, GarminExercise] | None = None,
+) -> GarminExercise | None:
+    """The resolved exercise only when Garmin keeps its pair, else None.
+
+    A stored or remembered pair the current catalogue no longer lists (an old
+    generic pair such as ``CALF_RAISE``/``CALF_RAISE``) would become a blank
+    step, so the exercise asks for a new pairing instead (#4796).
+    """
+    found = resolve_exercise(item, remembered)
+    if found is None or (found.category, found.exercise) not in _SENDABLE:
+        return None
+    return found
 
 
 def suggestions(text: Any) -> list[str]:
@@ -401,7 +425,7 @@ def resolved_exercises(
     resolved: list[GarminExercise] = []
     missing: list[str] = []
     for item in exercises:
-        found = resolve_exercise(item, remembered)
+        found = push_exercise(item, remembered)
         if found is None:
             hint = suggestions(item.get("garmin_exercise") or item.get("name"))
             label = str(item.get("name") or "?")
