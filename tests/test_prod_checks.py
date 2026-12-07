@@ -1733,6 +1733,7 @@ NOT_PRINTED = {
         "platform": "free text: the host platform",
         "slowest_routes": "a list of route patterns, printed by --section route_timings (#3630)",
     },
+    "offen": {"as_of": "a date: computed_hours says how old the counts are (#4678)"},
     "garmin_sleep_temperature_keys": {
         "date_range": "athlete dates: never printed; the night counts carry the evidence (#4017)",
     },
