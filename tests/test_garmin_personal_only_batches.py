@@ -108,6 +108,22 @@ class PersonalOnlyBatchTests(unittest.TestCase):
 
         self.assert_personal_only(reader, collect)
 
+    def test_nutrition_reads_make_no_sdk_login(self) -> None:
+        # #4787: energy and weight are Personal API families.
+        reader = make_reader()
+        with (
+            refuse_sdk_login(),
+            patch(
+                "backend.sync.garmin_service.garmin_adapter.fetch_targeted_nutrition",
+                return_value=([], True),
+            ) as fetch,
+        ):
+            reader.fetch_nutrition_data(
+                "daily_stats", date(2026, 11, 1), date(2026, 11, 7)
+            )
+
+        self.assertIsNone(fetch.call_args.args[0].sdk)
+
     def test_a_sync_with_stored_sdk_tokens_still_logs_the_sdk_in(self) -> None:
         reader = make_reader()
         with patch(

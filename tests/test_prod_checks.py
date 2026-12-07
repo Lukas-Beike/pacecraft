@@ -996,7 +996,11 @@ class ProdChecksTests(unittest.TestCase):
         calls = {"total": 4, "by_source": {"get_activities_by_date": 4}}
         report = {
             "garmin_calls": {
-                "last_hour": {"personal": calls, "sdk": {"total": 0, "by_source": {}}},
+                "last_hour": {
+                    "personal": calls,
+                    "sdk": {"total": 0, "by_source": {}},
+                    "writes": {"total": 2, "by_source": {"upload_workout": 2}},
+                },
                 "last_24h": {"personal": calls, "sdk": {"total": 0, "by_source": {}}},
             }
         }
@@ -1010,6 +1014,10 @@ class ProdChecksTests(unittest.TestCase):
             lines,
         )
         self.assertIn(("info", "garmin_calls.last_hour.sdk.total 0"), lines)
+        self.assertIn(("info", "garmin_calls.last_hour.writes.total 2"), lines)
+        self.assertIn(
+            ("info", "garmin_calls.last_hour.writes.by_source.upload_workout 2"), lines
+        )
 
     def test_post_release_sections_print_counts_and_state_words_only(self):
         # Shapes as the report builds them, with planted text, ids and times.

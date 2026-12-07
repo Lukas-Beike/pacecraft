@@ -32,6 +32,7 @@ class GarminCallCountsTests(unittest.TestCase):
         for _ in range(3):
             self.counts.record("personal", "get_activities_by_date")
         self.counts.record("sdk", "get_training_readiness")
+        self.counts.record("sdk_write", "upload_workout")
         # Two hours earlier: in the day, not in the hour.
         self.clock = NOW - timedelta(hours=2)
         self.counts.record("personal", "get_activities_by_date")
@@ -44,6 +45,7 @@ class GarminCallCountsTests(unittest.TestCase):
             {
                 "personal": {"total": 3, "by_source": {"get_activities_by_date": 3}},
                 "sdk": {"total": 1, "by_source": {"get_training_readiness": 1}},
+                "writes": {"total": 1, "by_source": {"upload_workout": 1}},
             },
         )
         self.assertEqual(report["last_24h"]["personal"]["total"], 4)

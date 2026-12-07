@@ -342,6 +342,10 @@ class GarminHistoricMetricCollectorTests(unittest.TestCase):
                 calls.append("device_sync")
                 return "2026-11-20T10:00:00"
 
+            def ensure_sdk(self):
+                # The SDK login: it reads the profile and settings from Garmin (#4787).
+                calls.append("login")
+
         def run(*, due, known, hold=None):
             calls.clear()
             collect_garmin_data(
@@ -369,6 +373,8 @@ class GarminHistoricMetricCollectorTests(unittest.TestCase):
                 "training_load_balance",
                 "readiness",
                 "device_sync",
+                # The SDK login comes with the first SDK read, never without (#4787).
+                "login",
             ]
         )
         self.assertEqual(run(due=False, known=frozenset({"9"})), [])

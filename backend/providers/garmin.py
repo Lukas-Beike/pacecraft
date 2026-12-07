@@ -1517,31 +1517,40 @@ def _reread_training_history(
 
 
 def _read_daily_training_days(
-    client: Any, payload: dict[str, Any], days: tuple[str, ...], external_call: Any
+    client: Any,
+    payload: dict[str, Any],
+    days: tuple[str, ...],
+    external_call: Any,
 ) -> dict[str, Any]:
     """Read the daily training status and load balance of earlier ``days`` (#3729).
 
     Each answer is stored as one history element with its ``calendarDate``. The
     first failed call ends the batch; the days read before it count. Returns
-    ``daily_training_read`` (the days read and whether a call failed).
+    ``daily_training_read`` (the days read and whether a call failed). A client
+    that serves neither source (no SDK this run) reads no day, so no day counts.
     """
     if not days:
         return {}
-    calls = (
-        ("daily_training_status", "get_daily_training_status"),
-        ("training_load_balance", "get_training_four_week_load_balance"),
-    )
+    methods = {
+        "daily_training_status": "get_daily_training_status",
+        "training_load_balance": "get_training_four_week_load_balance",
+    }
+    served = {
+        key: fetch
+        for key, method in methods.items()
+        if callable(fetch := getattr(client, method, None))
+    }
+    if not served:
+        return {}
     done: list[str] = []
     failed = False
     for day in days:
         answers: dict[str, Any] = {}
         try:
-            for key, method in calls:
-                fetch = getattr(client, method, None)
-                if callable(fetch):
-                    answers[key] = external_call(
-                        "garmin", key, partial(fetch, day), {"day": day}
-                    )
+            for key, fetch in served.items():
+                answers[key] = external_call(
+                    "garmin", key, partial(fetch, day), {"day": day}
+                )
         except Exception:  # noqa: BLE001 - the batch ends; the cursor stays.
             failed = True
             break
@@ -2070,6 +2079,7 @@ def collect_garmin_data(
     # The daily SDK read: the first run of a local day, a new activity, the
     # athlete's own refresh and a retry of a failed source (#4765).
     read_daily = _daily_read_due(payload, collection_options, today)
+    _ensure_sdk(client, collection_options, read_daily, sdk_allowed)
     _collect_training_load(
         client,
         windows,
@@ -2276,6 +2286,22 @@ def _record_daily_metrics(
             for error in payload.get("errors") or []
             if isinstance(error, dict)
         )
+
+
+def _ensure_sdk(
+    client: Any,
+    options: GarminCollectionOptions,
+    read_daily: bool,
+    allowed: CapabilityAllowed,
+) -> None:
+    """Log the SDK in only for a run that reads the SDK-only sources, and not while a
+    rate limit holds the account: a transport made without it (the Personal API
+    alone carries the rest) connects here; the login reads the profile and the
+    settings from Garmin (#4787)."""
+    if read_daily and options.recent and allowed("sdk_login"):
+        ensure = getattr(client, "ensure_sdk", None)
+        if callable(ensure):
+            ensure()
 
 
 def _daily_read_due(

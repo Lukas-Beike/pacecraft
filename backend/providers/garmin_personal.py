@@ -619,6 +619,32 @@ for _name in (*PERSONAL_METHODS, "newest_activity_ids"):
     )
 
 
+class CountedWrites:
+    """An SDK client of a write session that counts each mutating method call as a
+    write (#4787); its ``get_`` reads (the workout lookups, the weigh-in list) count
+    as plain SDK reads."""
+
+    def __init__(self, sdk: Any, on_call: CallCounter | None) -> None:
+        self._sdk = sdk
+        self._on_call = on_call
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        target = getattr(self._sdk, name)
+        if not callable(target) or self._on_call is None:
+            return target
+
+        transport = "sdk" if name.startswith("get_") else "sdk_write"
+
+        @functools.wraps(target)
+        def counted(*args: Any, **kwargs: Any) -> Any:
+            tell_call(self._on_call, transport, name)
+            return target(*args, **kwargs)
+
+        return counted
+
+
 class GarminTransportClient:
     """Route each SDK method to the Personal API or the unofficial SDK.
 
@@ -632,6 +658,7 @@ class GarminTransportClient:
         personal: GarminPersonalClient | None,
         sdk: Any | None,
         on_call: CallCounter | None = None,
+        sdk_login: Callable[[], Any | None] | None = None,
     ) -> None:
         if personal is None and sdk is None:
             raise ValueError("A Garmin transport needs the Personal API or the SDK.")
@@ -639,6 +666,20 @@ class GarminTransportClient:
         self.sdk = sdk
         # The Personal client counts its own reads; the SDK's are counted here.
         self._on_call = on_call
+        # The SDK login (which reads the profile and settings from Garmin, so it
+        # costs requests) runs only when a read needs the SDK (#4787).
+        self._sdk_login = sdk_login
+
+    @property
+    def sdk_login_pending(self) -> bool:
+        """Whether the lazy SDK login was never asked for in this run."""
+        return self._sdk_login is not None
+
+    def ensure_sdk(self) -> None:
+        """Log the SDK in now, once, when this transport was made without it."""
+        login, self._sdk_login = self._sdk_login, None
+        if login is not None and self.sdk is None:
+            self.sdk = login()
 
     def __repr__(self) -> str:
         return (

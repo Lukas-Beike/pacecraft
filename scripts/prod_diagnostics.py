@@ -378,7 +378,7 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     "garmin_detail_pending": re.compile(r"incomplete|oldest_hours|retry_in_hours"),
     # Garmin calls of the last hour and day by transport and method, counts only (#4765).
     "garmin_calls": re.compile(
-        r"last_(hour|24h)\.(personal|sdk)\.(total|by_source\.[a-z][a-z0-9_]{0,39})"
+        r"last_(hour|24h)\.(personal|sdk|writes)\.(total|by_source\.[a-z][a-z0-9_]{0,39})"
     ),
     # Window records the next detail mapper bump downloads again (#2220).
     "mapper_replay": re.compile(

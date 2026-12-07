@@ -1340,7 +1340,7 @@ class GarminSdkWriteSession:
             if sdk is None:
                 raise AppError(409, SDK_REQUIRED_MESSAGE, reason="garmin_sdk_required")
             try:
-                yield sdk
+                yield self._reader.counted_writes(sdk)
             finally:
                 try:
                     _persist_garmin_tokens(self._tokens, sdk, login_argument)
