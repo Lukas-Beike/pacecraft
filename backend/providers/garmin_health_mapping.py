@@ -53,6 +53,12 @@ Mapped sections and their canonical kinds:
   are searched with the legacy reader's depth, visit and list limits; each item of
   a reading or daily-summary list gets its own visit budget. The range answer's
   ``totalAverage``, ``previousDateWeight`` and ``nextDateWeight`` are no weigh-ins.
+  A weigh-in that yields a WEIGHT also yields the present, non-zero ``bodyWater`` (%),
+  ``boneMass`` and ``muscleMass`` (kg, in the weight's unit), ``visceralFat`` and
+  ``physiqueRating`` (Garmin's ratings), ``metabolicAge`` (years) and ``bmi`` (kg/m2)
+  as BODY_WATER, BONE_MASS, MUSCLE_MASS, VISCERAL_FAT, PHYSIQUE_RATING, METABOLIC_AGE
+  and BMI, on the weight's day and instant, with source record ids
+  ``<kind>:<day>:<index>`` (#4799).
 * ``daily_stats``: STEPS, FLOORS, DAILY_ENERGY_TOTAL, DAILY_ENERGY_ACTIVE and
   DAILY_ENERGY_RESTING (kcal, a provider total, never estimated when absent), with
   the aliases of ``backend.providers.garmin_fields``, and STRESS, Garmin's daily mean
@@ -261,7 +267,9 @@ from backend.providers.garmin_weight_walk import (
 # stored weight envelope gets its own walk budget, so older weigh-ins are kept.
 # Version 28: the per-day history of the daily training status and the load
 # balance maps each day's answer as its base section (#3729).
-MAPPER_VERSION: Final = 28
+# Version 29: a weigh-in also maps its body water, bone and muscle mass, visceral
+# fat, metabolic age, physique rating and BMI (#4799).
+MAPPER_VERSION: Final = 29
 GARMIN_LABEL: Final = "Garmin Connect"
 
 _DATE_FIELD: Final = "calendarDate"
@@ -278,7 +286,16 @@ _KG_PER_POUND: Final = 0.45359237
 _GRAM_UNITS: Final = frozenset({"gram", "grams", "g"})
 _KILOGRAM_UNITS: Final = frozenset({"kilogram", "kilograms", "kg"})
 _WEIGHT: Final = "weight"
-_BODY_FAT_RECORD: Final = "body_fat"
+# A weigh-in's other measures by their key; a mass key follows the weight's unit (#4799).
+_COMPOSITION_KEYS: Final = (
+    ("bodyWater", MetricKind.BODY_WATER, False),
+    ("boneMass", MetricKind.BONE_MASS, True),
+    ("muscleMass", MetricKind.MUSCLE_MASS, True),
+    ("visceralFat", MetricKind.VISCERAL_FAT, False),
+    ("metabolicAge", MetricKind.METABOLIC_AGE, False),
+    ("physiqueRating", MetricKind.PHYSIQUE_RATING, False),
+    ("bmi", MetricKind.BMI, False),
+)
 _WEIGHT_KEYS: Final = ("weightKg", "weight_kg", "weight")
 _WEIGHT_UNIT_KEYS: Final = GARMIN_WEIGHT_UNIT_ALIASES
 _WEIGHT_VALUE_KEYS: Final = ("weightKg", "weight_kg", "weight", "value")
@@ -1207,6 +1224,30 @@ class _WeightWalk:
             MetricKind.WEIGHT,
             kilograms,
         )
+        self._composition(record, record_day, index, ref, unit)
+
+    def _composition(
+        self,
+        record: Mapping[str, object],
+        day: date,
+        index: int,
+        ref: str,
+        unit: object,
+    ) -> None:
+        """The weigh-in's body water, bone and muscle mass, visceral fat,
+        metabolic age, physique rating and BMI; an unset or zero value is no
+        measure (#4799)."""
+        for key, kind, mass in _COMPOSITION_KEYS:
+            raw = record.get(key)
+            if raw is None or raw == "" or raw == 0:
+                continue
+            number = _decimal(raw)
+            if number is not None and mass:
+                number = _weight_kg(number, unit)
+            if number is None:
+                self._mapping.issue(ref, key, IssueReason.INVALID_NUMBER)
+            elif number:
+                self._emit(record, day, index, ref, key, kind, round(number, 3))
 
     def _body_fat_candidate(
         self, record: Mapping[str, object], day: _Day, index: int
@@ -1267,7 +1308,7 @@ class _WeightWalk:
         kind: MetricKind,
         number: float,
     ) -> None:
-        prefix = _BODY_FAT_RECORD if kind is MetricKind.BODY_FAT else _WEIGHT
+        prefix = _WEIGHT if kind is MetricKind.WEIGHT else kind.value
         entry = _entry(prefix, ref, day, str(index), observed_at=_observed_at(record))
         if _manual_weigh_in(record):
             self._mapping.emit(

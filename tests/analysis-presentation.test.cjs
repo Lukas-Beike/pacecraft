@@ -211,7 +211,7 @@ test("a filled analysis chart is kept and is not listed as missing", () => {
   assert.deepEqual(Array.from(missing), ["Körperfett"], "only the empty chart is listed");
 });
 
-const BODY_OVERVIEW_FUNCTIONS = ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyLeanMass", "bodyOverviewReading", "WATER_HINT_CAUSES", "waterHintText", "bodyOverviewRow", "energyGoalText", "energyGoalRow", "renderBodyAnalysis"];
+const BODY_OVERVIEW_FUNCTIONS = ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyLeanMass", "bodyOverviewReading", "WATER_HINT_CAUSES", "waterHintText", "BODY_COMPOSITION_ROWS", "bodyOverviewRow", "energyGoalText", "energyGoalRow", "renderBodyAnalysis"];
 
 function bodyOverviewHarness(root, reads, profile = { body_fat_pct: "18.5" }) {
   return extractFunctions("analysis.js", BODY_OVERVIEW_FUNCTIONS, {
@@ -306,6 +306,19 @@ test("body overview: the newest own body fat with its source, weight with its so
   assert.equal(textOf(shown[2].children[1]), "69.4 kg");
   reads.energy = { body: { date: "2026-11-03", body_fat_pct: 15, lean_mass_kg: 66 } };
   assert.equal(textOf(rows([])[2].children[1]), `${80 * (1 - 13.9 / 100)} kg`, "another body fat: weight x (1 - KFA)");
+  // #4799: Garmin's other scale values follow, one read-only row each, the Energieziel last.
+  const composition = {
+    muscle_mass: { value: 61.2, unit: "kg", date: "2026-11-16", source: "Garmin Connect" },
+    visceral_fat: { value: 7, unit: "rating", date: "2026-11-16", source: "Garmin Connect" },
+    metabolic_age: { value: 34, unit: "years", date: "2026-11-16", source: "Garmin Connect" },
+  };
+  reads.energy = null;
+  renderBodyAnalysis({ ...body([]), composition });
+  const table = root.children[0].children[0].children[1].children;
+  assert.deepEqual(table.slice(3).map((row) => textOf(row.children[0])), ["MuskelmasseGarmin Connect · 2026-11-16", "ViszeralfettGarmin Connect · 2026-11-16", "StoffwechselalterGarmin Connect · 2026-11-16", "Energieziel"]);
+  assert.deepEqual(table.slice(3, 6).map((row) => textOf(row.children[1])), ["61.2 kg", "7 ", "34 Jahre"]);
+  assert.equal(table[3].children[2].children.length, 0, "no pencil");
+  assert.equal(rows([]).length, 4, "no composition, no rows");
 });
 
 test("the skinfold preview gives Jackson-Pollock body fat as the server does (#3402)", () => {

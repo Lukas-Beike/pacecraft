@@ -152,6 +152,13 @@ Each kind has exactly one canonical unit (`MetricKind.unit`) and a plausibility 
 |---|---|---|---|---|---|
 | `weight` | `kg` | 20 to 400 | Body weight. | `garmin_health_mapping.py`, `wahoo_threshold_mapping.py`, `body_entry.py` | read |
 | `body_fat` | `%` | 1 to 80 | Body-fat share of body weight. | `garmin_health_mapping.py`, `body_entry.py` | read |
+| `body_water` | `%` | 20 to 80 | Body-water share of a weigh-in (#4799). | `garmin_health_mapping.py` | read |
+| `bone_mass` | `kg` | 0.5 to 15 | Bone mass of a weigh-in (#4799). | `garmin_health_mapping.py` | read |
+| `muscle_mass` | `kg` | 5 to 150 | Muscle mass of a weigh-in (#4799). | `garmin_health_mapping.py` | read |
+| `visceral_fat` | `rating` | 1 to 59 | Garmin's visceral-fat rating of a weigh-in (#4799). | `garmin_health_mapping.py` | read |
+| `metabolic_age` | `years` | 10 to 120 | Garmin's metabolic age of a weigh-in (#4799). | `garmin_health_mapping.py` | read |
+| `physique_rating` | `rating` | 1 to 9 | Garmin's physique-rating code of a weigh-in (#4799). | `garmin_health_mapping.py` | read |
+| `bmi` | `kg/m2` | 10 to 80 | Body mass index of a weigh-in (#4799). | `garmin_health_mapping.py` | read |
 | `ftp` | `W` | 0 to 2,500 | Functional threshold power; the sport field says ride or run (run FTP = running threshold power). | `garmin_health_mapping.py`, `wahoo_threshold_mapping.py` | read |
 | `threshold_hr` | `bpm` | 20 to 250 | Lactate-threshold heart rate (per sport). | `garmin_health_mapping.py` | read |
 | `max_hr` | `bpm` | 20 to 250 | Maximum heart rate (per sport). | `garmin_health_mapping.py` | read |
@@ -1768,7 +1775,7 @@ Conventions used in the tables of this part:
 
 Status: Live. `map_garmin_health` is called per stored element by `canonical_plans.py` (ingest and re-projection,
 one-element list per list section, the record itself for single-record sections) and by `snapshot_projection.py`.
-Mapper version: **28** (`MAPPER_VERSION`; 26 maps the day summary's wellness end, #3530; 27 maps weights only from the weigh-in lists, #3718; 28 maps the per-day history of the daily training status and load balance, #3729). Also carries the versions of `garmin_training_mapping.py` (the six
+Mapper version: **29** (`MAPPER_VERSION`; 26 maps the day summary's wellness end, #3530; 27 maps weights only from the weigh-in lists, #3718; 28 maps the per-day history of the daily training status and load balance, #3729; 29 maps a weigh-in's body composition, #4799). Also carries the versions of `garmin_training_mapping.py` (the six
 training sections and the endurance `groupMap`, see "Training sections" below), which is replayed by this module.
 Inputs: the Garmin snapshot as a mapping section name → record or list of records (`GARMIN_HEALTH_SECTION_NAMES`);
 `zone` = athlete zone (`ZoneInfo`), `retrieved_at` = fetch time of that section (`garmin_section_retrieved_at`: the
@@ -1788,7 +1795,7 @@ Evidence: observed `garmin_sleep_daily_2026-11-03`, `garmin_personal_sleep_2026-
 | `sport` | per family | `Sport` member or none | `ride`, `run`, or none (generic). |
 | `method` | only HRV last night: constant `rmssd` | none | Weekly HRV and all other fields have no method. |
 | `aggregation` | per family | none | `mean`, `minimum`, `total`, `sample` only. |
-| `source_record_id` | none | `<section>:<day>` + `:<index>` when the section payload is a list (index = list position; the canonical plan stores list elements one by one, so `0`) + `:<suffix>` | Suffix is the group key (`generic`, `cycling`, `running`, `speed_and_heart_rate`, `power`), the kind value (race predictions, training), the history key (`performance_history`), `level` (Body Battery sample), the node ordinal (heart-rate zones). Weight: `weight:<day>:<n>` with `<n>` = list index of the enclosing list item, else the walk ordinal. Body fat: `body_fat:<day>:<n>` with `<n>` always the walk ordinal (pre-order mapping count), never the list index. |
+| `source_record_id` | none | `<section>:<day>` + `:<index>` when the section payload is a list (index = list position; the canonical plan stores list elements one by one, so `0`) + `:<suffix>` | Suffix is the group key (`generic`, `cycling`, `running`, `speed_and_heart_rate`, `power`), the kind value (race predictions, training), the history key (`performance_history`), `level` (Body Battery sample), the node ordinal (heart-rate zones). Weight: `weight:<day>:<n>` with `<n>` = list index of the enclosing list item, else the walk ordinal. Body fat: `body_fat:<day>:<n>` with `<n>` always the walk ordinal (pre-order mapping count), never the list index. Body composition (#4799): `<kind>:<day>:<n>` with the weight's `<n>`. |
 
 Plausibility (`_within_bounds`, `METRIC_BOUNDS`): a value outside the closed bounds is dropped and reported as
 `OUT_OF_RANGE` (issue names record index and field only). Zero is rejected for every kind except `_ZERO_ALLOWED`:
@@ -1958,6 +1965,7 @@ objects: `totalAverage` (#2467), `previousDateWeight` and `nextDateWeight` (#371
 |---|---|---|---|
 | `weight` | `weightKg` → `weight_kg` → `weight`; a nested object is unwrapped via `weightKg` → `weight_kg` → `weight` → `value` | kg. Unit from `unitKey` → `unit` → `weightUnit` (the nested object's unit wins): `gram`/`grams`/`g` divided by 1000, `kilogram`/`kilograms`/`kg` kept, containing `lb`/`pound` multiplied by 0.45359237; unknown or non-text unit is `UNKNOWN_VALUE`. No unit: above 300 is grams; under `latestWeight` or a nested value object a missing unit is grams. Mapper bounds 30 to 300 kg, then canonical 20 to 400. Not rounded | Src `device_measured`; a record with `sourceType` = `MANUAL` is `provider_reported` with `recorded_by` = `manual`. Observed (`latestWeight.weight` is sanitized to 0; the sibling `nextDateWeight`, `totalAverage` and `minWeight` values are floats in grams). `observed_at` as in the common table. Module docstring says kilograms are rounded to two decimals: the code does not round weight (only body fat). |
 | `body_fat` | `bodyFat` → `body_fat` → `bodyFatPercent` → `bodyFatPercentage` → `fatPercent` (`GARMIN_BODY_FAT_ALIASES`); nested value `value` → `val` → `amount` | percent. Unit from `bodyFatUnit` → `bodyFatUnitKey` (nested: `unitKey` → `unit` → `bodyFatUnit`): `fraction`/`ratio` times 100, `percent`/`%`/no unit kept, any other `UNKNOWN_VALUE`. Mapper bounds 2 to 70, rounded to 2 decimals, canonical 1 to 80 | Same source/provenance rules as weight; date issues are reported once through the weight walk when the record also holds a weight. Observed (`latestWeight.bodyFat`). |
+| `body_water`, `bone_mass`, `muscle_mass`, `visceral_fat`, `metabolic_age`, `physique_rating`, `bmi` (#4799) | `bodyWater`, `boneMass`, `muscleMass`, `visceralFat`, `metabolicAge`, `physiqueRating`, `bmi` of a record that yields a weight | `bone_mass` and `muscle_mass` follow the weight's resolved unit (grams / 1000 for Garmin's range answer, rounded to 3 decimals); the others are stored as given. `null`, empty and `0` are no measure and give no issue; a non-numeric value is `INVALID_NUMBER`. No mapper bounds; canonical bounds as in the kind table | Src `device_measured` (`provider_reported`, recorded by `manual` for a `MANUAL` weigh-in). Same day and `observed_at` as the weight; source record id `<kind>:<day>:<n>` with the weight's `<n>`. The body view and the Coach context read the newest Garmin value and day of each kind within the 91-day body window (`body_composition`). |
 
 #### Daily summary (`daily_stats`)
 
@@ -2083,8 +2091,7 @@ heart-rate/stress/Body Battery/HRV sample arrays, skin temperature, and the SDK 
 come from their own sections). HRV: `lastNight5MinHigh`, `baseline.*`, `feedbackPhrase`, `hrvReadings`,
 `createTimeStamp`. Daily summary: `heartRate.*` (resting heart rate is read via the `resting_hr` rows),
 `bodyBattery.*`, `respiration.*`, `pulseOx.*`, `intensityMinutes.*`, `hydration.*`, `movement.floorsDescended`,
-`stress.maxLevel` and proportions. Weight: `bmi`, `bodyWater`, `boneMass`, `muscleMass`, `physiqueRating`,
-`visceralFat`, `metabolicAge`, min/max/delta values and `totalAverage` (not entered), `nextDateWeight` (visited by the walk like any
+`stress.maxLevel` and proportions. Weight: min/max/delta values and `totalAverage` (not entered), `nextDateWeight` (visited by the walk like any
 dated mapping). `activities` and `gear` sections are ignored here (own mappers). Fitness age (observed
 `garmin_personal_fitnessage`) and profile settings (observed `garmin_personal_userprofile_settings`) have no mapper in
 this module. Zone floors, `restingHeartRateUsed`, `lactateThresholdHeartRateUsed` and `trainingMethod` of the heart-rate

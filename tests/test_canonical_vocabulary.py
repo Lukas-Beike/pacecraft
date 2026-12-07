@@ -82,6 +82,13 @@ class CanonicalVocabularyTests(unittest.TestCase):
             {
                 "weight": "kg",
                 "body_fat": "%",
+                "body_water": "%",
+                "bone_mass": "kg",
+                "muscle_mass": "kg",
+                "visceral_fat": "rating",
+                "metabolic_age": "years",
+                "physique_rating": "rating",
+                "bmi": "kg/m2",
                 "ftp": "W",
                 "threshold_hr": "bpm",
                 "max_hr": "bpm",
