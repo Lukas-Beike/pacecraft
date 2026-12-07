@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Final
 
+from backend.activities.garmin_workout_links import linked_unit_ids
 from backend.activities.hr_cap import stored_cap
 from backend.activities.session_purpose import summary_is_not_training
 from backend.activities.strength_sets import plan_comparison, trained_structure
@@ -765,6 +766,31 @@ class CoachActivityReadToolService:
             250, future_only=True, since=day - timedelta(days=2), trained_versions=True
         )
 
+    def _with_linked_unit(
+        self,
+        around: list[dict[str, Any]] | None,
+        units: list[dict[str, Any]] | None,
+        nearby: Any,
+        session: Any,
+    ) -> list[dict[str, Any]] | None:
+        """The units around the day plus the one the session ran through its
+        Garmin workout, whatever the day distance (#4809), with its earlier
+        strength structures (#3521): from the units read already, else read."""
+        if (
+            around is None
+            or self._planned_units is None
+            or not isinstance(session, dict)
+        ):
+            return around
+        ids = linked_unit_ids(nearby or (), session.get("activity_id"), around)
+        if not ids:
+            return around
+        held = [unit for unit in units or () if str(unit.get("id")) in ids]
+        return [
+            *around,
+            *(held or self._planned_units.list_by_ids(ids, trained_versions=True)),
+        ]
+
     @staticmethod
     def _units_around(
         units: list[dict[str, Any]] | None, day: date | None
@@ -853,6 +879,7 @@ class CoachActivityReadToolService:
                 day - timedelta(days=3), day + timedelta(days=1)
             )
         )
+        around = self._with_linked_unit(around, units, nearby, session)
         # The checks see only the unit the calendar pairs with the session (#2863).
         paired, unpaired_reason = self._paired_units(session, day, around, nearby)
         calendar = paired is not None and paired is not around

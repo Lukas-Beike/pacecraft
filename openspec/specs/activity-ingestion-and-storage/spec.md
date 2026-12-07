@@ -538,8 +538,8 @@ The Garmin detail fetch SHALL read the workouts an activity ran only while no an
 - **THEN** no workouts call is made.
 
 #### Scenario: Workout run on another day
-- **WHEN** a session ran the workout the app sent for a unit of the day before
-- **THEN** the session pairs with that unit, not by day and sport.
+- **WHEN** a session ran the workout the app sent for a unit of another day, however far away
+- **THEN** the calendar, the session details, the Coach and the automatic Garmin send pair it with that unit only, never with a unit of its own day by day and sport (#4809).
 
 #### Scenario: No answer
 - **WHEN** Garmin answers 404 for the workouts
@@ -552,6 +552,7 @@ Evidence:
 - `tests/test_garmin_activity_detail_backfill.py:test_the_unit_is_found_by_its_token_or_by_its_workout_link`
 - `tests/test_garmin_activity_detail_backfill.py:test_a_replay_or_a_fetch_after_a_stored_answer_asks_no_workouts`
 - `tests/test_garmin_activity_detail_backfill.py:test_a_linked_session_pairs_with_its_unit_on_another_day`
+- `tests/test_garmin_activity_detail_backfill.py:test_a_link_pairs_whatever_the_day_distance`
 - `tests/test_garmin_personal_transport.py:test_activity_detail_without_the_sdk_is_complete_with_its_details`
 
 ### Requirement: Hardened FIT decoding
