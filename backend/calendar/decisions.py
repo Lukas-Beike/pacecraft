@@ -99,7 +99,7 @@ class ExternalCalendarDecisionService:
                     (uid, start, impact, self._utc_now()),
                 )
             undecided = undecided_upcoming(db, today=self._today())
-        self._state_event_buffer.publish("coach", {"status": "changed"})
+        self._state_event_buffer.publish("planning", {"status": "changed"})
         return {
             "uid": uid,
             "occurrence_start": start or None,

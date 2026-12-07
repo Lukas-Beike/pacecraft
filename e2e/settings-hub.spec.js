@@ -77,20 +77,18 @@ test("@responsive a closed profile section opens when it holds the invalid value
   await expect(person).toHaveAttribute("open", "");
 });
 
-// With the in-app Coach off (the fixture's default) the Coach & Modell segment is hidden; coach-navigation.spec.js
-// checks the six items with it.
 test("@responsive Mehr keeps its title and shows the active area and fits all five items without scrolling", async ({ page }) => {
   await expectMoreSegmentsFit(page, 5);
 });
 
-test("@responsive the nine connections start collapsed and name their status in words", async ({ page }) => {
+test("@responsive the seven connections start collapsed and name their status in words", async ({ page }) => {
   await openMore(page, "connections");
   const cards = page.locator(".connection-cards > details.connection-card");
-  await expect(cards.locator("summary strong")).toHaveText(["Garmin", "Wahoo", "Intervals.icu", "OpenAI", "Claude (Anthropic)", "MCP", "Yazio", "Gemeinsamer Kalender", "Open-Meteo"]);
+  await expect(cards.locator("summary strong")).toHaveText(["Garmin", "Wahoo", "Intervals.icu", "MCP", "Yazio", "Gemeinsamer Kalender", "Open-Meteo"]);
   await expect(page.locator(".connection-card[open]")).toHaveCount(0);
   for (const card of await cards.all()) await expect(card.locator(".connection-card-body")).toBeHidden();
   const chips = cards.locator("summary .connection-chip");
-  await expect(chips).toHaveCount(9);
+  await expect(chips).toHaveCount(7);
   await expect(page.locator(".connection-cards .connection-chip:not([data-state])")).toHaveCount(0);
   for (const chip of await chips.all()) expect(["Verbunden", "Nicht eingerichtet", "Fehler", "Nicht geprüft"]).toContain((await chip.textContent()).trim());
   await expect(page.locator("#providerCredentials, #providerFreshnessTimeline, #connectionsSummary")).toHaveCount(0);

@@ -9,8 +9,6 @@ from typing import Any
 from backend.coach.context_selection import request_chain_ids, select_coach_context
 from backend.coach.tool_specs import TOOL_DOMAIN, UNGATED_TOOLS
 from backend.coach.write_gate import (
-    CLASSIFIER_INSTRUCTIONS,
-    CLASSIFIER_SCHEMA,
     MCP_AUTHORITY,
     MCP_FULL_AUTHORITY,
     REMOTE_DENIALS,
@@ -26,47 +24,10 @@ from backend.coach.write_gate import (
     build_turn_authority,
     call_impact,
     check_write,
-    classifier_input,
     count_records,
     illness_override_confirmed,
-    parse_verdict,
     resumed_records,
 )
-from backend.providers.model_seam import ModelRequest, ModelTurn
-
-
-def build_impact_classifier(
-    complete: Callable[[ModelRequest], ModelTurn],
-    *,
-    model: str,
-    reasoning_effort: str | None = None,
-) -> ImpactClassifier:
-    """Build a classifier over an injected one-shot model call.
-
-    ``complete`` sends the request and returns the model's turn. Invalid output
-    confirms nothing; transport errors propagate to ``check_write``, which fails
-    closed.
-    """
-
-    def classify(
-        current_text: str, previous_assistant_text: str, origin_text: str = ""
-    ) -> ImpactVerdict:
-        turn = complete(
-            ModelRequest(
-                model=model,
-                instructions=CLASSIFIER_INSTRUCTIONS,
-                input=classifier_input(
-                    current_text, previous_assistant_text, origin_text
-                ),
-                reasoning_effort=reasoning_effort,
-                max_output_tokens=1024,
-                output_schema={"name": "write_impact", "schema": CLASSIFIER_SCHEMA},
-            )
-        )
-        return parse_verdict(turn.text)
-
-    return classify
-
 
 _RETRYABLE_PENDING_STATUSES = frozenset({"needs_clarification", "failed"})
 _NOT_PERFORMED = (
@@ -77,8 +38,8 @@ _DENIAL_GUIDANCE = {
     "impact_not_confirmed": (
         "Deleting or archiving records, replacing or committing a whole plan, and "
         "changing many records at once need the athlete's explicit request for "
-        "exactly that. Ask one concise question with clarify_coach_request that "
-        "names what would be deleted, replaced or changed."
+        "exactly that. Ask one concise question that names what would be "
+        "deleted, replaced or changed."
     ),
     "approval_not_confirmed": (
         "The athlete's message does not ask to apply the previewed plan change. "
@@ -214,7 +175,7 @@ class CoachTurnWriteGate:
         model: str | None,
         command_receipts: list[dict[str, Any]],
         read_only_tools: frozenset[str],
-        classifier_factory: Callable[[str], ImpactClassifier],
+        classifier_factory: Callable[[str], ImpactClassifier] | None,
         logger: logging.Logger,
         authority: TurnAuthority | None = None,
     ) -> None:
@@ -258,8 +219,8 @@ class CoachTurnWriteGate:
     def _classify(
         self, current_text: str, previous_text: str, origin_text: str
     ) -> ImpactVerdict:
-        if not self._model:
-            raise LookupError("no Coach model for the impact classifier")
+        if not self._model or self._classifier_factory is None:
+            raise LookupError("no impact classifier")
         if self._classifier is None:
             self._classifier = self._classifier_factory(self._model)
         return self._classifier(current_text, previous_text, origin_text)
@@ -353,13 +314,13 @@ class CoachTurnWriteGate:
 
 
 class CoachWriteGateService:
-    """Open one write gate per Coach turn with injected provider access."""
+    """Open one write gate per turn; without a classifier factory none confirms."""
 
     def __init__(
         self,
         read_only_tools: frozenset[str],
-        classifier_factory: Callable[[str], ImpactClassifier],
         logger: logging.Logger,
+        classifier_factory: Callable[[str], ImpactClassifier] | None = None,
     ) -> None:
         self._read_only_tools = read_only_tools
         self._classifier_factory = classifier_factory

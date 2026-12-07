@@ -147,7 +147,8 @@ in the same turn; after the merge run the develop-run check at once, with
 cause as below. On each wake:
 
 - Read the current head, checks, threads and comments with
-  [pr-state](../pacecraft-pr-state/SKILL.md). For each open item: fix it if
+  [pr-state](../pacecraft-pr-state/SKILL.md); its `blocked by` line names why a
+  PR is BLOCKED, usually unresolved Gitar threads (#4761). For each open item: fix it if
   valid, run the affected checks, reply naming the fix commit's SHA, then
   resolve the thread with [resolve-thread](../pacecraft-resolve-thread/SKILL.md)
   (only on your own PR, after that reply; athlete decision #2629, no other way).
@@ -168,21 +169,19 @@ cause as below. On each wake:
   hold heads, no re-push; app reinstall plus `gitar review` per PR fixed it (#4043).
 - If Sonar reports new issues, list them with
   [sonar-check](../pacecraft-sonar-check/SKILL.md) `--pr <number>`, fix the findings on changed lines,
-  and push. Do not accept issues to clear the gate without an evidence line in
-  the PR body.
+  and push. Accepting an issue needs an evidence line in the PR body.
 - Revert or fix after the merge (#2636): a PR's checks ran on an older develop,
   so two green PRs can still break develop together. If the develop-run check
   of your merge commit exits 1 and your change is part of the cause, fix
   forward within 30 minutes or open a revert PR of your merge commit (a PR,
   never a push to develop; title and commit subject `revert(<scope>): <original
-  description>`, not git's default `Revert "..."`, which the commit-convention
-  check rejects), and report it at once. Until develop is green,
+  description>`, not git's default `Revert "..."`), and report it at once. Until develop is green,
   every lane merges only PRs outside the failing area.
-- Stop and report if GitHub requires something you cannot satisfy, or if the PR
-  is closed without merging.
+- Stop and report if GitHub requires something you cannot satisfy or the PR
+  closes unmerged.
 
 Finish only when [pr-state](../pacecraft-pr-state/SKILL.md) reports the PR
 merged, required checks passed, and every thread and comment is handled. Enabled auto-merge is not a
 merge. Call `unwatch_pull_request` before the final report. An open PR handed
 back unmonitored must have auto-merge disabled. Report the PR URL, merge state,
-validation, and fixes made.
+validation, fixes made.

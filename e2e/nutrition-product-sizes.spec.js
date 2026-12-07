@@ -1,17 +1,12 @@
 const { test, expect } = require("@playwright/test");
 
-// #4440: with the in-app Coach off, portion and package size can be entered at every entry point
-// that opens the editable product form.
+// #4440: portion and package size can be entered at every entry point that opens the editable product form.
 test.use({ serviceWorkers: "block" });
 
 const OWN = { id: "own-sizes", name: "Eigenes Müsli", brand: "Fixture", barcode: null, origin: "own", source: "manual", basis_amount: 100, basis_unit: "g", kcal: 380, carbs_g: 60, protein_g: 10, fat_g: 8, sugar_g: null, fiber_g: null, salt_g: null, favorite: 0, status: "active", filled_fields: {} };
 const HIT = { id: "off:4006381333931", name: "Haferdrink", brand: "Beispiel", barcode: "4006381333931", source: "open_food_facts", basis_amount: 100, basis_unit: "ml", per_100: { kcal: 46, carbs_g: 6.7, protein_g: 1, fat_g: 1.5 } };
 
-async function coachOffWithProducts(page, products = []) {
-  await page.route("**/api/bootstrap*", async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), coach: { in_app: false } } });
-  });
+async function withProducts(page, products = []) {
   const requests = [];
   await page.route("**/api/nutrition/products**", async (route) => {
     const request = route.request();
@@ -24,7 +19,6 @@ async function coachOffWithProducts(page, products = []) {
   });
   await page.goto("/#nutrition/products");
   await expect(page.locator("#appShell")).toBeVisible();
-  await expect(page.locator("html")).toHaveClass(/coach-off/);
   return requests;
 }
 
@@ -37,7 +31,7 @@ async function enterSizes(editor) {
 }
 
 test("@responsive Produkt anlegen takes portion and package size with the Coach off", async ({ page }) => {
-  const requests = await coachOffWithProducts(page);
+  const requests = await withProducts(page);
   await page.locator("#nutritionProductManual").click();
   const editor = page.locator("#nutritionExtraction");
   await editor.locator('[name="name"]').fill("Neues Müsli");
@@ -57,7 +51,7 @@ test("@responsive Produkt anlegen takes portion and package size with the Coach 
 });
 
 test("@responsive an own product keeps editable sizes with the Coach off", async ({ page }) => {
-  const requests = await coachOffWithProducts(page, [{ ...OWN, portion_amount: 30, package_amount: 750 }]);
+  const requests = await withProducts(page, [{ ...OWN, portion_amount: 30, package_amount: 750 }]);
   await page.locator("#nutritionProducts details[data-section=\"all\"] summary").click();
   await page.getByRole("button", { name: /Produkt bearbeiten: Eigenes Müsli/ }).click();
   const editor = page.locator("#nutritionExtraction");
@@ -70,7 +64,7 @@ test("@responsive an own product keeps editable sizes with the Coach off", async
 
 test("@responsive a database product shows Open Food Facts' sizes and takes the athlete's own", async ({ page }) => {
   const stored = { ...OWN, id: HIT.id, name: "Haferdrink", origin: "open_food_facts", source: "open_food_facts", barcode: HIT.barcode, basis_unit: "ml", fetched_at: "2026-11-20", portion_amount: 250, portion_unit: "ml", package_amount: 1000, package_unit: "ml" };
-  const requests = await coachOffWithProducts(page, [stored]);
+  const requests = await withProducts(page, [stored]);
   await page.locator("#nutritionProducts details[data-section=\"all\"] summary").click();
   await page.getByRole("button", { name: /Produkt bearbeiten: Haferdrink/ }).click();
   const editor = page.locator("#nutritionExtraction");
@@ -88,7 +82,7 @@ test("@responsive a database product shows Open Food Facts' sizes and takes the 
 });
 
 test("@responsive a barcode hit saved locally takes portion and package size with the Coach off", async ({ page }) => {
-  const requests = await coachOffWithProducts(page);
+  const requests = await withProducts(page);
   await page.evaluate(() => lookupNutritionProduct("4006381333931"));
   const editor = page.locator("#nutritionExtraction");
   await expect(editor).toBeVisible();
@@ -100,7 +94,7 @@ test("@responsive a barcode hit saved locally takes portion and package size wit
 });
 
 test("@responsive a search hit saved locally takes portion and package size with the Coach off", async ({ page }) => {
-  const requests = await coachOffWithProducts(page);
+  const requests = await withProducts(page);
   await page.evaluate((hit) => renderNutritionProducts([{ ...hit, local: false }], { local: false, targetId: "#nutritionLookupResult" }), HIT);
   await page.evaluate(() => { document.querySelector("#nutritionLookupResult").hidden = false; });
   await page.locator("#nutritionLookupResult").getByRole("button", { name: "Lokal speichern" }).click();
@@ -113,7 +107,7 @@ test("@responsive a search hit saved locally takes portion and package size with
 });
 
 test("@responsive a product without a unit shows the sizes, keeps them for the first unit and drops them when the unit changes", async ({ page }) => {
-  const requests = await coachOffWithProducts(page);
+  const requests = await withProducts(page);
   // A photo reading without a basis opens with no unit chosen (#4440).
   await page.evaluate(() => saveNutritionProduct({ source: "packaging_label", name: "Fotoprodukt", kcal: 100 }));
   const editor = page.locator("#nutritionExtraction");
@@ -141,7 +135,7 @@ test("@responsive a product without a unit shows the sizes, keeps them for the f
 });
 
 test("@responsive a size typed before a unit per portion is chosen is dropped, so it cannot block the save unseen", async ({ page }) => {
-  const requests = await coachOffWithProducts(page);
+  const requests = await withProducts(page);
   await page.evaluate(() => saveNutritionProduct({ source: "packaging_label", name: "Fotoprodukt", kcal: 100, basis_amount: 100 }));
   const editor = page.locator("#nutritionExtraction");
   await editor.locator('[name="package_amount"]').fill("12000");

@@ -112,12 +112,31 @@ class GarminSchedulePolicy:
 
     def refresh_due(self, marker_due: Callable[[], bool]) -> bool:
         """The change check's answer, or the hourly marker without one; new activities
-        a rate limit left without details are read as soon as the ladder allows (#4755)."""
+        a rate limit left without details are read as soon as the ladder allows (#4755),
+        and a daily source that failed is read again at most hourly (#4765)."""
         if self._garmin.details_retry_due():
+            return True
+        if self._garmin.daily_metrics_retry_due() and marker_due():
             return True
         if self._change_check is None or not self._change_check.active():
             return marker_due()
         return self._change_check.refresh_due(marker_due)
+
+    def startup_due(self) -> bool:
+        """An app start queues the refresh only when due (#4765): the change check
+        is the cheap read; it is not asked when the service decides without it."""
+
+        def change_due() -> bool:
+            check = self._change_check
+            if self._garmin.details_retry_due():
+                return True
+            return bool(
+                check is not None
+                and check.active()
+                and check.refresh_due(lambda: False)
+            )
+
+        return self._garmin.startup_refresh_due(change_due)
 
     def during_refresh(self) -> None:
         """While a Garmin refresh runs, the change check still reads today's

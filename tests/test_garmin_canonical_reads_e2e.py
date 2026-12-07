@@ -17,7 +17,6 @@ import test_garmin_canonical_reads as garmin_reads
 from canonical_read_support import populate
 from support import temp_database
 
-from backend.coach.morning import GarminSleepObservations
 from backend.db import row_factory
 from backend.db.schema import configure_cipher
 from backend.performance.garmin_canonical import read_garmin_sleep_day
@@ -71,10 +70,8 @@ class GarminCanonicalEncryptedEndToEndTests(garmin_reads.GarminReadFixture):
 
     def test_sleep_day_comes_from_the_encrypted_tables(self) -> None:
         populate(self)
-        observations = GarminSleepObservations(self.manager, lambda: self.table)
-
-        with observations.database_manager.reader() as db:
-            day = read_garmin_sleep_day(observations.reader(), db)
+        with self.manager.reader() as db:
+            day = read_garmin_sleep_day(self.table, db)
 
         self.assertIsInstance(day, date)
 

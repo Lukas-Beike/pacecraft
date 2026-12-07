@@ -204,7 +204,7 @@ The system SHALL provide bounded dated performance and provider-metric histories
 
 Detailed contract: race predictions, endurance scores, running tolerance, readiness history, and weekly training status SHALL retain their supported observation dates and aggregation metadata.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/performance/chart_history.py:_canonical_provider_metrics`
 - `backend/performance/chart_history.py:analysis_history`
 - `backend/performance/comparisons.py:performance_comparisons`
@@ -309,7 +309,7 @@ The system SHALL form personal recovery distributions separately by provider and
 
 Detailed contract: The quartile range (method `personal-quartiles-v1`) SHALL be described only as a comparison with the athlete's own earlier values and SHALL not be described as a normal, healthy, abnormal or clinical range, and a position below or above it SHALL not be described as an alarm or deficiency. The 14/28-night thresholds, the 42-day window and the status `ok` are product rules and SHALL not be presented as validity, confirmation or a health standard. The sleep goal shortfall SHALL require an explicit valid sleep target, sum only known-night shortfalls against that target, and never offset them with excess sleep on another night; it SHALL not be called sleep debt or presented as a recovery need. Sleep duration SHALL be described as the provider's device estimate, not as measured sleep need. The seven-day ln(RMSSD) comparison (method `rolling-lnrmssd-v1`, #1772) SHALL follow the same wording limits: its range is the mean ± 0.5 SD of the athlete's own earlier nights, a seven-day mean below it SHALL not be called a recovery deficit, and its coefficient of variation SHALL be shown without rating.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/performance/personal_recovery.py:_add_record`
 - `backend/performance/personal_recovery.py:personal_recovery`
 - `public/analysis.js:recoveryReferenceLabel`
@@ -538,7 +538,7 @@ The manual morning check-in SHALL decide whether today's Garmin sleep is availab
 - **WHEN** the stored freshness names yesterday and a canonical sleep observation exists for today
 - **THEN** the check-in waits.
 
-Evidence: `backend/coach/morning.py:ManualMorningCheckinService`, `backend/performance/garmin_observations.py:garmin_sleep_ready_for_checkin`; `tests/test_coach_manual_morning.py:test_missing_or_stale_sleep_raises_without_refreshing_battery`, `tests/test_garmin_observations.py:test_sleep_day_comes_from_the_observation_never_from_raw_sleep`. Added evidence: `tests/test_garmin_observations.py:test_freshness_date_has_priority_over_raw_sleep`, `tests/test_garmin_observations.py:test_malformed_freshness_value_is_authoritative_without_raw_fallback`.
+Evidence: `backend/performance/garmin_observations.py:garmin_sleep_ready_for_checkin`, `tests/test_garmin_observations.py:test_sleep_day_comes_from_the_observation_never_from_raw_sleep`. Added evidence: `tests/test_garmin_observations.py:test_freshness_date_has_priority_over_raw_sleep`, `tests/test_garmin_observations.py:test_malformed_freshness_value_is_authoritative_without_raw_fallback`.
 
 ### Requirement: Canonical sleep timing variability parity
 Sleep timing variability SHALL read canonical periods without traversing raw provider payloads. Equivalent synthetic periods SHALL preserve the sleep-timing-variability-v1 results, source separation and coverage; v2 differs only by withholding medians and deviations below 14 earlier intervals. Nightly bounds SHALL not be labelled as a complete sleep/wake series or the Sleep Regularity Index.
@@ -605,7 +605,7 @@ The current Garmin performance metrics (weight, thresholds, VO2max, maximum hear
 
 Detailed contract: activity records exist only from the first canonical ingest or backfill onward, so a maximum the stored view retained from activities older than that is not kept (accepted by #1415's decision to derive the value from canonical records). The current maximum heart rate fallback has no day history; no comparison or chart reads one.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/db/canonical_store.py:activity_max_hr_rows`
 - `backend/performance/garmin_canonical.py:read_garmin_state`
 - `backend/performance/garmin_metrics.py:garmin_performance_metrics`
@@ -688,7 +688,7 @@ The system SHALL request the bounded Garmin endurance-score history as daily dat
 - **WHEN** a calendar week has no dated endurance-score reading
 - **THEN** that week remains a gap and no value is carried forward or interpolated into it.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - observed defect from athlete diagnostics 2026-10-24 (`garmin.source_freshness.endurance_score.observed_at` = 2026-10-23 while the chart's latest point stayed at 2026-10-18)
 - `backend/providers/garmin.py:_collect_historic_metrics`
 - `backend/providers/garmin.py:targeted_analysis_sources`
@@ -766,7 +766,7 @@ Evidence: `backend/performance/canonical_inputs.py:read_performance_inputs`, `ba
 
 Detailed contract: while the first canonical backfill is pending, the pending scenarios of "Performance inputs come from canonical observations only" apply and the three load results are null.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/http_api/public_performance.py:PublicPerformanceStateService`
 - `backend/performance/canonical_inputs.py:read_performance_inputs`
 - `tests/test_http_public_performance.py`
@@ -822,7 +822,7 @@ The current performance context SHALL carry fixed sections and SHALL express eve
 - **WHEN** the comparisons are composed
 - **THEN** sleep, readiness, resting heart rate (lower is better), HRV, fitness and form compare with their 7-day average and fatigue carries no verdict; `training_load_7d` compares the last with the previous 7 days ("vorherigen 7 Tagen") and, when either week holds a session without a local load, keeps its sums and `load_missing_sessions` per week but has no delta, direction or colour; `training_volume_7d` compares the hours of the last 7 days with the hours of the 30 days before them times 7/30 ("Schnitt der 30 Tage davor"); the `*_30d` entries compare with the 30-day average of Garmin's day history and exist only for a value whose current source is Garmin.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/performance/comparisons.py:performance_comparisons`
 - `backend/performance/context.py:current_performance_context`
 - `backend/performance/current_metrics.py:coach_thresholds`

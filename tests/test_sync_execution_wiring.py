@@ -202,6 +202,7 @@ class SyncSchedulerBuilderTests(unittest.TestCase):
         self.ctx = Mock(name="context")
         self.weather = Mock(name="weather sync")
         self.retry_held = Mock(name="retry held")
+        self.retry_due = Mock(name="retry due")
         self.sleep = Mock(name="sleep")
         self.gates = (ProviderResyncGate("Garmin"), ProviderResyncGate("Wahoo"))
         self.services = scheduler_wiring.build_sync_schedulers(
@@ -211,6 +212,7 @@ class SyncSchedulerBuilderTests(unittest.TestCase):
             garmin_resync_gate=self.gates[0],
             wahoo_resync_gate=self.gates[1],
             retry_held=self.retry_held,
+            retry_due=self.retry_due,
             sleep=self.sleep,
         )
 
@@ -283,6 +285,7 @@ class SyncSchedulerBuilderTests(unittest.TestCase):
             ),
             schedule_policies=build.return_value,
             retry_held=self.retry_held,
+            retry_due=self.retry_due,
             backfill_resumer=resumer.return_value.resume,
         )
 
@@ -346,8 +349,6 @@ class SyncSchedulerBuilderTests(unittest.TestCase):
         )
         ctx.backup.run_nightly.side_effect = lambda: calls.append("nightly backup")
         ctx.push_checks.check.side_effect = lambda: calls.append("push")
-        automatic = ctx.coach_background_jobs.automatic_turns.return_value
-        automatic.check.side_effect = lambda: calls.append("automatic")
         with (
             patch.object(scheduler_wiring.scheduler, "DailySyncLoop") as loop,
             patch.object(scheduler_wiring.scheduler, "DailySyncScheduler"),
@@ -360,12 +361,9 @@ class SyncSchedulerBuilderTests(unittest.TestCase):
         # the nightly backup (#3760) runs first and reads behind the gate,
         # without the writer. The push checks (#3914) come last as background
         # writes; they take the gate themselves, outside their network calls.
-        # Last, a due automatic Coach turn is queued under the gate (#4274).
-        self.assertEqual(
-            ["nightly backup", "prune", "purge", "push", "automatic"], calls
-        )
-        self.assertEqual(ctx.maintenance.operation.call_count, 3)
-        self.assertEqual(writer.call_count, 3)
+        self.assertEqual(["nightly backup", "prune", "purge", "push"], calls)
+        self.assertEqual(ctx.maintenance.operation.call_count, 2)
+        self.assertEqual(writer.call_count, 2)
 
 
 if __name__ == "__main__":

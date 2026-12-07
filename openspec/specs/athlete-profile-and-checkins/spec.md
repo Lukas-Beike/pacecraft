@@ -45,7 +45,7 @@ The system SHALL persist the known profile fields with normalized bounded text, 
 - **WHEN** a stored or provider value is read as a calendar date
 - **THEN** `YYYY-MM-DD` and ISO timestamps are accepted (the timestamp's own date is taken, no conversion) and other text is rejected; a tolerant read of legacy text falls back to its first ten characters.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/athlete/clock.py:AthleteLocalClock`
 - `backend/athlete/local_date.py:LocalDate.parse`
 - `backend/athlete/local_date.py:iso_date_prefix`
@@ -235,7 +235,7 @@ The system SHALL save explicitly entered main equipment/components with validate
 
 Detailed contract: the records are JSON values under the keys `equipment:<uuid>`, `equipment_assignment:<session id>`, `equipment_planned:<planned unit id>`, `equipment_rule:<kind>`, `equipment_rule_apply:<operation id>` and `equipment_maintenance:<uuid>`, and `garmin_equipment_initialized` marks the one-time import; a read returns `items` (at most 100), `garmin_items`, `sensors`, `garmin_synced_at`, `garmin_freshness`, `assignments` (at most 2000, maintenance events at most 1000) and `scope`.
 
-Evidence: `backend/athlete/equipment.py:_equipment_amounts`, `backend/athlete/equipment.py:_equipment_identity`, `backend/athlete/equipment.py:_equipment_parent`, `backend/athlete/equipment.py:EquipmentService.read`, `backend/athlete/equipment.py:EquipmentService.save`, `backend/athlete/equipment.py:EquipmentService.sync_garmin_snapshot`; `backend/coach/tool_schemas.py:build_structured_tool_schemas` (equipment fields); `tests/test_coach_tool_coverage.py:test_training_records_and_equipment_tools_use_confirmed_local_state`; `tests/test_training_record_features.py:test_empty_initial_gear_snapshot_does_not_finalize_import`, `tests/test_training_record_features.py:test_equipment_requires_initial_values_and_prevents_component_cycles`, `tests/test_training_record_features.py:test_open_sport_is_derived_at_three_quarters_with_three_activities`, `tests/test_training_record_features.py:test_legacy_empty_import_recovers_once_and_preserves_local_equipment`; `tests/test_coach_write_gate.py:test_archiving_equipment_is_a_delete`.
+Evidence: `backend/athlete/equipment.py:_equipment_amounts`, `backend/athlete/equipment.py:_equipment_identity`, `backend/athlete/equipment.py:_equipment_parent`, `backend/athlete/equipment.py:EquipmentService.read`, `backend/athlete/equipment.py:EquipmentService.save`, `backend/athlete/equipment.py:EquipmentService.sync_garmin_snapshot`; `backend/coach/tool_schemas.py:build_structured_tool_schemas` (equipment fields); `tests/test_training_record_features.py:test_empty_initial_gear_snapshot_does_not_finalize_import`, `tests/test_training_record_features.py:test_equipment_requires_initial_values_and_prevents_component_cycles`, `tests/test_training_record_features.py:test_open_sport_is_derived_at_three_quarters_with_three_activities`, `tests/test_training_record_features.py:test_legacy_empty_import_recovers_once_and_preserves_local_equipment`; `tests/test_coach_write_gate.py:test_archiving_equipment_is_a_delete`; `tests/test_coach_tool_coverage.py:test_training_records_and_equipment_tools_use_confirmed_local_state`.
 
 ### Requirement: Estimated first threshold from chest-strap RR intervals
 The system SHALL show an estimated first threshold heart rate, derived from stored chest-strap RR results, as an estimate and SHALL store it only when the athlete explicitly adopts it, in Zonen & Schwellen or through the Coach on the athlete's own request (Coach zone changes).
@@ -302,7 +302,7 @@ The system SHALL assign only resolved canonical completed activities to compatib
 
 #### Scenario: Coach planned choice and default rules
 - **WHEN** the athlete asks the Coach to choose a planned unit's equipment or to set, count or apply a kind's default (#3957)
-- **THEN** `assign_activity_equipment` with `planned_unit_id` and `set_equipment_rule` (`set`, `preview`, `apply`) use the same service calls as the routes under scope `local_equipment`; `preview` changes nothing and shows no receipt, `set` needs `equipment_id` (null for none), and `apply` is a bulk change that needs the athlete's confirmed request in `profile`, runs inside the turn's one transaction and names its count on the receipt.
+- **THEN** `assign_activity_equipment` with `planned_unit_id` uses the same service call as the route under scope `local_equipment`.
 
 #### Scenario: Rule applied to earlier sessions
 - **WHEN** the athlete previews a rule with `GET /api/equipment/rules/preview?kind=` and confirms with `{"kind", "confirmed": true}` at `POST /api/equipment/rules/apply`
@@ -328,7 +328,7 @@ The system SHALL assign only resolved canonical completed activities to compatib
 - **WHEN** no local lifetime target is saved
 - **THEN** Garmin's maximum is the target and follows Garmin; a saved positive local target is kept.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/athlete/equipment.py:_assignment_list`
 - `backend/athlete/equipment.py:EquipmentService._assign_planned`
 - `backend/athlete/equipment.py:EquipmentService.save_rule`
@@ -384,7 +384,7 @@ The system SHALL record explicitly completed equipment maintenance within the it
 - **WHEN** a maintenance event exists
 - **THEN** only sessions on a later calendar day count after it; `maintenance_due` is true when distance or hours reached the interval, null when they did not but a same-day session, a missing measure, an unknown Garmin distance or a partial Garmin list leaves it uncertain, else false; `maintenance_coverage` is `partial` or `known_assignments`.
 
-Evidence: `backend/athlete/equipment.py:_maintenance_uncertain`, `backend/athlete/equipment.py:EquipmentService.maintain`, `backend/athlete/equipment.py:_maintenance_usage`, `backend/athlete/equipment.py:_lifetime_projection`; `tests/test_training_record_features.py:test_garmin_linked_sessions_feed_maintenance_usage`, `tests/test_training_record_features.py:test_truncated_or_stale_garmin_list_makes_session_maintenance_partial`; `tests/test_coach_tool_coverage.py:test_training_records_and_equipment_tools_use_confirmed_local_state`; `tests/test_equipment_post_route.py:test_maintenance_post_delegates_to_equipment_service`.
+Evidence: `backend/athlete/equipment.py:_maintenance_uncertain`, `backend/athlete/equipment.py:EquipmentService.maintain`, `backend/athlete/equipment.py:_maintenance_usage`, `backend/athlete/equipment.py:_lifetime_projection`; `tests/test_training_record_features.py:test_garmin_linked_sessions_feed_maintenance_usage`, `tests/test_training_record_features.py:test_truncated_or_stale_garmin_list_makes_session_maintenance_partial`; `tests/test_equipment_post_route.py:test_maintenance_post_delegates_to_equipment_service`; `tests/test_coach_tool_coverage.py:test_training_records_and_equipment_tools_use_confirmed_local_state`.
 
 ### Requirement: Authoritative local zone edits and undo
 The athlete SHALL be able to read and explicitly edit local zones and thresholds for riding, running and swimming (power, heart rate or pace) through Profil → Zonen & Schwellen, one page per sport. Saves SHALL validate units, three to seven ascending boundaries and the required threshold, preserve provider alternatives and record change history with undo. Confirmed local configuration SHALL remain authoritative across provider refresh and restart.
@@ -443,7 +443,7 @@ The athlete SHALL be able to read and explicitly edit local zones and thresholds
 
 Detailed contract: the payload, response and error contract of `GET /api/zones`, `PUT /api/zones` and `PUT /api/zones/remove` is in docs/api-routes.md.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/activities/zone_settings.py:effective_zone_configuration`
 - `backend/activities/zone_settings.py`
 - `backend/athlete/zones.py:local_configuration`
@@ -533,7 +533,7 @@ Evidence: `public/settings.js::renderZoneOverview`, `public/settings.js::openZon
 
 ### Requirement: Coach body entries
 
-The Coach SHALL record the athlete's weight and body fat as Körper entries through the same entry service as the Körper dialogs, never in the profile (athlete decision, #3640). `save_body_entry` saves one day's value (`kind` `weight` or `body_fat`); `delete_body_entry` removes one. Both run only in a turn started by the athlete's own message, under scope `local_body` and write-gate domain `body`.
+The Coach SHALL record the athlete's weight and body fat as Körper entries through the same entry service as the Körper dialogs, never in the profile (athlete decision, #3640). `save_body_entry` saves one day's value (`kind` `weight` or `body_fat`). It runs only in a turn started by the athlete's own message, under scope `local_body` and write-gate domain `body`.
 
 #### Scenario: A new day's value
 - **WHEN** the athlete states a weight or body fat for a day without an entry
@@ -545,7 +545,7 @@ The Coach SHALL record the athlete's weight and body fat as Körper entries thro
 
 #### Scenario: Skinfolds through the Coach
 - **WHEN** the athlete states a 3-site skinfold measurement of a day or asks to remove one (#3959)
-- **THEN** `save_skinfolds` and `delete_skinfolds` save or remove it through the skinfold service with the dialog's validation, a day's existing measurement changes only with `replace: true` (a delete in `body`), the day's Garmin Connect body composition follows after the turn commits and nothing goes to Wahoo; skinfolds keep no change history, so such a turn has no turn undo.
+- **THEN** `save_skinfolds` saves it through the skinfold service with the dialog's validation, a day's existing measurement changes only with `replace: true` (a delete in `body`), the day's Garmin Connect body composition follows after the turn commits and nothing goes to Wahoo; skinfolds keep no change history, so such a turn has no turn undo.
 
 #### Scenario: Undo
 - **WHEN** the turn is undone
@@ -555,15 +555,15 @@ Evidence: `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService._
 
 ### Requirement: Coach zone changes
 
-The Coach SHALL change Zonen & Schwellen through the same use cases as its routes (#3949): `save_zones` saves zones (`save`) or adopts the LT1 estimate or a step test's LT1 (`adopt_first_threshold`) or an LT2 estimate (`adopt_lt2`); `delete_zones` removes a local configuration by its `training_zones` `key`. Both run only in a turn started by the athlete's own message, under scope `local_zones` and write-gate domain `profile`.
+The Coach SHALL change Zonen & Schwellen through the same use cases as its routes (#3949): `save_zones` saves zones (`save`) or adopts the LT1 estimate or a step test's LT1 (`adopt_first_threshold`) or an LT2 estimate (`adopt_lt2`). It runs only in a turn started by the athlete's own message, under scope `local_zones` and write-gate domain `profile`.
 
 #### Scenario: Zones over MCP (#4525)
 - **WHEN** a `full` MCP credential saves zones or adopts an estimate
-- **THEN** `save_zones` runs as in the Coach, `delete_zones` is not offered, `replace: true` is denied, and a changed configuration whose metric is consented for export says "wird an Intervals.icu übertragen" (`export`).
+- **THEN** `save_zones` runs as in the Coach, `replace: true` is denied, and a changed configuration whose metric is consented for export says "wird an Intervals.icu übertragen" (`export`).
 
 #### Scenario: Ask the Coach to change zones
 - **WHEN** the athlete asks the Coach to save zones, adopt a shown estimate or remove a local configuration
-- **THEN** the Coach calls `save_zones` or `delete_zones` with the values it read, and the change appears in Zonen & Schwellen as a save there would.
+- **THEN** the Coach calls `save_zones` with the values it read, and the change appears in Zonen & Schwellen as a save there would.
 
 #### Scenario: Save or adopt
 - **WHEN** the athlete asks to save zones or to adopt a shown estimate
@@ -573,7 +573,7 @@ The Coach SHALL change Zonen & Schwellen through the same use cases as its route
 - **WHEN** the call would remove a configuration or replace a measured or self-entered value (`replace: true`)
 - **THEN** the write gate needs the athlete's confirmed request to delete in `profile`; without `replace` such a value is refused as in the UI.
 
-Evidence: `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService._execute_zones`, `backend/coach/write_gate.py:_removes_records`, `backend/athlete/zones.py:EXPORT_NOTE`; `tests/test_coach_tool_coverage.py:test_the_coach_saves_and_adopts_zones_like_the_zone_editor`, `tests/test_coach_athlete_record_tools.py:test_the_zone_tools_refuse_without_scope_or_action`, `tests/test_mcp_writes.py:McpWriteTests.test_zones_are_saved_and_tracked_and_a_replace_stays_in_the_app`.
+Evidence: `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService._execute_zones`, `backend/coach/write_gate.py:_removes_records`, `backend/athlete/zones.py:EXPORT_NOTE`, `tests/test_coach_athlete_record_tools.py:test_the_zone_tools_refuse_without_scope_or_action`, `tests/test_mcp_writes.py:McpWriteTests.test_zones_are_saved_and_tracked_and_a_replace_stays_in_the_app`; `tests/test_coach_tool_coverage.py:test_the_coach_saves_and_adopts_zones_like_the_zone_editor`.
 
 ### Requirement: Profile form save contract
 
@@ -622,7 +622,7 @@ Every check-in save that changes the day SHALL record one change of entity `chec
 - **WHEN** a later save, a Coach clear or an illness-pause marker is undone
 - **THEN** the cleared and overwritten fields return, and tags and day status are restored when the recorded state had them; an undo after the day changed again is refused.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/athlete/checkins.py:CheckinService._write`
 - `backend/athlete/checkins.py:CheckinService.add_illness_in_transaction`
 - `backend/athlete/checkins.py:CheckinService.restore_in_transaction`
@@ -644,7 +644,7 @@ Item saves, assignments and maintenance entries SHALL be undoable from the chang
 - **WHEN** an assignment is undone
 - **THEN** the earlier gear returns unless it no longer fits the activity (409 "Die frühere Ausrüstung passt nicht mehr zu dieser Aktivität (archiviert, unvollständig oder andere Sportart)."); undoing a maintenance entry removes it, and bringing one back needs its item (409 "Die Ausrüstung dieser Wartung ist nicht mehr vorhanden.").
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/athlete/equipment_history.py:EquipmentAssignmentHistory.restore_in_transaction`
 - `backend/athlete/equipment_history.py:EquipmentItemHistory.restore_in_transaction`
 - `backend/athlete/equipment_history.py:EquipmentMaintenanceHistory.restore_in_transaction`

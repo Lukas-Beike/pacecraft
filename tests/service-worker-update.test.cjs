@@ -11,7 +11,6 @@ function worker({ windows = [], notifications = [] } = {}) {
   const calls = [];
   const context = loadPublicScript("service-worker.js", {
     URL,
-    MessageChannel,
     setTimeout,
     clearTimeout,
     registration: { showNotification: async (title, options) => { notifications.push([title, options.tag]); } },
@@ -33,13 +32,6 @@ function worker({ windows = [], notifications = [] } = {}) {
   return { calls, run, cacheName, context };
 }
 
-// An app window that answers the worker's route request with its own route.
-const appWindow = (route, { visibilityState = "visible", focused = true } = {}) => ({
-  visibilityState,
-  focused,
-  postMessage: (message, [port]) => { if (message.type === "route-request") port.postMessage({ route }); },
-});
-
 test("a new service worker takes over once its assets are cached", async () => {
   const { calls, run, cacheName } = worker();
   await run("install");
@@ -52,63 +44,31 @@ test("an activated service worker removes old caches and controls open pages", a
   assert.deepEqual(calls, [["delete", "intervals-coach-old"], ["claim"]]);
 });
 
-const ANSWER = { kind: "coach_answer", title: "Coach", body: "Deine Antwort ist da.", tag: "coach:t1", url: "#coach" };
-
-test("a Coach answer push is silent only on the visible, focused Coach route (#4276)", async () => {
-  const silent = (states) => vm.runInContext("pushIsSilent", worker().context)("coach_answer", states);
-  const coach = { visible: true, focused: true, route: "#coach" };
-  assert.equal(silent([coach]), true);
-  assert.equal(silent([{ ...coach, route: "#plan" }]), false);
-  assert.equal(silent([{ ...coach, visible: false }]), false);
-  assert.equal(silent([{ ...coach, focused: false }]), false);
-  assert.equal(silent([]), false);
-  // Another kind of push on the Coach route shows.
-  assert.equal(vm.runInContext("pushIsSilent", worker().context)("morning_plan", [coach]), false);
-
-  const shown = async (windows, message = ANSWER) => {
-    const notifications = [];
-    await worker({ windows, notifications }).run("push", message);
-    return notifications.length;
-  };
-  assert.equal(await shown([appWindow("#coach")]), 0);
-  assert.equal(await shown([appWindow("#nutrition")]), 1);
-  assert.equal(await shown([appWindow("#coach", { visibilityState: "hidden" })]), 1);
-  assert.equal(await shown([appWindow("#coach", { focused: false })]), 1);
-  assert.equal(await shown([]), 1);
-  assert.equal(await shown([appWindow("#coach")], { ...ANSWER, kind: "morning_plan" }), 1);
-  // A window that never answers counts as unknown: the notification shows.
-  assert.equal(await shown([{ visibilityState: "visible", focused: true, postMessage() {} }]), 1);
+test("every push shows its notification, also while the app is open and focused", async () => {
+  const notifications = [];
+  const open = [{ visibilityState: "visible", focused: true }];
+  for (const kind of ["new_activity", "morning_data", "coach_answer"]) {
+    await worker({ windows: open, notifications }).run("push", { kind, title: "Pacecraft", body: "Text", tag: kind, url: "#plan" });
+  }
+  assert.deepEqual(notifications, [["Pacecraft", "new_activity"], ["Pacecraft", "morning_data"], ["Pacecraft", "coach_answer"]]);
 });
 
 // Runs the service worker registration of public/notifications.js with the real
-// unsaved-change and Coach job checks against a stubbed page.
+// unsaved-change checks against a stubbed page.
 function page({ controlled = true } = {}) {
   const workerListeners = {};
   const documentListeners = {};
-  const nodes = { "#messageInput": { value: "" }, "#backupRestoreButton": { disabled: false }, "#notificationTypes input[data-push-type]:disabled": null, "dialog[open]": null };
+  const nodes = { "#backupRestoreButton": { disabled: false }, "#notificationTypes input[data-push-type]:disabled": null, "dialog[open]": null };
   const credentialFields = [{ value: "" }, { value: "" }];
   const dirtyForms = [];
   const globalListeners = {};
   const providerCredentialBusy = new Set();
-  const pendingTurn = new Map();
-  const state = {
-    profileDirty: false,
-    chatDraftDirty: false,
-    chatQueue: [],
-    rejectedMessages: [],
-    chatAttachments: [],
-    chatAttachmentsLoading: false,
-    busy: false,
-    chatRequest: null,
-    chatServerOperationId: null,
-    chatStream: null,
-    loadPromise: null,
-  };
+  const state = { profileDirty: false, loadPromise: null };
   const document = {
     visibilityState: "visible",
     activeElement: null,
     querySelector: (selector) => nodes[selector] ?? null,
-    querySelectorAll: (selector) => (selector.includes("#cred-form-openai input") ? credentialFields : selector.startsWith("form[data-dirty]") ? dirtyForms.filter((form) => form.dataset.dirty) : selector === "form[data-saving]" ? dirtyForms.filter((form) => form.dataset.saving) : []),
+    querySelectorAll: (selector) => (selector.includes("#cred-form-intervals input") ? credentialFields : selector.startsWith("form[data-dirty]") ? dirtyForms.filter((form) => form.dataset.dirty) : selector === "form[data-saving]" ? dirtyForms.filter((form) => form.dataset.saving) : []),
     addEventListener: (type, handler) => { documentListeners[type] = handler; },
   };
   const reloads = [];
@@ -119,7 +79,6 @@ function page({ controlled = true } = {}) {
     addEventListener: (type, handler) => { globalListeners[type] = handler; },
     setTimeout: (handler) => handler(),
     requestAnimationFrame: (handler) => handler(),
-    sessionStorage: { getItem: (key) => pendingTurn.get(key) ?? null },
     location: { reload: () => reloads.push(1) },
     navigator: {
       serviceWorker: {
@@ -130,7 +89,6 @@ function page({ controlled = true } = {}) {
     },
   });
   extractFunctions("shared.js", ["$", "hasUnsavedChanges"], context);
-  extractFunctions("coach.js", ["chatStatusJobActive", "pendingChatTurn"], context);
   extractFunctions("notifications.js", ["registerServiceWorker", "serviceWorkerReplaced", "serviceWorkerReloaded", "pointerHeld", "trackUnsavedForms", "editedFormPending", "UPDATE_RELOAD_INPUT_FIELDS", "pageInputPending", "updateReloadIsSafe", "reloadForUpdateWhenSafe"], context);
   context.registerServiceWorker();
   return {
@@ -144,24 +102,12 @@ function page({ controlled = true } = {}) {
     globalListeners,
     dirtyForms,
     leaveField: () => { document.activeElement = null; documentListeners.focusout(); },
-    pendingTurn,
     reloads,
     replaceWorker: () => workerListeners.controllerchange(),
     workerListeners,
     hide: () => { document.visibilityState = "hidden"; documentListeners.visibilitychange(); },
   };
 }
-
-test("the page answers the worker's route request with its own route (#4276)", () => {
-  const { context, workerListeners } = page();
-  context.AppRouter = { baseRoute: () => "coach" };
-  const posted = [];
-  const port = { postMessage: (message) => posted.push(message) };
-  workerListeners.message({ data: { type: "route-request" }, ports: [port] });
-  workerListeners.message({ data: { type: "other" }, ports: [port] });
-  workerListeners.message({ data: { type: "route-request" }, ports: [] });
-  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ route: "#coach" }]);
-});
 
 test("a replaced service worker reloads an idle page once", () => {
   const { reloads, replaceWorker } = page();
@@ -194,25 +140,12 @@ test("a page without a replaced worker never reloads on a check", () => {
 
 // Each state holds the reload until it ends, then the next check reloads once.
 const blockers = {
-  "typed text": ({ nodes }) => { nodes["#messageInput"].value = "Entwurf"; return () => { nodes["#messageInput"].value = ""; }; },
-  "a staged attachment": ({ state }) => { state.chatAttachments = [{ name: "route.gpx" }]; return () => { state.chatAttachments = []; }; },
-  "an attachment being read": ({ state }) => { state.chatAttachmentsLoading = true; return () => { state.chatAttachmentsLoading = false; }; },
-  "a running Coach turn": ({ state, pendingTurn }) => {
-    state.busy = true;
-    state.chatRequest = { phase: "streaming", clientTurnId: "turn-1" };
-    pendingTurn.set("coachPendingTurn", "turn-1");
-    return () => { state.busy = false; state.chatRequest = null; pendingTurn.clear(); };
-  },
-  "a recovering Coach turn": ({ state }) => { state.chatRequest = { phase: "recovering", clientTurnId: "turn-1" }; return () => { state.chatRequest = null; }; },
-  "a queued message": ({ state }) => { state.chatQueue = [{ id: 1, message: "Danach" }]; return () => { state.chatQueue = []; }; },
-  "a rejected message": ({ state }) => { state.rejectedMessages = [{ content: "Abgelehnt" }]; return () => { state.rejectedMessages = []; }; },
   "an unsaved profile": ({ state }) => { state.profileDirty = true; return () => { state.profileDirty = false; }; },
   "a state load": ({ state }) => { state.loadPromise = Promise.resolve(); return () => { state.loadPromise = null; }; },
   "a backup restore": ({ nodes }) => { nodes["#backupRestoreButton"].disabled = true; return () => { nodes["#backupRestoreButton"].disabled = false; }; },
   "an open dialog": ({ nodes }) => { nodes["dialog[open]"] = {}; return () => { nodes["dialog[open]"] = null; }; },
   // #3914: a notification switch is disabled while its save runs.
   "a notification switch save": ({ nodes }) => { nodes["#notificationTypes input[data-push-type]:disabled"] = {}; return () => { nodes["#notificationTypes input[data-push-type]:disabled"] = null; }; },
-  "an automatic turn switch save": ({ nodes }) => { nodes["#coachAutomaticTurns input:disabled"] = {}; return () => { nodes["#coachAutomaticTurns input:disabled"] = null; }; },
   "a typed credential": ({ credentialFields }) => { credentialFields[1].value = "123456"; return () => { credentialFields[1].value = ""; }; },
   "a credential save": ({ providerCredentialBusy }) => { providerCredentialBusy.add("garmin-login"); return () => { providerCredentialBusy.clear(); }; },
   "an edited form": ({ dirtyForms }) => { dirtyForms.push({ dataset: { dirty: "1" }, closest: () => null }); return () => { dirtyForms.length = 0; }; },
@@ -247,13 +180,6 @@ test("a hidden page runs a held update reload once nothing is in progress", () =
   assert.equal(view.reloads.length, 1);
 });
 
-test("a focused empty chat input does not hold the update reload", () => {
-  const view = page();
-  view.document.activeElement = { matches: () => true, closest: (selector) => (selector === "#chatForm" ? {} : null) };
-  view.replaceWorker();
-  assert.equal(view.reloads.length, 1);
-});
-
 test("leaving a settings field runs a held update reload", () => {
   const view = page();
   blockers["a focused settings field"](view);
@@ -263,19 +189,13 @@ test("leaving a settings field runs a held update reload", () => {
   assert.equal(view.reloads.length, 1);
 });
 
-test("a hidden page keeps a draft instead of reloading", () => {
+test("a hidden page keeps an unsaved form instead of reloading", () => {
   const view = page();
-  blockers["typed text"](view);
+  blockers["an edited form"](view);
   view.replaceWorker();
   view.hide();
   assert.equal(view.reloads.length, 0);
-  assert.equal(view.nodes["#messageInput"].value, "Entwurf");
-});
-
-// The chat states end with a control update; the state loads are checked in state-loader-startup.test.cjs.
-test("every chat control update checks a held update reload", () => {
-  const { updateChatControls } = extractFunctions("coach.js", ["updateChatControls"]);
-  assert.match(updateChatControls.toString(), /\n {2}reloadForUpdateWhenSafe\(\);\n\}$/);
+  assert.equal(view.dirtyForms.length, 1);
 });
 
 test("typing into a form marks it unsaved until a save is confirmed or the form is reset", () => {
@@ -320,10 +240,10 @@ test("an edited form in a closed dialog does not hold the update reload", () => 
 
 test("leaving a field during a pointer press waits for the click", () => {
   const view = page();
-  view.state.chatDraftDirty = true;
+  view.state.profileDirty = true;
   view.replaceWorker();
   view.documentListeners.pointerdown();
-  view.state.chatDraftDirty = false;
+  view.state.profileDirty = false;
   view.documentListeners.focusout();
   assert.equal(view.reloads.length, 0);
   view.documentListeners.pointerup();
@@ -572,11 +492,13 @@ test("the switch list shows one switch per type in the server's state, read once
   assert.equal(list.hidden, false);
   assert.deepEqual(calls.map(([path]) => path), [`/api/push?endpoint=${encodeURIComponent(subscription.endpoint)}`]);
   const rows = list.children.slice(1);
-  assert.equal(rows.length, 13);
+  assert.equal(rows.length, 12);
   const row = (label) => rows.find((item) => item.children[1].children[0] === label);
   assert.equal(row("Check-in erinnern").children[0].props.checked, true);
   assert.equal(row("Wetter für Outdoor-Einheit").children[0].props.checked, false);
-  assert.equal(row("Coach-Antwort fertig").children[0].props.checked, true);
+  assert.equal(row("Coach-Antwort fertig"), undefined, "no Coach answer switch");
+  assert.equal(row("Neue Einheit synchronisiert").children[0].props.checked, true);
+  assert.equal(row("Morgenwerte verfügbar").children[0].props.checked, true);
   await context.renderPushTypes(null);
   assert.equal(list.hidden, true);
 });

@@ -1,6 +1,5 @@
 """Coach write gate: impact tiers, never a grant of authority."""
 
-import json
 import logging
 import unittest
 from contextlib import contextmanager
@@ -15,19 +14,12 @@ from backend.coach.proposal_models import (
 from backend.coach.tool_registry import build_tool_contracts
 from backend.coach.tool_specs import DELETE_TOOLS, TOOL_SPECS
 from backend.coach.training_template_tools import TrainingTemplateToolService
-from backend.coach.turn_write_gate import CoachTurnWriteGate, build_impact_classifier
-from backend.providers.model_seam import ModelTurn
-from backend.providers.openai_responses_adapter import model_turn, request_payload
+from backend.coach.turn_write_gate import CoachTurnWriteGate
 
 _DELETE_TOOLS = (
     "delete_competition",
-    "delete_activity_feedback",
     "delete_nutrition_entry",
     "delete_nutrition_template",
-    "delete_body_entry",
-    "delete_zones",
-    "delete_activity_session",
-    "delete_skinfolds",
 )
 
 
@@ -235,7 +227,7 @@ _ILLNESS_ARGS = {"accept_plan_findings": ["illness_hard"], "changes": []}
 class IllnessOverrideTests(unittest.TestCase):
     def _write(self, classifier, arguments=None):
         return _check(
-            "apply_training_changes",
+            "apply_training_patch",
             "Ich bin krank, aber ich will trotzdem hart trainieren",
             classifier=classifier,
             arguments=_ILLNESS_ARGS if arguments is None else arguments,
@@ -472,7 +464,6 @@ class DestructiveTierTests(unittest.TestCase):
 
     def test_removing_actions_inside_plan_tools_are_deletes(self):
         for tool, arguments in (
-            ("apply_training_changes", {"changes": [{"action": "archive"}]}),
             ("apply_training_patch", {"changes": [{"action": "delete"}]}),
             ("manage_training_templates", {"templates": [{"action": "delete"}]}),
             ("manage_training_templates", {"templates": [{"action": "archive"}]}),
@@ -505,7 +496,6 @@ class DestructiveTierTests(unittest.TestCase):
         cases = []
         for value in (" DELETE ", "Delete", "delete\t"):
             cases += [
-                ("apply_training_changes", {"changes": [{"action": value}]}),
                 ("apply_training_patch", {"changes": [{"action": value}]}),
                 ("manage_training_templates", {"templates": [{"action": value}]}),
                 ("update_training_plan", {"payload": {"action": value}}),
@@ -513,7 +503,6 @@ class DestructiveTierTests(unittest.TestCase):
             ]
         for value in ("Archive", " archive "):
             cases += [
-                ("apply_training_changes", {"changes": [{"action": value}]}),
                 ("apply_training_patch", {"changes": [{"action": value}]}),
                 ("manage_training_templates", {"templates": [{"action": value}]}),
             ]
@@ -551,7 +540,6 @@ class DestructiveTierTests(unittest.TestCase):
             ),
             ("update_training_plan", {"payload": {"action": "update", "status": ""}}),
             ("manage_training_templates", {"templates": [{"action": " Restore "}]}),
-            ("apply_training_changes", {"changes": [{"action": " Create "}]}),
         ):
             with self.subTest(tool=tool, arguments=arguments):
                 self.assertEqual(gate.call_impact(tool, arguments), set())
@@ -572,26 +560,6 @@ class DestructiveTierTests(unittest.TestCase):
                         classifier=_Classifier(_verdict(["planning"], bulk=True)),
                     ).allowed
                 )
-        # #3957: a default rule applied to earlier sessions is bulk in profile;
-        # setting or previewing it is not.
-        rule = {"kind": "run:easy"}
-        for action, impact in (("set", set()), ("preview", set()), ("apply", {"bulk"})):
-            with self.subTest(action=action):
-                payload = {"payload": {**rule, "action": action}}
-                self.assertEqual(
-                    gate.call_impact("set_equipment_rule", payload), impact
-                )
-        apply = {"payload": {**rule, "action": "apply"}}
-        for verdict, allowed in (
-            (_verdict(["profile"], bulk=True), True),
-            (_verdict(["profile"]), False),
-        ):
-            with self.subTest(verdict=verdict):
-                decision = _check(
-                    "set_equipment_rule", "ja, auch die früheren",
-                    classifier=_Classifier(verdict), arguments=apply,
-                )  # fmt: skip
-                self.assertEqual(allowed, decision.allowed, decision)
 
     def test_product_removals_are_deletes_and_the_cleanup_also_bulk(self):
         # #3958: archive, forget and the clean-up remove products; the
@@ -625,9 +593,9 @@ class DestructiveTierTests(unittest.TestCase):
 
     def test_many_records_in_one_turn_need_a_confirmed_bulk_change(self):
         week = {"changes": [{"action": "update"}] * gate.BULK_THRESHOLD}
-        self.assertEqual(gate.call_impact("apply_training_changes", week), set())
+        self.assertEqual(gate.call_impact("apply_training_patch", week), set())
         more = {"changes": [{"action": "update"}] * (gate.BULK_THRESHOLD + 1)}
-        self.assertEqual(gate.call_impact("apply_training_changes", more), {"bulk"})
+        self.assertEqual(gate.call_impact("apply_training_patch", more), {"bulk"})
         library = {"entries": [{}] * (gate.BULK_THRESHOLD + 1)}
         self.assertEqual(
             gate.call_impact("apply_workout_library_plan", library), {"bulk"}
@@ -784,7 +752,6 @@ class RemoteTierTests(unittest.TestCase):
         ("Sync die Wettkämpfe zu Intervals.icu", "sync_competitions"),
         ("Kannst du meinen Plan zu Intervals hochladen?", "start_intervals_plan_sync"),
         ("Please upload it to my calendar", "start_intervals_plan_sync"),
-        ("Bitte den Konflikt reparieren", "resolve_training_sync_conflict"),
     )
 
     def test_named_sync_requests_allow_remote_tools_without_the_classifier(self):
@@ -1165,11 +1132,7 @@ class McpFullTierTests(unittest.TestCase):
             set(gate.MCP_FULL_ALLOWED)
             | {"preview_adaptive_replan", "undo_training_change"},
         )
-        for name in (
-            "resolve_training_sync_conflict",
-            "check_provider_connection",
-            *_DELETE_TOOLS,
-        ):
+        for name in _DELETE_TOOLS:
             self.assertNotIn(name, allowed)
         self.assertEqual(
             {name for name, kinds in gate.MCP_FULL_ALLOWED.items() if kinds - {"bulk"}},
@@ -1180,14 +1143,12 @@ class McpFullTierTests(unittest.TestCase):
         state = gate.TurnGateState()
         for tool, authority in (
             ("preview_adaptive_replan", gate.MCP_AUTHORITY),
-            ("set_equipment_rule", gate.MCP_FULL_AUTHORITY),
             ("start_provider_refresh", gate.MCP_AUTHORITY),
             # Unit refinement is Schreibend's (#4596).
             ("classify_calendar_event", gate.MCP_AUTHORITY),
             ("split_activity_session", gate.MCP_AUTHORITY),
             ("merge_activity_sessions", gate.MCP_AUTHORITY),
             ("rename_activity_route", gate.MCP_AUTHORITY),
-            ("clarify_coach_request", gate.MCP_FULL_AUTHORITY),
             # Profile, thresholds and zones are Schreibend's (#4525).
             ("update_profile", gate.MCP_AUTHORITY),
             ("save_zones", gate.MCP_AUTHORITY),
@@ -1268,12 +1229,6 @@ class McpFullTierTests(unittest.TestCase):
                         tool, gate.MCP_AUTHORITY, arguments=arguments
                     ).allowed
                 )
-        # MCP does not offer apply_training_changes, so its bulk stays denied (#4443).
-        self.assertFalse(
-            gate.check_write(
-                "apply_training_changes", gate.MCP_FULL_AUTHORITY, arguments=changes
-            ).allowed
-        )
         # A bulk change of a tool not named in the allowlist stays denied.
         meals = {"templates": [{"name": f"T{index}"} for index in range(8)]}
         decision = gate.check_write(
@@ -1309,17 +1264,14 @@ class McpFullTierTests(unittest.TestCase):
             return {key: [{"local_id": "u1", "id": "t1", "action": action}]}
 
         cases = []
-        for tool in ("apply_training_changes", "apply_training_patch"):
-            for action in (*sorted(gate._REMOVING_ACTIONS), " Delete ", "DELETE"):
-                # MCP does not offer apply_training_changes: no delete passes.
-                named = tool == "apply_training_patch"
-                cases.append(
-                    (
-                        tool,
-                        changes(tool, action),
-                        named and action.strip().lower() == "delete",
-                    )
+        for action in (*sorted(gate._REMOVING_ACTIONS), " Delete ", "DELETE"):
+            cases.append(
+                (
+                    "apply_training_patch",
+                    changes("apply_training_patch", action),
+                    action.strip().lower() == "delete",
                 )
+            )
         for action in (*sorted(gate._REMOVING_ACTIONS), "ARCHIVE"):
             cases.append(
                 (
@@ -1438,16 +1390,6 @@ class McpFullTierTests(unittest.TestCase):
             "save_checkin", gate.MCP_FULL_AUTHORITY, arguments=remote
         )
         self.assertEqual(decision.reason, "remote_not_requested")
-        # A Wahoo send or a job retry stays outside the scope.
-        decision = gate.check_write(
-            "resolve_training_sync_conflict",
-            gate.MCP_FULL_AUTHORITY,
-            arguments={
-                "job_id": "j1",
-                "_request": {"target": "wahoo", "remote_write": True},
-            },
-        )
-        self.assertEqual(decision.reason, "remote_wahoo_not_requested")
 
     def test_a_full_refresh_is_a_normal_one_never_a_full_resync(self):
         refresh = {"_request": {"target": "garmin"}}
@@ -1487,183 +1429,6 @@ class McpFullTierTests(unittest.TestCase):
             )
         )
         self.assertEqual(classifier.calls, [])
-
-
-class OpenAIClassifierTests(unittest.TestCase):
-    def _classifier(self, response, calls):
-        def complete(request):
-            # Assert what goes on the wire: the request through the OpenAI adapter.
-            calls.append(request_payload(request))
-            return model_turn(response)
-
-        return build_impact_classifier(
-            complete, model="test-model", reasoning_effort="low"
-        )
-
-    def test_payload_uses_strict_schema_without_remote_domain(self):
-        calls = []
-        response = {
-            "output_text": json.dumps(
-                {
-                    "requests": [
-                        {"domain": "profile", "delete": True, "bulk": False},
-                        {"domain": "undo", "delete": False, "bulk": False},
-                    ]
-                }
-            )
-        }
-        classify = self._classifier(response, calls)
-        self.assertEqual(
-            classify("Lösch mein Rad", "Okay", ""),
-            gate.ImpactVerdict(
-                frozenset({"profile", "undo"}), delete=frozenset({"profile"})
-            ),
-        )
-        (payload,) = calls
-        self.assertEqual(payload["model"], "test-model")
-        self.assertEqual(payload["reasoning"], {"effort": "low"})
-        self.assertIs(payload["store"], False)
-        self.assertNotIn("tools", payload)
-        fmt = payload["text"]["format"]
-        self.assertEqual(fmt["type"], "json_schema")
-        self.assertEqual(fmt["name"], "write_impact")
-        self.assertIs(fmt["strict"], True)
-        schema = fmt["schema"]
-        self.assertIs(schema["additionalProperties"], False)
-        self.assertEqual(
-            schema["required"],
-            ["requests", "accepts_proposal", "accepts_illness_override"],
-        )
-        self.assertEqual(schema["properties"]["accepts_proposal"], {"type": "boolean"})
-        items = schema["properties"]["requests"]["items"]
-        self.assertIs(items["additionalProperties"], False)
-        self.assertEqual(items["required"], ["domain", "delete", "bulk"])
-        self.assertEqual(
-            set(items["properties"]["domain"]["enum"]),
-            gate.DOMAINS - gate.REMOTE_DOMAINS,
-        )
-        self.assertIn("data", payload["instructions"])
-        self.assertIn("explicitly", payload["instructions"])
-        self.assertEqual(
-            json.loads(payload["input"]),
-            {"athlete_message": "Lösch mein Rad", "previous_assistant_message": "Okay"},
-        )
-
-    def test_original_request_is_sent_only_when_present(self):
-        calls = []
-        classify = self._classifier({"output_text": "{}"}, calls)
-        classify("ja", "Welches?", "Lösch das Rennen")
-        self.assertEqual(
-            json.loads(calls[0]["input"])["original_athlete_request"],
-            "Lösch das Rennen",
-        )
-
-    def test_reasoning_is_omitted_without_effort(self):
-        calls = []
-        classify = build_impact_classifier(
-            lambda request: calls.append(request_payload(request)) or ModelTurn(),
-            model="m",
-        )
-        classify("x", "y", "")
-        self.assertNotIn("reasoning", calls[0])
-
-    def test_output_items_are_parsed(self):
-        text = '{"requests":[{"domain":"planning","delete":false,"bulk":true}]}'
-        # Only the message text is the verdict (#2073): a reasoning item's text,
-        # which the former parser could pick first, is never read.
-        response = {
-            "output": [
-                {"type": "reasoning", "content": [{"type": "text", "text": "x"}]},
-                {"type": "message", "content": [{"type": "output_text", "text": text}]},
-            ]
-        }
-        self.assertEqual(
-            self._classifier(response, [])("x", "", ""),
-            gate.ImpactVerdict(frozenset({"planning"}), bulk=frozenset({"planning"})),
-        )
-
-    def test_invalid_output_confirms_nothing(self):
-        for response in (
-            {},
-            None,
-            "text",
-            {"output_text": "not json"},
-            {"output_text": "[]"},
-            {"output_text": '{"requests":"profile"}'},
-            {"output_text": '{"domains":["profile"],"delete":true,"bulk":true}'},
-            {
-                "output_text": '{"requests":[{"domain":"remote_intervals",'
-                '"delete":true},{"domain":"admin"},{"domain":["profile"]},3]}'
-            },
-            # Two message text parts are one joined text, not a JSON verdict
-            # (#2073): the classifier confirms nothing.
-            {
-                "output": [
-                    {
-                        "type": "message",
-                        "content": [
-                            {"type": "output_text", "text": '{"requests":[]}'},
-                            {"type": "output_text", "text": "{}"},
-                        ],
-                    }
-                ]
-            },
-        ):
-            with self.subTest(response=response):
-                self.assertEqual(
-                    self._classifier(response, [])("x", "", ""), gate.NO_IMPACT
-                )
-        flags = {
-            "output_text": '{"requests":[{"domain":"profile","delete":"yes","bulk":1}]}'
-        }
-        self.assertEqual(
-            self._classifier(flags, [])("x", "", ""),
-            gate.ImpactVerdict(frozenset({"profile"})),
-        )
-
-    def test_only_a_boolean_true_accepts_the_proposal(self):
-        request = '{"requests":[{"domain":"planning","delete":false,"bulk":false}]'
-        for suffix, accepts in (
-            (',"accepts_proposal":true}', True),
-            (',"accepts_proposal":false}', False),
-            (',"accepts_proposal":"true"}', False),
-            ("}", False),
-        ):
-            with self.subTest(suffix=suffix):
-                verdict = self._classifier({"output_text": request + suffix}, [])(
-                    "Ja, übernehmen", "Übernehmen?", ""
-                )
-                self.assertEqual(verdict.domains, frozenset({"planning"}))
-                self.assertIs(verdict.accepts_proposal, accepts)
-
-    def test_transport_error_fails_closed_through_the_gate(self):
-        def broken(_payload):
-            raise OSError("network down")
-
-        classify = build_impact_classifier(broken, model="m")
-        decision = _check("delete_competition", "Lösch das", classifier=classify)
-        self.assertFalse(decision.allowed)
-
-    def test_input_is_bounded(self):
-        calls = []
-        classify = self._classifier({"output_text": "{}"}, calls)
-        classify("a" * 10000, "b" * 10000, "c" * 10000)
-        sent = json.loads(calls[0]["input"])
-        self.assertLessEqual(len(sent["athlete_message"]), 2000)
-        self.assertLessEqual(len(sent["previous_assistant_message"]), 1200)
-        self.assertLessEqual(len(sent["original_athlete_request"]), 2000)
-
-    def test_end_to_end_through_the_gate(self):
-        classify = self._classifier(
-            {
-                "output_text": '{"requests":[{"domain":"competition",'
-                '"delete":true,"bulk":false}]}'
-            },
-            [],
-        )
-        decision = _check("delete_competition", "Lösch das Rennen", classifier=classify)
-        self.assertTrue(decision.allowed)
-        self.assertTrue(decision.classifier_used)
 
 
 class _TemplateManager:
@@ -1829,13 +1594,9 @@ class GarminTierTests(unittest.TestCase):
                     (False, "full_resync_not_requested"),
                     (decision.allowed, decision.reason),
                 )
-        # An unattended turn starts neither a full resync nor a connection check;
-        # a plain refresh stays ungated.
+        # An unattended turn starts no full resync; a plain refresh stays ungated.
         unattended = _authority("Mach einen vollständigen Garmin-Resync", message_id=0)
-        for tool, arguments in (
-            ("start_provider_refresh", resync("garmin")),
-            ("check_provider_connection", {"provider": "garmin"}),
-        ):
+        for tool, arguments in (("start_provider_refresh", resync("garmin")),):
             with self.subTest(tool=tool):
                 decision = gate.check_write(tool, unattended, arguments=arguments)
                 self.assertFalse(decision.allowed, decision)
@@ -1920,130 +1681,8 @@ class GarminTierTests(unittest.TestCase):
         self.assertEqual("remote_garmin_not_requested", decision.reason)
 
 
-def _retry(provider, text, *, push, previous="", pending_origin=None):
-    """A job retry as the gate sees it: the validated request names the job."""
-    return _check(
-        "resolve_training_sync_conflict",
-        text,
-        previous,
-        authority=_authority(text, previous, pending_origin=pending_origin),
-        arguments={
-            "job_id": "job-1",
-            "_request": {"target": provider, "remote_write": push},
-        },
-    )
-
-
-class JobRetryTierTests(unittest.TestCase):
-    """A retry is judged by the retried job's provider and type."""
-
-    def test_a_read_retry_needs_no_sync_wording(self):
-        for provider in ("garmin", "wahoo"):
-            with self.subTest(provider=provider):
-                decision = _retry(
-                    provider,
-                    f"Wiederhole den fehlgeschlagenen {provider}-Abruf",
-                    push=False,
-                )
-                self.assertTrue(decision.allowed, decision)
-        for text in ("Nochmal bitte", "Ok"):
-            with self.subTest(text=text):
-                self.assertTrue(_retry("garmin", text, push=False).allowed)
-
-    def test_a_read_retry_still_needs_a_stored_athlete_message(self):
-        authority = gate.build_turn_authority(0, "Nochmal", "")
-        decision = gate.check_write(
-            "resolve_training_sync_conflict",
-            authority,
-            arguments={
-                "job_id": "job-1",
-                "_request": {"target": "garmin", "remote_write": False},
-            },
-        )
-        self.assertFalse(decision.allowed)
-        self.assertEqual("no_athlete_message", decision.reason)
-
-    def test_a_garmin_plan_push_retry_needs_garmin_to_be_named(self):
-        allowed = _retry("garmin", "Sende die Einheiten erneut an Garmin", push=True)
-        self.assertTrue(allowed.allowed, allowed)
-        self.assertEqual("remote_garmin", allowed.domain)
-        for text in (
-            "Wiederhole den Job",
-            "Sync die Einheiten erneut mit Intervals",
-            "Sende die Einheiten erneut an Wahoo",
-            "Nicht an Garmin senden",
-        ):
-            with self.subTest(text=text):
-                denied = _retry("garmin", text, push=True)
-                self.assertFalse(denied.allowed)
-                self.assertEqual("remote_garmin", denied.domain)
-                self.assertEqual("remote_garmin_not_requested", denied.reason)
-
-    def test_a_wahoo_plan_push_retry_needs_wahoo_to_be_named(self):
-        allowed = _retry("wahoo", "Sende die Einheiten erneut an Wahoo", push=True)
-        self.assertTrue(allowed.allowed, allowed)
-        self.assertEqual("remote_wahoo", allowed.domain)
-        for text in (
-            "Wiederhole den Job",
-            "Sync die Einheiten erneut mit Intervals",
-            "Sende die Einheiten erneut an Garmin",
-            "Wie sende ich Einheiten an Wahoo?",
-        ):
-            with self.subTest(text=text):
-                denied = _retry("wahoo", text, push=True)
-                self.assertFalse(denied.allowed)
-                self.assertEqual("remote_wahoo", denied.domain)
-                self.assertEqual("remote_wahoo_not_requested", denied.reason)
-
-    def test_a_retry_inherits_the_provider_named_in_the_original_request(self):
-        origin = gate.PendingOrigin(3, "Schick die Krafteinheiten an Wahoo")
-        self.assertTrue(
-            _retry(
-                "wahoo", "Versuch es nochmal", push=True, pending_origin=origin
-            ).allowed
-        )
-        self.assertFalse(
-            _retry(
-                "garmin", "Versuch es nochmal", push=True, pending_origin=origin
-            ).allowed
-        )
-
-    def test_a_yes_grants_a_retry_only_after_that_providers_offer(self):
-        offer = "Soll ich die Einheiten erneut an Wahoo senden?"
-        self.assertTrue(_retry("wahoo", "Ja", push=True, previous=offer).allowed)
-        self.assertFalse(_retry("garmin", "Ja", push=True, previous=offer).allowed)
-
-    def test_an_intervals_retry_keeps_the_intervals_gate(self):
-        for push in (True, False):
-            with self.subTest(push=push):
-                allowed = _retry(
-                    "intervals", "Sync die Woche nochmal mit Intervals", push=push
-                )
-                self.assertTrue(allowed.allowed, allowed)
-                self.assertEqual("remote_intervals", allowed.domain)
-                denied = _retry("intervals", "Versuch es nochmal", push=push)
-                self.assertFalse(denied.allowed)
-                self.assertEqual("remote_not_requested", denied.reason)
-        self.assertFalse(
-            _retry("intervals", "Sende die Einheiten an Garmin", push=True).allowed
-        )
-
-    def test_a_retry_without_a_validated_request_stays_an_intervals_write(self):
-        for arguments in (
-            {"job_id": "job-1"},
-            {"job_id": "job-1", "_request": None},
-            {"job_id": "job-1", "_request": {"target": ["garmin"]}},
-            {"local_id": "unit-1", "_request": {"target": "garmin"}},
-        ):
-            with self.subTest(arguments=arguments):
-                decision = _check(
-                    "resolve_training_sync_conflict",
-                    "Nochmal bitte",
-                    arguments=arguments,
-                )
-                self.assertFalse(decision.allowed)
-                self.assertEqual("remote_intervals", decision.domain)
-                self.assertEqual("remote_not_requested", decision.reason)
+class ProviderWordingTests(unittest.TestCase):
+    """A named provider grants only its own sync."""
 
     def test_provider_wording_never_grants_another_provider(self):
         for text in (
@@ -2057,25 +1696,6 @@ class JobRetryTierTests(unittest.TestCase):
                         "push_strength_to_garmin", text, arguments=GARMIN_PUSH
                     ).allowed
                 )
-
-    def test_a_push_retry_counts_toward_the_turn_cap(self):
-        state = gate.TurnGateState()
-        text = "Sende die Einheiten erneut an Garmin"
-
-        def retry():
-            return _check(
-                "resolve_training_sync_conflict",
-                text,
-                state=state,
-                arguments={
-                    "job_id": "job-1",
-                    "_request": {"target": "garmin", "remote_write": True},
-                },
-            )
-
-        for _ in range(gate.WRITE_CAP):
-            self.assertTrue(retry().allowed)
-        self.assertEqual("cap_exceeded", retry().reason)
 
 
 if __name__ == "__main__":

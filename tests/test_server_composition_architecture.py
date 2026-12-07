@@ -10,12 +10,8 @@ try:
     from .architecture_analysis import (
         request_handler_definition as _request_handler_definition,
     )
-    from .architecture_analysis import (
-        top_level_implementations as _top_level_implementations,
-    )
     from .architecture_registry import (
         BACKEND_ROOT,
-        REPOSITORY_ROOT,
         SERVER_COMPOSITION_CONTROL_FLOW,
         SERVER_PATH,
     )
@@ -26,44 +22,14 @@ except ImportError:
     from architecture_analysis import (
         request_handler_definition as _request_handler_definition,
     )
-    from architecture_analysis import (
-        top_level_implementations as _top_level_implementations,
-    )
     from architecture_registry import (
         BACKEND_ROOT,
-        REPOSITORY_ROOT,
         SERVER_COMPOSITION_CONTROL_FLOW,
         SERVER_PATH,
     )
 
 
 class ServerCompositionArchitectureTests(unittest.TestCase):
-    def test_chat_history_http_projection_uses_coach_history_owner(self) -> None:
-        source = (BACKEND_ROOT / "http_api" / "chat_page.py").read_text(
-            encoding="utf-8"
-        )
-        tree = ast.parse(source)
-        service = next(
-            node
-            for node in tree.body
-            if isinstance(node, ast.ClassDef) and node.name == "ChatHistoryPageService"
-        )
-        self.assertFalse(
-            any(
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "execute"
-                for node in ast.walk(service)
-            )
-        )
-        self.assertTrue(
-            any(
-                isinstance(node, ast.Call)
-                and ast.unparse(node.func) == "self._conversation_history.page"
-                for node in ast.walk(service)
-            )
-        )
-
     def test_request_handler_response_methods_only_delegate_socket_writes(self) -> None:
         _parse(SERVER_PATH)
         handler = _request_handler_definition()
@@ -116,12 +82,6 @@ class ServerCompositionArchitectureTests(unittest.TestCase):
         positions.append(source.rindex(ordered_calls[-1]))
         self.assertEqual(positions, sorted(positions))
 
-    def test_chat_turn_has_no_server_adapter(self) -> None:
-        implementations = _top_level_implementations(_parse(SERVER_PATH))
-        self.assertNotIn("chat_with_coach", implementations)
-        self.assertNotIn("coach_chat_turn_service", implementations)
-        self.assertIn("COACH_TURNS", implementations)
-
     def test_training_plan_scope_prefix_is_owned_by_coach_authorization(self) -> None:
         server_tree = _parse(SERVER_PATH)
         self.assertFalse(
@@ -147,24 +107,6 @@ class ServerCompositionArchitectureTests(unittest.TestCase):
             source = (BACKEND_ROOT / "coach" / module_name).read_text(encoding="utf-8")
             self.assertIn("TRAINING_PLAN_SCOPE_PREFIX", source)
             self.assertNotIn("training_plan_scope_prefix", source)
-
-    def test_coach_tool_round_limit_is_owned_by_its_execution_service(self) -> None:
-        server_tree = _parse(SERVER_PATH)
-        self.assertFalse(
-            any(
-                isinstance(node, ast.Assign)
-                and any(
-                    isinstance(target, ast.Name)
-                    and target.id == "COACH_TOOL_MAX_ROUNDS"
-                    for target in node.targets
-                )
-                for node in server_tree.body
-            )
-        )
-        round_service = (BACKEND_ROOT / "coach" / "structured_tool_round.py").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("COACH_TOOL_MAX_ROUNDS = 12", round_service)
 
     def test_morning_battery_source_uses_backend_garmin_reader_instance(self) -> None:
         tree = _parse(SERVER_PATH)
@@ -693,32 +635,6 @@ class ServerCompositionArchitectureTests(unittest.TestCase):
             and node.func.attr in forbidden_calls
         ]
         self.assertEqual([], violations)
-
-    def test_browser_fixture_does_not_patch_removed_response_functions(self) -> None:
-        fixture = REPOSITORY_ROOT / "e2e" / "fixture_runtime.py"
-        removed = {
-            "responses_request",
-            "responses_background_request",
-            "responses_stream_request",
-        }
-        tree = _parse(fixture)
-        patched = [
-            target.attr
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Assign)
-            for target in node.targets
-            if isinstance(target, ast.Attribute)
-            and ast.unparse(target.value) == "server"
-        ] + [
-            keyword.arg
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and ast.unparse(node.func) == "replace"
-            and ast.unparse(node.args[0]) == "server.APP.coach_conversation"
-            for keyword in node.keywords
-        ]
-        self.assertTrue(removed.isdisjoint(patched))
-        self.assertIn("response_transport", patched)
 
     def test_request_handler_does_not_reintroduce_state_event_orchestration(
         self,

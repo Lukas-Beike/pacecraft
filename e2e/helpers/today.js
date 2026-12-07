@@ -20,4 +20,11 @@ function todayIn(timeZone) {
   return pinned || new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date());
 }
 
-module.exports = { ...base, test, todayIn };
+// The day the app shows: today in the profile's time zone. UTC is a day behind it for the first hours
+// after the athlete's midnight, so a spec that names the app's today takes it from here (#4775).
+async function appToday(request) {
+  const timeZone = (await (await request.get("/api/bootstrap")).json()).profile?.timezone || undefined;
+  return todayIn(timeZone);
+}
+
+module.exports = { ...base, test, todayIn, appToday };

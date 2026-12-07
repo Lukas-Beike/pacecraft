@@ -9,14 +9,16 @@ from typing import Any
 
 from backend.canonical.labels import provider_name
 from backend.canonical.vocabulary import ProviderId
-from backend.coach.authorization import TRAINING_PLAN_SCOPE_PREFIX, require_coach_scope
-from backend.coach.dialogue import validate_request
+from backend.coach.authorization import (
+    TRAINING_PLAN_SCOPE_PREFIX,
+    require_coach_scope,
+    validate_request,
+)
 from backend.coach.dialogue_plan_scope import CoachDialoguePlanScopeService
 from backend.db import coach_store, planning_store
 from backend.db.manager import DatabaseManager
 from backend.errors import AppError
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
-from backend.sync.queue import SyncJobQueueService
 
 OBJECT_SCOPE_TABLES = {
     "planned_unit": ("planned_units", "local_id"),
@@ -80,12 +82,10 @@ class CoachDialogueActionService:
     def __init__(
         self,
         database_manager: DatabaseManager,
-        sync_jobs: Callable[[], SyncJobQueueService],
         plan_scope: CoachDialoguePlanScopeService,
         today: Callable[[], date],
     ) -> None:
         self._database_manager = database_manager
-        self._sync_jobs = sync_jobs
         self._plan_scope = plan_scope
         self._today = today
         self._broad_scopes = broad_scope_tokens()
@@ -130,11 +130,8 @@ class CoachDialogueActionService:
         scope = set(request["scope"])
         if name in {"delete_nutrition_template", "log_nutrition_template"}:
             scope.add("nutrition_template:" + str(arguments.get("id") or ""))
-        retry_job = self._retry_job(name, arguments, target)
-        remote_write, refresh = self._retry_metadata(name, arguments, retry_job)
-        self._validate_target(
-            request, target, scope, remote_write, refresh, name, retry_job
-        )
+        remote_write, refresh = self._remote_metadata(name, arguments)
+        self._validate_target(request, target, scope, remote_write, refresh, name)
         self._validate_objects(name, arguments, scope)
         action = {
             "intent": "remote_sync" if remote_write or refresh else "local_action",
@@ -149,49 +146,17 @@ class CoachDialogueActionService:
         self._apply_operation_scope(name, arguments, action)
         return action
 
-    def _retry_job(
-        self, name: str, arguments: dict[str, Any], target: str
-    ) -> dict[str, Any] | None:
-        """Return the job a retry names; its provider and type decide the scope."""
-        if name != "resolve_training_sync_conflict" or not arguments.get("job_id"):
-            return None
-        if arguments.get("local_id"):
-            raise AppError(
-                400,
-                "Wähle entweder einen lokalen Konflikt oder einen Synchronisationsjob.",
-                reason="tool_arguments_invalid",
-            )
-        retry_job = self._sync_jobs().state(str(arguments["job_id"]))
-        if target != retry_job["provider"]:
-            raise AppError(
-                403,
-                f"Die Wiederholung benötigt das Ziel {provider_name(retry_job['provider'])} des ursprünglichen Jobs.",
-                reason="request_target",
-            )
-        return retry_job
-
     @staticmethod
-    def _retry_metadata(
-        name: str, arguments: dict[str, Any], retry_job: dict[str, Any] | None
-    ) -> tuple[bool, bool]:
-        retry_push = bool(
-            retry_job and retry_job["type"] in {"plan_push", "competition_push"}
+    def _remote_metadata(name: str, arguments: dict[str, Any]) -> tuple[bool, bool]:
+        remote_write = name in {
+            "start_intervals_plan_sync",
+            "push_strength_to_garmin",
+            "sync_competitions",
+        } or (
+            name == "apply_adaptive_replan"
+            and bool(arguments.get("sync_illness_to_intervals"))
         )
-        remote_write = (
-            name
-            in {
-                "start_intervals_plan_sync",
-                "push_strength_to_garmin",
-                "sync_competitions",
-            }
-            or (
-                name == "apply_adaptive_replan"
-                and bool(arguments.get("sync_illness_to_intervals"))
-            )
-            or retry_push
-        )
-        refresh = bool(retry_job and not retry_push) or name == "start_provider_refresh"
-        return remote_write, refresh
+        return remote_write, name == "start_provider_refresh"
 
     def _validate_target(
         self,
@@ -201,14 +166,10 @@ class CoachDialogueActionService:
         remote_write: bool,
         refresh: bool,
         name: str = "",
-        retry_job: dict[str, Any] | None = None,
     ) -> None:
-        # Each remote write names its own provider and that provider's sync
-        # scope; a retry takes both from the job it retries.
+        # Each remote write names its own provider and that provider's sync scope.
         provider = str(ProviderId.INTERVALS)
-        if retry_job:
-            provider = str(retry_job["provider"])
-        elif name == "push_strength_to_garmin":
+        if name == "push_strength_to_garmin":
             provider = str(ProviderId.GARMIN)
         sync_scope = f"{provider}_sync"
         if remote_write and (
@@ -347,7 +308,6 @@ class CoachDialogueActionService:
     ) -> None:
         if name in {
             "apply_training_patch",
-            "apply_training_changes",
             "replace_training_plan",
             "stage_training_plan",
             "commit_training_plan",

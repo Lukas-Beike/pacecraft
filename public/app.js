@@ -33,15 +33,14 @@ document.querySelector(".skip-link")?.addEventListener("click", (event) => {
   document.querySelector("#main")?.focus();
 });
 
-// Alt+1 to Alt+5 open the main views in navigation order (#2812): never while typing or behind a dialog or menu;
+// Alt+1 to Alt+4 open the main views in navigation order (#2812): never while typing or behind a dialog or menu;
 // Ctrl+Alt (AltGr) types characters, so it is left alone.
 document.addEventListener("keydown", (event) => {
-  const position = /^Digit([1-5])$/.exec(event.code)?.[1];
+  const position = /^Digit([1-4])$/.exec(event.code)?.[1];
   if (!position || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return;
   if (event.target?.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open], [role='menu']:popover-open")) return;
   const link = document.querySelectorAll(".desktop-nav .nav-item")[Number(position) - 1];
-  // While the in-app Coach is off its hidden tab keeps Alt+1, which then does nothing (#4404).
-  if (!link || (link.dataset.route === "coach" && document.documentElement.classList.contains("coach-off"))) return;
+  if (!link) return;
   event.preventDefault();
   link.click();
 });
@@ -61,7 +60,6 @@ document.querySelectorAll("dialog").forEach((dialog) => dialog.addEventListener(
 $("#loginForm").addEventListener("submit", login);
 $("#loginPasswordToggle").addEventListener("click", toggleLoginPassword);
 installLoginDialogGuards();
-setupCoachEvents();
 $("#appearanceSelect").addEventListener("change", (event) => {
   const appearance = applyAppearance(event.target.value);
   try { localStorage.setItem(APPEARANCE_KEY, appearance); } catch { }
@@ -117,13 +115,6 @@ $("#profileForm").addEventListener("invalid", (event) => {
   const editor = event.target.closest?.(".zone-editor[hidden]");
   if (editor) editor.hidden = false;
 }, true);
-// Each task heading's "i" says when its model is used (#2744).
-for (const button of document.querySelectorAll("[data-model-info]")) bindAnalysisPopover(button, document.getElementById(button.getAttribute("popovertarget")));
-for (const [task, label] of [["conversation", "Gespräch"], ["planning", "Planen & Analysieren"], ["nutrition", "Ernährung"]]) {
-  $(taskSelectId(task, "Model")).addEventListener("change", (event) => saveSelectSetting(event, "model", "model", label));
-  $(taskSelectId(task, "ThinkingLevel")).addEventListener("change", (event) => saveSelectSetting(event, "thinking-level", "thinking_level", `${label}: Denktiefe`));
-}
-$("#serviceTierSelect").addEventListener("change", (event) => saveSelectSetting(event, "service-tier", "service_tier", "Geschwindigkeit"));
 $("#zoneSettings").addEventListener("toggle", (event) => { if (event.currentTarget.open) void loadZones(); });
 $("#zoneEnvironment").addEventListener("change", renderZoneEditor);
 // The offers are cards on narrow screens and rows of one card from 1100 px (#4135).
@@ -150,37 +141,23 @@ $("#gpsTracksToggle").addEventListener("change", saveGpsTracks);
 $("#gpsTracksDeleteButton").addEventListener("click", deleteGpsTracks);
 $("#notificationEnableButton").addEventListener("click", enableNotifications);
 $("#notificationTypes").addEventListener("change", savePushType);
-$("#coachAutomaticTurns").addEventListener("change", saveAutomaticTurn);
 $("#backupDownloadButton").addEventListener("click", () => { downloadDatabaseBackup().catch((error) => toast(error.message, true)); });
 $("#backupRestoreButton").addEventListener("click", restoreDatabaseBackup);
 $("#backupFileInput").addEventListener("change", restoreDatabaseBackup);
 $("#logoutButton").addEventListener("click", logout);
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") {
-    savePwaActivity();
-    saveStateSnapshot();
-    stopChatStatusPoll();
-  } else {
-    checkPwaReturn();
-    // One check on return catches a Coach job started while this tab was hidden.
-    scheduleChatStatusPoll(0);
-    scheduleMobileViewportLayout();
-  }
+  if (document.visibilityState === "hidden") saveStateSnapshot();
+  else scheduleMobileViewportLayout();
   handleSyncVisibility();
 });
-document.addEventListener("pointerdown", handlePwaInteraction, { passive: true });
-document.addEventListener("focusin", scheduleMobileViewportLayout);
-document.addEventListener("focusout", scheduleMobileViewportLayout);
 globalThis.addEventListener("resize", scheduleMobileViewportLayout, { passive: true });
 globalThis.addEventListener("orientationchange", scheduleMobileViewportLayout, { passive: true });
 globalThis.addEventListener("pageshow", () => {
   connectStateEvents();
   scheduleMobileViewportLayout();
-  if (state.chatInitialScrollPending && AppRouter.baseRoute() === "coach") scrollChatToLatest();
 }, { passive: true });
 globalThis.visualViewport?.addEventListener("resize", scheduleMobileViewportLayout, { passive: true });
 globalThis.visualViewport?.addEventListener("scroll", scheduleMobileViewportLayout, { passive: true });
-globalThis.addEventListener("pagehide", savePwaActivity);
 globalThis.addEventListener("pagehide", saveStateSnapshot);
 globalThis.addEventListener("pagehide", disconnectStateEvents);
 globalThis.addEventListener("beforeunload", (event) => {

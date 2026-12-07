@@ -1635,7 +1635,7 @@ Not mapped: it carries no canonical fields; the response body is returned as byt
 
 ### `fit_file.py`
 
-Status: Live. Hardened stdlib FIT decoder used by `fit_activity_detail_mapping.py` (`fit_messages`, `fit_field`) and by `backend/coach/attachments.py` (uploaded FIT files; the session message 18 entries below belong to that use, not to detail mapping).
+Status: Live. Hardened stdlib FIT decoder used by `fit_activity_detail_mapping.py` (`fit_messages`, `fit_field`) (the session message 18 entries below are registered but not read by it).
 Inputs: raw FIT bytes. Returns `(global message number, {field number: value})` per data message.
 Evidence: documented only (FIT SDK profile; `tests/test_fit_file.py`).
 
@@ -1696,7 +1696,7 @@ Fields the detail mapper reads (global message number, field number, scale regis
 | set (225) | 7 | category | raw array of uint16 | exercise_category enum | `exercise_category` |
 | set (225) | 11 | wkt_step_index | raw | | `workout_step_index` (AND 0x0FFF) |
 
-Also registered but not read by the detail mapper (used for uploaded files by `backend/coach/attachments.py`): the session message (18) fields 2, 7, 8, 9, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 34, 35, 36, 124, 125 with the scales listed in `_FIT_FIELD_SCALES`.
+Also registered but not read by the detail mapper: the session message (18) fields 2, 7, 8, 9, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 34, 35, 36, 124, 125 with the scales listed in `_FIT_FIELD_SCALES`.
 
 Not mapped: see the FIT mapper's "Not mapped" list.
 

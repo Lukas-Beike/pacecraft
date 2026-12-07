@@ -150,7 +150,9 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
         )
     ),
     # The stored Garmin error entries of the last sync by source and code, counts only (#4735).
-    "garmin_errors": re.compile(r"total|by_(source|code)\.[a-z][a-z0-9_]{0,39}"),
+    "garmin_errors": re.compile(
+        r"total|skipped|by_(source|code)\.[a-z][a-z0-9_]{0,39}"
+    ),
     "recovery_copies": re.compile(
         r"status|available|count|newest_age_hours|total_bytes"
     ),
@@ -213,8 +215,6 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     ),
     # Web Push: subscribed devices and sent/failed per type, counts only (#3914).
     "push_notifications": re.compile(r"subscriptions|per_type\.[a-z_]+\.(sent|failed)"),
-    # Automatic Coach turns started, completed and failed, counts only (#4274).
-    "coach_automatic_turns": re.compile(r"started|completed|failed"),
     # The Coach's current_performance blocks by size, counts only (#4323).
     "coach_current_performance": re.compile(r"[a-z0-9_]+"),
     # The energy table's basis and its formula rows' body fat (#3100, #3336, #3362).
@@ -376,6 +376,10 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     ),
     # New or changed Garmin activities with incomplete details, and the age of the oldest (#4755).
     "garmin_detail_pending": re.compile(r"incomplete|oldest_hours|retry_in_hours"),
+    # Garmin calls of the last hour and day by transport and method, counts only (#4765).
+    "garmin_calls": re.compile(
+        r"last_(hour|24h)\.(personal|sdk)\.(total|by_source\.[a-z][a-z0-9_]{0,39})"
+    ),
     # Window records the next detail mapper bump downloads again (#2220).
     "mapper_replay": re.compile(
         r"status|garmin\.(window_days|pending|passed_over(_empty|_retries)?|records"

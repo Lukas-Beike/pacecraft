@@ -172,69 +172,6 @@ class ServerFrontendTests(ServerTestCase):
                 self.assertRegex(source, rf"(?:async )?function {name}\(")
                 self.assertNotRegex(app, rf"(?:async )?function {name}\(")
 
-    def test_coach_ui_module_owns_chat_functions_and_event_wiring(self):
-        root = Path(__file__).resolve().parents[1] / "public"
-        app = frontend_source()
-        coach = (root / "coach.js").read_text(encoding="utf-8")
-        for name in (
-            "chatControlState",
-            "updateChatControls",
-            "announceChatStatus",
-            "renderCoachOverview",
-            "toastCoachReceipts",
-            "addStructuredCoachReceipts",
-            "askCoach",
-            "renderMessages",
-            "handleWindowScroll",
-            "executeCoachActionProposal",
-            "renderContextPreview",
-            "invalidateContextPreview",
-            "loadContextPreview",
-            "latestAssistantMessageKey",
-            "applyChatGenerationChange",
-            "applyChatResult",
-            "refreshChatHistoryState",
-            "renderChatAttachments",
-            "validateChatAttachmentFiles",
-            "fileBase64",
-            "prepareChatAttachment",
-            "setupCoachEvents",
-        ):
-            declaration = f"function {name}("
-            self.assertIn(declaration, coach)
-            self.assertNotIn(declaration, app)
-        for selector in (
-            "chatForm",
-            "steerButton",
-            "cancelChatButton",
-            "attachmentInput",
-            "messageInput",
-            "coachChatResetButton",
-        ):
-            binding = f'$("#{selector}").addEventListener('
-            self.assertIn(binding, coach)
-            self.assertNotIn(binding, app)
-        self.assertIn("setupCoachEvents();", app)
-
-    def test_reset_button_selectors_exist_in_markup(self):
-        root = Path(__file__).resolve().parents[1]
-        scripts = "\n".join(
-            (root / "public" / name).read_text(encoding="utf-8")
-            for name in ("app.js", "coach.js")
-        )
-        index = (root / "public" / "index.html").read_text(encoding="utf-8")
-        referenced_ids = set(
-            re.findall(
-                r"(?:getElementById\(|querySelector\(\s*|\$\(\s*)['\"]#([A-Za-z0-9_-]*reset[A-Za-z0-9_-]*)",
-                scripts,
-                re.IGNORECASE,
-            )
-        )
-        markup_ids = set(re.findall(r"\bid=['\"]([^'\"]+)['\"]", index))
-
-        self.assertTrue(referenced_ids)
-        self.assertLessEqual(referenced_ids, markup_ids)
-
     def test_structured_coach_deletes_local_planned_unit_without_ui_preview(self):
         planned = server.PLANNING_DATA.planned_unit().create(
             {
@@ -250,17 +187,7 @@ class ServerFrontendTests(ServerTestCase):
         target = next(
             item for item in state["planned_units"] if item["local_id"] == planned["id"]
         )
-        intent = {
-            "intent": "local_action",
-            "operation": "apply_training_changes",
-            "target_system": "local",
-            "artifact_id": None,
-            "ambiguities": [],
-            "authorization_scope": ["local_plan"],
-        }
-
-        result = server.COACH_TOOL_DISPATCH.service().execute(
-            "apply_training_changes",
+        result = server.PLANNING_WORKFLOWS.structured_training_change_service().apply(
             {
                 "expected_revision": state["planning_revision"],
                 "changes": [
@@ -271,63 +198,20 @@ class ServerFrontendTests(ServerTestCase):
                     }
                 ],
             },
-            intent=intent,
-            conversation_id="conversation-delete",
-            client_turn_id="turn-delete",
-            session_csrf_hash="",
-            sync_job_ids=[],
+            require_revision=False,
+            authorized_plan_id=None,
         )
 
         self.assertEqual(result["status"], "applied")
         self.assertEqual(result["changes"][0]["status"], "deleted")
         self.assertEqual(server.PLANNING_DATA.planned_unit().list(), [])
 
-    def test_coach_start_keeps_scroll_and_proposal_refresh_wiring(self):
-        app = frontend_source()
-        coach = (Path(__file__).resolve().parents[1] / "public" / "coach.js").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("await refreshChatHistoryState()", coach)
-        self.assertIn('globalThis.history.scrollRestoration = "manual"', app)
-        self.assertIn("!state.chatScrollRestoring", coach)
-        self.assertIn("async function loadChatHistoryFresh()", coach)
-        self.assertIn("chatProposalRefreshPending", coach)
-        self.assertIn("chatProposalRefreshInFlight", coach)
-        self.assertIn("chatProposalRefreshQueued", coach)
-        self.assertIn(
-            "if (state.chatProposalRefreshPending) void refreshChatProposalsInBackground",
-            app,
-        )
-        self.assertIn('request.phase = "reconciling"', coach)
-        self.assertIn('request.phase = "recovering"', coach)
-        self.assertIn('event === "background"', coach)
-        self.assertIn(
-            "const streamVisible = state.chatStreamText && !persistedResponse", coach
-        )
-        self.assertIn("function resetChatAfterGenerationChange(", coach)
-        self.assertIn(
-            'const appShellLoading = Boolean($("#appShell")?.classList.contains("is-loading"));',
-            coach,
-        )
-        self.assertIn("renderMessages(state.data?.messages || [], true);", app)
-
-    def test_chat_jump_button_sits_above_the_composer(self):
-        styles = (
-            Path(__file__).resolve().parents[1] / "public" / "styles.css"
-        ).read_text(encoding="utf-8")
-        start = styles.index(".composer .chat-jump {")
-        jump_rule = styles[start : styles.index("}", start)]
-        self.assertIn("var(--composer-height", jump_rule)
-        self.assertIn("var(--composer-bg)", jump_rule)
-        self.assertIn("box-shadow: 0 8px 22px var(--composer-shadow);", jump_rule)
-
     def test_message_action_icons_and_styles_are_defined(self):
         root = Path(__file__).resolve().parents[1]
         index = (root / "public" / "index.html").read_text(encoding="utf-8")
         styles = (root / "public" / "styles.css").read_text(encoding="utf-8")
-        self.assertIn('<symbol id="icon-copy"', index)
         self.assertIn('<symbol id="icon-edit"', index)
-        self.assertRegex(styles, r"\.message\.user\s*\{[^}]*max-width:\s*85%;")
+        self.assertIn('<symbol id="icon-trash"', index)
         self.assertIn(".message-action:focus-visible {", styles)
 
     def test_maintenance_ui_status_and_restore_asset_versions_are_present(self):
@@ -341,7 +225,7 @@ class ServerFrontendTests(ServerTestCase):
         self.assertIn(asset_ref("/views.js"), index)
         self.assertNotIn("/forms.js", index)
         self.assertIn(asset_ref("/components.js"), index)
-        self.assertIn(asset_ref("/coach.js"), index)
+        self.assertNotIn("/coach.js", index)
         self.assertIn(asset_ref("/app.js"), index)
         self.assertIn(asset_ref("/styles.css"), index)
         self.assertRegex(service_worker, CACHE_NAME_PATTERN)
@@ -357,11 +241,7 @@ class ServerFrontendTests(ServerTestCase):
             index.index(asset_ref("/components.js")),
         )
         self.assertLess(
-            index.index(asset_ref("/components.js")),
-            index.index(asset_ref("/coach.js")),
-        )
-        self.assertLess(
-            index.index(asset_ref("/coach.js")), index.index(asset_ref("/app.js"))
+            index.index(asset_ref("/components.js")), index.index(asset_ref("/app.js"))
         )
 
     def test_frontend_api_wiring_and_removed_symbols_stay_out_of_the_app(self):
@@ -415,17 +295,13 @@ class ServerFrontendTests(ServerTestCase):
 
     def test_frontend_api_errors_and_live_status_contracts(self):
         app = frontend_source()
-        coach = (server.PUBLIC_DIR / "coach.js").read_text(encoding="utf-8")
-        self.assertIn('AppApi.stream("/api/chat/stream"', coach)
-        self.assertNotIn('fetch("/api/', app + coach)
+        self.assertNotIn('fetch("/api/', app)
         self.assertNotIn("completed.error_class", app)
-        self.assertIn('announceChatStatus("Antwort fertig.")', coach)
 
     def test_coach_first_views_keep_removed_chrome_out_and_activity_feedback_coach_managed(
         self,
     ):
         public = server.PUBLIC_DIR
-        coach = (public / "coach.js").read_text(encoding="utf-8")
         app = frontend_source()
         components = (public / "components.js").read_text(encoding="utf-8")
         index = (public / "index.html").read_text(encoding="utf-8")
@@ -440,9 +316,7 @@ class ServerFrontendTests(ServerTestCase):
         self.assertNotIn('id="coachReceipts"', index)
         self.assertNotIn('id="chatOperationLabel"', index)
         self.assertNotIn('label.id = "coachWorkingLabel"', app)
-        self.assertIn(".coach-working { align-self: flex-start;", styles)
         self.assertNotIn("function createActionReceipt(", components)
-        self.assertIn("createSkeletonStack(4)", coach)
         self.assertNotIn('id="todaySummary"', index)
         self.assertNotIn("today-priority", app)
         self.assertNotIn('id="analysisHistorySegment"', index)
@@ -552,7 +426,7 @@ class ServerFrontendTests(ServerTestCase):
         self.assertNotIn('id="checkinDialog"', index)
         self.assertNotIn('id="todayPanel"', index)
         self.assertNotIn('id="syncIllnessToIntervals"', app)
-        self.assertIn('id="coachAdaptivePlanningButton"', index)
+        self.assertNotIn('id="coachAdaptivePlanningButton"', index)
         self.assertEqual(ILLNESS_CALENDAR_CATEGORY, "SICK")
         self.assertNotIn('class="checkin-section"', index)
         self.assertNotIn("planned-day-checkin-button", app)
@@ -691,7 +565,7 @@ class ServerFrontendTests(ServerTestCase):
         ).read_text(encoding="utf-8")
         markup = (server.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
         app_source = frontend_source()
-        for route in ("#coach", "plan/overview", "analysis/running", "#more"):
+        for route in ("plan/overview", "analysis/running", "#more"):
             self.assertIn(route, e2e_source)
         self.assertNotIn("#today", e2e_source)
         for guard in (
@@ -871,12 +745,12 @@ class ServerFrontendTests(ServerTestCase):
         handler.end_headers.assert_called_once_with()
         handler.wfile.write.assert_not_called()
 
-        coach = StaticAssetService(server.PUBLIC_DIR).render(
-            "/coach.js", asset_ref("/coach.js"), None
+        app = StaticAssetService(server.PUBLIC_DIR).render(
+            "/app.js", asset_ref("/app.js"), None
         )
-        self.assertEqual(coach.status, 200)
+        self.assertEqual(app.status, 200)
         self.assertEqual(
-            dict(coach.headers)["Cache-Control"], "public, max-age=31536000, immutable"
+            dict(app.headers)["Cache-Control"], "public, max-age=31536000, immutable"
         )
 
     def test_html_and_service_worker_remain_revalidatable(self):
@@ -1166,7 +1040,7 @@ class ServerFrontendTests(ServerTestCase):
         self.assertIn(f'"{asset_ref("/plan-views.js")}"', source)
         self.assertIn(f'"{asset_ref("/components.js")}"', source)
         self.assertNotIn("forms.js", source)
-        self.assertIn(f'"{asset_ref("/coach.js")}"', source)
+        self.assertNotIn("/coach.js", source)
         self.assertIn(f'"{asset_ref("/app.js")}"', source)
         self.assertIn(f'"{asset_ref("/nutrition.js")}"', source)
         self.assertIn(f'"{asset_ref("/view-refresh.js")}"', source)
@@ -1179,7 +1053,6 @@ class ServerFrontendTests(ServerTestCase):
             "garmin",
             "wahoo",
             "intervals",
-            "openai",
             "yazio",
             "calendar",
             "weather",
@@ -1187,6 +1060,8 @@ class ServerFrontendTests(ServerTestCase):
             self.assertIn(
                 f'<details id="connection-{provider}" class="connection-card">', index
             )
+        for provider in ("openai", "anthropic"):
+            self.assertNotIn(f'id="connection-{provider}"', index)
         # Only the registered providers have freshness and retry entries.
         for provider in ("garmin", "wahoo", "intervals", "calendar", "weather"):
             self.assertIn(f'id="freshness-{provider}"', index)
@@ -1270,16 +1145,12 @@ class ServerFrontendTests(ServerTestCase):
         notifications = (server.PUBLIC_DIR / "notifications.js").read_text(
             encoding="utf-8"
         )
-        coach = (server.PUBLIC_DIR / "coach.js").read_text(encoding="utf-8")
         analysis = (server.PUBLIC_DIR / "analysis.js").read_text(encoding="utf-8")
         self.assertNotIn("Tab „Kalender“", index)
         self.assertNotIn("Tab „Plan“", index)
         self.assertNotIn("-1 = alle verfügbaren Daten", index)
         self.assertNotIn("Aktiviert", notifications)
         self.assertNotIn('analysisValue(percent, "%")', analysis)
-        self.assertNotIn(
-            'typeof value === "string" ? value : JSON.stringify(value, null, 2)', coach
-        )
 
 
 if __name__ == "__main__":

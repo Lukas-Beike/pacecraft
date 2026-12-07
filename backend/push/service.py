@@ -7,8 +7,8 @@ sent-event record are plain settings. Each event key is sent once; a type that
 is switched off is recorded as handled so turning it on later does not replay
 old events. Delivery is three steps, so the network calls hold no gate: claim
 (database), deliver (push services only), settle (database). Notification bodies are lock-screen safe: no names, values, places,
-provider error text or Coach content, except the units of "Heute" (#4273)
-and the first sentence of an automatic Coach answer (#4274), athlete decisions.
+provider error text or Coach content, except the units of "Heute" (#4273),
+an athlete decision.
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ from backend.provider_credentials import (
     PUSH_SUBSCRIPTIONS_KEY,
 )
 from backend.push import web_push
-from backend.settings import AUTOMATIC_TURNS_KEY
 
 _LOGGER = logging.getLogger("intervals_coach")
 
@@ -37,7 +36,6 @@ PUSH_SEEDED_KEY = "push_seeded"
 
 # The athlete's notification types, each with its own switch, all on by default.
 TYPES: Final = (
-    "coach_answer",
     "morning_plan",
     "provider_problem",
     "upcoming",
@@ -99,23 +97,15 @@ class PushService:
         now: Callable[[], datetime],
         *,
         sender: Callable[..., int] = web_push.send,
-        coach_turns: Callable[[], bool] = lambda: True,
     ) -> None:
         self._database = database
         self._key_values = key_values
         self._now = now
         self._sender = sender
-        # False while the in-app Coach is off: no automatic turn runs (#4404).
-        self._coach_turns = coach_turns
 
     def stored(self, db: Any, key: str, default: Any) -> Any:
         """The decoded setting ``key`` (also another owner's), ``default`` without one."""
         return self._read(db, key, default)
-
-    def automatic_turns(self, db: Any) -> Any:
-        """The stored automatic Coach turn switches; none while the Coach is off,
-        so no push waits for a turn that never runs (#4404)."""
-        return self._read(db, AUTOMATIC_TURNS_KEY, {}) if self._coach_turns() else {}
 
     def _read(self, db: Any, key: str, default: Any) -> Any:
         return _stored(self._key_values, db, key, default)
@@ -248,7 +238,6 @@ class PushService:
             "url": notification.url,
             # One tag per event, so two events never replace each other on the phone.
             "tag": notification.key,
-            # The service worker keeps a Coach answer silent while the Coach is open (#4276).
             "kind": notification.type,
         }
         return {

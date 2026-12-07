@@ -123,7 +123,6 @@ async function adoptFirstThresholdPercent(percent, button, weeks = null) {
   try {
     const result = await api("/api/profile/first-threshold/adopt", { method: "POST", body: JSON.stringify({ percent_lthr: percent, ...(weeks ? { window_weeks: weeks } : {}), ...(replacesMeasured ? { replace_measured: true } : {}) }) });
     applyAdoptedFirstThreshold(result);
-    invalidateContextPreview();
     const receipt = result.threshold_receipt;
     if (receipt?.text) showZoneReceipt(`DFA-α1: ${receipt.text}`, receipt.changes, receipt);
     // In Analyse the zone receipt is out of view; its undo stays in Zonen & Schwellen.
@@ -178,7 +177,6 @@ async function saveProfile(event) {
     }
     state.profileDirty = JSON.stringify([...new FormData(form)]) !== submittedForm;
     setDirtyIndicator("profileDirtyIndicator", state.profileDirty);
-    invalidateContextPreview();
     // The birth year and the sex decide the skinfold body fat and sites (#3099).
     if (Object.hasOwn(changed, "birth_year") || Object.hasOwn(changed, "sex")) resetSkinfolds();
     toast("Profil gespeichert");
@@ -241,15 +239,6 @@ async function restoreDatabaseBackup() {
     setSaving(button, false);
     if (input) input.disabled = false;
   }
-}
-
-// One select that saves on change: PUT /api/settings/<name> with the chosen value, then names the active option.
-function saveSelectSetting({ currentTarget: select }, name, field, label) {
-  return runAction(select, async () => {
-    const task = select.dataset?.task ? { task: select.dataset.task } : {};
-    await api(`/api/settings/${name}`, { method: "PUT", body: JSON.stringify({ [field]: select.value, ...task }) });
-    return `${label}: ${select.options[select.selectedIndex].text}`;
-  });
 }
 
 // Export and deletion run up to minutes: a second click starts nothing, and no deletion runs
@@ -405,7 +394,6 @@ async function deletePrivacyData() {
     // Deleted records must neither stay on screen nor reach the session snapshot.
     clearStateSnapshot();
     void clearOutbox();
-    rememberUnsentDraft(null);
     invalidateProviderChecks();
     void loadProviderChecks();
     // Loads that started before the deletion are dropped instead of rendered.

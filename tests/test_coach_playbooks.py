@@ -8,8 +8,6 @@ import re
 import unittest
 from datetime import date
 from pathlib import Path
-from typing import Any
-from unittest.mock import Mock
 
 from backend.coach import playbooks
 from backend.coach.context import coach_performance_projection
@@ -18,15 +16,8 @@ from backend.coach.context_selection import (
     free_text_review_kind,
     select_coach_context,
 )
-from backend.coach.job_submission import CoachJobSubmissionService
 from backend.coach.playbooks import REQUEST_KINDS, nutrition_playbook, playbook_for
 from backend.coach.prompt import COACH_PROMPT
-from backend.coach.request_payload import (
-    CoachRequestPayloadService,
-    analysed_sport,
-    compose_model_instructions,
-)
-from backend.errors import AppError
 from backend.performance.current_metrics import coach_thresholds
 
 NEW_KINDS = (
@@ -230,62 +221,9 @@ class PlaybookBudgetTests(unittest.TestCase):
         self.assertEqual(nutrition_playbook(False), "")
         self.assertIn("6i.", nutrition_playbook(True))
 
-
-class RequestKindAllowlistTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.service = CoachJobSubmissionService(
-            lambda: Mock(),
-            Mock(),
-            Mock(),
-            Mock(),
-            Mock(),
-            Mock(),
-            lambda: "synthetic-time",
-            background_horizon_days=30,
-        )
-
-    def validate(self, kind):
-        return self.service._validate_submission("Hallo", "turn-1", kind, [])
-
-    def test_new_kinds_and_morning_checkin_are_accepted(self) -> None:
-        self.assertEqual(set(NEW_KINDS), set(REQUEST_KINDS))
-        for kind in (*NEW_KINDS, "morning_checkin", None, ""):
-            with self.subTest(kind=kind):
-                self.assertEqual(self.validate(kind)[2], kind or None)
-
-    def test_quick_actions_use_the_planning_model_and_the_rest_the_conversation(
-        self,
-    ) -> None:
-        settings = Mock()
-        settings.selected_model.side_effect = lambda task: f"model-{task}"
-        settings.selected_thinking_level.side_effect = lambda task: f"level-{task}"
-        service = CoachJobSubmissionService(
-            lambda: Mock(),
-            Mock(),
-            settings,
-            Mock(),
-            Mock(),
-            Mock(),
-            lambda: "synthetic-time",
-            background_horizon_days=30,
-        )
-        for kind in NEW_KINDS:
-            with self.subTest(kind=kind):
-                self.assertEqual(
-                    service._model_settings(kind),
-                    ("model-planning", "level-planning"),
-                )
-        for other in ("morning_checkin", None):
-            with self.subTest(kind=other):
-                self.assertEqual(
-                    service._model_settings(other),
-                    ("model-conversation", "level-conversation"),
-                )
-
-    def test_unknown_kind_is_rejected(self) -> None:
-        with self.assertRaises(AppError) as raised:
-            self.validate("plan_year")
-        self.assertEqual(raised.exception.reason, "invalid_request_kind")
+    def test_other_kinds_carry_no_playbook(self) -> None:
+        for kind in (None, "morning_checkin", "unknown"):
+            self.assertEqual(playbook_for(kind), "")
 
 
 class PlaybookInjectionTests(unittest.TestCase):
@@ -474,155 +412,6 @@ class PlaybookInjectionTests(unittest.TestCase):
             [i["date"] for i in kept],
         )
         self.assertEqual("", playbook_for("morning_checkin"))
-
-    def test_nutrition_rules_only_on_nutrition_turns(self) -> None:
-        marker = (
-            "first match every ingredient against the athlete's saved local products"
-        )
-        plain = compose_model_instructions("ctx", allow_mutations=True)
-        food = compose_model_instructions("ctx", allow_mutations=True, nutrition=True)
-        self.assertNotIn(marker, plain)
-        self.assertNotIn(marker, COACH_PROMPT)
-        self.assertIn(marker, food)
-        self.assertIn("save_nutrition_template", food)
-        self.assertNotIn("save_nutrition_template", plain)
-        for kind in ("plan_week", "session_analysis"):
-            self.assertNotIn(
-                marker,
-                compose_model_instructions(
-                    "ctx", allow_mutations=True, request_kind=kind
-                ),
-            )
-
-    def test_other_turns_carry_no_playbook(self) -> None:
-        for kind in (None, "morning_checkin", "unknown"):
-            self.assertEqual(playbook_for(kind), "")
-            self.assertNotIn(
-                "<request_playbook>",
-                compose_model_instructions(
-                    "ctx", allow_mutations=True, request_kind=kind
-                ),
-            )
-
-    def test_payload_instructions_include_only_the_turn_playbook(self) -> None:
-        training_context = Mock()
-        training_context.build.return_value = "training context"
-        settings = Mock()
-        settings.selected_model.return_value = "model"
-        settings.selected_thinking_level.return_value = "low"
-        service = CoachRequestPayloadService(training_context, settings, 1000)
-        context = {
-            "current_user_message_id": 1,
-            "local_date": "2026-09-23",
-            "timezone": "Europe/Berlin",
-            "pending_request": None,
-            "messages": [],
-        }
-        arguments: dict[str, Any] = {
-            "message": "Plane meine nächste Woche.",
-            "context": context,
-            "command_receipts": [],
-            "tools": [],
-            "allow_mutations": True,
-            "model": None,
-            "thinking_level": None,
-            "conversation_id": "c",
-            "attachments": [],
-            "retain_openai_attachment_context": False,
-            "has_prior_openai_attachments": False,
-        }
-        with self.assertLogs("intervals_coach", "INFO") as logs:
-            planned, _ = service.build(**arguments, request_kind="plan_week")
-            plain, _ = service.build(**{**arguments, "message": "Wie war mein Schlaf?"})
-            typed, _ = service.build(**arguments)
-        sizes = [r.context for r in logs.records if hasattr(r, "context")]
-        self.assertEqual(
-            len(playbook_for("plan_week")), sizes[0]["playbook_characters"]
-        )
-        self.assertEqual(0, sizes[1]["playbook_characters"])
-        self.assertIn("<request_playbook>", planned)
-        self.assertNotIn("<request_playbook>", plain)
-        # A typed planning request carries the same playbook as the quick action.
-        self.assertEqual(
-            len(playbook_for("plan_week")), sizes[2]["playbook_characters"]
-        )
-        self.assertIn("Task: plan the requested next week", typed)
-        selection = training_context.build.call_args_list[0].kwargs["selection"]
-        self.assertEqual(selection.name, "plan_week")
-
-    def test_analysed_sport_prefers_one_named_sport_then_the_id_then_the_newest(
-        self,
-    ) -> None:
-        sessions = [
-            {"id": "s-ride", "sport": "ride"},
-            {"id": "s-run", "sport": "run"},
-            {"id": "s-swim", "sport": "swim"},
-        ]
-        recent = Mock(return_value=sessions)
-        # The calendar button names the sport: no session read.
-        button = (
-            "Analysiere meine Einheit vom 2. Nov. (Laufen, 07:10, 45 min, ID s-run)."
-        )
-        for message, expected in (
-            (button, "run"),
-            ("Analysiere meine Einheit vom 2. Nov. (Rad indoor, ID s-ride).", "ride"),
-            ("Analysiere meine letzte Radtour", "ride"),
-            ("Ich bin gestern gelaufen, wie war das?", "run"),
-        ):
-            with self.subTest(message=message):
-                self.assertEqual(expected, analysed_sport(message, recent))
-        recent.assert_not_called()
-        for message, expected in (
-            # A sport without a block is read from the session of its ID.
-            ("Analysiere meine Einheit vom 2. Nov. (Schwimmen, ID s-swim).", "swim"),
-            ("Analysiere die Einheit mit ID s-run.", "run"),
-            # Otherwise the newest session decides: no ID, an unknown one, two
-            # sports, or "Rad" inside another word.
-            ("Analysiere meine letzte Einheit", "ride"),
-            ("Analysiere die Einheit (ID s-old)", "ride"),
-            ("Erst Lauf, dann Rad: analysiere die Einheit", "ride"),
-            ("Analysiere die Radaufzeichnung", "ride"),
-        ):
-            with self.subTest(message=message):
-                self.assertEqual(expected, analysed_sport(message, recent))
-        self.assertEqual(
-            "run",
-            analysed_sport("Analysiere die Radaufzeichnung", lambda: sessions[1:]),
-        )
-        self.assertIsNone(analysed_sport("Analysiere meine Einheit", tuple))
-
-    def test_session_analysis_turn_carries_the_sport_block_of_its_session(self) -> None:
-        training_context = Mock()
-        training_context.build.return_value = "training context"
-        recent = Mock(return_value=[{"id": "s-1", "sport": "ride"}])
-        service = CoachRequestPayloadService(
-            training_context, Mock(), 1000, recent_sessions=recent
-        )
-        arguments: dict[str, Any] = {
-            "message": "Analysiere meine letzte Einheit",
-            "context": {"current_user_message_id": 1, "local_date": "2026-09-23"},
-            "command_receipts": [],
-            "tools": [],
-            "allow_mutations": True,
-            "model": None,
-            "thinking_level": None,
-            "conversation_id": "c",
-            "attachments": [],
-            "retain_openai_attachment_context": False,
-            "has_prior_openai_attachments": False,
-        }
-        with self.assertLogs("intervals_coach", "INFO") as logs:
-            analysis, _ = service.build(**arguments, request_kind="session_analysis")
-            planned, _ = service.build(**arguments, request_kind="plan_week")
-        sizes = [r.context for r in logs.records if hasattr(r, "context")]
-        self.assertIn(playbooks._RIDE_SESSION, analysis)
-        self.assertEqual(
-            len(playbook_for("session_analysis", "ride")),
-            sizes[0]["playbook_characters"],
-        )
-        self.assertNotIn(playbooks._RIDE_SESSION, planned)
-        # Only a session analysis reads the recent sessions.
-        recent.assert_called_once_with()
 
 
 class FreeTextReviewKindTests(unittest.TestCase):

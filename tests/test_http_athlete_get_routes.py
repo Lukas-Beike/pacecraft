@@ -18,22 +18,17 @@ class AthleteGetRoutesTests(unittest.TestCase):
         self.profile = Mock()
         self.competitions = Mock()
         self.feedback = Mock()
-        self.preview = Mock()
-        self.settings = Mock()
         self.factories = {
             "performance": Mock(return_value=self.performance),
             "profile": Mock(return_value=self.profile),
             "competitions": Mock(return_value=self.competitions),
             "feedback": Mock(return_value=self.feedback),
-            "preview": Mock(return_value=self.preview),
         }
         self.routes = AthleteGetRoutes(
             self.factories["performance"],
             self.factories["profile"],
             self.factories["competitions"],
             self.factories["feedback"],
-            self.factories["preview"],
-            self.settings,
         )
 
     def test_zones_need_the_zone_service(self) -> None:
@@ -45,8 +40,6 @@ class AthleteGetRoutesTests(unittest.TestCase):
             self.factories["profile"],
             self.factories["competitions"],
             self.factories["feedback"],
-            self.factories["preview"],
-            self.settings,
             Mock(return_value=zones),
         )
         self.assertTrue(dispatch_route(routes, self.handler, "/api/zones"))
@@ -82,8 +75,6 @@ class AthleteGetRoutesTests(unittest.TestCase):
             self.factories["profile"],
             self.factories["competitions"],
             self.factories["feedback"],
-            self.factories["preview"],
-            self.settings,
             race_plan=plans.get,
         )
         self.assertTrue(dispatch_route(routes, self.handler, path))
@@ -119,17 +110,6 @@ class AthleteGetRoutesTests(unittest.TestCase):
                 self.assertTrue(dispatch_route(self.routes, self.handler, path))
                 self.handler.send_json.assert_called_once_with(200, expected_payload)
         self.competitions.list.assert_called_once_with(limit=100)
-
-    def test_context_preview_uses_openai_contract(self) -> None:
-        self.preview.preview.return_value = {"context": "synthetic"}
-
-        self.assertTrue(
-            dispatch_route(self.routes, self.handler, "/api/context-preview")
-        )
-
-        self.preview.preview.assert_called_once_with()
-        self.handler.send_json.assert_called_once_with(200, {"context": "synthetic"})
-        self.assertEqual(self.factories["preview"].call_count, 1)
 
     def test_unknown_route_returns_false_without_resolving_any_factory(self) -> None:
         self.assertFalse(

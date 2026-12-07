@@ -12,7 +12,7 @@ _STRATEGIES = {"keep_local", "adopt_remote"}
 
 
 class CompetitionConflictPostRoutes:
-    """The Coach's `resolve_training_sync_conflict` for a competition, for the athlete."""
+    """The athlete's resolution of a competition sync conflict."""
 
     def __init__(self, conflicts: Callable[[], Any]):
         self._conflicts = conflicts

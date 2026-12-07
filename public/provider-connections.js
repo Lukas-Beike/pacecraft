@@ -4,8 +4,6 @@
 // and are cleared as soon as their values are taken for a request.
 
 const CREDENTIAL_FORMS = Object.freeze({
-  openai: Object.freeze(["openai_api_key", "openai_base_url"]),
-  anthropic: Object.freeze(["anthropic_api_key", "anthropic_base_url"]),
   intervals: Object.freeze(["intervals_api_key", "intervals_athlete_id"]),
   garmin_personal: Object.freeze(["garmin_personal_api_key", "garmin_personal_api_key_expires"]),
   wahoo: Object.freeze(["wahoo_client_id", "wahoo_client_secret"]),
@@ -14,14 +12,10 @@ const CREDENTIAL_FORMS = Object.freeze({
 });
 
 // Setting one of these needs the APP_PASSWORD again; the password is sent once with the
-// request and never stored. Only the OpenAI, Claude and Wahoo forms have the password input.
-const CREDENTIAL_REAUTH_FIELDS = new Set(["openai_base_url", "anthropic_base_url", "wahoo_client_id", "wahoo_client_secret"]);
+// request and never stored. Only the Wahoo form has the password input.
+const CREDENTIAL_REAUTH_FIELDS = new Set(["wahoo_client_id", "wahoo_client_secret"]);
 
 const CREDENTIAL_FIELD_LABELS = Object.freeze({
-  openai_api_key: "OpenAI-API-Schlüssel",
-  openai_base_url: "OpenAI-Basis-URL",
-  anthropic_api_key: "Anthropic-API-Schlüssel",
-  anthropic_base_url: "Anthropic-Basis-URL",
   intervals_api_key: "Intervals.icu-API-Schlüssel",
   intervals_athlete_id: "Intervals.icu-Athlete-ID",
   garmin_personal_api_key: "Garmin-Personal-API-Schlüssel",
@@ -34,7 +28,7 @@ const CREDENTIAL_FIELD_LABELS = Object.freeze({
 });
 
 // Non-secret values the server echoes back; they are shown as the current value.
-const CREDENTIAL_VISIBLE_FIELDS = new Set(["openai_base_url", "anthropic_base_url", "intervals_athlete_id", "wahoo_client_id", "garmin_personal_api_key_expires"]);
+const CREDENTIAL_VISIBLE_FIELDS = new Set(["intervals_athlete_id", "wahoo_client_id", "garmin_personal_api_key_expires"]);
 
 const CREDENTIAL_SOURCE_LABELS = Object.freeze({
   db: "In der App gespeichert",
@@ -370,7 +364,6 @@ async function saveProviderCredentials(event, provider) {
     await runCredentialRequest(provider, async () => {
       await api("/api/settings/credentials", { method: "PUT", body: JSON.stringify(payload) });
       toast("Zugangsdaten gespeichert");
-      invalidateContextPreview();
       await load();
     });
   } catch (error) {
@@ -395,7 +388,6 @@ async function clearProviderCredential(field, provider) {
     await runCredentialRequest(provider, async () => {
       await api("/api/settings/credentials", { method: "PUT", body: JSON.stringify({ [field]: null }) });
       toast(`${label} entfernt`);
-      invalidateContextPreview();
       await load();
     });
   } catch (error) {
@@ -683,7 +675,44 @@ function renderMcpCredentials(result) {
   $("#mcpTurns").hidden = !turns.length;
 }
 
-// One MCP operation with the Coach's own receipt line and whole-turn undo (#4389).
+// The line naming the labels of an MCP operation's changes, with its one undo for the whole operation.
+function changesLine(turn, changes, labels, onUndone = null) {
+  const undone = Boolean(changes.undone_at);
+  const line = h("div", `message-changes${undone ? " is-undone" : ""}`);
+  const icon = h("span", "message-changes-icon");
+  icon.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${undone ? "M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3" : "m5 12 5 5 9-10"}"></path></svg>`;
+  line.append(icon, h("span", "message-changes-text", undone ? ["Zurückgenommen: ", h("s", null, labels.join(" · "))] : labels.join(" · ")));
+  if (changes.undoable && !undone && turn.client_turn_id) {
+    const undo = h("button", { type: "button", className: "message-undo" }, "Rückgängig");
+    undo.addEventListener("click", () => undoMcpTurn(turn.client_turn_id, undo, onUndone));
+    line.append(undo);
+  }
+  return line;
+}
+
+async function undoMcpTurn(clientTurnId, button, onUndone = null) {
+  if (button.disabled) return;
+  button.disabled = true;
+  const confirmed = await requestConfirmation("Alle lokalen Änderungen dieser Operation werden zurückgenommen. Intervals.icu bleibt unverändert.", { title: "Änderungen zurücknehmen?", confirmLabel: "Zurücknehmen" });
+  if (!confirmed) {
+    button.disabled = false;
+    return;
+  }
+  setSaving(button, true);
+  try {
+    const result = await api("/api/change-history/undo-turn", { method: "POST", body: JSON.stringify({ client_turn_id: clientTurnId }) });
+    // A removal a sync already carried comes back unsynced: say so (#4438).
+    toast(result.sync_note || "Änderungen zurückgenommen");
+    onUndone?.();
+    await load("/api/bootstrap?local=1", ["plan", "library", "profile"]);
+  } catch (error) {
+    setSaving(button, false);
+    toast(error.message, true);
+    onUndone?.();
+  }
+}
+
+// One MCP operation with its receipt line and whole-operation undo (#4389).
 function mcpTurnRow(turn, names) {
   const labels = Array.isArray(turn.labels) ? turn.labels : [];
   // The label kept with the change names a revoked access too (#4533).

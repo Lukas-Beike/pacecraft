@@ -10,7 +10,7 @@ from backend.errors import AppError
 class StateEventBuffer:
     """Own a bounded, thread-safe stream of non-athlete-facing state events."""
 
-    _ALLOWED_EVENTS = frozenset({"provider", "job", "planning", "coach", "sync"})
+    _ALLOWED_EVENTS = frozenset({"provider", "job", "planning", "sync"})
 
     def __init__(self, maxlen: int = 500):
         self._condition = threading.Condition()

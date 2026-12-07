@@ -145,15 +145,11 @@ def build_sync_job_queue(
     utc_now = runtime_clock.utc_now
     wake_event = sync_worker.shared_sync_job_wake_event
 
-    def foreground_busy() -> bool:
-        return ctx.coach_background_jobs.job_store().busy()
-
     def store() -> jobs.SyncJobStore:
         return jobs.SyncJobStore(
             ctx.database(),
             utc_now,
             ctx.ids,
-            foreground_busy=foreground_busy,
             held_providers=resetting_providers,
         )
 
@@ -240,9 +236,7 @@ def build_sync_commands(
         )
 
     def conflicts() -> SyncConflictCommandService:
-        return SyncConflictCommandService(
-            ctx.planning.competition(), ctx.sync_job_queue.service()
-        )
+        return SyncConflictCommandService(ctx.planning.competition())
 
     def plan_push() -> PlanPushCommandService:
         def garmin_writable() -> bool:

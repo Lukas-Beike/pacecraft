@@ -12,10 +12,8 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, Mock
 
-from backend.errors import AppError
 from backend.http_api.auth import SessionAuthService
 from backend.http_api.auth_post import AuthPostRoutes
-from backend.http_api.chat_page import ChatHistoryPageService
 from backend.http_api.handler import (
     HttpRequestHandlerDependencies,
     create_request_handler,
@@ -222,57 +220,6 @@ class HttpInputRobustnessTests(unittest.TestCase):
         )
         self.assertEqual(status_of(self.request(server, head)), 413)
         self.assertEqual(recorder.failures(), [])
-
-
-class ChatHistoryCursorTests(unittest.TestCase):
-    def page(self, cursor):
-        history = Mock()
-        history.page.return_value = ("generation", [])
-        service = ChatHistoryPageService(history, Mock(current=Mock(return_value=[])))
-        service.page(cursor=cursor, limit=10)
-        return history
-
-    @staticmethod
-    def cursor(value):
-        from backend.http_api.pagination import encode_page_cursor
-
-        return encode_page_cursor(value)
-
-    def test_ids_in_the_sqlite_range_are_used(self):
-        for value, expected in (
-            (42, 42),
-            ("42", 42),
-            (2**63 - 1, 2**63 - 1),
-            ("9" * 18, 10**18 - 1),
-        ):
-            with self.subTest(value=value):
-                history = self.page(self.cursor(value))
-                self.assertEqual(
-                    history.page.call_args.kwargs["before_message_id"], expected
-                )
-
-    def test_no_cursor_reads_the_newest_page(self):
-        history = self.page(None)
-        self.assertIsNone(history.page.call_args.kwargs["before_message_id"])
-
-    def test_out_of_range_or_malformed_cursors_are_a_400(self):
-        for cursor in (
-            self.cursor(2**70),
-            self.cursor(-1),
-            self.cursor("9" * 20),
-            self.cursor("1" * 5000),
-            self.cursor(True),
-            self.cursor(["x"]),
-            "not-a-cursor",
-            "A" * 600,
-        ):
-            with self.subTest(cursor=cursor[:20]):
-                with self.assertRaises(AppError) as raised:
-                    self.page(cursor)
-                self.assertEqual(
-                    (raised.exception.status, raised.exception.reason),
-                    (400, "invalid_page_cursor"),
-                )
 
 
 if __name__ == "__main__":

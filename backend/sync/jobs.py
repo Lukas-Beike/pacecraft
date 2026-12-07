@@ -623,13 +623,11 @@ class SyncJobStore:
         now: Callable[[], str],
         uuid_factory: Callable[[], str],
         *,
-        foreground_busy: Callable[[], bool] | None = None,
         held_providers: Callable[[], Collection[str]] | None = None,
     ):
         self._database_manager = database_manager
         self._now = now
         self._uuid_factory = uuid_factory
-        self._foreground_busy = foreground_busy
         # Providers whose queued jobs stay unclaimed (a running full resync).
         self._held_providers = held_providers
 
@@ -870,18 +868,14 @@ class SyncJobStore:
     def claim(self) -> dict[str, Any] | None:
         """Claim the oldest due job; backfill jobs yield to all other work.
 
-        While the Coach has queued or running work, backfill jobs stay queued so
-        the single database writer remains free for the athlete's request. Jobs
-        of a provider whose full resync is running stay queued as well: they are
+        Jobs of a provider whose full resync is running stay queued: they are
         neither claimed nor charged an attempt, and run once the resync ends.
         """
         now = self._now()
-        hold_backfill = self._foreground_busy is not None and self._foreground_busy()
         held = tuple(self._held_providers()) if self._held_providers else ()
         due = (
             "SELECT id, requested_by FROM sync_jobs WHERE status='queued' "
             "AND (available_at IS NULL OR available_at<=?) "
-            + (f"AND type NOT IN {_BACKFILL_TYPES_SQL} " if hold_backfill else "")
             # Placeholders only; the provider names are bound parameters.
             + (f"AND provider NOT IN ({', '.join('?' * len(held))}) " if held else "")
             + f"ORDER BY type IN {_BACKFILL_TYPES_SQL}, created_at, id LIMIT 1"

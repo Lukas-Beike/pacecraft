@@ -1,7 +1,7 @@
 {
   "name": "Pacecraft",
   "short_name": "Pacecraft",
-  "description": "Dein privater KI-Trainingscoach",
+  "description": "Deine privaten Trainingsdaten, Planung und Ernährung",
   "id": "/",
   "start_url": "/",
   "scope": "/",

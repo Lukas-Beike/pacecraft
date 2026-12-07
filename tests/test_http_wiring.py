@@ -32,7 +32,6 @@ class PublicStateWiringTests(unittest.TestCase):
             provider_sync=Mock(name="provider_sync"),
             garmin=Mock(name="garmin"),
             sync_job_queue=Mock(name="sync_job_queue"),
-            coach_conversation=Mock(name="coach_conversation"),
             coach_local=Mock(name="coach_local"),
             workout_library_sync=Mock(name="workout_library_sync"),
             diagnostic_capture=Mock(name="diagnostic_capture"),
@@ -67,7 +66,6 @@ class PublicStateWiringTests(unittest.TestCase):
         service = services.bootstrap_service()
 
         self.assertIs(service._dependencies.config, owners["config"])
-        self.assertIs(service._dependencies.settings, owners["settings"])
         self.assertIs(service._dependencies.database_manager, ctx.database)
         ctx.database.assert_not_called()
         self.assertIs(

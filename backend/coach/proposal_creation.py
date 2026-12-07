@@ -48,7 +48,6 @@ from backend.planning.repository import parse_payload
 from backend.planning.workout_export import past_export_horizon
 from backend.providers.intervals_workouts import intervals_record_type
 from backend.sync.authority import competition_push_manifest
-from backend.sync.jobs import job_provider_payload
 
 _MAX_REMOTE_APPROVAL_DETAILS = 5000
 # Entries of one Garmin plan_push job (backend/sync/jobs.py).
@@ -141,37 +140,14 @@ class CoachProposalCreationService:
     ) -> bool:
         """Whether a named remote write still asks on a card (#2342).
 
-        An explicit Garmin removal does, and so does a retry of a Garmin job
-        that removes a workout other than the orphans a send cleans up itself;
-        a full MCP credential's sync never does: its bounds decide (#4402).
+        An explicit Garmin removal does; a full MCP credential's sync never
+        does: its bounds decide (#4402).
         """
         if intent.get("mcp_full") is True:
             return False
         if tool == "push_strength_to_garmin":
             return garmin_effects(arguments)[0]
-        if tool != "resolve_training_sync_conflict" or not arguments.get("job_id"):
-            return False
-        with self._database_manager.reader() as db:
-            row = job_provider_payload(db, str(arguments["job_id"]))
-            try:
-                payload = json.loads(row["payload"]) if row else {}
-            except TypeError, ValueError:
-                payload = {}
-            if (
-                row is None
-                or row["provider"] != ProviderId.GARMIN
-                or not isinstance(payload, dict)
-            ):
-                return False
-            orphans = {
-                item.local_id for item in find_orphans(db, self._today(), limit=None)[0]
-            }
-        return any(
-            isinstance(entry, dict)
-            and entry.get("remove") is True
-            and entry.get("library_workout_id") not in orphans
-            for entry in payload.get("entries") or []
-        )
+        return False
 
     def mcp_sync_bounds(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Refuse a full MCP credential's sync beyond its bounds before anything
@@ -319,7 +295,7 @@ class CoachProposalCreationService:
         return self.create(
             {
                 "action_type": "remote_coach_write",
-                "target_system": remote_write_target(tool, payload["intent"]),
+                "target_system": remote_write_target(tool),
                 "object_ids": {"operation": tool, "targets": targets},
                 "diff": remote_coach_write_diff(
                     tool,

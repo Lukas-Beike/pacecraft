@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 from backend.athlete.local_date import LocalDate
-from backend.canonical.labels import provider_name
 from backend.canonical.vocabulary import ProviderId
 from backend.coach.authorization import MCP_SOURCE_MESSAGE_ID
 from backend.coach.proposal_models import (
@@ -64,22 +63,14 @@ def validated_coach_action_preview_input(
 
 def _expected_target(action_type: str, payload: dict[str, Any]) -> str:
     if action_type == "remote_coach_write":
-        return remote_write_target(payload.get("tool"), payload.get("intent"))
+        return remote_write_target(payload.get("tool"))
     return "local"
 
 
-def remote_write_target(tool: Any, intent: Any = None) -> str:
-    """The provider one remote Coach write tool writes to.
-
-    A job retry writes to the provider of the job it retries, which the
-    dialogue layer matched to the intent's target.
-    """
+def remote_write_target(tool: Any) -> str:
+    """The provider one remote Coach write tool writes to."""
     if tool == "push_strength_to_garmin":
         return ProviderId.GARMIN.value
-    if tool == "resolve_training_sync_conflict" and isinstance(intent, dict):
-        retried = intent.get("target_system")
-        if retried in {provider.value for provider in ProviderId}:
-            return str(retried)
     return ProviderId.INTERVALS.value
 
 
@@ -89,7 +80,7 @@ def _validate_remote_coach_write(payload: dict[str, Any]) -> None:
     intent = payload.get("intent")
     request = intent.get("request") if isinstance(intent, dict) else None
     scope = intent.get("authorization_scope") if isinstance(intent, dict) else None
-    target = remote_write_target(tool, intent)
+    target = remote_write_target(tool)
     sync_scope = f"{target}_sync"
     scope_ok = isinstance(scope, list) and sync_scope in scope
     source_ids = (
@@ -174,7 +165,6 @@ REMOTE_WRITE_LABELS = {
     "start_intervals_plan_sync": "Trainingseinheiten mit Intervals.icu synchronisieren",
     "push_strength_to_garmin": "Einheiten an die Garmin-Uhr senden",
     "sync_competitions": "Bestätigte Wettkämpfe mit Intervals.icu synchronisieren",
-    "resolve_training_sync_conflict": "Fehlgeschlagenen Intervals.icu-Sync wiederholen",
     "apply_adaptive_replan": "Adaptive Änderung anwenden und Krankheitspause synchronisieren",
 }
 
@@ -188,29 +178,20 @@ def remote_coach_write_diff(
 ) -> list[dict[str, str]]:
     """Project the remote effect into a compact, non-sensitive approval summary."""
     name = REMOTE_WRITE_LABELS[tool]
-    if tool == "resolve_training_sync_conflict":
-        name = (
-            f"Fehlgeschlagenen {provider_name(remote_write_target(tool, intent))}"
-            "-Sync wiederholen"
-        )
     if tool == "start_intervals_plan_sync":
         return _plan_sync_write_diff(
             {"name": name}, arguments, intent, approval_details or []
         )
     if tool in {"sync_competitions", "push_strength_to_garmin"} and approval_details:
         return approval_details
-    return _remote_write_summary(tool, name, arguments, approval_manifest)
+    return _remote_write_summary(tool, name, approval_manifest)
 
 
 def _remote_write_summary(
-    tool: str, name: str, arguments: dict[str, Any], approval_manifest: Any
+    tool: str, name: str, approval_manifest: Any
 ) -> list[dict[str, str]]:
     entry: dict[str, str] = {"name": name}
-    if tool == "resolve_training_sync_conflict":
-        entry["date"] = (
-            "Synchronisationsauftrag " + str(arguments.get("job_id") or "")[:36]
-        )
-    elif tool == "apply_adaptive_replan":
+    if tool == "apply_adaptive_replan":
         return _adaptive_write_summary(entry, approval_manifest)
     return [entry]
 

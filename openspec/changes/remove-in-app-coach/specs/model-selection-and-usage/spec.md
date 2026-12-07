@@ -1,22 +1,6 @@
 ## REMOVED Requirements
 
-### Requirement: MU1 Explicit persisted model selection
-**Reason**: The in-app model path is removed (#4404); the athlete's MCP client selects and runs the model.
-**Migration**: None in the app: the MCP client owns model choice and usage. The stored selections and usage counters are deleted by the one-time removal stage (BR-R1).
-
-### Requirement: MU2 Validated reasoning settings
-**Reason**: The in-app model path is removed (#4404); the athlete's MCP client selects and runs the model.
-**Migration**: None in the app: the MCP client owns model choice and usage. The stored selections and usage counters are deleted by the one-time removal stage (BR-R1).
-
-### Requirement: MU3 Model-specific speed selection
-**Reason**: The in-app model path is removed (#4404); the athlete's MCP client selects and runs the model.
-**Migration**: None in the app: the MCP client owns model choice and usage. The stored selections and usage counters are deleted by the one-time removal stage (BR-R1).
-
 ### Requirement: MU4 Selected-provider transport without cross-provider fallback
-**Reason**: The in-app model path is removed (#4404); the athlete's MCP client selects and runs the model.
-**Migration**: None in the app: the MCP client owns model choice and usage. The stored selections and usage counters are deleted by the one-time removal stage (BR-R1).
-
-### Requirement: MU5 Durable per-turn model and reasoning identity
 **Reason**: The in-app model path is removed (#4404); the athlete's MCP client selects and runs the model.
 **Migration**: None in the app: the MCP client owns model choice and usage. The stored selections and usage counters are deleted by the one-time removal stage (BR-R1).
 
@@ -60,10 +44,3 @@
 **Reason**: The in-app model path is removed (#4404); the athlete's MCP client selects and runs the model.
 **Migration**: None in the app: the MCP client owns model choice and usage. The stored selections and usage counters are deleted by the one-time removal stage (BR-R1).
 
-### Requirement: MU16 Usage per Coach turn and monthly view
-**Reason**: The in-app model path is removed (#4404); the athlete's MCP client selects and runs the model.
-**Migration**: None in the app: the MCP client owns model choice and usage. The stored selections and usage counters are deleted by the one-time removal stage (BR-R1).
-
-### Requirement: MU17 Explicit model and thinking level per task
-**Reason**: The in-app model path is removed (#4404); the athlete's MCP client selects and runs the model.
-**Migration**: None in the app: the MCP client owns model choice and usage. The stored selections and usage counters are deleted by the one-time removal stage (BR-R1).

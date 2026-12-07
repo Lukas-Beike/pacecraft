@@ -18,13 +18,12 @@ test("the strip ranks notices by the athlete's order and shows only one as text"
   const { statusStripItems } = loadStrip();
   const sources = new Map([
     ["thresholds", item("warning", "Schwellenwerte")],
-    ["coach_error", item("critical", "Coach")],
+    ["sync_error", item("critical", "Synchronisierung")],
     ["offline", item("warning", "Offline")],
     ["maintenance", item("critical", "Wartung")],
-    ["openai", item("critical", "OpenAI")],
     ["provider", item("critical", "Anbindung")],
   ]);
-  assert.deepEqual(keys(statusStripItems(sources)), ["maintenance", "offline", "openai", "coach_error", "provider", "thresholds"]);
+  assert.deepEqual(keys(statusStripItems(sources)), ["maintenance", "offline", "sync_error", "provider", "thresholds"]);
 });
 
 test("the slim Intervals.icu line only shows when nothing more important does", () => {

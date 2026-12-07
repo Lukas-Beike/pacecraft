@@ -1,23 +1,12 @@
-"""Wiring contracts for the Coach write gate at the tool-execution choke point."""
+"""Contracts for the per-turn write gate."""
 
 from __future__ import annotations
 
-import json
 import logging
-import threading
 import unittest
 from typing import Any
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import Mock
 
-from support import latest_tool_outputs
-
-from backend import change_history
-from backend.coach.structured_tool_round import (
-    CoachStructuredToolRoundLimits,
-    CoachStructuredToolRoundService,
-    StructuredCoachRoundState,
-)
-from backend.coach.tool_round_journal import CoachStructuredToolRoundJournal
 from backend.coach.turn_write_gate import CoachTurnWriteGate, CoachWriteGateService
 from backend.coach.write_gate import (
     BULK_THRESHOLD,
@@ -25,9 +14,6 @@ from backend.coach.write_gate import (
     WRITE_CAP,
     ImpactVerdict,
 )
-from backend.errors import AppError
-from backend.providers.model_seam import ModelRequest, ModelTurn
-from backend.providers.openai_responses_adapter import request_payload
 
 READ_ONLY = frozenset({"read_profile"})
 
@@ -66,7 +52,7 @@ def make_gate(
 ) -> tuple[CoachTurnWriteGate, Mock]:
     factory = Mock(return_value=classifier or Mock(return_value=verdict()))
     gate = CoachWriteGateService(
-        READ_ONLY, factory, logger or Mock(spec=logging.Logger)
+        READ_ONLY, logger or Mock(spec=logging.Logger), factory
     ).open_turn(
         message=message,
         context=ctx or context(),
@@ -118,7 +104,7 @@ class TurnWriteGateTests(unittest.TestCase):
         gate, _factory = make_gate("Weg mit dem Rennen")
         denial = denied(gate, "delete_competition", {})
         self.assertEqual(denial["gate_reason"], "impact_not_confirmed")
-        self.assertIn("clarify_coach_request", denial["message"])
+        self.assertIn("one concise question", denial["message"])
 
         confirmed = Mock(return_value=verdict(["competition"], delete=True))
         gate, _factory = make_gate("Lösch das Rennen in Roth", classifier=confirmed)
@@ -224,7 +210,6 @@ class TurnWriteGateTests(unittest.TestCase):
 
     def test_a_denial_names_only_the_provider_the_call_targeted(self) -> None:
         garmin_push: dict[str, Any] = {"entries": [{"local_id": "unit-1"}]}
-        retry: dict[str, Any] = {"job_id": "job-1"}
         cases: tuple[tuple[str, dict[str, Any], str, str, tuple[str, ...]], ...] = (
             (
                 "push_strength_to_garmin",
@@ -240,27 +225,6 @@ class TurnWriteGateTests(unittest.TestCase):
                 "Intervals.icu",
                 ("Garmin", "Wahoo"),
             ),
-            (
-                "resolve_training_sync_conflict",
-                {**retry, "_request": {"target": "garmin", "remote_write": True}},
-                "remote_garmin_not_requested",
-                "Garmin",
-                ("Intervals", "Wahoo"),
-            ),
-            (
-                "resolve_training_sync_conflict",
-                {**retry, "_request": {"target": "wahoo", "remote_write": True}},
-                "remote_wahoo_not_requested",
-                "Wahoo",
-                ("Intervals", "Garmin"),
-            ),
-            (
-                "resolve_training_sync_conflict",
-                {**retry, "_request": {"target": "intervals", "remote_write": True}},
-                "remote_not_requested",
-                "Intervals.icu",
-                ("Garmin", "Wahoo"),
-            ),
         )
         for tool, arguments, reason, named, others in cases:
             with self.subTest(tool=tool, reason=reason):
@@ -271,19 +235,6 @@ class TurnWriteGateTests(unittest.TestCase):
                 self.assertIn(named, denial["message"])
                 for other in others:
                     self.assertNotIn(other, denial["message"])
-
-    def test_a_read_retry_of_a_garmin_or_wahoo_job_is_not_denied(self) -> None:
-        for provider in ("garmin", "wahoo"):
-            with self.subTest(provider=provider):
-                gate, factory = make_gate(f"Wiederhole den {provider}-Abruf")
-                request = {"target": provider, "remote_write": False}
-                self.assertIsNone(
-                    gate.denial(
-                        "resolve_training_sync_conflict",
-                        {"job_id": "job-1", "_request": request},
-                    )
-                )
-                factory.assert_not_called()
 
     def test_negated_sync_wording_never_opens_a_remote_write(self) -> None:
         for message in (
@@ -485,259 +436,3 @@ class TurnWriteGateTests(unittest.TestCase):
         self.assertEqual(
             logger.warning.call_args.kwargs["extra"]["context"]["tool"], "unknown"
         )
-
-
-class ChokePointTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.manager = Mock()
-        self.manager.unit_of_work.return_value = MagicMock()
-        self.lock = MagicMock()
-        self.replay = Mock()
-        self.replay.lookup.return_value = None
-        self.preparation = Mock()
-        self.preparation.prepare.return_value = {
-            "operation": "save_competition",
-            "authorization_scope": [],
-            "request": {"remote_write": False},
-        }
-        self.execution = Mock()
-        self.execution.execute.return_value = {"ok": True, "saved": True}
-        self.failure = Mock()
-        self.jobs = Mock()
-        self.response = Mock()
-        self.response.respond.return_value = ModelTurn()
-        self.classifier = Mock(return_value=verdict())
-        self.logger = Mock(spec=logging.Logger)
-        self.service = CoachStructuredToolRoundService(
-            lambda: self.manager,
-            self.replay,
-            self.preparation,
-            self.execution,
-            self.failure,
-            CoachStructuredToolRoundJournal(self.jobs),
-            self.jobs,
-            Mock(),
-            self.response,
-            CoachWriteGateService(
-                READ_ONLY, lambda _model: self.classifier, self.logger
-            ),
-            CoachStructuredToolRoundLimits(
-                max_rounds=1,
-                background_horizon_days=7,
-                default_max_output_tokens=6000,
-                long_plan_max_output_tokens=32000,
-            ),
-            threading.RLock(),
-        )
-
-    @staticmethod
-    def state(message: str, **kwargs) -> StructuredCoachRoundState:
-        return StructuredCoachRoundState(
-            tools=[],
-            command_receipts=kwargs.pop("command_receipts", []),
-            sync_job_ids=[],
-            context=context(),
-            allow_mutations=True,
-            conversation_id="synthetic-conversation",
-            client_turn_id="synthetic-turn",
-            session_csrf_hash="synthetic-session",
-            cancel_event=None,
-            request=ModelRequest(model="synthetic-model", instructions="synthetic"),
-            model_instructions="synthetic-instructions",
-            message=message,
-            attachments=[],
-            background_owned=False,
-            on_text_delta=None,
-            recovery_state={"conversation_recovered": False},
-        )
-
-    @staticmethod
-    def metadata(name: str = "save_competition") -> dict[str, object]:
-        return {
-            "name": name,
-            "call_id": "call-one",
-            "arguments": {"name": "synthetic race"},
-            "action": {"operation": name, "authorization_scope": []},
-            "effect_key": "effect",
-            "step_key": name,
-            "repair_key": None,
-            "scope_repair_key": None,
-            "request_binding_key": None,
-            "plan_effect_key": None,
-        }
-
-    def execute(self, state: StructuredCoachRoundState, name: str):
-        item = {"type": "function_call", "name": name, "call_id": "call-one"}
-        with patch(
-            "backend.coach.structured_tool_round.structured_tool_call_metadata",
-            return_value=self.metadata(name),
-        ):
-            return self.service._execute_tool_call(
-                item, state=state, question="", cancelled=False
-            )
-
-    def test_denied_write_does_not_execute_record_or_open_a_transaction(self) -> None:
-        state = self.state("Wie war mein Schlaf?")
-
-        name, call_id, result, _action = self.execute(state, "delete_competition")
-
-        self.assertEqual((name, call_id), ("delete_competition", "call-one"))
-        self.assertEqual(result["status"], "not_performed")
-        self.assertFalse(result["ok"])
-        self.execution.execute.assert_not_called()
-        self.manager.unit_of_work.assert_not_called()
-        self.lock.__enter__.assert_not_called()
-        self.jobs.merge_receipt.assert_not_called()
-        self.failure.project.assert_not_called()
-        self.assertEqual(state.command_receipts, [])
-        self.logger.warning.assert_called_once()
-
-    def test_allowed_write_executes_once_and_records_its_receipt(self) -> None:
-        state = self.state("Trag meinen Wettkampf am 12.5. ein")
-
-        result = self.execute(state, "save_competition")[2]
-
-        self.assertEqual(result, {"ok": True, "saved": True})
-        self.execution.execute.assert_called_once()
-        self.assertEqual(len(state.command_receipts), 1)
-        self.logger.warning.assert_not_called()
-
-    def test_a_failed_write_leaves_the_bulk_budget_to_its_retry(self) -> None:
-        # Two failed 5-record patches stay below the threshold of 7 (#2335).
-        name = "apply_training_patch"
-        five = {"changes": [{"action": "create"}] * 5}
-        metadata = {**self.metadata(name), "arguments": five}
-        self.execution.execute.side_effect = AppError(409, "synthetic conflict")
-        self.failure.project.return_value = {"ok": False, "reason": "tool_failed"}
-        state = self.state("Plane mir fünf Einheiten")
-
-        with patch(
-            "backend.coach.structured_tool_round.structured_tool_call_metadata",
-            return_value=metadata,
-        ):
-            for _attempt in range(2):
-                result = self.service._execute_tool_call(
-                    {"type": "function_call", "name": name, "call_id": "call-one"},
-                    state=state,
-                    question="",
-                    cancelled=False,
-                )[2]
-                self.assertEqual(result["reason"], "tool_failed")
-
-        self.assertEqual(self.execution.execute.call_count, 2)
-        self.logger.warning.assert_not_called()
-
-    def test_only_write_tools_collect_changes_and_store_the_gates_record_count(
-        self,
-    ) -> None:
-        seen = []
-
-        def execute(*_args, **_kwargs):
-            seen.append(change_history._collected_changes.get())
-            return {"ok": True}
-
-        self.execution.execute.side_effect = execute
-        state = self.state("Trag meinen Wettkampf am 12.5. ein")
-
-        self.execute(state, "save_competition")
-        self.execute(state, "start_provider_refresh")
-
-        self.assertEqual(seen[0], [])
-        self.assertIsNone(seen[1])
-        write, refresh = state.command_receipts
-        self.assertEqual((write["record_count"], write["changes"]), (1, []))
-        self.assertEqual((refresh["record_count"], refresh["changes"]), (0, []))
-
-    def test_gate_sees_request_remote_write_flag_after_preparation(self) -> None:
-        self.preparation.prepare.return_value = {
-            "operation": "save_competition",
-            "authorization_scope": [],
-            "request": {"remote_write": True},
-        }
-        state = self.state("Trag meinen Wettkampf am 12.5. ein")
-
-        result = self.execute(state, "save_competition")[2]
-
-        self.assertEqual(result["status"], "not_performed")
-        self.execution.execute.assert_not_called()
-
-    def test_cached_replay_is_returned_without_a_new_decision(self) -> None:
-        self.replay.lookup.return_value = {"result": {"ok": True, "cached": True}}
-        state = self.state("Wie war mein Schlaf?")
-
-        result = self.execute(state, "save_competition")[2]
-
-        self.assertEqual(result, {"ok": True, "cached": True})
-        self.preparation.prepare.assert_not_called()
-        self.logger.warning.assert_not_called()
-
-    def test_preparation_failure_keeps_its_existing_failure_path(self) -> None:
-        self.preparation.prepare.side_effect = ValueError("synthetic-invalid")
-        self.failure.project.return_value = {"ok": False, "reason": "synthetic"}
-        state = self.state("Wie war mein Schlaf?")
-
-        result = self.execute(state, "save_competition")[2]
-
-        self.assertEqual(result, {"ok": False, "reason": "synthetic"})
-        self.failure.project.assert_called_once()
-        self.logger.warning.assert_not_called()
-
-    def test_read_tool_passes_without_domain_words(self) -> None:
-        self.preparation.prepare.return_value = {
-            "operation": "read_profile",
-            "authorization_scope": [],
-        }
-        state = self.state("Hallo")
-
-        result = self.execute(state, "read_profile")[2]
-
-        self.assertTrue(result["ok"])
-        self.classifier.assert_not_called()
-
-    def test_one_gate_per_turn_shares_cap_and_classifier(self) -> None:
-        state = self.state("Trag meinen Wettkampf am 12.5. ein")
-        self.execute(state, "save_competition")
-        gate = state.write_gate
-        self.execute(state, "save_competition")
-        self.assertIs(state.write_gate, gate)
-
-    def test_denied_round_completes_and_tells_model_nothing_was_saved(self) -> None:
-        state = self.state("Wie war mein Schlaf?")
-        response = ModelTurn(
-            tool_calls=[
-                {"name": "delete_competition", "call_id": "call-one", "arguments": "{}"}
-            ]
-        )
-        with patch(
-            "backend.coach.structured_tool_round.structured_tool_call_metadata",
-            return_value=self.metadata("delete_competition"),
-        ):
-            result = self.service.run(
-                response, rounds=0, question="", cancelled=False, state=state
-            )
-
-        self.assertEqual(result[1:4], (1, "", False))
-        followup = request_payload(self.response.respond.call_args.args[0])
-        output = json.loads(latest_tool_outputs(followup)[0]["output"])
-        self.assertEqual(output["status"], "not_performed")
-        self.assertEqual(output["gate_reason"], "impact_not_confirmed")
-        self.classifier.assert_called_once()
-        self.execution.execute.assert_not_called()
-        self.assertEqual(state.command_receipts, [])
-
-    def test_resumed_turn_seeds_cap_from_existing_receipts(self) -> None:
-        receipts = [{"tool": "save_competition", "result": {"ok": True}}] * WRITE_CAP
-        state = self.state(
-            "Trag meinen Wettkampf am 12.5. ein", command_receipts=receipts
-        )
-        self.service.run(
-            ModelTurn(), rounds=0, question="", cancelled=False, state=state
-        )
-
-        result = self.execute(state, "save_competition")[2]
-
-        self.assertEqual(result["reason"], "write_cap_exceeded")
-
-
-if __name__ == "__main__":
-    unittest.main()

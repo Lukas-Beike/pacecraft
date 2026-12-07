@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const { test } = require("node:test");
-const { loadPublicScript } = require("./frontend-harness.cjs");
+const { extractFunctions, fakeDocument, FakeElement, loadPublicScript } = require("./frontend-harness.cjs");
 
 const {
   CREDENTIAL_FORMS,
@@ -29,7 +29,6 @@ function loadProviderConnections() {
   const calls = [];
   const confirmations = [];
   const toasts = [];
-  let invalidated = 0;
   const providerCheckCalls = [];
   let apiHandler = async () => ({});
   let loadedData = {};
@@ -51,7 +50,6 @@ function loadProviderConnections() {
       return context.confirmAnswer;
     },
     confirmAnswer: true,
-    invalidateContextPreview: () => { invalidated += 1; },
     invalidateProviderChecks: () => { providerCheckCalls.push("invalidate"); },
     loadProviderChecks: async () => { providerCheckCalls.push("load"); },
   };
@@ -65,7 +63,6 @@ function loadProviderConnections() {
     element,
     elements,
     fn,
-    invalidatedCount: () => invalidated,
     providerCheckCalls,
     setApi(handler) { apiHandler = handler; },
     setData(data) {
@@ -81,10 +78,8 @@ function loadProviderConnections() {
 const event = () => ({ preventDefault() {} });
 
 const statusFields = {
-  openai_api_key: { source: "db", configured: true },
-  openai_base_url: { source: "env", configured: true, value: "https://example.test/v1" },
-  intervals_api_key: { source: "none", configured: false },
-  intervals_athlete_id: { source: "db", configured: true, value: "i123" },
+  intervals_api_key: { source: "db", configured: true },
+  intervals_athlete_id: { source: "env", configured: true, value: "i123" },
   wahoo_client_id: { source: "env", configured: true, value: "wahoo-id" },
   wahoo_client_secret: { source: "none", configured: false },
 };
@@ -95,16 +90,16 @@ test("badges show the source and only stored values offer removal", () => {
   const badge = (field) => harness.element(credentialFieldIds(field).source);
   const clear = (field) => harness.element(credentialFieldIds(field).clear);
 
-  assert.equal(badge("openai_api_key").textContent, "In der App gespeichert");
-  assert.equal(badge("openai_api_key").className, "credential-source is-db");
-  assert.equal(badge("openai_base_url").textContent, "Server-Einstellung");
-  assert.equal(badge("openai_base_url").className, "credential-source is-env");
-  assert.equal(badge("intervals_api_key").textContent, "Nicht eingerichtet");
-  assert.equal(badge("intervals_api_key").className, "credential-source is-none");
+  assert.equal(badge("intervals_api_key").textContent, "In der App gespeichert");
+  assert.equal(badge("intervals_api_key").className, "credential-source is-db");
+  assert.equal(badge("intervals_athlete_id").textContent, "Server-Einstellung");
+  assert.equal(badge("intervals_athlete_id").className, "credential-source is-env");
+  assert.equal(badge("wahoo_client_secret").textContent, "Nicht eingerichtet");
+  assert.equal(badge("wahoo_client_secret").className, "credential-source is-none");
 
-  assert.equal(clear("openai_api_key").hidden, false);
-  assert.equal(clear("openai_base_url").hidden, true);
-  assert.equal(clear("intervals_api_key").hidden, true);
+  assert.equal(clear("intervals_api_key").hidden, false);
+  assert.equal(clear("intervals_athlete_id").hidden, true);
+  assert.equal(clear("wahoo_client_secret").hidden, true);
 });
 
 test("visible fields show the current value and secrets never do", () => {
@@ -112,82 +107,77 @@ test("visible fields show the current value and secrets never do", () => {
   harness.setData({ credentials: { fields: statusFields } });
   const current = (field) => harness.element(credentialFieldIds(field).current).textContent;
 
-  assert.equal(current("openai_base_url"), "Aktuell: https://example.test/v1");
   assert.equal(current("intervals_athlete_id"), "Aktuell: i123");
   assert.equal(current("wahoo_client_id"), "Aktuell: wahoo-id");
-  assert.equal(current("openai_api_key"), "");
+  assert.equal(current("intervals_api_key"), "");
   assert.equal(current("wahoo_client_secret"), "");
 });
 
 test("re-rendering from polling never writes input values", () => {
   const harness = loadProviderConnections();
-  harness.element("cred-openai_api_key").value = "typed-but-unsaved";
+  harness.element("cred-intervals_api_key").value = "typed-but-unsaved";
   harness.setData({ credentials: { fields: statusFields } });
   harness.setData({ credentials: { fields: statusFields } });
-  assert.equal(harness.element("cred-openai_api_key").value, "typed-but-unsaved");
+  assert.equal(harness.element("cred-intervals_api_key").value, "typed-but-unsaved");
 });
 
 test("saving sends only non-blank values and leaves no secret in the DOM", async () => {
   const harness = loadProviderConnections();
   const secret = "sk-test-secret-1234567890";
   harness.setData({ credentials: { fields: statusFields } });
-  harness.element("cred-openai_api_key").value = `  ${secret}  `;
-  harness.element("cred-openai_base_url").value = "   ";
+  harness.element("cred-intervals_api_key").value = `  ${secret}  `;
+  harness.element("cred-intervals_athlete_id").value = "   ";
   harness.setApi(async () => ({ fields: statusFields }));
 
-  await harness.fn("saveProviderCredentials")(event(), "openai");
+  await harness.fn("saveProviderCredentials")(event(), "intervals");
 
   assert.equal(harness.calls.length, 1);
   assert.equal(harness.calls[0].path, "/api/settings/credentials");
   assert.equal(harness.calls[0].method, "PUT");
-  assert.deepEqual(JSON.parse(harness.calls[0].body), { openai_api_key: secret });
-  assert.equal(harness.element("cred-openai_api_key").value, "");
-  assert.equal(harness.element("cred-openai_base_url").value, "");
+  assert.deepEqual(JSON.parse(harness.calls[0].body), { intervals_api_key: secret });
+  assert.equal(harness.element("cred-intervals_api_key").value, "");
+  assert.equal(harness.element("cred-intervals_athlete_id").value, "");
   for (const el of harness.elements.values()) {
     assert.ok(!String(el.value).includes(secret), `value of ${el.id} holds the secret`);
     assert.ok(!String(el.textContent).includes(secret), `text of ${el.id} holds the secret`);
   }
   assert.equal(harness.toasts.at(-1).message, "Zugangsdaten gespeichert");
-  assert.equal(harness.invalidatedCount(), 1);
 });
 
-test("only the model provider base URLs and the Wahoo client settings need the app password", () => {
-  assert.equal(credentialNeedsPassword({ openai_base_url: "https://proxy.example.test/v1" }), true);
-  assert.equal(credentialNeedsPassword({ anthropic_base_url: "https://claude-proxy.example.test" }), true);
-  assert.equal(credentialNeedsPassword({ anthropic_api_key: "key" }), false);
+test("only the Wahoo client settings need the app password", () => {
+  assert.equal(credentialNeedsPassword({ intervals_api_key: "key" }), false);
   assert.equal(credentialNeedsPassword({ wahoo_client_id: "id" }), true);
   assert.equal(credentialNeedsPassword({ wahoo_client_secret: "secret" }), true);
-  assert.equal(credentialNeedsPassword({ openai_api_key: "key", intervals_athlete_id: "i1" }), false);
+  assert.equal(credentialNeedsPassword({ intervals_api_key: "key", intervals_athlete_id: "i1" }), false);
   assert.equal(credentialNeedsPassword({}), false);
 });
 
 test("the password input appears only while a protected field is filled in", () => {
   const harness = loadProviderConnections();
-  const row = harness.element(credentialPasswordIds("openai").row);
-  harness.element("cred-openai_api_key").value = "sk-plain";
-  harness.fn("syncCredentialPasswordRow")("openai");
+  const row = harness.element(credentialPasswordIds("wahoo").row);
+  harness.fn("syncCredentialPasswordRow")("wahoo");
   assert.equal(row.hidden, true);
-  harness.element("cred-openai_base_url").value = "https://proxy.example.test/v1";
-  harness.fn("syncCredentialPasswordRow")("openai");
+  harness.element("cred-wahoo_client_id").value = "new-client";
+  harness.fn("syncCredentialPasswordRow")("wahoo");
   assert.equal(row.hidden, false);
-  harness.element(credentialPasswordIds("openai").input).value = "typed";
-  harness.element("cred-openai_base_url").value = "";
-  harness.fn("syncCredentialPasswordRow")("openai");
+  harness.element(credentialPasswordIds("wahoo").input).value = "typed";
+  harness.element("cred-wahoo_client_id").value = "";
+  harness.fn("syncCredentialPasswordRow")("wahoo");
   assert.equal(row.hidden, true);
-  assert.equal(harness.element(credentialPasswordIds("openai").input).value, "");
+  assert.equal(harness.element(credentialPasswordIds("wahoo").input).value, "");
 });
 
 test("a protected save without the password sends nothing and keeps the entries", async () => {
-  for (const provider of ["openai", "anthropic"]) {
+  for (const field of ["wahoo_client_id", "wahoo_client_secret"]) {
     const harness = loadProviderConnections();
     harness.setData({ credentials: { fields: statusFields } });
-    harness.element(`cred-${provider}_base_url`).value = "https://proxy.example.test";
+    harness.element(`cred-${field}`).value = "typed-value";
 
-    await harness.fn("saveProviderCredentials")(event(), provider);
+    await harness.fn("saveProviderCredentials")(event(), "wahoo");
 
     assert.equal(harness.calls.length, 0);
-    assert.equal(harness.element(credentialFormIds(provider).error).textContent, "Bitte das App-Passwort eingeben.");
-    assert.equal(harness.element(`cred-${provider}_base_url`).value, "https://proxy.example.test");
+    assert.equal(harness.element(credentialFormIds("wahoo").error).textContent, "Bitte das App-Passwort eingeben.");
+    assert.equal(harness.element(`cred-${field}`).value, "typed-value");
   }
 });
 
@@ -212,27 +202,27 @@ test("a protected save sends the password once and clears it from the DOM", asyn
 test("a rejected password shows the server message and clears every entry", async () => {
   const harness = loadProviderConnections();
   harness.setData({ credentials: { fields: statusFields } });
-  harness.element("cred-openai_base_url").value = "https://proxy.example.test/v1";
-  harness.element(credentialPasswordIds("openai").input).value = "wrong";
+  harness.element("cred-wahoo_client_id").value = "new-client";
+  harness.element(credentialPasswordIds("wahoo").input).value = "wrong";
   harness.setApi(async () => { throw new Error("Das App-Passwort fehlt oder ist falsch. Es wurde nichts geändert."); });
 
-  await harness.fn("saveProviderCredentials")(event(), "openai");
+  await harness.fn("saveProviderCredentials")(event(), "wahoo");
 
-  assert.match(harness.element(credentialFormIds("openai").error).textContent, /App-Passwort/);
-  assert.equal(harness.element(credentialPasswordIds("openai").input).value, "");
-  assert.equal(harness.element("cred-openai_base_url").value, "");
+  assert.match(harness.element(credentialFormIds("wahoo").error).textContent, /App-Passwort/);
+  assert.equal(harness.element(credentialPasswordIds("wahoo").input).value, "");
+  assert.equal(harness.element("cred-wahoo_client_id").value, "");
 });
 
 test("unprotected saves never send a password", async () => {
   const harness = loadProviderConnections();
   harness.setData({ credentials: { fields: statusFields } });
-  harness.element("cred-openai_api_key").value = "sk-plain";
-  harness.element(credentialPasswordIds("openai").input).value = "stray";
+  harness.element("cred-intervals_api_key").value = "sk-plain";
+  harness.element(credentialPasswordIds("intervals").input).value = "stray";
   harness.setApi(async () => ({ fields: statusFields }));
 
-  await harness.fn("saveProviderCredentials")(event(), "openai");
+  await harness.fn("saveProviderCredentials")(event(), "intervals");
 
-  assert.deepEqual(JSON.parse(harness.calls[0].body), { openai_api_key: "sk-plain" });
+  assert.deepEqual(JSON.parse(harness.calls[0].body), { intervals_api_key: "sk-plain" });
 });
 
 test("a save with only blank inputs is rejected without a request", async () => {
@@ -287,16 +277,16 @@ test("clearing a stored value asks first and then sends null", async () => {
   harness.setApi(async () => ({ fields: statusFields }));
 
   harness.context.confirmAnswer = false;
-  await harness.fn("clearProviderCredential")("openai_api_key", "openai");
+  await harness.fn("clearProviderCredential")("intervals_api_key", "intervals");
   assert.equal(harness.calls.length, 0);
 
   harness.context.confirmAnswer = true;
-  await harness.fn("clearProviderCredential")("openai_api_key", "openai");
+  await harness.fn("clearProviderCredential")("intervals_api_key", "intervals");
   assert.equal(harness.confirmations.length, 2);
-  assert.match(harness.confirmations[0].title, /OpenAI-API-Schlüssel/);
+  assert.match(harness.confirmations[0].title, /Intervals\.icu-API-Schlüssel/);
   assert.equal(harness.calls.length, 1);
   assert.equal(harness.calls[0].method, "PUT");
-  assert.deepEqual(JSON.parse(harness.calls[0].body), { openai_api_key: null });
+  assert.deepEqual(JSON.parse(harness.calls[0].body), { intervals_api_key: null });
 });
 
 test("Garmin login stores nothing in the page and moves to the MFA step", async () => {
@@ -408,10 +398,10 @@ test("disconnecting Garmin asks first and posts an empty body", async () => {
 
 test("the save payload drops blank and non-string values", () => {
   const payload = credentialSavePayload(
-    { openai_api_key: "  sk-1  ", openai_base_url: "   ", intervals_api_key: null },
-    CREDENTIAL_FORMS.openai.concat(CREDENTIAL_FORMS.intervals),
+    { intervals_api_key: "  sk-1  ", intervals_athlete_id: "   ", wahoo_client_id: null },
+    CREDENTIAL_FORMS.intervals.concat(CREDENTIAL_FORMS.wahoo),
   );
-  assert.deepEqual(payload, { openai_api_key: "sk-1" });
+  assert.deepEqual(payload, { intervals_api_key: "sk-1" });
 });
 
 test("source views fall back to none for unknown sources", () => {
@@ -630,4 +620,95 @@ test("the Garmin card shows its own workouts by state, counts only (#4456)", () 
   assert.equal(partial.line, "Nicht alles gelesen · erneut prüfen");
   assert.equal(partial.check, true);
   assert.ok(clean.intervals.startsWith("4 sehen nach Intervals.icu-Uploads aus"));
+});
+
+// The receipt line of an MCP operation and its whole-operation undo.
+function undoHarness({ confirmed = true, apiResult = {}, apiError } = {}) {
+  const calls = { api: [], confirm: [], toasts: [], loads: [] };
+  const context = extractFunctions("provider-connections.js", ["changesLine", "undoMcpTurn"], {
+    document: fakeDocument(),
+    async requestConfirmation(message, options) { calls.confirm.push({ message, options }); return confirmed; },
+    async api(url, options) {
+      calls.api.push({ url, body: JSON.parse(options.body), method: options.method });
+      if (apiError) throw apiError;
+      return apiResult;
+    },
+    toast(message, isError) { calls.toasts.push({ message, isError: Boolean(isError) }); },
+    async load(url, areas) { calls.loads.push({ url, areas: [...areas] }); },
+  });
+  return { context, calls };
+}
+
+const turnLabels = ["Profil aktualisiert", "Trainingsvorlagen bearbeitet (2)"];
+
+test("an undoable MCP operation lists its changes with one undo button", () => {
+  const { context } = undoHarness();
+  const line = context.changesLine({ client_turn_id: "mcp:1" }, { undoable: true, undone_at: null }, turnLabels);
+  assert.equal(line.className, "message-changes");
+  assert.equal(line.children[0].className, "message-changes-icon");
+  assert.equal(line.children[1].textContent, "Profil aktualisiert · Trainingsvorlagen bearbeitet (2)");
+  assert.equal(line.children[2].className, "message-undo");
+  assert.equal(line.children[2].type, "button");
+  assert.equal(line.children[2].textContent, "Rückgängig");
+});
+
+test("undone, untracked and turn-less operations show no undo button", () => {
+  const { context } = undoHarness();
+  const cases = [
+    [{ client_turn_id: "mcp:1" }, { undoable: true, undone_at: "2026-10-14T10:00:00Z" }, "Zurückgenommen: "],
+    [{ client_turn_id: "mcp:1" }, { undoable: false, undone_at: null }, "Profil aktualisiert"],
+    [{}, { undoable: true, undone_at: null }, "Profil aktualisiert"],
+  ];
+  for (const [turn, changes, prefix] of cases) {
+    const line = context.changesLine(turn, changes, turnLabels);
+    assert.equal(line.children.length, 2);
+    assert.ok(line.children[1].textContent.startsWith(prefix));
+  }
+});
+
+test("a cancelled confirmation sends nothing and re-enables the button", async () => {
+  const { context, calls } = undoHarness({ confirmed: false });
+  const button = new FakeElement("button");
+  await context.undoMcpTurn("mcp:1", button);
+  assert.equal(calls.confirm.length, 1);
+  assert.match(calls.confirm[0].message, /Intervals\.icu bleibt unverändert/);
+  assert.deepEqual(calls.api, []);
+  assert.equal(button.disabled, false);
+});
+
+test("a confirmed undo reloads the local areas and refreshes the list", async () => {
+  const { context, calls } = undoHarness({ apiResult: { status: "undone" } });
+  let refreshed = 0;
+  await context.undoMcpTurn("mcp:1", new FakeElement("button"), () => { refreshed += 1; });
+  assert.deepEqual(calls.api, [{ url: "/api/change-history/undo-turn", method: "POST", body: { client_turn_id: "mcp:1" } }]);
+  assert.deepEqual(calls.toasts, [{ message: "Änderungen zurückgenommen", isError: false }]);
+  assert.deepEqual(calls.loads, [{ url: "/api/bootstrap?local=1", areas: ["plan", "library", "profile"] }]);
+  assert.equal(refreshed, 1);
+});
+
+test("an undo of removals a sync already carried says they come back unsynced (#4438)", async () => {
+  const note = "1 Eintrag war schon bei Intervals.icu oder Garmin gelöscht; er ist wieder lokal und noch nicht synchronisiert, die nächste Synchronisierung legt ihn dort neu an.";
+  const { context, calls } = undoHarness({ apiResult: { status: "undone", sync_note: note } });
+  await context.undoMcpTurn("mcp:1", new FakeElement("button"));
+  assert.deepEqual(calls.toasts, [{ message: note, isError: false }]);
+});
+
+test("a refused undo shows the reason, refreshes the list and lets the athlete retry", async () => {
+  const { context, calls } = undoHarness({ apiError: new Error("Diese Änderungen wurden bereits zurückgenommen.") });
+  const button = new FakeElement("button");
+  let refreshed = 0;
+  await context.undoMcpTurn("mcp:1", button, () => { refreshed += 1; });
+  assert.deepEqual(calls.loads, []);
+  assert.deepEqual(calls.toasts, [{ message: "Diese Änderungen wurden bereits zurückgenommen.", isError: true }]);
+  assert.equal(refreshed, 1);
+  assert.equal(button.disabled, false);
+});
+
+test("a second click while the undo runs is ignored", async () => {
+  const { context, calls } = undoHarness();
+  const button = new FakeElement("button");
+  button.disabled = true;
+  await context.undoMcpTurn("mcp:1", button);
+  assert.deepEqual(calls.confirm, []);
+  assert.deepEqual(calls.api, []);
 });

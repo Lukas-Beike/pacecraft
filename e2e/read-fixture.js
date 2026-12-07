@@ -2,14 +2,11 @@ const { expect } = require("@playwright/test");
 
 // Browser contract tests reuse freshly generated read-only API projections.
 // Runtime smoke tests remain on the real HTTP/SQLCipher path in coach.spec.js.
-const paths = ["/api/bootstrap?local=1", "/api/chat/history?limit=100", "/api/activities?limit=250", "/api/plan?local=1", "/api/weather?local=1", "/api/library?limit=100", "/api/performance", "/api/feedback", "/api/profile", "/api/chat/status", "/api/sync/status"];
+const paths = ["/api/bootstrap?local=1", "/api/activities?limit=250", "/api/plan?local=1", "/api/weather?local=1", "/api/library?limit=100", "/api/performance", "/api/feedback", "/api/profile", "/api/sync/status"];
 
 async function captureReadFixture(request) {
   const data = new Map();
   for (const path of paths) {
-    // The chat routes answer 409 coach_off while the in-app Coach is off (the fixture's default, #4598): the
-    // bootstrap, read first, says so, and the page then makes no chat read to project.
-    if (path.startsWith("/api/chat/") && data.get("/api/bootstrap")?.coach?.in_app === false) continue;
     const response = await request.get(path);
     if (!response.ok()) throw new Error(`Fixture projection unavailable: ${path} (${response.status()})`);
     data.set(path.split("?")[0], await response.json());

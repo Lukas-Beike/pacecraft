@@ -10,6 +10,7 @@ from backend.coach.tool_schemas import (
     ACCEPT_PLAN_FINDINGS,
     _canonical_coach_tool,
     build_structured_tool_schemas,
+    training_changes_property,
 )
 from backend.coach.tool_specs import READ_ONLY_TOOLS
 
@@ -35,19 +36,10 @@ def build_tool_contracts(
     coach_canonical_tool_names = tuple(tool["name"] for tool in coach_structured_tools)
     structured_read_only_tools = set(READ_ONLY_TOOLS)
     coach_dialogue_tools = dialogue_tools(
-        [
-            tool
-            for tool in coach_structured_tools
-            if tool["name"] != "apply_training_changes"
-        ],
-        structured_read_only_tools,
+        coach_structured_tools, structured_read_only_tools
     )
     patch_properties = {
-        "changes": next(
-            tool
-            for tool in coach_structured_tools
-            if tool["name"] == "apply_training_changes"
-        )["parameters"]["properties"]["changes"],
+        "changes": training_changes_property(training_change_limit),
         "workouts": next(
             tool
             for tool in coach_structured_tools
@@ -74,28 +66,6 @@ def build_tool_contracts(
             ],
             structured_read_only_tools,
         )
-    )
-    coach_dialogue_tools.extend(
-        [
-            _canonical_coach_tool(
-                "clarify_coach_request",
-                "Keep the current request and its constraints for a concrete clarification. Source IDs refer to user messages; summary includes all unresolved requirements.",
-                {
-                    "source_message_ids": {
-                        "type": "array",
-                        "items": {"type": "integer"},
-                        "maxItems": 24,
-                    },
-                    "summary": {"type": "string"},
-                    "question": {"type": "string"},
-                },
-                strict=True,
-            ),
-            _canonical_coach_tool(
-                "cancel_coach_request",
-                "Close the pending request when the athlete cancels it; completed effects remain recorded.",
-            ),
-        ]
     )
     capabilities = build_capability_catalog(
         coach_structured_tools, coach_dialogue_tools

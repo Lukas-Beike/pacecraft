@@ -6,73 +6,6 @@ Describe the application's selected OpenAI Responses model, reasoning and speed 
 
 ## Requirements
 
-### Requirement: MU1 Explicit persisted model selection
-The system SHALL expose endpoint-appropriate model options, persist a supported explicit selection and otherwise use the configured model, with GPT-6 Luna as the current default configuration.
-
-#### Scenario: Official endpoint selection
-- **WHEN** the app uses its default official OpenAI base URL
-- **THEN** available options include GPT-6 Luna, GPT-6 Sol, GPT-6.1 Sol and GPT-6 Astra, plus a distinct configured model when needed; a saved valid choice is returned on later reads.
-
-#### Scenario: Ids and stored values
-- **WHEN** the athlete saves a model, thinking level or speed (route contracts in `docs/api-routes.md`, generated)
-- **THEN** the model ids are `gpt-6-luna` (the default of `OPENAI_MODEL`), `gpt-6-sol`, `gpt-6.1-sol` and `gpt-6-astra` for the official endpoint, plus the configured model when it is none of these, and `claude-opus`, `claude-sonnet` and `claude-haiku`; the model id is trimmed and case-sensitive, the thinking level and speed are lower-cased before the check, and the three values are stored under `selected_model_openai` (for both providers), `selected_thinking_level` and `selected_service_tier` for the conversation task (MU17 adds the other tasks); when a model change leaves a stored speed that the new model does not offer, the stored value stays and requests use `fast` where the model offers it, else no tier
-
-#### Scenario: Compatible endpoint
-- **WHEN** a nondefault compatible base URL is configured
-- **THEN** only its configured model is offered among the OpenAI options and a stored official-model choice no longer overrides that configured endpoint model.
-
-#### Scenario: Unsupported model or failed settings save
-- **WHEN** the athlete submits an unsupported selection
-- **THEN** the settings API rejects it without persisting a new model; the client reports save errors rather than silently switching providers.
-
-#### Scenario: Claude families
-- **WHEN** the athlete opens Coach & Modell
-- **THEN** one grouped list offers the OpenAI models and the Claude families Opus, Sonnet and Haiku, each named with the model it currently resolves to, a family with a rejected newer model shows a short notice, entries whose provider has no key are disabled, and the speed selector is hidden for Claude.
-
-#### Scenario: Claude without a key
-- **WHEN** a Claude family is saved while no Anthropic key is configured
-- **THEN** the save is rejected without writing.
-
-#### Scenario: Chat reset beside the model
-- **WHEN** the athlete opens "Coach-Modell & Thinking" with an OpenAI model or a Claude family selected
-- **THEN** "Chat zurücksetzen" sits in its own section "Gespräch" under the model selection, no provider connection card offers it, and it asks for confirmation before it posts the confirmed reset with the CSRF token.
-
-Evidence: `backend/settings.py:SettingsService._available_model_options`, `backend/settings.py:SettingsService._selected_model`, `backend/settings.py:SettingsService.save_model`, `backend/settings.py:SettingsService.selected_provider`; `backend/config.py:load_config`; `backend/http_api/settings_put.py:SettingsPutRoutes.routes`; `public/settings.js:saveModel`, `public/views.js:renderModel`, `public/coach.js:resetCoachChat`; `tests/test_settings.py:test_model_is_persisted_and_save_returns_state`, `tests/test_settings.py:test_invalid_model_is_rejected_without_writes`, `tests/test_settings.py:test_compatible_endpoint_keeps_only_configured_model_and_omits_tier`, `tests/test_settings.py:test_claude_families_follow_the_resolver_and_need_their_key`, `tests/settings-hub.test.cjs`, `e2e/contracts.spec.js::chat reset sits with the Coach model and resets with openai selected` and `… with anthropic selected`. Configuration default is source-inspected, not a read of the live environment.
-
-### Requirement: MU2 Validated reasoning settings
-The system SHALL expose low, medium and high thinking levels, default to medium when stored state is absent/invalid, normalize explicit saves and propagate reasoning settings to Responses payloads without overwriting explicitly provided reasoning.
-
-#### Scenario: Default or explicit reasoning
-- **WHEN** the athlete reads settings without a valid saved thinking level or saves a supported level
-- **THEN** medium is the default and a trimmed case-normalized supported value is persisted for future turns.
-
-#### Scenario: Unsupported value
-- **WHEN** a level outside low/medium/high is submitted
-- **THEN** it is rejected without changing the persisted selection.
-
-#### Scenario: Payload already specifies reasoning
-- **WHEN** a Responses request supplies its own reasoning object
-- **THEN** payload preparation preserves it; otherwise it supplies the selected effort without mutating the caller's payload.
-
-Evidence: `backend/settings.py:SettingsService.selected_thinking_level`, `backend/settings.py:SettingsService.save_thinking_level`; `backend/providers/openai_requests.py:responses_payload`; `tests/test_settings.py:test_thinking_level_defaults_validates_and_returns_copies`; `tests/test_provider_openai.py:test_responses_payload_defaults_reasoning_and_preserves_explicit_reasoning`, `tests/test_provider_openai.py:test_responses_payload_copies_mapping_without_mutating_it`.
-
-### Requirement: MU3 Model-specific speed selection
-The system SHALL expose only service tiers supported by the selected official model, default to fast where supported, persist a valid explicit choice and omit service-tier parameters for compatible/custom models without supported tiers.
-
-#### Scenario: Model capabilities
-- **WHEN** GPT-6 Luna or Sol is selected
-- **THEN** default/fast are available; GPT-6.1 Sol or Astra additionally expose ultrafast, and invalid saved tiers fall back to the implemented supported default.
-
-#### Scenario: Explicit tier selection
-- **WHEN** the athlete saves an offered speed mode
-- **THEN** it persists and is included in subsequent supported Responses and stream payloads unless the caller explicitly supplied a tier.
-
-#### Scenario: Unsupported or compatible tier
-- **WHEN** ultrafast is requested for a model without that capability or a nondefault endpoint is used
-- **THEN** unsupported saves fail, compatible endpoint state exposes default only, and transport omits the service-tier parameter.
-
-Evidence: `backend/settings.py:supported_service_tiers`, `backend/settings.py:SettingsService.service_tier`, `backend/settings.py:SettingsService.save_service_tier`; `backend/providers/openai_requests.py:responses_payload`; `backend/providers/model_wiring.py:build_model_transport`; `tests/test_settings.py:test_speed_defaults_and_model_capabilities`, `tests/test_settings.py:test_compatible_endpoint_keeps_only_configured_model_and_omits_tier`; `tests/test_provider_openai.py:test_responses_payload_applies_speed_to_plain_and_stream_requests`, `tests/test_provider_openai.py:test_responses_client_applies_selected_speed_for_payload_model`.
-
 ### Requirement: MU4 Selected-provider transport without cross-provider fallback
 The system SHALL send every model request to the provider of the selected model, OpenAI Responses (including a validated compatible base path) or the Anthropic Messages API, reject missing credentials and unsafe base URLs, and never fall back from one provider to the other or to Chat Completions.
 
@@ -96,7 +29,7 @@ The system SHALL send every model request to the provider of the selected model,
 - **WHEN** the selected model's provider has no credential
 - **THEN** the request fails as not configured with a safe message naming that provider and no other provider is called; the chat shows the missing key instead of accepting a message.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/response_transport.py:CoachResponseTransport`
 - `backend/config.py:validated_base_url`
 - `backend/nutrition/photo.py:NutritionPhotoExtractionService`
@@ -108,7 +41,6 @@ Evidence:
 - `backend/providers/openai_requests.py:OpenAIResponsesClient._require_api_key`
 - `backend/providers/openai_responses_adapter.py`
 - `public/coach.js:coachConfigured`
-- `tests/test_coach_attachments.py:test_outgoing_wire_payloads_of_representative_turns_are_unchanged`
 - `tests/test_coach_response_transport.py`
 - `tests/test_model_transport_wiring.py:test_claude_families_resolve_their_model_without_an_openai_fallback`
 - `tests/test_model_transport_wiring.py:test_openai_models_use_the_responses_adapter`
@@ -118,23 +50,6 @@ Evidence:
 - `tests/test_provider_openai.py:test_responses_client_requires_api_key`
 
 This documents code routing, not an external provider parity probe.
-
-### Requirement: MU5 Durable per-turn model and reasoning identity
-The system SHALL store the selected model and thinking level with an accepted background turn and reuse those stored values when it is requested again, independently from later model-setting changes.
-
-#### Scenario: Accepted background turn
-- **WHEN** a turn is enqueued
-- **THEN** its durable receipt records model and thinking level alongside its stored athlete message/session identity.
-
-#### Scenario: Request an existing turn again
-- **WHEN** the turn is requested again after interruption
-- **THEN** its existing conversation, stored model and valid stored thinking level are passed into execution rather than silently taking a newly selected model.
-
-#### Scenario: Invalid stored thinking level
-- **WHEN** a legacy/malformed stored thinking level is outside low/medium/high
-- **THEN** the implemented selected-level fallback is used while preserving a valid stored model and conversation.
-
-Evidence: `backend/coach/job_submission.py:CoachJobSubmissionService._persist`; `backend/coach/chat_turn.py:CoachChatTurnService._model_settings`, `backend/coach/chat_turn.py:CoachChatTurnService._run`; `tests/test_coach_chat_turn.py:test_background_resume_preserves_openai_model_and_conversation`; `tests/test_coach_request_payload.py:test_settings_fallback_and_output_limit`. Service-tier selection is resolved by the current settings adapter and is not asserted to be frozen with the queued turn.
 
 ### Requirement: MU6 One bounded streaming response lifecycle
 The system SHALL send every Coach model request through one streaming transport with bounded payload/response sizes and timeouts, and cancellation that stops the active provider request; turn requests are stateless (`store: false`) and are never created in OpenAI background mode, polled, or resumed by response ID.
@@ -159,7 +74,7 @@ The system SHALL send every Coach model request through one streaming transport 
 - **WHEN** an OpenAI turn follows an upload within the retention window and carries no attachment of its own
 - **THEN** its `input` holds only `current_message`, `confirmed_steps`, `current_user_message_id`, `local_date`, `timezone` and `pending_request`, because the retained conversation supplies the dialogue; a turn with attachments sends the full local dialogue as well
 
-Evidence: `backend/coach/structured_response.py:CoachStructuredResponseService.respond`; `backend/coach/response_transport.py:CoachResponseTransport.stream_request`; `backend/providers/openai_stream.py:OpenAIStreamClient`; `tests/test_coach_structured_response.py:test_request_streams_and_drops_deltas_when_no_stream_is_attached`, `tests/test_coach_structured_response.py:test_job_failure_after_the_response_started_is_requested_again`; `tests/test_coach_background_job.py:test_attached_stream_gets_deltas_until_the_turn_was_requested_once`; `tests/test_server_providers.py:test_responses_stream_request_cancel_before_provider_call_records_cancelled_usage`;, `tests/test_provider_openai.py:test_stream_client_saves_final_response_before_post_read_cancellation` `tests/test_provider_openai.py:test_read_stream_response_rejects_oversized_stream`.
+Evidence: `backend/providers/openai_stream.py:OpenAIStreamClient`; `tests/test_server_providers.py:test_responses_stream_request_cancel_before_provider_call_records_cancelled_usage`;, `tests/test_provider_openai.py:test_stream_client_saves_final_response_before_post_read_cancellation` `tests/test_provider_openai.py:test_read_stream_response_rejects_oversized_stream`.
 
 ### Requirement: MU7 Durable normalized daily token usage
 The system SHALL persist daily OpenAI request/input/output/total-token counters and last-operation/time metadata atomically, normalize malformed counters safely and present them as usage counts rather than a monetary bill.
@@ -176,7 +91,7 @@ The system SHALL persist daily OpenAI request/input/output/total-token counters 
 - **WHEN** a streamed response ends completed or failed
 - **THEN** its usage is recorded once from the final response (MU6 covers a cancelled stream); the UI exposes requests, tokens and last request rather than fabricated monetary costs.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/providers/openai_stream.py:OpenAIStreamClient`
 - `backend/providers/state.py:ProviderStateService.record_usage`
 - `backend/providers/usage.py:daily_summary`
@@ -207,7 +122,7 @@ The system SHALL persist safe provider availability/rate-limit state, distinguis
 - **WHEN** a request has a transient conversation lock or an eligible bounded rate-limit retry
 - **THEN** only the implemented bounded retry/backoff path runs, cancellation remains effective during waits and a quota/billing error is not silently converted into a provider fallback.
 
-Evidence: `backend/providers/state.py:ProviderStateService.record_status`, `backend/providers/state.py:ProviderStateService.record_rate_limits`, `backend/providers/state.py:ProviderStateService.validate_openai_response`; `backend/providers/openai_responses.py:validate_response`, `backend/providers/openai_responses.py:response_diagnostic_details`; `backend/providers/openai_requests.py:request_with_conversation_retry`; `backend/coach/response_retry.py:CoachResponseRetryPolicy`; `tests/test_provider_state.py:test_rate_limits_are_allowlisted`, `tests/test_provider_state.py:test_openai_response_validation_surfaces_and_persists_billing_failure`; `tests/test_provider_openai.py:test_response_validation_does_not_classify_billing_from_untrusted_text`, `tests/test_provider_openai.py:test_request_with_conversation_retry_retries_lock_with_delays_and_notification`; `tests/test_coach_response_retry.py:test_integer_retry_after_is_used_and_over_budget_is_rejected`.
+Evidence: `backend/providers/state.py:ProviderStateService.record_status`, `backend/providers/state.py:ProviderStateService.record_rate_limits`, `backend/providers/state.py:ProviderStateService.validate_openai_response`; `backend/providers/openai_responses.py:validate_response`, `backend/providers/openai_responses.py:response_diagnostic_details`; `backend/providers/openai_requests.py:request_with_conversation_retry`; `tests/test_provider_state.py:test_rate_limits_are_allowlisted`, `tests/test_provider_state.py:test_openai_response_validation_surfaces_and_persists_billing_failure`; `tests/test_provider_openai.py:test_response_validation_does_not_classify_billing_from_untrusted_text`, `tests/test_provider_openai.py:test_request_with_conversation_retry_retries_lock_with_delays_and_notification`.
 
 ### Requirement: MU9 Claude Messages adapter behind the model seam
 The system SHALL translate a neutral model request into one Anthropic Messages request and its reply into a neutral model turn in a single adapter, so no other code reads Claude's content block types. Tool use SHALL be automatic with at most one call per response, effort SHALL follow the requested reasoning level, and the stable tool list and instructions SHALL be marked for prompt caching.
@@ -312,7 +227,7 @@ The system SHALL apply the retry, timeout and output limits of the scenarios to 
 - **WHEN** a request waits, streams or meets a locked remote conversation
 - **THEN** a streamed response may be silent for at most 600 seconds between two parts (else 504 `provider_timeout`) and is limited to 10,000,000 bytes (else 502 `response_too_large`), a plain request (the impact classifier, remote conversation create and delete) times out after 180 seconds, and a locked remote conversation is tried again after 1 and 2 seconds, 3 attempts in all
 
-Evidence: `backend/coach/response_retry.py:CoachResponseRetryPolicy`, `backend/coach/structured_response.py:CoachStructuredResponseService.respond`, `backend/coach/limits.py:COACH_DEFAULT_MAX_OUTPUT_TOKENS`, `backend/coach/limits.py:COACH_LONG_PLAN_MAX_OUTPUT_TOKENS`, `backend/providers/openai_errors.py:retry_after_seconds`, `backend/providers/openai_requests.py:request_with_conversation_retry`, `backend/providers/model_wiring.py:build_model_transport`, `server.py:OPENAI_RESPONSE_TIMEOUT_SECONDS`, `server.py:OPENAI_REQUEST_TIMEOUT_SECONDS`; `tests/test_coach_structured_response.py:test_retries_stay_within_three_attempts`, `tests/test_coach_structured_response.py:test_reasoning_only_token_exhaustion_repeats_with_the_larger_budget`, `tests/test_coach_response_retry.py:test_integer_retry_after_is_used_and_over_budget_is_rejected`, `tests/test_provider_openai.py:test_request_with_conversation_retry_retries_lock_with_delays_and_notification`.
+Evidence: `backend/coach/limits.py:COACH_DEFAULT_MAX_OUTPUT_TOKENS`, `backend/coach/limits.py:COACH_LONG_PLAN_MAX_OUTPUT_TOKENS`, `backend/providers/openai_errors.py:retry_after_seconds`, `backend/providers/openai_requests.py:request_with_conversation_retry`, `backend/providers/model_wiring.py:build_model_transport`, `server.py:OPENAI_RESPONSE_TIMEOUT_SECONDS`, `server.py:OPENAI_REQUEST_TIMEOUT_SECONDS`, `tests/test_provider_openai.py:test_request_with_conversation_retry_retries_lock_with_delays_and_notification`.
 
 ### Requirement: MU14 OpenAI failure classification and provider status
 The system SHALL classify an OpenAI HTTP error into one safe reason with a fixed German message, in a fixed order and without echoing provider text, and SHALL keep one safe status record per provider.
@@ -325,7 +240,7 @@ The system SHALL classify an OpenAI HTTP error into one safe reason with a fixed
 - **WHEN** a request succeeds or fails
 - **THEN** the key `openai_status` (`anthropic_status` for Claude) holds `{state, reason, message (at most 300 characters), http_status, updated_at}` and, for OpenAI only from an allowlist, `provider_error_code`; a success writes `state: ok`, `reason: ok` and "OpenAI ist verfügbar." ("Claude ist verfügbar."); state, reason and operation names must match `[a-z0-9][a-z0-9_.:/-]{0,79}`, else they read `unknown`; daily usage lives under `openai_usage` and `anthropic_usage` and the rate-limit snapshot under `openai_rate_limits`
 
-Evidence: `backend/providers/openai_errors.py:_openai_error_reason`, `backend/providers/openai_errors.py:error_details`, `backend/providers/state.py:ProviderStateService.record_status`, `backend/providers/state.py:ProviderStateService.record_success`; `tests/test_provider_state.py:test_status_is_normalized_and_provider_code_is_allowlisted`, `tests/test_provider_state.py:test_openai_response_validation_surfaces_and_persists_billing_failure`, `tests/test_coach_turn_failures.py:test_openai_billing_failure_is_a_persisted_actionable_chat_message`.
+Evidence: `backend/providers/openai_errors.py:_openai_error_reason`, `backend/providers/openai_errors.py:error_details`, `backend/providers/state.py:ProviderStateService.record_status`, `backend/providers/state.py:ProviderStateService.record_success`; `tests/test_provider_state.py:test_status_is_normalized_and_provider_code_is_allowlisted`, `tests/test_provider_state.py:test_openai_response_validation_surfaces_and_persists_billing_failure`.
 
 ### Requirement: MU15 OpenAI stream events, transport errors and usage operations
 The system SHALL read a streamed Responses answer as server-sent events up to the byte limit, map transport failures to fixed reasons and count every OpenAI request in the daily usage under an operation name.
@@ -343,56 +258,3 @@ The system SHALL read a streamed Responses answer as server-sent events up to th
 - **THEN** the operation is `responses_stream` for a stream that ended completed or incomplete, `responses_stream_failed` for one that ended with a failed body, `responses_stream_cancelled` for a cancelled or disconnected stream (one request with zero tokens when no body arrived), `responses` for a plain request such as the impact classifier
 
 Evidence: `backend/providers/openai_events.py:consume_sse_event`, `backend/providers/openai_events.py:_decode_sse_event`, `backend/providers/openai_stream.py:OpenAIStreamClient`, `backend/providers/openai_stream.py:OpenAIStreamTelemetry`, `backend/providers/openai_requests.py:OpenAIResponsesClient`, `backend/providers/usage.py`; `tests/test_provider_openai.py:test_consume_sse_event_returns_all_final_response_states`, `tests/test_provider_openai.py:test_stream_client_timeout_network_and_client_disconnect_contracts`, `tests/test_provider_openai.py:test_read_stream_response_rejects_oversized_stream`, `tests/test_provider_openai.py:test_stream_client_requires_final_response_and_records_usage_once_on_success`.
-
-### Requirement: MU16 Usage per Coach turn and monthly view
-The system SHALL sum the usage of every provider request recorded during a Coach turn (tool rounds, the impact classifier, the product web search, failed and cancelled requests included) into the turn's receipt next to its model, with the same counts per requested model, and show the current month's answers and tokens per model.
-
-#### Scenario: Turn usage
-- **WHEN** a Coach turn completes, fails or is cancelled
-- **THEN** its receipt keeps `usage` with `requests`, `input_tokens` (Claude cache reads and writes included), `cached_input_tokens` and `output_tokens`; a resumed background turn continues the usage its receipt kept, and no text or provider payload is copied
-
-#### Scenario: Monthly view
-- **WHEN** the bootstrap is read
-- **THEN** `usage_month` holds the athlete's local month and, per model, the finished turns started in it that carry usage, with summed tokens and the answers among them (failed and cancelled turns add tokens, no answer); a turn's answer counts under its model and its tokens under the model of each request (`usage.by_model`; a request of unknown model, or a receipt from before that map, counts under the turn's model); older turns without usage are left out, and Mehr › Coach › Verbrauch shows them as a table below today's counters
-
-Evidence: `backend/providers/state.py:metered_turn`, `backend/providers/state.py:ProviderStateService.record_usage`, `backend/coach/final_receipt.py:CoachFinalReceiptService.build`, `backend/coach/turn_failures.py`, `backend/coach/receipt_reads.py:monthly_turn_usage`, `backend/db/coach_store.py:monthly_usage_rows`, `public/views.js:renderUsageMonth`; `tests/test_provider_state.py:test_metered_turn_adds_every_recorded_call_of_both_providers`, `tests/test_coach_final_receipt.py:test_month_sums_turns_with_usage_per_model_in_local_time`, `tests/test_coach_turn_failures.py:test_failed_and_cancelled_turns_keep_the_usage_they_spent`.
-
-### Requirement: MU17 Explicit model and thinking level per task
-The system SHALL let the athlete choose one model and one thinking level for each of three tasks, with no automatic routing by detected purpose and no fallback between providers: conversation (free chat, morning check-in, meal photos in chat), planning and analysis (the quick actions `plan_week`, `plan_block`, `adjust_week`, `block_review`, `progress_review`, `session_analysis`), and nutrition (the label photo and the product web search).
-
-#### Scenario: Nothing chosen per task
-- **WHEN** no planning or nutrition choice is stored, or the stored model is no longer offered
-- **THEN** that task uses the conversation model and thinking level, so an upgrade changes no behavior
-
-#### Scenario: Saving a task choice
-- **WHEN** the athlete saves a model or thinking level with `task` `planning` or `nutrition`
-- **THEN** it is validated like the conversation choice, a model needs its provider's key, and it is stored under `selected_model_<task>` or `selected_thinking_level_<task>`; an unknown task is rejected with "Unbekannte Coach-Aufgabe." without writing
-
-#### Scenario: Turn and helper routing
-- **WHEN** a Coach turn is enqueued or a nutrition helper calls the model
-- **THEN** a quick-action turn (the calendar's "Mit Coach besprechen" prefills `session_analysis`) records the planning model and thinking level in its receipt, every other turn the conversation ones, and the label photo and product web search use the nutrition model, the photo with the nutrition thinking level and the web search with its fixed low effort; the bootstrap and the diagnostic report list each task's choice under `model.tasks` and `configuration.tasks`, the bootstrap with `ready` when that task's provider has its key
-
-#### Scenario: Settings and answers
-- **WHEN** the athlete opens "Coach-Modell & Thinking" or reads the chat
-- **THEN** one block per task shows a model and a thinking select and, behind an info button beside its heading, a popover naming when that model is used (conversation: chat, morning check-in and the calendar's "Mit Coach besprechen" on a planned unit; planning: the "Analyse & Plan" quick actions, their copies in the "+" menu and the calendar's "Mit Coach besprechen" on a completed session; nutrition: "Nährwerttabelle fotografieren" and the web search for missing nutrition values the Coach starts), the speed select stays below them while any task uses an OpenAI model and offers the speeds those models support (each request keeps only the speeds its own model supports), each task block shows the notice of its own rejected Claude model, a task whose provider has no key disables only its entry points (planning: the "Analyse & Plan" quick actions and the calendar's "Mit Coach besprechen", which also stay usable while only the conversation lacks its key; nutrition: the label photo; conversation: the chat), and each Coach answer shows the model that wrote it (`coach_model`)
-
-Evidence: `backend/settings.py:SettingsService.task_settings`, `backend/coach/job_submission.py:CoachJobSubmissionService._model_settings`, `backend/nutrition/wiring.py:build_nutrition`, `backend/db/repositories.py:_message_view`, `public/views.js:renderModel`, `public/coach.js:renderMessageNode`; `tests/test_settings.py:test_each_task_has_its_own_choice_and_falls_back_to_the_conversation`, `tests/test_coach_playbooks.py:test_quick_actions_use_the_planning_model_and_the_rest_the_conversation`, `tests/test_nutrition_wiring.py:test_label_photo_uses_the_nutrition_model_and_thinking`, `tests/test_coach_turn_failures.py:test_reloaded_reply_names_the_model_that_wrote_it`, `tests/settings-hub.test.cjs:a quick action needs the planning model's key, the morning check-in the chat's (#2639)`, `tests/frontend-cleanup.test.cjs:the three Coach model blocks name their entry points in an info popover`, `e2e/model-settings.spec.js`, `e2e/contracts.spec.js`.
-
-### Requirement: MU18 No provider call while the in-app Coach is off
-While `IN_APP_COACH` is not `on`, the server SHALL send no request to OpenAI or Anthropic from any path: chat, worker, impact classifier, packaging-label photo, product web search and connection checks. The model transport refuses with 409 `coach_off` before any network access. The only exception is the remote conversation delete of the athlete-confirmed local purge: the athlete's own erasure, not coaching (#4404).
-
-#### Scenario: Every model caller is refused without traffic
-- **WHEN** the Coach is off and the chat, the label photo route, the product web search, the impact classifier or an OpenAI or Anthropic connection check is driven
-- **THEN** no request reaches an OpenAI or Anthropic host, the label photo answers 409 `coach_off`, the web search returns its existing `unavailable` result, and the connection check reports `not_configured`; the purge's remote conversation delete is the one request that still reaches OpenAI
-
-#### Scenario: Stored provider settings stay inert
-- **WHEN** the Coach is off and OpenAI or Anthropic keys, model choices and usage counters are stored
-- **THEN** they are neither used, shown as usable nor changed, and `IN_APP_COACH=on` uses them again
-
-Evidence:
-- `backend/nutrition/photo.py`
-- `backend/nutrition/web_search.py`
-- `backend/providers/connection_check_probes.py`
-- `backend/providers/model_wiring.py` (`build_model_transport`, `coach_off_transport`)
-- `tests/test_model_transport_wiring.py::test_with_the_coach_off_only_the_purge_reaches_a_model_provider`
-- `tests/test_provider_connection_checks.py::test_model_providers_count_as_unconfigured_while_the_coach_is_off`

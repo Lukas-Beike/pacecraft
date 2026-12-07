@@ -1,4 +1,4 @@
-"""Real Coach/job execution with synthetic model and provider responses."""
+"""Real job execution of plan repair syncs with synthetic provider responses."""
 
 import json
 import re
@@ -9,12 +9,11 @@ from copy import deepcopy
 from datetime import date, timedelta
 from unittest.mock import patch
 
+from dialogue_harness import DialogueHarness, server
 from support import athlete_checkin, parsed_workout_fixture
-from test_coach_dialogue import DialogueHarness, server
 
 from backend.activities.hr_cap import effective_caps, resolved_range
 from backend.calendar import external as calendar_external
-from backend.coach.authorization import require_coach_scope
 from backend.errors import AppError
 from backend.http_api import pagination as api_pagination
 from backend.planning import adaptive as planning_adaptive
@@ -220,92 +219,6 @@ class WorkoutRepairTests(DialogueHarness, unittest.TestCase):
     def repair(self, local_id):
         return server.SELECTED_WORKOUT_SYNC.service().sync(
             {"repair": True, "entries": [self.selection(local_id)]}
-        )
-
-    def test_coach_corrects_sport_and_repair_job_removes_duplicate_without_recreation(
-        self,
-    ):
-        local_id = self.seed(wrong_sport=True)
-        period = {"start": "2026-09-09", "end": "2026-09-09"}
-        # The corrected ride is a library template (#2379).
-        run = server.PLANNING_DATA.workout_library().create_template(
-            {
-                "sport": "VirtualRide",
-                "name": "Lockerer 10-km-Lauf",
-                "description": "- 75m Z1 HR",
-                "duration_minutes": 75,
-                "session_focus": "endurance",
-            }
-        )
-
-        def correct(_):
-            return self.call(
-                "apply_training_patch",
-                {
-                    "expected_revision": self.state()["planning_revision"],
-                    "changes": [
-                        {
-                            "local_id": local_id,
-                            "action": "update",
-                            "sport": "VirtualRide",
-                            "session_focus": "endurance",
-                            "description": "- 75m Z1 HR",
-                            "template_id": run["id"],
-                            "expected_payload_hash": self.selection(local_id)[
-                                "expected_payload_hash"
-                            ],
-                        }
-                    ],
-                },
-                ["planned_unit:" + local_id],
-                period=period,
-            )
-
-        def sync(_):
-            return self.call(
-                "start_intervals_plan_sync",
-                {"repair": True, "entries": [self.selection(local_id)]},
-                ["intervals_sync", "planned_unit:" + local_id],
-                period=period,
-                target="intervals",
-                remote_write=True,
-                sync_scope="selected",
-            )
-
-        receipt, _ = self.turn(
-            "Korrigiere den Lauf und gleiche alle Einheiten erneut mit Intervals ab, ohne doppelte Eintraege.",
-            [
-                lambda _: self.call("list_planned_workouts"),
-                lambda _: self.call("read_training_state", {"include_inactive": True}),
-                correct,
-                lambda _: self.call("read_training_state", {"include_inactive": True}),
-                sync,
-                {"output_text": "Reparatur-Sync gestartet."},
-            ],
-        )
-        self.assertEqual(
-            receipt["status"], "completed", receipt.get("failed_command_receipts")
-        )
-        job = server.SYNC_JOB_QUEUE.store().claim()
-        result = server.SYNC_JOB_EXECUTION.executor().execute(job)
-        self.assertTrue(result["ok"], result)
-        server.SYNC_JOB_QUEUE.outcome_service().complete(job["id"], result)
-        self.assertEqual(
-            server.SYNC_JOB_QUEUE.service().state(job["id"])["status"], "completed"
-        )
-        self.assertEqual(set(self.remote), {"existing", "race"})
-        self.assertEqual(self.remote["existing"]["type"], "VirtualRide")
-        self.assertEqual(self.remote["existing"]["moving_time"], 4500)
-        self.assertEqual(server.PLANNING_DATA.planned_unit().list()[0]["id"], local_id)
-        # Already-synced units remain selectable for another repair.
-        self.assertTrue(self.repair(local_id)["ok"])
-        self.assertEqual(set(self.remote), {"existing", "race"})
-        self.assertEqual(
-            [value["id"] for kind, value in self.mutations if kind == "upsert"],
-            ["existing", "existing"],
-        )
-        self.assertEqual(
-            [value for kind, value in self.mutations if kind == "delete"], ["duplicate"]
         )
 
     def test_repair_of_a_capped_unit_verifies_the_text_that_was_sent(self):
@@ -840,129 +753,6 @@ class WorkoutRepairTests(DialogueHarness, unittest.TestCase):
                 server.PLANNING_WORKFLOWS.structured_training_state_service().read(
                     cursor=malformed
                 )
-
-    def test_coach_repair_requires_remote_authorization_and_selected_scope(self):
-        local_id = self.seed()
-        for remote_write, sync_scope in ((False, "selected"), (True, "all_pending")):
-            with self.subTest(remote_write=remote_write, sync_scope=sync_scope):
-                receipt, _ = self.turn(
-                    "Pruefe den Kalender.",
-                    [
-                        lambda _, remote_write=remote_write, sync_scope=sync_scope: (
-                            self.call(
-                                "start_intervals_plan_sync",
-                                {"repair": True, "entries": [self.selection(local_id)]},
-                                ["intervals_sync", "planned_unit:" + local_id],
-                                period={"start": "2026-09-09", "end": "2026-09-09"},
-                                target="intervals",
-                                remote_write=remote_write,
-                                sync_scope=sync_scope,
-                            )
-                        ),
-                        {"output_text": "Keine Reparatur gestartet."},
-                    ],
-                )
-                self.assertEqual(receipt["status"], "failed")
-                self.assertIsNone(server.SYNC_JOB_QUEUE.store().claim())
-        self.assertEqual(self.mutations, [])
-
-    def test_coach_repair_rejects_incomplete_period_before_queueing(self):
-        first = self.seed()
-        second = server.PLANNING_WORKFLOWS.local_plan_creation_service().save(
-            [
-                {
-                    "date": "2026-09-10",
-                    "sport": "VirtualRide",
-                    "name": "Archived predecessor",
-                    "description": "- 30m Z1 HR",
-                    "duration_minutes": 30,
-                }
-            ]
-        )[0]
-        server.PLANNING_DATA.planned_unit().update(second["id"], {"archived": True})
-        receipt, _ = self.turn(
-            "Repariere den gesamten Zeitraum.",
-            [
-                lambda _: self.call(
-                    "start_intervals_plan_sync",
-                    {"repair": True, "entries": [self.selection(first)]},
-                    ["intervals_sync", "planned_unit:" + first],
-                    period={"start": "2026-09-09", "end": "2026-09-10"},
-                    target="intervals",
-                    remote_write=True,
-                    sync_scope="selected",
-                ),
-                {"output_text": "Auswahl unvollstaendig."},
-            ],
-        )
-        # A named repair runs without a card (#2342), so the turn itself fails.
-        self.assertEqual(receipt["status"], "failed")
-        self.assertIs(receipt["command_receipts"][0]["result"]["ok"], False)
-        self.assertEqual(
-            receipt["command_receipts"][0]["result"]["reason"],
-            "incomplete_repair_selection",
-        )
-        self.assertIsNone(server.SYNC_JOB_QUEUE.store().claim())
-        self.assertEqual(self.mutations, [])
-
-    def test_coach_repair_resolves_complete_manifest_beyond_one_page(self):
-        expected = set()
-        with server.database_manager().unit_of_work() as db:
-            for offset in range(400):
-                local_id = str(uuid.uuid4())
-                expected.add(local_id)
-                server.PLANNING_DATA.planned_unit().insert(
-                    db,
-                    planning_planned_units.normalize_planned_unit(
-                        {
-                            "date": "2026-09-09",
-                            "sport": "VirtualRide",
-                            "name": "Synthetic manifest unit",
-                            "description": "- 30m Z1 HR",
-                            "duration_minutes": 30,
-                            "archived": bool(offset % 2),
-                        },
-                        local_id=local_id,
-                    ),
-                )
-            server.PLANNING_REVISION_SERVICE.bump(db)
-        revision = self.state()["planning_revision"]
-        intent = {
-            "_repair_period": {"start": "2026-09-09", "end": "2026-09-09"},
-            "authorization_scope": ["local_plan"],
-        }
-        with self.assertRaises(AppError) as caught:
-            service = server.SYNC_COMMANDS.repair_manifest()
-            prepared = service.prepare({"expected_revision": revision - 1}, intent)
-            require_coach_scope(intent, *prepared.required_scope_groups[0])
-            service.execute(prepared)
-        self.assertEqual(caught.exception.reason, "planning_revision_conflict")
-        receipt, _ = self.turn(
-            "Repariere den vollstaendigen Zeitraum in Intervals.",
-            [
-                lambda _: self.call(
-                    "start_intervals_plan_sync",
-                    {"repair": True, "expected_revision": revision},
-                    ["intervals_sync", "local_plan"],
-                    period=intent["_repair_period"],
-                    target="intervals",
-                    remote_write=True,
-                    sync_scope="selected",
-                ),
-                {"output_text": "Alle Reparatur-Jobs gestartet."},
-            ],
-        )
-        self.assertEqual(receipt["status"], "completed", receipt)
-        selected = []
-        while job := server.SYNC_JOB_QUEUE.store().claim():
-            payload = server.json.loads(job["payload"])
-            selected.extend(entry["library_workout_id"] for entry in payload["entries"])
-            self.assertLessEqual(len(payload["entries"]), 28)
-            self.assertTrue(payload["repair"])
-            server.SYNC_JOB_QUEUE.outcome_service().complete(job["id"], {"ok": True})
-        self.assertEqual(set(selected), expected)
-        self.assertEqual(len(selected), len(expected))
-        self.assertEqual(self.mutations, [])
 
     def test_bad_parse_never_deletes_old_copies_or_reports_success(self):
         local_id = self.seed()

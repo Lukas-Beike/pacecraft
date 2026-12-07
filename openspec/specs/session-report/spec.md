@@ -88,7 +88,7 @@ The system SHALL add to every `get_activity_details` result a `session_report` (
 - **WHEN** the heart-rate data shows spikes or a cadence lock or was not checked, or the speed of a speed-based output (a run, a ride without power) jumps
 - **THEN** every check that reads those data is unknown with the data-quality reason instead of notable. Other unknown reasons pass on the owner's reason (comparable sessions, halves).
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/performance/session_report.py:session_report`
 - `backend/coach/activity_read_tools.py:CoachActivityReadToolService._with_session_context`
 - `backend/coach/activity_read_tools.py:CoachActivityReadToolService._influences`
@@ -133,7 +133,7 @@ The runtime diagnostics SHALL count the session reports built since start, their
 - **WHEN** the Coach read two session details and one reference was ambiguous
 - **THEN** `runtime.session_reports` shows the reports, their checks by verdict and the resolutions by outcome.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/activity_read_tools.py:resolve_session`
 - `backend/coach/activity_read_tools.py:named_activity_id`
 - `backend/coach/tool_execution_service.py:CoachStructuredToolExecutionService`
@@ -167,7 +167,7 @@ The session report SHALL judge a race linked to a stored competition against tha
 - **WHEN** the plan is unavailable, a ride has no target power or power stream, a run's speed jumps, or the recorded distance differs more than 10 % from the plan's
 - **THEN** the section, start and fade checks are unknown with that reason.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/performance/session_report.py:_RacePlan`
 - `backend/coach/activity_read_tools.py:CoachActivityReadToolService._race`
 - `tests/test_session_report.py`
@@ -207,7 +207,7 @@ The session report SHALL add the run's own checks, zone time against the plan, d
 - **WHEN** the report is built
 - **THEN** `facts` states, without a verdict: an outdoor run's work laps in % of critical speed (a model estimate of the 28 days before the session's day), its running dynamics per pace band against own runs as the app rates them, the elevation of an outdoor session and stops over 30 s, flagged standstills or recording gaps (count and total).
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/performance/session_report.py:_run_block`
 - `backend/performance/session_report.py:_session_facts`
 - `backend/performance/comparable_sessions.py:comparable_sessions`

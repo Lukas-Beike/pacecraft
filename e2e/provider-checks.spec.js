@@ -5,7 +5,6 @@ const result = (page, provider) => page.locator(`[data-check-result="${provider}
 const button = (page, provider) => page.locator(`[data-check-button="${provider}"]`);
 
 test("@responsive provider cards run an explicit check and keep it separate from sync labels", async ({ page }, testInfo) => {
-  // The OpenAI card is the Coach's: coach-connections.spec.js checks it.
   const providers = {
     intervals: { status: "unchecked", checked_at: null },
     garmin: { status: "not_configured", checked_at: null },

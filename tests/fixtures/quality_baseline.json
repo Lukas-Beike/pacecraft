@@ -44,12 +44,6 @@
     },
     {
       "tool": "ruff",
-      "path": "backend/coach/conversation.py",
-      "code": "ARG002",
-      "message_sha256": "8f8b4cd696a1e9b3a3c9896430292f76461401f0c44272e536452d920e9907b7"
-    },
-    {
-      "tool": "ruff",
       "path": "backend/providers/http.py",
       "code": "ARG002",
       "message_sha256": "b1cbc925ba39147833b221147348a0b93984aa2cbcb4387f8429d3b8490258df"
@@ -170,12 +164,6 @@
     },
     {
       "tool": "cognitive",
-      "path": "tests/coach_live_eval.py",
-      "code": "S3358",
-      "message_sha256": "f9be7a60472af142f5fcd8335f70230247e1c94ba26ad5cc20037416f50768db"
-    },
-    {
-      "tool": "cognitive",
       "path": "tests/support.py",
       "code": "S3358",
       "message_sha256": "f9be7a60472af142f5fcd8335f70230247e1c94ba26ad5cc20037416f50768db"
@@ -260,12 +248,6 @@
     },
     {
       "tool": "cognitive",
-      "path": "tests/coach_live_eval.py",
-      "code": "S3776",
-      "message_sha256": "73cbeeb0316935f05eb23ecb021ee81ecb66e0fdcdede5b4876fd7643ce7805d"
-    },
-    {
-      "tool": "cognitive",
       "path": "tests/test_canonical_vocabulary_accountability.py",
       "code": "S3776",
       "message_sha256": "774a8d39107b028d5347a2801fc079c0ed15884c080998c31822c9d8a0453f19"
@@ -305,12 +287,6 @@
       "path": "tests/changed_tests.py",
       "code": "S3776",
       "message_sha256": "9b1be3a9be6f51fae31c5d7ea900b02bc86da216b1bd471b6dea08404c2d829d"
-    },
-    {
-      "tool": "cognitive",
-      "path": "tests/coach_live_eval.py",
-      "code": "S3776",
-      "message_sha256": "a3ddd741e6511747996a1973df8204728689184db4e27fd3f211f49d20274b2e"
     },
     {
       "tool": "cognitive",
@@ -392,27 +368,9 @@
     },
     {
       "tool": "cognitive",
-      "path": "tests/coach_live_eval.py",
-      "code": "S3776",
-      "message_sha256": "d209be5307427a84f6acec972bcacad71f9e30467903dc09fa6d06d37ee01e02"
-    },
-    {
-      "tool": "cognitive",
       "path": "scripts/run_browser_tests.py",
       "code": "S3776",
       "message_sha256": "d85f525ac8131252b31eab5744f57249fae1b5e8867a78af08a28eb81ff3b67f"
-    },
-    {
-      "tool": "cognitive",
-      "path": "tests/coach_live_eval.py",
-      "code": "S3776",
-      "message_sha256": "dce450cae724c1b3495c182cb5eb43e4097dcb7b5dff9a0f852dea0e9a401043"
-    },
-    {
-      "tool": "cognitive",
-      "path": "tests/test_coach_dialogue.py",
-      "code": "S3776",
-      "message_sha256": "e24c599a74b203c5c62a0b841192faa6a61be7f0749ebc1c7b26b2477490a797"
     },
     {
       "tool": "cognitive",
@@ -431,12 +389,6 @@
       "path": "scripts/run_browser_tests.py",
       "code": "S3776",
       "message_sha256": "f20ad124fe3de8a52d2d09cf717d2681c1615e7e62496d63b2bae75f1b5aa849"
-    },
-    {
-      "tool": "cognitive",
-      "path": "tests/coach_live_eval.py",
-      "code": "S3776",
-      "message_sha256": "fde15da137ea09af0e0f3cc85c52d2c32a732c442f79dac17906343ea4a8fdb8"
     },
     {
       "tool": "mypy",
@@ -470,21 +422,9 @@
     },
     {
       "tool": "mypy",
-      "path": "tests/test_coach_job_status.py",
-      "code": "arg-type",
-      "message_sha256": "23f433f0cfc60937be01eb657709ca365aeef5e05722c2fdbbff67272522c00e"
-    },
-    {
-      "tool": "mypy",
       "path": "tests/test_planning_competition_sync_plan.py",
       "code": "arg-type",
       "message_sha256": "27a3bd9479f940a49bec8ff4328e542d11cd49f6cb59c7a4f91c2c71d2406efb"
-    },
-    {
-      "tool": "mypy",
-      "path": "tests/test_coach_job_status.py",
-      "code": "arg-type",
-      "message_sha256": "2a9549402e685c7913fdbf9f167d941fc05b3e6ace1021752ce7a485e59ed447"
     },
     {
       "tool": "mypy",
@@ -620,12 +560,6 @@
     },
     {
       "tool": "mypy",
-      "path": "tests/test_coach_message_service.py",
-      "code": "arg-type",
-      "message_sha256": "6a6d74a3b7b18fe02592519e3346c8c82f8796be800cfd590723c85c46630604"
-    },
-    {
-      "tool": "mypy",
       "path": "tests/test_planning_competitions.py",
       "code": "arg-type",
       "message_sha256": "6bdfc527ea2aa8643aa6c1dd61c05ab2d2aa7585b9e9bd8a949be56564aebc74"
@@ -638,21 +572,9 @@
     },
     {
       "tool": "mypy",
-      "path": "backend/coach/background_job.py",
-      "code": "arg-type",
-      "message_sha256": "76cc57698baab7242c7237d9014bae81efb43913b2e291f7e17991f38c77eedc"
-    },
-    {
-      "tool": "mypy",
       "path": "server.py",
       "code": "arg-type",
       "message_sha256": "8201b28533baa9af4e40901aafd403409021ccf3e9391330974505c193ecfc6a"
-    },
-    {
-      "tool": "mypy",
-      "path": "backend/coach/background_job.py",
-      "code": "arg-type",
-      "message_sha256": "84e2af6fbcb3d2e67bf1b5cdc091ce429b10927169aa5e828c1d703cf79f07a3"
     },
     {
       "tool": "mypy",
@@ -722,12 +644,6 @@
     },
     {
       "tool": "mypy",
-      "path": "tests/test_coach_tool_round_journal.py",
-      "code": "arg-type",
-      "message_sha256": "d5cb5499bdad3d5dc5be6fe20caed8367899b89ae79dfaf3b32017d076dee632"
-    },
-    {
-      "tool": "mypy",
       "path": "tests/test_planning_change_plan_resolution.py",
       "code": "arg-type",
       "message_sha256": "d79f7d779eba7759a372bfad25fe55d883fef43e790dd50321f1bb14905f1c4c"
@@ -782,12 +698,6 @@
     },
     {
       "tool": "mypy",
-      "path": "tests/test_coach_turn_failures.py",
-      "code": "arg-type",
-      "message_sha256": "ef0f58bc633fe6a5d59efb94e2db2afed6709ff4c2d6788144a847ef64a487f7"
-    },
-    {
-      "tool": "mypy",
       "path": "tests/test_sync_worker.py",
       "code": "arg-type",
       "message_sha256": "f551f3fc8ae5349801ad371353051a980b669461d8963e613ebe9017553b1b75"
@@ -809,12 +719,6 @@
       "path": "tests/test_morning_battery_service.py",
       "code": "assignment",
       "message_sha256": "3e69521ecbdc340106af4a8922c3d8716e59778cac2c6660a5bfc16fa81617d6"
-    },
-    {
-      "tool": "mypy",
-      "path": "tests/test_coach_job_status.py",
-      "code": "assignment",
-      "message_sha256": "b36029a87bf7c5ed066afb1a27c05bc8a7ef73963c1594a69da960616fa421ef"
     },
     {
       "tool": "mypy",
@@ -879,12 +783,6 @@
     {
       "tool": "mypy",
       "path": "backend/providers/state.py",
-      "code": "attr-defined",
-      "message_sha256": "4aa577f73fdb15e49318c743f72cbccccd37c2be7e35f7dc457ab689b438c014"
-    },
-    {
-      "tool": "mypy",
-      "path": "tests/test_coach_response_retry.py",
       "code": "attr-defined",
       "message_sha256": "4aa577f73fdb15e49318c743f72cbccccd37c2be7e35f7dc457ab689b438c014"
     },
@@ -1004,31 +902,13 @@
     },
     {
       "tool": "format",
-      "path": "scripts/hooks/guard_private_paths.py",
-      "code": "format",
-      "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
-    },
-    {
-      "tool": "format",
       "path": "tests/test_browser_aggregation.py",
       "code": "format",
       "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
     },
     {
       "tool": "format",
-      "path": "tests/test_css_design_tokens.py",
-      "code": "format",
-      "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
-    },
-    {
-      "tool": "format",
       "path": "tests/test_equipment_history.py",
-      "code": "format",
-      "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
-    },
-    {
-      "tool": "format",
-      "path": "tests/test_http_coach_get_routes.py",
       "code": "format",
       "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
     },
@@ -1070,12 +950,6 @@
     },
     {
       "tool": "format",
-      "path": "tests/test_state_versions.py",
-      "code": "format",
-      "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
-    },
-    {
-      "tool": "format",
       "path": "tests/test_sync_freshness.py",
       "code": "format",
       "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
@@ -1103,12 +977,6 @@
       "path": "tests/test_workout_library_export.py",
       "code": "format",
       "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
-    },
-    {
-      "tool": "mypy",
-      "path": "tests/test_coach_manual_morning.py",
-      "code": "func-returns-value",
-      "message_sha256": "1c5569bae0aa424d21e86781106aa6fa96bee9cb6c0a2d349395dd82c0ca0f75"
     },
     {
       "tool": "mypy",
@@ -1340,42 +1208,6 @@
     },
     {
       "tool": "mypy",
-      "path": "tests/test_coach_job_worker.py",
-      "code": "method-assign",
-      "message_sha256": "ce57bf1eebc7447182367ab98165b0258d7fbda9bd33ae5d9b0b13328e6af6ee"
-    },
-    {
-      "tool": "mypy",
-      "path": "tests/test_coach_job_worker.py",
-      "code": "method-assign",
-      "message_sha256": "ce57bf1eebc7447182367ab98165b0258d7fbda9bd33ae5d9b0b13328e6af6ee"
-    },
-    {
-      "tool": "mypy",
-      "path": "tests/test_coach_job_worker.py",
-      "code": "method-assign",
-      "message_sha256": "ce57bf1eebc7447182367ab98165b0258d7fbda9bd33ae5d9b0b13328e6af6ee"
-    },
-    {
-      "tool": "mypy",
-      "path": "tests/test_coach_job_worker.py",
-      "code": "method-assign",
-      "message_sha256": "ce57bf1eebc7447182367ab98165b0258d7fbda9bd33ae5d9b0b13328e6af6ee"
-    },
-    {
-      "tool": "mypy",
-      "path": "tests/test_coach_turn_failures.py",
-      "code": "method-assign",
-      "message_sha256": "ce57bf1eebc7447182367ab98165b0258d7fbda9bd33ae5d9b0b13328e6af6ee"
-    },
-    {
-      "tool": "mypy",
-      "path": "tests/test_coach_turn_opening.py",
-      "code": "method-assign",
-      "message_sha256": "ce57bf1eebc7447182367ab98165b0258d7fbda9bd33ae5d9b0b13328e6af6ee"
-    },
-    {
-      "tool": "mypy",
       "path": "tests/test_sync_authority.py",
       "code": "method-assign",
       "message_sha256": "ce57bf1eebc7447182367ab98165b0258d7fbda9bd33ae5d9b0b13328e6af6ee"
@@ -1460,12 +1292,6 @@
     },
     {
       "tool": "mypy",
-      "path": "tests/test_coach_job_status.py",
-      "code": "return-value",
-      "message_sha256": "cb0e57b7e90918e46aae4aeb9e8c7f1b5d670835f0147ce092724938cf4b2eb2"
-    },
-    {
-      "tool": "mypy",
       "path": "tests/test_coach_training_template_tools.py",
       "code": "return-value",
       "message_sha256": "d1ce6aba4a78ac24ec4292ff115dbf948e7d3afecfc3329d4da4786a97836773"
@@ -1497,18 +1323,6 @@
     {
       "tool": "eslint",
       "path": "e2e/calendar-detail-pane.spec.js",
-      "code": "sonarjs/no-nested-conditional",
-      "message_sha256": "b3a19eafd7b066e5bfab7ae8edf10a154fd6667bc3d403636346ae546c44244a"
-    },
-    {
-      "tool": "eslint",
-      "path": "e2e/coach.spec.js",
-      "code": "sonarjs/no-nested-conditional",
-      "message_sha256": "b3a19eafd7b066e5bfab7ae8edf10a154fd6667bc3d403636346ae546c44244a"
-    },
-    {
-      "tool": "eslint",
-      "path": "e2e/coach.spec.js",
       "code": "sonarjs/no-nested-conditional",
       "message_sha256": "b3a19eafd7b066e5bfab7ae8edf10a154fd6667bc3d403636346ae546c44244a"
     },
@@ -1622,12 +1436,6 @@
     },
     {
       "tool": "eslint",
-      "path": "tests/coach_live_eval.py",
-      "code": "sonarjs/regex-complexity",
-      "message_sha256": "dc56e59e51be245ef9ad2fa3243e766655db163f11b0f1f682bd1f9da8f88783"
-    },
-    {
-      "tool": "eslint",
       "path": "tests/test_athlete_clock.py",
       "code": "sonarjs/regex-complexity",
       "message_sha256": "f401916718a2bc4877f2d121c794c1e86b1bec3efc1ca13655890fd10fad8c30"
@@ -1643,12 +1451,6 @@
       "path": "scripts/prod_diagnostics.py",
       "code": "sonarjs/regex-complexity",
       "message_sha256": "fbc6ce3a4d23eeabe85161bd47db4a9c53b9db3523d8e201b946f221432b9f7d"
-    },
-    {
-      "tool": "eslint",
-      "path": "tests/coach_live_eval.py",
-      "code": "sonarjs/super-linear-regex",
-      "message_sha256": "05c947c2f1dd4a6a0fa8d0129929aca4aa84443dab2d2f7421b4728a9fc8c173"
     },
     {
       "tool": "eslint",
@@ -1682,18 +1484,6 @@
     },
     {
       "tool": "eslint",
-      "path": "tests/post-release-actions.test.cjs",
-      "code": "sonarjs/super-linear-regex",
-      "message_sha256": "30ac2a0aa989d2adc48f42189e48710dcbd9db9ca8a51c01ef7e9419223a56ee"
-    },
-    {
-      "tool": "eslint",
-      "path": "tests/post-release-actions.test.cjs",
-      "code": "sonarjs/super-linear-regex",
-      "message_sha256": "30ac2a0aa989d2adc48f42189e48710dcbd9db9ca8a51c01ef7e9419223a56ee"
-    },
-    {
-      "tool": "eslint",
       "path": "tests/test_key_value_service.py",
       "code": "sonarjs/super-linear-regex",
       "message_sha256": "3ed682c6dde5db4bba822861db628425ddf13bfce1c6f3f14de49a65b53b60ef"
@@ -1715,12 +1505,6 @@
       "path": "tests/test_data_safety_coverage.py",
       "code": "sonarjs/super-linear-regex",
       "message_sha256": "6b74947e729838ca5818dd6126d732254e42d0ca71b5ffdedf6ba717575360ae"
-    },
-    {
-      "tool": "eslint",
-      "path": "tests/coach_live_eval.py",
-      "code": "sonarjs/super-linear-regex",
-      "message_sha256": "6eb8010de4972441a364d75a55df1f00f170a6f4b13dd8b550be04af7f27190f"
     },
     {
       "tool": "eslint",
@@ -1910,42 +1694,6 @@
     },
     {
       "tool": "mypy",
-      "path": "tests/test_coach_background_job.py",
-      "code": "union-attr",
-      "message_sha256": "d1b08c77b27ebdb790d8eabdb06f2d2594c9455dd9b8c313769aa818b5b93e32"
-    },
-    {
-      "tool": "mypy",
-      "path": "tests/test_coach_background_job.py",
-      "code": "union-attr",
-      "message_sha256": "d1b08c77b27ebdb790d8eabdb06f2d2594c9455dd9b8c313769aa818b5b93e32"
-    },
-    {
-      "tool": "mypy",
-      "path": "tests/test_coach_background_job.py",
-      "code": "union-attr",
-      "message_sha256": "d1b08c77b27ebdb790d8eabdb06f2d2594c9455dd9b8c313769aa818b5b93e32"
-    },
-    {
-      "tool": "mypy",
-      "path": "backend/coach/background_job.py",
-      "code": "union-attr",
-      "message_sha256": "e7a7bc095459b8743886304bc1aa91f368c38f6705663cd2f340c805c3a1d08b"
-    },
-    {
-      "tool": "mypy",
-      "path": "backend/coach/background_job.py",
-      "code": "union-attr",
-      "message_sha256": "e7a7bc095459b8743886304bc1aa91f368c38f6705663cd2f340c805c3a1d08b"
-    },
-    {
-      "tool": "mypy",
-      "path": "backend/coach/job_store.py",
-      "code": "union-attr",
-      "message_sha256": "e7a7bc095459b8743886304bc1aa91f368c38f6705663cd2f340c805c3a1d08b"
-    },
-    {
-      "tool": "mypy",
       "path": "tests/test_local_plan_creation_service.py",
       "code": "var-annotated",
       "message_sha256": "09d62dbb37a2ab2f66f4c1236b52ce0a74f8a6a7c780d8b0709f7b5a47201960"
@@ -2042,12 +1790,6 @@
     },
     {
       "tool": "mypy",
-      "path": "tests/test_http_chat_stream.py",
-      "code": "var-annotated",
-      "message_sha256": "c46857bdbb017c805ca99b28d375b3e30df738636108021d08fd48cb65d1f007"
-    },
-    {
-      "tool": "mypy",
       "path": "tests/test_adaptive_preview_service.py",
       "code": "var-annotated",
       "message_sha256": "c9109e7a789ff07480f61264ff9ebcc7b4ab58d2883dfaa9cf7c4e1a844d5b0e"
@@ -2132,8 +1874,7 @@
     ".agents/skills/pacecraft-navigator/SKILL.md": 215,
     ".agents/skills/pacecraft-orchestrator/SKILL.md": 1921,
     ".agents/skills/pacecraft-ponytail/SKILL.md": 416,
-    ".agents/skills/pacecraft-post-release-actions/SKILL.md": 386,
-    ".agents/skills/pacecraft-post-release-check/SKILL.md": 1215,
+    ".agents/skills/pacecraft-post-release-check/SKILL.md": 1160,
     ".agents/skills/pacecraft-pr-merge/SKILL.md": 619,
     ".agents/skills/pacecraft-pr-state/SKILL.md": 465,
     ".agents/skills/pacecraft-prod-diagnostics/SKILL.md": 784,
@@ -2148,7 +1889,7 @@
     ".agents/skills/pacecraft-retro/SKILL.md": 1687,
     ".agents/skills/pacecraft-run-tests-changed/SKILL.md": 498,
     ".agents/skills/pacecraft-skill-evaluation/SKILL.md": 802,
-    ".agents/skills/pacecraft-sonar-check/SKILL.md": 551,
+    ".agents/skills/pacecraft-sonar-check/SKILL.md": 546,
     ".agents/skills/pacecraft-spec-validate/SKILL.md": 129,
     ".agents/skills/pacecraft-status-snapshot/SKILL.md": 162,
     ".agents/skills/pacecraft-ui-design/SKILL.md": 744,

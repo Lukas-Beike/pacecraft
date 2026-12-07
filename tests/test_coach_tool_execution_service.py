@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
-from backend.coach.clarification import CoachClarificationService
 from backend.coach.proposal_creation import CoachProposalCreationService
 from backend.coach.tool_dispatch import CoachToolDispatchService
 from backend.coach.tool_execution_service import CoachStructuredToolExecutionService
@@ -56,14 +55,11 @@ class StructuredToolExecutionTests(unittest.TestCase):
             )
             db.execute("CREATE TABLE synthetic_writes (value TEXT NOT NULL)")
         self.key_values = KeyValueRepository(lambda: "2026-09-24T00:00:00+00:00")
-        self.clarification = Mock(spec=CoachClarificationService)
         self.training_patch = Mock(spec=CoachTrainingPatchService)
         self.proposal_creation = Mock(spec=CoachProposalCreationService)
         self.tool_dispatch = Mock(spec=CoachToolDispatchService)
         self.service = CoachStructuredToolExecutionService(
             self.database_manager,
-            self.key_values,
-            self.clarification,
             self.training_patch,
             self.proposal_creation,
             self.tool_dispatch,
@@ -88,31 +84,6 @@ class StructuredToolExecutionTests(unittest.TestCase):
         }
         values.update(kwargs)
         return self.service.execute(self.metadata(name, arguments), **values)
-
-    def test_clarification_delegates_provenance_and_context(self) -> None:
-        expected = {"ok": True, "status": "needs_clarification"}
-        arguments = {"question": "Which day?", "source_message_ids": [3]}
-        context = {"messages": [{"role": "user", "id": 3}]}
-        self.clarification.save_question.return_value = expected
-
-        self.assertIs(
-            self.execute("clarify_coach_request", arguments, context=context), expected
-        )
-        self.clarification.save_question.assert_called_once_with(arguments, context)
-        self.assertEqual(self.database_manager.uow_count, 1)
-
-    def test_cancel_persists_null_inside_a_unit_of_work(self) -> None:
-        self.assertEqual(
-            self.execute("cancel_coach_request"), {"ok": True, "status": "cancelled"}
-        )
-        with closing(sqlite3.connect(self.database_manager.path)) as db:
-            self.assertEqual(
-                db.execute(
-                    "SELECT value FROM kv WHERE key = 'coach_pending_request'"
-                ).fetchone()[0],
-                "null",
-            )
-        self.assertEqual(self.database_manager.uow_count, 1)
 
     def test_training_patch_failure_rolls_back_and_releases_the_writer(self) -> None:
         arguments = {"changes": [{"local_id": "unit-1", "action": "update"}]}

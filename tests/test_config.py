@@ -125,13 +125,6 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.openai_model, "gpt-6-luna")
         self.assertEqual(config.intervals_athlete_id, "0")
         self.assertEqual(config.garmin_tokenstore, str(root / "garmin_tokens"))
-        # The in-app Coach is off unless IN_APP_COACH is on (#4404).
-        self.assertFalse(config.in_app_coach)
-        for value, expected in (("on", True), ("1", True), ("off", False)):
-            with self.subTest(value), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                loaded = load_config(root, root, {"IN_APP_COACH": value})
-                self.assertIs(loaded.in_app_coach, expected)
 
     def test_sync_history_floor_defaults_parses_and_rejects_invalid_values(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -202,7 +202,7 @@ The client SHALL abort a request after 25 seconds unless its call sets another d
 
 #### Scenario: No response
 - **WHEN** the request fails without a response
-- **THEN** the error has status 0, reason `network_error` and the text "Keine Verbindung zum Coach-Server. Prüfe dein Netzwerk und versuche es erneut."
+- **THEN** the error has status 0, reason `network_error` and the text "Keine Verbindung zum Server. Prüfe dein Netzwerk und versuche es erneut."
 
 #### Scenario: Malformed success
 - **WHEN** a success is not JSON, not an object, or an empty object for a mutation
@@ -230,7 +230,7 @@ Evidence: `public/state-loader.js` (`STATE_SNAPSHOT_KEY`, `CHAT_CACHE_KEY`, `VIE
 
 ### Requirement: State areas and their reads
 
-The client SHALL load state in the areas chat (`/api/chat/history?limit=100`), plan (`/api/plan`), weather (`/api/weather`, only when plan is not loaded), library (`/api/library?limit=100`), performance (`/api/performance`), feedback (`/api/feedback`) and profile (`/api/profile`). A load whose path contains `local=1` SHALL pass `?local=1` to plan and weather so that no provider is contacted.
+The client SHALL load state in the areas plan (`/api/plan`), weather (`/api/weather`, only when plan is not loaded), library (`/api/library?limit=100`), performance (`/api/performance`), feedback (`/api/feedback`) and profile (`/api/profile`). A load whose path contains `local=1` SHALL pass `?local=1` to plan and weather so that no provider is contacted.
 
 #### Scenario: Start
 - **WHEN** the session is confirmed

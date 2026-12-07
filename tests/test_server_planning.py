@@ -130,16 +130,7 @@ class ServerPlanningTests(ServerTestCase):
         later_date = (
             server.ATHLETE_CLOCK.now().date() + timedelta(days=12)
         ).isoformat()
-        intent = {
-            "intent": "local_action",
-            "operation": "apply_training_changes",
-            "target_system": "local",
-            "artifact_id": None,
-            "ambiguities": [],
-            "authorization_scope": ["local_plan_create", f"planned_unit:{existing_id}"],
-        }
-        result = server.COACH_TOOL_DISPATCH.service().execute(
-            "apply_training_changes",
+        result = server.PLANNING_WORKFLOWS.structured_training_change_service().apply(
             {
                 "changes": [
                     {
@@ -160,11 +151,8 @@ class ServerPlanningTests(ServerTestCase):
                     },
                 ]
             },
-            intent=intent,
-            conversation_id="conversation-bounds",
-            client_turn_id="turn-bounds",
-            session_csrf_hash="",
-            sync_job_ids=[],
+            require_revision=False,
+            authorized_plan_id=None,
         )
         self.assertEqual(result["status"], "applied")
         plan = next(
@@ -597,11 +585,10 @@ class ServerPlanningTests(ServerTestCase):
             client_turn_id="draft-turn",
         )
 
-        with server.database_manager().unit_of_work() as db:
-            server.CHAT_REPOSITORY.add(
-                db, "user", "Synthetic draft request", client_turn_id="draft-turn"
-            )
-        refs = server.APP.coach_conversation.dialogue_read_service().artifact_refs()
+        # No stored message is needed: a draft staged over MCP shows as well.
+        refs = server.PLANNING_WORKFLOWS.structured_training_state_service().read()[
+            "artifact_refs"
+        ]
 
         self.assertIn(draft["artifact_id"], [item["id"] for item in refs])
 
@@ -782,16 +769,7 @@ class ServerPlanningTests(ServerTestCase):
                 "planned",
                 runtime_clock.utc_now(),
             )
-        intent = {
-            "intent": "local_action",
-            "operation": "apply_training_changes",
-            "target_system": "local",
-            "artifact_id": None,
-            "ambiguities": [],
-            "authorization_scope": ["local_plan_create", f"training_plan:{plan_id}"],
-        }
-        result = server.COACH_TOOL_DISPATCH.service().execute(
-            "apply_training_changes",
+        result = server.PLANNING_WORKFLOWS.structured_training_change_service().apply(
             {
                 "changes": [
                     {
@@ -806,11 +784,8 @@ class ServerPlanningTests(ServerTestCase):
                     }
                 ]
             },
-            intent=intent,
-            conversation_id="conversation-plan-create",
-            client_turn_id="turn-plan-create",
-            session_csrf_hash="",
-            sync_job_ids=[],
+            require_revision=False,
+            authorized_plan_id=plan_id,
         )
         created = next(
             item
@@ -1068,22 +1043,11 @@ class ServerPlanningTests(ServerTestCase):
                 "description": "- 30m 60% easy",
             }
         )
-        intent = {
-            "intent": "local_action",
-            "operation": "apply_training_changes",
-            "target_system": "local",
-            "authorization_scope": ["local_plan"],
-            "bulk_change": True,
-        }
         with self.assertRaises(AppError) as raised:
-            server.COACH_TOOL_DISPATCH.service().execute(
-                "apply_training_changes",
+            server.PLANNING_WORKFLOWS.structured_training_change_service().apply(
                 {"changes": [{"local_id": planned["id"], "action": "update"}]},
-                intent=intent,
-                conversation_id="bulk-required",
-                client_turn_id="bulk-required",
-                session_csrf_hash="",
-                sync_job_ids=[],
+                require_revision=True,
+                authorized_plan_id=None,
             )
         self.assertEqual(raised.exception.reason, "planning_revision_required")
 
@@ -1108,15 +1072,7 @@ class ServerPlanningTests(ServerTestCase):
         )
         state = server.PLANNING_WORKFLOWS.structured_training_state_service().read()
         refs = {item["local_id"]: item for item in state["planned_units"]}
-        intent = {
-            "intent": "local_action",
-            "operation": "apply_training_changes",
-            "target_system": "local",
-            "authorization_scope": ["local_plan"],
-            "bulk_change": True,
-        }
-        result = server.COACH_TOOL_DISPATCH.service().execute(
-            "apply_training_changes",
+        result = server.PLANNING_WORKFLOWS.structured_training_change_service().apply(
             {
                 "expected_revision": state["planning_revision"],
                 "changes": [
@@ -1138,11 +1094,8 @@ class ServerPlanningTests(ServerTestCase):
                     },
                 ],
             },
-            intent=intent,
-            conversation_id="bulk-rotation",
-            client_turn_id="bulk-rotation",
-            session_csrf_hash="",
-            sync_job_ids=[],
+            require_revision=True,
+            authorized_plan_id=None,
         )
         self.assertEqual(result["status"], "applied")
         current = {
@@ -1306,12 +1259,11 @@ class ServerPlanningTests(ServerTestCase):
         self.assertEqual(server.PLANNING_DATA.competition().list(), [])
         self.assertNotEqual(local_id, "")
 
-    def test_adaptive_planning_is_only_actionable_through_the_coach(self):
+    def test_adaptive_planning_is_only_actionable_through_the_calendar_card(self):
         markup = (server.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
         app_source = (server.PUBLIC_DIR / "app.js").read_text(encoding="utf-8")
         self.assertNotIn('id="plannedPlanningSection"', markup)
-        self.assertIn('id="coachAdaptivePlanningNotice"', markup)
-        self.assertIn('id="coachAdaptivePlanningButton"', markup)
+        self.assertNotIn("coachAdaptivePlanning", markup)
         self.assertNotIn('id="adaptivePlanningNotice"', markup)
         self.assertNotIn('id="adaptivePlanningDialog"', markup)
         self.assertNotIn("function applyReplan(", app_source)
@@ -1330,15 +1282,8 @@ class ServerPlanningTests(ServerTestCase):
         self.assertNotIn('"before"', json.dumps(latest))
         self.assertNotIn('"after"', json.dumps(latest))
         self.assertNotIn("prompt", json.dumps(latest).casefold())
-        preview = self.history_preview(latest["id"])
-        confirmed = server.COACH_PROPOSALS.confirmation_service().confirm(
-            preview["proposed_action"]["id"], "session-csrf-hash"
-        )
-        result = server.COACH_PROPOSALS.execution_service().execute(
-            confirmed["action_token"],
-            "session-csrf-hash",
-            confirmed["proposed_action"]["payload_hash"],
-        )
+        preview = server.HISTORY.undo_service().preview(latest["id"])
+        result = server.HISTORY.undo_service().apply(preview["proposal"]["payload"])
         self.assertTrue(result["remote_untouched"])
         self.assertEqual(server.ATHLETE_DATA.profile().get()["name"], "Ada")
         with self.assertRaises(AppError) as replay:
@@ -1359,15 +1304,8 @@ class ServerPlanningTests(ServerTestCase):
             for item in server.HISTORY.change_history_service().list()
             if item["entity_id"] == entry["id"] and item["action"] == "create"
         )
-        preview = self.history_preview(created["id"])
-        confirmed = server.COACH_PROPOSALS.confirmation_service().confirm(
-            preview["proposed_action"]["id"], "session-csrf-hash"
-        )
-        result = server.COACH_PROPOSALS.execution_service().execute(
-            confirmed["action_token"],
-            "session-csrf-hash",
-            confirmed["proposed_action"]["payload_hash"],
-        )
+        preview = server.HISTORY.undo_service().preview(created["id"])
+        result = server.HISTORY.undo_service().apply(preview["proposal"]["payload"])
         self.assertEqual(result["status"], "undone")
         self.assertFalse(
             server.PLANNING_DATA.workout_library().list(include_archived=True)

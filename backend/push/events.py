@@ -75,16 +75,6 @@ def _moment(value: Any) -> datetime | None:
     return moment if moment is None or moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
-def coach_answer_event(client_turn_id: str) -> Notification:
-    return Notification(
-        "coach_answer",
-        f"coach:{client_turn_id}",
-        "Coach",
-        "Deine Antwort ist da.",
-        "#coach",
-    )
-
-
 def planned_units(db: Any, start: date, end: date) -> list[tuple[str, dict[str, Any]]]:
     """The local ids and payloads of the plan units from ``start`` to ``end``."""
     units = []
@@ -224,27 +214,6 @@ def new_sessions(db: Any, since: datetime, today: date) -> list[str]:
         if created and created > since and started and started.date() >= earliest:
             found.append(str(row["activity_id"]))
     return found
-
-
-def session_groups(db: Any, session_ids: list[str]) -> dict[str, str]:
-    """The sport group of each session (#4275), from its primary record's
-    canonical sport: ``run``, ``ride``, ``strength`` or ``other``."""
-    if not session_ids:
-        return {}
-    marks = ", ".join("?" for _ in session_ids)
-    rows = db.execute(
-        "SELECT s.activity_id, r.sport FROM activity_sessions s "
-        "JOIN activity_records r ON r.activity_id = s.activity_id "
-        "AND r.provider = s.primary_provider AND r.state = 'active' "
-        # The earliest record wins, the last row of each session (#4275).
-        f"WHERE s.activity_id IN ({marks}) ORDER BY r.started_at DESC",
-        tuple(session_ids),
-    ).fetchall()
-    groups = {Sport.RUN.value: "run", Sport.RIDE.value: "ride"}
-    groups[Sport.STRENGTH.value] = "strength"
-    return {
-        str(row["activity_id"]): groups.get(str(row["sport"]), "other") for row in rows
-    }
 
 
 def new_activity_event(session_ids: list[str]) -> Notification | None:

@@ -48,10 +48,8 @@ when its marker changes. Each marker is built from local durable state
 | `app` | object | `name`, `version` |
 | `calendar` | list |  |
 | `checkins` | list | always empty here; its area route loads it |
-| `coach` | object | `in_app` |
-| `coach_quick_actions` | object | `adjust_plan`, `analyze_latest_activity`, `horizon_days`, `morning_checkin`, `plan_blockers` |
 | `competitions` | list |  |
-| `configured` | object | `anthropic`, `coach`, `external_calendar`, `intervals`, `openai`, `weather` |
+| `configured` | object | `external_calendar`, `intervals`, `weather` |
 | `credentials` | object | `anthropic_configured`, `fields`, `garmin_connected`, `garmin_connection`, `garmin_connection_source`, `intervals_configured`, `openai_configured`, `wahoo_configured`, `yazio_configured` |
 | `daily_planning_context` | list | always empty here; its area route loads it |
 | `diagnostic_capture` | object | `active`, `bytes`, `entries`, `maximum_age_days`, `maximum_bytes`, `maximum_entries`, `maximum_entry_bytes` |
@@ -62,10 +60,6 @@ when its marker changes. Each marker is built from local durable state
 | `library` | list | always empty here; its area route loads it |
 | `library_sync` | object | `last_error`, `last_sync_at`, `state` |
 | `local_feedback` | object | `recent`, `scope`, `today` |
-| `messages` | list |  |
-| `messages_next_cursor` | null |  |
-| `model` | object | `automatic_turns`, `options`, `provider`, `selected`, `tasks` |
-| `morning_checkin` | object | `current_for_today`, `date`, `status` |
 | `performance` | object | always empty here; its area route loads it |
 | `planned` | list |  |
 | `planning` | object | `illness_pause_pending`, `illness_return_pending`, `latest_replan`, `needs_replan`, `replan_changes`, `season` |
@@ -75,17 +69,12 @@ when its marker changes. Each marker is built from local durable state
 | `provider_ids` | object | `garmin`, `intervals`, `wahoo` |
 | `provider_labels` | object | `calendar`, `garmin`, `intervals`, `wahoo`, `weather` |
 | `provider_resync` | object | `garmin`, `wahoo` |
-| `provider_status` | object | `anthropic`, `openai` |
-| `service_tier` | object | `options`, `selected` |
-| `state_versions` | object | `activities`, `activity_feedback`, `chat`, `checkins`, `garmin`, `library`, `performance`, `plan`, `profile` |
+| `state_versions` | object | `activities`, `activity_feedback`, `checkins`, `garmin`, `library`, `performance`, `plan`, `profile` |
 | `sync` | object | `body_push`, `finished_at`, `jobs`, `last_error`, `message`, `operation_id`, `phase`, `progress`, `running`, `started_at`, `status` |
 | `sync_settings` | object | `garmin_days`, `wahoo_days` |
-| `thinking_level` | object | `options`, `selected` |
 | `threshold_warnings` | null |  |
-| `usage` | object | `date`, `input_tokens`, `output_tokens`, `rate_limits`, `requests`, `status`, `total_tokens` |
-| `usage_month` | object | `models`, `month` |
 | `wahoo` | object | `configured`, `connected`, `connected_at`, `scope` |
 | `weather` | object | always empty here; its area route loads it |
 
-`state_versions` markers: `activities`, `activity_feedback`, `chat`, `checkins`, `garmin`, `library`, `performance`, `plan`, `profile`.
+`state_versions` markers: `activities`, `activity_feedback`, `checkins`, `garmin`, `library`, `performance`, `plan`, `profile`.
 <!-- END GENERATED BOOTSTRAP -->

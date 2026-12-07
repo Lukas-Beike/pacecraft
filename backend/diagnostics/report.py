@@ -22,10 +22,8 @@ from backend.backup.recovery_copies import RecoveryCopies
 from backend.calendar.external import ExternalCalendarReader
 from backend.canonical.garmin_payload import RETIRED_SNAPSHOT_KEY, STATE_KEY
 from backend.canonical.vocabulary import ProviderId
-from backend.coach.auto_turns import diagnostics as automatic_turn_diagnostics
 from backend.coach.mcp_credentials import stored_scope_counts
 from backend.coach.mcp_surface import SKILL_VERSION
-from backend.coach.morning import MorningCheckinStateService
 from backend.config import DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_OPENAI_BASE_URL, Config
 from backend.db import planning_store
 from backend.db.activity_detail_store import dfa_series_counts
@@ -87,6 +85,7 @@ from backend.sync.garmin_activity_details import (
     detail_replay_size,
 )
 from backend.sync.garmin_body_push import summarize_body_push
+from backend.sync.garmin_call_counts import summarize_calls
 from backend.sync.garmin_projection_service import GarminProjectionService
 from backend.sync.garmin_sleep_keys import (
     summarize_sleep_temperature_keys,
@@ -134,7 +133,6 @@ class DiagnosticReportDependencies:
     garmin_sync_state: GarminSyncStateService
     external_calendar_sync: ExternalCalendarSyncService
     external_calendar_reader: ExternalCalendarReader
-    morning_checkin: MorningCheckinStateService
     workout_library_sync_state: WorkoutLibrarySyncStateService
     canonical_coverage: ProviderCoverageReader
     recent_logs: RecentLogEntriesService
@@ -369,8 +367,6 @@ class DiagnosticReportService:
 
             def configuration() -> dict[str, Any]:
                 return {
-                    # IN_APP_COACH (#4404): off, no model provider is called.
-                    "in_app_coach": deps.config.in_app_coach,
                     "openai_configured": bool(deps.config.openai_api_key),
                     # Only whether the endpoint differs from the default, never the URL.
                     "openai_base_url_custom": deps.config.openai_base_url
@@ -500,9 +496,6 @@ class DiagnosticReportService:
                     ),
                 ),
                 "external_calendar": section("external_calendar", external_calendar),
-                "morning_checkin": section(
-                    "morning_checkin", deps.morning_checkin.state
-                ),
                 "database": section("database", database),
                 "energy_balance": section(
                     "energy_balance",
@@ -526,11 +519,6 @@ class DiagnosticReportService:
                 "push_notifications": section(
                     "push_notifications",
                     lambda: push_diagnostics(key_values, db),
-                ),
-                # Automatic Coach turns, counts only (#4274).
-                "coach_automatic_turns": section(
-                    "coach_automatic_turns",
-                    lambda: automatic_turn_diagnostics(key_values, db),
                 ),
                 "plan_sync": section(
                     "plan_sync",
@@ -655,6 +643,11 @@ class DiagnosticReportService:
                     lambda: detail_pending_counts(
                         db, key_values, datetime.fromisoformat(deps.utc_now())
                     ),
+                ),
+                # Garmin calls of the last hour and day, by transport and method (#4765).
+                "garmin_calls": section(
+                    "garmin_calls",
+                    lambda: summarize_calls(db, datetime.fromisoformat(deps.utc_now())),
                 ),
                 # What the next detail mapper bump would download again (#2220).
                 "mapper_replay": section(

@@ -95,6 +95,58 @@ class ProviderRetryHoldTests(unittest.TestCase):
         self.record("partial", minutes_ago=5, retry_in_minutes=45)
         self.assertFalse(self.hold.held("garmin"))
 
+    def test_a_rate_limited_partial_run_is_due_again_once_its_wait_is_over(
+        self,
+    ) -> None:
+        # #4766: the retry hold releases it, and only then it is due at once.
+        self.assertFalse(self.hold.retry_due("garmin"))
+        self.record("partial", error_code="rate_limited", retry_in_minutes=45)
+        self.assertFalse(self.hold.retry_due("garmin"))
+        # The newest row decides: one whose retry time has passed is due.
+        self.record(
+            "partial",
+            minutes_ago=20,
+            error_code="rate_limited",
+            retry_in_minutes=-5,
+        )
+        self.assertTrue(self.hold.retry_due("garmin"))
+        self.record(
+            "partial", minutes_ago=5, error_code="rate_limited", retry_in_minutes=9
+        )
+        self.assertFalse(self.hold.retry_due("garmin"))
+
+    def test_only_a_failed_or_rate_limited_run_with_a_passed_retry_time_is_due(
+        self,
+    ) -> None:
+        for ago, status, code, retry, due in (
+            (40, "success", None, -5, False),
+            (35, "partial", None, -5, False),
+            # A failure without a retry time waits for the athlete, or never repeats.
+            (30, "error", "auth_required", None, False),
+            (25, "error", "invalid_configuration", None, False),
+            # A failure whose retry time passed is queued again (#4765).
+            (20, "error", "provider_error", -5, True),
+            (15, "error", "rate_limited", -5, True),
+            (10, "error", "provider_error", 20, False),
+        ):
+            with self.subTest(status=status, code=code, retry=retry):
+                self.record(
+                    status, error_code=code, retry_in_minutes=retry, minutes_ago=ago
+                )
+                self.assertEqual(self.hold.retry_due("garmin"), due)
+        # A success after the limit ends it; a skipped attempt does not.
+        self.record(
+            "partial",
+            error_code="rate_limited",
+            retry_in_minutes=-1,
+            minutes_ago=2,
+        )
+        self.record("skipped", minutes_ago=1)
+        self.assertTrue(self.hold.retry_due("garmin"))
+        self.assertFalse(self.hold.retry_due("wahoo"))
+        self.record("success", minutes_ago=0)
+        self.assertFalse(self.hold.retry_due("garmin"))
+
     def test_a_retry_time_in_the_past_releases_the_hold(self) -> None:
         self.record("error", error_code="provider_error", retry_in_minutes=-5)
 

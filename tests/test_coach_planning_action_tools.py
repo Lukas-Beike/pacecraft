@@ -12,8 +12,6 @@ from support import temp_database
 from backend.coach.change_receipts import change_summary
 from backend.coach.planning_action_tools import CoachPlanningActionToolService
 from backend.coach.proposal_creation import CoachProposalCreationService
-from backend.coach.proposal_execution import CoachProposalExecutionService
-from backend.coach.proposal_read import CoachProposalConfirmationService
 from backend.db import row_factory
 from backend.db.repositories import PlanningStateRepository
 from backend.db.schema import initialize_schema
@@ -22,7 +20,6 @@ from backend.history.service import ChangeHistoryService
 from backend.history.undo_service import HistoryUndoService
 from backend.planning.planned_unit_service import PlannedUnitService
 from backend.planning.revision import PlanningRevisionService
-from backend.runtime.maintenance import MaintenanceGate
 
 NOW = "2026-09-20T08:00:00+00:00"
 
@@ -442,9 +439,7 @@ class CoachUndoToolPersistenceTests(unittest.TestCase):
             ).fetchone()["count"]
         return names, actions, proposals
 
-    def test_create_undo_deletes_only_after_the_athlete_confirms_the_card(
-        self,
-    ) -> None:
+    def test_create_undo_deletes_nothing_until_a_card_is_confirmed(self) -> None:
         result = self.undo_with_apply("create")
 
         self.assertEqual(result["status"], "preview")
@@ -452,16 +447,6 @@ class CoachUndoToolPersistenceTests(unittest.TestCase):
         card = result["proposed_action"]
         self.assertEqual(card["action_type"], "undo_change")
         self.assertEqual(self.stored(), (["Lauf"], ["create"], 1))
-
-        confirmed = CoachProposalConfirmationService(self.manager).confirm(
-            card["id"], "csrf-hash-1"
-        )
-        executed = CoachProposalExecutionService(
-            self.manager, self.undo, Mock(), MaintenanceGate()
-        ).execute(confirmed["action_token"], "csrf-hash-1", card["payload_hash"])
-
-        self.assertEqual(executed["status"], "undone")
-        self.assertEqual(self.stored(), ([], ["create", "undo"], 1))
 
     def test_update_undo_with_apply_still_runs_directly(self) -> None:
         self.units.update(self.local_id, {"name": "Umbenannt"})

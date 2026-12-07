@@ -10,7 +10,6 @@ from unittest.mock import MagicMock, Mock, patch
 
 from backend.errors import AppError
 from backend.nutrition import wiring as nutrition_wiring
-from backend.providers.model_seam import ModelRequest
 
 
 class NutritionBuilderTests(unittest.TestCase):
@@ -26,7 +25,6 @@ class NutritionBuilderTests(unittest.TestCase):
 
         self.ctx.database.assert_not_called()
         self.ctx.config.assert_not_called()
-        self.ctx.model_transport.complete.assert_not_called()
 
     def test_local_services_use_the_active_manager_and_lock(self) -> None:
         services = self.make_services()
@@ -199,24 +197,6 @@ class NutritionBuilderTests(unittest.TestCase):
                 services.energy_view("2026-11-21")
             self.assertEqual(400, refused.exception.status)
 
-    def test_label_photo_uses_the_nutrition_model_and_thinking(self) -> None:
-        self.make_services()
-        settings = self.ctx.settings
-        settings.selected_model.side_effect = lambda task="conversation": f"m-{task}"
-        settings.selected_thinking_level.side_effect = lambda task="conversation": (
-            f"t-{task}"
-        )
-        with patch.object(nutrition_wiring, "NutritionPhotoExtractionService") as photo:
-            nutrition_wiring.build_nutrition(self.ctx).meal_library_service()
-        options = photo.call_args.kwargs
-        self.assertEqual(options["selected_model"](), "m-nutrition")
-        complete = self.ctx.model_transport.complete
-        options["complete"](ModelRequest(model="m"))
-        self.assertEqual(complete.call_args.args[0].reasoning_effort, "t-nutrition")
-        # A fixed effort, such as the web search's, is kept.
-        options["complete"](ModelRequest(model="m", reasoning_effort="low"))
-        self.assertEqual(complete.call_args.args[0].reasoning_effort, "low")
-
     def test_each_owner_reaches_its_parameter(self) -> None:
         ctx = Mock()
         ctx.athlete_profile.get.return_value = {"sex": "female"}
@@ -225,7 +205,6 @@ class NutritionBuilderTests(unittest.TestCase):
             patch.object(nutrition_wiring, "YazioClient") as yazio,
             patch.object(nutrition_wiring, "NutritionMealLibraryService") as library,
             patch.object(nutrition_wiring, "NutritionDiaryService") as diary,
-            patch.object(nutrition_wiring, "NutritionWebSearchService") as search,
         ):
             nutrition_wiring.build_nutrition(ctx).diary_service()
 
@@ -237,10 +216,6 @@ class NutritionBuilderTests(unittest.TestCase):
         self.assertIs(ctx.config, yazio.call_args.args[0])
         self.assertEqual("female", yazio.call_args.kwargs["athlete_sex"]())
         self.assertIs(library.return_value, diary.call_args.kwargs["meal_library"])
-        # The product web search reads the Nutrition model choice.
-        ctx.settings.selected_model.return_value = "nutrition-model"
-        self.assertEqual("nutrition-model", search.call_args.kwargs["selected_model"]())
-        ctx.settings.selected_model.assert_called_with("nutrition")
         reader = diary.call_args.kwargs["observation_reader"]
         ctx.canonical_read = "live reader"
         self.assertEqual("live reader", reader())

@@ -151,7 +151,6 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                     calendar_ical_url="https://calendar.invalid/fake-token",
                     garmin_tokenstore="/does-not-exist/fake-token-store",
                     sync_history_earliest_date=date(2020, 1, 1),
-                    in_app_coach=False,
                 ),
                 settings=SimpleNamespace(
                     selected_model=lambda: "gpt-test",
@@ -180,7 +179,6 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 ),
                 external_calendar_sync=SimpleNamespace(running=lambda: False),
                 external_calendar_reader=self.calendar_reader,
-                morning_checkin=SimpleNamespace(state=lambda: {"status": "waiting"}),
                 workout_library_sync_state=SimpleNamespace(
                     summary=lambda: {"local": 2}
                 ),
@@ -240,14 +238,13 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "provider_freshness",
                 "garmin_errors",
                 "garmin_detail_pending",
+                "garmin_calls",
                 "external_calendar",
-                "morning_checkin",
                 "database",
                 "energy_balance",
                 "garmin_day_steps",
                 "wahoo",
                 "push_notifications",
-                "coach_automatic_turns",
                 "coach_current_performance",
                 "plan_sync",
                 "garmin_past_workout_removal",
@@ -465,8 +462,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # removed on purpose (#4456); the dated LT1 reads its rows (#4523); the
         # SQLite and SQLCipher versions add two (#4571); the active sessions in
         # all, the last year and the last 12 weeks add three (#4623); the new Garmin
-        # activities with incomplete details add two (#4755).
-        self.assertEqual(len(self.db.queries), 66)
+        # activities with incomplete details add two (#4755); the Garmin calls of the
+        # last day add one (#4765).
+        self.assertEqual(len(self.db.queries), 67)
         self.assertEqual(
             [query.rsplit("FROM ", 1)[1] for query in count_queries],
             [
@@ -494,6 +492,8 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "kv WHERE key = ?",
                 "kv WHERE key = ?",
                 "provider_sync_cursors WHERE provider=? AND stream=?",
+                # The Garmin call buckets of the last day (#4765).
+                "kv WHERE substr(key, 1, ?) = ? AND key >= ?",
                 # The one-time Garmin store's history rows (#4135).
                 "change_history WHERE source = ?",
             ],
@@ -509,12 +509,11 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # mapping issue kinds (#2220); the retired FIT value probe no more (#3396).
         # Web Push reads its counts and subscriptions, two more (#3914).
         # The sleep key names read their state, one more (#4017), and the one-time
-        # Garmin store its state, one more (#4135). The automatic Coach turns
-        # read their counts, one more (#4274). The MCP credentials per level
+        # Garmin store its state, one more (#4135). The MCP credentials per level
         # (#4519), one more. The LT1 copy and the cap origin backfill states,
         # two more (#4523). The new Garmin activities with incomplete details read the
         # backfill state, one more (#4755).
-        self.assertEqual(self.key_values.get.call_count, 29)
+        self.assertEqual(self.key_values.get.call_count, 28)
 
     def test_storage_and_recovery_copies_are_sizes_and_ages_only(self):
         # Stat only: sizes, free space and the newest copy's age; no name or path.
@@ -734,8 +733,6 @@ class DiagnosticReportServiceTests(unittest.TestCase):
 
         self.assertIs(report["configuration"]["openai_base_url_custom"], False)
         self.assertIs(report["configuration"]["anthropic_base_url_custom"], False)
-        # IN_APP_COACH (#4404): whether the in-app Coach and its providers run.
-        self.assertIs(report["configuration"]["in_app_coach"], False)
         self.assertEqual(report["configuration"]["model_provider"], "openai")
         self.assertEqual(
             report["configuration"]["tasks"], {"planning": {"model": "gpt-plan"}}
@@ -753,7 +750,6 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         )
 
     def test_a_failing_section_is_unavailable_and_the_report_still_builds(self):
-        self.service._deps.morning_checkin.state = Mock(side_effect=RuntimeError("x"))
         self.service._deps.workout_library_sync_state.summary = Mock(
             side_effect=sqlite3.DatabaseError("malformed row")
         )
@@ -762,7 +758,6 @@ class DiagnosticReportServiceTests(unittest.TestCase):
 
         report = self.service.report()
 
-        self.assertEqual(report["morning_checkin"], {"status": "unavailable"})
         self.assertEqual(report["database"], {"status": "unavailable"})
         self.assertEqual(report["session_rebundle"], {"status": "unavailable"})
         self.assertEqual(report["app"]["version"], "1.2.3")

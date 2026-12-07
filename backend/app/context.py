@@ -43,7 +43,6 @@ from backend.observability import (
     RouteTimings,
     SessionReportCounts,
 )
-from backend.providers.model_wiring import ModelTransportServices
 from backend.providers.observed_opener import Opener
 from backend.providers.state import ProviderStateService
 from backend.providers.transport_wiring import ProviderTransportServices
@@ -88,7 +87,6 @@ class AppContext:
     morning_body_battery_service: Any
     provider_transport: ProviderTransportServices = field(init=False, repr=False)
     settings: SettingsService = field(init=False, repr=False)
-    model_transport: ModelTransportServices = field(init=False, repr=False)
     diagnostic_capture: DiagnosticCapture = field(init=False, repr=False)
     # API response times per route pattern since start, for the diagnostics (#3017).
     route_timings: RouteTimings = field(default_factory=RouteTimings, repr=False)
@@ -108,8 +106,6 @@ class AppContext:
     nutrition: Any = None
     provider_sync: Any = None
     sync_job_queue: Any = None
-    coach_background_jobs: Any = None
-    coach_conversation: Any = None
     canonical_backfill: Any = None
     garmin: Any = None
     wahoo: Any = None
@@ -123,7 +119,6 @@ class AppContext:
     coach_command_tools: Any = None
     coach_tool_dispatch: Any = None
     coach_tool_rounds: Any = None
-    coach_turns: Any = None
     workout_library_sync: Any = None
     # The structured Coach dialogue tool definitions; diagnostics lists their names.
     coach_dialogue_tools: Any = None

@@ -1606,8 +1606,6 @@ class ProfileReadTests(unittest.TestCase):
             lambda: profile,
             lambda: competitions,
             lambda: Mock(),
-            lambda: Mock(),
-            Mock(),
             first_threshold_service=service,
         )
         self.assertTrue(dispatch_route(routes, handler, "/api/profile"))

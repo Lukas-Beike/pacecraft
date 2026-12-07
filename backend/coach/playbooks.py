@@ -28,6 +28,12 @@ References (only author and year appear in the model text):
 
 from __future__ import annotations
 
+from typing import Final
+
+MORNING_MESSAGE: Final = (
+    "Automatischer Morgen-Check-in: Die Werte der Nacht sind da. Bewerte Erholung, "
+    "Belastung und die geplante Einheit und sag mir, was heute sinnvoll ist."
+)
 _HEADER = "This turn only."
 
 # Topic blocks. Each has its own word budget (tests/test_coach_playbooks.py);
@@ -57,7 +63,7 @@ _TESTS = """Tests (session_focus test):
 _THRESHOLDS = "- Watt, pace and heart-rate targets use current_performance.thresholds, the values plans use. If ftp_conflict, name the ftp_alternatives value once."
 _PRECEDENCE = "- Precedence: illness, competitions, calendar markers; science defaults; the athlete's availability (8b). Justify deviations."
 
-_CALENDAR = "- If an event makes training materially uncertain, ask via clarify_coach_request (grouped) whether to train and reduce intensity before writing that plan; follow the answer, never infer cancellation or reduction from an ordinary event."
+_CALENDAR = "- If an event makes training materially uncertain, ask the athlete (grouped) whether to train and reduce intensity before writing that plan; follow the answer, never infer cancellation or reduction from an ordinary event."
 
 _PLAN_CHECK = "- planning_brief: recent weeks per sport; planned_distribution, strength: planned weeks. The server checks every plan. Blocking: illness_hard (accept_plan_findings on explicit athlete wish); strength_incomplete, focus_missing, hr_cap_invalid (write the fields); template_missing, template_mismatch (library template_id, scale load only; else create one). Justify each plan_check_notes finding or adjust; a run_spike or load_spike warning (over 30 %) needs a reason; load_unknown means unknown load: say so."
 

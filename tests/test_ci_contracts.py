@@ -484,6 +484,15 @@ class WorkflowSourceTests(unittest.TestCase):
         self.assertIn('--project desktop --today "$DAY" --clock-pinned', workflow)
         self.assertIn("issues: write", workflow.split("  report:\n", 1)[1])
         self.assertNotIn("issues: write", workflow.split("  report:\n", 1)[0])
+        # The sweep step selects its group by title; a renamed group would run no test (#4778).
+        sweep = (root / "e2e/contrast-sweep.spec.js").read_text(encoding="utf-8")
+        groups = re.findall(
+            r'^  "?([^":\n]+)"?: ', sweep.split("const GROUPS = {", 1)[1], re.MULTILINE
+        )
+        self.assertIn(
+            re.search(r'--grep "([^"]+)"', workflow).group(1),
+            [f"{group} meets AA contrast" for group in groups],
+        )
         days = json.loads((root / "e2e/clock-days.json").read_text(encoding="utf-8"))
         dates = [day["date"] for day in days]
         self.assertEqual(len(dates), len(set(dates)))
@@ -1103,7 +1112,7 @@ class DiscoveryTests(unittest.TestCase):
             )
         ids = output.splitlines()
         self.assertTrue(
-            any(test_id.startswith("test_coach_dialogue.") for test_id in ids)
+            any(test_id.startswith("test_coach_write_gate.") for test_id in ids)
         )
         self.assertTrue(any(test_id.startswith("test_db_manager.") for test_id in ids))
         self.assertEqual(ids, sorted(set(ids)))

@@ -1,6 +1,6 @@
 // One athlete action on a control: busy state, `run` (returns the success toast), reload, error toast and cleanup.
 // `lock` names the state.localSync entry (its one key) that blocks a second tap; `rerender` lets the settings redraw the control.
-async function runAction(control, run, { lock, busyText, idleText, pulse, invalidate, rerender } = {}) {
+async function runAction(control, run, { lock, busyText, idleText, pulse, rerender } = {}) {
   const flag = lock && Object.keys(lock)[0];
   if (!control || (flag && state.localSync[flag])) return;
   if (flag) state.localSync[flag] = true;
@@ -9,7 +9,6 @@ async function runAction(control, run, { lock, busyText, idleText, pulse, invali
   if (pulse) control.classList.add("busy");
   try {
     toast(await run());
-    if (invalidate) invalidateContextPreview();
     await load();
   } catch (error) { toast(error.message, true); await load(); }
   finally {
@@ -42,7 +41,7 @@ function syncGarmin() {
     // A rate limit that cut the run short is named with the next attempt, never reported as synced (#4735).
     if (job.status === "partial" && job.error_class === "rate_limited") return await garminRateLimitLine();
     return `Garmin ${partially(job)}synchronisiert`;
-  }, { lock: { garmin: true }, busyText: "Garmin wird synchronisiert…", idleText: "Garmin synchronisieren", invalidate: true });
+  }, { lock: { garmin: true }, busyText: "Garmin wird synchronisiert…", idleText: "Garmin synchronisieren" });
 }
 
 // The retry time stands in the freshness the app reads next; the line follows it.
@@ -57,21 +56,21 @@ function syncExternalCalendar() {
   return runAction($("#externalCalendarSyncButton"), async () => {
     const job = await runSyncJob("/api/external-calendar/sync", "{}", "Kalender-Synchronisierung fehlgeschlagen.");
     return `Kalender ${partially(job)}synchronisiert`;
-  }, { lock: { externalCalendar: true }, busyText: "Synchronisierung läuft…", idleText: "Synchronisieren", invalidate: true });
+  }, { lock: { externalCalendar: true }, busyText: "Synchronisierung läuft…", idleText: "Synchronisieren" });
 }
 
 function syncWeather() {
   return runAction($("#weatherSyncButton"), async () => {
     const job = await runSyncJob("/api/weather/sync", "{}", "Wetter-Synchronisierung fehlgeschlagen.");
     return job.status === "partial" ? "Open-Meteo teilweise aktualisiert" : "Open-Meteo-Wetter aktualisiert";
-  }, { lock: { weather: true }, busyText: "Wetter wird aktualisiert…", pulse: true, invalidate: true, rerender: true });
+  }, { lock: { weather: true }, busyText: "Wetter wird aktualisiert…", pulse: true, rerender: true });
 }
 
 function syncWahoo() {
   return runAction($("#wahooSyncButton"), async () => {
     const job = await runSyncJob("/api/wahoo/sync", "{}", "Wahoo-Synchronisierung fehlgeschlagen.", true);
     return `Wahoo ${partially(job)}synchronisiert`;
-  }, { lock: { wahoo: true }, busyText: "Synchronisierung läuft…", invalidate: true, rerender: true });
+  }, { lock: { wahoo: true }, busyText: "Synchronisierung läuft…", rerender: true });
 }
 
 // The athlete's press approves the competition set it shows; the server queues the one competition job.
@@ -79,7 +78,7 @@ function sendCompetitions() {
   return runAction($("#competitionSendButton"), async () => {
     const job = await runSyncJob("/api/intervals/competitions/send", "{}", "Wettkämpfe konnten nicht gesendet werden.", true);
     return `Wettkämpfe ${partially(job)}gesendet`;
-  }, { lock: { competitions: true }, busyText: "Wird gesendet …", invalidate: true, rerender: true });
+  }, { lock: { competitions: true }, busyText: "Wird gesendet …", rerender: true });
 }
 
 function fullResyncButtonSelector(source) {
@@ -162,7 +161,6 @@ async function trackFullResync(source, operationId) {
   else if (["already_running", "provider_resync_running"].includes(outcome?.reason) || outcome?.status === "already_running") toast(`${providerLabel} läuft bereits`);
   else if (resync.last_error) toast(resync.last_error, true);
   else toast(`${providerLabel}: Resync nicht mehr aktiv`, true);
-  invalidateContextPreview();
   await load();
 }
 

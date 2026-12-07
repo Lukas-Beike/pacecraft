@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-119 keys and 27 key patterns; `<value>` stands for a value the code computes.
+110 keys and 28 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -34,16 +34,12 @@ read. A new key needs no entry: it appears here when its write is added.
 | `canonical_backfill_state` | backend/sync/canonical_backfill.py:CanonicalBackfill._save | - | yes | - | - |
 | `canonical_coverage:<value>` | backend/sync/canonical_coverage_store.py:CanonicalCoverageStore.persist | - | yes | - | - |
 | `cap_origin_backfill_state` | backend/sync/cap_origin_backfill.py:CapOriginBackfill._save | - | yes | - | - |
-| `chat_generation` | backend/coach/conversation.py:CoachConversationResetService._reset_local | - | yes | - | - |
 | `checkin_complaints:<value>` | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | yes | - | - |
 | `checkin_day_status:<value>` | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | yes | - | - |
 | `checkin_symptoms:<value>` | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | yes | - | - |
 | `checkin_tags:<value>` | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | backend/athlete/checkins.py:CheckinService._write<br>backend/athlete/checkins.py:CheckinService.restore_in_transaction | yes | - | - |
 | `claude_models` | backend/providers/model_wiring.py:build_model_transport | - | yes | - | - |
-| `coach_automatic_sessions` | backend/coach/auto_turns.py:AutomaticCoachTurns._check_sessions | - | yes | - | - |
-| `coach_automatic_turn_counts` | backend/coach/auto_turns.py:AutomaticCoachTurns._count | - | yes | - | - |
 | `coach_automatic_turns` | backend/settings.py:SettingsService.save_automatic_turns | - | yes | - | - |
-| `coach_pending_request` | backend/coach/clarification.py:CoachClarificationService.save_question<br>backend/coach/conversation.py:CoachConversationResetService._reset_local<br>backend/coach/tool_execution_service.py:CoachStructuredToolExecutionService._execute_tool<br>backend/coach/turn_failures.py:CoachTurnFailureService._pending_request<br>backend/coach/turn_outcome.py:CoachStructuredOutcomeService._persist_pending | - | yes | - | - |
 | `coach_plan_constraints:<value>` | backend/coach/training_patch.py:CoachTrainingPatchService._store_constraints<br>backend/planning/replacement_service.py:StructuredTrainingPlanReplacementService._copy_constraints | - | yes | - | - |
 | `competition_tombstone:<value>` | backend/db/repositories.py:CompetitionRepository.add_tombstone<br>backend/db/repositories.py:CompetitionRepository.clear_tombstone_label | backend/db/repositories.py:CompetitionRepository.clear_tombstone_label<br>backend/db/snapshot_rows.py:drop_unnamed_labels | yes | - | - |
 | `competition_weather` | backend/weather/competition_forecast.py:CompetitionWeather.refresh | - | yes | - | - |
@@ -64,6 +60,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `garmin_auto_off` | backend/sync/garmin_strength_push.py:GarminStrengthPushService._prune_left_off<br>backend/sync/garmin_strength_push.py:_mark_left_off | - | yes | - | - |
 | `garmin_auto_send` | backend/sync/garmin_strength_push.py:GarminStrengthPushService._save_auto | - | yes | - | - |
 | `garmin_body_push_counts` | backend/sync/garmin_body_push.py:GarminBodyPushService._count | - | yes | - | - |
+| `garmin_calls_<value>` | backend/sync/garmin_call_counts.py:GarminCallCounts._flush | backend/sync/garmin_call_counts.py:GarminCallCounts._flush | yes | - | - |
 | `garmin_capability_<value>` | backend/sync/garmin.py:GarminSyncStateService._migrate_legacy_rate_limit<br>backend/sync/garmin.py:GarminSyncStateService.record_capability_failure | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability__rate_limited_until` | backend/sync/garmin.py:GarminSyncStateService._extend_rate_limit | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_body_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
@@ -94,8 +91,6 @@ read. A new key needs no entry: it appears here when its write is added.
 | `intervals_competition_sync_failure` | backend/sync/competitions.py:CompetitionSyncService._record_failure<br>backend/sync/competitions.py:CompetitionSyncService.sync | - | yes | - | - |
 | `intervals_last_output_failed_at` | backend/sync/executor.py:IntervalsJobAdapter.execute | - | yes | - | - |
 | `intervals_last_output_ok_at` | backend/sync/executor.py:IntervalsJobAdapter.execute<br>backend/sync/state.py:SyncStateRepository.adopt_intervals_export_time | - | yes | - | - |
-| `last_chat_reset_at` | backend/coach/conversation.py:CoachConversationResetService._reset_local | - | yes | - | - |
-| `last_coach_ai_provider` | backend/coach/final_receipt.py:CoachFinalReceiptService.persist | - | yes | - | - |
 | `last_competition_sync_at` | backend/sync/competitions.py:CompetitionSyncService.sync | - | yes | - | - |
 | `last_competition_sync_error` | backend/sync/competitions.py:CompetitionSyncService.sync | - | yes | - | - |
 | `last_external_calendar_sync_at` | backend/sync/external_calendar.py:ExternalCalendarSyncService._sync_locked | - | yes | - | - |
@@ -116,10 +111,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `mcp_write_state` | backend/coach/mcp_snapshots.py:McpSnapshotStore.forget_removed<br>backend/coach/mcp_writes.py:McpWriteService._record<br>backend/coach/mcp_writes.py:McpWriteService._reserve<br>backend/coach/mcp_writes.py:McpWriteService.cancel_jobs | - | yes | - | - |
 | `metric_export_baseline:intervals:<value>` | backend/sync/metric_export.py:MetricExportService._record | - | yes | - | - |
 | `morning_body_battery_history` | backend/performance/morning_battery_service.py:MorningBatteryStore.persist | - | yes | - | - |
-| `morning_checkin_date` | backend/coach/morning_completion.py:MorningCoachJobCompletionService.complete | - | yes | - | - |
-| `morning_checkin_status` | backend/coach/morning_completion.py:MorningCoachJobCompletionService.complete | - | no | - | - |
 | `nutrition_product_cleanup:<value>` | backend/nutrition/product_cleanup.py:ProductCleanupService.run | backend/nutrition/product_cleanup.py:ProductCleanupService._prune_runs<br>backend/nutrition/product_cleanup.py:ProductCleanupService.restore_in_transaction | yes | - | - |
-| `openai_conversation_id` | backend/coach/conversation.py:CoachConversationProvisionService.ensure<br>backend/coach/conversation.py:CoachConversationProvisionService.rotate<br>backend/coach/conversation.py:CoachConversationResetService._reset_local<br>backend/coach/conversation_recovery.py:CoachConversationRecoveryService.recover_if_invalid | - | yes | - | - |
 | `openai_rate_limits` | backend/providers/state.py:ProviderStateService.record_rate_limits | - | yes | - | - |
 | `openai_status` | backend/providers/state.py:ProviderStateService._record_status_unlocked | - | no | - | - |
 | `openai_usage` | backend/providers/state.py:ProviderStateService.record_usage | - | yes | - | - |
@@ -172,6 +164,7 @@ read. A new key needs no entry: it appears here when its write is added.
 - `mcp_snapshot:` is deleted by prefix by `backend/coach/mcp_snapshots.py:McpSnapshotStore.store`
 - `idempotency:` is deleted by prefix by `backend/http_api/idempotency.py:IdempotencyStore.store`
 - `nutrition_product_cleanup:` is deleted by prefix by `backend/nutrition/product_cleanup.py:ProductCleanupService._prune_runs`
+- `garmin_calls_` is deleted by prefix by `backend/sync/garmin_call_counts.py:GarminCallCounts._flush`
 - `garmin_snapshot` is left out of the export; nothing writes it
 - `garmin_snapshot_legacy` is left out of the export; nothing writes it
 <!-- END GENERATED KEYS -->

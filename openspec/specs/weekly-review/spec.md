@@ -39,7 +39,7 @@ The review SHALL report the plan as completed, missed and still open units with 
 - **WHEN** the review is read
 - **THEN** the plan's calendar and the sessions from the week before to the end of the reviewed week (a day wider on each side) are read once each and shared by the weekly progress and the review; the result equals the one over the whole history.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/http_api/analysis.py`
 - `backend/performance/report_service.py:TrainingReportReadService.week_review`
 - `tests/test_weekly_progress.py::WeeklyProgressTests.test_the_week_review_reads_the_calendar_and_its_window_of_sessions_once`
@@ -66,7 +66,7 @@ The calendar week view SHALL show a card "Wochenrückblick" below the seven days
 - **WHEN** the athlete steps to another week while a review is still loading
 - **THEN** the card shows the review of the newly selected week, and a late answer for the earlier week is dropped.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `e2e/calendar-week-compact.spec.js`
 - `public/plan-views.js::plannedWeekReview`
 - `tests/plan-views-times.test.cjs`

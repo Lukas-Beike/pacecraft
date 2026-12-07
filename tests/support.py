@@ -20,7 +20,6 @@ from urllib.parse import parse_qs, urlparse
 import snapshot_seed
 from intervals_compaction import compact_snapshot
 
-from backend.coach import streams as coach_streams
 from backend.config import Config
 from backend.db import row_factory
 from backend.db.manager import DatabaseManager
@@ -520,7 +519,6 @@ def reset_application_state(server) -> None:
             (runtime_clock.utc_now(),),
         )
     server.ATHLETE_DATA.profile().save({})
-    coach_streams.CHAT_STREAM_REGISTRY.clear_state()
 
 
 def load_provider_fixture(path: str) -> Any:

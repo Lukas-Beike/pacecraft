@@ -14,25 +14,11 @@ function showLogin() {
   clearStateSnapshot();
   // A new MCP token is shown once; a logout or expired session never leaves it on screen.
   globalThis.hideMcpToken?.();
-  state.chatGeneration += 1;
   state.loadSequence += 1;
   state.pendingLoads.clear();
   state.loadPromise = null;
   state.requestedStateVersions = {};
-  cancelDeferredLoads();
   state.initialStateLoaded = false;
-  state.chatStatusPollInFlight = null;
-  state.chatStatusRecheck = false;
-  state.chatStatusTurnEnded = false;
-  state.chatStream?.controller.abort();
-  state.chatStream = null;
-  state.chatQueue = [];
-  state.rejectedMessages = [];
-  state.coachActionProposals = [];
-  rememberChatTurn(null);
-  rememberUnsentDraft(null);
-  if (state.chatStatusTimer) clearTimeout(state.chatStatusTimer);
-  state.chatStatusTimer = null;
   disconnectStateEvents();
   if (state.stateEventRefreshTimer) clearTimeout(state.stateEventRefreshTimer);
   state.stateEventReconnectTimer = null;
@@ -46,29 +32,10 @@ function showLogin() {
   state.data = null;
   globalThis.ActivityDetails?.close();
   resetNutritionView();
-  state.busy = false;
-  state.chatRequest = null;
-  state.chatStreamText = "";
-  state.chatServerOperationId = null;
-  state.chatResponseStarted = false;
-  state.chatResponseScrollPending = false;
-  state.chatResponseMessageId = null;
-  state.chatProposalRefreshPending = false;
-  state.chatProposalRefreshInFlight = false;
-  state.chatProposalRefreshQueued = false;
-  state.chatInitialScrollPending = true;
-  state.chatFollowLatest = true;
-  state.chatCacheSyncing = false;
-  state.chatScrollY = null;
-  state.chatScrollRestoring = false;
-  cancelScheduledChatStreamRender();
   state.loadedAreas.clear();
   clearAnalysisReportCache();
   AppState.setPlanSegment("overview");
   state.profileDirty = false;
-  state.chatAttachments = [];
-  renderChatAttachments();
-  state.chatDraftDirty = false;
   $("#appShell").hidden = true;
   $("#authLoading").hidden = true;
   const dialog = $("#loginDialog");
@@ -219,16 +186,14 @@ function showAppShellLoading({ updated = false } = {}) {
 // Shows the device snapshot before the session check, so a start does not wait
 // for the network. The fresh bootstrap replaces it; an unauthenticated start
 // clears it through showLogin.
-function showStateSnapshot(snapshot, { syncing = true } = {}) {
+function showStateSnapshot(snapshot) {
   if (!snapshot) return false;
   state.replaceDataOnLoad = true;
-  state.chatCacheSyncing = syncing && Boolean(snapshot.data?.messages?.length);
   state.dataStandAt = snapshot.savedAt ?? null;
   try {
     render(snapshot.data);
     markStateSnapshotShown(true);
   } catch {
-    state.chatCacheSyncing = false;
     // A snapshot from earlier assets may not fit the current views.
     clearStateSnapshot();
     state.data = null;
@@ -245,10 +210,6 @@ function finishAppShellLoading() {
   if (!$("#loginDialog")?.open) shell.hidden = false;
   shell.classList.remove("is-loading");
   shell.removeAttribute("aria-busy");
-  // The first local bootstrap deliberately renders the chat while the shell is
-  // still loading. Re-render after removing that state so its placeholder is
-  // replaced even if a deferred domain request has not settled yet.
-  renderMessages(state.data?.messages || [], true);
   void AppRouter.navigate(AppRouter.routeFromHash(), { historyMode: AppRouter.hashContainsKnownRoute() ? "none" : "replace" });
 }
 
@@ -290,13 +251,11 @@ async function bootstrapAuth() {
       loginDialogRequired = false;
       $("#loginDialog").close();
       if (!shellShown) showAppShellLoading({ updated });
-      notePwaActivity();
       await loadInitialState();
     } else showLogin();
   } catch {
     renderConnectivityStatus(false);
-    setChatCacheSyncing(false);
-    if (shellShown || (updated && showStateSnapshot(snapshot, { syncing: false }))) {
+    if (shellShown || (updated && showStateSnapshot(snapshot))) {
       // An offline start keeps the stored data and checks the session again later.
       retryBootstrapAuth();
       return;
@@ -359,7 +318,6 @@ async function login(event) {
     loginDialogRequired = false;
     $("#loginDialog").close();
     showAppShellLoading();
-    notePwaActivity();
     await loadInitialState();
   } catch (exception) {
     setLoginError(loginErrorMessage(exception));

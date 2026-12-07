@@ -1,16 +1,12 @@
 from __future__ import annotations
 
-import base64
 import json
 import unittest
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from urllib.parse import urlparse
 
 from backend.errors import AppError
-from backend.nutrition.photo import NutritionPhotoExtractionService
-from backend.nutrition.web_search import NutritionWebSearchService
 from backend.providers import http as provider_http
 from backend.providers import (
     model_wiring,
@@ -167,59 +163,6 @@ class ModelTransportWiringTests(unittest.TestCase):
         self.assertIs(openai_factory.call_args.kwargs["opener"], opener)
         self.assertEqual(openai_factory.call_args.args[0].timeout, 600)
         self.assertIs(openai_factory.call_args.args[2], self.thinking)
-
-    def test_with_the_coach_off_only_the_purge_reaches_a_model_provider(self):
-        # #4404: while the in-app Coach is off every model path is refused before a
-        # request; the one provider call left is the confirmed purge's remote
-        # conversation delete, which server.py builds over the inner transport.
-        inner = self.make_services()
-        off = model_wiring.coach_off_transport(inner)
-        hosts: list[str] = []
-        http = Mock(name="json_http")
-        http.request.side_effect = lambda _method, url, **_kwargs: hosts.append(
-            urlparse(url).hostname
-        )
-        self.http.return_value = http
-
-        def opener(request, **_kwargs):
-            hosts.append(urlparse(request.full_url).hostname)
-            raise AssertionError("no stream may open")
-
-        request = ModelRequest(model="gpt-6-luna", instructions="i", input="x")
-        claude = ModelRequest(model="claude-opus", instructions="i", input="x")
-        image = (
-            "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()
-        )
-        refused = {
-            "complete": lambda: off.complete(request),
-            "stream": lambda: off.stream(claude, lambda _text: None),
-            "openai request": lambda: off.openai_responses_client().complete(request),
-            "openai stream": lambda: off.openai_stream_client().stream({}, print),
-            "claude": lambda: off.claude_client().complete(claude),
-            "conversation": lambda: off.openai_responses_client().create_conversation(
-                {}
-            ),
-            "label photo": lambda: NutritionPhotoExtractionService(
-                selected_model=lambda: "gpt-6-luna", complete=off.complete
-            ).extract(image),
-        }
-        with patch.object(provider_http, "urlopen", opener):
-            for name, call in refused.items():
-                with self.subTest(name), self.assertRaises(AppError) as raised:
-                    call()
-                self.assertEqual(
-                    (raised.exception.status, raised.exception.reason),
-                    (409, "coach_off"),
-                )
-            search = NutritionWebSearchService(
-                selected_model=lambda: "gpt-6-luna", complete=off.complete
-            ).search([{"name": "Haferflocken", "missing_fields": ["fiber_g"]}])
-            self.assertEqual(search["status"], "unavailable")
-            self.assertEqual(hosts, [])
-            self.assertTrue(inner.openai_responses_client().delete_conversation("c1"))
-        self.assertEqual(hosts, ["openai.example.invalid"])
-        # The stored Claude model state is still read without a request.
-        self.assertIn("opus", off.claude_models().status())
 
 
 if __name__ == "__main__":

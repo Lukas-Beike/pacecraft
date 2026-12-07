@@ -21,7 +21,7 @@ The system SHALL create reusable local templates independently from dated plans,
 - **WHEN** template duration is provided
 - **THEN** creation accepts the implemented 5-to-1440-minute template range independently from the narrower dated export range.
 
-Evidence: `backend/planning/library_service.py:WorkoutLibraryService.create_template`, `backend/planning/library_service.py:WorkoutLibraryService.create_local_entry`; `backend/coach/training_template_tools.py:TrainingTemplateToolService.execute`; `tests/test_coach_tool_coverage.py:test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy`; `tests/test_coach_training_template_tools.py:test_requires_operation_and_template_scope_before_manager_resolution`.
+Evidence: `backend/planning/library_service.py:WorkoutLibraryService.create_template`, `backend/planning/library_service.py:WorkoutLibraryService.create_local_entry`; `backend/coach/training_template_tools.py:TrainingTemplateToolService.execute`; `tests/test_coach_training_template_tools.py:test_requires_operation_and_template_scope_before_manager_resolution`; `tests/test_coach_tool_coverage.py:test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy`.
 
 ### Requirement: TL2 Atomic template lifecycle
 The system SHALL support authorized template update, archive, restore and deletion of unlinked templates as local operations, preserve identity and derived metadata according to changed content, and execute a bounded template batch atomically.
@@ -50,7 +50,7 @@ The system SHALL support authorized template update, archive, restore and deleti
 - **WHEN** one of up to twenty-eight requested template changes fails after an earlier write
 - **THEN** the entire batch rolls back on the currently active database manager rather than committing earlier changes.
 
-Evidence: `backend/coach/training_template_tools.py:TrainingTemplateToolService.execute`; `backend/planning/library_service.py:WorkoutLibraryService.update`, `backend/planning/library_service.py:WorkoutLibraryService._delete_local_workout_library_entry`; `tests/test_library_service.py:test_delete_is_physical_and_records_before_history_after_commit`, `tests/test_library_service.py:test_synchronized_entry_cannot_be_deleted_but_can_be_archived`; `backend/planning/library.py:updated_workout_library_entry`; `tests/test_coach_training_template_tools.py:test_restore_batch_uses_current_manager_and_rolls_back_prior_write`; `tests/test_planning_library_mutations.py:test_derived_fields_are_retained_when_only_name_changes`; `tests/test_coach_tool_coverage.py:test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy`; `backend/http_api/library_post.py:LibraryPostRoutes._archive`; `tests/test_http_library_post.py:test_archive_needs_the_confirmation_and_undo_brings_the_entry_back`; `backend/planning/library_service.py:WorkoutLibraryService.purge_archived`; `tests/test_library_service.py:test_archived_never_synced_templates_go_after_30_days`, `tests/test_library_service.py:test_undoing_an_archive_clears_the_archive_time`; `tests/test_sync_execution_wiring.py:test_housekeeping_prunes_jobs_then_purges_the_archive_under_the_gate`; `e2e/library-actions.spec.js::@responsive Einplanen and Löschen work in the library card and Rückgängig takes each back`.
+Evidence: `backend/coach/training_template_tools.py:TrainingTemplateToolService.execute`; `backend/planning/library_service.py:WorkoutLibraryService.update`, `backend/planning/library_service.py:WorkoutLibraryService._delete_local_workout_library_entry`; `tests/test_library_service.py:test_delete_is_physical_and_records_before_history_after_commit`, `tests/test_library_service.py:test_synchronized_entry_cannot_be_deleted_but_can_be_archived`; `backend/planning/library.py:updated_workout_library_entry`; `tests/test_coach_training_template_tools.py:test_restore_batch_uses_current_manager_and_rolls_back_prior_write`; `tests/test_planning_library_mutations.py:test_derived_fields_are_retained_when_only_name_changes`; `backend/http_api/library_post.py:LibraryPostRoutes._archive`; `tests/test_http_library_post.py:test_archive_needs_the_confirmation_and_undo_brings_the_entry_back`; `backend/planning/library_service.py:WorkoutLibraryService.purge_archived`; `tests/test_library_service.py:test_archived_never_synced_templates_go_after_30_days`, `tests/test_library_service.py:test_undoing_an_archive_clears_the_archive_time`; `tests/test_sync_execution_wiring.py:test_housekeeping_prunes_jobs_then_purges_the_archive_under_the_gate`; `e2e/library-actions.spec.js::@responsive Einplanen and Löschen work in the library card and Rückgängig takes each back`; `tests/test_coach_tool_coverage.py:test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy`.
 
 ### Requirement: TL3 Independent local scheduling from the library
 The system SHALL apply selected saved library entries to local dates as an atomic batch of at most fourteen entries, creating independent planned-unit identities without remote writes.
@@ -79,7 +79,7 @@ The system SHALL apply selected saved library entries to local dates as an atomi
 - **WHEN** a requested date holds a competition, an ordinary training-relevant calendar event or a calendar marker that blocks the day
 - **THEN** the batch answers 409 "Planung wegen bestehender Kalendereinheiten nicht möglich: …" naming at most 8 conflicts; a dated legacy template planned on its own date is returned with the status `already_planned` instead of a copy.
 
-Evidence: `backend/planning/library_plan_service.py:WorkoutLibraryPlanService.apply`, `backend/planning/library_plan_service.py:WorkoutLibraryPlanService._library_plan_request`, `backend/planning/library_plan_service.py:WorkoutLibraryPlanService._apply_request`, `backend/planning/library_plan_service.py:WorkoutLibraryPlanService._raise_conflicts`; `tests/test_library_plan_service.py:test_already_planned_entry_is_unchanged_and_skips_calendar_check`, `tests/test_library_plan_service.py:test_duplicate_conflicts_are_complete_and_limited_to_eight_descriptions`, `tests/test_library_plan_service.py:test_multiple_different_templates_on_same_date_are_allowed`; `tests/test_library_plan_service.py:test_success_creates_batch_with_history_revision_and_one_post_commit_event`; `tests/test_coach_tool_coverage.py:test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy`; `backend/http_api/library_post.py:LibraryPostRoutes._schedule`; `tests/test_http_library_post.py:test_schedule_plans_a_local_unit_and_undo_removes_it`, `tests/test_http_library_post.py:test_schedule_runs_the_illness_check_and_a_second_tap_accepts_it`, `tests/test_http_library_post.py:test_schedule_into_a_plan_attaches_the_unit_and_follows_its_period`, `e2e/unit-editor.spec.js::@responsive Einplanen sends the chosen plan and offers Trotzdem einplanen on an illness block`, `tests/test_http_library_post.py:test_schedule_refuses_another_body_and_a_bad_date`.
+Evidence: `backend/planning/library_plan_service.py:WorkoutLibraryPlanService.apply`, `backend/planning/library_plan_service.py:WorkoutLibraryPlanService._library_plan_request`, `backend/planning/library_plan_service.py:WorkoutLibraryPlanService._apply_request`, `backend/planning/library_plan_service.py:WorkoutLibraryPlanService._raise_conflicts`; `tests/test_library_plan_service.py:test_already_planned_entry_is_unchanged_and_skips_calendar_check`, `tests/test_library_plan_service.py:test_duplicate_conflicts_are_complete_and_limited_to_eight_descriptions`, `tests/test_library_plan_service.py:test_multiple_different_templates_on_same_date_are_allowed`; `tests/test_library_plan_service.py:test_success_creates_batch_with_history_revision_and_one_post_commit_event`; `backend/http_api/library_post.py:LibraryPostRoutes._schedule`; `tests/test_http_library_post.py:test_schedule_plans_a_local_unit_and_undo_removes_it`, `tests/test_http_library_post.py:test_schedule_runs_the_illness_check_and_a_second_tap_accepts_it`, `tests/test_http_library_post.py:test_schedule_into_a_plan_attaches_the_unit_and_follows_its_period`, `e2e/unit-editor.spec.js::@responsive Einplanen sends the chosen plan and offers Trotzdem einplanen on an illness block`, `tests/test_http_library_post.py:test_schedule_refuses_another_body_and_a_bad_date`; `tests/test_coach_tool_coverage.py:test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy`.
 
 ### Requirement: TL4 Calendar-constrained local planning
 The system SHALL validate supported calendar conflicts and markers before activating, restoring, moving or scheduling local workouts, returning a conflict without changing unrelated sessions.
@@ -143,7 +143,7 @@ The system SHALL keep dated local planned units distinct from templates, preserv
 - **WHEN** an edit names an id that is no UUID, an unknown id, an undated row or a corrupt payload
 - **THEN** it fails with 400, 404 "Lokale Planung nicht gefunden.", 403 "Nur lokale geplante Einheiten können bearbeitet werden." or 500 respectively; the actions are `update`, `archive`, `restore` and `delete`, another action is 400 "Unbekannte Aktion für lokale Planung.".
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/http_api/planned_unit_focus_post.py`
 - `backend/planning/planned_unit_service.py:PlannedUnitService._load_for_update`
 - `backend/planning/planned_unit_service.py:PlannedUnitService._save_update`
@@ -152,12 +152,12 @@ Evidence:
 - `backend/planning/planned_units.py:planned_workout_update_candidate`
 - `backend/planning/planned_units.py:prepare_planned_workout_date`
 - `backend/planning/workouts.py:normalize_workout`
-- `tests/test_coach_tool_coverage.py:test_planned_unit_lifecycle_keeps_identity_until_deleted`
 - `tests/test_http_planned_unit_focus_post.py:test_date_route_moves_the_unit_and_returns_the_undo_reference`
 - `tests/test_planned_unit_service.py:test_athlete_moves_a_sent_unit_to_another_day_from_today_on`
 - `tests/test_planned_unit_service.py:test_missing_corrupt_and_undated_rows_keep_their_error_contracts`
 - `tests/test_planning_planned_mutations.py:test_strips_date_and_preserves_existing_time_suffix_on_change`
 - `tests/test_planning_planned_units.py:test_candidate_updates_and_refuses_archive_and_restore`
+- `tests/test_coach_tool_coverage.py:test_planned_unit_lifecycle_keeps_identity_until_deleted`
 
 ### Requirement: TL6 Bounded library browsing and revision-bound plan enumeration
 The system SHALL expose active undated library pages and separately enumerate future planned-unit references with current hashes, inactive flags and revision-bound cursors.
@@ -292,7 +292,7 @@ The system SHALL preserve the local template UUID across explicit exports, reuse
 
 Detailed contract: a successful export stores `last_library_push_at` and clears `last_library_sync_error`; a dated legacy template reaches the calendar only after the marker check (409 `plan_date_conflict`) and needs an external id (502); the summary counts the states per table and adds `planned_pending` (`local`, `sync_error`, `remote_missing`) and `planned_conflicts`.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/db/remote_links.py:RemoteLinkRepository.refresh_from_slots`
 - `backend/planning/library.py:library_workout_matches`
 - `backend/sync/library.py:WorkoutLibrarySyncService._sync_entry_unlocked`
@@ -337,8 +337,8 @@ The system SHALL bind explicit plan pushes to concrete local IDs/current hashes,
 - **THEN** no dependent push is queued and the caller must repair/reread the actual local state rather than sync partially created data.
 
 #### Scenario: Conflict recovery and job retry
-- **WHEN** a failed/partial sync job is retried, or an explicit conflict choice names a competition (a planned unit has no conflict state to resolve any more)
-- **THEN** the original job is retried with its original provider and required read/push authority, or the recorded competition strategy is applied locally; a mismatched provider or remote-write declaration is rejected.
+- **WHEN** a failed or partial sync job is to be retried, or a competition conflict is to be resolved (a planned unit has no conflict state to resolve any more)
+- **THEN** the athlete retries the job from its sync button in the app, and the competition's recorded strategy (keep local or adopt remote) is applied locally by `POST /api/competitions/{id}/resolve`; no tool retries a job or resolves a conflict.
 
 #### Scenario: Repair manifest errors
 - **WHEN** the repair period is missing, not two ISO dates in order or combined with an all-pending selection
@@ -350,9 +350,9 @@ The system SHALL bind explicit plan pushes to concrete local IDs/current hashes,
 
 Detailed contract: the repair manifest is every planned unit of the period, hidden ones included, ordered by id, and only active ones pass the workout validation; a selection entry needs `library_workout_id` (UUID) and `expected_payload_hash` (64 lower-case hex characters), a malformed or repeated entry is 400, and an explicit selection has at most 100 entries (a turn's units at most 366 plus 20 leftovers, an all-pending selection 5000).
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/proposal_creation.py:_approved_plan_sync_arguments`
-- `backend/coach/sync_tools.py:CoachSyncToolService._resolve_conflict`
+- `backend/sync/conflict_commands.py:SyncConflictCommandService.resolve_local`
 - `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService._prepare_plan_sync`
 - `backend/sync/plan_commands.py:PlanPushCommandService.enqueue`
 - `backend/sync/plan_repair.py:PlanRepairManifestService`
@@ -360,8 +360,6 @@ Evidence:
 - `tests/test_sync_plan_repair.py`
 - `tests/test_sync_plan_selection.py`
 - `tests/test_coach_sync_tools.py:test_plan_repair_checks_object_scopes_before_mutation`
-- `tests/test_coach_sync_tools.py:test_retry_requires_matching_provider_and_remote_write_intent`
-- `tests/test_coach_tool_coverage.py:test_all_pending_sync_binds_the_units_pending_at_the_request`
 - `tests/test_coach_tool_preparation.py:test_all_pending_captures_a_concrete_manifest_for_approval`
 - `tests/test_coach_tool_preparation.py:test_created_plan_sync_projects_exact_ids_and_scopes`
 - `tests/test_coach_tool_preparation.py:test_selected_sync_requires_entries_unless_repairing`
@@ -409,7 +407,7 @@ The system SHALL use stable Intervals planned-event identity for explicit dated-
 
 Detailed contract: the stored `remote_event_id` is sent as `id` (at most 120 characters) and the stored external id replaces the generated one; the readback compares the reply with the description that was sent (a capped run carries its resolved bpm range); an inactive unit without `remote_event_id` is marked synced without a key; the removal conflicts are 409 `intervals_workout_identity_conflict` "Die zugeordnete Einheit ist keine freie zukünftige Planung mehr." and 409 `planning_revision_conflict` "Die Planung wurde während der Synchronisation geändert.".
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/providers/intervals_workouts.py:intervals_external_id`
 - `backend/sync/planned_calendar.py:planned_unit_sync_guard`
 - `backend/sync/planned_calendar.py:PlannedCalendarSyncService._event_payload`
@@ -453,7 +451,7 @@ The system SHALL reconcile an archived or locally deleted planned unit through t
 - **WHEN** the unit changes before the pre-delete payload recheck
 - **THEN** deletion is blocked with a planning revision conflict; a change detected after a remote delete also blocks the final local success record without undoing that remote delete.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/providers/intervals_workouts.py:intervals_event_is_planned`
 - `backend/sync/intervals_workout_export.py:IntervalsWorkoutExport.is_unpaired_future_planned`
 - `backend/sync/planned_calendar.py:PlannedCalendarSyncService._delete_remote_event`
@@ -505,7 +503,7 @@ The system SHALL repair selected planned units dated today or later using curren
 - **WHEN** a repair reads the calendar
 - **THEN** it reads from today to the later of the latest selected unit date and today plus 35 days, without a category filter; a failure carries the reason `planning_revision_conflict` (409: stale or missing hash, unreadable payload or a change during the repair), `invalid_plan` (400: unit before today, "Reparatur-Sync ist nur für zukünftige geplante Einheiten erlaubt."), `intervals_workout_identity_conflict` (409: an identified event is paired, past, foreign or outside the window), `intervals_workout_identity_ambiguous` (409: same name on the same day without identity) or `intervals_workout_verification_failed` (502: no single event returned, date or name not confirmed, events still present after removal or the calendar does not confirm one event).
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/sync/planned_calendar.py:PlannedCalendarRepairService._check_remote_identity`
 - `backend/sync/planned_calendar.py:PlannedCalendarRepairService._context`
 - `backend/sync/planned_calendar.py:PlannedCalendarRepairService._delete_duplicates`
@@ -546,7 +544,7 @@ The system SHALL retain a usable repair response identity before subsequent veri
 - **WHEN** the upsert returned one event with an id
 - **THEN** the unit is stored in state `syncing` with the returned identity before date, name and content are checked; a payload changed meanwhile is stored as `sync_error` "Planung während der Reparatur geändert." with that identity.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/sync/planned_calendar.py:PlannedCalendarRepairBatch.verify`
 - `backend/sync/planned_calendar.py:PlannedCalendarRepairService._completion`
 - `backend/sync/planned_calendar.py:PlannedCalendarRepairService._recheck`
@@ -587,7 +585,7 @@ The system SHALL execute the exact selected sync entries with per-entry outcomes
 - **WHEN** all entries are done
 - **THEN** the result is `{ok, status, results, failed_object_ids, retry_scope}` where `conflict` and `error` entries count as failed and `skipped` ones do not; an entry naming a synced template is `already_synced` (a dated legacy row without an event is put on the calendar), and any other template is exported first and reported as `conflict` when it was edited during the export. Without the Intervals.icu key the whole call answers 503 `not_configured`; a failed normal push leaves the unit's state as it was unless its readback failed, while a failed repair stores `sync_error`.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/sync/executor.py:IntervalsSyncJobOwner.execute_specific`
 - `backend/sync/planned_calendar.py:PlannedCalendarRepairBatch.snapshot`
 - `backend/sync/planned_calendar.py:PlannedCalendarRepairBatch.verify`
@@ -655,7 +653,7 @@ The system SHALL estimate a planned run or ride at read time from its workout st
 
 Detailed contract: a distance step gets its duration from its pace speed and a timed pace step its distance; clock paces are read per km or mile only. The estimate feeds the derived session focus, the hard-session rule, the intensity distribution and the load plan checks.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/activities/workout_load.py:estimate_workout`
 - `backend/planning/planned_unit_load.py:estimate_planned_unit`
 - `tests/test_workout_load.py:test_bare_run_target_is_ambiguous_but_watts_are_not`
@@ -862,7 +860,7 @@ A planned unit that a Coach plan tool creates or whose structure it changes SHAL
 - **WHEN** the athlete expands a planned unit with a `template_id`
 - **THEN** one line "Vorlage: <template name>" appears under its title; the calendar tile is unchanged.
 
-Evidence: `backend/planning/plan_checks.py:template_conformance`, `backend/planning/plan_guard_service.py:PlanGuardService.findings`, `backend/planning/library_plan_service.py`, `backend/planning/adaptive.py:adaptive_recovery_replacement`, `public/plan-views.js`, `backend/coach/training_template_tools.py:_existing_templates`, `backend/coach/outcomes.py:unresolved_coach_steps`; `tests/test_plan_checks.py`, `tests/test_plan_guard_service.py`, `tests/test_coach_tool_coverage.py`, `tests/test_adaptive_replan_apply_service.py`, `tests/test_coach_training_template_tools.py:TrainingTemplateToolTests.test_an_existing_template_is_reused_before_a_new_one_is_created`, `tests/test_coach_repair_outcomes.py:UnresolvedCoachStepsTests.test_a_create_refused_for_an_existing_record_completes_the_turn`.
+Evidence: `backend/planning/plan_checks.py:template_conformance`, `backend/planning/plan_guard_service.py:PlanGuardService.findings`, `backend/planning/library_plan_service.py`, `backend/planning/adaptive.py:adaptive_recovery_replacement`, `public/plan-views.js`, `backend/coach/training_template_tools.py:_existing_templates`, `backend/coach/outcomes.py:unresolved_coach_steps`; `tests/test_plan_checks.py`, `tests/test_plan_guard_service.py`, `tests/test_adaptive_replan_apply_service.py`, `tests/test_coach_training_template_tools.py:TrainingTemplateToolTests.test_an_existing_template_is_reused_before_a_new_one_is_created`, `tests/test_coach_repair_outcomes.py:UnresolvedCoachStepsTests.test_a_create_refused_for_an_existing_record_completes_the_turn`.
 
 ### Requirement: Library view
 
@@ -907,7 +905,7 @@ Templates (`workout_library`) and dated units (`planned_units`) SHALL each be on
 
 Detailed contract: a unit row adds `sync_conflict`, `baseline_hash`, `plan_id`, `revision`, `tombstone` and `command_id` to the template columns; the remote identities per provider live in `remote_links` with a unique `(provider, entity_kind, remote_id)`.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/db/planning_store.py:reset_interrupted_syncs`
 - `backend/planning/planned_unit_service.py:_is_focus_only`
 - `backend/planning/push_state.py:_intervals_pending`
@@ -933,7 +931,7 @@ Every push outcome of a planned unit SHALL be written through one state writer t
 
 Detailed contract: a run unit linked at Garmin whose workout steps now resolve differently from the steps recorded at its push (for example after a threshold change) is offered to Garmin again; a unit pushed before the step digest was recorded, or whose document cannot be built now, is not flagged, and this never offers anything to Intervals.icu.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/planning/run_lthr.py:RunLthr.resync`
 - `backend/planning/push_state.py:attach_push_state`
 - `backend/sync/reconcile.py:PlannedUnitSyncStateWriter._state_values`
@@ -955,7 +953,7 @@ Every planned unit of the calendar read SHALL carry what an explicit push would 
 - **WHEN** hidden units still hold an Intervals.icu event or a Garmin workout, or a Wahoo plan link has no library row (named "Gelöschter Wahoo-Plan")
 - **THEN** at most 20 per provider (Intervals.icu and Garmin nearest day first) are listed in `push_cleanup` of every upcoming unit that provider waits for; when no unit waits, the lists go on the visible unit nearest to today, and an archived or deleted unit never carries them.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/planning/leftovers.py:MAX_CLEANUP`
 - `backend/planning/push_state.py:_carry_unclaimed_cleanup`
 - `backend/planning/push_state.py:attach_push_state`
@@ -978,7 +976,7 @@ An explicit plan push SHALL be a durable `plan_push` job whose payload names eve
 - **WHEN** the Coach queues a selection
 - **THEN** it is split into jobs of at most 28 entries in order (payload `entries`, `reason` of at most 200 characters, default "coach", and `repair: true` when repairing); an empty selection queues nothing and returns `status: completed` with a message that nothing was synchronized, and a Garmin push without an SDK login answers 409 `garmin_sdk_required`.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/http_api/sync_commands.py:_plan_push_item_operations`
 - `backend/sync/jobs.py:_normalize_plan_push_job`
 - `backend/sync/plan_commands.py:PlanPushCommandService.enqueue`
@@ -1000,7 +998,7 @@ The authenticated route `GET /api/plan` SHALL return the planning calendar from 
 - **WHEN** `local=1` is absent
 - **THEN** the weather state is refreshed before and outside the snapshot and a refreshed forecast triggers the adaptive follow-up check; with `local=1` no provider is contacted and no writer is taken.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/http_api/planning_get.py:PlanningGetRoutes._plan`
 - `backend/http_api/public_plan.py:PublicPlanStateService.read`
 - `backend/http_api/public_plan.py:PublicPlanStateService._read`
@@ -1024,7 +1022,7 @@ Undo of a planned-unit or template change SHALL restore the recorded state witho
 - **WHEN** a template that was sent to Wahoo is deleted or its creation is undone, and the deleted template is restored
 - **THEN** the Wahoo link is kept, so the Wahoo plan can still be removed, and the restored template adopts it again.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/planning/library_service.py:WorkoutLibraryService.restore_in_transaction`
 - `backend/planning/planned_unit_service.py:PlannedUnitService._hide_intervals_linked`
 - `backend/planning/planned_unit_service.py:PlannedUnitService._reject_restore_conflict`
@@ -1050,7 +1048,7 @@ The system SHALL judge whether a run or ride unit is hard by one rule: a set foc
 - **WHEN** no step and no factor answers
 - **THEN** a hard word (interval, vo2, threshold or schwelle, sweet spot, race, rennen or wettkampf, test, hiit, tabata, anaerob) or a Z4 to Z7 target in the name or description makes it hard unless a negation such as "kein", "nicht", "ohne" or "unter" precedes it; tempo and sprints are not hard words.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/planning/session_focus.py:computed_hard`
 - `backend/planning/session_focus.py:is_hard`
 - `tests/test_session_focus.py:test_generic_words_do_not_derive_a_hard_focus`
@@ -1068,7 +1066,7 @@ Each planned unit of the calendar read SHALL carry its effective focus with orig
 - **WHEN** a unit is active
 - **THEN** `conflicts` lists `{code, label}` for the markers that block its day (`no_training` "Kein Training", `no_intensity` "Keine Intensität", `short_only` "Nur kurze Einheiten") and, for a hard unit, `competition_ab` "Hartes Training am Vortag oder am Tag eines A/B-Wettkampfs" on an A or B race day or the day before and `competition_c` "Hartes Training am Tag eines C-Wettkampfs" on a C race day; an archived or deleted unit has none.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/planning/calendar_read_model.py:_resolved_hr_cap`
 - `backend/planning/calendar_read_model.py:_with_session_focus`
 - `backend/planning/calendar_read_model.py:planned_unit_conflicts`

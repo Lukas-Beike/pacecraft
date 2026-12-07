@@ -94,8 +94,7 @@ def _collect(
         capability_failure=lambda source, error: failures.append((source, error)),
         capability_success=successes.append,
         options=replace(
-            options or GarminCollectionOptions(),
-            include_daily_metrics=False,
+            options or replace(GarminCollectionOptions(), include_daily_metrics=False),
             body_battery_reconcile_days=days,
         ),
     )

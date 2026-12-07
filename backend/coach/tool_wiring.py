@@ -17,7 +17,6 @@ from typing import Any
 
 from backend.app.context import AppContext
 from backend.coach import limits as coach_limits
-from backend.coach import structured_tool_round
 from backend.coach.adaptive_apply import CoachAdaptiveApplyService
 from backend.coach.athlete_record_tools import CoachAthleteRecordToolService
 from backend.coach.library_plan_tools import CoachLibraryPlanToolService
@@ -32,26 +31,17 @@ from backend.coach.plan_artifact_tools import CoachPlanArtifactToolService
 from backend.coach.planning_action_tools import CoachPlanningActionToolService
 from backend.coach.planning_change_tools import CoachPlanningChangeToolService
 from backend.coach.profile_update import CoachProfileUpdateService
-from backend.coach.structured_tool_round import (
-    CoachStructuredToolRoundLimits,
-    CoachStructuredToolRoundService,
-)
 from backend.coach.sync_tools import CoachSyncToolService
 from backend.coach.tool_dispatch import CoachToolDispatchService
 from backend.coach.tool_execution_service import CoachStructuredToolExecutionService
 from backend.coach.tool_failures import CoachStructuredToolFailureService
 from backend.coach.tool_preparation import CoachStructuredToolPreparationService
 from backend.coach.tool_replay import CoachStructuredToolReplayService
-from backend.coach.tool_round_journal import CoachStructuredToolRoundJournal
 from backend.coach.training_patch import CoachTrainingPatchService
 from backend.coach.training_template_tools import TrainingTemplateToolService
 from backend.coach.turn_undo import CoachTurnUndoService
-from backend.coach.turn_write_gate import (
-    CoachWriteGateService,
-    build_impact_classifier,
-)
+from backend.coach.turn_write_gate import CoachWriteGateService
 from backend.coach.wiring import athlete_today
-from backend.coach.write_gate import ImpactClassifier
 from backend.history.wiring import HistoryServices
 from backend.planning.training_plan_artifact_service import TrainingPlanArtifactService
 from backend.planning.wiring import PlanGuardServices
@@ -82,7 +72,6 @@ class CoachToolDispatchServices:
 
 @dataclass(frozen=True)
 class CoachToolRoundServices:
-    service: Callable[[], CoachStructuredToolRoundService]
     mcp_writes: Callable[[], McpWriteService]
 
 
@@ -151,15 +140,10 @@ def build_coach_command_tools(
         return CoachSyncToolService(
             ctx.sync_job_queue.service(),
             sync_commands.authority(),
-            sync_commands.conflicts(),
             sync_commands.structured_plan_sync(),
             sync_commands.repair_manifest(),
             sync_commands.plan_push(),
             sync_commands.provider_refresh(),
-            connection_checks=ctx.provider_connection_checks,
-            yazio_check=lambda: (
-                ctx.nutrition.meal_library_service().food_database.check_yazio_connection()
-            ),
             full_resync=ctx.provider_resync.full_resync_service(),
             operation_id=ctx.ids,
         )
@@ -231,8 +215,7 @@ def build_coach_tool_dispatch(
             ctx.coach_command_tools.athlete_record_tool_service,
             CoachPlanArtifactToolService(planning_tools.training_plan_artifact_service),
             CoachPlanningChangeToolService(
-                workflows.structured_training_plan_replacement_service,
-                workflows.structured_training_change_service,
+                workflows.structured_training_plan_replacement_service
             ),
             TrainingTemplateToolService(ctx.database, planning.workout_library),
             planning_tools.library_plan_tool_service,
@@ -274,8 +257,6 @@ def build_coach_tool_rounds(
     def execution_service() -> CoachStructuredToolExecutionService:
         return CoachStructuredToolExecutionService(
             ctx.database(),
-            ctx.key_values,
-            ctx.coach_local.clarification_service(),
             ctx.coach_planning_tools.training_patch_service(),
             ctx.coach_proposals.creation_service(),
             ctx.coach_tool_dispatch.service(),
@@ -302,39 +283,8 @@ def build_coach_tool_rounds(
         )
 
     def write_gate_service() -> CoachWriteGateService:
-        def classifier(model: str) -> ImpactClassifier:
-            # Same model transport (and OPENAI_BASE_URL) as the Coach turn.
-            return build_impact_classifier(
-                ctx.coach_conversation.response_transport().request,
-                model=model,
-                reasoning_effort="low",
-            )
-
-        return CoachWriteGateService(read_only, classifier, ctx.logger)
-
-    def limits() -> CoachStructuredToolRoundLimits:
-        return CoachStructuredToolRoundLimits(
-            max_rounds=structured_tool_round.COACH_TOOL_MAX_ROUNDS,
-            background_horizon_days=coach_limits.COACH_BACKGROUND_HORIZON_DAYS,
-            default_max_output_tokens=coach_limits.COACH_DEFAULT_MAX_OUTPUT_TOKENS,
-            long_plan_max_output_tokens=coach_limits.COACH_LONG_PLAN_MAX_OUTPUT_TOKENS,
-        )
-
-    def service() -> CoachStructuredToolRoundService:
-        return CoachStructuredToolRoundService(
-            ctx.database,
-            replay_service(),
-            preparation_service(),
-            execution_service(),
-            failure_service(),
-            CoachStructuredToolRoundJournal(ctx.coach_background_jobs.job_store()),
-            ctx.coach_background_jobs.job_store(),
-            ctx.coach_context.training_context_service(),
-            ctx.coach_turns.structured_response_service(),
-            write_gate_service(),
-            limits(),
-            ctx.profile_mutation_coordinator,
-        )
+        # No classifier: MCP writes never use one (#4404, D2).
+        return CoachWriteGateService(read_only, ctx.logger)
 
     limits_state = McpWriteLimits(
         McpCredentialStore(
@@ -360,4 +310,4 @@ def build_coach_tool_rounds(
             limits_state,
         )
 
-    return CoachToolRoundServices(service, mcp_writes)
+    return CoachToolRoundServices(mcp_writes)

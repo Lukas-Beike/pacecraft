@@ -30,8 +30,9 @@ test("@responsive nutrition overview shows consumed sugar and salt with honest m
 
 test("@responsive an empty diary day shows only its sentence, with no button and no message sent (#4265)", async ({ page }) => {
   await page.route("**/api/nutrition/day**", (route) => route.fulfill({ json: { date: "2026-10-20", entry_count: 0, entries: [], total_kcal: 0 } }));
+  // The chat API is gone (#4404): any call to it is a regression.
   let chats = 0;
-  await page.route("**/api/chat/**", (route) => { if (route.request().method() === "POST") chats += 1; return route.fallback(); });
+  await page.route("**/api/chat/**", (route) => { chats += 1; return route.fallback(); });
   await page.goto("/#nutrition/diary");
   await expect(page.locator("#nutritionEmptyDay")).toHaveText("Noch keine Mahlzeiten erfasst.");
   await expect(page.locator("#nutritionDiary").getByRole("button", { name: "Dem Coach sagen" })).toHaveCount(0);

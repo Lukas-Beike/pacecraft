@@ -6,7 +6,6 @@ const { openCredentials } = require("./helpers/connections");
 test.use({ serviceWorkers: "block" });
 
 // The credential PUT is mocked: no value is stored and no provider is contacted.
-// Changing the OpenAI base URL, the Coach's card, is checked in coach-connections.spec.js.
 
 test("@responsive a wrong app password shows the server message", async ({ page }) => {
   await page.route("**/api/settings/credentials", (route) => route.fulfill({

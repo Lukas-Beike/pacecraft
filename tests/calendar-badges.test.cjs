@@ -266,8 +266,6 @@ function renderedCards() {
     providerIds: () => ({ intervals: "intervals", garmin: "garmin", wahoo: "wahoo" }),
     messageActionButton: () => context.h("button", { type: "button" }, "Bearbeiten"),
     openCompetitionDialog: () => {},
-    setKeyOff: (button, off) => { button.disabled = off; },
-    keyOffTitle: () => "",
     dateLabel: (value) => value,
     distanceLabel: (value) => String(value),
   });
@@ -290,20 +288,11 @@ test("a calendar card keeps its warning and buttons beside the details, not in t
   assert.equal(actions.className, "planned-card-actions");
   assert.deepEqual(interactiveInSummaries(wrapper), []);
   const labels = actions.descendants().filter((node) => node.tag === "button").map((node) => node.textContent);
-  assert.deepEqual(labels, ["Mit Coach besprechen", "V-grip", "Zuordnen"]);
-  // While the in-app Coach is off (#4404) the conflict moves the unit; the Coach
-  // hand-over is marked so the stylesheet hides it.
-  context.inAppCoach = () => false;
-  const buttons = context.renderPlannedEntry(entry, "2099-01-02", "2099-01-01", {}, true).children[1]
-    .descendants().filter((node) => node.tag === "button");
-  // Without its stored version a unit has no day strip, so the hint stands alone.
-  assert.deepEqual(buttons.map((node) => node.textContent), ["V-grip", "Zuordnen"]);
-  // The field for any other Garmin exercise works without the Coach (#4404 G9).
-  assert.doesNotMatch(buttons[1].className, /\bcoach-only\b/);
-  const hint = context.plannedConflict({ ...entry, payload_hash: "h1" }, "2099-01-02");
+  // Without its stored version a unit has no day strip, so the conflict hint stands alone.
+  assert.deepEqual(labels, ["V-grip", "Zuordnen"]);
+  const hint = context.plannedConflict({ ...entry, payload_hash: "h1" });
   const move = hint.descendants().filter((node) => node.tag === "button");
   assert.deepEqual(move.map((node) => node.textContent), ["Verschieben"]);
-  assert.doesNotMatch(move[0].className, /\bcoach-only\b/);
 });
 
 test("a competition's pencil and source sit beside its details, not in the summary", () => {
@@ -350,6 +339,48 @@ test("the Plan-Prüfung card shows one line per finding: no prefix, short dates,
   // The basis is the info text, not part of the line.
   assert.equal(bound.length, 2);
   assert.equal(textOf(bound[1][1]), "Praxisbasiert");
+});
+
+function planNoteRenderer() {
+  return extractFunctions("shared.js", ["groupPlanNotes", "appendPlanNotes", "weekMonday", "planNoteWhen"], { AppFormat: require("../public/format.js"), document: fakeDocument() });
+}
+
+test("plan notes render safe labels, dates, evidence and warning emphasis", () => {
+  const node = new FakeElement("div");
+  planNoteRenderer().appendPlanNotes(node, [
+    { code: "run_spike", dates: ["2026-11-02"], severity: "warning" },
+    { code: "back_to_back_hard", dates: [], severity: "notice" },
+    { code: "load_spike", dates: [], severity: "notice" },
+    { code: "weekly_load_rise", dates: [], severity: "notice" },
+    { code: "load_unknown", dates: [], severity: "notice" },
+    { code: "calendar_load", dates: ["2026-11-03"], severity: "notice" },
+  ]);
+  assert.equal(node.children[0].className, "message-plan-note is-warning");
+  assert.match(node.children[0].textContent, /Warnung: Laufsprung am 02\.11\.2026 \(Beobachtungsstudie/);
+  assert.match(node.children[1].textContent, /Hinweis: Harte Tage in Folge \(Praxisbasiert\)\./);
+  assert.match(node.children[2].textContent, /Hinweis: Lastsprung \(Aus Distanzstudien übertragen/);
+  assert.match(node.children[3].textContent, /Hinweis: Wochenlast steigt/);
+  assert.match(node.children[4].textContent, /Hinweis: Last unbekannt/);
+  assert.match(node.children[5].textContent, /Hinweis: Kalender und Einheit am 03\.11\.2026 \(/);
+});
+
+test("repeated plan notes condense to one line, distribution weeks by their first day (#2617)", () => {
+  const { appendPlanNotes } = planNoteRenderer();
+  const node = new FakeElement("div");
+  const week = (start) => [0, 1, 2, 3, 4].map((offset) => `2026-11-${String(start + offset).padStart(2, "0")}`);
+  appendPlanNotes(node, [16, 23, 9].map((start) => ({ code: "intensity_distribution", dates: week(start), severity: "notice" }))
+    .concat([{ code: "calendar_load", dates: ["2026-11-05"], severity: "notice" },
+      { code: "calendar_load", dates: ["2026-11-03", "2026-11-05"], severity: "notice" }]));
+  assert.equal(node.children.length, 2);
+  assert.equal(node.children[0].textContent, "Hinweis: Intensitätsverteilung in den Wochen ab 09.11.2026, 16.11.2026, 23.11.2026 (Praxisbasierte Referenzbereiche).");
+  assert.match(node.children[1].textContent, /^Hinweis: Kalender und Einheit am 03\.11\.2026, 05\.11\.2026 \(/);
+  const single = new FakeElement("div");
+  appendPlanNotes(single, [{ code: "intensity_distribution", dates: week(16), severity: "notice" }]);
+  assert.match(single.children[0].textContent, /Intensitätsverteilung in der Woche ab 16\.11\.2026 \(/);
+  // A note dated on a Sunday names its week by the Monday before (#3931).
+  const sunday = new FakeElement("div");
+  appendPlanNotes(sunday, [{ code: "intensity_distribution", dates: ["2026-11-22"], severity: "notice" }]);
+  assert.match(sunday.children[0].textContent, /in der Woche ab 16\.11\.2026 \(/);
 });
 
 test("the week's plan check takes each finding with its days in that week (#4404 G5)", () => {

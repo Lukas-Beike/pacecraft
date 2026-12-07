@@ -27,6 +27,7 @@ from backend.runtime import clock as runtime_clock
 from backend.runtime import events as runtime_events
 from backend.sync import garmin, garmin_service
 from backend.sync.garmin_activity_details import GarminActivityDetailService
+from backend.sync.garmin_call_counts import GarminCallCounts
 from backend.sync.garmin_change_check import GarminChangeCheck
 from backend.sync.garmin_personal_status import sdk_write_ready
 from backend.sync.garmin_projection_service import (
@@ -81,6 +82,8 @@ class GarminServices:
     projection_service: Callable[[], GarminProjectionService]
     # The one-time clean-up of the app's own Garmin workouts (#4456).
     own_cleanup: Callable[[], Any]
+    # Counts one Garmin call (transport, method) for the diagnostics (#4765).
+    record_call: Callable[[str, str], None]
 
 
 @contextmanager
@@ -180,7 +183,11 @@ def build_garmin(
 
     def payload_service() -> garmin.GarminPayloadService:
         return garmin.GarminPayloadService(
-            ctx.database(), ctx.key_values, sync_state_repository(), local_today
+            ctx.database(),
+            ctx.key_values,
+            sync_state_repository(),
+            local_today,
+            ctx.clock.now,
         )
 
     def sync_state_service() -> garmin.GarminSyncStateService:
@@ -253,9 +260,13 @@ def build_garmin(
             _datetime_now,
         )
 
+    # One counter for the process: it adds in memory and writes once a minute.
+    call_counts = GarminCallCounts(ctx.database, ctx.key_values, _datetime_now)
+    record_call = call_counts.record
+
     def remote_reader() -> GarminRemoteReader:
         """Authenticated Garmin SDK reads, without contacting Garmin."""
-        return GarminRemoteReader(
+        reader = GarminRemoteReader(
             ctx.config(),
             client_factory(),
             sync_state_service(),
@@ -272,6 +283,8 @@ def build_garmin(
                 ctx.database(), ctx.key_values, local_today
             ).observe,
         )
+        reader.counting(record_call)
+        return reader
 
     def check_stored_login() -> None:
         """Verify the stored tokens while holding Garmin's sync guard.
@@ -359,6 +372,8 @@ def build_garmin(
             metric_export=metric_export,
             activity_detail_backfill=activity_detail_service().backfill,
             activity_detail_retry_due=activity_detail_service().retry_due,
+            last_success=lambda: daily_sync_markers().last_success(GARMIN_ID),
+            now=ctx.clock.now,
         )
 
     def activity_detail_service() -> GarminActivityDetailService:
@@ -468,4 +483,5 @@ def build_garmin(
         stream_backfill_service,
         projection_service,
         own_cleanup,
+        record_call,
     )

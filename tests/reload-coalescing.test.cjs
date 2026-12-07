@@ -3,8 +3,6 @@ const vm = require("node:vm");
 const { test } = require("node:test");
 const { extractFunctions, loadPublicScript } = require("./frontend-harness.cjs");
 
-// Only the status polling of coach.js: the rest needs the whole chat interface.
-const STATUS_POLL = ["scheduleChatStatusPoll", "chatStatusJobActive", "chatStatusPollWanted", "stopChatStatusPoll", "loadChatHistoryFresh", "refreshChatProposalsInBackground", "resumeQueuedChat", "chatPollStateIsCurrent", "pendingChatTurn", "pollPendingChatReceipt", "showRunningChatStatus", "finishRecoveredChatStatus", "CHAT_STATUS_SAFETY_POLL_MS", "rescheduleChatStatusPoll", "settleChatStatusPoll", "pollChatStatus", "loadInitialState"];
 // The cadence constants of the sync status poll.
 const SYNC_POLL_CONSTANTS = ["SYNC_POLL_ACTIVE_MS", "SYNC_POLL_IDLE_MS", "SYNC_POLL_RETRY_MS"];
 
@@ -59,7 +57,6 @@ function frontend({ eventSource = false } = {}) {
     "/api/plan?local=1": () => ({}),
     "/api/performance": () => ({ performance: {} }),
     "/api/library?limit=100": () => ({ workouts: [] }),
-    "/api/chat/history?limit=100": () => ({}),
     "/api/profile": () => ({ profile: {}, competitions: [] }),
     "/api/feedback": () => ({}),
   };
@@ -88,23 +85,16 @@ function frontend({ eventSource = false } = {}) {
     setInterval: clock.setInterval,
     clearInterval: clock.clear,
     $: (selector) => (selector === "#appShell" ? shell : statusElements[selector] || null),
-    currentPlanLoadAreas: () => ["chat"],
-    applyChatResult() {},
     renderCompetitionReadStatus() {},
     finishAppShellLoading() {},
     renderPerformance() {},
     renderSettings() {},
-    renderQuickMessageTemplates() {},
     updateStatusSources(changes) { statusUpdates.push(changes); },
-    updateChatControls() {},
-    AppRouter: { routeFromHash: () => "coach", planSegmentFromRoute: () => "overview", baseRoute: () => "coach" },
+    AppRouter: { routeFromHash: () => "plan/overview", planSegmentFromRoute: () => "overview", baseRoute: () => "analysis" },
     AppState: { setPlanSegment() {} },
     retryBootstrapAuth() {},
     syncPushSubscription() {},
-    scrollChatToLatest() {},
     reloadForUpdateWhenSafe() {},
-    renderMessages() {},
-    rememberChatTurn() {}, rememberUnsentDraft() {},
     api(requestPath) {
       calls.push(requestPath);
       if (auto.has(requestPath)) return Promise.resolve(auto.get(requestPath));
@@ -113,11 +103,10 @@ function frontend({ eventSource = false } = {}) {
     ...(eventSource ? { EventSource: FakeEventSource } : {}),
   });
   extractFunctions("shared.js", SYNC_POLL_CONSTANTS, context);
-  extractFunctions("coach.js", STATUS_POLL, context);
   extractFunctions("connection-status.js", ["connectionsShown"], context);
   const state = vm.runInContext("state", context);
   context.render = (data) => { state.data = data; };
-  state.data = { provider_ids: { garmin: "garmin" }, state_versions: {}, messages: [], coach: { in_app: true } };
+  state.data = { provider_ids: { garmin: "garmin" }, state_versions: {} };
   // Answers the requests in flight once, so a follow-up load stays observable.
   const respondOnce = async () => {
     await tick();
@@ -156,10 +145,10 @@ test("sync status refreshes Yazio only while the connections panel is shown", ()
 
 test("reloads requested during a load run as one follow-up", async () => {
   const app = frontend();
-  const first = app.context.requestBackgroundLoad(BOOTSTRAP, ["plan"]);
+  const first = app.context.load(BOOTSTRAP, ["plan"]);
   await tick();
   assert.equal(app.count(BOOTSTRAP), 1);
-  for (let index = 0; index < 5; index += 1) app.context.requestBackgroundLoad(BOOTSTRAP, ["plan", "performance"]);
+  for (let index = 0; index < 5; index += 1) app.context.load(BOOTSTRAP, ["plan", "performance"]);
   await tick();
   assert.equal(app.count(BOOTSTRAP), 1);
   await app.respondOnce();
@@ -193,38 +182,33 @@ test("a server version that is already requested is not requested again", async 
 
 test("a live load records the version it was started for, not one that arrived while it ran", async () => {
   const app = frontend();
-  const CHAT = "/api/chat/history?limit=100";
-  app.state.busy = true;
-  app.state.data.state_versions = { chat: 1 };
-  app.context.handleSyncStatus({ running: false, state_versions: { chat: 2 } });
+  const LIVE = "live-areas";
+  app.state.data.state_versions = { profile: 1 };
+  app.state.requestedStateVersions = { profile: 2 };
+  const first = app.context.load(LIVE, ["profile"]);
   await tick();
-  assert.equal(app.count(CHAT), 1);
-  app.context.handleSyncStatus({ running: false, state_versions: { chat: 3 } });
+  assert.equal(app.count("/api/profile"), 1);
+  // Version 3 is requested while version 2 is read: that read does not cover it.
+  app.state.requestedStateVersions = { profile: 3 };
+  app.pending.shift().resolve({ profile: {}, competitions: [] });
+  await first;
+  assert.equal(app.state.data.state_versions.profile, 2, "the first read only covers version 2");
+  // A failed read leaves its version unread.
+  app.state.requestedStateVersions = { profile: 3 };
+  const second = app.context.load(LIVE, ["profile"]);
   await tick();
-  app.pending.shift().resolve({});
-  await tick();
-  await tick();
-  assert.equal(app.state.data.state_versions.chat, 2, "the first read only covers version 2");
-  assert.equal(app.count(CHAT), 2);
-  // The follow-up for version 3 fails, so version 3 stays unread.
   app.pending.shift().reject(new Error("timeout"));
-  await app.state.loadPromise?.catch(() => {});
-  await tick();
-  assert.equal(app.state.data.state_versions.chat, 2);
-  assert.equal(app.statusUpdates.at(-1).load_failure.detail, "chat: timeout");
+  await second;
+  assert.equal(app.state.data.state_versions.profile, 2);
+  assert.equal(app.statusUpdates.at(-1).load_failure.detail, "profile: timeout");
   // A failed first load must not leave the loading notice in front of the error.
   assert.equal(app.statusUpdates.at(-1).loading, null);
-  app.context.handleSyncStatus({ running: false, state_versions: { chat: 3 } });
-  await tick();
-  assert.equal(app.count(CHAT), 3, "the next poll retries the unread version");
-  await app.settle();
-  assert.equal(app.state.data.state_versions.chat, 3);
 });
 
 test("state events replayed before the first ready do not reload the loaded app", async () => {
   const app = frontend();
   app.context.handleStateEvent(event("reset", {}, "1"));
-  app.context.handleStateEvent(event("coach", { status: "changed" }, "2"));
+  app.context.handleStateEvent(event("sync", { status: "changed" }, "2"));
   app.context.handleStateEvent(event("planning", {}, "3"));
   await app.clock.advance(1_000);
   assert.equal(app.calls.length, 0);
@@ -239,6 +223,8 @@ test("state events replayed before the first ready do not reload the loaded app"
   assert.equal(app.count(BOOTSTRAP), 1);
   assert.equal(app.count("/api/plan?local=1"), 1);
   assert.equal(app.count("/api/library?limit=100"), 1);
+  // Competitions and race results come with the profile read.
+  assert.equal(app.count("/api/profile"), 1);
 });
 
 test("a reconnect after the app was loaded replays the events it missed", async () => {
@@ -256,212 +242,8 @@ test("a reconnect after the app was loaded replays the events it missed", async 
   assert.equal(app.count(BOOTSTRAP), 1);
 });
 
-test("the status is not polled every 1.5 seconds while the event stream is healthy", async () => {
-  const app = frontend({ eventSource: true });
-  app.auto.set("/api/chat/status", { status: "running", operation_id: "op-1" });
-  app.state.busy = true;
-  app.context.connectStateEvents();
-  app.sources[0].listeners.ready(event("ready", { latest_event_id: 1 }));
-  assert.equal(app.context.stateEventStreamHealthy(), true);
-  app.context.scheduleChatStatusPoll(0);
-  await app.clock.advance(0);
-  assert.equal(app.count("/api/chat/status"), 1);
-  await app.clock.advance(14_000);
-  assert.equal(app.count("/api/chat/status"), 1);
-  app.sources[0].listeners.heartbeat(event("heartbeat"));
-  await app.clock.advance(1_100);
-  assert.equal(app.count("/api/chat/status"), 2, "a slow safety check remains");
-  // A Coach event from the stream checks the status at once.
-  app.sources[0].listeners.coach(event("coach", { role: "assistant", message_id: 3 }, "2"));
-  await app.clock.advance(0);
-  assert.equal(app.count("/api/chat/status"), 3);
-});
-
-test("the status is polled every 1.5 seconds without a healthy event stream", async () => {
-  const unsupported = frontend();
-  unsupported.auto.set("/api/chat/status", { status: "running", operation_id: "op-1" });
-  unsupported.state.busy = true;
-  assert.equal(unsupported.context.stateEventStreamHealthy(), false);
-  unsupported.context.scheduleChatStatusPoll(0);
-  await unsupported.clock.advance(0);
-  await unsupported.clock.advance(3_000);
-  assert.equal(unsupported.count("/api/chat/status"), 3);
-
-  const stale = frontend({ eventSource: true });
-  stale.auto.set("/api/chat/status", { status: "running", operation_id: "op-1" });
-  stale.state.busy = true;
-  stale.context.connectStateEvents();
-  stale.sources[0].listeners.ready(event("ready", { latest_event_id: 1 }));
-  await stale.clock.advance(50_000);
-  assert.equal(stale.context.stateEventStreamHealthy(), false, "no heartbeat for three intervals");
-  stale.context.scheduleChatStatusPoll(0);
-  await stale.clock.advance(0);
-  await stale.clock.advance(1_500);
-  assert.equal(stale.count("/api/chat/status"), 2);
-
-  const errored = frontend({ eventSource: true });
-  errored.auto.set("/api/chat/status", { status: "running", operation_id: "op-1" });
-  errored.state.busy = true;
-  errored.context.connectStateEvents();
-  errored.sources[0].listeners.ready(event("ready", { latest_event_id: 1 }));
-  errored.context.scheduleChatStatusPoll(0);
-  await errored.clock.advance(0);
-  assert.equal(errored.count("/api/chat/status"), 1);
-  errored.sources[0].onerror();
-  assert.equal(errored.context.stateEventStreamHealthy(), false);
-  await errored.clock.advance(0);
-  assert.equal(errored.count("/api/chat/status"), 2, "the fallback starts when the stream fails");
-  await errored.clock.advance(1_500);
-  assert.equal(errored.count("/api/chat/status"), 3);
-});
-
-test("background reloads wait while the Coach works and run once after 60 seconds", async () => {
-  const app = frontend();
-  app.state.busy = true;
-  app.context.requestBackgroundLoad(BOOTSTRAP, ["plan"]);
-  app.context.requestBackgroundLoad(BOOTSTRAP, ["performance", "library"]);
-  app.context.requestBackgroundLoad(BOOTSTRAP, ["plan"]);
-  await app.clock.advance(59_000);
-  assert.equal(app.calls.length, 0);
-  await app.clock.advance(1_000);
-  await app.settle();
-  assert.equal(app.count(BOOTSTRAP), 1);
-  assert.equal(app.count("/api/plan?local=1"), 1);
-  assert.equal(app.count("/api/performance"), 1);
-  assert.equal(app.count("/api/library?limit=100"), 1);
-  assert.equal(app.state.deferredLoad, null);
-  await app.clock.advance(120_000);
-  assert.equal(app.count(BOOTSTRAP), 1, "the deferral timers are gone");
-});
-
-test("background reloads run once as soon as the Coach turn ends", async () => {
-  const app = frontend();
-  app.state.busy = true;
-  app.context.requestBackgroundLoad(BOOTSTRAP, ["plan"]);
-  await app.clock.advance(10_000);
-  assert.equal(app.calls.length, 0);
-  app.state.busy = false;
-  await app.clock.advance(1_000);
-  await app.settle();
-  assert.equal(app.count(BOOTSTRAP), 1);
-  await app.clock.advance(120_000);
-  assert.equal(app.count(BOOTSTRAP), 1);
-});
-
-test("athlete actions and the live transcript do not wait for a busy Coach", async () => {
-  const action = frontend();
-  action.state.busy = true;
-  const loading = action.context.load(BOOTSTRAP, ["plan"]);
-  await tick();
-  assert.equal(action.count(BOOTSTRAP), 1);
-  await action.settle();
-  await loading;
-
-  const live = frontend();
-  live.state.busy = true;
-  live.context.requestBackgroundLoad(BOOTSTRAP, ["chat", "profile"]);
-  await live.settle();
-  assert.equal(live.count("/api/chat/history?limit=100"), 1);
-  assert.equal(live.count("/api/profile"), 1);
-  assert.equal(live.count(BOOTSTRAP), 0, "only the live areas are read");
-  assert.equal(live.state.deferredLoad, null);
-});
-
-test("leaving the session drops the waiting background reloads", async () => {
-  const app = frontend();
-  app.state.busy = true;
-  app.context.requestBackgroundLoad(BOOTSTRAP, ["plan"]);
-  assert.notEqual(app.state.deferredLoad, null);
-  app.context.cancelDeferredLoads();
-  assert.equal(app.state.deferredLoad, null);
-  assert.equal(app.clock.pending(), 0);
-  await app.clock.advance(120_000);
-  assert.equal(app.calls.length, 0);
-});
-
-test("a Coach event during a status check checks again as soon as that check ends", async () => {
-  const app = frontend({ eventSource: true });
-  app.state.busy = true;
-  app.context.connectStateEvents();
-  app.sources[0].listeners.ready(event("ready", { latest_event_id: 1 }));
-  app.context.scheduleChatStatusPoll(0);
-  await app.clock.advance(0);
-  assert.equal(app.count("/api/chat/status"), 1);
-  // The answer is committed while the first check is still waiting for its "running" reply.
-  app.sources[0].listeners.coach(event("coach", { role: "assistant", message_id: 3 }, "2"));
-  await app.clock.advance(400);
-  assert.equal(app.count("/api/chat/status"), 1, "only one check runs at a time");
-  app.auto.set("/api/chat/status", { status: "running", operation_id: "op-1" });
-  await app.respondOnce();
-  await app.clock.advance(0);
-  assert.equal(app.count("/api/chat/status"), 2, "the event is not left to the slow safety check");
-});
-
-test("a live transcript load during a Coach turn records the version it was requested for", async () => {
-  const app = frontend();
-  app.state.busy = true;
-  app.state.data.state_versions = { chat: 1 };
-  const status = () => ({ running: false, state_versions: { chat: 2 } });
-  app.context.handleSyncStatus(status());
-  await app.settle();
-  assert.equal(app.count("/api/chat/history?limit=100"), 1);
-  assert.equal(app.state.data.state_versions.chat, 2);
-  for (let index = 0; index < 3; index += 1) {
-    app.context.handleSyncStatus(status());
-    await app.settle();
-  }
-  assert.equal(app.count("/api/chat/history?limit=100"), 1, "the same chat version is read once");
-});
-
-test("a status check that still reads a finished turn as running looks again shortly", async () => {
-  const app = frontend({ eventSource: true });
-  Object.assign(app.context, { loadChatHistoryFresh: async () => {}, resumeQueuedChat() {}, scrollChatToResponseStart() {} });
-  app.auto.set("/api/chat/status", { status: "running", operation_id: "op-1" });
-  app.context.connectStateEvents();
-  app.sources[0].listeners.ready(event("ready", { latest_event_id: 1 }));
-  // Another device's turn ends; its stream has not closed yet, so the server still reports it.
-  app.sources[0].listeners.coach(event("coach", { role: "assistant", message_id: 3 }, "2"));
-  await app.clock.advance(0);
-  assert.equal(app.count("/api/chat/status"), 1);
-  assert.equal(app.state.busy, true);
-  app.auto.set("/api/chat/status", { status: "idle" });
-  await app.clock.advance(1_500);
-  assert.equal(app.count("/api/chat/status"), 2, "the stale running state is not kept for the slow interval");
-  await app.clock.advance(60_000);
-  assert.equal(app.count("/api/chat/status"), 2, "an idle chat stops checking");
-});
-
-test("a started turn keeps the slow check while the event stream is healthy", async () => {
-  const app = frontend({ eventSource: true });
-  app.auto.set("/api/chat/status", { status: "running", operation_id: "op-1" });
-  app.context.connectStateEvents();
-  app.sources[0].listeners.ready(event("ready", { latest_event_id: 1 }));
-  app.sources[0].listeners.coach(event("coach", { role: "user", message_id: 2 }, "2"));
-  await app.clock.advance(0);
-  await app.clock.advance(14_000);
-  assert.equal(app.count("/api/chat/status"), 1);
-});
-
-test("a silently stalled event stream switches to the fast check once it counts as stale", async () => {
-  const app = frontend({ eventSource: true });
-  app.auto.set("/api/chat/status", { status: "running", operation_id: "op-1" });
-  app.state.busy = true;
-  app.context.connectStateEvents();
-  app.sources[0].listeners.ready(event("ready", { latest_event_id: 1 }));
-  await app.clock.advance(10_000);
-  app.context.scheduleChatStatusPoll(0);
-  await app.clock.advance(0);
-  // No heartbeat and no error: checks at 25 s, 40 s and the stale point at 45 s.
-  await app.clock.advance(35_000);
-  assert.equal(app.count("/api/chat/status"), 4);
-  assert.equal(app.context.stateEventStreamHealthy(), false);
-  await app.clock.advance(1_500);
-  assert.equal(app.count("/api/chat/status"), 5, "the fast check starts at the stale point");
-});
-
-const AREAS_OF_RESET = ["chat", "plan", "library", "performance", "feedback", "profile"];
+const AREAS_OF_RESET = ["plan", "library", "performance", "feedback", "profile"];
 const AREA_READS = {
-  chat: "/api/chat/history?limit=100",
   plan: "/api/plan?local=1",
   library: "/api/library?limit=100",
   performance: "/api/performance",
@@ -479,7 +261,7 @@ test("a changed server version reloads the areas that show it", () => {
   assert.deepEqual(areasOf({ library: 1 }), ["library", "plan"]);
   // A zone save on another device moves the performance version (#2479).
   assert.deepEqual(areasOf({ performance: 1 }), ["performance", "plan"]);
-  assert.deepEqual(areasOf({ chat: 1, profile: 1 }), ["chat", "performance", "profile"]);
+  assert.deepEqual(areasOf({ profile: 1 }), ["performance", "profile"]);
   // A version the page already shows reloads nothing.
   app.state.data.state_versions = { checkins: 1 };
   assert.deepEqual(areasOf({ checkins: 1 }), []);

@@ -2,37 +2,37 @@
 
 ## Purpose
 
-Describe the private athlete-facing PWA shell, navigation, accessible controls, safe content, Coach interaction, and operational UIs. This is an inspected brownfield contract, not a claim of full browser execution or universal accessibility compliance. Durable training, planning, performance, activity, profile, history/undo, authentication, credentials, backup/restore, and privacy effects belong to their domain specifications. Nutrition behavior is specified in `nutrition-diary-and-targets` and `food-catalog-and-meal-library`; refresh/cache behavior in `view-refresh-and-client-state`; notification behavior in `notifications`.
+Describe the private athlete-facing PWA shell, navigation, accessible controls, safe content, and operational UIs. This is an inspected brownfield contract, not a claim of full browser execution or universal accessibility compliance. Durable training, planning, performance, activity, profile, history/undo, authentication, credentials, backup/restore, and privacy effects belong to their domain specifications. Nutrition behavior is specified in `nutrition-diary-and-targets` and `food-catalog-and-meal-library`; refresh/cache behavior in `view-refresh-and-client-state`; notification behavior in `notifications`.
 
 ## Requirements
 
 ### Requirement: Hash navigation selects one semantic active view
-The client SHALL provide Coach, plan, nutrition, analysis, and more navigation with supported subroutes, an active-page indication, browser history, and focus transfer. Unknown hashes SHALL resolve to the Coach route with `IN_APP_COACH=on`, else to the Kalender, where `#coach` and `#more/coach` also open the Kalender and the connections (coach-conversation CC16).
+The client SHALL provide plan, analysis, nutrition and more navigation (Kalender, Analyse, Ernährung, Mehr) with supported subroutes, an active-page indication, browser history, and focus transfer. Unknown hashes SHALL resolve to the plan overview (`#plan/overview`); the former `#coach` and `#more/coach` links open `#plan/overview` and `#more/connections`.
 
 #### Scenario: Direct or back navigation
 - **WHEN** the athlete selects or returns to a recognized hash
 - **THEN** the matching panel and segment render once, inactive panels stay hidden, and navigation exposes the current page.
 
 #### Scenario: Keyboard shortcuts for the main views
-- **WHEN** the athlete presses Alt+1 to Alt+5 while no text field has focus and no dialog or popover menu is open
-- **THEN** Coach (only with `IN_APP_COACH=on`; off, Alt+1 does nothing), Kalender, Analyse, Ernährung or Mehr opens as if its navigation item were selected; with Ctrl or AltGr, while typing or behind a dialog or menu nothing changes; the navigation items name their key in `aria-keyshortcuts`, and Mehr › App lists the keys in a collapsed "Tastenkürzel" section on screens at least 768 px wide.
+- **WHEN** the athlete presses Alt+1 to Alt+4 while no text field has focus and no dialog or popover menu is open
+- **THEN** Kalender, Analyse, Ernährung or Mehr opens as if its navigation item were selected; with Ctrl or AltGr, while typing or behind a dialog or menu nothing changes; the navigation items name their key in `aria-keyshortcuts`, and Mehr › App lists the keys in a collapsed "Tastenkürzel" section on screens at least 768 px wide.
 
 #### Scenario: Unsaved profile form
 - **WHEN** navigation would leave a dirty profile panel
 - **THEN** the athlete can cancel discarding edits and remain on that route; ordinary navigation does not silently drop the dirty form.
 
 #### Scenario: Return to Coach or today's plan
-- **WHEN** the athlete returns to Coach or opens the plan overview
-- **THEN** route-specific scroll restoration preserves Coach reading position or reveals the planned-today section according to the recorded navigation state.
+- **WHEN** the athlete opens the plan overview, the start view since the Coach tab is gone
+- **THEN** route-specific scroll restoration reveals the planned-today section according to the recorded navigation state.
 
-Evidence: `public/navigation.js::AppRouter.navigate`, `public/shared.js::restoreRouteScroll`, `public/views.js::renderPlanSegments`; `e2e/navigation.spec.js::@responsive each hash navigation renders its target once`, `e2e/navigation.spec.js::@responsive Alt+1 to Alt+5 switch the main views outside text fields and are listed in App`, `e2e/coach.spec.js::login, main views, dialog and profile form state`, `e2e/settings-hub.spec.js::@responsive sports are toggle chips of at least 44 px and need no hint`, `e2e/contracts.spec.js::plan overview deep link focuses and reveals today after loading`.
+Evidence: `public/navigation.js::AppRouter.navigate`, `public/shared.js::restoreRouteScroll`, `public/views.js::renderPlanSegments`; `e2e/navigation.spec.js::@responsive each hash navigation renders its target once`, `e2e/navigation.spec.js::@responsive Alt+1 to Alt+4 switch the main views outside text fields and are listed in App`, `e2e/coach.spec.js::login, main views, dialog and profile form state`, `e2e/settings-hub.spec.js::@responsive sports are toggle chips of at least 44 px and need no hint`, `e2e/contracts.spec.js::plan overview deep link focuses and reveals today after loading`; `tests/navigation-state.test.cjs::old links to the Coach still land somewhere useful (#4404)`.
 
 ### Requirement: Responsive controls remain named and keyboard reachable
 The client SHALL use semantic labels, focusable controls and scroll regions, current-route indications, and responsive layouts for the supported mobile, tablet, and desktop views. Icon actions SHALL retain accessible names and the existing touch target sizing.
 
 #### Scenario: Narrow viewport or on-screen keyboard
-- **WHEN** the viewport narrows, rotates, or shrinks around a focused chat input
-- **THEN** the composer and relevant controls remain reachable using the visible viewport and safe-area layout instead of being covered by navigation.
+- **WHEN** the viewport narrows, rotates or an on-screen keyboard shrinks the visible area
+- **THEN** the controls remain reachable using the visible viewport and safe-area layout instead of being covered by navigation; the page has no field that docks above the keyboard.
 
 #### Scenario: Large text size
 - **WHEN** the text size grows up to 200 %
@@ -50,24 +50,7 @@ The client SHALL use semantic labels, focusable controls and scroll regions, cur
 - **WHEN** the athlete presses a dialog's primary action once, also while a read of the dialog is still running or a field holds the focus
 - **THEN** the write goes out; a save the browser refuses focuses the first invalid field (opening its collapsed row) and keeps the field's message in the dialog's status line until the next input.
 
-Evidence: `public/components.js::showAccessibleDialog`, `public/components.js::restoreDialogFocus`, `public/components.js` (the `invalid`, `input` and `mousedown` listeners), `e2e/dialog-one-press.spec.js`, `public/shared.js::updateMobileViewportLayout`, `public/shared.js::makeScrollRegionFocusable`, `public/styles.css` (touch targets, safe-area, focus-visible, reduced-motion, large-text navigation container rules); `e2e/coach.spec.js::core views satisfy WCAG AA checks`, `e2e/text-reflow.spec.js::@responsive navigation and banners keep their text inside at 200 % text size`, `e2e/coach-layout.spec.js::coach composer keeps a stable bottom edge and publishes its height @responsive`, `e2e/analysis-info.spec.js::@responsive legend info buttons are at least 44x44 and never overlap each other`. These tests were inspected; no browser accessibility scan ran here.
-
-### Requirement: Markdown and external display text remain inert
-The client SHALL escape untrusted content before rendering its supported Markdown, permit only supported HTTP(S) links, and render external values through safe text or escaped templates. Tables SHALL have semantic headers and labelled scroll containers.
-
-#### Scenario: Script-like content
-- **WHEN** Coach/provider text contains raw HTML, scripts, event-handler-looking attributes, or unsafe link schemes
-- **THEN** the text does not become executable markup through Markdown rendering.
-
-#### Scenario: Supported formatting
-- **WHEN** a message contains headings, lists, code, emphasis, or valid HTTP(S) links
-- **THEN** supported formatting renders while links open with `noopener noreferrer` and code content remains escaped.
-
-#### Scenario: Markdown table
-- **WHEN** a valid table delimiter row follows a header
-- **THEN** the client renders header/body cells with escaped contents in a keyboard-focusable labelled region; table-looking lines inside code fences stay code.
-
-Evidence: `public/views.js::inlineMarkdown`, `public/views.js::replaceMarkdownLinks`, `public/views.js::markdownToHtml`, `public/activity-details.js::node`; `tests/markdown-table.test.cjs::table cells are escaped and never pass raw HTML through`, `tests/markdown-table.test.cjs::a table inside a code fence is rendered as code, not as a table`, `e2e/contracts.spec.js::Markdown links preserve URLs and format labels without interpreting markup`.
+Evidence: `public/components.js::showAccessibleDialog`, `public/components.js::restoreDialogFocus`, `public/components.js` (the `invalid`, `input` and `mousedown` listeners), `e2e/dialog-one-press.spec.js`, `public/shared.js::updateMobileViewportLayout`, `public/shared.js::makeScrollRegionFocusable`, `public/styles.css` (touch targets, safe-area, focus-visible, reduced-motion, large-text navigation container rules); `e2e/coach.spec.js::core views satisfy WCAG AA checks`, `e2e/text-reflow.spec.js::@responsive navigation and banners keep their text inside at 200 % text size`, `e2e/analysis-info.spec.js::@responsive legend info buttons are at least 44x44 and never overlap each other`. These tests were inspected; no browser accessibility scan ran here.
 
 ### Requirement: Installable shell has a coherent offline asset set
 The PWA SHALL advertise a standalone manifest named "Pacecraft" (short name "Pacecraft") and precache the current shell asset set. The server SHALL stamp the `?v=` asset versions and the service worker cache name `pacecraft-<hash>` from the content of the shell assets when serving; source files carry no versions. API requests and non-GET mutations SHALL NOT be cached.
@@ -86,7 +69,7 @@ The PWA SHALL advertise a standalone manifest named "Pacecraft" (short name "Pac
 
 #### Scenario: Open page after an update
 - **WHEN** a replaced worker takes control of an open page
-- **THEN** the page reloads once, only while no unsaved edit, pending input, attachment, running Coach job, recording, load or open dialog would be lost; otherwise the reload waits until the page is hidden or the blocker ends.
+- **THEN** the page reloads once, only while no unsaved edit, pending input, load or open dialog would be lost; otherwise the reload waits until the page is hidden or the blocker ends.
 
 #### Scenario: Offline or slow navigation
 - **WHEN** navigation cannot reach the server or exceeds the shell's short network wait and a cached page exists
@@ -131,7 +114,7 @@ The client SHALL keep a new meal from the product dialog, a weight, a body fat p
 - **THEN** the dialog closes with "wartet, noch nicht gesendet" and the strip shows "1 Eintrag wartet" with a list offering "Erneut senden" and "Verwerfen".
 
 #### Scenario: Only unreachable saves are queued
-- **WHEN** the server answers a save with any status, or the request is a Coach message, sync, refresh, deletion, product change or undo
+- **WHEN** the server answers a save with any status, or the request is a sync, refresh, deletion, product change or undo
 - **THEN** nothing is queued and the normal message shows.
 
 #### Scenario: Replay
@@ -153,7 +136,11 @@ The client SHALL keep a new meal from the product dialog, a weight, a body fat p
 Evidence: `public/outbox.js`, `public/status-strip.js::statusStripAction`, `public/sync-status.js::pollSyncStatus`, `public/auth.js::logout`, `public/settings.js::deletePrivacyData`, `backend/http_api/idempotency.py::IdempotencyStore`, `backend/http_api/handler.py::RequestHandler._handle`; `tests/outbox.test.cjs`, `tests/test_idempotency.py::IdempotencyHttpTests`, `e2e/offline-outbox.spec.js`.
 
 ### Requirement: One status strip ranks the notices above every screen
-The client SHALL show at most one status strip above every screen: the most severe notice as text, the others behind a count button. Severity SHALL rank the start loading notice, which shows alone, then maintenance, offline, outbox entries, OpenAI key, Coach error, data load failure, provider attention, Garmin hint, thresholds, the Intervals.icu key hint, which appears only when nothing else does and can be dismissed, and due equipment.
+The client SHALL show at most one status strip above every screen: the most severe notice as text, the others behind a count button. Severity SHALL rank the start loading notice, which shows alone, then maintenance, offline, outbox entries, sync error, data load failure, provider attention, Garmin hint, thresholds, the Intervals.icu key hint, which appears only when nothing else does and can be dismissed, and due equipment.
+
+#### Scenario: Sync error
+- **WHEN** the last sync of the app failed and the athlete is not on Mehr
+- **THEN** the notice "Synchronisierung benötigt Aufmerksamkeit" shows the error; no notice names the Coach or a model key.
 
 #### Scenario: Age of device data
 - **WHEN** the offline or load-failure notice shows data from the device
@@ -164,18 +151,18 @@ The client SHALL show at most one status strip above every screen: the most seve
 - **THEN** only a critical notice is announced as `alert`, others as `status`, and an unchanged strip is not rendered again; the dismissed hint stays hidden for the browser session and focus moves to the main region.
 
 #### Scenario: Several notices at once
-- **WHEN** the browser is offline, the Coach reports an error and a provider needs attention
-- **THEN** one strip shows the offline notice with a "+N Hinweise" button ("+1 Hinweis" for one further notice), and the button lists the Coach error.
+- **WHEN** the browser is offline, a sync reports an error and a provider needs attention
+- **THEN** one strip shows the offline notice with a "+N Hinweise" button ("+1 Hinweis" for one further notice), and the button lists the sync error.
 
 #### Scenario: Due equipment
 - **WHEN** an active item has exceeded its lifetime target or a local item is due for maintenance, by the rules of the equipment cards
-- **THEN** one warning names the first item ("Pegasus 40: Ziel überschritten", exceeded targets first, "+N" for more) with "Ansehen" to Mehr › Ausrüstung; archived items and items without a target never show; the equipment read is the Ausrüstung view's cached `/api/analysis/training-records`, made when the browser is idle (else after 2 s) on a visible page, never for the device snapshot, once per session and activity or Garmin state or after a Coach change to equipment, and never repeated after a failure until that state changes.
+- **THEN** one warning names the first item ("Pegasus 40: Ziel überschritten", exceeded targets first, "+N" for more) with "Ansehen" to Mehr › Ausrüstung; archived items and items without a target never show; the equipment read is the Ausrüstung view's cached `/api/analysis/training-records`, made when the browser is idle (else after 2 s) on a visible page, never for the device snapshot, once per session and activity or Garmin state or after a change to equipment, and never repeated after a failure until that state changes.
 
 #### Scenario: Low screen
 - **WHEN** the viewport is lower than 500 px
-- **THEN** the strip is one line, non-critical notices appear only as a count button, and the composer is one row.
+- **THEN** the strip is one line and non-critical notices appear only as a count button.
 
-Evidence: `public/status-strip.js::statusStripItems`, `public/status-strip.js::renderStatusStrip`, `public/shared.js::renderStatus`, `public/sync-status.js::renderProviderAttention`, `public/settings.js::thresholdStatusItem`, `public/analysis.js::equipmentStatusItem`, `public/analysis.js::refreshEquipmentNotice`; `e2e/status-strip.spec.js::@responsive due equipment is one notice of the strip that opens Mehr › Ausrüstung`, `tests/analysis-presentation.test.cjs::the equipment notice names exceeded targets first and never archived items or items without a target`, `tests/analysis-report-cache.test.cjs::the equipment notice reads once per activity state when idle and never retries a failed read`, `e2e/status-strip.spec.js::offline, a Coach error and the missing Intervals.icu key show one strip @responsive`, `tests/status-strip.test.cjs::the strip ranks notices by the athlete's order and shows only one as text`, `tests/status-strip.test.cjs::the loading notice stands alone`.
+Evidence: `public/status-strip.js::statusStripItems`, `public/status-strip.js::renderStatusStrip`, `public/shared.js::renderStatus`, `public/sync-status.js::renderProviderAttention`, `public/settings.js::thresholdStatusItem`, `public/analysis.js::equipmentStatusItem`, `public/analysis.js::refreshEquipmentNotice`; `e2e/status-strip.spec.js::@responsive due equipment is one notice of the strip that opens Mehr › Ausrüstung`, `tests/analysis-presentation.test.cjs::the equipment notice names exceeded targets first and never archived items or items without a target`, `tests/analysis-report-cache.test.cjs::the equipment notice reads once per activity state when idle and never retries a failed read`, `e2e/status-strip.spec.js::@responsive offline, a sync error and the missing Intervals.icu key show one strip`, `tests/status-strip.test.cjs::the strip ranks notices by the athlete's order and shows only one as text`, `tests/status-strip.test.cjs::the loading notice stands alone`.
 
 ### Requirement: Mehr groups settings under one title with text status and a structured profile
 The client SHALL show the settings areas under the fixed title "Mehr" as one swipeable row whose active area is filled, open on Profil, show every provider connection as one collapsible card that states its status as a text chip (Verbunden, Nicht eingerichtet, Fehler or Nicht geprüft) and let the athlete pick sports by touch. The profile SHALL be four collapsible sections with a one-line summary each and a save bar that stays above the navigation and shows the unsaved state.
@@ -206,100 +193,6 @@ The client SHALL show the settings areas under the fixed title "Mehr" as one swi
 
 Evidence: `public/connection-status.js::openConnectionCard`, `public/connection-status.js::garminSourceLines`, `public/sync-status.js::renderProviderFreshness`, `public/views.js::profileSummaries`; `e2e/settings-hub.spec.js::sports are toggle chips of at least 44 px and need no hint @responsive`, `e2e/settings-hub.spec.js::@responsive the seven connections start collapsed and name their status in words`, `e2e/settings-hub.spec.js::@responsive an open card holds only its own provider's status, access, settings and actions`, `e2e/provider-actions.spec.js::@responsive the setup line is shown on every tab and Jetzt einrichten opens the Intervals.icu card`, `tests/provider-checks.test.cjs::Intervals.icu and Claude chips follow the last explicit check, also after a reload`, `tests/settings-hub.test.cjs::the Intervals.icu detail names the last export, also one that was no library push`, `e2e/provider-checks.spec.js::@responsive Intervals.icu shows the server's last export after a reload and checks nothing`, `e2e/yazio-connection.spec.js::@responsive Yazio shows the server's last check or lookup after a reload without checking`.
 
-### Requirement: Composer follows desktop and touch input conventions
-The client SHALL support editable multiline Coach drafts, sending with the explicit send control, desktop Enter-to-send, and touch-first Enter-for-newline. IME composition SHALL never submit a turn.
-
-#### Scenario: Desktop keyboard
-- **WHEN** Enter is pressed outside composition on a desktop pointer device
-- **THEN** the form submits; Shift+Enter inserts a newline.
-
-#### Scenario: Touch-first device
-- **WHEN** Enter is pressed on a touch-first device
-- **THEN** it inserts a newline; the send button or Ctrl/Cmd+Enter without Shift submits.
-
-#### Scenario: Composer grows or Coach works
-- **WHEN** the draft grows or the Coach becomes busy
-- **THEN** the composer resizes within its bounds and keeps the existing control layout and bottom-edge behavior without a busy-state height jump.
-
-Evidence: `public/coach.js::chatEnterAction`, `public/styles.css` (`.composer textarea` field-sizing), `public/coach.js::publishComposerHeight`, `public/shared.js::hasTouchFirstInput`; `tests/coach-enter.test.cjs::desktop Enter sends the draft`, `tests/coach-enter.test.cjs::IME composition never triggers an action`, `tests/coach-enter.test.cjs::touch Ctrl/Cmd+Enter sends from a physical keyboard`, `e2e/coach-composer.spec.js::composer height does not change while busy @responsive`.
-
-### Requirement: Streamed Coach responses preserve recoverable turn state
-The client SHALL display incremental response text and distinguish started, background, completed, rejected, recovering, and cancelled turns. A transport failure SHALL not silently resend an already accepted turn or erase its draft/recovery path.
-
-#### Scenario: Normal streamed completion
-- **WHEN** a submitted turn emits deltas and a persisted completion receipt
-- **THEN** incremental text appears, the completed message/receipts replace transient output, the finite reader is released, and a follow-up can be sent.
-
-#### Scenario: Definite rejection or unknown transport outcome
-- **WHEN** the server definitely rejects a message or the transport ends without a known terminal result
-- **THEN** a definite rejection restores the draft or retains it separately from a newer draft; an unknown outcome enters receipt/status recovery using the same turn identity.
-
-#### Scenario: Explicit stop or next message
-- **WHEN** the athlete stops a running response or queues a follow-up
-- **THEN** stop targets the matching operation, busy-state follow-ups retain their order/content, and later completion/recovery controls do not act on a replacement session.
-
-#### Scenario: Failed reply
-- **WHEN** the newest Coach reply of a turn failed and the request was plain text
-- **THEN** that reply shows its error with one "Erneut senden" action that sends the same text and request kind as a new turn without disturbing the current draft or attachments, or "Anbindungen öffnen" for a failure only the connections can fix; every failed or stopped reply keeps its status style without a model label, older ones without action, and a stopped reply reads "Abgebrochen" with the same retry.
-
-Evidence: `public/coach.js::readChatStream`, `public/coach.js::recoverChatRequestFailure`, `public/coach.js::drainChatQueue`, `public/coach.js::cancelChat`, `public/coach.js::appendFailedTurnRetry`; `e2e/contracts.spec.js::every definite HTTP rejection retains the draft and concrete error`, `e2e/contracts.spec.js::a completed answer accepts an immediate follow-up without showing a queue`, `e2e/audit-remediation.spec.js::cancel before stream identity is retained for the matching operation`, `tests/coach-turn-undo.test.cjs::the newest failed reply sends its request again and keeps the draft`, `tests/coach-turn-undo.test.cjs::older, attached or successful replies offer no retry`. Durable Coach effects, receipts, approvals, and undo use the Coach/history specifications.
-
-### Requirement: Chat reading position and message actions remain stable
-The client SHALL keep history reading independent of live announcements, preserve a reader's position while older pages or new content arrive, and offer explicit return-to-latest, message copy/edit, and server-authorized receipt/undo actions.
-
-#### Scenario: Read older messages during a reply
-- **WHEN** the athlete scrolls away from the latest content while a response arrives
-- **THEN** automatic following stops and an explicit jump control makes the latest message/composer reachable.
-
-#### Scenario: Load older history
-- **WHEN** older messages are requested
-- **THEN** they append/prepend without duplication and the visible reading anchor/focus is restored rather than jumping to the newest answer.
-
-#### Scenario: Copy, edit, or inspect a receipt
-- **WHEN** the athlete selects a prior message or completed change receipt
-- **THEN** copy/edit creates ordinary editable draft content, and receipt navigation/undo delegates to the relevant domain action rather than inventing a new local mutation.
-
-#### Scenario: Turn changes line and empty chat
-- **WHEN** a Coach reply carries recorded changes, or the chat has no messages
-- **THEN** the reply shows its changes in one line with a visible "Rückgängig" action that asks for confirmation and undoes the whole turn locally (shown as "Zurückgenommen" afterwards, absent when not undoable); an empty chat shows one empty state with the list "Einrichten · n von 3" (Profil ausfüllen, Datenquelle verbinden, Modell wählen) and the next open step as its one action, "Profil ausfüllen" starting a normal Coach turn; the list is gone once every step is done.
-
-Evidence:
-- `e2e/coach-history-anchor.spec.js::older chat history keeps the reading position without moving focus @responsive`
-- `e2e/coach-layout.spec.js::empty coach chat does not promise quick actions and keeps the composer gap @responsive`
-- `e2e/coach.spec.js::coach reload opens at the latest message and tab navigation restores the scroll position`
-- `e2e/contracts.spec.js::a prior user message can be copied or edited as a regular draft`
-- `public/coach.js::appendMessageChanges`
-- `public/coach.js::chatUserScrolledAway`
-- `public/coach.js::profileSetupButton`
-- `public/coach.js::renderMessageNode`
-- `public/coach.js::restoreChatHistoryAnchor`
-- `public/coach.js::undoCoachTurn`
-- `tests/coach-turn-undo.test.cjs::a confirmed undo marks the answer as undone and reloads the local areas`
-- `tests/coach-turn-undo.test.cjs::an undoable turn lists its changes with one undo button`
-
-Announcement updates are bounded by `public/coach.js::announceChatStatus` and `e2e/coach.spec.js::chat status announcements update once and keep history outside the live region @responsive`.
-
-### Requirement: Attachments stay bound to their own editable turn
-The client SHALL accept bounded GPX, FIT, JPEG, PNG, and WebP attachments, expose their names/types and removal controls, and preserve each submitted or queued message's own attachment set. Attachment processing SHALL not silently replace another draft or session.
-
-#### Scenario: Attach without text
-- **WHEN** a valid attachment is added to an otherwise empty draft
-- **THEN** sending becomes available, removal can return it to an empty disabled draft, and the server still validates the attachment.
-
-#### Scenario: Queue two attachment messages
-- **WHEN** separate messages with separate files are queued during a turn
-- **THEN** each outgoing message retains its own files rather than inheriting the current composer's file list.
-
-#### Scenario: Picker bounds and image reduction
-- **WHEN** a selection holds a file other than `.gpx`, `.fit`, `.png`, `.jpg`, `.jpeg` or `.webp`, an empty file, a GPX or FIT file above 5 000 000 bytes or an image above 15 000 000 bytes
-- **THEN** the whole selection is refused with "Bis zu 4 Dateien auswählen. GPX/FIT dürfen höchstens 5 MB, Bilder höchstens 15 MB groß sein."; an accepted image is reduced like a nutrition photo (1600 px, 1 200 000 bytes) and renamed to `.jpg` when its type changed, and a failed reduction keeps the original only up to 5 000 000 bytes
-
-#### Scenario: Invalid selection or rejected upload
-- **WHEN** selection exceeds four files or file bounds, or server validation rejects the upload
-- **THEN** invalid additions do not partially mutate the draft, and the rejected message/files remain recoverable for correction.
-
-Evidence: `public/coach.js::validateChatAttachmentFiles`, `public/coach.js::prepareChatAttachment`, `public/coach.js::renderChatAttachments`, `backend/coach/attachments.py::validate_attachments`; `e2e/attachments.spec.js::attachments can be removed, rejected and sent with an empty text draft`, `e2e/attachments.spec.js::attachments stay with their own queued message`, `e2e/nutrition.spec.js::a small undecodable image falls back to attachment and allows a valid image afterwards`, `tests/test_coach_attachments.py::AttachmentTests.test_invalid_upload_does_not_create_a_command`. Packaging-image preparation uses `nutrition-photo-analysis`; general Coach attachment storage/retention is governed by the Coach domain, and is not promised transient like label extraction.
-
 ### Requirement: Connection UI protects secrets and exposes explicit provider actions
 The client SHALL show safe configured/connected/source/freshness states, accept credential input only for explicit saves, and never prefill secret credential values. Provider connection, disconnection, resync, and automatic metric-export consent SHALL remain explicit actions.
 
@@ -322,11 +215,11 @@ The client SHALL show safe configured/connected/source/freshness states, accept 
 Evidence: `public/provider-connections.js::saveProviderCredentials`, `public/provider-connections.js::renderGarminCard`, `public/provider-connections.js::toggleMetricExport`, `public/wahoo-connection.js::connectWahoo`, `public/sync-actions.js::fullResync`, `public/sync-status.js::garminKeyHint`; `tests/provider-connections.test.cjs::saving sends only non-blank values and leaves no secret in the DOM`, `tests/provider-connections.test.cjs::re-rendering from polling never writes input values`, `tests/wahoo-connection.test.cjs::only https authorize URLs are followed`, `tests/metric-export.test.cjs::declining consent never saves an automatic export setting`, `tests/garmin-key-hint.test.cjs::rejected and expired keys are urgent and name the renewal`, `tests/garmin-key-hint.test.cjs::expiring keys warn with the remaining days`. Provider durable authorization and conflict rules remain in their domain contracts.
 
 ### Requirement: Settings preserve explicit choices and unsaved edits
-The client SHALL expose server-advertised model, thinking, and speed capabilities; profile and operational settings; and device appearance choices. Save controls SHALL reflect pending/error state and avoid claiming success without an accepted server response.
+The client SHALL expose profile and operational settings and device appearance choices. Save controls SHALL reflect pending/error state and avoid claiming success without an accepted server response. No screen offers a model, thinking-level or speed choice.
 
 #### Scenario: Model capability changes
-- **WHEN** an explicit model, thinking level, or service tier is selected
-- **THEN** the client submits the dedicated setting, reloads the accepted server state, and renders only supported options rather than silently choosing a different provider.
+- **WHEN** the athlete looks for a model, thinking-level or service-tier choice
+- **THEN** none is offered; the model settings, the usage section and the chat reset left with the in-app Coach (#4404).
 
 #### Scenario: Profile save overlaps newer typing
 - **WHEN** a profile save is in flight and the athlete continues editing
@@ -336,7 +229,7 @@ The client SHALL expose server-advertised model, thinking, and speed capabilitie
 - **WHEN** the appearance changes in Mehr › App
 - **THEN** it persists on the device with system/light/dark support; the calendar shows a fixed range of one week back and four ahead, with no setting (#3914).
 
-Evidence: `public/settings.js::saveProfile`, `public/settings.js::saveModel`, `public/settings.js::saveThinkingLevel`, `public/settings.js::saveServiceTier`, `public/plan-views.js::CALENDAR_WEEKS`, `public/shared.js::applyAppearance`, `public/appearance.js` (early theme projection), `public/views.js::renderModel`; `e2e/model-settings.spec.js::model and speed selection persist with capability checks @responsive`, `e2e/audit-remediation.spec.js::profile edits made while saving remain dirty and visible`, `e2e/contracts.spec.js::appearance choice updates the theme and survives reload on this device`, `tests/test_server_http.py` (no `calendar_display` in the start data), `tests/test_http_settings_put_routes.py::test_the_calendar_range_has_no_route_any_more`.
+Evidence: `public/settings.js::saveProfile`, `public/plan-views.js::CALENDAR_WEEKS`, `public/shared.js::applyAppearance`, `public/appearance.js` (early theme projection); `e2e/audit-remediation.spec.js::profile edits made while saving remain dirty and visible`, `e2e/contracts.spec.js::appearance choice updates the theme and survives reload on this device`, `tests/test_server_http.py` (no `calendar_display` in the start data).
 
 ### Requirement: Diagnostics and destructive operational controls retain reviewable outcomes
 The client SHALL expose operations through their explicit controls, keep downloads and destructive requests visibly pending, request applicable confirmation, and display failures without implying a completed restore/deletion. Diagnostic values SHALL be displayed as inert text.
@@ -364,7 +257,7 @@ The client SHALL present domain-provided planning, performance, activity, and eq
 
 #### Scenario: Compact calendar week
 - **WHEN** the athlete opens the calendar with past, today's and planned sessions
-- **THEN** it shows the current week as a timeline (weekday and date column, today filled) with previous/next week buttons and the ISO week, limited to the configured weeks ahead (the configured weeks back load at once; paging back has no limit and older weeks load their completed sessions on demand); each session is one compact row with sport icon, title, duration and distance and, for a planned unit only, a zone bar for its workout profile (16 px high on narrow screens), and opened, its session-type and intensity labels sit above their selects so no word breaks at phone width; a completed or missed unit is one slim row whose line holds the time and the status ("✓ Absolviert" with the share of the plan, "✓ Ungeplant", "✕ Nicht absolviert") without zone or compliance bar, its activity name shown without the place prefix of the profile's weather location; opened, it shows its chart, each value once with German labels and per sport (runs and rides have their own lists, a value without data is left out), the plan line, the "Details" toggle, "Mit Coach besprechen" and "Feedback" (see "Calendar cards carry the single-session analysis"); planned sessions are dashed, completed ones solid and missed ones outlined in red; identical extra activities of a day form one row; on screens at least 1100 px wide the opened session shows as a detail pane beside the week, level with its card (title, day, status, larger profile with its axis, and the session details), and one session of the week is opened by default; a "Woche | Monat" switch (never stored, entering the calendar shows the week again) shows the month of the selected day as whole weeks Monday to Sunday with neighbouring days muted, one mark per session (a dot coloured by sport, outlined when planned, red when missed; a duration chip and the ISO week with its planned time on wide screens), today filled, the selected day ringed and the current week tinted, and selecting a day shows its week below; "Ungeplant" appears only in weeks with a plan; the week summary is a fixed planned/completed grid with one duration format and no dash-only rows, the planned load only when every planned unit has one (else "–" and the count of units without), a change against the week before named "ggü. Vorwoche", and under a sport filter the header says "Gefiltert: <sport>" and an empty day "Keine Einheit dieser Sportart"; calendar notes are neutral text, each conflict is one component with one Coach action, and weeks with workout profiles show a zone legend.
+- **THEN** it shows the current week as a timeline (weekday and date column, today filled) with previous/next week buttons and the ISO week, limited to the configured weeks ahead (the configured weeks back load at once; paging back has no limit and older weeks load their completed sessions on demand); each session is one compact row with sport icon, title, duration and distance and, for a planned unit only, a zone bar for its workout profile (16 px high on narrow screens), and opened, its session-type and intensity labels sit above their selects so no word breaks at phone width; a completed or missed unit is one slim row whose line holds the time and the status ("✓ Absolviert" with the share of the plan, "✓ Ungeplant", "✕ Nicht absolviert") without zone or compliance bar, its activity name shown without the place prefix of the profile's weather location; opened, it shows its chart, each value once with German labels and per sport (runs and rides have their own lists, a value without data is left out), the plan line, the "Details" toggle and "Feedback" (see "Calendar cards carry the single-session analysis"); planned sessions are dashed, completed ones solid and missed ones outlined in red; identical extra activities of a day form one row; on screens at least 1100 px wide the opened session shows as a detail pane beside the week, level with its card (title, day, status, larger profile with its axis, and the session details), and one session of the week is opened by default; a "Woche | Monat" switch (never stored, entering the calendar shows the week again) shows the month of the selected day as whole weeks Monday to Sunday with neighbouring days muted, one mark per session (a dot coloured by sport, outlined when planned, red when missed; a duration chip and the ISO week with its planned time on wide screens), today filled, the selected day ringed and the current week tinted, and selecting a day shows its week below; "Ungeplant" appears only in weeks with a plan; the week summary is a fixed planned/completed grid with one duration format and no dash-only rows, the planned load only when every planned unit has one (else "–" and the count of units without), a change against the week before named "ggü. Vorwoche", and under a sport filter the header says "Gefiltert: <sport>" and an empty day "Keine Einheit dieser Sportart"; calendar notes are neutral text, each conflict is one component with one "Verschieben" action, and weeks with workout profiles show a zone legend.
 
 #### Scenario: Calendar sport filter
 - **WHEN** the athlete picks "Lauf", "Rad", "Kraft" or "Andere" (every other sport, swims included, and units without a type) in the chip row below the week or month switch
@@ -398,12 +291,12 @@ The client SHALL present domain-provided planning, performance, activity, and eq
 - **THEN** the pane lists one row per step with its zone colour mark, duration or distance, zone, and the target range right-aligned ("110–128 bpm", "≤ 109 bpm", pace in min/km) from the zones in effect on the unit's day; a step without a range shows none; the description keeps only its free text, and the stored workout text and its export stay unchanged.
 
 #### Scenario: Discuss a planned unit with the Coach
-- **WHEN** the athlete taps "Mit Coach besprechen" on an opened planned unit
-- **THEN** the Coach opens with the unit named by date, sport, start time, duration and local id in the message field (after an unsent draft, which stays), focused for the athlete's question; nothing is sent and the stored name is not part of the message.
+- **WHEN** the athlete opens a planned unit
+- **THEN** no button hands the unit to a Coach and no composer exists; a client over MCP reads the unit itself.
 
 #### Scenario: Provider send state of plan entries
 - **WHEN** the athlete views a pending planned unit, a strength unit Garmin cannot receive, or a changed Wahoo library workout
-- **THEN** a week with pending units or leftovers at a provider offers one "Woche synchronisieren" button in its heading (unit cards carry none; `garmin-strength-workout-push` and `training-library` define what it sends and removes); a blocked strength unit names the reason (no strength structure or an unmapped exercise) with a "Mit Coach besprechen" action or exercise suggestions; a changed library workout shows "Wahoo: geändert" with an explicit send, and opening a view sends nothing.
+- **THEN** a week with pending units or leftovers at a provider offers one "Woche synchronisieren" button in its heading (unit cards carry none; `garmin-strength-workout-push` and `training-library` define what it sends and removes); a blocked strength unit names the reason (no strength structure or an unmapped exercise) with exercise suggestions where an exercise is unmapped; a changed library workout shows "Wahoo: geändert" with an explicit send, and opening a view sends nothing.
 
 #### Scenario: Loading, empty, missing and failed reads
 - **WHEN** an analysis or session read is pending, has no data yet, lacks a single value, or fails
@@ -445,7 +338,7 @@ The client SHALL present domain-provided planning, performance, activity, and eq
 - **WHEN** equipment is displayed or maintenance is requested
 - **THEN** each item is one collapsible card that starts collapsed on every visit and shows its name (with a Garmin source tag for Garmin-only items), one status chip, one short line (parent bike for components, distance, lifetime percent) and a slim lifetime bar; a screen reader hears the name (and the Garmin source tag), the state and the lifetime percent once, with its meaning and an exceeded target the chip does not name, because the bar is decorative and hidden from the accessibility tree; an open card shows usage, maintenance with its history, Garmin state and status conflict, and the maintenance action with its receipt and undo, which only eligible active local gear offers under the equipment domain contract and whose receipt a background refresh of the list keeps during the same visit, tab and session; archived items appear only in a collapsed "Ausgemustert (n)" group.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `e2e/activity-details.spec.js::@responsive analysis lists sessions whose details failed to load`
 - `e2e/activity-details.spec.js::@responsive calendar details chart running dynamics per second and retry a failed read`
 - `e2e/activity-details.spec.js::@responsive calendar details expand Garmin-style charts`
@@ -455,7 +348,6 @@ Evidence:
 - `e2e/analysis-info.spec.js::@responsive steps and floors show per-day units, whole numbers and the plotted basis`
 - `e2e/calendar-detail-pane.spec.js::@responsive a planned unit lists its steps with zone and target range instead of the workout notation`
 - `e2e/calendar-detail-pane.spec.js::@responsive Löschen acts at once, deletes a planned unit and Rückgängig brings it back`
-- `e2e/calendar-detail-pane.spec.js::@responsive Mit Coach besprechen puts the planned unit into the Coach field without sending`
 - `e2e/unit-editor.spec.js::@responsive the calendar edits and archives a unit`
 - `e2e/unit-editor.spec.js::@responsive the calendar applies a shown replan preview and Rückgängig takes it back as one batch`
 - `e2e/unit-editor.spec.js::@responsive the replan card of an illness pause sends it to Intervals.icu only with its switch`
@@ -484,12 +376,10 @@ Evidence:
 - `public/analysis.js::renderRecoveryCharts`
 - `public/analysis.js::renderTrainingRecords`
 - `public/analysis.js::requestAnalysisReport`
-- `public/coach.js::askCoach`
 - `public/components.js::createErrorState`
 - `public/components.js::createLoadingState`
 - `public/components.js::markValueMissing`
 - `public/performance-view.js::renderPerformance`
-- `public/plan-views.js::plannedDiscussButton`
 - `public/plan-views.js::plannedStepList`
 - `public/plan-views.js::plannedUnitActions`
 - `public/plan-views.js::renderLibrary`
@@ -499,23 +389,6 @@ Evidence:
 - `tests/plan-views-sport-label.test.cjs`
 
 Source sections and these browser scenarios were inspected; this requirement does not independently re-specify backend calculations.
-
-### Requirement: Action reviews distinguish known rejection from unknown outcome
-The client SHALL offer confirmation only for current confirmable proposals, preserve pending/failed/completed receipt states, and keep an action locked when its execution outcome cannot be confirmed. Reconciliation SHALL determine whether retry is safe rather than automatically repeating an uncertain write.
-
-#### Scenario: Current authorized action
-- **WHEN** a pending current proposal exposes a confirmable action
-- **THEN** the client presents its concrete review/diff and submits the identified server action, reporting the outcome as a toast and showing the available domain navigation/undo affordances.
-
-#### Scenario: Definite conflict rejection
-- **WHEN** execution receives a definite client/conflict rejection
-- **THEN** the client reports the rejection and can restore the action's retryable controls according to the returned proposal state.
-
-#### Scenario: Lost response after execution
-- **WHEN** a sent execution loses its response or receives an ambiguous server error
-- **THEN** the proposal remains locked as unknown until reconciliation confirms consumed or still-confirmable state; a failed reconciliation does not unlock it for duplicate execution.
-
-Evidence: `public/coach.js::coachActionButtons`, `public/coach.js::executeCoachActionProposal`, `public/coach.js::reconcileCoachActionProposal`, `public/coach.js::toastCoachReceipts`; `e2e/coach-tool-receipts.spec.js::profile writes have a useful receipt and unresolved errors stay visible safely`, `e2e/contracts.spec.js::only current pending proposals expose an explicit confirmation action`, `tests/frontend-write-safety.test.cjs::a 409 rejection after execute was sent is a known failure and unlocks the proposal`, `tests/frontend-write-safety.test.cjs::a lost execute response keeps the action locked and is not reported as a failed confirmation`, `tests/frontend-write-safety.test.cjs::a failed reconcile keeps the unknown-outcome lock`.
 
 ### Requirement: Derived values are marked and controls stay reachable
 The client SHALL name each dashed line and show no "Schätzung" qualifier on derived or estimated values; their source or method name stays (#3297). Interactive controls on the analysis and nutrition routes SHALL keep a 44 px hit area and every text/background pair SHALL meet WCAG AA in both themes. Desktop (>= 1100 px) SHALL use a 15-16 px text size, bounded form fields and two charts per row.
@@ -556,7 +429,7 @@ The client SHALL fill the selected tab or range with one accent style everywhere
 Evidence: `public/analysis.js::appendAnalysisDateTicks`, `public/activity-analysis.js::chartRange`, `public/activity-details.js::providerNotes`, `public/nutrition.js::nutritionCard`, `public/auth.js::setLoginError`, `e2e/ux-polish.spec.js`.
 
 ### Requirement: Calendar cards carry the single-session analysis
-The calendar card of a completed session SHALL carry its single-session analysis behind an "Alle Details" button (a dialog), with "Mit Coach besprechen" and "Feedback" beside it. The Analyse tab SHALL have no separate list of sessions, the calendar SHALL page back without limit so every stored session stays reachable, and the Coach SHALL NOT receive per-second running dynamics.
+The calendar card of a completed session SHALL carry its single-session analysis behind an "Alle Details" button (a dialog), with "Feedback" beside it. The Analyse tab SHALL have no separate list of sessions, the calendar SHALL page back without limit so every stored session stays reachable, and the Coach SHALL NOT receive per-second running dynamics.
 
 #### Scenario: Details dialog
 - **WHEN** the athlete opens "Alle Details" of a completed session
@@ -575,8 +448,8 @@ The calendar card of a completed session SHALL carry its single-session analysis
 - **THEN** each available one is charted per second with the same name as its average in the value list and named in the data coverage, and the Coach's activity details carry only the averages.
 
 #### Scenario: Feedback and Coach actions
-- **WHEN** the athlete taps "Feedback" or "Mit Coach besprechen" on an opened completed session
-- **THEN** "Feedback" opens the dialog with the session type, session RPE, deviation reason, notes and the confirm, split and delete actions, and the Coach button fills the composer with a session-analysis message (`session_analysis`, on the planning model; off without that model's key) that names the session by date, sport, time, duration and id, never by its stored name.
+- **WHEN** the athlete taps "Feedback" on an opened completed session
+- **THEN** it opens the dialog with the session type, session RPE, deviation reason, notes and the confirm, split and delete actions; the card has no Coach action and no composer to fill.
 
 #### Scenario: No sessions segment in Analyse
 - **WHEN** the athlete opens the Analyse tab or an old `#analysis/sessions` link
@@ -586,7 +459,7 @@ The calendar card of a completed session SHALL carry its single-session analysis
 - **WHEN** the athlete pages back to a week before the configured weeks back and before the loaded sessions
 - **THEN** the calendar loads the older completed sessions page by page from the session list, newest first, adds only sessions older than the loaded ones, and shows them with Details and Feedback like any other session.
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/activities/detail_contract.py:activity_detail_contract`
 - `backend/coach/activity_read_tools.py:CoachActivityReadToolService`
 - `e2e/activity-details.spec.js::@responsive calendar details chart running dynamics per second and retry a failed read`
@@ -664,27 +537,27 @@ The client SHALL recognise exactly the hashes of the router table in `docs/view-
 
 #### Scenario: Unknown hash
 - **WHEN** the hash is not in the table
-- **THEN** the Coach view opens and the address is replaced by `#coach` without a new history entry
+- **THEN** the plan overview opens and the address is replaced by `#plan/overview` without a new history entry
 
 #### Scenario: Modified click
 - **WHEN** a navigation or segment link is clicked with Ctrl, Cmd, Shift, Alt or a non-primary button
 - **THEN** the browser handles the link itself
 
 #### Scenario: Leaving the page with unsaved input
-- **WHEN** the page is unloaded while a profile edit, a chat draft, a queued message or a rejected message exists
+- **WHEN** the page is unloaded while a profile edit exists
 - **THEN** the browser's leave confirmation is requested
 
-Evidence: `public/navigation.js::AppRouter.routeFromHash`; `public/navigation.js::AppRouter.syncFromHash`; `public/navigation.js::AppNavigation`; `public/app.js` (link click and `beforeunload` listeners); `public/shared.js::hasUnsavedChanges`. Tests: `e2e/navigation.spec.js::@responsive each hash navigation renders its target once`; `tests/navigation-state.test.cjs::a hash names a known route in any case, and a removed route falls back to the Coach`; `tests/navigation-state.test.cjs::the route parts fall back to the first plan segment and the connections section`.
+Evidence: `public/navigation.js::AppRouter.routeFromHash`; `public/navigation.js::AppRouter.syncFromHash`; `public/navigation.js::AppNavigation`; `public/app.js` (link click and `beforeunload` listeners); `public/shared.js::hasUnsavedChanges`. Tests: `e2e/navigation.spec.js::@responsive each hash navigation renders its target once`; `tests/navigation-state.test.cjs::a hash names a known route in any case, and a removed route falls back to the Kalender`; `tests/navigation-state.test.cjs::the route parts fall back to the first plan segment and the connections section`.
 
 ### Requirement: Layout breakpoints and input adaptations
 
-The shell SHALL use the bottom navigation below 768 px width, a 72 px rail with icons from 768 px and a 216 px labelled rail from 1100 px. On coarse pointers form controls SHALL be at least 16 px. Under reduced motion animations and transitions SHALL be cut to 0.01 ms, except the Coach working indicator, which keeps a slow fade.
+The shell SHALL use the bottom navigation below 768 px width, a 72 px rail with icons from 768 px and a 216 px labelled rail from 1100 px. On coarse pointers form controls SHALL be at least 16 px. Under reduced motion animations and transitions SHALL be cut to 0.01 ms.
 
 #### Scenario: On-screen keyboard
-- **WHEN** the chat input is focused on a touch-first device and the visible viewport is at least 100 px lower than its baseline for the current orientation
-- **THEN** the bottom navigation is hidden and the composer is scrolled into the visible viewport
+- **WHEN** an on-screen keyboard shrinks the visible viewport on a touch-first device
+- **THEN** the layout stays as it is: below 768 px the bottom navigation with its four items stays, and no field docks above the keyboard
 
-Evidence: `public/styles.css` (width media queries, `hover: none` and `pointer: coarse` rules, `prefers-reduced-motion` rule); `public/shared.js::updateMobileViewportLayout`. Tests: `e2e/css-cascade.spec.js::visibility, chart variants and reduced motion override component styles`; `e2e/light-theme-controls.spec.js::@responsive inputs are at least 16px under coarse pointer and dialog actions share a font size`.
+Evidence: `public/styles.css` (width media queries, `hover: none` and `pointer: coarse` rules, `prefers-reduced-motion` rule); `public/shared.js::updateMobileViewportLayout`. Tests: `e2e/css-cascade.spec.js::visibility, chart variants and reduced motion override component styles`; `e2e/light-theme-controls.spec.js::@responsive inputs are at least 16px under coarse pointer and dialog actions share a font size`; `e2e/navigation.spec.js::@responsive the navigation shows fitting labels and no panel outline after reload`.
 
 ### Requirement: Service-worker fetch rules
 
@@ -703,24 +576,6 @@ The worker SHALL answer a navigation from the network and keep the one shell cop
 - **THEN** it is not stored
 
 Evidence: `public/service-worker.js` (`fetch` listener, `NAVIGATION_TIMEOUT_MS`, `CACHED_PATHS`, `VERSIONED_ASSETS`); `public/manifest.webmanifest`. Tests: `tests/service-worker-update.test.cjs::a server error on a navigation shows the cached app shell`; `tests/service-worker-update.test.cjs::navigations are cached under the app shell key only`; `tests/service-worker-update.test.cjs::only precached files are stored for other requests`; `e2e/service-worker-navigation.spec.js::@responsive unknown paths and OAuth return URLs add no navigation copies to the cache`; `tests/test_server_frontend.py::test_manifest_declares_any_and_maskable_icons_that_are_precached`.
-
-### Requirement: Markdown subset
-
-The Markdown renderer SHALL support only headings of level 1 to 3, unordered (`-`, `*`, `+`) and ordered (`1.`, `1)`) lists, fenced code, block quotes, horizontal rules, paragraphs with line breaks, pipe tables, strong, emphasis, code spans and links. Everything else SHALL stay escaped text.
-
-#### Scenario: Link label hides the host
-- **WHEN** a link label does not contain the host of its URL
-- **THEN** the escaped host is shown in parentheses after the link
-
-#### Scenario: Rejected link
-- **WHEN** a URL does not start with `http://` or `https://`, has an empty label, contains parentheses or has surrounding spaces
-- **THEN** the text stays literal and no anchor is created
-
-#### Scenario: Table rows
-- **WHEN** a table row has fewer cells than the header, or more
-- **THEN** missing cells are padded and extra cells are dropped
-
-Evidence: `public/views.js::replaceMarkdownLinks`; `public/views.js::linkHostNote`; `public/views.js::headingFromMarkdownLine`; `public/views.js::listItemFromMarkdownLine`. Tests: `tests/frontend-cleanup.test.cjs::a Coach link names its host when the label does not, and escapes it`; `tests/markdown-table.test.cjs::short rows are padded and extra cells beyond the header count are dropped`.
 
 ### Requirement: Shared confirmation dialog
 
@@ -786,92 +641,6 @@ A status toast SHALL be a polite `status` shown for 3 seconds. An error toast SH
 
 Evidence: `public/shared.js::toast`; `public/shared.js::sessionEndedError`. Tests: `tests/frontend-failure-paths.test.cjs::the session-ended abort is German, marked, and never toasted`; `e2e/status-strip.spec.js::@responsive a toast never covers the navigation`.
 
-### Requirement: Quick message templates after a pause
-
-The composer SHALL show the quick message templates only when the last recorded activity on this device is at least 6 hours old, and SHALL hide them while the Coach is busy. Activity SHALL be recorded on login, on return to the tab, on pointer input and when the page is hidden or left.
-
-#### Scenario: First use on a device
-- **WHEN** no activity time is stored
-- **THEN** the templates are not shown
-
-Evidence: `public/shared.js::notePwaActivity`; `public/shared.js::updatePwaActivity`; `public/shared.js::renderQuickMessageTemplates`. Tests: `e2e/coach-layout.spec.js::empty coach chat does not promise quick actions and keeps the composer gap @responsive`.
-
-### Requirement: Composer control states
-
-The composer SHALL never disable the draft field. The send control SHALL read "Senden", "Einreihen" while a turn runs, "Coach antwortet…" while a turn is recovered and "Antwort wird geladen…" while a completed answer is taken over, and SHALL be disabled without a draft, while the chat loads, attachments load, and in the last two states.
-
-#### Scenario: Placeholder
-- **WHEN** the chat is ready, busy, loading, or the selected Coach has no API key
-- **THEN** the placeholder reads "Frage deinen Coach…", "Folgefrage – wird danach gesendet", "Coach-Chat wird geladen…" or "API-Schlüssel unter Mehr › Anbindungen hinterlegen…"
-
-#### Scenario: Waiting messages
-- **WHEN** messages wait behind a running turn
-- **THEN** each is a bubble labelled "Als Nächstes" (the first) or "Wird nach der aktuellen Antwort gesendet", with "Bearbeiten" and "Entfernen"
-
-#### Scenario: Cached chat
-- **WHEN** the chat shows messages from the device before the server answered
-- **THEN** the note "Nachrichten werden synchronisiert…" replaces the jump button until the fresh messages arrive or their load fails
-
-Evidence: `public/coach.js::chatSendLabel`; `public/coach.js::updateChatSendButton`; `public/coach.js::chatInputPlaceholder`; `public/coach.js::createPendingMessage`; `public/coach.js::setChatCacheSyncing`. Tests: `e2e/coach-queue.spec.js::queued coach follow-ups keep order, can be edited or removed without browser persistence`; `e2e/coach-message-cache.spec.js::a failed fresh chat load ends the sync note and keeps the cached messages`.
-
-### Requirement: Reply annotations and receipts
-
-Under a Coach reply the client SHALL show its change labels joined by " · ", the records changed, why no undo is offered, a removal not carried out and one sentence per plan note code and severity (scenario "Receipt lines"); unknown codes are skipped. A user message with files SHALL show "Anhänge: <names>" and offer no edit action.
-
-#### Scenario: Receipt lines
-- **WHEN** a Coach reply carries a change summary
-- **THEN** the labels are struck after "Zurückgenommen: " once undone and the reply text is muted; one line per changed record follows when the receipt has them (for example "Langer Lauf, So 22.11.: Dauer 80 → 85 min"), then why no undo is offered ("Rückgängig im Kalender" or "Nicht rückgängig zu machen: <changes>", after a refused undo "Nicht mehr rückgängig zu machen"), "Löschen nicht ausgeführt – bitte bestätigen" for a removal not carried out, and plan notes as "Warnung|Hinweis: <label> am <dates> (<evidence>)." with the dates of all notes merged; an intensity distribution note names its week by its Monday ("in der Woche ab <date>", several "in den Wochen ab <dates>")
-
-#### Scenario: Receipt toast
-- **WHEN** a turn reports command receipts
-- **THEN** one toast joins the distinct titles with " · ", failures first and the toast red when one failed; each tool has a fixed German title (for example `save_checkin` is "Tages-Check-in gespeichert"), read-only refresh and sync tools are left out unless they failed, a staged plan is left out when the turn also commits, and only the final plan commit counts
-
-Evidence: `public/coach.js::appendMessageChanges`; `public/shared.js::appendPlanNotes`; `public/coach.js::messageAttachmentLabel`; `public/coach.js::receiptIsVisible`; `public/coach.js::toastCoachReceipts`; `public/coach.js` (`COACH_RECEIPT_LABELS`, `HIDDEN_CHAT_RECEIPT_TOOLS`). Tests: `tests/coach-turn-undo.test.cjs::plan notes render safe labels, dates, evidence and warning emphasis`; `tests/coach-turn-undo.test.cjs::repeated plan notes condense to one line, distribution weeks by their first day (#2617)`; `tests/coach-receipts.test.cjs::a Coach action announces itself in one toast with its failures first`; `tests/coach-receipts.test.cjs::synchronization progress does not create chat cards`; `e2e/coach-plan-notes.spec.js`; `e2e/coach-tool-receipts.spec.js`.
-
-### Requirement: Follow-latest and history paging rules
-
-The chat SHALL follow new content only while the reader is within 48 px of the end. Following SHALL stop on a wheel-up, a downward finger move, PageUp, ArrowUp or Home outside an input, or an upward scroll of more than 4 px away from the end, and resume when the end is reached again or the jump control is used.
-
-#### Scenario: Jump control
-- **WHEN** content arrived while the reader was away
-- **THEN** the control is named "Zur neuesten Antwort springen" and shows "Neue Antwort"; otherwise it is named "Zu den neuesten Nachrichten springen"
-
-#### Scenario: Older messages
-- **WHEN** "Weitere Nachrichten laden" is pressed, or comes within 200 px above the viewport after the first jump has settled
-- **THEN** the next 100 messages are merged by id (else by turn id and role), the first visible message keeps its position, and "N ältere Nachrichten geladen" is announced
-
-#### Scenario: New reply
-- **WHEN** a reply starts while following
-- **THEN** its start is placed 16 px below the top and later text keeps the newest line 12 px above the composer
-
-#### Scenario: Composer grows while following
-- **WHEN** the quick messages appear after more than six hours away (start, return from the background, or return to the Coach from another view) while the reader follows the newest message
-- **THEN** the newest message is scrolled back above the taller composer, and a reader who scrolled up keeps their position (#3862)
-
-Evidence: `public/shared.js::renderQuickMessageTemplates`; `public/shared.js::restoreRouteScroll`; `e2e/coach-message-cache.spec.js::the Coach opens and stays at the newest message through the fresh load and a view change`; `public/coach.js::chatIsNearBottom`; `public/coach.js::chatScrollMovedUp`; `public/coach.js::updateChatJumpLabel`; `public/coach.js::appendHistoryPageButton`; `public/coach.js::mergeChatMessages`; `public/coach.js::scrollChatToResponseStart`. Tests: `e2e/coach-follow-latest.spec.js::a scrollbar drag upward during a stream stops following without a wheel gesture`; `e2e/coach-history-anchor.spec.js::automatic older chat loading keeps focus on the focused message action`.
-
-### Requirement: Proposal card contract
-
-A proposal card SHALL exist for the action types `undo_change`, `local_coach_write` and `remote_coach_write` and offer its actions only while the status is `preview` or `ready` and `expires_at` is in the future. Approval SHALL post `/api/coach/actions/confirm {proposal_id}` and then `/api/coach/actions/execute {action_token, payload_hash}` with the values of the confirm answer.
-
-#### Scenario: Buttons
-- **WHEN** a card is confirmable
-- **THEN** it offers "Remote-Änderung freigeben", "Produkt speichern", "Mahlzeitvorlage speichern" or "Änderung zurücknehmen", and "Nicht freigeben" (cancels on the server) or, for an undo, "Später prüfen" (local dismissal)
-
-#### Scenario: Known refusal
-- **WHEN** confirm fails or execute answers 4xx
-- **THEN** reasons `proposal_expired` and `proposal_payload_changed` retire the card as expired; `proposal_invalid`, `proposal_used`, `proposal_unavailable` and a 409 at confirm retire it as used
-
-#### Scenario: Unknown type
-- **WHEN** the action type is none of the three
-- **THEN** the card is an alert "Unbekannte Aktion" without buttons
-
-#### Scenario: After success
-- **WHEN** execution succeeds
-- **THEN** the client reloads plan, library, profile and feedback, and opens Produkte (saved product), Tagebuch (meal template) or the calendar (other local actions) unless the route changed meanwhile; an undo or remote action stays where it is
-
-Evidence: `public/coach.js::coachActionCard`; `public/coach.js::coachActionButtons`; `public/coach.js::coachActionExpired`; `public/coach.js::executeCoachActionProposal`; `public/coach.js::rejectCoachActionProposal`; `public/coach.js::showCoachReceiptArea`. Tests: `tests/coach-action-confirm.test.cjs::a confirm 409 without a reason retires the card instead of re-enabling it`; `tests/coach-action-unknown.test.cjs::an unknown proposal action type renders a neutral error card without buttons`; `tests/coach-receipts.test.cjs::action destination precedes a slow refresh and preserves newer navigation`.
-
 ### Requirement: Calendar day notes and week figures
 
 A calendar day SHALL show plain note lines for a competition ("<priority>-Wettkampf: <name>"), a day status ("Ruhetag geplant" without a session, "Trainingspause") and one calendar line with the appointment names without marker tokens, each with " · ganztägig" or its start time, followed by the markers "Kein Training", "Keine Intensität" and "Nur kurze Einheiten". An empty day SHALL read "Keine Aktivität" (past) or "Keine Einheit geplant" (today and later), an empty week "Keine Einheiten".
@@ -890,9 +659,9 @@ A calendar day SHALL show plain note lines for a competition ("<priority>-Wettka
 
 #### Scenario: Replan notice
 - **WHEN** the plan needs a replan or an illness pause awaits a forecast or approval
-- **THEN** the Coach view shows "Deine Planung braucht eine Anpassung" with the cause and "Coach fragen"
+- **THEN** the card "Plananpassung" of the calendar shows the stored preview or offers "Plan prüfen"; no notice asks the athlete to ask a Coach.
 
-Evidence: `public/plan-views.js::plannedDayNoteSpecs`; `public/plan-views.js::renderPlannedDay`; `public/plan-views.js::calendarWeekDistance`; `public/plan-views.js::calendarWeekLoad`; `public/plan-views.js::plannedUnitStartTime`; `public/plan-views.js::calendarWorkoutProfile`; `public/plan-views.js::renderAdaptivePlanning`. Tests: `tests/calendar-badges.test.cjs::day notes show competition, confirmed rest status and one calendar line with deduplicated markers`; `tests/plan-views-week-distance.test.cjs::week distance reports distance sports without distance as missing`; `tests/plan-views-week-distance.test.cjs::week load sums known values and names the sessions without one`; `tests/plan-views-times.test.cjs::date-only planned units at midnight show no start time`; `tests/plan-views-times.test.cjs::completed activities keep their recorded midnight start time`; `tests/plan-views-adaptive-forecast.test.cjs`.
+Evidence: `public/plan-views.js::plannedDayNoteSpecs`; `public/plan-views.js::renderPlannedDay`; `public/plan-views.js::calendarWeekDistance`; `public/plan-views.js::calendarWeekLoad`; `public/plan-views.js::plannedUnitStartTime`; `public/plan-views.js::calendarWorkoutProfile`. Tests: `tests/calendar-badges.test.cjs::day notes show competition, confirmed rest status and one calendar line with deduplicated markers`; `tests/plan-views-week-distance.test.cjs::week distance reports distance sports without distance as missing`; `tests/plan-views-week-distance.test.cjs::week load sums known values and names the sessions without one`; `tests/plan-views-times.test.cjs::date-only planned units at midnight show no start time`; `tests/plan-views-times.test.cjs::completed activities keep their recorded midnight start time`.
 
 ### Requirement: Analysis chart reading aids
 
@@ -965,3 +734,12 @@ Betrieb & Diagnose SHALL read the newest 250 log entries and show each as "[time
 - **THEN** a failed remote OpenAI conversation delete or Wahoo revocation is named, and so are recovery copies, automatic backups and server log files that could not be removed
 
 Evidence: `public/views.js::renderReleaseChangelog`, `public/views.js::releaseChangeGroups`, `e2e/navigation.spec.js::@responsive Betrieb & Diagnose lists the release changes from the image as plain text, a build without them keeps the version line`, `tests/copy-labels.test.cjs::release changes are grouped as Neu, Verbessert, Behoben and the rest, without type and pull request number`; `public/diagnostics.js::loadLogs`; `public/diagnostics.js::formatLogEntry`; `public/diagnostics.js::downloadServerLogs`; `public/settings.js::downloadDatabaseBackup`; `public/settings.js::saveGpsTracks`; `public/settings.js::deleteGpsTracks`; `public/settings.js::deletePrivacyData`. Tests: `e2e/downloads.spec.js::settings and diagnostics downloads carry the Pacecraft name`; `e2e/first-threshold-gps.spec.js::the GPS-tracks switch takes clicks once loaded and a failed save restores the confirmed state`; `e2e/history-undo.spec.js::history panel is absent while diagnosis and logs remain available`.
+
+### Requirement: Planning receipts show the plan checks' notes
+A receipt of a planning write in the UI (library, unit, plan, replan) SHALL list the notes of the plan checks that the write returned, one sentence per plan note code and severity as "Warnung|Hinweis: <label> am <dates> (<evidence>).", the dates of all notes of a code merged; unknown codes are skipped.
+
+#### Scenario: Plan check notes
+- **WHEN** a planning route returns findings with a receipt
+- **THEN** the receipt names each finding's severity, label, dates and evidence; an accepted blocking finding reads as a warning, and an intensity distribution note names its week by its Monday ("in der Woche ab <date>", several "in den Wochen ab <dates>").
+
+Evidence: `public/shared.js::appendPlanNotes`; `public/plan-views.js::libraryReceiptLine`. Tests: `tests/calendar-badges.test.cjs::plan notes render safe labels, dates, evidence and warning emphasis`; `tests/calendar-badges.test.cjs::repeated plan notes condense to one line, distribution weeks by their first day (#2617)`; `tests/calendar-badges.test.cjs::a planning receipt shows the plan checks' notes the write returned (#4404 G4)`.

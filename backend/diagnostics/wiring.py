@@ -66,7 +66,6 @@ def build_diagnostics(ctx: AppContext) -> DiagnosticsServices:
                 garmin_sync_state=garmin.sync_state_service(),
                 external_calendar_sync=ctx.external_calendar.sync_service(),
                 external_calendar_reader=ctx.external_calendar.reader(),
-                morning_checkin=ctx.coach_local.morning_checkin_state_service(),
                 workout_library_sync_state=ctx.workout_library_sync.sync_state_service(),
                 canonical_coverage=ctx.canonical_read,
                 recent_logs=recent_log_entries_service(),

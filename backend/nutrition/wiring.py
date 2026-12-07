@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, timedelta
 from functools import partial
 from typing import Any, Protocol
@@ -62,13 +62,10 @@ from backend.nutrition.food_mirror import FoodDatabaseMirror
 from backend.nutrition.macro_context import body_weight, macro_context
 from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
-from backend.nutrition.photo import NutritionPhotoExtractionService
 from backend.nutrition.product_cleanup import ProductCleanupService
 from backend.nutrition.product_refresh import ProductRefreshRunner
 from backend.nutrition.session_fuelling import first_long_query, read_session_fuelling
-from backend.nutrition.web_search import NutritionWebSearchService
 from backend.performance.daily_health import read_daily_health_by_date
-from backend.providers.model_seam import ModelRequest, ModelTurn
 from backend.providers.open_food_facts import OpenFoodFactsClient
 from backend.providers.yazio import YazioClient
 from backend.runtime import clock as runtime_clock
@@ -194,30 +191,14 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
     products = NutritionProductRepository()
     templates = NutritionTemplateRepository()
 
-    def complete(request: ModelRequest) -> ModelTurn:
-        # A fixed effort (the web search) stays; otherwise the Nutrition choice.
-        effort = request.reasoning_effort or ctx.settings.selected_thinking_level(
-            "nutrition"
-        )
-        return ctx.model_transport.complete(replace(request, reasoning_effort=effort))
-
-    def nutrition_model() -> str:
-        return ctx.settings.selected_model("nutrition")
-
     def meal_library_service() -> NutritionMealLibraryService:
         return NutritionMealLibraryService(
             database_manager=ctx.database(),
             utc_now=utc_now,
             local_now=ctx.clock.now,
             food_database=food_database,
-            photo_extractor=NutritionPhotoExtractionService(
-                selected_model=nutrition_model, complete=complete
-            ),
             product_repository=products,
             template_repository=templates,
-            web_search=NutritionWebSearchService(
-                selected_model=nutrition_model, complete=complete
-            ),
         )
 
     def diary_service() -> NutritionDiaryService:

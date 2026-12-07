@@ -117,7 +117,7 @@ class StateEventBufferTests(unittest.TestCase):
         waiter = threading.Thread(target=wait_for_event)
         waiter.start()
         self.assertTrue(started.wait(timeout=1))
-        buffer.publish("coach", {"status": "changed"})
+        buffer.publish("planning", {"status": "changed"})
         waiter.join(timeout=1)
         self.assertFalse(waiter.is_alive())
         self.assertEqual(result, [True])

@@ -14,9 +14,8 @@ CA7 and CA8 execution boundaries. Schemas come from
 `backend/coach/tool_schemas.py:build_structured_tool_schemas` and
 `backend/coach/tool_registry.py:build_tool_contracts`; dispatch runs through
 `backend/coach/tool_execution_service.py` and `backend/coach/tool_dispatch.py`.
-`apply_training_changes` is offered only to the canonical (non-dialogue) surface,
-so it has no scenario in the coverage matrix; its success case is
-`tests/test_planning_change_service.py:test_mixed_batch_derives_plan_preserves_order_and_projects_deduplicated_result`.
+Every tool has an MCP scope and an executable scenario in the coverage matrix; the
+tools of the removed chat that no scope offered are deleted (#4404).
 Nutrition tools are mapped here for Coach authority only; food, diary and
 product semantics belong to the nutrition capability specs, and provider payload
 and repair details remain with the provider capabilities.
@@ -25,25 +24,16 @@ and repair details remain with the provider capabilities.
 | Tool | Surface / effect | Gate domain | Owner | Requirements | Scenario tests |
 | --- | --- | --- | --- | --- | --- |
 | `apply_adaptive_replan` | canonical_and_dialogue / conditional_remote_write | planning | CoachPlanningActionToolService | `training-plans-and-adaptation / TP9 Separate approval of the latest published adaptive preview`; `training-plans-and-adaptation / TP10 Adaptive stale-state protection and repeat behavior`; `training-plans-and-adaptation / TP11 Illness pause local records and optional remote sync`; `coach-tool-authority / CA6 Session-bound immutable approval contents` | `test_adaptive_preview_requires_later_acceptance_before_changing_workout`, `test_illness_sync_requires_explicit_remote_acceptance_after_preview` |
-| `apply_training_changes` | canonical_only / local_write | planning | CoachPlanningChangeToolService | `training-plans-and-adaptation / TP5 Atomic scoped training changes and patches`; `coach-tool-authority / CA2 Athlete-message provenance and exact effect scope` |  |
 | `apply_training_patch` | dialogue_only / local_write | planning | CoachTrainingPatchService | `training-plans-and-adaptation / TP5 Atomic scoped training changes and patches`; `coach-tool-authority / CA2 Athlete-message provenance and exact effect scope` | `test_planned_unit_lifecycle_keeps_identity_until_deleted` |
 | `apply_workout_library_plan` | canonical_and_dialogue / local_write | planning | CoachLibraryPlanToolService | `training-library / TL3 Independent local scheduling from the library`; `training-library / TL4 Calendar-constrained local planning` | `test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy` |
 | `assign_activity_equipment` | canonical_and_dialogue / local_write | profile | CoachAthleteRecordToolService | `athlete-profile-and-checkins / AP9 Explicit equipment assignments and honest usage`; `coach-tool-authority / CA2 Athlete-message provenance and exact effect scope` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `calculate_food_nutrition` | canonical_and_dialogue / read | read | CoachReadToolService | `coach-tool-authority / CA1 Complete owned tool capability catalog`; `coach-tool-authority / CA2 Athlete-message provenance and exact effect scope` | `test_food_database_read_tools_calculate_without_writing` |
-| `cancel_coach_request` | dialogue_only / control | ungated | CoachStructuredToolExecutionService | `coach-conversation / CC6 Persisted clarification and conversational continuation`; `coach-tool-authority / CA8 Bounded execution and cancellation boundaries` | `test_clarification_and_cancellation_preserve_athlete_data` |
-| `check_provider_connection` | canonical_and_dialogue / provider_read_job | ungated | CoachSyncToolService | `provider-connections / Coach connection checks and full resync` | `test_the_coach_checks_connections_and_starts_a_full_resync` |
-| `clarify_coach_request` | dialogue_only / control | ungated | CoachClarificationService | `coach-conversation / CC6 Persisted clarification and conversational continuation`; `coach-tool-authority / CA8 Bounded execution and cancellation boundaries` | `test_clarification_and_cancellation_preserve_athlete_data` |
 | `classify_calendar_event` | canonical_and_dialogue / local_write | planning | CoachPlanningActionToolService | `external-calendars / Athlete decision per event`; `coach-tool-authority / CA2 Athlete-message provenance and exact effect scope` | `test_the_coach_classifies_a_calendar_event_like_einordnen` |
 | `commit_training_plan` | canonical_and_dialogue / local_write | planning | CoachPlanArtifactToolService | `training-plans-and-adaptation / TP2 Atomic revision-checked plan commit`; `coach-tool-authority / CA4 Domain-confirmed destructive and bulk effects` | `test_requested_draft_commit_and_metadata_lifecycle` |
 | `confirm_activity_session` | canonical_and_dialogue / local_write | profile | CoachAthleteRecordToolService | `activity-ingestion-and-storage / Athlete session corrections`; `coach-tool-authority / CA2 Athlete-message provenance and exact effect scope` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
-| `delete_activity_feedback` | canonical_and_dialogue / local_write | checkin | CoachAthleteRecordToolService | `athlete-profile-and-checkins / AP7 Exact completed-activity feedback`; `coach-tool-authority / CA4 Domain-confirmed destructive and bulk effects` | `test_daily_feedback_and_activity_feedback_are_separate_from_profile` |
-| `delete_activity_session` | canonical_and_dialogue / local_write | profile | CoachAthleteRecordToolService | `activity-ingestion-and-storage / Athlete session corrections`; `coach-tool-authority / CA4 Domain-confirmed destructive and bulk effects` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
-| `delete_body_entry` | canonical_and_dialogue / local_write | body | CoachAthleteRecordToolService | `athlete-profile-and-checkins / Coach body entries`; `coach-tool-authority / CA4 Domain-confirmed destructive and bulk effects` | `test_the_coach_records_weight_and_body_fat_in_koerper` |
 | `delete_competition` | canonical_and_dialogue / local_write | competition | CoachAthleteRecordToolService | `competitions-and-seasons / CS4 Competition removal and remote tombstone retention`; `coach-tool-authority / CA4 Domain-confirmed destructive and bulk effects` | `test_competition_lifecycle_syncs_only_after_explicit_followup` |
 | `delete_nutrition_entry` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA2 Athlete-message provenance and exact effect scope`; `coach-tool-authority / CA4 Domain-confirmed destructive and bulk effects` | `test_nutrition_entries_can_be_saved_read_and_deleted` |
 | `delete_nutrition_template` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA2 Athlete-message provenance and exact effect scope`; `coach-tool-authority / CA4 Domain-confirmed destructive and bulk effects` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
-| `delete_skinfolds` | canonical_and_dialogue / local_write | body | CoachAthleteRecordToolService | `athlete-profile-and-checkins / Coach body entries`; `coach-tool-authority / CA4 Domain-confirmed destructive and bulk effects` | `test_the_coach_records_skinfolds_with_the_dialogs_garmin_write` |
-| `delete_zones` | canonical_and_dialogue / local_write | profile | CoachAthleteRecordToolService | `athlete-profile-and-checkins / Coach zone changes`; `coach-tool-authority / CA4 Domain-confirmed destructive and bulk effects` | `test_the_coach_saves_and_adopts_zones_like_the_zone_editor` |
 | `fill_nutrition_product_gaps` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `food-catalog-and-meal-library / Coach fills empty product fields`; `coach-tool-authority / Tool-specific bulk threshold`; `coach-tool-authority / CA4 Domain-confirmed destructive and bulk effects` | `test_incomplete_products_are_listed_and_filled_by_authorized_coach_turn` |
 | `get_activity_details` | canonical_and_dialogue / read | read | CoachReadToolService | `coach-context-and-provenance / CP7 Bounded local reads and analysis parity` | `test_read_tools_return_seeded_objects_without_mutating_them` |
 | `get_sync_job` | canonical_and_dialogue / read | read | CoachSyncToolService | `coach-context-and-provenance / CP6 Explicit provider refresh and current results` | `test_provider_reads_and_job_status_use_correct_provider` |
@@ -58,7 +48,7 @@ and repair details remain with the provider capabilities.
 | `log_equipment_maintenance` | canonical_and_dialogue / local_write | profile | CoachAthleteRecordToolService | `athlete-profile-and-checkins / AP10 Maintenance events without invented material diagnosis`; `coach-tool-authority / CA2 Athlete-message provenance and exact effect scope` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `log_nutrition_template` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA2 Athlete-message provenance and exact effect scope`; `coach-tool-authority / CA9 Truthful durable receipts and supported undo` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
 | `lookup_food` | canonical_and_dialogue / read | read | CoachReadToolService | `coach-tool-authority / CA1 Complete owned tool capability catalog`; `coach-context-and-provenance / CP8 External text is evidence only` | `test_food_database_read_tools_calculate_without_writing` |
-| `manage_nutrition_products` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `food-catalog-and-meal-library / Coach product management`; `coach-tool-authority / CA4 Domain-confirmed destructive and bulk effects` | `test_the_coach_manages_products_like_produkte` |
+| `manage_nutrition_products` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `food-catalog-and-meal-library / Coach product management`; `coach-tool-authority / CA4 Domain-confirmed destructive and bulk effects` | `test_mcp_marks_favorites_and_leaves_the_other_product_actions_to_the_app` |
 | `manage_training_templates` | canonical_and_dialogue / local_write | planning | TrainingTemplateToolService | `training-library / TL1 Undated local training templates`; `training-library / TL2 Atomic template lifecycle`; `coach-tool-authority / CA4 Domain-confirmed destructive and bulk effects` | `test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy` |
 | `merge_activity_sessions` | canonical_and_dialogue / local_write | profile | CoachAthleteRecordToolService | `activity-ingestion-and-storage / Athlete session corrections`; `coach-tool-authority / CA2 Athlete-message provenance and exact effect scope` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
 | `preview_adaptive_replan` | canonical_and_dialogue / local_write | planning | CoachPlanningActionToolService | `training-plans-and-adaptation / TP8 Persisted adaptive previews with trigger evidence` | `test_adaptive_preview_requires_later_acceptance_before_changing_workout` |
@@ -69,10 +59,8 @@ and repair details remain with the provider capabilities.
 | `read_threshold_estimates` | canonical_and_dialogue / read | read | CoachReadToolService | `athlete-profile-and-checkins / Zones and thresholds on one page per sport` | `test_read_tools_return_seeded_objects_without_mutating_them` |
 | `read_training_records` | canonical_and_dialogue / read | read | CoachReadToolService | `athlete-profile-and-checkins / AP8 Versioned local equipment records`; `athlete-profile-and-checkins / AP9 Explicit equipment assignments and honest usage`; `athlete-profile-and-checkins / AP10 Maintenance events without invented material diagnosis` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `read_training_state` | canonical_and_dialogue / read | read | CoachReadToolService | `training-library / TL6 Bounded library browsing and revision-bound plan enumeration` | `test_read_tools_return_seeded_objects_without_mutating_them` |
-| `refresh_nutrition_products` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `food-catalog-and-meal-library / Coach product management` | `test_the_coach_manages_products_like_produkte` |
 | `rename_activity_route` | canonical_and_dialogue / local_write | profile | CoachAthleteRecordToolService | `activity-analysis-and-feedback / Recognised routes of outdoor sessions`; `coach-tool-authority / CA2 Athlete-message provenance and exact effect scope` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
 | `replace_training_plan` | canonical_and_dialogue / local_write | planning | CoachPlanningChangeToolService | `training-plans-and-adaptation / TP6 Inclusive bounded local plan replacement`; `coach-tool-authority / CA4 Domain-confirmed destructive and bulk effects` | `test_replacement_changes_only_requested_period` |
-| `resolve_training_sync_conflict` | canonical_and_dialogue / conditional_remote_write | remote_intervals | CoachSyncToolService | `training-library / TL10 Exact explicit sync selection and complete repair manifests`; `coach-tool-authority / CA5 Named remote synchronization and explicit proposals` | `test_conflict_choices_and_failed_job_retries` |
 | `save_activity_feedback` | canonical_and_dialogue / local_write | checkin | CoachAthleteRecordToolService | `athlete-profile-and-checkins / AP7 Exact completed-activity feedback` | `test_daily_feedback_and_activity_feedback_are_separate_from_profile` |
 | `save_body_entry` | canonical_and_dialogue / local_write | body | CoachAthleteRecordToolService | `athlete-profile-and-checkins / Coach body entries` | `test_the_coach_records_weight_and_body_fat_in_koerper` |
 | `save_checkin` | canonical_and_dialogue / local_write | checkin | CoachAthleteRecordToolService | `athlete-profile-and-checkins / AP4 Validated daily subjective check-ins`; `athlete-profile-and-checkins / AP5 Coach check-in merging and explicit clearing`; `athlete-profile-and-checkins / AP6 Explicit day status, tags and durable check-in saves` | `test_daily_feedback_and_activity_feedback_are_separate_from_profile` |
@@ -83,14 +71,12 @@ and repair details remain with the provider capabilities.
 | `save_nutrition_template` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Session-bound immutable approval contents`; `coach-tool-authority / CA10 Validated repair dependencies and exceptional approvals` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
 | `save_skinfolds` | canonical_and_dialogue / local_write | body | CoachAthleteRecordToolService | `athlete-profile-and-checkins / Coach body entries` | `test_the_coach_records_skinfolds_with_the_dialogs_garmin_write` |
 | `save_zones` | canonical_and_dialogue / local_write | profile | CoachAthleteRecordToolService | `athlete-profile-and-checkins / Coach zone changes` | `test_the_coach_saves_and_adopts_zones_like_the_zone_editor` |
-| `search_web_for_product_values` | canonical_and_dialogue / read | read | CoachReadToolService | `food-catalog-and-meal-library / Coach web search for missing product values`; `coach-tool-authority / CA1 Complete owned tool capability catalog` | `test_web_search_returns_cited_values_and_degrades_to_unavailable` |
-| `set_equipment_rule` | canonical_and_dialogue / local_write | profile | CoachAthleteRecordToolService | `athlete-profile-and-checkins / AP9 Explicit equipment assignments and honest usage`; `coach-tool-authority / CA4 Domain-confirmed destructive and bulk effects` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `split_activity_session` | canonical_and_dialogue / local_write | profile | CoachAthleteRecordToolService | `activity-ingestion-and-storage / Athlete session corrections`; `coach-tool-authority / CA2 Athlete-message provenance and exact effect scope` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
 | `stage_training_plan` | canonical_and_dialogue / local_write | planning | CoachPlanArtifactToolService | `training-plans-and-adaptation / TP1 Validated durable local plan drafts` | `test_requested_draft_commit_and_metadata_lifecycle` |
 | `start_intervals_plan_sync` | canonical_and_dialogue / remote_write | remote_intervals | CoachSyncToolService | `training-library / TL10 Exact explicit sync selection and complete repair manifests`; `training-library / TL11 Planned-calendar upsert identity and in-flight local changes`; `training-library / TL12 Guarded explicit removal of a linked planned event`; `training-library / TL13 Exact repair ownership and bounded duplicate cleanup`; `training-library / TL14 Repair identity retention and final collection verification`; `training-library / TL15 Selected execution reports mixed outcomes and failed-object retry scope`; `coach-tool-authority / CA5 Named remote synchronization and explicit proposals`; `coach-tool-authority / CA6 Session-bound immutable approval contents` | `test_new_plan_sync_and_later_selected_sync_use_real_ids` |
 | `start_provider_refresh` | canonical_and_dialogue / provider_read_job | ungated | CoachSyncToolService | `coach-context-and-provenance / CP6 Explicit provider refresh and current results` | `test_provider_reads_and_job_status_use_correct_provider` |
 | `sync_competitions` | canonical_and_dialogue / remote_write | remote_intervals | CoachSyncToolService | `competitions-and-seasons / CS5 Explicit competition sync and conflict recovery`; `coach-tool-authority / CA5 Named remote synchronization and explicit proposals`; `coach-tool-authority / CA6 Session-bound immutable approval contents` | `test_competition_lifecycle_syncs_only_after_explicit_followup` |
-| `undo_training_change` | canonical_and_dialogue / local_write | undo | CoachPlanningActionToolService | `change-history-and-undo / HU3 Read-only undo previews bound to current state`; `change-history-and-undo / HU4 Atomic hash-checked domain restore`; `change-history-and-undo / HU6 Scoped Coach undo and explicit proposal path` | `test_undo_is_a_bound_preview_until_explicit_confirmation` |
+| `undo_training_change` | canonical_and_dialogue / local_write | undo | CoachPlanningActionToolService | `change-history-and-undo / HU3 Read-only undo previews bound to current state`; `change-history-and-undo / HU4 Atomic hash-checked domain restore`; `change-history-and-undo / HU6 Scoped Coach undo and explicit proposal path` | `test_a_credential_undoes_its_own_change_after_a_bound_preview` |
 | `update_nutrition_entry` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA2 Athlete-message provenance and exact effect scope`; `coach-tool-authority / CA3 Direct local writes with impact checks` | `test_nutrition_correction_preserves_fields` |
 | `update_profile` | canonical_and_dialogue / local_write | profile | CoachProfileUpdateService | `athlete-profile-and-checkins / AP2 Partial profile edits and optimistic Coach conflicts` | `test_permanent_profile_acceptance_reads_and_preserves_existing_facts` |
 | `update_training_plan` | canonical_and_dialogue / local_write | planning | CoachPlanningActionToolService | `training-plans-and-adaptation / TP4 Plan membership, metadata and persistent constraints`; `coach-tool-authority / CA4 Domain-confirmed destructive and bulk effects` | `test_requested_draft_commit_and_metadata_lifecycle` |
@@ -133,55 +119,6 @@ effect `conditional_remote_write`; gate domain `planning`; counts no records tow
 - `sync_illness_to_intervals` (boolean)
 - `accept_plan_findings` (array of string; ≤1 items; each one of `"illness_hard"`)
 - `_request`* (the envelope above)
-
-### `apply_training_changes`
-
-effect `local_write`; gate domain `planning`; plan checked; records counted from `changes`; receipt „Geplante Einheiten bearbeitet“; proposal card „Geplante Einheiten bearbeiten“; not fully tracked (no turn undo).
-
-- `accept_plan_findings` (array of string; ≤1 items; each one of `"illness_hard"`)
-- `changes` (array; ≥1 items; ≤366 items)
-- `changes[].local_id` (string)
-- `changes[].action` (string; one of `"update"`, `"delete"`)
-- `changes[].date` (string)
-- `changes[].starts_at_local` (string)
-- `changes[].name` (string)
-- `changes[].description` (string)
-- `changes[].duration_minutes` (integer)
-- `changes[].target` (string)
-- `changes[].type` (string)
-- `changes[].sport` (string)
-- `changes[].expected_payload_hash` (string)
-- `changes[].plan_id` (string)
-- `changes[].rationale` (string)
-- `changes[].environment` (string)
-- `changes[].sport_detail` (string)
-- `changes[].session_focus` (string/null; one of `"recovery"`, `"easy"`, `"endurance"`, `"long"`, `"tempo"`, `"threshold"`, `"sweet_spot"`, `"vo2max"`, `"anaerobic"`, `"race"`, `"test"`, `"legs"`, `"upper"`, `"full_body"`, `"core"`, `"plyometrics"`, `"mobility"`, `null`)
-- `changes[].strength_intensity` (string/null; one of `"light"`, `"moderate"`, `"heavy"`, `null`)
-- `changes[].strength_structure` (array/null; ≤12 items)
-- `changes[].strength_structure[].name`* (string; ≥1 chars; ≤80 chars)
-- `changes[].strength_structure[].sets`* (integer; ≥1; ≤10)
-- `changes[].strength_structure[].reps`* (integer/null; ≥1; ≤100)
-- `changes[].strength_structure[].seconds`* (integer/null; ≥5; ≤600)
-- `changes[].strength_structure[].per_side`* (boolean/null)
-- `changes[].strength_structure[].kg`* (number/null; ≥0; ≤1000)
-- `changes[].strength_structure[].pct_1rm`* (number/null; ≥1; ≤150)
-- `changes[].strength_structure[].rpe`* (number/null; ≥1; ≤10)
-- `changes[].strength_structure[].rir`* (integer/null; ≥0; ≤10)
-- `changes[].strength_structure[].rest_s`* (integer/null; ≥0; ≤600)
-- `changes[].strength_structure[].warmup`* (object/null)
-- `changes[].strength_structure[].warmup.sets`* (integer; ≥1; ≤5)
-- `changes[].strength_structure[].warmup.reps`* (integer; ≥1; ≤100)
-- `changes[].strength_structure[].warmup.kg`* (number/null; ≥0; ≤1000)
-- `changes[].strength_structure[].note`* (string/null; ≤100 chars)
-- `changes[].strength_structure[].garmin_exercise`* (string/null; ≤80 chars)
-- `changes[].hr_cap` (object/null)
-- `changes[].hr_cap.percent_lthr`* (number; ≥20; ≤120)
-- `changes[].hr_cap.low_percent_lthr`* (number; ≥20; ≤120)
-- `changes[].hr_cap.source`* (string; one of `"default"`, `"measured"`, `"estimated"`)
-- `changes[].key_session` (boolean/null)
-- `changes[].template_id` (string/null)
-- `changes[].tags` (array of string; ≤10 items; each ≥1 chars; each ≤40 chars)
-- `expected_revision` (integer)
 
 ### `apply_training_patch`
 
@@ -318,27 +255,6 @@ effect `read`; may call the food database.
 - `amount` (number; >0; ≤10000)
 - `unit` (string; one of `"g"`, `"ml"`, `"portion"`, `"package"`)
 
-### `cancel_coach_request`
-
-effect `control`; not fully tracked (no turn undo).
-
-- no parameters
-
-### `check_provider_connection`
-
-effect `provider_read_job`; receipt „Verbindung geprüft“; proposal card „Verbindung prüfen“; not fully tracked (no turn undo).
-
-- `provider` (string; one of `"intervals"`, `"garmin"`, `"wahoo"`, `"openai"`, `"anthropic"`, `"weather"`, `"yazio"`)
-- `_request`* (the envelope above)
-
-### `clarify_coach_request`
-
-effect `control`; not fully tracked (no turn undo).
-
-- `source_message_ids`* (array of integer; ≤24 items)
-- `summary`* (string)
-- `question`* (string)
-
 ### `classify_calendar_event`
 
 effect `local_write`; gate domain `planning`; receipt „Termin eingeordnet“; proposal card „Termin einordnen“; not fully tracked (no turn undo).
@@ -365,29 +281,6 @@ effect `local_write`; gate domain `profile`; receipt „Aufzeichnungen bestätig
 - `payload.activity_id`* (string; ≥1 chars)
 - `_request`* (the envelope above)
 
-### `delete_activity_feedback`
-
-effect `local_write`; gate domain `checkin`; needs a confirmed delete request; receipt „Aktivitätsfeedback entfernt“; proposal card „Aktivitätsfeedback entfernen“; fully tracked by change history.
-
-- `activity_id` (string)
-- `_request`* (the envelope above)
-
-### `delete_activity_session`
-
-effect `local_write`; gate domain `profile`; needs a confirmed delete request; receipt „Aktivität gelöscht“; proposal card „Aktivität löschen“; fully tracked by change history.
-
-- `payload` (object)
-- `payload.activity_id`* (string; ≥1 chars)
-- `_request`* (the envelope above)
-
-### `delete_body_entry`
-
-effect `local_write`; gate domain `body`; needs a confirmed delete request; receipt „Körperwert entfernt“; proposal card „Körperwert entfernen“; fully tracked by change history.
-
-- `kind`* (string; one of `"weight"`, `"body_fat"`)
-- `date`* (string; date)
-- `_request`* (the envelope above)
-
 ### `delete_competition`
 
 effect `local_write`; gate domain `competition`; needs a confirmed delete request; receipt „Wettkampf entfernt“; proposal card „Wettkampf entfernen“; not fully tracked (no turn undo).
@@ -407,20 +300,6 @@ effect `local_write`; gate domain `nutrition`; needs a confirmed delete request;
 effect `local_write`; gate domain `nutrition`; needs a confirmed delete request; receipt „Mahlzeitvorlage entfernt“; proposal card „Mahlzeitvorlage entfernen“; fully tracked by change history.
 
 - `id` (string)
-- `_request`* (the envelope above)
-
-### `delete_skinfolds`
-
-effect `local_write`; gate domain `body`; needs a confirmed delete request; receipt „Hautfalten entfernt“; proposal card „Hautfalten entfernen“; not fully tracked (no turn undo).
-
-- `date`* (string; date)
-- `_request`* (the envelope above)
-
-### `delete_zones`
-
-effect `local_write`; gate domain `profile`; needs a confirmed delete request; receipt „Zonen entfernt“; proposal card „Zonen entfernen“; fully tracked by change history.
-
-- `key`* (string; ≥1 chars)
 - `_request`* (the envelope above)
 
 ### `fill_nutrition_product_gaps`
@@ -673,15 +552,6 @@ effect `read`.
 - `cursor` (string)
 - `limit` (integer; ≥1; ≤366)
 
-### `refresh_nutrition_products`
-
-effect `local_write`; gate domain `nutrition`; may call the food database; receipt „Produkte aktualisiert“; proposal card „Produkte aktualisieren“; not fully tracked (no turn undo).
-
-- `payload` (object)
-- `payload.id` (string)
-- `payload.all` (boolean)
-- `_request`* (the envelope above)
-
 ### `rename_activity_route`
 
 effect `local_write`; gate domain `profile`; receipt „Strecke umbenannt“; proposal card „Strecke umbenennen“; not fully tracked (no turn undo).
@@ -734,15 +604,6 @@ effect `local_write`; gate domain `planning`; whole-plan change; plan checked; r
 - `payload.workouts[].template_id`* (string/null)
 - `expected_revision`* (integer)
 - `accept_plan_findings`* (array of string; ≤1 items; each one of `"illness_hard"`)
-- `_request`* (the envelope above)
-
-### `resolve_training_sync_conflict`
-
-effect `conditional_remote_write`; gate domain `remote_intervals`; receipt „Synchronisierungskonflikt bearbeitet“; proposal card „Synchronisierungskonflikt bearbeiten“; not fully tracked (no turn undo).
-
-- `local_id` (string)
-- `job_id` (string)
-- `strategy` (string; one of `"keep_local"`, `"adopt_remote"`)
 - `_request`* (the envelope above)
 
 ### `save_activity_feedback`
@@ -991,23 +852,6 @@ effect `local_write`; gate domain `profile`; receipt „Zonen gespeichert“; pr
 - `window_weeks` (integer; one of `6`, `8`, `12`)
 - `confirm_deviation` (boolean)
 - `replace` (boolean)
-- `_request`* (the envelope above)
-
-### `search_web_for_product_values`
-
-effect `read`; may call the food database.
-
-- `products` (array of string; ≥1 items; ≤5 items)
-
-### `set_equipment_rule`
-
-effect `local_write`; gate domain `profile`; receipt „Ausrüstungsregel gespeichert“; proposal card „Ausrüstungsregel speichern“; fully tracked by change history.
-
-- `payload` (object)
-- `payload.action`* (string; one of `"set"`, `"preview"`, `"apply"`)
-- `payload.kind`* (string; one of `"run:intervals"`, `"run:long"`, `"run:easy"`, `"run:race"`, `"ride:indoor"`, `"ride:outdoor"`)
-- `payload.equipment_id` (string/null)
-- `payload.expected_revision` (integer; ≥0)
 - `_request`* (the envelope above)
 
 ### `split_activity_session`

@@ -892,7 +892,7 @@ class CompetitionSyncReconcilerTests(unittest.TestCase):
         self.assertEqual(self.stored_kv("last_competition_sync_error"), "")
         self.assertIsNone(self.stored_kv("competition_sync_running"))
         self.assertIsNone(self.stored_kv("competition_sync_status"))
-        self.assertEqual(publisher.events, [("coach", {"status": "changed"})])
+        self.assertEqual(publisher.events, [("planning", {"status": "changed"})])
 
     def test_provider_failure_redacts_error_and_releases_lock(self):
         error = RuntimeError("provider failed with secret-token" + "x" * 1200)

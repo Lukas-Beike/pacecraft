@@ -1,24 +1,14 @@
-"""Transient packaging-photo extraction through the selected model provider."""
+"""Validation of a packaging-label extraction candidate."""
 
 from __future__ import annotations
 
-import base64
-import binascii
-import json
 import math
 import re
-from collections.abc import Callable
 from typing import Any
 
 from backend.errors import AppError
 from backend.nutrition.models import ambiguous_number_text, nutrition_number
-from backend.providers.model_seam import ModelRequest, ModelTurn
 
-MAX_IMAGE_BYTES = 5 * 1024 * 1024
-# Body cap of the extract route: the base64 data URL of the largest accepted
-# photo plus room for the JSON around it. Other JSON routes keep the global cap.
-PHOTO_REQUEST_MAX_BYTES = 4 * math.ceil(MAX_IMAGE_BYTES / 3) + 64 * 1024
-_DATA_URL = re.compile(r"^data:(image/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$")
 INVALID_BASIS_AMOUNT = "Ungültige Bezugsmenge."
 # Portion and package size of a product (#3452), with their editor labels.
 PRODUCT_SIZES = (("portion", "Portion"), ("package", "Packung"))
@@ -163,102 +153,3 @@ def _barcode(value: Any) -> str | None:
     if len(text) not in {8, 12, 13, 14}:
         return None
     return text
-
-
-def _image_data(data_url: Any) -> tuple[str, bytes]:
-    if not isinstance(data_url, str) or len(data_url) > MAX_IMAGE_BYTES * 2:
-        raise AppError(
-            413, "Das Verpackungsfoto ist zu groß.", reason="food_image_too_large"
-        )
-    match = _DATA_URL.fullmatch(data_url)
-    if not match:
-        raise AppError(
-            415,
-            "Nur JPEG-, PNG- oder WebP-Fotos werden unterstützt.",
-            reason="food_image_type",
-        )
-    try:
-        data = base64.b64decode(match.group(2), validate=True)
-    except (ValueError, binascii.Error) as exc:
-        raise AppError(
-            400, "Das Verpackungsfoto ist ungültig.", reason="invalid_food_image"
-        ) from exc
-    if not data or len(data) > MAX_IMAGE_BYTES:
-        raise AppError(
-            413, "Das Verpackungsfoto ist zu groß.", reason="food_image_too_large"
-        )
-    signature_valid = (
-        (match.group(1) == "image/jpeg" and data.startswith(b"\xff\xd8\xff"))
-        or (match.group(1) == "image/png" and data.startswith(b"\x89PNG\r\n\x1a\n"))
-        or (
-            match.group(1) == "image/webp"
-            and len(data) >= 12
-            and data[:4] == b"RIFF"
-            and data[8:12] == b"WEBP"
-        )
-    )
-    if not signature_valid:
-        raise AppError(
-            415,
-            "Dateityp und Bildinhalt stimmen nicht überein.",
-            reason="food_image_type",
-        )
-    return match.group(1), data
-
-
-class NutritionPhotoExtractionService:
-    """Call OpenAI once and retain only the validated candidate."""
-
-    def __init__(
-        self,
-        *,
-        selected_model: Callable[[], str] | None = None,
-        complete: Callable[[ModelRequest], ModelTurn] | None = None,
-    ) -> None:
-        self._selected_model = selected_model
-        self._complete = complete
-
-    def extract(self, data_url: Any) -> dict[str, Any]:
-        mime, image = _image_data(data_url)
-        if self._selected_model is None:
-            raise AppError(
-                503,
-                "Der OpenAI-Dienst ist nicht verfügbar.",
-                reason="provider_unavailable",
-            )
-        model = self._selected_model()
-        instruction = (
-            "Lies die deutsche Nährwerttabelle dieses Produktfotos. Antworte ausschließlich als JSON "
-            "mit name, brand, barcode, basis_amount, basis_unit, kcal, carbs_g, protein_g, fat_g, "
-            "sugar_g, fiber_g, salt_g, portion_amount, portion_unit, package_amount, package_unit und confidence. Unlesbare Werte sowie unbekannte basis_amount/basis_unit sind null; nicht raten. basis_unit ist g, ml oder portion. portion_* ist die auf der Packung genannte Portionsgröße, package_* die Füllmenge der Packung, jeweils in g oder ml, sonst null. Der Produktname darf fehlen, wenn nur eine Nährwerttabelle sichtbar ist."
-        )
-        encoded = base64.b64encode(image).decode("ascii")
-        text = self._request_text(model, mime, encoded, instruction)
-        try:
-            candidate = json.loads(text)
-        except (TypeError, ValueError) as exc:
-            raise AppError(
-                502,
-                "Die Nährwerttabelle konnte nicht gelesen werden.",
-                reason="invalid_provider_response",
-            ) from exc
-        return validate_packaging_extraction(candidate, require_name=False)
-
-    def _request_text(
-        self, model: str, mime: str, encoded: str, instruction: str
-    ) -> str:
-        if self._complete is None:
-            raise AppError(
-                503,
-                "Der OpenAI-Dienst ist nicht verfügbar.",
-                reason="provider_unavailable",
-            )
-        return self._complete(
-            ModelRequest(
-                model=model,
-                input=instruction,
-                images=[{"mime": mime, "data": encoded}],
-                json_output=True,
-                stateless=False,
-            )
-        ).text

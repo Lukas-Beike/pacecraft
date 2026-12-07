@@ -186,7 +186,7 @@ class ExternalCalendarSyncService:
                 "last_external_calendar_sync_skipped",
                 json.dumps(skips, sort_keys=True) if skips else "",
             )
-        self._state_event_buffer.publish("coach", {"status": "changed"})
+        self._state_event_buffer.publish("planning", {"status": "changed"})
         replan = self._replan_projection("external calendar")
         return {
             "status": "ok",

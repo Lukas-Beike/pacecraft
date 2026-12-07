@@ -1,9 +1,6 @@
 const { test, expect } = require("@playwright/test");
 const { productSection, openProductSection, saveManualProduct } = require("./helpers/nutrition");
 
-// The Coach-driven checks of the diary and the product use, the label photo and the Coach receipt run with the
-// in-app Coach on, in coach-nutrition.spec.js and coach-label.spec.js; this fixture runs with it off (#4598).
-
 test("@responsive an empty nutrition diary reads its sentence below the energy cards and keeps saved meals in Produkte", async ({ page }) => {
   await page.goto("/#nutrition/diary");
   await expect(page.locator("#appShell")).toBeVisible();

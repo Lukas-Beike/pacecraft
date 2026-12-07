@@ -274,8 +274,10 @@ class GarminHistoricMetricCollectorTests(unittest.TestCase):
         calls, provider_sync = self.daily_metric_collection(
             1, due=False, known=frozenset({"1"})
         )
-        self.assertEqual(calls, ["readiness"])
+        # The SDK-only readiness waits for the day's SDK read too (#4765).
+        self.assertEqual(calls, [])
         self.assertNotIn("daily_metrics_on", provider_sync)
+        self.assertIn("readiness", provider_sync["skipped_sources"])
         self.assertIn("race_predictions", provider_sync["skipped_sources"])
         self.assertIn("endurance_score", provider_sync["skipped_sources"])
 
@@ -292,6 +294,89 @@ class GarminHistoricMetricCollectorTests(unittest.TestCase):
         self.assertIn("race_predictions", calls)
         self.assertEqual(provider_sync["daily_metrics_on"], TODAY.isoformat())
         self.assertNotIn("daily_metrics_retry", provider_sync)
+
+    def test_the_sdk_only_reads_run_only_in_the_days_sdk_read(self):
+        # #4765: training load, status, daily status, load balance, readiness and the
+        # device sync time ran on every refresh; now the day's first read, a new
+        # activity and the athlete's refresh carry them, and never a rate-limit hold.
+        calls: list[str] = []
+
+        class Client:
+            def get_activities_by_date(self, *_args):
+                return [{"activityId": 9}]
+
+            def get_sleep_daily(self, *_args):
+                return []
+
+            def get_hrv_data_range(self, *_args):
+                return []
+
+            def get_user_summary(self, _day):
+                return {}
+
+            def get_heart_rates(self, _day):
+                return {}
+
+            def get_training_load_activities(self, *_args):
+                calls.append("training_load_activities")
+                return []
+
+            def get_training_status(self, _day):
+                calls.append("training_status")
+                return {}
+
+            def get_daily_training_status(self, _day):
+                calls.append("daily_training_status")
+                return {}
+
+            def get_training_four_week_load_balance(self, _day):
+                calls.append("training_load_balance")
+                return {}
+
+            def get_training_readiness(self, _day):
+                calls.append("readiness")
+                return {}
+
+            def get_sync_timestamp(self):
+                calls.append("device_sync")
+                return "2026-11-20T10:00:00"
+
+        def run(*, due, known, hold=None):
+            calls.clear()
+            collect_garmin_data(
+                Client(),
+                [(TODAY, TODAY)],
+                start=TODAY,
+                today=TODAY,
+                synced_at="sync",
+                external_call=lambda _service, _op, fn, _details: fn(),
+                redact=lambda _value: "redacted",
+                options=GarminCollectionOptions(
+                    include_daily_metrics=due,
+                    known_activity_ids=known,
+                    rate_limit_until=hold,
+                    include_historic_metrics=False,
+                ),
+            )
+            return sorted(calls)
+
+        everything = sorted(
+            [
+                "training_load_activities",
+                "training_status",
+                "daily_training_status",
+                "training_load_balance",
+                "readiness",
+                "device_sync",
+            ]
+        )
+        self.assertEqual(run(due=False, known=frozenset({"9"})), [])
+        self.assertEqual(run(due=False, known=frozenset({"1"})), everything)
+        self.assertEqual(run(due=True, known=None), everything)
+        self.assertEqual(
+            run(due=True, known=None, hold=lambda: "until"),
+            [],
+        )
 
     def test_failed_daily_metric_is_marked_for_retry(self):
         _calls, provider_sync = self.daily_metric_collection(

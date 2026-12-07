@@ -9,6 +9,7 @@ sync.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, Final
 
 GARMIN_CAPABILITY_KEY_PREFIX: Final = "garmin_capability_"
@@ -92,6 +93,84 @@ def capability_failure_class(error: BaseException) -> str | None:
             return failure
         current = current.__cause__
     return None
+
+
+class GarminRateLimitSkipped(Exception):
+    """A read the rate-limit ladder held back; it made no Garmin call (#4760)."""
+
+    reason = RATE_LIMITED
+
+
+class RateLimitGate:
+    """Per-day reads without a capability of their own follow the rate-limit ladder (#4760).
+
+    ``call`` wraps ``external_call`` for those reads. A run starts ``waiting`` while
+    the account-wide ladder time lies ahead, and a 429 on any read of the run
+    (``failure`` also hears the reads that have a capability) starts the wait: later
+    reads raise ``GarminRateLimitSkipped`` without a call. A 429 is recorded once on
+    its source, so the ladder grows; a success clears that source's streak.
+    """
+
+    def __init__(
+        self,
+        external_call: Callable[..., Any],
+        *,
+        waiting: bool = False,
+        capability_failure: Callable[[str, BaseException], None] | None = None,
+        capability_success: Callable[[str], None] | None = None,
+    ) -> None:
+        self._external_call = external_call
+        self._capability_failure = capability_failure
+        self._capability_success = capability_success
+        self.waiting = waiting
+        self._recorded: list[BaseException] = []
+        self._cleared: set[str] = set()
+
+    def holding(self, allowed: Callable[[str], bool] | None) -> Callable[[str], bool]:
+        """``allowed`` extended so no read starts while a rate limit holds the run."""
+
+        def check(source: str) -> bool:
+            return not self.waiting and (allowed is None or allowed(source))
+
+        return check
+
+    def failure(self, source: str, error: BaseException) -> None:
+        """Hook for reads with a capability: a rate limit starts the wait."""
+        if capability_failure_class(error) == RATE_LIMITED:
+            self.waiting = True
+        if self._capability_failure is not None:
+            self._capability_failure(source, error)
+
+    def call(
+        self, provider: str, source: str, fetch: Callable[[], Any], details: Any
+    ) -> Any:
+        if self.waiting:
+            raise GarminRateLimitSkipped("Garmin rate limit: the read waits.")
+        try:
+            value = self._external_call(provider, source, fetch, details)
+        except Exception as exc:
+            if capability_failure_class(exc) == RATE_LIMITED and not self._known(exc):
+                self._recorded.append(exc)
+                self.failure(source, exc)
+            raise
+        if self._capability_success is not None and source not in self._cleared:
+            self._cleared.add(source)
+            self._capability_success(source)
+        return value
+
+    def _known(self, error: BaseException) -> bool:
+        """Whether the error, or a cause of it, was recorded or skipped already (a
+        read inside a read passes its error up)."""
+        link: BaseException | None = error
+        for _ in range(_MAX_CAUSE_DEPTH):
+            if link is None:
+                return False
+            if isinstance(link, GarminRateLimitSkipped) or any(
+                link is seen for seen in self._recorded
+            ):
+                return True
+            link = link.__cause__
+        return False
 
 
 def clear_capability_state(db: Any, key_values: Any) -> None:

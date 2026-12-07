@@ -55,6 +55,31 @@ class ProviderRetryHold:
 
     def held(self, provider: str) -> bool:
         """Return whether the provider's latest failed refresh holds the schedule."""
+        return self._any_latest(provider, self._row_holds)
+
+    def retry_due(self, provider: str) -> bool:
+        """Return whether the provider's latest refresh failed, or a rate limit cut it
+        short, and the retry time it named has passed: it is queued again at once,
+        whatever else decides its schedule (#4766, #4765). A failure without a retry
+        time (an athlete action, a wrong configuration) is never due."""
+
+        def due(
+            db: Any, provider: str, row: Mapping[str, Any], current: datetime
+        ) -> bool:
+            return (
+                waits_for_retry(row["status"], row["error_code"])
+                and _parse(row["next_retry_at"]) is not None
+                and not self._row_holds(db, provider, row, current)
+            )
+
+        return self._any_latest(provider, due)
+
+    def _any_latest(
+        self,
+        provider: str,
+        test: Callable[[Any, str, Mapping[str, Any], datetime], bool],
+    ) -> bool:
+        """Whether ``test`` holds for the latest real refresh of any area."""
         areas = [
             area.area
             for provider_id, area in DEFAULT_PROVIDER_REGISTRY.freshness_areas()
@@ -73,7 +98,7 @@ class ProviderRetryHold:
                     "AND status != 'skipped' ORDER BY started_at DESC LIMIT 1",
                     (provider, area),
                 ).fetchone()
-                if row is not None and self._row_holds(db, provider, row, current):
+                if row is not None and test(db, provider, row, current):
                     return True
         return False
 

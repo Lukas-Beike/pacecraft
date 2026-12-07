@@ -18,9 +18,7 @@ from copy import deepcopy
 from functools import partial
 from typing import Any
 
-from backend.coach import dialogue
 from backend.coach.activity_read_tools import NAMED_ACTIVITY_ID
-from backend.coach.auto_turns import MORNING_MESSAGE
 from backend.coach.detail_fetch_scope import detail_fetch_scope
 from backend.coach.mcp_packs import (
     PACK_DESCRIPTION,
@@ -28,8 +26,14 @@ from backend.coach.mcp_packs import (
     McpContextPacks,
     pack_schema,
 )
-from backend.coach.playbooks import REQUEST_KINDS, nutrition_playbook, playbook_for
+from backend.coach.playbooks import (
+    MORNING_MESSAGE,
+    REQUEST_KINDS,
+    nutrition_playbook,
+    playbook_for,
+)
 from backend.coach.prompt import COACH_PROMPT
+from backend.coach.prompt import INSTRUCTIONS as DIALOGUE_INSTRUCTIONS
 from backend.coach.read_tools import CoachReadToolService
 from backend.coach.tool_specs import (
     EXTERNAL_FOOD_LOOKUP_TOOLS,
@@ -131,7 +135,7 @@ def _offered_rules(text: str) -> str:
     """``text`` without the sentences that name a tool MCP does not offer.
 
     The Coach's rules were written for the in-app turn; a sentence about
-    clarify_coach_request, a sync tool or the stored-message envelope does not
+    a sync tool or the stored-message envelope does not
     apply over MCP and is left out, every other rule stays word for word. A
     rule that still holds over MCP is reworded instead. Sentences run across
     the prompt's wrapped lines, so the text is split at sentence ends only.
@@ -151,7 +155,6 @@ def _offered_rules(text: str) -> str:
 
 # Rules that hold over MCP once the in-app tool is not named (#4401).
 _MCP_WORDING = {
-    "ask via clarify_coach_request (grouped)": "ask the athlete (grouped)",
     # Follow-ups of a dropped sentence about a tool MCP does not offer: the
     # adaptive replan (rule 6e).
     "Only the athlete's very next Coach Chat message after the preview, if it "
@@ -168,7 +171,7 @@ def coaching_text(kind: str, sport: str | None = None) -> str:
     if kind == CORE_KIND:
         text = (
             "<dialogue_rules>"
-            + dialogue.INSTRUCTIONS
+            + DIALOGUE_INSTRUCTIONS
             + "</dialogue_rules>\n<coaching_rules>\n"
             + COACH_PROMPT
             + "</coaching_rules>\n"

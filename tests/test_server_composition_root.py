@@ -22,57 +22,23 @@ from backend.backup.restore_validation import DatabaseRestoreValidationService
 from backend.calendar.external import ExternalCalendarReader
 from backend.coach.adaptive_apply import CoachAdaptiveApplyService
 from backend.coach.athlete_record_tools import CoachAthleteRecordToolService
-from backend.coach.background_job import CoachBackgroundJobRunner
-from backend.coach.cancellation import CoachCancellationService
-from backend.coach.chat_turn import CoachChatTurnService
-from backend.coach.clarification import CoachClarificationService
 from backend.coach.context import (
-    CoachContextPreviewService,
-    CoachQuickActionsService,
     CoachStructuredContextService,
     CoachTrainingContextService,
 )
-from backend.coach.conversation import (
-    CoachAttachmentContextService,
-    CoachConversationHistoryService,
-    CoachConversationProvisionService,
-    CoachConversationResetService,
-    CoachMessageService,
-)
-from backend.coach.dialogue import CoachDialogueReadService
 from backend.coach.dialogue_action import CoachDialogueActionService
-from backend.coach.job_store import CoachJobStore
-from backend.coach.job_submission import CoachJobSubmissionService
 from backend.coach.library_plan_tools import CoachLibraryPlanToolService
-from backend.coach.morning import (
-    ManualMorningCheckinService,
-    MorningCheckinStateService,
-)
 from backend.coach.profile_update import CoachProfileUpdateService
 from backend.coach.proposal_creation import CoachProposalCreationService
-from backend.coach.proposal_execution import CoachProposalExecutionService
-from backend.coach.proposal_read import (
-    CoachProposalConfirmationService,
-    CoachProposalReadService,
-)
 from backend.coach.read_tools import CoachReadToolService
-from backend.coach.receipt_reads import CoachCommandReceiptService
-from backend.coach.request_payload import CoachRequestPayloadService
-from backend.coach.response_transport import CoachResponseTransport
-from backend.coach.structured_response import CoachStructuredResponseService
-from backend.coach.structured_tool_round import CoachStructuredToolRoundService
-from backend.coach.structured_turn import CoachStructuredTurnService
 from backend.coach.sync_tools import CoachSyncToolService
 from backend.coach.tool_dispatch import CoachToolDispatchService
 from backend.coach.training_patch import CoachTrainingPatchService
-from backend.coach.turn_failures import CoachTurnFailureService
-from backend.coach.turn_outcome import CoachStructuredOutcomeService
 from backend.diagnostics.history import CoachDiagnosticHistoryService
 from backend.diagnostics.logs import RecentLogEntriesService
 from backend.diagnostics.report import DiagnosticReportService
 from backend.history.service import ChangeHistoryService
 from backend.history.undo_service import HistoryUndoService
-from backend.http_api.chat_page import ChatHistoryPageService
 from backend.http_api.export_streams import ExportStreamTransport
 from backend.http_api.library_page import LibraryPageService
 from backend.http_api.readiness import ReadinessService
@@ -110,6 +76,7 @@ from backend.providers.claude_requests import ClaudeMessagesClient
 from backend.providers.garmin import GarminClientFactory
 from backend.providers.http import JsonHttpClient
 from backend.providers.intervals_client import IntervalsClient
+from backend.providers.model_wiring import OPENAI_RESPONSE_TIMEOUT_SECONDS
 from backend.providers.openai_requests import OpenAIResponsesClient
 from backend.providers.openai_stream import OpenAIStreamClient
 from backend.providers.wahoo_client import WahooClient
@@ -301,10 +268,6 @@ class CompositionRootTests(ServerTestCase):
         self.assertEqual(restore._dependencies.config.database_path, server.DB_PATH)
         self.assertEqual(restore._dependencies.config.data_dir, server.DATA_DIR)
         self.assertIsInstance(restore._dependencies.sync_jobs, SyncJobQueueService)
-        self.assertIsInstance(restore._dependencies.coach_jobs, CoachJobStore)
-        self.assertIsInstance(
-            restore._dependencies.coach_failures, CoachTurnFailureService
-        )
 
     def test_privacy_services_resolve_without_exporting_or_purging(self) -> None:
         privacy = server.PRIVACY
@@ -326,7 +289,6 @@ class CompositionRootTests(ServerTestCase):
             dependencies.refresh_credentials,
             dependencies.cancel_garmin_login,
             dependencies.disconnect_wahoo,
-            dependencies.cancel_coach_turns,
         ):
             self.assertTrue(callable(late))
         with dependencies.diagnostics_suspended():
@@ -359,14 +321,13 @@ class CompositionRootTests(ServerTestCase):
         self.assertIs(provider.intervals_client(explicit).config, explicit)
 
         model = server.MODEL_TRANSPORT
-        self.assertIs(server.APP.model_transport, model)
         self.assertIsInstance(model.openai_responses_client(), OpenAIResponsesClient)
         self.assertIsInstance(model.openai_stream_client(), OpenAIStreamClient)
         self.assertIsInstance(model.claude_client(), ClaudeMessagesClient)
         self.assertIsInstance(model.claude_models(), ClaudeModelResolver)
         self.assertEqual(
             model.openai_stream_client().config.timeout,
-            server.OPENAI_RESPONSE_TIMEOUT_SECONDS,
+            OPENAI_RESPONSE_TIMEOUT_SECONDS,
         )
         self.assertTrue(callable(model.complete) and callable(model.stream))
 
@@ -522,7 +483,6 @@ class CompositionRootTests(ServerTestCase):
 
     def test_coach_services_resolve_through_the_root(self) -> None:
         owners = {
-            "coach_conversation": server.COACH_CONVERSATION,
             "coach_local": server.COACH_LOCAL,
             "coach_context": server.COACH_CONTEXT,
             "coach_read_tools": server.COACH_READ_TOOLS,
@@ -531,43 +491,20 @@ class CompositionRootTests(ServerTestCase):
             "coach_command_tools": server.COACH_COMMAND_TOOLS,
             "coach_tool_dispatch": server.COACH_TOOL_DISPATCH,
             "coach_tool_rounds": server.COACH_TOOL_ROUNDS,
-            "coach_background_jobs": server.COACH_BACKGROUND_JOBS,
-            "coach_turns": server.COACH_TURNS,
         }
         for name, owner in owners.items():
             with self.subTest(owner=name):
                 self.assertIs(getattr(server.APP, name), owner)
         self.assertIs(server.APP.coach_dialogue_tools, server.COACH_DIALOGUE_TOOLS)
-        conversation, local, context = (
-            server.APP.coach_conversation,
-            server.COACH_LOCAL,
-            server.COACH_CONTEXT,
-        )
+        local, context = server.COACH_LOCAL, server.COACH_CONTEXT
         proposals, planning = server.COACH_PROPOSALS, server.COACH_PLANNING_TOOLS
-        commands, jobs = server.COACH_COMMAND_TOOLS, server.COACH_BACKGROUND_JOBS
-        turns = server.COACH_TURNS
+        commands = server.COACH_COMMAND_TOOLS
         for factory, kind in (
-            (conversation.provision_service, CoachConversationProvisionService),
-            (conversation.reset_service, CoachConversationResetService),
-            (conversation.message_service, CoachMessageService),
-            (conversation.history_service, CoachConversationHistoryService),
-            (conversation.dialogue_read_service, CoachDialogueReadService),
-            (conversation.attachment_context_service, CoachAttachmentContextService),
-            (conversation.response_transport, CoachResponseTransport),
-            (local.quick_actions_service, CoachQuickActionsService),
             (local.dialogue_action_service, CoachDialogueActionService),
-            (local.clarification_service, CoachClarificationService),
-            (local.manual_morning_checkin_service, ManualMorningCheckinService),
-            (local.morning_checkin_state_service, MorningCheckinStateService),
             (context.structured_context_service, CoachStructuredContextService),
             (context.training_context_service, CoachTrainingContextService),
-            (context.request_payload_service, CoachRequestPayloadService),
-            (context.preview_service, CoachContextPreviewService),
             (server.COACH_READ_TOOLS.read_service, CoachReadToolService),
-            (proposals.read_service, CoachProposalReadService),
             (proposals.creation_service, CoachProposalCreationService),
-            (proposals.confirmation_service, CoachProposalConfirmationService),
-            (proposals.execution_service, CoachProposalExecutionService),
             (planning.training_plan_artifact_service, TrainingPlanArtifactService),
             (planning.library_plan_tool_service, CoachLibraryPlanToolService),
             (planning.training_patch_service, CoachTrainingPatchService),
@@ -575,17 +512,6 @@ class CompositionRootTests(ServerTestCase):
             (commands.sync_tool_service, CoachSyncToolService),
             (commands.athlete_record_tool_service, CoachAthleteRecordToolService),
             (commands.profile_update_service, CoachProfileUpdateService),
-            (server.COACH_TOOL_ROUNDS.service, CoachStructuredToolRoundService),
-            (jobs.job_store, CoachJobStore),
-            (jobs.turn_failure_service, CoachTurnFailureService),
-            (jobs.job_submission_service, CoachJobSubmissionService),
-            (jobs.cancellation_service, CoachCancellationService),
-            (jobs.background_job_runner, CoachBackgroundJobRunner),
-            (turns.command_receipt_service, CoachCommandReceiptService),
-            (turns.outcome_service, CoachStructuredOutcomeService),
-            (turns.structured_response_service, CoachStructuredResponseService),
-            (turns.structured_turn_service, CoachStructuredTurnService),
-            (turns.chat_turn_service, CoachChatTurnService),
         ):
             with self.subTest(kind=kind.__name__):
                 self.assertIsInstance(factory(), kind)
@@ -601,7 +527,6 @@ class CompositionRootTests(ServerTestCase):
         self.assertIsInstance(api.readiness_service(), ReadinessService)
         self.assertIsInstance(api.export_stream_transport(), ExportStreamTransport)
         self.assertIsInstance(api.library_page_service(), LibraryPageService)
-        self.assertIsInstance(api.chat_history_page_service(), ChatHistoryPageService)
         self.assertIsInstance(api.sync_command_endpoint(), SyncCommandEndpoint)
         self.assertEqual(
             f"Pacecraft/{server.APP_VERSION}",

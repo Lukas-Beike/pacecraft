@@ -13,7 +13,39 @@ from backend.coach.service import (
     dialogue_request_binding_key,
     dialogue_scope_repair_key,
 )
+from backend.coach.tool_specs import TOOL_DOMAIN
+from backend.coach.write_gate import record_count, record_ids
 from backend.errors import AppError
+
+
+def command_step(
+    metadata: dict[str, Any],
+    action: dict[str, Any],
+    result: dict[str, Any],
+    changes: list[dict[str, str]],
+) -> dict[str, Any]:
+    """The receipt step of one executed call; the Coach and MCP keep the same."""
+    name = metadata["name"]
+    return {
+        "call_id": metadata["call_id"],
+        "tool": name,
+        "effect_key": metadata["effect_key"],
+        "step_key": metadata["step_key"],
+        "repair_key": metadata["repair_key"],
+        "scope_repair_key": metadata["scope_repair_key"],
+        "request_binding_key": metadata["request_binding_key"],
+        "plan_effect_key": metadata["plan_effect_key"],
+        "request": action.get("request"),
+        "result": result,
+        "changes": changes,
+        # The gate's own count, so a resumed turn adds it up as fresh
+        # calls do instead of counting history rows.
+        "record_count": record_count(name, metadata.get("arguments"))
+        if name in TOOL_DOMAIN
+        else 0,
+        # The record ids, so a resumed turn counts a product once.
+        "record_ids": sorted(record_ids(name, metadata.get("arguments"))),
+    }
 
 
 def structured_tool_call_metadata(

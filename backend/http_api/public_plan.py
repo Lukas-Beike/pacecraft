@@ -40,7 +40,6 @@ class PublicPlanDependencies:
     checkins: Any
     competitions: Any
     adaptive_preview: Any
-    coach_quick_actions: Any
     today: Callable[[], date]
     external_calendar_configured: bool
     external_calendar_window_days: int
@@ -78,7 +77,6 @@ class PublicPlanStateService:
         self._checkins = dependencies.checkins
         self._competitions = dependencies.competitions
         self._adaptive_preview = dependencies.adaptive_preview
-        self._coach_quick_actions = dependencies.coach_quick_actions
         self._today = dependencies.today
         self._external_calendar_configured = dependencies.external_calendar_configured
         self._external_calendar_window_days = dependencies.external_calendar_window_days
@@ -230,7 +228,6 @@ class PublicPlanStateService:
                 self._adaptive_preview.latest_preview(),
                 self._adaptive_preview.status(),
             ),
-            "coach_quick_actions": self._coach_quick_actions.state(),
         }
 
 

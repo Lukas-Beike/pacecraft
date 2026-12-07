@@ -141,17 +141,6 @@ function plannedDescriptionText(text) {
   return String(text || "").split("\n").filter((line) => !step.test(line) && !repeat.test(line)).join("\n").trim();
 }
 
-// A request kind sends the prompt as that quick action, on the planning model (#2744); without a
-// planning key the button is off like the other planning entry points.
-function plannedCoachButton(label, prompt, className = "secondary-button planned-conflict-button", requestKind = null, purpose = null) {
-  const button = h("button", { type: "button", className: `${className} coach-only`, dataset: requestKind ? { requestKind } : undefined }, label);
-  // Several hand-over buttons of one card share the label; the name starts with it and says what each is for.
-  if (purpose) button.setAttribute("aria-label", `${label}: ${purpose}`);
-  setKeyOff(button, Boolean(requestKind) && !coachConfigured(null, requestKind), keyOffTitle(state.data?.model, "planning"));
-  button.addEventListener("click", () => { void globalThis.askCoach?.(prompt, { requestKind }); });
-  return button;
-}
-
 function plannedGarminBlockedText(entry) {
   const reason = entry?.push_blocked && Object.values(entry.push_blocked)[0];
   if (reason === "no_structure") return "Keine Kraftstruktur – nicht an Garmin gesendet";
@@ -595,15 +584,12 @@ function plannedPauseEnd(dateKey, contexts, illnessPause) {
   return covered && String(illnessPause.end_date).slice(0, 10) > end ? String(illnessPause.end_date).slice(0, 10) : end;
 }
 
-// A pause day names how long the pause runs and hands the way back to the Coach.
+// A pause day names how long the pause runs.
 function plannedPauseDecorate(notes, dayContext, dateKey) {
   if (dayContext.day_status !== "pause") return;
   const end = plannedPauseEnd(dateKey, state.data?.daily_planning_context, state.data?.planning?.latest_replan?.illness_pause);
   const status = notes.querySelector(".planned-day-day-status");
   if (status && end > dateKey) status.textContent = `Trainingspause bis ${dateLabel(end)}`;
-  const button = h("button", { type: "button", className: "secondary-button coach-only" }, "Mit Coach besprechen");
-  button.addEventListener("click", () => void globalThis.askCoach?.(`Ich bin am ${dateLabel(dateKey)} in der Trainingspause. Wie plane ich die Rückkehr zum Training?`));
-  notes.append(button);
 }
 
 function plannedDayNotes(dayContext, competitions, dateKey, hasSession = false) {
@@ -767,26 +753,6 @@ function appendPlannedEntryStatus(cardSummary, entry, status, restDayLabel, date
     statusText.setAttribute("aria-label", `${statusText.textContent.replace(" %", " Prozent")} des Plans · ${basis}`);
   }
   cardSummary.append(statusText);
-}
-
-function adaptiveForecastNote(forecast, formatTime) {
-  if (!forecast?.fetched_at) return "";
-  return `Wetterprognose Stand ${formatTime(forecast.fetched_at)}${forecast.stale ? " (veraltet)" : ""}`;
-}
-
-function adaptiveIllnessPending(data, preview) {
-  const illness = String(data.local_feedback?.today?.illness || "").trim();
-  const previewIllness = String(preview?.illness_pause?.illness || "").trim();
-  const needsForecast = Boolean(illness && (!preview?.illness_pause || previewIllness !== illness || !preview.illness_pause?.approved));
-  const pendingPause = Boolean(preview?.status === "preview" && preview?.illness_pause && !preview.illness_pause.approved);
-  return needsForecast || pendingPause;
-}
-
-function adaptiveCaption(illnessPending, count, returnPending = false) {
-  if (illnessPending) return "Krankheit gemeldet: Sportpause prognostizieren und bestätigen.";
-  if (returnPending && !count) return "Rückkehr nach Krankheit: nächste Stufe bestätigen.";
-  if (count === 1) return "Ein zukünftiger Entwurf braucht eine Anpassung.";
-  return `${count} zukünftige Entwürfe brauchen eine Anpassung.`;
 }
 
 // Completed activities carry a canonical sport and environment; planned units keep their type.
@@ -1169,23 +1135,6 @@ function plannedReplanCard() {
     pause ? h("p", null, `Krankheitspause bis ${dateLabel(pause.end_date)}: Übernehmen trägt den heutigen Check-in als krank ein.`) : null,
     send ? h("label", "chip", send, h("span", null, "Auch an Intervals.icu senden")) : null,
     h("div", "planned-activity-actions", apply, recheck, discard), status);
-}
-
-function renderAdaptivePlanning(data) {
-  const planning = data.planning || {};
-  const preview = planning.latest_replan;
-  const changes = Array.isArray(preview?.changes) ? preview.changes : [];
-  const illnessPending = adaptiveIllnessPending(data, preview);
-  const required = Boolean(planning.needs_replan || illnessPending);
-  const caption = adaptiveCaption(illnessPending, Number(planning.replan_changes || changes.length), Boolean(planning.illness_return_pending));
-  const weatherChanged = changes.some((change) => Array.isArray(change?.blocking_triggers) && change.blocking_triggers.includes("weather"));
-  const forecastNote = weatherChanged ? adaptiveForecastNote(preview?.weather_forecast, formatTime) : "";
-  const coachNotice = $("#coachAdaptivePlanningNotice");
-  if (coachNotice) {
-    coachNotice.hidden = !required;
-    const detail = coachNotice.querySelector("small");
-    if (detail) detail.textContent = required ? [caption, forecastNote ? `${forecastNote}.` : "", "Bitte den Coach um die Anpassung."].filter(Boolean).join(" ") : "";
-  }
 }
 
 function renderExternalCalendar(data) {
@@ -1597,24 +1546,18 @@ function plannedWeekSyncButton(weekKey, weekEntries, leftovers, todayKey) {
   return button;
 }
 
-// One conflict component per planned session; its single action hands the conflict to the Coach, or,
-// while the in-app Coach is off (#4404), opens the card's own day strip ("Verschieben", #2194).
-function plannedConflict(entry, dateKey) {
+// One conflict component per planned session; its single action opens the card's own day strip ("Verschieben", #2194).
+function plannedConflict(entry) {
   const labels = plannedConflictLabels(entry.conflicts);
   if (!labels.length) return null;
   const texts = plannedConflictTexts(entry.conflicts);
-  const label = globalThis.inAppCoach?.() !== false ? "Mit Coach besprechen" : "Verschieben";
   // Only a local unit with its stored version has the day strip (plannedUnitActions); otherwise the hint stands alone.
-  if (label === "Verschieben" && (!entry.local_id || !entry.payload_hash || entry.is_completed_activity || calendarActualActivity(entry))) {
+  if (!entry.local_id || !entry.payload_hash || entry.is_completed_activity || calendarActualActivity(entry)) {
     return h("span", "planned-conflict", h("span", null, `⚠ ${texts.join(" · ")}`));
   }
-  const button = h("button", { type: "button", className: "secondary-button planned-conflict-button", dataset: { action: "conflict" } }, label);
-  button.setAttribute("aria-label", `${label}: Konflikt`);
-  button.addEventListener("click", () => {
-    if (label === "Verschieben") { plannedConflictMove(button); return; }
-    const session = [activitySportLabel(calendarSportType(entry)), plannedEntryDurationLabel(null, entry)].filter(Boolean).join(", ");
-    void globalThis.askCoach?.(`Die geplante Einheit am ${dateLabel(dateKey)} (${session}) kollidiert mit: ${labels.join(", ")}. Schlage eine Anpassung vor.`);
-  });
+  const button = h("button", { type: "button", className: "secondary-button planned-conflict-button", dataset: { action: "conflict" } }, "Verschieben");
+  button.setAttribute("aria-label", "Verschieben: Konflikt");
+  button.addEventListener("click", () => plannedConflictMove(button));
   return h("span", "planned-conflict", h("span", null, `⚠ ${texts.join(" · ")}`), button);
 }
 
@@ -1633,21 +1576,17 @@ function plannedConflictMove(button) {
 }
 
 // Why a strength or run unit cannot reach the watch, with the action that fixes it:
-// the Coach structures a free-text unit; an unmatched exercise takes one of
-// the catalogue suggestions or any other catalogue name.
+// an unmatched exercise takes one of the catalogue suggestions or any other catalogue name.
 function plannedGarminBlocked(entry, dateKey, todayKey, actual) {
   const reason = entry.push_blocked?.[providerIds().garmin] || (plannedGarminSdkRequired(entry, state.data?.garmin) ? "sdk_required" : "");
   if (!reason || actual || dateKey < todayKey || !entry.local_id || entry.is_completed_activity) return null;
   const block = h("span", "planned-conflict planned-garmin-blocked");
-  const unit = `„${entry.name || "Krafteinheit"}“ am ${dateLabel(dateKey)}`;
   if (reason === "sdk_required") {
     block.append(h("span", null, "Garmin-Anmeldung nötig"));
     return block;
   }
   if (reason !== "unmapped") {
-    const structure = plannedCoachButton("Mit Coach besprechen", `Strukturiere die Krafteinheit ${unit} für die Uhr: Übungen in Reihenfolge mit Sätzen, Wiederholungen, Last und Garmin-Übung. Frag nach, was fehlt.`, "secondary-button planned-conflict-button", null, "Kraftstruktur");
-    structure.dataset.action = "garmin-structure";
-    block.append(h("span", null, plannedGarminBlockedText(entry)), structure);
+    block.append(h("span", null, plannedGarminBlockedText(entry)));
     return block;
   }
   const unmapped = Array.isArray(entry.push_unmapped) ? entry.push_unmapped : [];
@@ -1693,26 +1632,15 @@ function plannedUnmappedExercise(entry, exercise) {
   return row;
 }
 
-// "Alle Details" opens the session's details dialog (#2258, #4221); the Coach analyses it in one
-// athlete-started turn; "Feedback" opens the feedback sheet.
-// The Coach message names the session by date, sport, time, duration and its local id; the stored
-// name never becomes Coach input.
-function plannedActivityActions(actual, dateKey, title) {
+// "Alle Details" opens the session's details dialog (#2258, #4221); "Feedback" opens the feedback sheet.
+function plannedActivityActions(actual, title) {
   const id = String(actual.activity_id || actual.id || "");
-  const prompt = `Analysiere meine Einheit vom ${dateLabel(dateKey)} (${[
-    activitySportLabel(calendarSportType(actual)),
-    calendarStartTime(actual.started_at_local),
-    plannedEntryDurationLabel(actual, actual),
-    /^[\w:.-]{1,80}$/.test(id) ? `ID ${id}` : null,
-  ].filter(Boolean).join(", ")}).`;
-  // The one main action of an opened session; "Feedback" stays the quiet second one (#4129 K-11).
-  const coach = plannedCoachButton("Mit Coach besprechen", prompt, "push-button", "session_analysis");
   const feedback = h("button", { type: "button", className: "secondary-button planned-activity-feedback" }, "Feedback");
   feedback.addEventListener("click", () => globalThis.ActivityFeedback.open({ ...actual, name: title }, { api, showDialog: showAccessibleDialog }));
   // "Alle Details" is the one way to the session's details; the feedback has its own sheet (#4199, #4221).
   const details = h("button", { type: "button", className: "secondary-button planned-activity-details" }, "Alle Details");
   details.addEventListener("click", () => globalThis.ActivityDetails.open({ ...actual, name: title }, { api, showDialog: showAccessibleDialog, read: id && ((fresh) => plannedSessionRead(id, fresh)) }));
-  return [h("div", "planned-activity-actions", coach, details, feedback)];
+  return [h("div", "planned-activity-actions", details, feedback)];
 }
 
 // "Aus Garmin entfernen" (#4022): the Garmin workouts the app made for this unit go after a confirmation card; the unit
@@ -1753,12 +1681,55 @@ function plannedGarminRemoval(entry, back) {
   return [open, ask, status];
 }
 
+// The unit's "…" menu opens as a positioned popover kept inside the viewport.
+function popoverPosition(anchor, popover, viewport) {
+  const margin = 12, gap = 8;
+  const width = Math.min(popover.width, viewport.width - margin * 2);
+  const height = Math.min(popover.height, viewport.height - margin * 2);
+  const left = Math.max(margin, Math.min(anchor.left, viewport.width - width - margin));
+  const below = anchor.bottom + gap;
+  const above = anchor.top - gap - height;
+  const fitsBelow = below + height <= viewport.height - margin;
+  const top = fitsBelow || above < margin ? Math.max(margin, Math.min(below, viewport.height - height - margin)) : above;
+  return { left, top };
+}
+
+function quickMenuTarget(items, current, key) {
+  const last = items.length - 1;
+  if (key === "Home") return 0;
+  if (key === "End") return last;
+  const step = key === "ArrowDown" || key === "ArrowRight" ? 1 : -1;
+  return (current + step + items.length) % items.length;
+}
+
+function setupQuickActionMenu(button, menu) {
+  const items = () => [...menu.querySelectorAll("[role=menuitem]")];
+  menu.addEventListener("toggle", (event) => {
+    const open = event.newState === "open";
+    button.setAttribute("aria-expanded", String(open));
+    if (!open) return;
+    const rect = button.getBoundingClientRect();
+    const { left, top } = popoverPosition(
+      { left: rect.left, top: rect.top, bottom: rect.bottom },
+      { width: menu.offsetWidth, height: menu.offsetHeight },
+      { width: innerWidth, height: innerHeight });
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+    items()[0]?.focus();
+  });
+  menu.addEventListener("keydown", (event) => {
+    if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const list = items();
+    list[quickMenuTarget(list, list.indexOf(document.activeElement), event.key)].focus();
+  });
+}
+
 // "Verschieben" (#2194): the next seven days from today with the unit's own day dimmed, and "…" for a
 // later date. One tap moves the local unit; its open card follows it to the new week with the receipt.
 function plannedUnitActions(entry, dateKey, todayKey) {
   if (!entry.local_id || entry.is_completed_activity) return [];
-  const coach = plannedDiscussButton(entry, dateKey);
-  if (!entry.payload_hash) return [h("div", "planned-activity-actions", coach)];
+  if (!entry.payload_hash) return [];
   const key = plannedEntryKey(entry, dateKey);
   const name = entry.name || "Trainingseinheit";
   const toggle = messageActionButton("move", `Einheit verschieben: ${name}`);
@@ -1807,14 +1778,14 @@ function plannedUnitActions(entry, dateKey, todayKey) {
   more.setAttribute("popovertarget", menuId);
   const [garminOpen, garminAsk, garminStatus] = plannedGarminRemoval(entry, more) || [null, null, null];
   const [remove, confirm] = plannedDeleteControls(entry, dateKey, key, more);
-  const menu = h("div", { className: "quick-action-menu unit-action-menu", id: menuId, popover: "auto", role: "menu", "aria-label": `Weitere Aktionen: ${name}` }, garminOpen, remove);
+  const menu = h("div", { className: "unit-action-menu", id: menuId, popover: "auto", role: "menu", "aria-label": `Weitere Aktionen: ${name}` }, garminOpen, remove);
   // The menu closes before the chosen action runs, so a focus it sets is not taken back to "…".
   menu.addEventListener("click", (event) => { if (event.target.closest("button")) menu.hidePopover(); }, true);
   // Tab leaves the menu: it closes, so focus never moves on beside an open menu with "…" still expanded.
   menu.addEventListener("keydown", (event) => { if (event.key === "Tab" && menu.matches(":popover-open")) menu.hidePopover(); });
   setupQuickActionMenu(more, menu);
   // Without a Garmin copy the removal parts are null, and `append(null)` would write the text "null" (#4285).
-  return [h("div", "planned-activity-actions", coach, edit, toggle, more, menu), days, confirm, garminAsk, garminStatus, status].filter(Boolean);
+  return [h("div", "planned-activity-actions", edit, toggle, more, menu), days, confirm, garminAsk, garminStatus, status].filter(Boolean);
 }
 
 // The pencil (#3950): the unit editor over the Coach's change batch; the card shows the receipt
@@ -1925,21 +1896,6 @@ function plannedDeleteControls(entry, dateKey, key, more) {
   }, more);
 }
 
-// "Mit Coach besprechen" (#2193) opens the Coach with the unit named by date, sport, start, duration and
-// local id in the message field; the athlete adds the question and sends it. The stored name is never Coach input.
-function plannedDiscussButton(entry, dateKey) {
-  const id = String(entry.local_id);
-  const reference = [
-    activitySportLabel(calendarSportType(entry)),
-    plannedUnitStartTime(entry.starts_at_local),
-    plannedEntryDurationLabel(null, entry),
-    /^[\w:.-]{1,80}$/.test(id) ? `ID ${id}` : null,
-  ].filter(Boolean).join(", ");
-  const button = h("button", { type: "button", className: "secondary-button coach-only" }, "Mit Coach besprechen");
-  button.addEventListener("click", () => void globalThis.askCoach?.(`Zur geplanten Einheit am ${dateLabel(dateKey)} (${reference}): `));
-  return button;
-}
-
 // "Rückgängig" puts the unit back on its earlier day, or back at all, and shows that week again.
 function plannedMoveUndo(key, receipt, status, receipts = plannedMoveReceipts) {
   const undo = h("button", { type: "button", className: "message-undo" }, "Rückgängig");
@@ -2036,7 +1992,6 @@ async function adoptStepTestValue(activityId, row, button) {
   try {
     const result = await api("/api/profile/first-threshold/adopt", { method: "POST", body: JSON.stringify({ step_test: activityId, heart_rate_bpm: row.adopt.heart_rate_bpm, ...(replacesMeasured ? { replace_measured: true } : {}) }) });
     applyAdoptedFirstThreshold(result);
-    invalidateContextPreview();
     // The zone receipt is out of view here; its undo stays in Zonen & Schwellen.
     const receipt = result.threshold_receipt;
     if (receipt?.text) showZoneReceipt(`Stufentest: ${receipt.text}`, receipt.changes, receipt);
@@ -2429,7 +2384,7 @@ function renderPlannedEntry(entry, dateKey, todayKey, dayContext = {}, weekHasPl
   });
   const steps = actual ? null : appendPlannedUnitBody(details, entry, dateKey, todayKey);
   appendActualCalendarDetails(details, actual);
-  if (actual && (actual.id || actual.activity_id)) details.append(...plannedActivityActions(actual, dateKey, title));
+  if (actual && (actual.id || actual.activity_id)) details.append(...plannedActivityActions(actual, title));
   appendPlannedCalendarComparison(details, entry, actual);
   // The plan's focus is set before the session; a done unit carries no second "Art der Einheit" beside the feedback (#4221).
   const focusForm = actual ? null : plannedFocusForm(entry, dateKey);
@@ -2438,7 +2393,7 @@ function renderPlannedEntry(entry, dateKey, todayKey, dayContext = {}, weekHasPl
   appendPlannedDescription(details, steps ? plannedDescriptionText(entry.description) : libraryDescriptionText(entry.description), !steps && !actual && card.dataset.sport === "Kraft");
   card.append(cardSummary, details);
   // The warning and its buttons sit beside the card's details, not in the summary (WCAG 4.1.2), so they stay shown while it is closed.
-  const actions = [plannedConflict(entry, dateKey), plannedGarminBlocked(entry, dateKey, todayKey, actual)].filter(Boolean);
+  const actions = [plannedConflict(entry), plannedGarminBlocked(entry, dateKey, todayKey, actual)].filter(Boolean);
   return h("div", { className: `planned-card is-${status}`, dataset: { sport: card.dataset.sport } }, card, actions.length ? h("div", "planned-card-actions", actions) : null);
 }
 
@@ -3436,7 +3391,7 @@ function renderPlanned(trainingCalendar) {
   plannedLastDateKey = lastDateKey;
   keepPlannedSelection(todayKey, lastDateKey);
   dropDeleteReceiptsOutsideWeek();
-  const snapshot = JSON.stringify([calendar, todayKey, selectedWeekKey, calendarView, calendarSport, selectedDayKey, plannedSourceConnected(), state.data?.daily_planning_context, state.data?.planning_compliance, state.data?.competitions, state.data?.weather, (state.data?.external_calendar?.events || []).map((event) => [event?.uid, event?.start_local, event?.impact, event?.name]), state.data?.external_calendar?.undecided_upcoming, globalThis.inAppCoach?.(), ...replanSnapshot()]);
+  const snapshot = JSON.stringify([calendar, todayKey, selectedWeekKey, calendarView, calendarSport, selectedDayKey, plannedSourceConnected(), state.data?.daily_planning_context, state.data?.planning_compliance, state.data?.competitions, state.data?.weather, (state.data?.external_calendar?.events || []).map((event) => [event?.uid, event?.start_local, event?.impact, event?.name]), state.data?.external_calendar?.undecided_upcoming, ...replanSnapshot()]);
   if (snapshot === plannedRenderSnapshot && root.childElementCount) {
     if (state.plannedTodayFocusPending) requestAnimationFrame(() => focusPlannedToday());
     refreshWeekReview(root);
@@ -3906,6 +3861,26 @@ function libraryDescriptionText(text) {
   return String(text || "").split("\n").map((line) => (/^\s*-/.test(line) ? libraryStepLine(line) : libraryHeaderLine(line))).join("\n");
 }
 
+// The next page of the library, 100 entries at a time.
+function appendLibraryPageButton(root) {
+  const cursor = state.data?.library_next_cursor;
+  if (!cursor) return;
+  const button = h("button", { type: "button", className: "secondary-button", dataset: { pageArea: "library" } }, "Weitere Bibliothekseinheiten laden");
+  button.addEventListener("click", async () => {
+    const generation = state.sessionGeneration;
+    button.disabled = true;
+    try {
+      const result = await api(`/api/library?limit=100&cursor=${encodeURIComponent(cursor)}`);
+      if (generation !== state.sessionGeneration) return;
+      const all = [...(state.data.library || []), ...(result.workouts || [])];
+      state.data.library = [...new Map(all.map((entry) => [entry.id, entry])).values()];
+      state.data.library_next_cursor = result.next_cursor;
+      renderLibrary(state.data.library);
+    } catch (error) { toast(error.message, true); button.disabled = false; }
+  });
+  root.append(button);
+}
+
 // `archivedFresh`: the archived list was just read; every other render of that view reads it again.
 function renderLibrary(workouts, archivedFresh = false) {
   const root = $("#library");
@@ -3914,7 +3889,7 @@ function renderLibrary(workouts, archivedFresh = false) {
   const openSports = new Set([...root.querySelectorAll("details.library-sport[open]")].map((section) => section.dataset.sport));
   const archivedView = libraryView === "archived";
   root.replaceChildren(libraryToolbar());
-  if (!archivedView) appendHistoryPageButton(root, "library");
+  if (!archivedView) appendLibraryPageButton(root);
   const allWorkouts = Array.isArray(workouts) ? workouts : [];
   const visible = archivedView ? libraryArchived : allWorkouts.filter((workout) => !workout.archived && !workout.date);
   // A deleted entry's card is gone, so its receipt leads the library.

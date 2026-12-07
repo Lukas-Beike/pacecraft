@@ -76,10 +76,6 @@ CLASSIFIER_DOMAINS = DOMAINS - REMOTE_DOMAINS
 REMOTE_INTERVALS_DENIAL = "remote_not_requested"
 REMOTE_GARMIN_DENIAL = "remote_garmin_not_requested"
 REMOTE_WAHOO_DENIAL = "remote_wahoo_not_requested"
-# The providers whose job retry is judged by the job, not as an Intervals.icu write.
-_RETRY_PROVIDERS = frozenset(
-    provider.value for provider in ProviderId if provider is not ProviderId.INTERVALS
-)
 REMOTE_DENIALS = frozenset(
     {REMOTE_INTERVALS_DENIAL, REMOTE_GARMIN_DENIAL, REMOTE_WAHOO_DENIAL}
 )
@@ -126,7 +122,7 @@ MCP_FULL_ACTIONS: dict[str, frozenset[str]] = {
 # tool (#4432); the MCP write path derives each from the stored state.
 MCP_FULL_ILLNESS_ACTIONS: dict[str, frozenset[str]] = {
     **dict.fromkeys(
-        PLAN_CHECKED_TOOLS - {"apply_adaptive_replan", "apply_training_changes"},
+        PLAN_CHECKED_TOOLS - {"apply_adaptive_replan"},
         frozenset({"override"}),
     ),
     "save_checkin": frozenset({"end", "shorten"}),
@@ -144,8 +140,8 @@ _PLAN_SCOPE = "training_plan:"
 # change of a planned unit in a training patch, a library archive, a plan
 # archived by its exact status, and the three delete tools. Every other spelling
 # (a hard plan delete, a template delete, an alias, forget, cleanup, replace)
-# and apply_training_changes, which MCP does not offer, stay denied for every
-# scope, and a new tool or spelling is denied until it is named here.
+# stay denied for every scope, and a new tool or spelling is denied until it is
+# named here.
 MCP_FULL_DELETES: dict[str, frozenset[str]] = {
     "apply_training_patch": frozenset({"delete"}),
     "manage_training_templates": frozenset({"archive"}),
@@ -801,17 +797,6 @@ def _removes_records(tool_name: str, arguments: Mapping[str, Any] | None) -> boo
     )
 
 
-def _applies_equipment_rule(
-    tool_name: str, arguments: Mapping[str, Any] | None
-) -> bool:
-    payload = arguments.get("payload") if isinstance(arguments, Mapping) else None
-    return (
-        tool_name == "set_equipment_rule"
-        and isinstance(payload, Mapping)
-        and _canonical(payload.get("action")) == "apply"
-    )
-
-
 def _payload_action(arguments: Mapping[str, Any] | None) -> str:
     payload = arguments.get("payload") if isinstance(arguments, Mapping) else None
     return _canonical(payload.get("action")) if isinstance(payload, Mapping) else ""
@@ -875,8 +860,6 @@ def call_impact(
     bulk_from = BULK_FROM.get(tool_name)
     if (
         tool_name in WHOLE_PLAN_TOOLS
-        # A rule applied to earlier sessions changes them all at once (#3957).
-        or _applies_equipment_rule(tool_name, arguments)
         # A product clean-up removes many products at once (#3958).
         or (
             tool_name == "manage_nutrition_products"
@@ -1051,11 +1034,9 @@ def _check_provider_job(
     """Ungated tools, except the provider contacts the athlete must start (#3960).
 
     A full resync runs only when the athlete's own text names that provider
-    and asks for it; a connection check only in a turn the athlete started.
+    and asks for it.
     """
     args = arguments if isinstance(arguments, Mapping) else {}
-    if tool_name == "check_provider_connection" and not authority.athlete_started:
-        return GateDecision(False, None, "no_athlete_message")
     if tool_name == "start_provider_refresh" and args.get("full_resync") is True:
         request = args.get("_request")
         target = request.get("target") if isinstance(request, Mapping) else None
@@ -1095,40 +1076,6 @@ def _check_garmin_write(
     state.writes_count += 1
     state.records_count += record_count(tool_name, arguments)
     return GateDecision(True, REMOTE_GARMIN, "ok", state.classifier_used)
-
-
-def _check_job_retry(
-    authority: TurnAuthority,
-    state: TurnGateState,
-    arguments: Mapping[str, Any] | None,
-) -> GateDecision | None:
-    """Judge a Garmin or Wahoo job retry by the retried job; None means Intervals.icu.
-
-    The validated ``_request`` carries the target and write flag the dialogue
-    layer already matched to the job's provider and type. A read refresh changes
-    no athlete record and needs no sync wording, like ``start_provider_refresh``;
-    a plan push needs the athlete to name that provider.
-    """
-    request = arguments.get("_request") if isinstance(arguments, Mapping) else None
-    if not (
-        isinstance(arguments, Mapping)
-        and arguments.get("job_id")
-        and isinstance(request, Mapping)
-    ):
-        return None
-    provider = request.get("target")
-    if not isinstance(provider, str) or provider not in _RETRY_PROVIDERS:
-        return None
-    if request.get("remote_write") is not True:
-        return GateDecision(True, None, "ok", state.classifier_used)
-    domain = f"remote_{provider}"
-    if provider not in authority.provider_requests:
-        return GateDecision(
-            False, domain, f"{domain}_not_requested", state.classifier_used
-        )
-    state.writes_count += 1
-    state.records_count += 1
-    return GateDecision(True, domain, "ok", state.classifier_used)
 
 
 def check_write(
@@ -1236,10 +1183,6 @@ def _check(
         return GateDecision(False, domain, "no_athlete_message", state.classifier_used)
     if domain == REMOTE_GARMIN:
         return _check_garmin_write(tool_name, authority, state, arguments)
-    if tool_name == "resolve_training_sync_conflict":
-        retry = _check_job_retry(authority, state, arguments)
-        if retry is not None:
-            return retry
     remote = domain == REMOTE_INTERVALS or _remote_effect(arguments)
     if remote and not authority.remote_requested:
         return GateDecision(

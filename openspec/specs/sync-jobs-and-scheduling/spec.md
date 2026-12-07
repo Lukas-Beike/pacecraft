@@ -72,7 +72,11 @@ The system SHALL schedule configured startup refreshes in calendar, Garmin, weat
 - **WHEN** a provider already has an active refresh or historical-backfill job
 - **THEN** startup does not duplicate that operation; disabled or unconnected providers are skipped.
 
-Evidence: `backend/sync/scheduler.py:StartupSyncScheduler.schedule`, `backend/sync/provider_table.py:DEFAULT_PROVIDER_DESCRIPTORS`; `tests/test_startup_sync_scheduler.py:test_enqueues_all_provider_jobs_in_contract_order_with_exact_payloads`, `tests/test_wahoo_runtime_acceptance.py:test_connected_account_flows_from_the_scheduler_to_the_status`.
+#### Scenario: Garmin restart within two hours
+- **WHEN** the app starts and the last successful Garmin refresh is less than two hours old
+- **THEN** the Garmin start refresh is queued only when the change check finds a new activity or night; while a rate limit holds the account it is never queued.
+
+Evidence: `backend/sync/scheduler.py:StartupSyncScheduler.schedule`, `backend/sync/provider_table.py:DEFAULT_PROVIDER_DESCRIPTORS`, `backend/sync/garmin_service.py:GarminSyncService.startup_refresh_due`; `tests/test_startup_sync_scheduler.py:test_enqueues_all_provider_jobs_in_contract_order_with_exact_payloads`, `tests/test_wahoo_runtime_acceptance.py:test_connected_account_flows_from_the_scheduler_to_the_status`, `tests/test_sync_garmin_service.py:test_an_app_start_refreshes_garmin_only_when_due`.
 
 ### Requirement: Automatic cadence and eligibility
 The system SHALL wait 300 seconds before each automatic loop pass, schedule eligible providers in weather, calendar, Garmin, Wahoo order, and then attempt the morning Body Battery refresh. Calendar, Wahoo, and Garmin without a Personal API key SHALL use the latest parseable attempt or success marker with a 3600-second due interval. With a key, Garmin SHALL follow its change check. Weather SHALL use forecast cache expiry and retry backoff instead of a daily marker.
@@ -126,7 +130,11 @@ Every provider refresh SHALL write a refresh-history row with its trigger, statu
 - **WHEN** an operation was cancelled, held by a full resync, found the provider busy or was not configured
 - **THEN** its row is `skipped` and neither ends nor extends a failure streak.
 
-Evidence: `backend/sync/retry_hold.py:ProviderRetryHold`, `backend/sync/refresh.py:retry_at`, `backend/sync/refresh.py:finish_refresh_record`, `backend/sync/scheduler.py:DailySyncScheduler._schedule_provider`; `tests/test_provider_retry_hold.py`, `tests/test_sync_refresh.py`, `tests/test_daily_sync_scheduler.py:test_a_held_provider_gets_no_refresh_until_its_retry_is_due`.
+#### Scenario: A retry time has passed
+- **WHEN** the latest non-skipped row is a failed run, or a `partial` run a rate limit cut short, and the retry time it named has passed (a failure without a retry time is never queued this way)
+- **THEN** the scheduler queues the refresh at once, also when the provider's own due check (the Garmin change check) would wait for a change or noon.
+
+Evidence: `backend/sync/retry_hold.py:ProviderRetryHold`, `backend/sync/refresh.py:retry_at`, `backend/sync/refresh.py:finish_refresh_record`, `backend/sync/scheduler.py:DailySyncScheduler._schedule_provider`; `tests/test_provider_retry_hold.py`, `tests/test_sync_refresh.py`, `tests/test_daily_sync_scheduler.py:test_a_held_provider_gets_no_refresh_until_its_retry_is_due`, `tests/test_daily_sync_scheduler.py:test_a_rate_limited_run_whose_wait_is_over_is_queued_without_the_due_check`.
 
 ### Requirement: Provider-specific current refresh windows
 The system SHALL keep automatic provider windows distinct. Garmin SHALL initially cover 84 days, catch up from the oldest required collection coverage in contiguous windows of at most 90 days, and widen the first daily read to at least seven days for late corrections.
@@ -147,7 +155,7 @@ The system SHALL keep automatic provider windows distinct. Garmin SHALL initiall
 - **WHEN** a second Wahoo run starts while one holds the lock
 - **THEN** it returns `already_running`; only a waiting Coach refresh waits, up to 120 seconds, for the lock.
 
-Detailed contract: Garmin's slowly changing metric sources SHALL be reread when due, after a new activity, or when retry state requires it. Wahoo SHALL clamp its stored automatic period, including the all sentinel, to its maximum 90-day window.
+Detailed contract: Garmin's slowly changing metric sources and the reads only the SDK serves (training load, training status, daily status, load balance, readiness, the watch's upload time) SHALL be reread on the first current sync of a local day from 05:00, after a new activity, on the athlete's own refresh (manual or Coach), and for a failed source at its rate-limit step or, after another error, hourly at most three times a day; no other sync and no app start reads them, and none runs while a rate limit holds the account. Wahoo SHALL clamp its stored automatic period, including the all sentinel, to its maximum 90-day window.
 
 Evidence: `backend/sync/garmin.py:GarminPayloadService.automatic_sync_window`, `backend/providers/garmin.py:GarminCollectionOptions`, `backend/sync/wahoo_sync.py:sync_window_days`, `backend/sync/wahoo_sync.py:WahooSyncService.sync`, `backend/providers/wahoo_client.py:WahooClient.list_workouts`; `tests/test_sync_garmin_service.py:test_current_refresh_reads_daily_metrics_only_when_due`, `tests/test_sync_garmin_payload.py:test_sdk_only_source_that_stopped_advancing_does_not_freeze_the_window`, `tests/test_wahoo_sync.py:test_all_sentinel_and_zero_mean_the_descriptor_maximum`, `tests/test_wahoo_client.py`.
 
@@ -264,9 +272,9 @@ The system SHALL walk Garmin history in inclusive chunks of at most 90 days down
 - **WHEN** the canonical backfill worker reaches its `rating_backfill_removal` stage
 - **THEN** it deletes, once per version, the `garmin_rating_backfill_state` key and the `rating_history` cursor, and since version 2 the retired `fit_value_probe` key (#3396), and nothing else; stored jobs of the retired `rating_backfill` type stay as job history and the queue settles a leftover one
 
-Detailed contract: Historical work SHALL yield to non-backfill jobs and active foreground Coach work, and repeated completion SHALL not fork a second continuation chain. Each backfill chain keeps its own cursor (`historical` for activities, `wellness_history` for the Garmin wellness walk, `stream_history` for the FIT stream walk of Garmin and Wahoo).
+Detailed contract: Historical work SHALL yield to non-backfill jobs, and repeated completion SHALL not fork a second continuation chain. Each backfill chain keeps its own cursor (`historical` for activities, `wellness_history` for the Garmin wellness walk, `stream_history` for the FIT stream walk of Garmin and Wahoo).
 
-Evidence:
+Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/providers/garmin_wellness_history.py:collect_wellness_history`
 - `backend/sync/backfill_resume.py:BackfillChainResumer`
 - `backend/sync/executor.py:GarminJobAdapter`
@@ -287,7 +295,6 @@ Evidence:
 - `tests/test_sync_executor.py:test_a_chunk_that_hands_over_to_a_next_chunk_skips_the_hook`
 - `tests/test_sync_executor.py:test_garmin_morning_refresh_is_limited_to_regular_success_or_partial`
 - `tests/test_sync_jobs.py:test_backfill_continuation_keeps_its_cursor_while_a_chunk_runs`
-- `tests/test_sync_jobs.py:test_claim_holds_backfill_while_foreground_work_runs`
 
 ### Requirement: Worker retries and restart recovery
 The system SHALL conditionally claim due queued jobs and increment attempts once, enforce declared job-state transitions, preserve completed items across retry, and classify complete, partial, failed, and skipped item outcomes. Retryable failures SHALL use bounded backoff and at most three attempts. Restart recovery SHALL treat interrupted work as a lost outcome. Explicit resolution SHALL accept only `action=retry` for failed or partial jobs.

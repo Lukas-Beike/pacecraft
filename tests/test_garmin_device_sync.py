@@ -48,7 +48,13 @@ class DeviceSyncTests(unittest.TestCase):
         ):
             with self.subTest(answer=answer):
                 warnings: list[str] = []
-                payload = _collect(_Client(answer), days=0, warnings=warnings)
+                # The time is an SDK read of the day's SDK read (#4765).
+                payload = _collect(
+                    _Client(answer),
+                    days=0,
+                    warnings=warnings,
+                    options=GarminCollectionOptions(),
+                )
                 self.assertEqual(
                     payload["provider_sync"].get("device_synced_at"), expected
                 )
@@ -92,7 +98,9 @@ class StoredDeviceSyncTests(unittest.TestCase):
         )
 
     def sync(self, client: _RangeClient) -> None:
-        payload = self.service.prepare_remote(_collect(client, days=0))
+        payload = self.service.prepare_remote(
+            _collect(client, days=0, options=GarminCollectionOptions())
+        )
         with self.database.unit_of_work() as db:
             GarminSnapshotWriter(self.key_values, lambda: UTC).write(db, payload)
 

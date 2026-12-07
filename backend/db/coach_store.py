@@ -14,6 +14,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 ACTIVE = ("queued", "running")
+OPEN_TURN_ENDED = "Der Coach in der App ist entfernt; dieser offene Zug wurde beendet."
 # Statuses, roles and column lists are written into the statement text; only
 # these values and plain column names pass.
 _STATUSES = frozenset({"queued", "running", "completed"})
@@ -291,6 +292,24 @@ def claim_command(db: Any, client_turn_id: str, now: str) -> bool:
     )
 
 
+def end_open_turns(db: Any, now: str) -> int:
+    """Complete every queued or running in-app turn with a failed receipt (#4404).
+
+    No worker runs them any more, and a turn resumed later would act on stale
+    context. Each keeps its receipt, tracked changes included. MCP turns
+    (``mcp:`` ids) are stored completed and never match.
+    """
+    return db.execute(
+        "UPDATE coach_commands SET status='completed', receipt=json_remove("
+        "json_set(CASE WHEN json_valid(receipt) AND json_type(receipt)='object' "
+        "THEN receipt ELSE '{}' END, '$.status', 'failed', '$.error', ?, "
+        "'$.awaiting_clarification', json('false')), "
+        "'$.pending_tool_calls', '$.openai_reached'), updated_at=? "
+        f"WHERE {_status(ACTIVE)} AND client_turn_id NOT LIKE 'mcp:%'",
+        (OPEN_TURN_ENDED, now),
+    ).rowcount
+
+
 def resume_command(
     db: Any,
     client_turn_id: str,
@@ -437,15 +456,11 @@ def automatic_message_ids(db: Any) -> list[int]:
 
 
 def draft_artifact_refs(db: Any) -> list[Any]:
-    """Drafts whose turn has a local message, with the user message that started it."""
+    """The newest 20 plan drafts, selected by status alone."""
     return db.execute(
         "SELECT a.id, a.status, a.base_revision, a.created_at, "
-        "(SELECT m.id FROM messages m WHERE m.client_turn_id=a.client_turn_id "
-        "AND m.role='user' LIMIT 1) AS source_message_id, "
         "json_extract(a.payload, '$.plan_name') AS name "
         "FROM coach_plan_artifacts a WHERE a.status='draft' "
-        "AND EXISTS (SELECT 1 FROM messages m "
-        "WHERE m.client_turn_id=a.client_turn_id) "
         "ORDER BY a.created_at DESC LIMIT 20"
     ).fetchall()
 

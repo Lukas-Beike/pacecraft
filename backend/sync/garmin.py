@@ -294,11 +294,57 @@ def _keep_daily_read_window(
         provider_sync["daily_read_window"] = kept
 
 
-def _daily_metrics_retry_due(state: dict[str, Any]) -> bool:
+DAILY_METRICS_RETRIES_PER_DAY = 3
+# The day's first current read (and its SDK read) starts at this athlete-local hour,
+# the end of the change check's night.
+DAILY_READ_FROM_HOUR = 5
+
+
+def _daily_metrics_retry_due(state: dict[str, Any], today: date) -> bool:
+    """A failed daily source is read again: at its ladder step after a rate limit,
+    and after any other error hourly at most three times a day, then next morning
+    (#4765)."""
     provider_sync = state.get("provider_sync")
-    return isinstance(provider_sync, dict) and bool(
-        provider_sync.get("daily_metrics_retry")
+    if not isinstance(provider_sync, dict) or not provider_sync.get(
+        "daily_metrics_retry"
+    ):
+        return False
+    return not provider_sync.get("daily_metrics_retry_other") or (
+        _retries_used(provider_sync, today) < DAILY_METRICS_RETRIES_PER_DAY
     )
+
+
+def _retries_used(provider_sync: dict[str, Any], today: date) -> int:
+    attempts = provider_sync.get("daily_metrics_attempts")
+    if isinstance(attempts, dict) and attempts.get("on") == today.isoformat():
+        return int(attempts.get("count") or 0)
+    return 0
+
+
+def _keep_daily_state(
+    provider_sync: dict[str, Any], previous_sync: dict[str, Any], today: date
+) -> None:
+    """A run that skips the daily metrics keeps the day they were last read, the
+    sources still waiting for a retry and the retries used; one that reads them
+    counts the same-day retry it is after another error (#4765)."""
+    if "daily_metrics_on" not in provider_sync:
+        for key in (
+            "daily_metrics_on",
+            "daily_metrics_retry",
+            "daily_metrics_retry_other",
+            "daily_metrics_attempts",
+        ):
+            if previous_sync.get(key):
+                provider_sync[key] = previous_sync[key]
+        return
+    day = today.isoformat()
+    retried = previous_sync.get("daily_metrics_on") == day and previous_sync.get(
+        "daily_metrics_retry_other"
+    )
+    provider_sync["daily_metrics_attempts"] = {
+        "on": day,
+        "count": _retries_used(previous_sync, today) + (1 if retried else 0),
+    }
 
 
 class GarminPayloadService:
@@ -310,11 +356,13 @@ class GarminPayloadService:
         key_value_repository: KeyValueRepository,
         sync_state_repository: SyncStateRepository,
         local_today: Callable[[], date],
+        local_now: Callable[[], datetime] | None = None,
     ) -> None:
         self._database_manager = database_manager
         self._key_value_repository = key_value_repository
         self._sync_state_repository = sync_state_repository
         self._local_today = local_today
+        self._local_now = local_now
 
     def state(self) -> dict[str, Any]:
         """Return the small stored Garmin state: freshness, sync metadata, errors."""
@@ -350,8 +398,20 @@ class GarminPayloadService:
         return self.automatic_sync_window(minimum_days)[0]
 
     def daily_metrics_due(self) -> bool:
-        """Return whether no refresh has read the daily metrics on this local day."""
-        return _daily_metrics_due(self.state(), self._local_today())
+        """Return whether no refresh has read the daily metrics on this local day.
+
+        Not before 05:00 athlete-local time: the night's values (readiness, training
+        status) do not exist yet, and the day's SDK read would run on yesterday's
+        (#4765)."""
+        return self._daily_due(self.state())
+
+    def _daily_due(self, state: dict[str, Any]) -> bool:
+        if (
+            self._local_now is not None
+            and self._local_now().hour < DAILY_READ_FROM_HOUR
+        ):
+            return False
+        return _daily_metrics_due(state, self._local_today())
 
     def weight_refetch_due(self) -> bool:
         """Return whether the one-off 6-month weigh-in re-read is still due (#3718)."""
@@ -383,7 +443,7 @@ class GarminPayloadService:
 
     def daily_metrics_retry_due(self) -> bool:
         """Return whether a daily metric source failed on its last read."""
-        return _daily_metrics_retry_due(self.state())
+        return _daily_metrics_retry_due(self.state(), self._local_today())
 
     def known_activity_ids(self, days: int) -> frozenset[str]:
         """Return the stored Garmin activity IDs of the last ``days`` local days."""
@@ -416,7 +476,7 @@ class GarminPayloadService:
         span; later refreshes read from the last covered day.
         """
         snapshot = self.state()
-        if _daily_metrics_due(snapshot, self._local_today()):
+        if self._daily_due(snapshot):
             minimum_days = max(minimum_days, GARMIN_RECONCILIATION_DAYS)
         freshness = snapshot.get("source_freshness") or {}
         optional = set(freshness) & {"daily_stats", "resting_hr", "training_status"}
@@ -518,10 +578,8 @@ class GarminPayloadService:
         # Runs that skip the daily metrics keep the day they were last read
         # and the sources still waiting for a retry.
         previous_sync = previous.get("provider_sync")
-        if "daily_metrics_on" not in provider_sync and isinstance(previous_sync, dict):
-            for key in ("daily_metrics_on", "daily_metrics_retry"):
-                if previous_sync.get(key):
-                    provider_sync[key] = previous_sync[key]
+        if isinstance(previous_sync, dict):
+            _keep_daily_state(provider_sync, previous_sync, today)
         # A run that did not read the watch's last upload keeps the stored time (#2807).
         if "device_synced_at" not in provider_sync and isinstance(previous_sync, dict):
             provider_sync.update(
@@ -1267,9 +1325,12 @@ class GarminSyncStateService:
         return value if isinstance(value, dict) else {}
 
     def _track_threshold_reads(self, payload: dict[str, Any]) -> None:
-        """Count syncs in a row whose SDK threshold reads failed; a read resets."""
+        """Count syncs in a row whose SDK threshold reads failed; a read resets.
+        A read the rate-limit wait held back made no request: it counts for neither (#4760)."""
         failed = any(
-            isinstance(entry, dict) and entry.get("source") in SDK_THRESHOLD_SOURCES
+            isinstance(entry, dict)
+            and entry.get("source") in SDK_THRESHOLD_SOURCES
+            and not entry.get("skipped")
             for entry in payload.get("errors") or ()
         )
         if failed:
@@ -1400,6 +1461,8 @@ class GarminSyncStateService:
         until = self.rate_limit_until([*paused, *named])
         if until is None and not named:
             return {}
+        # A read the wait held back has no pause of its own: the account's wait counts (#4760).
+        until = until or self.rate_limit_until()
         wait = (
             int((until - self._current_time()).total_seconds())
             if until

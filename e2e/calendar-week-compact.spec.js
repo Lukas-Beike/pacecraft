@@ -42,8 +42,7 @@ test("@responsive compact calendar week shows one week, groups repeats and keeps
   await expect(page.locator(".planned-badge.is-conflict, .planned-badge.is-marker")).toHaveCount(0);
   const conflict = planned.locator("xpath=..").locator(".planned-conflict");
   await expect(conflict).toContainText("Ein Termin an diesem Tag erlaubt kein Training");
-  // #4404: with the in-app Coach off (the fixture's default) the hint keeps its text and moves the unit: it opens the card's day strip.
-  // The Coach-on hint, "Mit Coach besprechen", is checked in coach-handoff.spec.js.
+  // The hint keeps its text and moves the unit: it opens the card's day strip.
   await page.evaluate(() => {
     // A stored local unit carries its version; only such a unit has the day strip.
     for (const entry of state.data.training_calendar) if (entry.conflicts?.length) Object.assign(entry, { local_id: entry.local_id || entry.id, payload_hash: entry.payload_hash || "synthetic-hash" });
@@ -328,7 +327,9 @@ test("@responsive the sport filter hides other sports and their figures, keeps a
     return state.data.training_calendar.filter((item) => plannedEventDate(item) >= start && plannedEventDate(item) <= addDateKey(start, 6)).length;
   }));
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  // The month view filters its marks with the same chips.
+  // The month view filters its marks with the same chips. It shows the month of the shown week, so the
+  // running week comes first: a Monday early in a month has its past days in the month before (#4775).
+  await showCalendarDay(page, days.today);
   await page.locator(".planned-view-switch [data-view='month']").click();
   await waitForOlderSessions(page);
   const month = page.locator(".planned-month");
@@ -505,17 +506,15 @@ test("@responsive a planned run counted in distance shows its total distance", a
   await expect(page.locator(`.planned-day[data-date="${day}"] .planned-session-value`)).toContainText("8,0 km");
 });
 
-// #4129 K-11/K-13, #4221: an opened session has its zone key under its profile, one accent action, one details entry
+// #4129 K-11/K-13, #4221: an opened session has its zone key under its profile, one details entry
 // ("Alle Details", no inline "Details"), no close button and no feedback field; its header closes it.
-test("@responsive an opened session shows its zone key, one accent action and one details entry", async ({ page, request }) => {
+test("@responsive an opened session shows its zone key and one details entry", async ({ page, request }) => {
   await openCalendar(page, request);
   await renderSyntheticCalendar(page);
   const card = page.locator(".planned-day.is-today .planned-entry", { hasText: "Heutige Ausfahrt" }).first();
   await setEntryOpen(card, true);
   await expect(card.locator(".planned-detail-profile + .planned-zone-legend")).toHaveText("Z1Z4");
   const actions = card.locator(".planned-activity-actions").last();
-  // The fixture runs with the in-app Coach off: its hand-over button, the accent action, is hidden then and is
-  // checked in coach-handoff.spec.js.
   await expect(actions.getByRole("button", { name: "Feedback" })).not.toHaveClass(/push-button/);
   await expect(actions.getByRole("button")).toHaveText(["Alle Details", "Feedback"]);
   await expect(card.locator(".planned-activity-more")).toHaveCount(0);

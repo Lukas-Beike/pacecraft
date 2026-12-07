@@ -179,10 +179,6 @@ class ServerSyncTests(ServerTestCase):
                 "resume_interrupted",
                 side_effect=lambda: order.append("sync-recovery"),
             ),
-            patch(
-                "backend.coach.job_store.CoachJobStore.resume_interrupted",
-                side_effect=lambda *_: order.append("coach-recovery"),
-            ),
             patch.object(http_server_module, "CoachHTTPServer", http_server_factory),
             patch.object(
                 sync_worker_runtime.SyncJobWorker,
@@ -191,17 +187,10 @@ class ServerSyncTests(ServerTestCase):
                 autospec=True,
             ),
             patch.object(
-                server.COACH_JOB_WORKER,
-                "start",
-                side_effect=lambda *_: order.append("coach-worker"),
-            ),
-            patch.object(
                 server.CANONICAL_BACKFILL.worker,
                 "start",
                 side_effect=lambda: order.append("canonical-backfill"),
             ),
-            patch.object(server.COACH_JOB_WORKER, "stop") as coach_stop,
-            patch.object(server.COACH_JOB_WORKER, "join") as coach_join,
             patch.object(sync_worker_runtime.SyncJobWorker, "stop") as sync_stop,
             patch.object(sync_worker_runtime.SyncJobWorker, "join") as sync_join,
             patch.object(
@@ -237,7 +226,6 @@ class ServerSyncTests(ServerTestCase):
                 ("capture-close", capture_close),
                 ("daily-join", thread_factory.return_value.join),
                 ("sync-join", sync_join),
-                ("coach-join", coach_join),
                 ("capture-flush", capture_flush),
             ):
                 step.side_effect = lambda *_args, name=name, **_kwargs: shutdown.append(
@@ -256,7 +244,6 @@ class ServerSyncTests(ServerTestCase):
                 "capture-close",
                 "daily-join",
                 "sync-join",
-                "coach-join",
                 "capture-flush",
             ],
         )
@@ -277,10 +264,8 @@ class ServerSyncTests(ServerTestCase):
             [
                 "schema",
                 "sync-recovery",
-                "coach-recovery",
                 "startup-sync",
                 "sync-worker",
-                "coach-worker",
                 "canonical-backfill",
                 # The paced all-time curve build starts once at start-up, so the
                 # first views find their session curves warm (#2783).
@@ -292,8 +277,6 @@ class ServerSyncTests(ServerTestCase):
         thread_factory.return_value.join.assert_called_once_with(timeout=5)
         sync_stop.assert_called_once_with()
         sync_join.assert_called_once_with(timeout=5)
-        coach_stop.assert_called_once_with()
-        coach_join.assert_called_once_with(timeout=5)
 
     def test_persisted_intervals_ingest_jobs_are_retired_unrun(self):
         now = "2026-11-07T10:00:00+00:00"
@@ -538,27 +521,15 @@ class ServerSyncTests(ServerTestCase):
                 "description": "- 20m 60% easy",
             }
         )
-        intent = {
-            "intent": "local_action",
-            "operation": "apply_training_changes",
-            "target_system": "local",
-            "artifact_id": None,
-            "ambiguities": [],
-            "authorization_scope": ["local_plan"],
-        }
-        result = server.COACH_TOOL_DISPATCH.service().execute(
-            "apply_training_changes",
+        result = server.PLANNING_WORKFLOWS.structured_training_change_service().apply(
             {
                 "changes": [
                     {"local_id": planned["id"], "action": "update", "name": "First"},
                     {"local_id": planned["id"], "action": "update", "name": "Second"},
                 ]
             },
-            intent=intent,
-            conversation_id="conversation-dedup",
-            client_turn_id="turn-dedup",
-            session_csrf_hash="",
-            sync_job_ids=[],
+            require_revision=False,
+            authorized_plan_id=None,
         )
         self.assertEqual(result["library_entry_ids"], [planned["id"]])
 
@@ -1178,11 +1149,6 @@ class ServerSyncTests(ServerTestCase):
         self.assertNotIn("Ride 5", context)
         self.assertNotIn("LATEST INTERVALS.ICU SNAPSHOT", context)
         self.assertEqual(context.count('"local_planned_workouts"'), 1)
-        preview = server.COACH_CONTEXT.preview_service().preview()
-        # Activities of a read not vouched complete carry no sync time (#1728).
-        self.assertFalse(preview["snapshot_compacted"])
-        self.assertFalse(preview["snapshot_truncated"])
-        self.assertTrue(preview["projection"]["within_total_budget"])
 
     def test_sync_period_supports_all_available_data_marker(self):
         from backend.sync.windows import split_date_windows
