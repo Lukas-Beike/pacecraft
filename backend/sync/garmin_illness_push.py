@@ -30,14 +30,19 @@ import threading
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, Final
 
 from backend.canonical.vocabulary import ProviderId, RemoteEntityKind, RemoteLinkState
 from backend.db.remote_links import RemoteLink, RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
-from backend.sync.garmin import GARMIN_CAPABILITY_PAUSE_SECONDS
-from backend.sync.garmin_nutrition_push import GARMIN_WRITE_LOCK, refused_write
+from backend.sync.garmin_nutrition_push import (
+    GARMIN_WRITE_LOCK,
+    record_write,
+    refused_write,
+    retry_each,
+    write_paused,
+)
 
 GARMIN: Final = ProviderId.GARMIN.value
 KIND: Final = RemoteEntityKind.LIFESTYLE_ILLNESS
@@ -142,18 +147,15 @@ class GarminIllnessPushService:
                 return 0
             oldest = (self._now().date() - timedelta(days=RETRY_DAYS)).isoformat()
             with self._database_manager.reader() as db:
-                days = [
-                    link.local_id
-                    for link in self._links.list_for_provider(db, GARMIN, KIND)
-                    if link.sync_state is RemoteLinkState.PENDING
-                    and link.local_id >= oldest
-                ][::-1][:RETRY_BATCH]
-            tried = 0
-            for day in days:
-                tried += 1
-                if self.push(day, retry=True) == PENDING and self._paused():
-                    break
-            return tried
+                links = self._links.list_for_provider(db, GARMIN, KIND)
+            days = sorted(
+                (link.local_id for link in links if link.sync_state is RemoteLinkState.PENDING
+                 and link.local_id >= oldest),
+                reverse=True,
+            )[:RETRY_BATCH]  # fmt: skip
+            return retry_each(
+                days, lambda day: self.push(day, retry=True), self._paused
+            )
         except Exception as error:  # noqa: BLE001 - must not fail the refresh job
             _LOGGER.warning(
                 "Garmin illness retry stopped",
@@ -241,31 +243,10 @@ class GarminIllnessPushService:
         )
 
     def _paused(self) -> bool:
-        limited = self._sync_state.last_rate_limit()
-        if limited is not None:
-            if limited.tzinfo is None:
-                limited = limited.replace(tzinfo=UTC)
-            if self._now() - limited < timedelta(
-                seconds=GARMIN_CAPABILITY_PAUSE_SECONDS
-            ):
-                return True
-        return not self._sync_state.capability_allowed(CAPABILITY_SOURCE)
+        return write_paused(self._sync_state, self._now(), CAPABILITY_SOURCE)
 
     def _record(self, error: BaseException | None) -> None:
-        try:
-            if error is None:
-                self._sync_state.record_capability_success(CAPABILITY_SOURCE)
-            else:
-                self._sync_state.record_capability_failure(CAPABILITY_SOURCE, error)
-                _LOGGER.warning(
-                    "Garmin illness push failed",
-                    extra={"event": "garmin_illness_push_failed", "context": {"error_type": type(error).__name__}},
-                )  # fmt: skip
-        except Exception:  # noqa: BLE001 - keep the outcome
-            _LOGGER.warning(
-                "Garmin illness push state not recorded",
-                extra={"event": "garmin_illness_push_state_failed"},
-            )
+        record_write(self._sync_state, CAPABILITY_SOURCE, error, "illness")
 
     def _count(self, outcome: str, retry: bool) -> None:
         with self._database_manager.unit_of_work() as db:
