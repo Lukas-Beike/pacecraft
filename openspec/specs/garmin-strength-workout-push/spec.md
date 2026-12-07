@@ -44,8 +44,8 @@ A strength or run planned unit SHALL reach Garmin only through an explicit `plan
 - **THEN** the step carries `weightValue` 40.0 with the kilogram unit, and units sent in an earlier form show as changed so the athlete can send them again.
 
 #### Scenario: Coach request
-- **WHEN** the Coach sends units after the athlete named Garmin or the watch
-- **THEN** the same job is queued without a card, with the payload hashes stored when the request ran; a call that explicitly removes a workout is queued only after the athlete approves its card (see coach-tool-authority CA5).
+- **WHEN** a Schreibend MCP call sends units or explicitly removes a workout (`push_strength_to_garmin`)
+- **THEN** the same job is queued without a card, with the payload hashes stored when the request ran, within the call's bounds (see coach-tool-authority CA5, CA16); an explicit removal is queued the same way, not on a card (athlete, 2026-12-07, #2342).
 
 #### Scenario: Run unit
 - **WHEN** a future, active run unit with step text is pushed

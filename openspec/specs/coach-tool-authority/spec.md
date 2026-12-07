@@ -613,7 +613,7 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_coach_sync_tools.py:test_garmin_push_needs_the_garmin_target_scope_and_approved_entries`
 
 ### Requirement: CA16 What a remote write binds
-The system SHALL bind every Coach remote write to stored local state before it runs, whether the athlete's named sync runs it without a card or an explicit Garmin removal asks on a card, and SHALL execute only the stored arguments, never the model's selection.
+The system SHALL bind every Coach remote write to stored local state before it runs: a Schreibend sync call runs without a card, explicit Garmin removals included, within its bounds (athlete, 2026-12-07, #2342), and SHALL execute only the stored arguments, never the model's selection.
 
 #### Scenario: Intervals.icu plan sync
 - **WHEN** a plan sync is prepared
