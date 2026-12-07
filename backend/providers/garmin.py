@@ -33,6 +33,7 @@ from backend.providers.garmin_fields import (
     first_present,
     flatten_daily_summary,
 )
+from backend.providers.garmin_morning import has_night
 from backend.providers.garmin_training_mapping import history_element
 from backend.providers.garmin_weight_walk import WALK_DATE_KEYS
 
@@ -66,6 +67,11 @@ TRAINING_HISTORY_SECTIONS: Final = (
 )
 
 
+# ``include_daily_metrics`` value of a run that reads the daily metrics and the SDK-only
+# reads only once its own sleep read shows today's night (#4765).
+AFTER_NIGHT: Final = "after_night"
+
+
 @dataclass(frozen=True)
 class GarminCollectionOptions:
     include_recovery: bool = True
@@ -77,7 +83,8 @@ class GarminCollectionOptions:
     include_historic_metrics: bool | None = None
     # ``False`` skips the slowly changing metrics (``GARMIN_DAILY_METRIC_SOURCES``)
     # unless the run reads an activity outside ``known_activity_ids``.
-    include_daily_metrics: bool = True
+    # ``AFTER_NIGHT``: the day's first read, once this run's sleep shows today's night.
+    include_daily_metrics: bool | str = True
     known_activity_ids: frozenset[str] | None = None
     # Activities whose watch rating is already stored (``activity_ratings``).
     rated_activity_ids: frozenset[str] = frozenset()
@@ -2062,7 +2069,7 @@ def collect_garmin_data(
     )
     # The daily SDK read: the first run of a local day, a new activity, the
     # athlete's own refresh and a retry of a failed source (#4765).
-    read_daily = _daily_read_due(payload, collection_options)
+    read_daily = _daily_read_due(payload, collection_options, today)
     _collect_training_load(
         client,
         windows,
@@ -2172,14 +2179,7 @@ def collect_garmin_data(
     _validate_current_metrics(payload, redact, warn)
     if collection_options.include_current_metrics:
         _record_daily_metrics(
-            payload,
-            provider_sync,
-            today,
-            read_daily,
-            body_battery_idle=(
-                collection_options.include_recovery
-                and collection_options.body_battery_reconcile_days <= 0
-            ),
+            payload, provider_sync, today, read_daily, collection_options
         )
     return payload
 
@@ -2229,13 +2229,18 @@ def _record_daily_metrics(
     provider_sync: dict[str, Any],
     today: date,
     read_daily: bool,
-    body_battery_idle: bool = False,
+    options: GarminCollectionOptions,
 ) -> None:
     """Record the daily metric read; failed sources are read again next run.
 
-    ``body_battery_idle`` marks a run that had no Body Battery reconciliation due:
-    the stored reports and their freshness stay.
+    A run without a Body Battery reconciliation due keeps the stored reports and
+    their freshness. A run that waits for the night (``AFTER_NIGHT``) still counts as
+    the day's reconciliation, and the SDK-only reads stay due until one runs: it
+    stamps ``sdk_read_on`` (#4765).
     """
+    body_battery_idle = (
+        options.include_recovery and options.body_battery_reconcile_days <= 0
+    )
     skipped = (
         [
             source
@@ -2251,8 +2256,11 @@ def _record_daily_metrics(
         # Skipped, not failed: the stored values and their freshness stay.
         provider_sync["skipped_sources"] = skipped
     if not read_daily:
+        if options.include_daily_metrics:
+            provider_sync["daily_metrics_on"] = today.isoformat()
         return
     provider_sync["daily_metrics_on"] = today.isoformat()
+    provider_sync["sdk_read_on"] = today.isoformat()
     failed = {
         error.get("source")
         for error in payload.get("errors") or []
@@ -2270,13 +2278,17 @@ def _record_daily_metrics(
         )
 
 
-def _daily_read_due(payload: dict[str, Any], options: GarminCollectionOptions) -> bool:
-    """Whether the run reads the daily metrics and the SDK-only reads: the day's
-    first read, the athlete's own refresh and a retry (``include_daily_metrics``),
-    or a new activity (#4765)."""
-    return options.include_daily_metrics or _reads_new_activity(
-        payload, options.known_activity_ids
-    )
+def _daily_read_due(
+    payload: dict[str, Any], options: GarminCollectionOptions, today: date
+) -> bool:
+    """Whether the run reads the daily metrics and the SDK-only reads: the athlete's
+    own refresh, a retry or the day's last chance (``include_daily_metrics`` true), a
+    new activity, or the day's first read once this run's sleep shows tonight's night
+    (``AFTER_NIGHT``: readiness and training status exist only then, #4765)."""
+    wanted = options.include_daily_metrics
+    if wanted == AFTER_NIGHT:
+        wanted = has_night(payload.get("sleep"), today)
+    return bool(wanted) or _reads_new_activity(payload, options.known_activity_ids)
 
 
 def _reads_new_activity(
