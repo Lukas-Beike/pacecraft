@@ -208,6 +208,35 @@ class PlanGuardWriteTests(unittest.TestCase):
             [item["code"] for item in written if item["code"] == "complaint_recurring"],
         )
 
+    def test_garmin_exercise_stats_join_the_strength_progress_and_trim_first(
+        self,
+    ) -> None:
+        self.illness = ""
+        self.assertNotIn("garmin_stats", self.guard.brief()["strength_progress"])
+        stats = {
+            "source": "Garmin Connect",
+            "days": 28,
+            "exercises": [{"exercise": "SQUAT", "days": []}, {"exercise": "ROW"}],
+        }
+        self.guard.with_garmin_exercise_stats(lambda: stats)
+        self.assertEqual(stats, self.guard.brief()["strength_progress"]["garmin_stats"])
+        # Over its budget the brief drops them before the executed top sets.
+        brief = {
+            "strength_progress": {
+                "garmin_stats": {"exercises": [{"x": "a" * 300}] * 3},
+                "exercises": [{"y": "b" * 300}],
+            }
+        }
+        fitted = brief_budget.fit_brief(brief, brief_budget.brief_size(brief) - 100)
+        self.assertEqual(
+            len(fitted["strength_progress"]["garmin_stats"]["exercises"]), 2
+        )
+        self.assertEqual(len(fitted["strength_progress"]["exercises"]), 1)
+        self.assertEqual(
+            fitted["omitted"]["counts"],
+            {"strength_progress.garmin_stats.exercises": 1},
+        )
+
     def test_rolled_back_write_publishes_nothing_and_committed_write_does(self) -> None:
         with self.assertRaises(PlanCheckError):
             self.run_tool("replace_training_plan", workouts=[{}])

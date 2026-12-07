@@ -499,6 +499,11 @@ every named number the code fixes. A test fails when it is out of date.
 | `FEEDBACK_CONTENT_FIELDS` | `('notes', 'session_rpe', 'deviation_reason', 'purpose', 'feel')` | `backend/activities/feedback.py` |  |
 | `FEEL_RANGE` | `range(1, 6)` | `backend/activities/feedback.py` | The athlete's feel after a session (#4199), Garmin's scale: 1 very strong, 2 strong, 3 normal, 4 weak, 5 very weak. |
 | `ACTIVITY_FEEDBACK_TEXT_LIMITS` | `{'activity_name': 200, 'activity_date': 40, 'notes': 4000}` | `backend/activities/feedback.py` |  |
+| `RECORD_KIND` | `'activity_sdk_parts'` | `backend/activities/garmin_activity_parts.py` |  |
+| `PAYLOAD_VERSION` | `1` | `backend/activities/garmin_activity_parts.py` | Raw records of this kind have no canonical mapper; the version marks the shape. |
+| `PARTS` | `('time_in_gear', 'stamina_zones', 'connect_iq_fields')` | `backend/activities/garmin_activity_parts.py` | The keys of SDK_PARTS in backend/providers/garmin.py, which collects them. |
+| `RIDE_ONLY` | `frozenset({'time_in_gear'})` | `backend/activities/garmin_activity_parts.py` | Only rides carry gears; the call for any other activity answers an empty list. |
+| `DIAGNOSTIC_RECORDS` | `200` | `backend/activities/garmin_activity_parts.py` | Records the diagnostics read, newest first. |
 | `RECORD_KIND` | `'activity_workouts'` | `backend/activities/garmin_workout_links.py` |  |
 | `PAYLOAD_VERSION` | `1` | `backend/activities/garmin_workout_links.py` | Raw records of this kind have no canonical mapper; the version marks the shape. |
 | `MAX_WORKOUTS` | `3` | `backend/activities/garmin_workout_links.py` | Bounds of what is stored and shown: an activity runs one workout, rarely two. |

@@ -570,6 +570,9 @@ class PlanGuardService:
         self._templates: Callable[[], Mapping[str, Mapping[str, Any]]] | None = None
         self._history = history or BriefHistory()
         self._infection_hint: Callable[[], Mapping[str, Any] | None] = lambda: None
+        self._garmin_exercise_stats: Callable[[], Mapping[str, Any] | None] = lambda: (
+            None
+        )
         self._return_stage: Callable[[], int | None] = lambda: None
         self._profile = profile
         # The stored first threshold as percent of today's run threshold HR (#3915).
@@ -696,6 +699,13 @@ class PlanGuardService:
     ) -> PlanGuardService:
         """Show today's infection hint (M14, #3762) in the brief; no check reads it."""
         self._infection_hint = infection_hint
+        return self
+
+    def with_garmin_exercise_stats(
+        self, stats: Callable[[], Mapping[str, Any] | None]
+    ) -> PlanGuardService:
+        """Show Garmin's strength totals per exercise (#4801) next to the top sets."""
+        self._garmin_exercise_stats = stats
         return self
 
     def _current_return_stage(self) -> int | None:
@@ -838,6 +848,18 @@ class PlanGuardService:
                     "outdated_hr_caps": {
                         "note": run_hr_cap.OUTDATED_CAPS_NOTE,
                         "units": outdated,
+                    },
+                }
+            )
+        # Garmin's strength totals per exercise (#4801) sit beside the executed top sets.
+        garmin_stats = self._garmin_exercise_stats()
+        if garmin_stats:
+            brief = brief_budget.fit_brief(
+                {
+                    **brief,
+                    "strength_progress": {
+                        **brief["strength_progress"],
+                        "garmin_stats": dict(garmin_stats),
                     },
                 }
             )

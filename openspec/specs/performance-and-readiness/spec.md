@@ -556,7 +556,7 @@ Sleep timing variability SHALL read canonical periods without traversing raw pro
 - **THEN** the night is marked `other_timezone`, shows no deviation and is left out of the median, the deviation medians, the earlier-interval count and the status.
 
 ### Requirement: Canonical retained provider performance reads
-Affected history, recovery, nutrition and Coach reads SHALL obtain retained provider status, load balance, tolerance, score details, performance history, Body Battery and resting energy from canonical data. Provider labels, dates and missing-value semantics SHALL survive without a snapshot dependency in these paths. Garmin stress and the subjective ratings are stored but no read path uses them.
+Affected history, recovery, nutrition and Coach reads SHALL obtain retained provider status, load balance, tolerance, score details, performance history, Body Battery and resting energy from canonical data. Provider labels, dates and missing-value semantics SHALL survive without a snapshot dependency in these paths. Garmin stress, the stress level the athlete logged by hand in Garmin Connect (`manual_stress`, #4801) and the subjective ratings are stored but no read path uses them.
 
 #### Scenario: Canonical data without snapshot
 - **WHEN** retained canonical provider data is available and provider views/snapshots are absent

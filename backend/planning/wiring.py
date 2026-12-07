@@ -15,7 +15,7 @@ from backend.athlete.checkins import (
     RECURRING_WINDOW_DAYS,
     recurring_complaints,
 )
-from backend.db import coach_store
+from backend.db import coach_store, garmin_store
 from backend.db.repositories import (
     CompetitionRepository,
     PlanAdjustmentRepository,
@@ -61,6 +61,10 @@ from backend.planning.run_hr_cap import profile_run_caps
 from backend.planning.state_service import StructuredTrainingStateService
 from backend.planning.training_plans import TrainingPlanService
 from backend.providers import calendar as calendar_provider
+from backend.providers.garmin_exercise_stats import SECTION
+from backend.providers.garmin_exercise_stats import (
+    exercise_stats as garmin_exercise_stats,
+)
 from backend.runtime import clock as runtime_clock
 from backend.runtime import events as runtime_events
 
@@ -387,6 +391,12 @@ def build_plan_guard(ctx: AppContext) -> PlanGuardServices:
             ),
         }
 
+    def exercise_stats() -> dict[str, Any] | None:
+        """Garmin's strength totals per exercise of the stored section (#4801)."""
+        with ctx.database().reader() as db:
+            rows = garmin_store.read_sections(db, [SECTION]).get(SECTION)
+        return garmin_exercise_stats(rows, local_date())
+
     def plan_guard_service() -> PlanGuardService:
         # One estimator: the distribution and the load checks split the power
         # and pace bands at the same own LT1 (#4526).
@@ -454,16 +464,23 @@ def build_plan_guard(ctx: AppContext) -> PlanGuardServices:
             )
         )
         # Units come only from the athlete's library templates (#2379).
-        return guard.with_templates(
-            lambda: {
-                str(item["id"]): item
-                for item in ctx.planning.workout_library().list(1000)
-                if not item.get("date")
-            }
-        ).with_infection_hint(
-            infection_hint_reader(
-                ctx.database(), ctx.key_values, lambda: ctx.canonical_read, local_date
+        return (
+            guard.with_templates(
+                lambda: {
+                    str(item["id"]): item
+                    for item in ctx.planning.workout_library().list(1000)
+                    if not item.get("date")
+                }
             )
+            .with_infection_hint(
+                infection_hint_reader(
+                    ctx.database(),
+                    ctx.key_values,
+                    lambda: ctx.canonical_read,
+                    local_date,
+                )
+            )
+            .with_garmin_exercise_stats(exercise_stats)
         )
 
     return PlanGuardServices(

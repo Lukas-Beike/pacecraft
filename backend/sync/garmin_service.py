@@ -454,12 +454,14 @@ class GarminRemoteReader:
         *,
         strength_ids: Collection[str] = (),
         workout_ids: Collection[str] = (),
+        sdk_parts: Mapping[str, Collection[str]] | None = None,
         cancel_event: threading.Event | None = None,
     ) -> Generator[tuple[str, dict[str, Any]]]:
         """Collect the bounded detail sets of several Garmin activities.
 
         Activities in ``strength_ids`` also get their exercise sets, those in
-        ``workout_ids`` the workouts they ran (#4797).
+        ``workout_ids`` the workouts they ran (#4797), and each key of ``sdk_parts``
+        its raw SDK-only parts (#4801).
 
         One client is authenticated for the whole batch, and the Garmin tokens are
         persisted when the generator finishes or is closed early. A payload gets
@@ -498,6 +500,7 @@ class GarminRemoteReader:
                     capability_success=self._state_service.record_capability_success,
                     exercise_sets=provider_activity_id in strength_ids,
                     workouts=provider_activity_id in workout_ids,
+                    sdk_parts=(sdk_parts or {}).get(provider_activity_id, ()),
                 )
                 if rate_limit_hits:
                     detail["rate_limited"] = True
@@ -512,6 +515,7 @@ class GarminRemoteReader:
         *,
         strength: bool = False,
         workouts: bool = False,
+        sdk_parts: Collection[str] = (),
         cancel_event: threading.Event | None = None,
     ) -> dict[str, Any]:
         """Collect the bounded detail sets of one Garmin activity."""
@@ -519,6 +523,7 @@ class GarminRemoteReader:
             [provider_activity_id],
             strength_ids=(provider_activity_id,) if strength else (),
             workout_ids=(provider_activity_id,) if workouts else (),
+            sdk_parts={provider_activity_id: sdk_parts},
             cancel_event=cancel_event,
         )
         try:
