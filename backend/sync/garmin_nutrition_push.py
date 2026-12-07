@@ -400,21 +400,26 @@ class GarminNutritionPushService:
         if found is None and known.sending == ACCEPTED + target:
             raise _Unlinked  # Garmin has it: search again later, never send it twice
         if found is None:
-            known.sending = target
-            self._store(
-                entry_id, known
-            )  # before the add, so it is never repeated blind
-            response = sdk.quick_add_food(
-                wanted.day,
-                _meal_id(sdk.get_nutrition_daily_meals(wanted.day), wanted),
-                wanted.kcal,
-                name=wanted.name or None,
-                carbs=wanted.carbs,
-                protein=wanted.protein,
-                fat=wanted.fat,
-                meal_time=wanted.time,
-            )
+            meal_id = _meal_id(sdk.get_nutrition_daily_meals(wanted.day), wanted)
+            # From here on the add may land, also when its answer is lost or the
+            # process stops: it is only searched for until Garmin refused it.
             known.sending = ACCEPTED + target
+            self._store(entry_id, known)
+            try:
+                response = sdk.quick_add_food(
+                    wanted.day,
+                    meal_id,
+                    wanted.kcal,
+                    name=wanted.name or None,
+                    carbs=wanted.carbs,
+                    protein=wanted.protein,
+                    fat=wanted.fat,
+                    meal_time=wanted.time,
+                )
+            except Exception as error:
+                if _refused(error):
+                    known.sending = None  # nothing landed: the next try sends it
+                raise
             found = _log_id(response) or _find(sdk, wanted, taken)
         if found is None:
             raise _Unlinked
@@ -522,6 +527,13 @@ def _meal_id(meals: Any, wanted: QuickAdd) -> int:
     if not rows:
         raise ValueError("Garmin has no meals for the day")
     return int(rows[0]["mealId"])
+
+
+def _refused(error: BaseException) -> bool:
+    """Whether Garmin surely did not apply a write: a 4xx answer, as the library
+    itself tells a refusal from a write that may have landed."""
+    status = getattr(getattr(error, "response", None), "status_code", None)
+    return isinstance(status, int) and 400 <= status < 500
 
 
 def _log_id(response: Any) -> str | None:

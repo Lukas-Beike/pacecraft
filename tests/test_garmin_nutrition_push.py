@@ -286,11 +286,24 @@ class GarminNutritionPushTests(unittest.TestCase):
         entry = self.log()
         self.sdk.fail_after_add = None
         self.push.retry_pending()
-        # Three candidates share name, time and kcal: none is linked.
+        # Three candidates share name, time and kcal: none is linked, and the
+        # add whose answer was lost is never sent again (Gitar).
         self.assertIsNone(self.link(entry["id"]).remote_id)
+        self.assertEqual([call[0] for call in self.sdk.writes()], ["add"])
         self.diary.delete_meal(entry["id"])
-        self.assertNotIn("delete", [call[0] for call in self.sdk.writes()])
+        self.assertEqual([call[0] for call in self.sdk.writes()], ["add"])
         self.assertIn(own, self.sdk.days[DAY])
+
+    def test_a_refused_add_is_sent_again(self):
+        error = Exception("bad request")
+        error.response = SimpleNamespace(status_code=400)  # type: ignore[attr-defined]
+        self.sdk.fail = error
+        entry = self.log()
+        self.assertIsNone(self.link(entry["id"]).remote_external_id)
+        self.sdk.fail = None
+        self.push.retry_pending()
+        self.assertEqual([call[0] for call in self.sdk.writes()], ["add", "add"])
+        self.assertEqual(self.link(entry["id"]).sync_state, RemoteLinkState.SYNCED)
 
     def test_the_refresh_job_retries_the_pending_meals(self):
         jobs = SimpleNamespace(execute=lambda job, payload, reason: {"status": "ok"})
