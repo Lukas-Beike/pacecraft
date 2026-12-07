@@ -531,9 +531,10 @@ def _meal_id(meals: Any, wanted: QuickAdd) -> int:
 
 def _refused(error: BaseException) -> bool:
     """Whether Garmin surely did not apply a write: a 4xx answer, as the library
-    itself tells a refusal from a write that may have landed."""
+    itself tells a refusal from a write that may have landed, except a 408
+    timeout, which may still be applied."""
     status = getattr(getattr(error, "response", None), "status_code", None)
-    return isinstance(status, int) and 400 <= status < 500
+    return isinstance(status, int) and 400 <= status < 500 and status != 408
 
 
 def _log_id(response: Any) -> str | None:

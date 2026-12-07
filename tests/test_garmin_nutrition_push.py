@@ -304,6 +304,14 @@ class GarminNutritionPushTests(unittest.TestCase):
         self.push.retry_pending()
         self.assertEqual([call[0] for call in self.sdk.writes()], ["add", "add"])
         self.assertEqual(self.link(entry["id"]).sync_state, RemoteLinkState.SYNCED)
+        # A 408 may still be applied: only searched for, never sent again.
+        error.response = SimpleNamespace(status_code=408)  # type: ignore[attr-defined]
+        self.sdk.fail = error
+        self.sdk.answer_log_id = False
+        second = self.log(description="Reis")
+        self.assertTrue(
+            self.link(second["id"]).remote_external_id.startswith("accepted:")
+        )
 
     def test_the_refresh_job_retries_the_pending_meals(self):
         jobs = SimpleNamespace(execute=lambda job, payload, reason: {"status": "ok"})
