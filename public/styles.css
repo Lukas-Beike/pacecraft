@@ -936,7 +936,10 @@ output.planned-move-status { display: block; }
   .planned-calendar > :is(.planned-week, .planned-month) { grid-column: 1; }
   .planned-calendar:not(.has-detail, :has(> .planned-month)) .week-review-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .planned-calendar > .planned-month { align-self: start; }
+  /* A sticky box moves within the whole grid, not its own rows: the week spans the row of the check card under the month, or it would slide over that card. */
   .planned-calendar > .planned-month ~ .planned-week { position: sticky; top: 24px; grid-column: 2; align-self: start; margin-left: 24px; }
+  .planned-calendar:has(> .planned-month ~ .planned-replan) > .planned-month ~ .planned-week { grid-row: span 2; }
+  .planned-calendar > .planned-month ~ .planned-replan { grid-column: 1; align-self: end; }
   .planned-calendar > .planned-month ~ .planned-week .planned-week-step, .planned-calendar > .planned-month ~ .planned-week .planned-detail-head { display: none; }
   /* In the month view the open card's body stays inside its card. */
   .planned-calendar > .planned-month ~ .planned-week .planned-entry[open] > .planned-entry-details { position: static; padding: 14px 6px 6px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: var(--transparent); box-shadow: none; }
