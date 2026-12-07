@@ -108,6 +108,7 @@ RUNNING: Final = "running"
 _RUNNING: Counter[str] = Counter()
 _OUTCOMES: dict[str, str] = {}
 _OUTCOMES_KEPT: Final = 60
+PENDING_SHOWN: Final = 100
 _RUNNING_LOCK = threading.Lock()
 
 
@@ -140,7 +141,13 @@ def push_state(db: Any, today: date) -> dict[str, Any]:
             or str(entry["meal_date"]) >= oldest
         )
     )
-    return {"running": running, "outcomes": outcomes, "pending": pending}
+    # Removed meals wait without a date while Garmin cannot be written: the
+    # status names at most ``PENDING_SHOWN`` (Gitar).
+    return {
+        "running": running,
+        "outcomes": outcomes,
+        "pending": pending[:PENDING_SHOWN],
+    }
 
 
 @dataclass(frozen=True, slots=True)

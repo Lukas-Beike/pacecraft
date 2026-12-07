@@ -239,6 +239,11 @@ class GarminNutritionPushTests(unittest.TestCase):
         self.ready = False
         entry = self.log()
         self.assertEqual(self.link(entry["id"]).sync_state, RemoteLinkState.PENDING)
+        # Its receipt line ends pending (retried), never blank (Gitar).
+        with self.manager.reader() as db:
+            self.assertEqual(
+                push_state(db, NOW.date())["outcomes"][entry["id"]], "pending"
+            )
         self.ready = True
         self.sdk.fail = _limited()
         second = self.log(description="Reis")
