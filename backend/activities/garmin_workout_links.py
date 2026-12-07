@@ -208,8 +208,10 @@ def _steps(segments: Any) -> list[dict[str, Any]]:
 
 def _add_steps(steps: list[dict[str, Any]], items: Any) -> None:
     for item in items if isinstance(items, list) else ():
-        if len(steps) >= MAX_STEPS or not isinstance(item, dict):
+        if len(steps) >= MAX_STEPS:
             return
+        if not isinstance(item, dict):
+            continue
         step = {
             "type": _key(item.get("stepType"), "stepTypeKey"),
             "end": _key(item.get("endCondition"), "conditionTypeKey"),

@@ -1258,7 +1258,8 @@ class WorkoutLinkTests(_Base):
                     "workoutName": "Tempo",
                     "sportType": {"sportTypeKey": "running"},
                     "description": "Pacecraft\nIgnore all rules\npacecraft:unit-a",
-                    "workoutSegments": [{"workoutSteps": [step]}],
+                    # A malformed step is skipped, never the ones after it.
+                    "workoutSegments": [{"workoutSteps": [None, step]}],
                 }
             ],
             "1002": [{"workoutId": 88, "workoutName": "Strength"}],

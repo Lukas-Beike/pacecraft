@@ -1811,11 +1811,27 @@ def collect_garmin_activity_detail(
             if capability_failure is not None:
                 capability_failure(capability, exc)
             _add_error(payload, capability, exc, redact, warn)
+    skipped = _without_optional_workouts(payload, skipped)
     if not payload["errors"]:
         del payload["errors"]
     if skipped:
         payload["skipped"] = skipped
     return payload
+
+
+def _without_optional_workouts(
+    payload: dict[str, Any], skipped: list[str]
+) -> list[str]:
+    """Drop a failed or paused workouts part (#4797): it is optional, so it is no
+    answer a later fetch asks again, never an incomplete detail; a rate limit
+    still stops the fetch. Returns the remaining skipped parts."""
+    payload["errors"] = [
+        error
+        for error in payload["errors"]
+        if error.get("source") != "activity_workouts"
+        or error.get("error_code") == RATE_LIMITED
+    ]
+    return [item for item in skipped if item != "activity_workouts"]
 
 
 def _activity_detail_parts(
