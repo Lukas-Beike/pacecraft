@@ -2218,7 +2218,7 @@ function bodyFatReceipt(day, folds, done) {
 // A push's target key is its provider's name in lower case.
 const bodyPushName = (key) => key[0].toUpperCase() + key.slice(1);
 const BODY_PUSH_FOLLOW_MS = 120_000;
-const GARMIN_PUSH_STATES = { running: "running", pending: "failed", needs_weight: "needs_weight", sent: "done", removed: "done", unchanged: "done" };
+const GARMIN_PUSH_STATES = { running: "running", pending: "failed", needs_weight: "needs_weight", sent: "done", removed: "done", unchanged: "done", restored: "done", unsupported: "unsupported" };
 // How a finished Wahoo push ended (its diagnostics enum); a final refusal is not retried.
 const WAHOO_PUSH_STATES = { sent: "done", unchanged: "done", scope_missing: "scope", http_4xx: "refused" };
 let bodyPushFollows = [];
@@ -2239,31 +2239,39 @@ function bodyPushText(targets, done) {
     saved.length ? `✓ In ${names(saved)} ${verb}` : "",
     ...keys.filter((key) => targets[key] === "failed").map((key) => `${bodyPushName(key)}-Sync fehlgeschlagen – wird erneut versucht.`),
     targets.garmin === "needs_weight" ? "Garmin braucht ein Gewicht am selben Tag." : "",
+    targets.garmin === "unsupported" ? "Garmin bietet keine Schlafzeiten an – nichts gesendet." : "",
     targets.wahoo === "refused" ? "Wahoo-Sync fehlgeschlagen." : "",
     targets.wahoo === "scope" ? "Wahoo: Berechtigung fehlt – Wahoo neu verbinden." : "",
   ].filter(Boolean).join(" · ");
 }
 
-const bodyPushFailed = (targets) => Object.values(targets).some((value) => !["running", "done"].includes(value));
+const bodyPushFailed = (targets) => Object.values(targets).some((value) => !["running", "done", "unsupported"].includes(value));
 
-function renderBodyPushLine(line, targets, done) {
+function renderBodyPushLine(line, targets, done, note = "") {
   const running = Object.values(targets).includes("running");
   line.classList.toggle("is-loading", running);
-  line.replaceChildren(...(running ? [h("span", { className: "button-spinner", "aria-hidden": "true" })] : []), bodyPushText(targets, done));
+  line.replaceChildren(...(running ? [h("span", { className: "button-spinner", "aria-hidden": "true" })] : []), [bodyPushText(targets, done), note].filter(Boolean).join(" · "));
 }
 
 // One followed receipt against a sync status asked for after its save: a push that stopped running
 // takes its day's outcome (after a restart: still pending is failed, else done).
 function settleBodyPush(follow, pushes) {
-  // A diary meal's push is followed by its entry id in the meals' Garmin state (#4802).
+  // A diary meal (by entry id) or the sleep times (`profile`) follow their own Garmin state (#4802).
   const { wahoo = {} } = pushes;
-  const garmin = (follow.meal ? pushes.garmin_meals : pushes.garmin) || {};
+  const garmin = (follow.meal ? pushes.garmin_meals : pushes[follow.source || "garmin"]) || {};
   if (follow.targets.garmin === "running" && !garmin.running?.includes(follow.day)) {
     const outcome = garmin.outcomes?.[follow.day] ?? (garmin.pending?.includes(follow.day) ? "pending" : "sent");
     follow.targets.garmin = GARMIN_PUSH_STATES[outcome];
     if (!follow.targets.garmin) delete follow.targets.garmin;
+    follow.note = keptDaysNote(garmin.kept_days, follow.targets.garmin);
   }
   if (follow.targets.wahoo === "running" && !wahoo.running) follow.targets.wahoo = WAHOO_PUSH_STATES[wahoo.outcome] || (wahoo.pending ? "failed" : "done");
+}
+
+// Days the athlete set differently in Garmin keep their sleep times (#4802); "" otherwise.
+function keptDaysNote(days, state) {
+  if (!(days > 0) || state !== "done") return "";
+  return `${days} ${days === 1 ? "Tag behält" : "Tage behalten"} eigene Zeiten`;
 }
 
 // The sync poll's body pushes. A followed receipt ends done or failed; after two minutes its line
@@ -2283,9 +2291,9 @@ function followBodyPush(pushes, requestedAt = Date.now()) {
     const failed = bodyPushFailed(follow.targets);
     // A meal's line replaced by a later receipt (an undo) ends silently.
     if (!shown && follow.inline) return false;
-    if (!shown) toast(bodyPushText(follow.targets, follow.done), failed);
+    if (!shown) toast([bodyPushText(follow.targets, follow.done), follow.note].filter(Boolean).join(" · "), failed);
     else {
-      renderBodyPushLine(follow.line, follow.targets, follow.done);
+      renderBodyPushLine(follow.line, follow.targets, follow.done, follow.note);
       if (failed && !follow.inline) toastNode.classList.add("error");
     }
     return false;
@@ -2321,7 +2329,7 @@ function showBodyReceipt(receipt, day) {
     node?.append(line);
     if (Object.values(targets).includes("running")) {
       const since = Date.now();
-      bodyPushFollows.push({ day, targets, done: receipt.done, line, since, until: since + BODY_PUSH_FOLLOW_MS });
+      bodyPushFollows.push({ day, source: receipt.source, targets, done: receipt.done, line, since, until: since + BODY_PUSH_FOLLOW_MS });
       scheduleSyncPoll(SYNC_POLL_ACTIVE_MS);
     }
   }

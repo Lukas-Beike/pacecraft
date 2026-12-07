@@ -269,6 +269,7 @@ class Harness:
                 body_push_service=lambda: service("garmin.body"),
                 nutrition_push_service=lambda: service("garmin.nutrition"),
                 illness_push_service=lambda: service("garmin.illness"),
+                sleep_push_service=lambda: service("garmin.sleep"),
                 wellness_history_service=lambda: service("garmin.wellness"),
                 stream_backfill_service=lambda: service("garmin.streams"),
             ),

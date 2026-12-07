@@ -2321,7 +2321,9 @@ characters. Fields: `name`, `goals`, `sports`, `training_background`,
 (50 to 250), `sex`
 (`male`, `female` or empty), `birth_year` (a whole year, 1920 to 2010),
 `coaching_style`, `timezone` (IANA name), `weather_location`,
-`sleep_target_hours` (4 to 12), `fueling_tolerance`, `energy_goal`
+`sleep_target_hours` (4 to 12), `planned_bedtime` (`HH:MM` or empty;
+with the sleep target it sets Garmin's sleep times, #4802; the answer
+then names `remote_garmin_sleep`), `fueling_tolerance`, `energy_goal`
 (`lose`, `hold`, `build` or empty) with `energy_goal_kcal` (whole kcal per
 day, 0 to 1500, required for `lose` and `build`, empty for `hold`),
 `learned_everyday_checked` (`YYYY-MM-DD` the athlete took the learned
@@ -2654,7 +2656,9 @@ Response: 200 with `status`, `phase`, `progress` (0 to 100),
 `body_push`: `garmin` (`running` and `pending` ISO days, `outcomes` per
 day) and `wahoo` (`running`, `pending`, last `outcome`) of the body
 value pushes, and `garmin_meals` (`running` and `pending` diary entry
-ids, `outcomes` per entry) of the diary meals' Garmin pushes (#4802).
+ids, `outcomes` per entry) of the diary meals' Garmin pushes, and
+`garmin_sleep` (the same keyed `profile`, plus `kept_days`) of Garmin's
+sleep times from the planned bedtime (#4802).
 
 Errors: none beyond the common ones.
 

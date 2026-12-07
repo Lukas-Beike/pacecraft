@@ -192,6 +192,8 @@
             <label>Geschlecht<select name="sex"><option value="">Keine Angabe (männlich angenommen)</option><option value="male">Männlich</option><option value="female">Weiblich</option></select></label>
             <label>Geburtsjahr<input name="birth_year" type="number" min="1920" max="2010" step="1" inputmode="numeric"></label>
             <label>Persönliches Schlafziel (Stunden)<input name="sleep_target_hours" type="number" min="4" max="12" step="0.25" placeholder="Optional, zum Beispiel 8"></label>
+            <label>Geplante Schlafenszeit<input name="planned_bedtime" type="time" step="60"></label>
+            <label id="plannedWakeField" hidden>Aufstehen (berechnet)<input id="plannedWakeTime" type="time" disabled></label>
             </div>
             <label>Coaching-Stil<input name="coaching_style" placeholder="Unterstützend, direkt und evidenzbasiert"></label>
             <fieldset class="profile-subsection"><legend>Standort</legend>

@@ -351,6 +351,10 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     "garmin_illness_push": re.compile(
         r"status|sent|cleared|not_tracked|failed|retried|logged_days|pending_days"
     ),
+    # Garmin's sleep times from the planned bedtime, counts only (#4802).
+    "garmin_sleep_push": re.compile(
+        r"status|sent|restored|unsupported|failed|retried|pending"
+    ),
     # Key paths of the sleep answers that match skin or temp, no values (#4017).
     "garmin_sleep_temperature_keys": re.compile(
         r"collectors\.(get_sleep_data|get_sleep_daily|stored)\.[A-Za-z0-9_.]+"

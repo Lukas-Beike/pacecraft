@@ -592,6 +592,12 @@ APP.garmin = GARMIN_ASSEMBLY
 ATHLETE_DATA.checkin_hooks.append(
     lambda db, day, push: GARMIN_ASSEMBLY.illness_push_service().changed(db, day, push)
 )
+# The planned bedtime sets Garmin's sleep times (#4802).
+ATHLETE_DATA.sleep_hooks.append(
+    lambda db, before, after, push: GARMIN_ASSEMBLY.sleep_push_service().changed(
+        db, before, after, push
+    )
+)
 
 
 SYNC_JOB_QUEUE = build_sync_job_queue(

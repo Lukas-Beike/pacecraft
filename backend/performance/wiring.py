@@ -27,7 +27,7 @@ from backend.athlete.checkins import CheckinService
 from backend.athlete.equipment import EquipmentService
 from backend.athlete.equipment_history import equipment_history_records
 from backend.athlete.first_threshold_store import FirstThresholdStore
-from backend.athlete.profile import ProfileService
+from backend.athlete.profile import ProfileService, SleepHook
 from backend.athlete.skinfolds import SkinfoldService
 from backend.athlete.threshold_change import ThresholdChange, threshold_span
 from backend.athlete.zones import ZoneConfigurationService
@@ -237,6 +237,9 @@ class AthleteDataServices:
     # Told each check-in day change in its transaction (db, ISO day, push); the
     # composition root adds the Garmin illness log (#4802).
     checkin_hooks: list[Callable[[Any, str, bool], None]]
+    # Told each profile change in its transaction; the composition root adds
+    # Garmin's sleep times (#4802).
+    sleep_hooks: list[SleepHook]
     first_threshold: Callable[[], FirstThresholdService]
     # The local LT2 estimates read the session curves of the performance services.
     second_threshold: Callable[
@@ -302,6 +305,8 @@ def build_athlete_data(
     # Told each check-in day change in its transaction; the composition root adds
     # the Garmin illness log once the context exists (#4802).
     checkin_hooks: list[Callable[[Any, str, bool], None]] = []
+    # Told each profile change in its transaction: Garmin's sleep times (#4802).
+    sleep_hooks: list[SleepHook] = []
 
     def checkin_changed(db: Any, day: str, push: bool) -> None:
         for hook in checkin_hooks:
@@ -343,6 +348,7 @@ def build_athlete_data(
             run_lthr_on=lambda day: run_lthr().on(day),
             first_thresholds=first_thresholds,
             threshold_change=threshold_change,
+            sleep_hooks=sleep_hooks,
         )
 
     def threshold_change() -> ThresholdChange:
@@ -480,6 +486,7 @@ def build_athlete_data(
         profile=profile,
         profile_for=profile_for,
         checkin_hooks=checkin_hooks,
+        sleep_hooks=sleep_hooks,
         first_thresholds=first_thresholds,
         threshold_change=threshold_change,
         skinfolds=lambda on_change=None: SkinfoldService(

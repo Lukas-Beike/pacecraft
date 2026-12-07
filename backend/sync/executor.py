@@ -546,14 +546,16 @@ class GarminJobAdapter:
         body_push: GarminBodyPushOwner | None = None,
         nutrition_push: GarminBodyPushOwner | None = None,
         illness_push: GarminBodyPushOwner | None = None,
+        sleep_push: GarminBodyPushOwner | None = None,
     ) -> None:
         self._jobs = jobs
         self._plan_push = plan_push
         # The pending named Garmin writes a refresh retries: the body (#3403),
-        # the diary meals with their one-time backfill and the illness (#4802).
+        # the diary meals with their one-time backfill, the illness and the
+        # sleep times (#4802).
         self._write_retries = tuple(
             owner
-            for owner in (body_push, nutrition_push, illness_push)
+            for owner in (body_push, nutrition_push, illness_push, sleep_push)
             if owner is not None
         )
 

@@ -637,6 +637,8 @@ class RemoteEntityKind(StrEnum):
     NUTRITION_ENTRY = "nutrition_entry"
     # One day's check-in illness logged in Garmin's lifestyle log (#4802).
     LIFESTYLE_ILLNESS = "lifestyle_illness"
+    # The planned bedtime's sleep times in Garmin's user settings (#4802).
+    SLEEP_SCHEDULE = "sleep_schedule"
 
 
 class RemoteLinkState(StrEnum):

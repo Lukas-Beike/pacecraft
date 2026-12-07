@@ -141,10 +141,34 @@ function profileSleepTarget(hours) {
   return Number(hours) > 0 && text ? `Schlafziel ${text}` : "";
 }
 
+// The computed wake time (HH:MM): the planned bedtime plus the sleep target, "" without both (#4802).
+function profileWakeTime(bedtime, hours) {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(bedtime || ""));
+  const target = Number(hours);
+  if (!match || !(target > 0)) return "";
+  const minutes = (Number(match[1]) * 60 + Number(match[2]) + Math.round(target * 60)) % 1440;
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
+// "Schlaf 22:30–06:30" with a planned bedtime, else the sleep target alone (athlete decision B, #4802).
+function profileSleepLine(profile) {
+  const wake = profileWakeTime(profile.planned_bedtime, profile.sleep_target_hours);
+  return wake ? `Schlaf ${profile.planned_bedtime}–${wake}` : profileSleepTarget(profile.sleep_target_hours);
+}
+
+// The read-only "Aufstehen (berechnet)" follows the form; hidden without a bedtime.
+function renderPlannedWake(form) {
+  const wake = profileWakeTime(form.elements.planned_bedtime?.value, form.elements.sleep_target_hours?.value);
+  const field = document.getElementById("plannedWakeField");
+  if (!field) return;
+  field.hidden = !wake;
+  document.getElementById("plannedWakeTime").value = wake;
+}
+
 // One line per profile section: what the athlete finds inside before opening it.
 function profileSummaries(profile) {
   const lines = {
-    profileSummary: [profile.name, profileSportsLabel(profile.sports), profile.timezone, profile.weather_location, profileSleepTarget(profile.sleep_target_hours), profileGoalsLine(profile.coaching_style)],
+    profileSummary: [profile.name, profileSportsLabel(profile.sports), profile.timezone, profile.weather_location, profileSleepLine(profile), profileGoalsLine(profile.coaching_style)],
     profileGoalsSummary: [profile.typical_weekly_volume, profileGoalsLine(profile.goals)],
     profileTrainingSummary: [PROFILE_TRAINING_MODEL_LABELS[profile.training_model], profilePreferencesLine(profile)],
   };
@@ -170,6 +194,7 @@ function renderProfile(profile) {
   for (const [key, value] of Object.entries(profile)) populateProfileField(form, key, value);
   if (form.elements.coaching_style?.value === "Supportive, direct, and evidence-aware") form.elements.coaching_style.value = "Unterstützend, direkt und evidenzbasiert";
   state.profileBaseline = profileFormValues(form);
+  renderPlannedWake(form);
   renderProfileSummary(profile);
   renderProfileEquipmentNote(profile.equipment);
 }

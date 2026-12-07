@@ -129,6 +129,7 @@ PROFILE_FIELDS = {
     "birth_year",
     "performance_notes",
     "sleep_target_hours",
+    "planned_bedtime",
     "fueling_tolerance",
     "energy_goal",
     "energy_goal_kcal",
@@ -516,6 +517,8 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
         ("learned_everyday_checked",),
         # #3915: the first threshold in bpm.
         ("first_threshold_hr",),
+        # #4802: the planned bedtime for Garmin's sleep times.
+        ("planned_bedtime",),
     ),
     # #4590: the tags of a planned unit.
     "planned_unit": (("starts_at_local",), FOCUS_KEYS, (TEMPLATE_ID,), (TAGS,)),

@@ -6,6 +6,7 @@ from backend.athlete.profile import (
     DEFAULT_PROFILE,
     DEFAULT_TIMEZONE,
     normalize_profile,
+    planned_wake_time,
     timezone_name,
 )
 from backend.errors import AppError
@@ -64,6 +65,7 @@ class AthleteProfileTests(unittest.TestCase):
                 "timezone": os.environ.get("TZ", DEFAULT_TIMEZONE),
                 "weather_location": "",
                 "sleep_target_hours": "",
+                "planned_bedtime": "",
                 "fueling_tolerance": "",
                 "energy_goal": "",
                 "energy_goal_kcal": "",
@@ -282,6 +284,27 @@ class AthleteProfileTests(unittest.TestCase):
                 )
                 with self.assertRaises(AppError):
                     normalize_profile({"birth_year": value}, validate_timezone=True)
+
+    def test_planned_bedtime_is_hh_mm_and_gives_the_wake_time(self):
+        # #4802: Garmin's sleep times follow the bedtime and the sleep target.
+        saved = normalize_profile({"planned_bedtime": "7:05"}, validate_timezone=True)
+        self.assertEqual(saved["planned_bedtime"], "07:05")
+        for value in ("24:00", "22.30", "spät"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    normalize_profile({"planned_bedtime": value})["planned_bedtime"], ""
+                )
+                with self.assertRaises(AppError):
+                    normalize_profile(
+                        {"planned_bedtime": value}, validate_timezone=True
+                    )
+        both = {"planned_bedtime": "22:30", "sleep_target_hours": "8"}
+        self.assertEqual(planned_wake_time(both), "06:30")
+        self.assertEqual(
+            planned_wake_time({**both, "sleep_target_hours": "7.75"}), "06:15"
+        )
+        self.assertIsNone(planned_wake_time({"planned_bedtime": "22:30"}))
+        self.assertIsNone(planned_wake_time({"sleep_target_hours": "8"}))
 
     def test_normalize_profile_does_not_mutate_input(self):
         value = {"name": "  Ada  ", "timezone": "UTC", "unknown": ["keep"]}
