@@ -61,6 +61,14 @@ def _steps(brief: dict[str, Any]) -> list[tuple[str, Any]]:
             ),
         ),
         (
+            "strength_progress.garmin_stats.exercises",
+            lambda: _trim_list(
+                (brief.get("strength_progress") or {}).get("garmin_stats"),
+                "exercises",
+                oldest=False,
+            ),
+        ),
+        (
             "strength_progress.exercises",
             lambda: _trim_list(
                 brief.get("strength_progress"), "exercises", oldest=False

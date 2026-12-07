@@ -94,6 +94,9 @@ SUMMARY_KEY_FIELDS = (
     r"keys\.[a-z]+\.[A-Za-z0-9_.]+",
     r"families\.[a-z0-9_]+\.(stored|empty_days|failed|skipped)",
     r"families\.[a-z0-9_]+\.keys\.[a-z]+\.[A-Za-z0-9_.]+",
+    # The raw SDK-only activity parts (#4801).
+    r"activity_parts\.[a-z0-9_]+\.stored",
+    r"activity_parts\.[a-z0-9_]+\.keys\.[a-z]+\.[A-Za-z0-9_.]+",
 )
 # MCP use, budgets and skill version, counts only (#4401).
 MCP_FIELDS = (
@@ -353,8 +356,8 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     ),
     # The diary meals mirrored to Garmin's food log, counts only (#4802).
     "garmin_nutrition_push": re.compile(
-        r"status|sent|removed|failed|retried|linked_entries|pending_entries"
-        r"|backfill_done"
+        r"status|sent|removed|failed|failed_[a-z_]+|error_[A-Za-z0-9_]+|retried|linked_entries"
+        r"|pending_entries|backfill_done"
     ),
     # The check-in illness logged in Garmin's lifestyle log, counts only (#4802).
     "garmin_illness_push": re.compile(
@@ -386,6 +389,8 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     "wahoo_weight_push": re.compile(r"status|sent|failed|retried|pending|last_outcome"),
     # MCP use, budgets and skill version, counts only (#4401).
     "mcp": re.compile("|".join(MCP_FIELDS)),
+    # The Offen list's last counts per kind: counts and state words (#4678).
+    "offen": re.compile(r"computed_hours|kinds\.[a-z_]+\.(count|status)"),
     # The competition sync's current failure: its step and kind as a count (#3838).
     "competition_sync": re.compile(
         r"status|failures|failed_hours|last_success_hours"
@@ -444,6 +449,8 @@ STATES = {
     # The canonical backfill's pass (#3595); pending and failed are above.
     "running",
     "complete",
+    # A kind of the Offen list no source answers (#4678); ok and unavailable are above.
+    "not_covered",
 }
 # The energy table's codes (#3100, #3336, #3362): its basis gap, the resting
 # reference, why the formula rows lack a body and where their body fat came from.

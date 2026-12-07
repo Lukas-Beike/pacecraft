@@ -396,6 +396,7 @@ def briefing_sources(ctx: Any) -> BriefingSources:
             TRAINING_CHANGE_LIMIT, future_only=True, push_state=True
         ),
         equipment=lambda: ctx.athlete.equipment().read(),
+        recorded=ctx.briefing_counts.record,
     )
 
 

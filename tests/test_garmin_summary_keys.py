@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime
 
 from support import temp_database
 
+from backend.activities.garmin_activity_parts import store_parts
 from backend.canonical.records import MetricValue, Observation, Provenance
 from backend.canonical.section_items import split_section
 from backend.canonical.vocabulary import (
@@ -246,6 +247,91 @@ class SummaryKeysDiagnosticsTests(unittest.TestCase):
         self.assertEqual(families["user_settings"]["empty_days"], 2)
         self.assertEqual(families["user_settings"]["failed"], 3)
         text = json.dumps(self.summary())
+        for secret in (SECRET_TEXT, str(SECRET_NUMBER), SECRET_DAY, "2026-11"):
+            self.assertNotIn(secret, text)
+
+    def test_sdk_reads_and_activity_parts_show_key_names_without_values(self) -> None:
+        # #4801: the SDK families and the raw per-activity parts.
+        sections = {
+            "health_status": {
+                "calendarDate": SECRET_DAY,
+                "metrics": [{"metricType": SECRET_TEXT, "value": SECRET_NUMBER}],
+            },
+            "exercise_stats": [
+                {
+                    "calendarDate": SECRET_DAY,
+                    "exerciseSummaries": [
+                        {"category": SECRET_TEXT, "maxWeight": SECRET_NUMBER}
+                    ],
+                }
+            ],
+        }
+        with self.manager.unit_of_work() as db:
+            for section, value in sections.items():
+                garmin_store.put_section(
+                    db,
+                    section,
+                    split_section(value),
+                    fetched_at="2026-11-23T07:00:00+00:00",
+                    now="2026-11-23T08:00:00+00:00",
+                    mapper_version=1,
+                    replace=False,
+                )
+            store_parts(
+                db,
+                "1001",
+                {
+                    "time_in_gear": [
+                        {"gearLabel": SECRET_TEXT, "seconds": SECRET_NUMBER}
+                    ],
+                    "stamina_zones": {"speed": [{"zone": 1}], "power": []},
+                    "connect_iq_fields": [],
+                },
+                fetched_at="2026-11-23T08:00:00+00:00",
+            )
+            store_parts(
+                db,
+                "1002",
+                {"time_in_gear": []},
+                fetched_at="2026-11-23T09:00:00+00:00",
+            )
+        summary = self.summary()
+
+        self.assertEqual(
+            summary["families"]["health_status"]["keys"],
+            {
+                "list": {"metrics": 1},
+                "number": {"metrics._item.value": 1},
+                "string": {"calendarDate": 1, "metrics._item.metricType": 1},
+            },
+        )
+        self.assertEqual(
+            summary["families"]["exercise_stats"]["keys"]["number"],
+            {"exerciseSummaries._item.maxWeight": 1},
+        )
+        # The activities each part is stored for (an empty answer counts), and the
+        # key tree of the answers that hold something.
+        self.assertEqual(
+            summary["activity_parts"],
+            {
+                "time_in_gear": {
+                    "stored": 2,
+                    "keys": {
+                        "number": {"seconds": 1},
+                        "string": {"gearLabel": 1},
+                    },
+                },
+                "stamina_zones": {
+                    "stored": 1,
+                    "keys": {
+                        "list": {"speed": 1, "power": 1},
+                        "number": {"speed._item.zone": 1},
+                    },
+                },
+                "connect_iq_fields": {"stored": 1, "keys": {}},
+            },
+        )
+        text = json.dumps(summary)
         for secret in (SECRET_TEXT, str(SECRET_NUMBER), SECRET_DAY, "2026-11"):
             self.assertNotIn(secret, text)
 

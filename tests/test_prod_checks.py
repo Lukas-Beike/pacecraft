@@ -684,6 +684,14 @@ class ProdChecksTests(unittest.TestCase):
                         "last_read": "2026-12-07",
                     },
                 },
+                # The raw SDK-only activity parts (#4801).
+                "activity_parts": {
+                    "time_in_gear": {
+                        "stored": 3,
+                        "keys": {"number": {"seconds": 2}},
+                        "planted": "value",
+                    }
+                },
                 "planted": "value",
             }
         }
@@ -693,6 +701,8 @@ class ProdChecksTests(unittest.TestCase):
             )
         )  # fmt: skip
         for line in (
+            "garmin_summary_keys.activity_parts.time_in_gear.stored 3",
+            "garmin_summary_keys.activity_parts.time_in_gear.keys.number.seconds 2",
             "garmin_summary_keys.families.food_logs.stored 2",
             "garmin_summary_keys.families.food_logs.empty_days 7",
             "garmin_summary_keys.families.food_logs.failed 2",
@@ -1733,6 +1743,7 @@ NOT_PRINTED = {
         "platform": "free text: the host platform",
         "slowest_routes": "a list of route patterns, printed by --section route_timings (#3630)",
     },
+    "offen": {"as_of": "a date: computed_hours says how old the counts are (#4678)"},
     "garmin_sleep_temperature_keys": {
         "date_range": "athlete dates: never printed; the night counts carry the evidence (#4017)",
     },

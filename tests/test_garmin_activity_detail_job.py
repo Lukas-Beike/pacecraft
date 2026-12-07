@@ -173,7 +173,11 @@ class GarminActivityDetailJobTests(unittest.TestCase):
         )
         # No workouts are stored yet, so the fetch asks for them (#4797).
         self.reader.fetch_activity_detail.assert_called_once_with(
-            ACTIVITY, strength=False, workouts=True
+            ACTIVITY,
+            strength=False,
+            workouts=True,
+            # A ride with none of the raw SDK parts stored yet (#4801).
+            sdk_parts=["time_in_gear", "stamina_zones", "connect_iq_fields"],
         )
         with self.manager.reader() as db:
             items = detail_sets_for(db, GARMIN_ID, ACTIVITY)
@@ -405,7 +409,11 @@ class GarminActivityDetailJobTests(unittest.TestCase):
         self.assertEqual(result["activity_id"], ACTIVITY)
         # No workouts are stored yet, so the fetch asks for them (#4797).
         self.reader.fetch_activity_detail.assert_called_once_with(
-            ACTIVITY, strength=False, workouts=True
+            ACTIVITY,
+            strength=False,
+            workouts=True,
+            # A ride with none of the raw SDK parts stored yet (#4801).
+            sdk_parts=["time_in_gear", "stamina_zones", "connect_iq_fields"],
         )
 
     def test_mfa_required_from_the_reader_propagates_as_401(self) -> None:

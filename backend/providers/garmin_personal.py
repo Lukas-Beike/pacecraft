@@ -831,6 +831,10 @@ class GarminTransportClient:
         @functools.wraps(target)
         def counted(*args: Any, **kwargs: Any) -> Any:
             tell_call(self._on_call, "sdk", name)
+            # SDK reads share the Personal key's 1 request/s pacing.
+            pacer = getattr(self.personal, "_pacer", None)
+            if pacer is not None:
+                pacer.wait()
             return target(*args, **kwargs)
 
         return counted

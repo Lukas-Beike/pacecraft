@@ -44,8 +44,10 @@ MERGE_SECTIONS: Final = (
     # current answers hold only one day (#3729).
     "daily_training_status_history",
     "training_load_balance_history",
+    # The stress levels the athlete logged by hand in Garmin Connect (#4801).
+    "manual_stress",
 )
-# Raw Personal API answers, kept as read and mapped by nothing yet (#4800); the
+# Raw Personal API and SDK answers, kept as read and mapped by nothing yet (#4800); the
 # families of ``backend/providers/garmin_daily_families.py``. A non-empty answer
 # replaces the whole stored section, whatever the days of its rows.
 RAW_FAMILY_SECTIONS: Final = (
@@ -57,6 +59,11 @@ RAW_FAMILY_SECTIONS: Final = (
     "wellness_activities",
     "food_logs",
     "menstrual_cycle",
+    # The SDK reads of #4801 that are stored raw.
+    "health_status",
+    "stamina_curve",
+    "body_battery_message",
+    "exercise_stats",
 )
 # The provider's current answer replaces the stored one.
 REPLACE_SECTIONS: Final = (

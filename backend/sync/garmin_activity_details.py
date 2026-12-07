@@ -37,6 +37,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
+from backend.activities.garmin_activity_parts import PARTS, pending_parts, store_parts
 from backend.activities.garmin_workout_links import store_workouts, unlinked_ids
 from backend.canonical.activity_detail import (
     ActivityLapSet,
@@ -220,6 +221,9 @@ class GarminActivityDetailService:
             )
             strength = bool(strength_record_ids(db, GARMIN_ID, (provider_activity_id,)))
             workouts = bool(unlinked_ids(db, [provider_activity_id]))
+            sdk_parts = pending_parts(db, [provider_activity_id]).get(
+                provider_activity_id, []
+            )
         if _within_cooldown(stored, current_summary, _aware(self._utc_now())):
             return {
                 "status": "unchanged",
@@ -229,7 +233,10 @@ class GarminActivityDetailService:
 
         with self._guard():
             collected = self._reader.fetch_activity_detail(
-                provider_activity_id, strength=strength, workouts=workouts
+                provider_activity_id,
+                strength=strength,
+                workouts=workouts,
+                sdk_parts=sdk_parts,
             )
             now = self._utc_now()
             mapped = _map_collected(collected, recorded_by=recorded_by, now=now)
@@ -416,14 +423,16 @@ class GarminActivityDetailService:
         by_id = {item["provider_activity_id"]: item for item in batch}
         with self._database_manager.reader() as db:
             strength_ids = strength_record_ids(db, GARMIN_ID, by_id)
-            # A replay never asks for the workouts; a retry only while none are stored.
-            workout_ids = unlinked_ids(
-                db, [key for key, item in by_id.items() if not item["replay"]]
-            )
+            # A replay never asks for the workouts or the SDK parts; a retry only
+            # while none are stored.
+            fresh = [key for key, item in by_id.items() if not item["replay"]]
+            workout_ids = unlinked_ids(db, fresh)
+            sdk_parts = pending_parts(db, fresh)
         details = self._reader.fetch_activity_details(
             list(by_id),
             strength_ids=strength_ids,
             workout_ids=workout_ids,
+            sdk_parts=sdk_parts,
             cancel_event=cancel_event,
         )
         seen = 0
@@ -478,16 +487,19 @@ class GarminActivityDetailService:
     def _store_workouts(
         self, provider_activity_id: str, collected: dict[str, Any], now: str
     ) -> None:
-        """Store the workouts the activity ran with its planned unit (#4797)."""
-        if "workouts" in collected:
+        """Store the workouts the activity ran with its planned unit (#4797) and
+        its raw SDK-only parts (#4801)."""
+        if "workouts" in collected or set(PARTS) & collected.keys():
             with self._database_manager.unit_of_work() as db:
-                store_workouts(
-                    db,
-                    provider_activity_id,
-                    collected["workouts"],
-                    fetched_at=now,
-                    observed_on=None,
-                )
+                if "workouts" in collected:
+                    store_workouts(
+                        db,
+                        provider_activity_id,
+                        collected["workouts"],
+                        fetched_at=now,
+                        observed_on=None,
+                    )
+                store_parts(db, provider_activity_id, collected, fetched_at=now)
 
     def _count_fit(self, provider_activity_id: str, collected: dict[str, Any]) -> None:
         """Count the downloaded FIT file for the diagnostics inventory (#2220)."""

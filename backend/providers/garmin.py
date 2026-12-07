@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -20,6 +20,7 @@ from backend.canonical.garmin_payload import ACTIVITY_RATINGS_SECTION
 from backend.canonical.section_items import answer_days, record_day
 from backend.canonical.vocabulary import GARMIN_ID
 from backend.providers.garmin_capability import (
+    NOT_FOUND,
     RATE_LIMITED,
     GarminRateLimitSkipped,
     RateLimitGate,
@@ -1784,12 +1785,15 @@ def collect_garmin_activity_detail(
     capability_success: CapabilitySuccess | None = None,
     exercise_sets: bool = False,
     workouts: bool = False,
+    sdk_parts: Collection[str] = (),
 ) -> dict[str, Any]:
     """Collect one Garmin activity's detail parts, keeping each part that succeeds.
 
     Every part is a separate call. ``exercise_sets`` adds the exercise-set part,
     which the caller requests for strength activities only; ``workouts`` the
-    workouts the activity ran, which it requests while none are stored. A paused part is skipped without a call and
+    workouts the activity ran, which it requests while none are stored;
+    ``sdk_parts`` the raw SDK-only parts (``SDK_PARTS``, #4801) it requests while
+    none is stored, which only an SDK transport serves. A paused part is skipped without a call and
     its capability is listed in ``skipped``; a failed part is omitted from the
     result and recorded in ``errors`` after redaction. ``errors`` and ``skipped``
     are present only when at least one part failed or was skipped.
@@ -1797,7 +1801,10 @@ def collect_garmin_activity_detail(
     payload: dict[str, Any] = {"activity_id": activity_id, "errors": []}
     skipped: list[str] = []
     parts = _activity_detail_parts(
-        activity_id, exercise_sets=exercise_sets, workouts=workouts
+        activity_id,
+        exercise_sets=exercise_sets,
+        workouts=workouts,
+        sdk_parts=sdk_parts,
     )
     for capability, key, method_name, invoke in parts:
         method = getattr(client, method_name, None)
@@ -1819,7 +1826,7 @@ def collect_garmin_activity_detail(
             if capability_failure is not None:
                 capability_failure(capability, exc)
             _add_error(payload, capability, exc, redact, warn)
-    skipped = _without_optional_workouts(payload, skipped)
+    skipped = _without_optional_parts(payload, skipped)
     if not payload["errors"]:
         del payload["errors"]
     if skipped:
@@ -1827,23 +1834,65 @@ def collect_garmin_activity_detail(
     return payload
 
 
-def _without_optional_workouts(
-    payload: dict[str, Any], skipped: list[str]
-) -> list[str]:
-    """Drop a failed or paused workouts part (#4797): it is optional, so it is no
-    answer a later fetch asks again, never an incomplete detail; a rate limit
-    still stops the fetch. Returns the remaining skipped parts."""
+# The raw SDK-only parts of one activity (#4801), in call order, by payload key. The
+# Personal API serves none of them; a later probe may move one there.
+SDK_PARTS: Final[dict[str, tuple[str, str, Callable[[str, Any], Any]]]] = {
+    "time_in_gear": (
+        "activity_time_in_gear",
+        "get_activity_time_in_gear",
+        lambda activity_id, method: method(activity_id),
+    ),
+    "stamina_zones": (
+        "activity_stamina_zones",
+        "get_activity_stamina_time_in_zones",
+        lambda activity_id, method: {
+            metric: _answer_or_none(method, activity_id, metric)
+            for metric in ("speed", "power")
+        },
+    ),
+    "connect_iq_fields": (
+        "activity_connect_iq_fields",
+        "get_activity_connect_iq_fields",
+        lambda activity_id, method: method(activity_id),
+    ),
+}
+# Parts whose failure or pause never makes a detail incomplete: no later fetch is
+# needed for them (the workouts of #4797 and the SDK parts of #4801).
+OPTIONAL_PARTS: Final = frozenset(
+    {"activity_workouts", *(capability for capability, *_rest in SDK_PARTS.values())}
+)
+
+
+def _answer_or_none(method: Callable[..., Any], *args: Any) -> Any:
+    """One metric's answer, or None when Garmin has none for the activity (404), so
+    the other metric's answer is kept and the part is not asked again."""
+    try:
+        return method(*args)
+    except Exception as exc:
+        if capability_failure_class(exc) == NOT_FOUND:
+            return None
+        raise
+
+
+def _without_optional_parts(payload: dict[str, Any], skipped: list[str]) -> list[str]:
+    """Drop a failed or paused optional part: it is no answer a later fetch asks
+    again, never an incomplete detail; a rate limit still stops the fetch. Returns
+    the remaining skipped parts."""
     payload["errors"] = [
         error
         for error in payload["errors"]
-        if error.get("source") != "activity_workouts"
+        if error.get("source") not in OPTIONAL_PARTS
         or error.get("error_code") == RATE_LIMITED
     ]
-    return [item for item in skipped if item != "activity_workouts"]
+    return [item for item in skipped if item not in OPTIONAL_PARTS]
 
 
 def _activity_detail_parts(
-    activity_id: str, *, exercise_sets: bool, workouts: bool = False
+    activity_id: str,
+    *,
+    exercise_sets: bool,
+    workouts: bool = False,
+    sdk_parts: Collection[str] = (),
 ) -> tuple[tuple[str, str, str, Callable[[Any], Any]], ...]:
     """The detail parts to collect for one activity, in call order."""
     # (capability key, payload key, fetch). The capability key also names the
@@ -1904,6 +1953,16 @@ def _activity_detail_parts(
                 lambda method: method(activity_id),
             ),
         )
+    for key, (capability, method_name, invoke) in SDK_PARTS.items():
+        if key in sdk_parts:
+            parts += (
+                (
+                    capability,
+                    key,
+                    method_name,
+                    partial(invoke, activity_id),
+                ),
+            )
     return parts
 
 

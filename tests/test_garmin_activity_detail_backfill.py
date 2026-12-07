@@ -17,6 +17,7 @@ from canonical_detail_support import NOW, ZONE, open_manager, seed_intervals_act
 from support import garmin_services, make_config
 from test_garmin_activity_detail_job import _collected, _grades, _with_fit
 
+from backend.activities.garmin_activity_parts import pending_parts, stored_answers
 from backend.activities.garmin_workout_links import (
     stored_links,
     unlinked_ids,
@@ -184,6 +185,8 @@ class _Details:
         self.fetched: list[str] = []
         # The activities each batch asked the workouts of (#4797).
         self.workout_ids: list[set[str]] = []
+        # The SDK parts each batch asked per activity (#4801).
+        self.sdk_parts: list[dict[str, list[str]]] = []
         self.closed = False
 
     def fetch_activity_details(
@@ -192,10 +195,12 @@ class _Details:
         *,
         strength_ids=(),
         workout_ids=(),
+        sdk_parts=None,
         cancel_event=None,
     ):
         self.calls.append((tuple(provider_activity_ids), cancel_event))
         self.workout_ids.append(set(workout_ids))
+        self.sdk_parts.append(dict(sdk_parts or {}))
         return self._iterate(list(provider_activity_ids), cancel_event)
 
     def _iterate(self, ids: list[str], cancel_event: threading.Event | None):
@@ -1471,6 +1476,96 @@ class WorkoutLinkTests(_Base):
         ).backfill()
         with self.manager.reader() as db:
             self.assertEqual(unlinked_ids(db, ["1001", "1002"]), {"1002"})
+
+
+class SdkPartTests(_Base):
+    """The raw SDK-only parts are asked once per new activity and stored (#4801)."""
+
+    def stored(self) -> dict[str, list[Any]]:
+        with self.manager.reader() as db:
+            return stored_answers(db)
+
+    def test_a_new_ride_asks_every_part_once_and_other_sports_skip_the_gears(
+        self,
+    ) -> None:
+        _seed(
+            self.manager,
+            [("1001", "2026-10-18 07:00:00"), ("1002", "2026-10-17 07:00:00")],
+        )
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "UPDATE activity_records SET sport = 'run' "
+                "WHERE provider_activity_id = '1002'"
+            )
+        gears = [{"gearLabel": "SYN-GEAR", "seconds": 123}]
+        zones = {"speed": [{"zone": 1, "seconds": 456}], "power": []}
+        details = _Details(
+            {
+                "1001": _payload(
+                    "1001",
+                    time_in_gear=gears,
+                    stamina_zones=zones,
+                    connect_iq_fields=[],
+                ),
+                "1002": _payload("1002", stamina_zones=zones, connect_iq_fields=[]),
+            }
+        )
+
+        self.service(details).backfill()
+
+        self.assertEqual(
+            details.sdk_parts,
+            [
+                {
+                    "1001": ["time_in_gear", "stamina_zones", "connect_iq_fields"],
+                    "1002": ["stamina_zones", "connect_iq_fields"],
+                }
+            ],
+        )
+        # The answers are stored raw, an empty one too (Garmin had nothing to say).
+        self.assertEqual(self.stored()["time_in_gear"], [gears])
+        self.assertEqual(self.stored()["stamina_zones"], [zones, zones])
+        self.assertEqual(self.stored()["connect_iq_fields"], [[], []])
+        with self.manager.reader() as db:
+            self.assertEqual(pending_parts(db, ["1001", "1002"]), {})
+
+    def test_a_stored_part_is_not_asked_again_and_a_missing_one_is(self) -> None:
+        _seed(self.manager, [("1001", "2026-10-18 07:00:00")])
+        # Only the Connect IQ answer arrived: the SDK failed the other parts.
+        self.service(
+            _Details({"1001": _payload("1001", connect_iq_fields=[{"field": "x"}])})
+        ).backfill()
+        with self.manager.reader() as db:
+            self.assertEqual(
+                pending_parts(db, ["1001"]),
+                {"1001": ["time_in_gear", "stamina_zones"]},
+            )
+        asked: list[list[str]] = []
+
+        class _OneActivity:
+            def fetch_activity_detail(self, provider_activity_id, **kwargs):
+                asked.append(list(kwargs["sdk_parts"]))
+                return _payload(provider_activity_id, time_in_gear=[], stamina_zones={})
+
+        self.now = (NOW_AT + timedelta(days=1)).isoformat()
+        service = self.service(_OneActivity())
+        service._guard = nullcontext
+        service.refresh("1001")
+        service.refresh("1001")
+
+        self.assertEqual(asked, [["time_in_gear", "stamina_zones"]])
+        # The earlier answer stays beside the new ones.
+        self.assertEqual(self.stored()["connect_iq_fields"], [[{"field": "x"}]])
+        self.assertEqual(self.stored()["time_in_gear"], [[]])
+
+    def test_a_replay_asks_no_sdk_parts(self) -> None:
+        _seed_outdated(self, [("1001", "2026-10-01 07:00:00")])
+        details = _Details({"1001": _full("1001")})
+
+        self.service(details).backfill()
+
+        self.assertIn("1001", details.fetched)
+        self.assertEqual(details.sdk_parts, [{}])
 
 
 def _seed_outdated(case: _Base, rows: list[tuple[str, str]]) -> None:
