@@ -306,7 +306,7 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService._has_unresolved_steps_before_remote_write`
 - `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService._prepare_plan_sync`
 - `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService.prepare`
-- `tests/test_coach_planning_action_tools.py:CoachPlanningActionToolServiceTests.test_create_undo_with_apply_is_only_offered_as_a_card`
+- `tests/test_coach_planning_action_tools.py:CoachPlanningActionToolServiceTests.test_create_undo_with_apply_stays_a_preview`
 - `tests/test_coach_planning_action_tools.py:CoachUndoToolPersistenceTests.test_update_undo_with_apply_still_runs_directly`
 - `tests/test_coach_repair_outcomes.py:test_same_tool_success_only_repairs_same_target_scope_and_period`
 - `tests/test_coach_tool_preparation.py:test_remote_write_is_blocked_by_unresolved_local_failure`
@@ -645,7 +645,7 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `backend/planning/library.py:LIBRARY_BULK_MAX_ENTRIES`
 - `tests/test_coach_proposal_creation.py:test_all_pending_plan_approval_freezes_and_displays_pending_entries`
 - `tests/test_coach_proposal_creation.py:test_competition_remote_write_binds_dirty_rows_and_tombstones_to_approval`
-- `tests/test_coach_proposal_creation.py:test_illness_sync_proposal_is_built_from_the_stored_preview`
+- `tests/test_coach_proposal_creation.py:test_illness_sync_is_built_from_the_stored_preview`
 
 ### Requirement: CA17 The answer is corrected against the recorded effects
 The system SHALL correct the model's final text when it disagrees with the turn's recorded effects, and SHALL store only a compact final receipt.
@@ -702,9 +702,9 @@ The system SHALL apply `update_profile`, `apply_training_patch`, `manage_trainin
 
 #### Scenario: Adaptive apply and undo
 - **WHEN** `apply_adaptive_replan` or `undo_training_change` is called
-- **THEN** the adjustment must be the latest stored preview (409 "Bitte zuerst die aktuelle adaptive Planungsvorschau erstellen.") and the current athlete message the first athlete message after the one that published it and among the source ids (403 `adaptive_approval_required`); an illness sync without the named Intervals.icu target and `intervals_sync` fails with 403 `intent_scope_denied`; the plan check wraps only the local apply, where findings a unit already had stay notes; an undo of an update or delete with `apply: true` returns the service result (`status: undone`), the undo of a creation or a call without `apply` returns the preview and an `undo_change` card
+- **THEN** the adjustment must be the latest stored preview (409 "Bitte zuerst die aktuelle adaptive Planungsvorschau erstellen.") and the call must come from a full ("Schreibend") MCP credential (403 `adaptive_approval_required`); an illness sync without the named Intervals.icu target and `intervals_sync` fails with 403 `intent_scope_denied`; the plan check wraps only the local apply, where findings a unit already had stay notes; an undo of an update or delete with `apply: true` returns the service result (`status: undone`), the undo of a creation or a call without `apply` returns the preview
 
-Evidence: `backend/coach/profile_update.py:CoachProfileUpdateService.apply`, `backend/coach/training_patch.py:CoachTrainingPatchService.apply`, `backend/coach/training_template_tools.py`, `backend/coach/library_plan_tools.py:require_complete_template`, `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService.apply`, `backend/coach/planning_action_tools.py:CoachPlanningActionToolService._undo_training_change`, `tests/test_coach_training_patch.py:test_named_plan_stores_constraints_only_under_that_plan`, `tests/test_coach_adaptive_apply.py:test_only_the_first_athlete_message_after_the_preview_can_approve`, `tests/test_coach_planning_action_tools.py:CoachPlanningActionToolServiceTests.test_create_undo_with_apply_is_only_offered_as_a_card`.
+Evidence: `backend/coach/profile_update.py:CoachProfileUpdateService.apply`, `backend/coach/training_patch.py:CoachTrainingPatchService.apply`, `backend/coach/training_template_tools.py`, `backend/coach/library_plan_tools.py:require_complete_template`, `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService.apply`, `backend/coach/planning_action_tools.py:CoachPlanningActionToolService._undo_training_change`, `tests/test_coach_training_patch.py:test_named_plan_stores_constraints_only_under_that_plan`, `tests/test_coach_adaptive_apply.py:test_without_a_full_mcp_credential_no_preview_is_approved`, `tests/test_coach_planning_action_tools.py:CoachPlanningActionToolServiceTests.test_create_undo_with_apply_stays_a_preview`.
 
 ### Requirement: CA20 The credential scope is the one write authority
 The system SHALL treat a Coach tool call over MCP as its own origin (athlete decision 2026-11-30, #4389) and SHALL decide it by the credential's scope and the deterministic guards of the gate alone (D2, #4404): a Lesend credential writes nothing, and a Schreibend one only what the tables of the gate name; there is no stored athlete message, impact classifier, sync wording or other confirmation, and a decision that once depended on one is an explicit denial.
