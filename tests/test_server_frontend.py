@@ -584,11 +584,15 @@ class ServerFrontendTests(ServerTestCase):
     def test_no_spec_names_today_in_utc_or_the_browser_zone(self):
         # The app's day is the profile's zone; UTC and the browser zone lag it for the first hours after
         # the athlete's midnight, so every night's matrix turned red in that window (#4775, #4784).
-        # A spec takes the day from appToday, todayIn or timezoneDateKey.
+        # A spec takes the day from appToday, todayIn or timezoneDateKey. A past offset from now counts
+        # (Date.now() - 3 days); a far future date and a fixed instant do not.
         today_in_utc = re.compile(
-            r"new Date\(\)\.(?:toISOString\(\)\.slice|toLocale\w*DateString)\("
+            r"new Date\((?:Date\.now\(\) -[^)]*)?\)\."
+            r"(?:toISOString\(\)\.slice|toLocale\w*DateString)\("
             r"|localDateKey\(new Date\(\)\)"
         )
+        past = "new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10)"
+        self.assertTrue(today_in_utc.search(past))
         found = [
             f"{spec.name}:{number}"
             for spec in sorted((server.PUBLIC_DIR.parent / "e2e").rglob("*.js"))
