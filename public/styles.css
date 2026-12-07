@@ -2004,9 +2004,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .plan-check > .loading-state { margin: 0 12px 12px; }
 .plan-check-notes { margin: 0; padding: 0 12px 12px; color: var(--muted); font-size: .8rem; }
 .plan-check-notes .message-plan-note { margin-top: 0; }
-.message-plan-note.is-compact { display: flex; flex-wrap: wrap; align-items: center; }
 .message-plan-note.is-compact .analysis-info-icon { margin: -12px -8px -12px 0; }
-.message-plan-note.is-compact .analysis-info-tooltip { flex-basis: 100%; }
 .plan-check-notes .message-plan-note + .message-plan-note { margin-top: 4px; }
 .week-review-head { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px; }
 .week-review > .planned-week-figures { padding: 0 12px 10px; }
