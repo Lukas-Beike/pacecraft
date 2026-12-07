@@ -2091,8 +2091,7 @@ heart-rate/stress/Body Battery/HRV sample arrays, skin temperature, and the SDK 
 come from their own sections). HRV: `lastNight5MinHigh`, `baseline.*`, `feedbackPhrase`, `hrvReadings`,
 `createTimeStamp`. Daily summary: `heartRate.*` (resting heart rate is read via the `resting_hr` rows),
 `bodyBattery.*`, `respiration.*`, `pulseOx.*`, `intensityMinutes.*`, `hydration.*`, `movement.floorsDescended`,
-`stress.maxLevel` and proportions. Weight: `bmi`, `bodyWater`, `boneMass`, `muscleMass`, `physiqueRating`,
-`visceralFat`, `metabolicAge`, min/max/delta values and `totalAverage` (not entered), `nextDateWeight` (visited by the walk like any
+`stress.maxLevel` and proportions. Weight: min/max/delta values and `totalAverage` (not entered), `nextDateWeight` (visited by the walk like any
 dated mapping). `activities` and `gear` sections are ignored here (own mappers). Fitness age (observed
 `garmin_personal_fitnessage`) and profile settings (observed `garmin_personal_userprofile_settings`) have no mapper in
 this module. Zone floors, `restingHeartRateUsed`, `lactateThresholdHeartRateUsed` and `trainingMethod` of the heart-rate
