@@ -186,6 +186,15 @@ class GarminSleepPushTests(unittest.TestCase):
         self.assertEqual(changes["userSleepWindows"][1], WEEKEND)
         self.assertIsNone(self.link())
 
+    def test_a_bedtime_from_before_the_login_goes_with_the_first_refresh(self):
+        self.login = False
+        self.assertIsNone(self.save(planned_bedtime="22:30"))
+        self.login = True
+        self.assertEqual(self.push.retry_pending(), 1)
+        self.assertEqual(len(self.sdk.writes()), 1)
+        # Only once: a later refresh asks Garmin no more.
+        self.assertEqual(self.push.retry_pending(), 0)
+
     def test_times_garmin_holds_are_not_written_again(self):
         self.save(planned_bedtime="22:30")
         # A second save of the same times in one turn (profile and thresholds).

@@ -53,6 +53,8 @@ KIND: Final = RemoteEntityKind.SLEEP_SCHEDULE
 LOCAL_ID: Final = "profile"
 CAPABILITY_SOURCE: Final = "sleep_push"
 COUNTS_KEY: Final = "garmin_sleep_push_counts"
+# Set once the first refresh that can write took over a bedtime saved before.
+FIRST_PUSH_KEY: Final = "garmin_sleep_first_push"
 SENT, RESTORED, UNCHANGED, PENDING, UNSUPPORTED, RUNNING = (
     "sent",
     "restored",
@@ -147,6 +149,8 @@ class GarminSleepPushService:
         link = self._links.get(db, KIND, LOCAL_ID, GARMIN)
         if not _needs_push(link, target, wanted_times(before), push):
             return None
+        # A save with a login set up needs no later take-over of the bedtime.
+        self._key_values.set(db, FIRST_PUSH_KEY, self._now().isoformat())
         self._links.upsert(
             db,
             RemoteLink(
@@ -212,8 +216,10 @@ class GarminSleepPushService:
         try:
             if not self._write_ready() or self._paused():
                 return 0
-            with self._database_manager.reader() as db:
-                link = self._links.get(db, KIND, LOCAL_ID, GARMIN)
+            with self._database_manager.unit_of_work() as db:
+                link = self._first_link(db) or self._links.get(
+                    db, KIND, LOCAL_ID, GARMIN
+                )
             if link is None or link.sync_state is not RemoteLinkState.PENDING:
                 return 0
             self.push(retry=True)
@@ -224,6 +230,20 @@ class GarminSleepPushService:
                 extra={"event": "garmin_sleep_push_error", "context": {"error_type": type(error).__name__}},
             )  # fmt: skip
             return 0
+
+    def _first_link(self, db: Any) -> RemoteLink | None:
+        """Once: a bedtime saved before the Garmin login was set up goes to
+        Garmin with the first refresh that can write (Gitar)."""
+        if self._key_values.get(db, FIRST_PUSH_KEY) or self._links.get(
+            db, KIND, LOCAL_ID, GARMIN
+        ):
+            return None
+        if wanted_times(self._profile(db)) is None:
+            return None
+        self._key_values.set(db, FIRST_PUSH_KEY, self._now().isoformat())
+        link = RemoteLink(KIND, LOCAL_ID, GARMIN, RemoteLinkState.PENDING)
+        self._links.upsert(db, link)
+        return link
 
     def _push(self, retry: bool) -> _Written:
         with self._database_manager.reader() as db:

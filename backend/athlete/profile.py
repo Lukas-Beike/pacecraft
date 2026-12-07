@@ -324,7 +324,8 @@ def planned_wake_time(profile: Mapping[str, Any]) -> str | None:
         return None
     if match is None or not math.isfinite(hours):
         return None
-    minutes = (int(match[1]) * 60 + int(match[2]) + round(hours * 60)) % 1440
+    # Half a minute rounds up, as the browser's Math.round does (Gitar).
+    minutes = (int(match[1]) * 60 + int(match[2]) + math.floor(hours * 60 + 0.5)) % 1440
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 

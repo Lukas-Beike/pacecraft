@@ -305,6 +305,13 @@ class AthleteProfileTests(unittest.TestCase):
         )
         self.assertIsNone(planned_wake_time({"planned_bedtime": "22:30"}))
         self.assertIsNone(planned_wake_time({"sleep_target_hours": "8"}))
+        # Half a minute rounds up, as the browser does (442.5 min -> 05:53).
+        self.assertEqual(
+            planned_wake_time(
+                {"planned_bedtime": "22:30", "sleep_target_hours": "7.375"}
+            ),
+            "05:53",
+        )
 
     def test_normalize_profile_does_not_mutate_input(self):
         value = {"name": "  Ada  ", "timezone": "UTC", "unknown": ["keep"]}
