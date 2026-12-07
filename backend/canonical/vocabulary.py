@@ -633,6 +633,8 @@ class RemoteEntityKind(StrEnum):
     OBSERVATION = "observation"
     # One day's entered weight and body fat mirrored to Garmin Connect (#3403).
     BODY_COMPOSITION = "body_composition"
+    # One diary entry mirrored to Garmin Connect's food log as a quick add (#4802).
+    NUTRITION_ENTRY = "nutrition_entry"
 
 
 class RemoteLinkState(StrEnum):

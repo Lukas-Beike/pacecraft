@@ -498,6 +498,7 @@ Kind of local entity that a provider-neutral remote link refers to.
 | `competition` |  |
 | `observation` |  |
 | `body_composition` |  |
+| `nutrition_entry` |  |
 
 ### `RemoteLinkState`
 
