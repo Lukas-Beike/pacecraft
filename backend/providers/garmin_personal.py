@@ -620,7 +620,9 @@ for _name in (*PERSONAL_METHODS, "newest_activity_ids"):
 
 
 class CountedWrites:
-    """An SDK client of a write session that counts each method call as a write (#4787)."""
+    """An SDK client of a write session that counts each mutating method call as a
+    write (#4787); its ``get_`` reads (the workout lookups, the weigh-in list) count
+    as plain SDK reads."""
 
     def __init__(self, sdk: Any, on_call: CallCounter | None) -> None:
         self._sdk = sdk
@@ -633,9 +635,11 @@ class CountedWrites:
         if not callable(target) or self._on_call is None:
             return target
 
+        transport = "sdk" if name.startswith("get_") else "sdk_write"
+
         @functools.wraps(target)
         def counted(*args: Any, **kwargs: Any) -> Any:
-            tell_call(self._on_call, "sdk_write", name)
+            tell_call(self._on_call, transport, name)
             return target(*args, **kwargs)
 
         return counted

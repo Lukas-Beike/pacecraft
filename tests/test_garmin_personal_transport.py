@@ -486,11 +486,17 @@ class TransportRoutingTests(unittest.TestCase):
 
         self.assertEqual(counted.upload_workout({"x": 1}), {"workoutId": 1})
         counted.delete_workout(1)
+        counted.get_workout_by_id(1)  # a read in a write session stays a read
         sdk.client = "not callable, not counted"
         self.assertEqual(counted.client, "not callable, not counted")
 
         self.assertEqual(
-            calls, [("sdk_write", "upload_workout"), ("sdk_write", "delete_workout")]
+            calls,
+            [
+                ("sdk_write", "upload_workout"),
+                ("sdk_write", "delete_workout"),
+                ("sdk", "get_workout_by_id"),
+            ],
         )
         sdk.delete_workout.assert_called_once_with(1)
 
