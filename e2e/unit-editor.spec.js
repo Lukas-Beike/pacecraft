@@ -1,5 +1,5 @@
 // The fixture calendar's markers fall on fixed offsets from today: the weekday runs pin it (#4210).
-const { test, expect, todayIn } = require("./helpers/today");
+const { test, expect, appToday } = require("./helpers/today");
 const { freePlanningDay } = require("./helpers/calendar");
 
 // The Einplanen test fails an /api request, so the service worker is blocked (#3842).
@@ -278,7 +278,8 @@ test("@responsive the calendar applies a shown replan preview and Rückgängig t
     await route.fulfill({ json: { status: "undone", count: 2, remote_untouched: true } });
   });
   await openApp(page, request, "/#plan/overview");
-  const day = (offset) => new Date(Date.parse(`${todayIn("UTC")}T12:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+  const today = await appToday(request);
+  const day = (offset) => new Date(Date.parse(`${today}T12:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
   await page.evaluate((dates) => {
     state.data.planning = { ...state.data.planning, latest_replan: {
       id: "p1", status: "preview",
@@ -325,7 +326,7 @@ test("@responsive the replan card of an illness pause sends it to Intervals.icu 
     await route.fulfill({ json: { status: "ok", id: "p1", updated: 1, illness_pause: pause, intervals_sync: { status: "ok", synced: 3 }, plan_check_notes: [], changes: [] } });
   });
   await openApp(page, request, "/#plan/overview");
-  const day = new Date(Date.parse(`${todayIn("UTC")}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  const day = new Date(Date.parse(`${await appToday(request)}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
   await page.evaluate((date) => {
     // The switch is offered only with an Intervals.icu key; the fixture has none, so the state says one is set.
     state.data.configured = { ...state.data.configured, [providerIds().intervals]: true };
@@ -376,7 +377,7 @@ test("@responsive the calendar asks for a fresh replan preview with Plan prüfen
   await check.getByRole("button", { name: "Plan prüfen" }).click();
   await expect(check).toContainText("keine nötig");
   // A preview with changes shows above the week, with "Neu prüfen" beside "Übernehmen".
-  const day = new Date(Date.parse(`${todayIn("UTC")}T12:00:00Z`) + 2 * 86_400_000).toISOString().slice(0, 10);
+  const day = new Date(Date.parse(`${await appToday(request)}T12:00:00Z`) + 2 * 86_400_000).toISOString().slice(0, 10);
   previews.push({ id: "p3", status: "preview", changes: [{ date: day, name: "Grundlage", blocking_triggers: ["weather"], before: { duration_minutes: 60 }, after: { duration_minutes: 45 } }] });
   await check.getByRole("button", { name: "Plan prüfen" }).click();
   const card = page.locator(".planned-replan").filter({ has: page.locator(".replan-row") });

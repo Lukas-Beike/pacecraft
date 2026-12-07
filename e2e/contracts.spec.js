@@ -136,7 +136,7 @@ test("current plan payload displays each requested sport exactly", async ({ page
   await page.getByRole("link", { name: "Kalender", exact: true }).click();
   await expect.poll(() => page.evaluate(() => state.loadPromise === null)).toBe(true);
   await page.evaluate(() => {
-    const today = localDateKey(new Date());
+    const today = timezoneDateKey(state.data?.profile?.timezone, new Date());
     const entries = ["Run", "WeightTraining", "VirtualRide", "Swim"].map((sport, index) => ({
       id: `fixture-sport-${index}`, name: `Fixture ${sport}`, type: sport, sport,
       date: today, duration_minutes: 30, sync_status: "local",
