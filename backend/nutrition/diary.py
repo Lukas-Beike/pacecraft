@@ -81,6 +81,12 @@ def _canonical_meal_changes(changes: dict[str, Any]) -> dict[str, Any]:
     return canonical
 
 
+def _with_remote(value: dict[str, Any], remote: str | None) -> dict[str, Any]:
+    """A save's answer with its Garmin food-log state (``remote_garmin``), the
+    receipt line the browser shows and follows (#4802); unchanged without one."""
+    return value if remote is None else {**value, "remote_garmin": remote}
+
+
 def _merged_entry(existing: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
     """The stored entry with ``changes``; leaving a session slot clears its session."""
     merged = {**existing, **changes}
@@ -138,7 +144,7 @@ class NutritionDiaryService:
         activity_summaries: Callable[[Any, date, date], Iterable[Any]] | None = None,
         references: ActivityReferenceResolver | None = None,
         own_day_totals: OwnDayTotals | None = None,
-        on_change: Callable[[Any, str, bool], None] | None = None,
+        on_change: Callable[[Any, str, bool], str | None] | None = None,
     ) -> None:
         # Told each entry change inside its transaction, also an undone one, and
         # whether to push it once committed (an undo waits for the next refresh):
@@ -639,10 +645,10 @@ class NutritionDiaryService:
                 change_history.record_change(
                     db, ENTITY_TYPE, clean_id, "delete", existing, None
                 )
-                self._changed(db, clean_id)
+                remote = self._changed(db, clean_id)
         if not deleted:
             raise AppError(404, ENTRY_NOT_FOUND)
-        return {"status": "ok", "deleted_id": clean_id}
+        return _with_remote({"status": "ok", "deleted_id": clean_id}, remote)
 
     def _sessions_near(self, db: Any, day: str) -> list[dict[str, Any]]:
         """Active sessions of the day before to the day after ``day``."""
@@ -792,13 +798,14 @@ class NutritionDiaryService:
         change_history.record_change(
             db, ENTITY_TYPE, str(created["id"]), "create", None, created
         )
-        self._changed(db, str(created["id"]))
-        return created
+        return _with_remote(created, self._changed(db, str(created["id"])))
 
-    def _changed(self, db: Any, entry_id: str, *, push: bool = True) -> None:
-        """Tell the entry's change inside its transaction."""
-        if self._on_change is not None:
-            self._on_change(db, entry_id, push)
+    def _changed(self, db: Any, entry_id: str, *, push: bool = True) -> str | None:
+        """Tell the entry's change inside its transaction; the Garmin state of
+        the save's receipt, None without a Garmin login (#4802)."""
+        if self._on_change is None:
+            return None
+        return self._on_change(db, entry_id, push)
 
     def _update(
         self,
@@ -814,7 +821,7 @@ class NutritionDiaryService:
             change_history.record_change(
                 db, ENTITY_TYPE, str(existing["id"]), "update", existing, updated
             )
-            self._changed(db, str(existing["id"]))
+            return _with_remote(updated, self._changed(db, str(existing["id"])))
         return updated
 
     def current(

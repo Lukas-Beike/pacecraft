@@ -17,6 +17,7 @@ from backend.sync.executor import GarminJobAdapter
 from backend.sync.garmin_nutrition_push import (
     BACKFILL_KEY,
     GarminNutritionPushService,
+    push_state,
     quick_add,
     summarize_nutrition_push,
 )
@@ -163,6 +164,28 @@ class GarminNutritionPushTests(unittest.TestCase):
         self.assertEqual(link.sync_state, RemoteLinkState.SYNCED)
         self.assertEqual(link.remote_id, "501")
         self.assertEqual(self.counts()["sent"], 1)
+        # The save's receipt names its Garmin state, and the sync status how the
+        # push ended (#4802); a removal's receipt too.
+        self.assertEqual(entry["remote_garmin"], "running")
+        with self.manager.reader() as db:
+            state = push_state(db, NOW.date())
+        self.assertEqual(state["outcomes"][entry["id"]], "sent")
+        self.assertNotIn(entry["id"], state["running"])
+        removed = self.diary.delete_meal(entry["id"])
+        self.assertEqual(removed["remote_garmin"], "running")
+        # A meal Garmin never gets shows no line (review).
+        water = self.log(
+            description="Wasser", kcal=0, carbs_g=None, protein_g=None, fat_g=None
+        )
+        self.assertNotIn("remote_garmin", water)
+        # Without a Garmin login a receipt names nothing.
+        self.login = False
+        self.assertNotIn("remote_garmin", self.log(description="Brot"))
+        # A pending meal older than the retry window is no longer listed.
+        self.ready, self.login = False, True
+        old = self.log(meal_date="2026-09-01", description="Alt")
+        with self.manager.reader() as db:
+            self.assertNotIn(old["id"], push_state(db, NOW.date())["pending"])
 
     def test_a_change_replaces_the_log_and_a_removal_deletes_it(self):
         entry = self.log()
@@ -216,6 +239,11 @@ class GarminNutritionPushTests(unittest.TestCase):
         self.ready = False
         entry = self.log()
         self.assertEqual(self.link(entry["id"]).sync_state, RemoteLinkState.PENDING)
+        # Its receipt line ends pending (retried), never blank (Gitar).
+        with self.manager.reader() as db:
+            self.assertEqual(
+                push_state(db, NOW.date())["outcomes"][entry["id"]], "pending"
+            )
         self.ready = True
         self.sdk.fail = _limited()
         second = self.log(description="Reis")

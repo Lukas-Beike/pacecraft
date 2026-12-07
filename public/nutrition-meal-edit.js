@@ -262,7 +262,7 @@ async function saveNutritionMealEdit() {
   // The change is saved; a failed reload still shows its receipt, and the diary reads again on the next refresh.
   const reload = () => { resetEnergy(); return loadNutrition({ preserve: true }); };
   await reload().catch(() => {});
-  showNutritionReceipt(document.querySelector("#nutritionStatus"), "Mahlzeit geändert.", result.change, reload);
+  showNutritionReceipt(document.querySelector("#nutritionStatus"), "Mahlzeit geändert.", result.change, reload, result);
 }
 
 document.querySelector(".nutrition-meal-edit .edit-meal")?.addEventListener("input", changeNutritionMealField);

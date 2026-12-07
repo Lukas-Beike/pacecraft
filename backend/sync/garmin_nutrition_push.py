@@ -38,10 +38,11 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from collections import Counter
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
 
 from backend.canonical.vocabulary import (
@@ -100,6 +101,53 @@ _LOGGER = logging.getLogger("intervals_coach")
 # One Garmin write at a time across the named writes of #4802.
 GARMIN_WRITE_LOCK = threading.Lock()
 _LOCK_WAIT_S: Final = 60.0
+# The save receipt's state while its push runs (#4802, as #4267 for the body).
+RUNNING: Final = "running"
+# The entries whose save push runs now, and how each one's last push ended, so
+# the browser follows a receipt through ``push_state``; a restart forgets both.
+_RUNNING: Counter[str] = Counter()
+_OUTCOMES: dict[str, str] = {}
+_OUTCOMES_KEPT: Final = 60
+PENDING_SHOWN: Final = 100
+_RUNNING_LOCK = threading.Lock()
+
+
+def _finish(entry_id: str, outcome: str) -> None:
+    with _RUNNING_LOCK:
+        _RUNNING[entry_id] -= 1
+        if _RUNNING[entry_id] <= 0:
+            del _RUNNING[entry_id]
+        _OUTCOMES.pop(entry_id, None)
+        _OUTCOMES[entry_id] = outcome
+        while len(_OUTCOMES) > _OUTCOMES_KEPT:
+            del _OUTCOMES[next(iter(_OUTCOMES))]
+
+
+def push_state(db: Any, today: date) -> dict[str, Any]:
+    """The entries whose save push runs now, how each one's last push ended, and
+    the entries still retried (removed ones and those of the last ``RETRY_DAYS``);
+    after a restart only the pending ones remain."""
+    with _RUNNING_LOCK:
+        running = sorted(+_RUNNING)
+        outcomes = dict(_OUTCOMES)
+    oldest = (today - timedelta(days=RETRY_DAYS)).isoformat()
+    entries = NutritionRepository(lambda: "")
+    pending = sorted(
+        link.local_id
+        for link in RemoteLinkRepository().list_for_provider(db, GARMIN, KIND)
+        if link.sync_state is RemoteLinkState.PENDING
+        and (
+            (entry := entries.get(db, link.local_id)) is None
+            or str(entry["meal_date"]) >= oldest
+        )
+    )
+    # Removed meals wait without a date while Garmin cannot be written: the
+    # status names at most ``PENDING_SHOWN`` (Gitar).
+    return {
+        "running": running,
+        "outcomes": outcomes,
+        "pending": pending[:PENDING_SHOWN],
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,13 +267,17 @@ class GarminNutritionPushService:
         self._entries = NutritionRepository(lambda: self._now().isoformat())
         self._key_values = KeyValueRepository(lambda: self._now().isoformat())
 
-    def changed(self, db: Any, entry_id: str, push: bool = True) -> None:
+    def changed(self, db: Any, entry_id: str, push: bool = True) -> str | None:
         """Mark one diary change pending inside its own transaction, so a restart,
         a local fault or a missing write login never loses it; a save then pushes
-        on its own thread once committed, an undo waits for the next refresh."""
+        on its own thread once committed, an undo waits for the next refresh.
+
+        Returns the save receipt's Garmin state: ``running`` (followed in
+        ``push_state``), ``pending`` for an undo, None without a Garmin login.
+        """
         link = self._links.get(db, KIND, entry_id, GARMIN)
         if link is None and not self._login_configured(db):
-            return
+            return None
         known = _Known.of(link)
         self._links.upsert(
             db,
@@ -239,16 +291,32 @@ class GarminNutritionPushService:
                 baseline_hash=known.baseline,
             ),
         )
-        if push:
-            self._database_manager.after_commit(lambda: self._start_push(entry_id))
+        if not push:
+            return PENDING
+        self._database_manager.after_commit(lambda: self._start_push(entry_id))
+        # A meal Garmin never gets and never had shows no line (review).
+        nothing = known.remote_id is None and not known.sending
+        return (
+            None
+            if nothing and quick_add(self._entries.get(db, entry_id)) is None
+            else RUNNING
+        )
 
     def _start_push(self, entry_id: str) -> None:
+        with _RUNNING_LOCK:
+            _RUNNING[entry_id] += 1
+
         def run() -> None:
-            self.push(entry_id)
+            outcome = PENDING
+            try:
+                outcome = self.push(entry_id)
+            finally:
+                _finish(entry_id, outcome)
 
         try:
             self._start(run)
         except Exception:  # noqa: BLE001 - the pending link stays for the next refresh
+            _finish(entry_id, PENDING)
             _LOGGER.warning(
                 "Garmin nutrition push not started",
                 extra={"event": "garmin_nutrition_push_error"},
