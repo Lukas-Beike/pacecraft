@@ -544,10 +544,13 @@ class GarminJobAdapter:
         jobs: GarminSyncJobOwner,
         plan_push: GarminStrengthPushOwner | None = None,
         body_push: GarminBodyPushOwner | None = None,
+        nutrition_push: GarminBodyPushOwner | None = None,
     ) -> None:
         self._jobs = jobs
         self._plan_push = plan_push
         self._body_push = body_push
+        # The diary meals' pending Garmin writes and one-time backfill (#4802).
+        self._nutrition_push = nutrition_push
 
     def execute(
         self,
@@ -572,6 +575,8 @@ class GarminJobAdapter:
             self._plan_push.own_cleanup()
         if job_type == "refresh" and self._body_push is not None:
             self._body_push.retry_pending()
+        if job_type == "refresh" and self._nutrition_push is not None:
+            self._nutrition_push.retry_pending()
         return result
 
 

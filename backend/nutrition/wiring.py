@@ -214,6 +214,10 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
             ),
             references=ActivityReferences(ctx.database()),
             own_day_totals=own_day_totals,
+            # The Garmin food log follows each committed entry change (#4802).
+            on_change=lambda entry_id: ctx.garmin.nutrition_push_service().changed(
+                entry_id
+            ),
         )
 
     def yesterdays_history() -> tuple[date, OwnHistory]:

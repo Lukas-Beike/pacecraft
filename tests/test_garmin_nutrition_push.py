@@ -1,0 +1,256 @@
+"""The diary meals mirrored to Garmin Connect's food log on save (#4802).
+
+Garmin is a mocked SDK: no request leaves the test.
+"""
+
+import contextlib
+import unittest
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+from nutrition_service_support import build_nutrition_services
+from support import temp_database
+
+from backend.canonical.vocabulary import RemoteEntityKind, RemoteLinkState
+from backend.db.remote_links import RemoteLinkRepository
+from backend.sync.executor import GarminJobAdapter
+from backend.sync.garmin_nutrition_push import (
+    BACKFILL_KEY,
+    GarminNutritionPushService,
+    quick_add,
+    summarize_nutrition_push,
+)
+
+NOW = datetime(2026, 11, 16, 10, 0, tzinfo=UTC)
+DAY = "2026-11-16"
+MEALS = {
+    "meals": [
+        {"mealId": 11, "mealName": "Breakfast", "startTime": "04:00:00", "endTime": "11:00:00"},
+        {"mealId": 12, "mealName": "Lunch", "startTime": "11:00:00", "endTime": "15:00:00"},
+        {"mealId": 13, "mealName": "Dinner", "startTime": "18:00:00", "endTime": "23:00:00"},
+        {"mealId": 14, "mealName": "Snacks", "startTime": "00:00:00", "endTime": "23:59:00"},
+    ]
+}  # fmt: skip
+
+
+class FakeSdk:
+    """Garmin's food log per day, as the SDK reads and writes it."""
+
+    def __init__(self) -> None:
+        self.days: dict[str, list[dict]] = {}
+        self.calls: list[tuple] = []
+        self.fail: Exception | None = None
+        # Garmin keeps the add but the answer is lost (a timeout).
+        self.fail_after_add: Exception | None = None
+        self.answer_log_id = True
+        self._next = 500
+
+    def get_nutrition_daily_meals(self, cdate):
+        self.calls.append(("meals", cdate))
+        return MEALS
+
+    def quick_add_food(self, cdate, meal_id, calories, name=None, carbs=None,
+                       protein=None, fat=None, meal_time=None):  # fmt: skip
+        self.calls.append(
+            ("add", cdate, meal_id, calories, name, carbs, protein, fat, meal_time)
+        )
+        if self.fail:
+            raise self.fail
+        self._next += 1
+        item = {"logId": str(self._next), "logCategory": "QUICK_ADD",
+                "mealTime": meal_time, "mealId": meal_id, "calories": calories}  # fmt: skip
+        self.days.setdefault(cdate, []).append(item)
+        if self.fail_after_add:
+            raise self.fail_after_add
+        return {"logId": item["logId"]} if self.answer_log_id else None
+
+    def get_nutrition_daily_food_log(self, cdate):
+        self.calls.append(("read", cdate))
+        return {
+            "meals": [
+                {"loggedFoods": [dict(item) for item in self.days.get(cdate, [])]}
+            ]
+        }
+
+    def delete_food_logs(self, cdate, log_ids):
+        self.calls.append(("delete", cdate, log_ids))
+        if self.fail:
+            raise self.fail
+        items = self.days.get(cdate, [])
+        kept = [item for item in items if item["logId"] != log_ids]
+        if len(kept) == len(items):
+            raise ValueError("no logged food")
+        self.days[cdate] = kept
+
+    def writes(self):
+        return [call for call in self.calls if call[0] in ("add", "delete")]
+
+
+class FakeSyncState:
+    def __init__(self) -> None:
+        self.limited_at: datetime | None = None
+
+    def last_rate_limit(self):
+        return self.limited_at
+
+    def capability_allowed(self, source):
+        return True
+
+    def record_capability_success(self, source):
+        return None
+
+    def record_capability_failure(self, source, error):
+        if getattr(getattr(error, "response", None), "status_code", None) == 429:
+            self.limited_at = NOW
+
+
+def _limited() -> Exception:
+    error = Exception("rate limited")
+    error.response = SimpleNamespace(status_code=429)  # type: ignore[attr-defined]
+    return error
+
+
+class GarminNutritionPushTests(unittest.TestCase):
+    def setUp(self):
+        self.manager = temp_database(self, schema=True)
+        self.sdk = FakeSdk()
+        self.state = FakeSyncState()
+        self.ready = True
+
+        @contextlib.contextmanager
+        def session():
+            yield self.sdk
+
+        # A save's push runs in place here.
+        self.push = GarminNutritionPushService(
+            self.manager,
+            session,
+            self.state,
+            lambda: self.ready,
+            lambda: NOW,
+            start=lambda run: run(),
+        )
+        self.diary, _ = build_nutrition_services(
+            self.manager, NOW.isoformat, lambda: NOW, on_change=self.push.changed
+        )
+
+    def log(self, **values):
+        payload = {"meal_date": DAY, "meal_type": "lunch", "description": "Pasta",
+                   "kcal": 650, "carbs_g": 90, "protein_g": 25, "fat_g": 12,
+                   "meal_time": "12:10", **values}  # fmt: skip
+        return self.diary.log_meal(payload)
+
+    def link(self, entry_id):
+        with self.manager.reader() as db:
+            return RemoteLinkRepository().get(
+                db, RemoteEntityKind.NUTRITION_ENTRY, entry_id, "garmin"
+            )
+
+    def counts(self):
+        with self.manager.reader() as db:
+            return summarize_nutrition_push(db)
+
+    def test_a_saved_meal_is_one_quick_add_in_its_meal_at_its_time(self):
+        entry = self.log()
+        self.assertEqual(
+            self.sdk.writes(),
+            [("add", DAY, 12, 650, "Pasta", 90.0, 25.0, 12.0, "12:10:00")],
+        )
+        link = self.link(entry["id"])
+        self.assertEqual(link.sync_state, RemoteLinkState.SYNCED)
+        self.assertEqual(link.remote_id, "501")
+        self.assertEqual(self.counts()["sent"], 1)
+
+    def test_a_change_replaces_the_log_and_a_removal_deletes_it(self):
+        entry = self.log()
+        self.diary.update_meal(entry["id"], {"kcal": 700})
+        self.assertEqual(self.sdk.writes()[1:], [
+            ("delete", DAY, "501"),
+            ("add", DAY, 12, 700, "Pasta", 90.0, 25.0, 12.0, "12:10:00"),
+        ])  # fmt: skip
+        self.diary.delete_meal(entry["id"])
+        self.assertEqual(self.sdk.writes()[-1], ("delete", DAY, "502"))
+        self.assertIsNone(self.link(entry["id"]))
+        self.assertEqual(self.sdk.days[DAY], [])
+
+    def test_an_unknown_time_takes_the_athletes_time_and_a_session_slot_is_a_snack(
+        self,
+    ):
+        entry = {"meal_date": DAY, "meal_type": "dinner", "logged_time_known": 0,
+                 "logged_at": f"{DAY}T12:00:00", "kcal": 500, "description": "x"}  # fmt: skip
+        self.assertEqual(quick_add(entry).time, "18:30:00")
+        slot = {**entry, "meal_type": "during_session"}
+        self.assertEqual(
+            (quick_add(slot).meal, quick_add(slot).time), ("snack", "15:30:00")
+        )
+        started = quick_add(slot, f"{DAY}T09:45:00")
+        self.assertEqual(started.time, "09:45:00")
+
+    def test_a_meal_without_kcal_or_macros_is_not_sent(self):
+        entry = {"meal_date": DAY, "meal_type": "snack", "kcal": 0,
+                 "description": "Wasser"}  # fmt: skip
+        self.assertIsNone(quick_add(entry))
+        self.log(kcal=0, carbs_g=None, protein_g=None, fat_g=None)
+        self.assertEqual(self.sdk.writes(), [])
+
+    def test_a_lost_answer_is_found_and_linked_never_sent_twice(self):
+        self.sdk.answer_log_id = False
+        self.sdk.fail_after_add = TimeoutError("lost")
+        entry = self.log()
+        self.assertEqual(self.link(entry["id"]).sync_state, RemoteLinkState.PENDING)
+        self.sdk.fail_after_add = None
+        self.assertEqual(self.push.retry_pending(), 1)
+        adds = [call for call in self.sdk.writes() if call[0] == "add"]
+        self.assertEqual(len(adds), 1)
+        self.assertEqual(self.link(entry["id"]).remote_id, "501")
+
+    def test_nothing_is_written_while_paused_or_without_a_write_login(self):
+        self.ready = False
+        entry = self.log()
+        self.assertIsNone(self.link(entry["id"]))
+        self.ready = True
+        self.sdk.fail = _limited()
+        second = self.log(description="Reis")
+        self.assertEqual(self.link(second["id"]).sync_state, RemoteLinkState.PENDING)
+        self.sdk.fail = None
+        # The pause holds: the refresh writes nothing.
+        self.assertEqual(self.push.retry_pending(), 0)
+        self.assertEqual(len(self.sdk.writes()), 1)
+
+    def test_the_backfill_sends_the_last_days_once_and_skips_linked_entries(self):
+        self.ready = False
+        first = self.log()
+        self.log(meal_date="2026-11-01", description="Alt")
+        self.ready = True
+        self.assertEqual(self.push.retry_pending(), 1)
+        self.assertEqual(self.link(first["id"]).sync_state, RemoteLinkState.SYNCED)
+        # The next refresh finds none left and ends the backfill for good.
+        self.assertEqual(self.push.retry_pending(), 0)
+        with self.manager.reader() as db:
+            self.assertTrue(self.counts()["backfill_done"])
+            self.assertIsNotNone(self.push._key_values.get(db, BACKFILL_KEY))
+        self.ready = False
+        self.log(description="Neu")
+        self.ready = True
+        self.assertEqual(self.push.retry_pending(), 0)
+        self.assertEqual(len(self.sdk.writes()), 1)
+
+    def test_an_undo_follows_to_garmin(self):
+        entry = self.log()
+        with self.manager.unit_of_work() as db:
+            self.diary.restore_in_transaction(db, entry["id"], entry, None)
+        self.assertEqual(self.sdk.writes()[-1], ("delete", DAY, "501"))
+
+    def test_the_refresh_job_retries_the_pending_meals(self):
+        jobs = SimpleNamespace(execute=lambda job, payload, reason: {"status": "ok"})
+        retried = []
+        adapter = GarminJobAdapter(
+            jobs=jobs,
+            nutrition_push=SimpleNamespace(retry_pending=lambda: retried.append(1)),
+        )
+        adapter.execute({}, {}, "manual", job_type="refresh")
+        self.assertEqual(retried, [1])
+
+
+if __name__ == "__main__":
+    unittest.main()
