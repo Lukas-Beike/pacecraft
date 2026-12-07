@@ -327,6 +327,11 @@ class DatabaseManager:
         A value read from the database stays current while this is unchanged;
         read caches key on it (#3017). The job workers' idle claims change
         nothing, so they leave it as it is.
+
+        Every bump refills the read caches, so a unit of work must not run per
+        call or per record of a provider run (the 2.2.67 class of bug): count in
+        memory and write on a timer or once per run, like ``GarminCallCounts``
+        (#4788; ``test_one_mocked_garmin_sync_bumps_the_write_revision...``).
         """
         return self._write_revision
 

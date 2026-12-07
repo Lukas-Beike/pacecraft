@@ -37,6 +37,8 @@ TOOLS = ("ruff", "mypy")
 COGNITIVE = "cognitive"
 COGNITIVE_CODE = "S3776"
 COGNITIVE_LIMIT = 15
+# Ruff's too-many-arguments code; its findings are keyed by function (#4788).
+PARAMETER_CODE = "PLR0913"
 # Sonar's python:S3358: a conditional expression nested in another (#3271).
 NESTED_CONDITIONAL_CODE = "S3358"
 # Sonar's python:S1192 as sonar-python's StringLiteralDuplicationCheck counts it
@@ -218,18 +220,47 @@ def run(command: list[str], root: Path, allowed: tuple[int, ...] = (0, 1)) -> st
     return result.stdout
 
 
+def _definition_names(node: ast.AST, prefix: str = ""):
+    """Yield (line, qualified name) of every function, nested ones included."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+            yield child.lineno, prefix + child.name
+            yield from _definition_names(child, f"{prefix}{child.name}.")
+        elif isinstance(child, ast.ClassDef):
+            yield from _definition_names(child, f"{prefix}{child.name}.")
+        else:
+            yield from _definition_names(child, prefix)
+
+
+def parameter_message(path: Path, line: int, message: str) -> str:
+    """The text a too-many-parameters finding is identified by: the function's
+    name, never its parameter count, so adding one more parameter to a function
+    that is over the limit is not a new finding, and only the function that first
+    crosses the limit is (#4788). Another code, or a function not found, keeps
+    its message."""
+    try:
+        names = dict(_definition_names(ast.parse(path.read_text(encoding="utf-8"))))
+    except OSError, SyntaxError, UnicodeDecodeError:
+        return message
+    return f"Too many parameters in {names[line]}" if line in names else message
+
+
 def diagnostic(tool: str, item: dict, root: Path) -> dict:
     path = Path(item["filename"] if tool == "ruff" else item["file"])
     if not path.is_absolute():
         path = root / path
     location = item["location"] if tool == "ruff" else item
+    line = location["row"] if tool == "ruff" else location["line"]
+    message = item["message"]
+    if tool == "ruff" and item["code"] == PARAMETER_CODE:
+        message = parameter_message(path, line, message)
     return {
         "tool": tool,
         "path": path.resolve().relative_to(root.resolve()).as_posix(),
-        "line": location["row"] if tool == "ruff" else location["line"],
+        "line": line,
         "column": location["column"],
         "code": item["code"],
-        "message_sha256": hashlib.sha256(item["message"].encode()).hexdigest(),
+        "message_sha256": hashlib.sha256(message.encode()).hexdigest(),
     }
 
 
