@@ -375,6 +375,7 @@ class GarminRemoteReader:
         weight_days: int = WEIGHT_READ_DAYS,
         history_days: int = HISTORY_READ_DAYS,
         daily_training_days: tuple[str, ...] = (),
+        daily_families: Mapping[str, Any] | None = None,
     ) -> tuple[dict[str, Any], list[tuple[date, date]]]:
         today = end_date or self._local_today()
         windows = split_date_windows(
@@ -418,6 +419,7 @@ class GarminRemoteReader:
                     weight_days=weight_days,
                     history_days=history_days,
                     daily_training_days=daily_training_days,
+                    daily_families=daily_families or {},
                     rate_limit_until=self._state_service.rate_limit_until,
                 ),
             )
@@ -1404,6 +1406,7 @@ class GarminSyncSource:
         weight_days: int = WEIGHT_READ_DAYS,
         history_days: int = HISTORY_READ_DAYS,
         daily_training_days: tuple[str, ...] = (),
+        daily_families: Mapping[str, Any] | None = None,
     ) -> tuple[dict[str, Any], list[tuple[date, date]] | None, str | None, str]:
         if self.fixture_enabled():
             payload = self._fixture_loader.load(days)
@@ -1421,6 +1424,7 @@ class GarminSyncSource:
             weight_days=weight_days,
             history_days=history_days,
             daily_training_days=daily_training_days,
+            daily_families=daily_families,
         )
         return payload, windows, None, windows[0][0].isoformat()
 
@@ -1815,6 +1819,7 @@ class GarminSyncService:
             weight_days=self._weight_days(end_date),
             history_days=self._history_days(end_date),
             daily_training_days=self._daily_training_days(reconcile),
+            daily_families=self._payload_service.daily_families(),
         )
         self._raise_if_cancelled(cancel_event)
         self._confirm_sdk_read(payload)

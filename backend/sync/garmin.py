@@ -327,6 +327,9 @@ def _keep_daily_state(
     SDK-only reads last ran is kept by every run that did not run them."""
     if "sdk_read_on" not in provider_sync and previous_sync.get("sdk_read_on"):
         provider_sync["sdk_read_on"] = previous_sync["sdk_read_on"]
+    # The raw daily families' skip state outlasts the runs that read none (#4800).
+    if "daily_families" not in provider_sync and previous_sync.get("daily_families"):
+        provider_sync["daily_families"] = previous_sync["daily_families"]
     if "daily_metrics_on" not in provider_sync:
         for key in (
             "daily_metrics_on",
@@ -451,6 +454,16 @@ class GarminPayloadService:
             for row in rows
             if isinstance(row, dict) and row.get("activityId") is not None
         )
+
+    def daily_families(self) -> dict[str, Any]:
+        """Return the stored state of the raw daily families (#4800)."""
+        provider_sync = self.state().get("provider_sync")
+        families = (
+            provider_sync.get("daily_families")
+            if isinstance(provider_sync, dict)
+            else None
+        )
+        return families if isinstance(families, dict) else {}
 
     def rated_activity_ids(self, days: int) -> frozenset[str]:
         """Return the Garmin activity IDs of the last ``days`` days with a stored rating."""

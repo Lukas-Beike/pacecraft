@@ -86,6 +86,16 @@ STUCK_HOURS = 2
 OPEN_JOB = {"queued", "running", "pending"}
 WORD = re.compile(r"[a-z][a-z_]{0,31}")
 ERROR_KIND = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,63}")
+# Key trees by value type, counts and skip state of the stored daily summary and of
+# the raw daily families (#4798, #4800); no value, no date.
+SUMMARY_KEY_FIELDS = (
+    r"window_days|records|hydration_row_stored",
+    r"blocks\.[A-Za-z]+",
+    r"observations\.[a-z0-9_]+",
+    r"keys\.[a-z]+\.[A-Za-z0-9_.]+",
+    r"families\.[a-z0-9_]+\.(stored|empty_days|failed|skipped)",
+    r"families\.[a-z0-9_]+\.keys\.[a-z]+\.[A-Za-z0-9_.]+",
+)
 # MCP use, budgets and skill version, counts only (#4401).
 MCP_FIELDS = (
     r"status",
@@ -357,11 +367,7 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
         r"|scanned_days\.(get_sleep_data|get_sleep_daily|stored)"
         r"|none_found"
     ),
-    # Key paths and value types of the stored daily summary, record counts, no values (#4798).
-    "garmin_summary_keys": re.compile(
-        r"window_days|records|hydration_row_stored"
-        r"|blocks\.[A-Za-z]+|keys\.[a-z]+\.[A-Za-z0-9_.]+|observations\.[a-z0-9_]+"
-    ),
+    "garmin_summary_keys": re.compile("|".join(SUMMARY_KEY_FIELDS)),
     # The one-time Garmin LT2 store, counts only (#4135).
     "garmin_threshold_store": re.compile(
         r"status|stored_count|stored_sports\.(run|ride)|history_rows"

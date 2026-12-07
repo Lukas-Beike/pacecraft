@@ -19,6 +19,7 @@ from backend.athlete.local_date import iso_date_prefix
 from backend.canonical.garmin_payload import (
     ACTIVITIES_SECTION,
     ITEM_SECTIONS,
+    RAW_FAMILY_SECTIONS,
     REPLACE_SECTIONS,
 )
 from backend.canonical.section_items import record_id, split_section
@@ -171,14 +172,15 @@ class GarminSnapshotWriter:
         every re-projection still emits them (#3729). An answer without a dated
         element, and the gear inventory, replace the whole section. A gear
         inventory is only present after a successful read, so an empty list is a
-        real answer there and clears the stored items.
+        real answer there and clears the stored items. The raw daily families replace
+        their whole section the same way: their rows of earlier days would never go.
         """
         if not value and not (section == "gear" and value == []):
             return
         items = split_section(value)
         days = sorted(item.observed_on for item in items if item.observed_on)
         keep = {record_id(section, item.key) for item in items}
-        if section == "gear" or not days:
+        if section == "gear" or section in RAW_FAMILY_SECTIONS or not days:
             garmin_store.prune_section(db, section, keep)
             return
         garmin_store.prune_section(

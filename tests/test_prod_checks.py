@@ -666,6 +666,22 @@ class ProdChecksTests(unittest.TestCase):
                 },
                 "hydration_row_stored": False,
                 "observations": {"hydration_intake": 9},
+                # The raw daily families (#4800): key tree, counts and skip state.
+                "families": {
+                    "food_logs": {
+                        "stored": 2,
+                        "empty_days": 7,
+                        "failed": 2,
+                        "skipped": True,
+                        "keys": {"number": {"calories": 2}},
+                        "planted": "value",
+                    },
+                    "menstrual_cycle": {
+                        "stored": 1,
+                        "keys": {"string": {"summary.phase": 1, "2026-12-07": 1}},
+                        "last_read": "2026-12-07",
+                    },
+                },
                 "planted": "value",
             }
         }
@@ -675,6 +691,12 @@ class ProdChecksTests(unittest.TestCase):
             )
         )  # fmt: skip
         for line in (
+            "garmin_summary_keys.families.food_logs.stored 2",
+            "garmin_summary_keys.families.food_logs.empty_days 7",
+            "garmin_summary_keys.families.food_logs.failed 2",
+            "garmin_summary_keys.families.food_logs.skipped true",
+            "garmin_summary_keys.families.food_logs.keys.number.calories 2",
+            "garmin_summary_keys.families.menstrual_cycle.keys.string.summary.phase 1",
             "garmin_summary_keys.keys.number.hydration.valueInML 10",
             "garmin_summary_keys.keys.object.hydration 10",
             "garmin_summary_keys.blocks.jetLag 1",
@@ -684,6 +706,9 @@ class ProdChecksTests(unittest.TestCase):
         ):
             self.assertIn(line, joined)
         self.assertNotIn("planted", joined)
+        # A date, as a key name or as a field, never prints.
+        self.assertNotIn("2026-12-07", joined)
+        self.assertNotIn("last_read", joined)
 
     def test_push_notifications_print_counts_only(self):
         # #3914: device and delivery counts are readable on prod; nothing else is.

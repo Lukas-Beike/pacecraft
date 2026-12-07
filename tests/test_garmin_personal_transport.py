@@ -12,7 +12,7 @@ import io
 import json
 import unittest
 import zipfile
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from email.message import Message
 from pathlib import Path
 from typing import Any
@@ -23,16 +23,26 @@ from zoneinfo import ZoneInfo
 
 from support import load_provider_fixture
 
+from backend.canonical.garmin_payload import REPLACE_SECTIONS
 from backend.canonical.section_items import merge_records, record_identity
 from backend.providers import http as provider_http
 from backend.providers.garmin import (
+    GARMIN_DAILY_METRIC_SOURCES,
     GarminCollectionOptions,
     collect_garmin_activity_detail,
     collect_garmin_data,
 )
 from backend.providers.garmin_activity_mapping import map_garmin_activities
+from backend.providers.garmin_daily_families import (
+    EMPTY_DAYS_BEFORE_SKIP,
+    FAMILIES,
+    FAMILY_SECTIONS,
+    REPROBE_AFTER_DAYS,
+    collect_daily_families,
+)
 from backend.providers.garmin_health_mapping import map_garmin_health
 from backend.providers.garmin_personal import (
+    NOT_SERVED,
     PERSONAL_BASE_URL,
     PERSONAL_METHODS,
     TOKEN_PATH,
@@ -42,6 +52,7 @@ from backend.providers.garmin_personal import (
     fit_from_archive,
     wrap_daily_sleep,
 )
+from backend.sync.garmin import collection_complete
 from tests.test_garmin_activity_detail_mapping import _synthetic_fit
 
 SYNTHETIC_KEY = "synthetic-personal-key"
@@ -114,6 +125,9 @@ class FakePersonalApi:
         self.maxmet: Any = None
         # An HTTP status the workouts of an activity answer with (#4797).
         self.workouts_error = 0
+        # Answers of the raw daily reads by path, and the HTTP status of a failing one (#4800).
+        self.raw: dict[str, Any] = {}
+        self.failing: dict[str, int] = {}
 
     def __call__(self, request: Any, timeout: float) -> _Response:
         parsed = urlparse(request.full_url)
@@ -137,6 +151,10 @@ class FakePersonalApi:
         return _Response(json.dumps(payload).encode())
 
     def payload(self, path: str, query: dict[str, list[str]]) -> Any:
+        if path in self.failing:
+            raise HTTPError(path, self.failing[path], "Error", Message(), io.BytesIO())
+        if path in self.raw:
+            return self.raw[path]
         if path == "/activitylist-service/activities/search/activities":
             start = int(query["start"][0])
             return self.activities if start == 0 else []
@@ -756,6 +774,358 @@ class PersonalOnlyCollectionTests(unittest.TestCase):
         client = GarminTransportClient(None, sdk)
 
         self.assertIsNone(getattr(client, "download_activity_fit", None))
+
+
+# The raw reads of the once-a-day set (#4800): section, method, call arguments, paths.
+RAW_READS = (
+    ("hrv_readings", "get_hrv_night", (DAY,), [f"/hrv-service/hrv/{DAY}"]),
+    (
+        "spo2_acclimation",
+        "get_spo2_acclimation",
+        (DAY,),
+        [f"/wellness-service/wellness/daily/spo2acclimation/{DAY}"],
+    ),
+    (
+        "user_settings",
+        "get_profile_settings",
+        (),
+        ["/userprofile-service/userprofile/settings"],
+    ),
+    (
+        "fitness_age",
+        "get_fitness_age",
+        (DAY,),
+        [f"/fitnessage-service/fitnessage/v2/{DAY}"],
+    ),
+    (
+        "weight_goal",
+        "get_weight_goal",
+        (DAY, DAY),
+        [f"/goal-service/goal/user/effective/weightgoal/{DAY}/{DAY}"],
+    ),
+    (
+        "wellness_activities",
+        "get_wellness_activities",
+        ("2026-10-28", DAY),
+        [f"/wellnessactivity-service/activity/summary/range/2026-10-28/{DAY}"],
+    ),
+    # Yesterday's log: the first read of a day is in the morning.
+    (
+        "food_logs",
+        "get_food_logs",
+        ("2026-11-02",),
+        ["/nutrition-service/food/logs/2026-11-02"],
+    ),
+    (
+        "menstrual_cycle",
+        "get_menstrual_cycle",
+        (DAY,),
+        [
+            f"/periodichealth-service/menstrualcycle/summary/{DAY}",
+            f"/periodichealth-service/menstrualcycle/dayview/{DAY}",
+        ],
+    ),
+)
+RAW_PATHS = [path for *_head, paths in RAW_READS for path in paths]
+RAW_VALUE = 7654321
+
+
+def _answer_raw(api: FakePersonalApi, *, unanswered: tuple[str, ...] = ()) -> None:
+    """Synthetic answers for every raw read except the sections left unanswered."""
+    for section, _method, _args, paths in RAW_READS:
+        for path in paths:
+            if section not in unanswered:
+                api.raw[path] = {"sampleKey": RAW_VALUE, "rows": [{"inner": "x"}]}
+
+
+def _collect_raw(
+    client: Any, options: GarminCollectionOptions | None = None, day: str = DAY
+) -> dict[str, Any]:
+    return collect_garmin_data(
+        client,
+        [(date.fromisoformat(day), date.fromisoformat(day))],
+        start=date.fromisoformat(day),
+        today=date.fromisoformat(day),
+        synced_at="2026-11-06T08:00:00Z",
+        external_call=_external_call,
+        redact=str,
+        options=options or GarminCollectionOptions(),
+    )
+
+
+class RawDailyReadTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # A run's 404 on the VO2max endpoint is remembered process-wide.
+        NOT_SERVED.clear()
+        self.addCleanup(NOT_SERVED.clear)
+
+    def test_each_read_has_its_path_goes_through_personal_and_is_counted(self) -> None:
+        api = FakePersonalApi()
+        _answer_raw(api)
+        calls: list[tuple[str, str]] = []
+        personal = GarminPersonalClient(
+            SYNTHETIC_KEY,
+            opener=api,
+            clock=lambda: 1_000.0,
+            on_call=lambda transport, name: calls.append((transport, name)),
+        )
+        client = GarminTransportClient(personal, None)
+
+        for _section, method, args, _paths in RAW_READS:
+            self.assertIn(method, PERSONAL_METHODS)
+            getattr(client, method)(*args)
+
+        self.assertEqual(api.data_paths(), RAW_PATHS)
+        # One request per path, counted under its method; the cycle makes two.
+        self.assertEqual(
+            calls,
+            [("personal", "api_key_exchange")]
+            + [
+                ("personal", method)
+                for _section, method, _args, paths in RAW_READS
+                for _path in paths
+            ],
+        )
+        self.assertTrue(all(not path.count("?") for path in api.data_paths()))
+
+    def test_a_404_is_no_answer_and_no_other_failure_is_hidden(self) -> None:
+        api = FakePersonalApi()
+        client = _client(api)
+        for _section, method, args, _paths in RAW_READS:
+            self.assertIsNone(getattr(client, method)(*args))
+        api.failing[RAW_PATHS[0]] = 500
+        with self.assertRaises(provider_http.ProviderHTTPError):
+            client.get_hrv_night(DAY)
+
+    def test_the_sections_are_registered_as_latest_answers_of_the_daily_set(
+        self,
+    ) -> None:
+        self.assertEqual(
+            list(FAMILY_SECTIONS), [section for section, *_rest in RAW_READS]
+        )
+        self.assertEqual(
+            [family.method for family in FAMILIES],
+            [method for _section, method, *_rest in RAW_READS],
+        )
+        for section in FAMILY_SECTIONS:
+            self.assertIn(section, REPLACE_SECTIONS)
+            self.assertIn(section, GARMIN_DAILY_METRIC_SOURCES)
+
+    def test_a_daily_run_reads_the_families_and_keeps_only_real_answers(self) -> None:
+        api = FakePersonalApi()
+        _answer_raw(api, unanswered=("user_settings",))
+        api.raw[RAW_READS[6][3][0]] = []
+        # A date shell is no answer either (Gitar on #4817).
+        api.raw[RAW_READS[0][3][0]] = {"calendarDate": DAY, "hrvReadings": [{}]}
+        empty = ("user_settings", "food_logs", RAW_READS[0][0])
+        client = GarminTransportClient(_client(api), None)
+
+        payload = _collect_raw(client)
+
+        self.assertEqual(api.data_paths().count(RAW_PATHS[0]), 1)
+        self.assertLessEqual(set(RAW_PATHS), set(api.data_paths()))
+        # The families come last, after every read the app maps (#4800).
+        self.assertEqual(api.data_paths()[-len(RAW_PATHS) :], RAW_PATHS)
+        # Only the max metrics endpoint fails here, as without the families.
+        self.assertEqual(
+            [error["source"] for error in payload["errors"]], ["max_metrics"]
+        )
+        for section in FAMILY_SECTIONS:
+            if section in empty:
+                self.assertNotIn(section, payload)
+            else:
+                self.assertEqual(
+                    payload[section]["sampleKey"]
+                    if section != "menstrual_cycle"
+                    else payload[section]["summary"]["sampleKey"],
+                    RAW_VALUE,
+                )
+        self.assertEqual(
+            payload["provider_sync"]["daily_families"],
+            {
+                section: {
+                    "empty": int(section in empty),
+                    "on": DAY,
+                }
+                for section in FAMILY_SECTIONS
+            },
+        )
+
+    def test_a_failed_family_is_logged_and_counted_but_never_fails_the_run(
+        self,
+    ) -> None:
+        api = FakePersonalApi()
+        _answer_raw(api)
+        api.maxmet = [{"generic": {"calendarDate": DAY, "vo2MaxPreciseValue": 54.3}}]
+        api.failing[RAW_PATHS[0]] = 500
+        warnings: list[tuple[str, str]] = []
+
+        payload = collect_garmin_data(
+            GarminTransportClient(_client(api), None),
+            [(date.fromisoformat(DAY), date.fromisoformat(DAY))],
+            start=date.fromisoformat(DAY),
+            today=date.fromisoformat(DAY),
+            synced_at="2026-11-06T08:00:00Z",
+            external_call=_external_call,
+            redact=str,
+            warn=lambda source, message, _exc: warnings.append((source, message)),
+            options=GarminCollectionOptions(),
+        )
+
+        # No error of the run: it stays complete, so its cursor advances.
+        self.assertEqual(payload["errors"], [])
+        self.assertTrue(collection_complete(payload))
+        self.assertEqual(warnings, [("hrv_readings", "Garmin raw read failed")])
+        self.assertNotIn("hrv_readings", payload)
+        self.assertEqual(payload["fitness_age"]["sampleKey"], RAW_VALUE)
+        # The count of failed reads in a row and the day of the attempt, so it is
+        # read again tomorrow, not on every run of today (Gitar, #4817).
+        self.assertEqual(
+            payload["provider_sync"]["daily_families"]["hrv_readings"],
+            {"on": "2026-11-03", "failed": 1},
+        )
+        self.assertNotIn("daily_metrics_retry", payload["provider_sync"])
+
+    def test_a_rate_limited_family_is_an_error_of_the_run(self) -> None:
+        api = FakePersonalApi()
+        _answer_raw(api)
+        api.failing[RAW_PATHS[0]] = 429
+        payload = _collect_raw(GarminTransportClient(_client(api), None))
+
+        self.assertIn(
+            ("hrv_readings", "rate_limited"),
+            [(e["source"], e.get("error_code")) for e in payload["errors"]],
+        )
+
+    def test_a_family_is_read_once_a_day_and_a_failed_one_the_next_day(self) -> None:
+        api = FakePersonalApi()
+        _answer_raw(api)
+        api.failing[RAW_PATHS[0]] = 500
+        client = GarminTransportClient(_client(api), None)
+        day = date.fromisoformat(DAY)
+
+        def read(state: dict[str, Any], on: date = day) -> dict[str, Any]:
+            return collect_daily_families(
+                client,
+                on,
+                {},
+                state,
+                _external_call,
+                lambda *_args: None,
+                None,
+                daily=True,
+                current=True,
+            )["daily_families"]
+
+        state = read({})
+        self.assertEqual(len(api.data_paths()), len(RAW_PATHS))
+        self.assertEqual(state["hrv_readings"], {"on": DAY, "failed": 1})
+        # The same day again: nothing is asked, the failed family neither.
+        del api.failing[RAW_PATHS[0]]
+        state = read(state)
+        self.assertEqual(len(api.data_paths()), len(RAW_PATHS))
+        # The next day every family is read once, the failed one included.
+        next_day = day + timedelta(days=1)
+        state = read(state, next_day)
+        self.assertEqual(len(api.data_paths()), 2 * len(RAW_PATHS))
+        # (The fake answers only DAY's dated paths, so the dated reads count empty.)
+        self.assertEqual(state["hrv_readings"]["on"], next_day.isoformat())
+        self.assertNotIn("failed", state["hrv_readings"])
+
+    def test_a_run_outside_the_daily_set_reads_none(self) -> None:
+        api = FakePersonalApi()
+        _answer_raw(api)
+        client = GarminTransportClient(_client(api), None)
+
+        payload = _collect_raw(
+            client,
+            GarminCollectionOptions(
+                include_daily_metrics=False, known_activity_ids=frozenset({"900001"})
+            ),
+        )
+
+        self.assertFalse(set(RAW_PATHS) & set(api.data_paths()))
+        self.assertNotIn("daily_families", payload["provider_sync"])
+        self.assertTrue(
+            set(FAMILY_SECTIONS) <= set(payload["provider_sync"]["skipped_sources"])
+        )
+        # A new activity makes the run a daily one.
+        _collect_raw(
+            client,
+            GarminCollectionOptions(
+                include_daily_metrics=False, known_activity_ids=frozenset()
+            ),
+        )
+        self.assertLessEqual(set(RAW_PATHS), set(api.data_paths()))
+
+    def test_without_a_personal_key_none_is_read_and_the_sdk_is_not_logged_in(
+        self,
+    ) -> None:
+        sdk = FakeSdk()
+        for _section, method, _args, _paths in RAW_READS:
+            # Even an SDK that has a method of that name is never asked.
+            setattr(sdk, method, lambda *_a, name=method: sdk.calls.append(name))
+        payload = _collect_raw(
+            GarminTransportClient(None, sdk),
+            GarminCollectionOptions(include_recovery=False),
+        )
+
+        self.assertNotIn("login", sdk.calls)
+        self.assertFalse({method for _s, method, *_r in RAW_READS} & set(sdk.calls))
+        self.assertFalse(set(FAMILY_SECTIONS) & set(payload))
+        self.assertNotIn("daily_families", payload["provider_sync"])
+
+    def test_seven_empty_days_skip_a_family_and_a_week_later_it_is_probed_once(
+        self,
+    ) -> None:
+        api = FakePersonalApi()
+        client = GarminTransportClient(_client(api), None)
+        first = date.fromisoformat(DAY)
+        state: dict[str, Any] = {}
+        errors: list[str] = []
+
+        def read(day: date) -> dict[str, Any]:
+            payload: dict[str, Any] = {}
+            return collect_daily_families(
+                client,
+                day,
+                payload,
+                state,
+                _external_call,
+                lambda source, _exc: errors.append(source),
+                None,
+                daily=True,
+                current=True,
+            )["daily_families"]
+
+        for offset in range(EMPTY_DAYS_BEFORE_SKIP):
+            # A second read of the same day asks nothing and counts no empty day.
+            state = read(first + timedelta(days=offset))
+            state = read(first + timedelta(days=offset))
+        self.assertEqual({entry["empty"] for entry in state.values()}, {7})
+        before = len(api.data_paths())
+        self.assertEqual(before, 7 * len(RAW_PATHS))
+
+        # Skipped from now on: no request on the following days up to the probe.
+        for offset in range(EMPTY_DAYS_BEFORE_SKIP, EMPTY_DAYS_BEFORE_SKIP + 6):
+            state = read(first + timedelta(days=offset))
+        self.assertEqual(len(api.data_paths()), before)
+
+        probe = first + timedelta(days=6 + REPROBE_AFTER_DAYS)
+        state = read(probe)
+        self.assertEqual(len(api.data_paths()), before + len(RAW_PATHS))
+        self.assertEqual({entry["empty"] for entry in state.values()}, {8})
+        # The probe restarts the week.
+        read(probe + timedelta(days=1))
+        self.assertEqual(len(api.data_paths()), before + len(RAW_PATHS))
+
+        # An answer ends the skip at the next probe and clears the count.
+        later = probe + timedelta(days=REPROBE_AFTER_DAYS)
+        api.raw[f"/hrv-service/hrv/{later.isoformat()}"] = {"sampleKey": 1}
+        state = read(later)
+        self.assertEqual(state["hrv_readings"], {"empty": 0, "on": later.isoformat()})
+        self.assertEqual(state["fitness_age"]["empty"], 9)
+        self.assertEqual(errors, [])
 
 
 class FitDownloadTests(unittest.TestCase):

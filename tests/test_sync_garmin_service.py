@@ -133,6 +133,9 @@ class _PayloadService:
     def rated_activity_ids(self, days: int) -> frozenset[str]:
         return frozenset()
 
+    def daily_families(self) -> dict:
+        return {"food_logs": {"empty": 7, "on": "2026-09-19"}}
+
     def prepare_fixture(self, payload: dict) -> dict:
         self.prepared = ("fixture", payload)
         return payload
@@ -192,7 +195,9 @@ class _RemoteReader:
         weight_days=WEIGHT_READ_DAYS,
         history_days=HISTORY_READ_DAYS,
         daily_training_days=(),
+        daily_families=None,
     ):
+        self.daily_families = daily_families
         self.arguments = (days, end_date, cancel_event, include_recovery)
         self.weight_days = weight_days
         self.history_days = history_days
@@ -365,6 +370,10 @@ class GarminSyncServiceTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "ok")
         self.assertEqual(self.remote.arguments, (20, end_date, None, None))
+        # The stored skip state of the raw daily families reaches the read (#4800).
+        self.assertEqual(
+            self.remote.daily_families, {"food_logs": {"empty": 7, "on": "2026-09-19"}}
+        )
         self.assertEqual(self.payload.prepared[0], "remote")
         self.assertEqual(
             self.state.persisted[1:],
