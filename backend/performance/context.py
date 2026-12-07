@@ -33,6 +33,7 @@ from backend.performance import garmin_metrics as performance_garmin_metrics
 from backend.performance import load as performance_load
 from backend.performance import load_context as performance_load_context
 from backend.performance import recovery_context as performance_recovery_context
+from backend.performance.body import body_composition
 from backend.performance.canonical_current import NO_CURRENT_INPUTS
 from backend.performance.canonical_inputs import (
     EMPTY_PERFORMANCE_INPUTS,
@@ -470,6 +471,12 @@ def current_performance_context(
         ),
         **_sync_status(canonical),
         "metrics": metrics,
+        # Garmin's newest weigh-in composition values, when it has any (#4799).
+        **(
+            {"body_composition": found}
+            if (found := body_composition(canonical.body))
+            else {}
+        ),
         # Garmin's running records; the Bestwerte card fills missing own bests and
         # marks them with ``label`` (#2806).
         "personal_records": [

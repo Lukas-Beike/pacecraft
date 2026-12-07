@@ -84,7 +84,7 @@ PINNED: Final[dict[str, tuple[tuple[int, ...], str]]] = {
         "b923a24740004724fb28c83dd54dd77ef374eb811bee98c9dbaa76ad8f667167",
     ),
     "canonical.decimal_text": (
-        (13, 14, 21, 28, 8, 2),
+        (13, 14, 21, 29, 8, 2),
         "fe45d029fb3c059900543f140a5715de91421a68f6226ddfb1f9d4a093edaaa6",
     ),
     "canonical.dfa_alpha1": (
@@ -92,23 +92,23 @@ PINNED: Final[dict[str, tuple[tuple[int, ...], str]]] = {
         "ad5681938636614d75c3e2361700ef66b30d4aa9d9ba706342a78dd81b88dc2c",
     ),
     "canonical.domain_records": (
-        (28,),
+        (29,),
         "264579359352f09cae533a39b0fe13f62760c34993001ef84624db2cc32b722f",
     ),
     "canonical.local_time": (
-        (13, 14, 21, 28, 8, 2),
+        (13, 14, 21, 29, 8, 2),
         "bb8d2cace6846fc1f0f57aa0cc04ee9561fb8603105cb65f337204eece611886",
     ),
     "canonical.mapping": (
-        (13, 14, 21, 28, 8, 2),
+        (13, 14, 21, 29, 8, 2),
         "ce31fc467c34d7276223455adccf24557ed633520a1c849051216c23d0549359",
     ),
     "canonical.records": (
-        (13, 14, 21, 28, 8, 2),
+        (13, 14, 21, 29, 8, 2),
         "ca06ef248ed891b0643a14c08469268a974fd84a313389e6faa48fbc59a9e26d",
     ),
     "canonical.sleep_bounds": (
-        (28,),
+        (29,),
         "a18b7a440cdfb7ba0d03909e5d28cc843a99fc962d73383d8f4905084022884c",
     ),
     "canonical.sports": (
@@ -116,12 +116,12 @@ PINNED: Final[dict[str, tuple[tuple[int, ...], str]]] = {
         "223eb5ca42399100cccd4093e4ec74e042986f3cd34c71022651e794bba0df66",
     ),
     "canonical.validation": (
-        (13, 14, 21, 28, 8, 2),
-        "b9b56f5f7e42bce359d332340172ffb23fc7bfff5f6c46fb12403089341ee015",
+        (13, 14, 21, 29, 8, 2),
+        "8c58a008212f1891792f9ae3d92dc74d0f22aca5cab07d87ed300513368e4f57",
     ),
     "canonical.vocabulary": (
-        (13, 14, 21, 28, 8, 2),
-        "54c13ec1ab387d43edf15722d810a4b4e0d8029096dea263fd8e965bf1fabcfe",
+        (13, 14, 21, 29, 8, 2),
+        "d743e967beae772c451991cde5e8dd65c5138ce19c0abba3ebabefc1fd6121a0",
     ),
     "fit_activity_detail_mapping": (
         (13, 14),
@@ -148,43 +148,43 @@ PINNED: Final[dict[str, tuple[tuple[int, ...], str]]] = {
         "adb059dae3b2103933de835f3cec94d2abf0a2e9d76e2898d394f1b015a27f8b",
     ),
     "garmin_device_records": (
-        (28,),
+        (29,),
         "68ecba9d45e93b4ec7d4427cca42a212b43e921f264960cdb532f67b192cce66",
     ),
     "garmin_fields": (
-        (28,),
+        (29,),
         "89d941ff3dac7ee49c8f800bf8bcbfa4da96ad5ed6fd50c4e87cd2d3a0cf664a",
     ),
     "garmin_gear_mapping": (
-        (28,),
+        (29,),
         "b53d3b960450b21475f4f86a73c6be8ecd3d182afa0b73ed3055b535482d9028",
     ),
     "garmin_health_mapping": (
-        (28,),
-        "dae446f9120a07d74b36fbabd42155f40f32b27a2362df2c773562387cac1680",
+        (29,),
+        "f1eebfee9cd6c05f018ac7c42fe61006e07237d2cfae5c0df11c62582cbb4416",
     ),
     "garmin_performance_fields": (
-        (28,),
+        (29,),
         "6762077b0617cbc1ead19f39a298a29458d6647c2c7d2f391b76b54f55e1eec4",
     ),
     "garmin_status_mapping": (
-        (28,),
+        (29,),
         "9620141f6c44006d8d37431ca904758d5a0d1e9662db5002698ab907316c0e44",
     ),
     "garmin_training_mapping": (
-        (28,),
+        (29,),
         "6ca30853f9f41328fa0f75db681d4195b6780414e17cd9d09018aa25e605d186",
     ),
     "garmin_weight_walk": (
-        (28,),
+        (29,),
         "5a9eeeebf0175118b4759c1784e45df6dc53035556d935a31c3fef89ee4f1bad",
     ),
     "garmin_zone_mapping": (
-        (28,),
+        (29,),
         "b06dffd17d1c09036a5ef7c1aab7695d56f0d5d8e2e4616238afc4a5f21dfeee",
     ),
     "sleep_period_mapping": (
-        (28,),
+        (29,),
         "77efab15de0cda5414ed02c0d5005a9fe6fb1a650ec103bdb40e01cef065cf0f",
     ),
     "wahoo_activity_mapping": (

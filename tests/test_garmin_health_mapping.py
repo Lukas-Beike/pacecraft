@@ -2099,6 +2099,65 @@ class WeighInOnlyTests(unittest.TestCase):
         # The weigh-in line, and so the 6-month deficit, starts at the real one.
         self.assertEqual(list(weighins(_map(sections).records)), [date(2026, 9, 12)])
 
+    def test_a_weigh_in_also_maps_its_body_composition_values(self) -> None:
+        """#4799: grams become kilograms, null and 0 are no measure, an
+        implausible value is an issue, each kind keeps the weight's day."""
+        reading = {
+            **_weigh_in("2026-09-12", 72000.0, 3),
+            "bodyWater": 55.5,
+            "boneMass": 3100,
+            "muscleMass": 61250,
+            "visceralFat": 7,
+            "metabolicAge": 34,
+            "physiqueRating": 0,
+            "bmi": 23.4,
+        }
+        result = _map(
+            {
+                "weight": [
+                    {
+                        "dailyWeightSummaries": [
+                            {"summaryDate": "2026-09-12", "latestWeight": reading}
+                        ]
+                    }
+                ]
+            }
+        )
+        self.assertEqual(
+            _rows(result),
+            [
+                ("bmi", 23.4, "2026-09-12", "-"),
+                ("body_water", 55.5, "2026-09-12", "-"),
+                ("bone_mass", 3.1, "2026-09-12", "-"),
+                ("metabolic_age", 34, "2026-09-12", "-"),
+                ("muscle_mass", 61.25, "2026-09-12", "-"),
+                ("visceral_fat", 7, "2026-09-12", "-"),
+                ("weight", 72.0, "2026-09-12", "-"),
+            ],
+        )
+        self.assertEqual(_issues(result), [])
+        by_kind = {o.kind: o for o in result.records}
+        self.assertEqual(by_kind[MetricKind.MUSCLE_MASS].value.unit, "kg")
+        self.assertEqual(
+            by_kind[MetricKind.MUSCLE_MASS].provenance.source_record_id,
+            "muscle_mass:2026-09-12:0",
+        )
+        self.assertEqual(
+            by_kind[MetricKind.MUSCLE_MASS].observed_at,
+            by_kind[MetricKind.WEIGHT].observed_at,
+        )
+        bad = _map({"weight": [{**reading, "bodyWater": 5, "bmi": "x"}]})
+        self.assertEqual(
+            sorted((field, reason) for _, field, reason in _issues(bad)),
+            [
+                ("bmi", IssueReason.INVALID_NUMBER),
+                ("bodyWater", IssueReason.OUT_OF_RANGE),
+            ],
+        )
+        self.assertEqual(
+            _rows(_map({"weight": [{"calendarDate": DAY, "bmi": 22.0}]})), []
+        )
+
     def test_out_of_window_readings_of_a_range_answer_are_no_weigh_ins(self) -> None:
         envelope = {
             "dailyWeightSummaries": _summaries(date(2026, 9, 12), 1),
@@ -2446,7 +2505,7 @@ class PersonalApiShapeTests(unittest.TestCase):
 
 class ContractTests(unittest.TestCase):
     def test_mapper_version_is_pinned(self) -> None:
-        self.assertEqual(MAPPER_VERSION, 28)
+        self.assertEqual(MAPPER_VERSION, 29)
 
     def test_non_mapping_sections_yield_one_issue(self) -> None:
         for sections in (["sleep"], "sleep", None, 5):

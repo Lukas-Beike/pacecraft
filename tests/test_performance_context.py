@@ -429,6 +429,29 @@ class PerformanceContextTests(unittest.TestCase):
         self.assertTrue(without["available"])
         self.assertIsNone(without["as_of"])
         self.assertEqual(without["source"], "Gespeicherte Provider-Daten")
+        # #4799: Garmin's scale values are named only when it has some.
+        self.assertNotIn("body_composition", without)
+        scale = replace(
+            canonical,
+            body=CanonicalBodyInputs(
+                garmin_weight_kg={today: 70.0},
+                garmin_body_fat_pct={},
+                garmin_composition={MetricKind.BODY_WATER: (today, 55.5)},
+            ),
+        )
+        self.assertEqual(
+            current_performance_context(GarminSyncStatus(), {}, today, canonical=scale)[
+                "body_composition"
+            ],
+            {
+                "body_water": {
+                    "value": 55.5,
+                    "unit": "%",
+                    "date": "2026-09-20",
+                    "source": "Garmin Connect",
+                }
+            },
+        )
 
     def test_weekly_hrv_fallback_keeps_its_garmin_freshness(self):
         today = date(2026, 9, 7)

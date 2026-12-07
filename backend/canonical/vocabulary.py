@@ -142,6 +142,14 @@ class MetricKind(StrEnum):
 
     WEIGHT = "weight"
     BODY_FAT = "body_fat"
+    # The rest of a Garmin weigh-in's body composition (#4799).
+    BODY_WATER = "body_water"
+    BONE_MASS = "bone_mass"
+    MUSCLE_MASS = "muscle_mass"
+    VISCERAL_FAT = "visceral_fat"
+    METABOLIC_AGE = "metabolic_age"
+    PHYSIQUE_RATING = "physique_rating"
+    BMI = "bmi"
     FTP = "ftp"
     THRESHOLD_HR = "threshold_hr"
     MAX_HR = "max_hr"
@@ -268,6 +276,13 @@ class MetricKind(StrEnum):
 _METRIC_UNITS: Final[Mapping[MetricKind, str]] = {
     MetricKind.WEIGHT: "kg",
     MetricKind.BODY_FAT: "%",
+    MetricKind.BODY_WATER: "%",
+    MetricKind.BONE_MASS: "kg",
+    MetricKind.MUSCLE_MASS: "kg",
+    MetricKind.VISCERAL_FAT: "rating",
+    MetricKind.METABOLIC_AGE: "years",
+    MetricKind.PHYSIQUE_RATING: "rating",
+    MetricKind.BMI: "kg/m2",
     MetricKind.FTP: "W",
     MetricKind.THRESHOLD_HR: "bpm",
     MetricKind.MAX_HR: "bpm",

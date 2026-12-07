@@ -261,6 +261,20 @@ def _stamped(
     return {day: (value, day.isoformat(), synced_at) for day, value in values.items()}
 
 
+def body_composition(canonical: CanonicalBodyInputs) -> dict[str, dict[str, Any]]:
+    """Garmin's newest value of each body-composition kind with its unit, day and
+    source (#4799); a kind without a value is left out."""
+    return {
+        kind.value: {
+            "value": value,
+            "unit": kind.unit,
+            "date": day.isoformat(),
+            "source": GARMIN_SOURCE,
+        }
+        for kind, (day, value) in canonical.garmin_composition.items()
+    }
+
+
 def body_history(
     garmin: GarminSyncStatus,
     today: date,
@@ -319,5 +333,6 @@ def body_history(
         "version": 1,
         "default_window": f"{periods[-1]}d",
         "windows": windows,
+        "composition": body_composition(canonical),
         "preferred_providers": preferred_providers(),
     }

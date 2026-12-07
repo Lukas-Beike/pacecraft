@@ -43,6 +43,13 @@ RACE_PREDICTION_BOUNDS: Final = (60.0, 100_000.0)
 METRIC_BOUNDS: Final[Mapping[MetricKind, tuple[float, float]]] = {
     MetricKind.WEIGHT: (20.0, 400.0),
     MetricKind.BODY_FAT: (1.0, 80.0),
+    MetricKind.BODY_WATER: (20.0, 80.0),
+    MetricKind.BONE_MASS: (0.5, 15.0),
+    MetricKind.MUSCLE_MASS: (5.0, 150.0),
+    MetricKind.VISCERAL_FAT: (1.0, 59.0),
+    MetricKind.METABOLIC_AGE: (10.0, 120.0),
+    MetricKind.PHYSIQUE_RATING: (1.0, 9.0),
+    MetricKind.BMI: (10.0, 80.0),
     MetricKind.FTP: (0.0, 2_500.0),
     MetricKind.INDOOR_FTP: (0.0, 2_500.0),
     MetricKind.THRESHOLD_HR: HEART_RATE_BOUNDS,
