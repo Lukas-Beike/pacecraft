@@ -3,7 +3,7 @@
 The app calls no model provider (#4404). Coaching runs in the athlete's MCP client ([MCP clients](setup.md#mcp-clients)), which reads the app's computed context and tools and writes only through the server's guards.
 
 - **Context packs**: `read_context_pack` returns one bounded, app-computed read per task (`session_analysis`, `week_planning`, `meals`, `checkin`, `progress_review`, `adjust_week`), under 58,000 characters, naming what it cut and the tools that read more (`backend/coach/mcp_packs.py`, #4640).
-- **Playbooks and skills**: `get_coaching_playbook`, the MCP prompts and seven skills carry the method texts for session analysis, week planning, meal logging, the morning check-in, the progress review and the week adjustment, plus the skill `threshold-estimates` ("Schwellen aus Einheiten") for the threshold estimates (`backend/coach/mcp_surface.py`).
+- **Playbooks and skills**: `get_coaching_playbook`, the MCP prompts and nine skills carry the method texts for session analysis, week planning, meal logging, the morning check-in, the progress review and the week adjustment, plus the skill `threshold-estimates` ("Schwellen aus Einheiten") for the threshold estimates and `supplements` (caffeine ranges with sources, "test in training first"; the dose is the app's confirmed line) (`backend/coach/mcp_surface.py`).
 - **Guards**: an MCP call has no stored athlete message; the server's write gate, scopes (Lesend, Schreibend), budgets and receipts decide what it may do. Scheduled client runs use a "Lesend" access only; the server cannot tell a scheduled call from another, so this is a rule for the athlete's routines ([MCP clients](setup.md#mcp-clients)).
 
 ## Context and budgets

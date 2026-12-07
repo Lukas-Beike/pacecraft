@@ -150,6 +150,9 @@ test("@responsive the calendar edits and deletes a unit", async ({ page, request
   await expect(more).toHaveAttribute("aria-haspopup", "menu");
   await expect(more).toHaveAttribute("aria-expanded", "false");
   // Enter opens the menu with the focus on its first entry; Escape closes it and gives the focus back to "…" (#4605).
+  // The menu opens below "…" only where the viewport has room for it, else above; the Offen card above the
+  // calendar (#4585) can put "…" near the bottom edge, so the button is centred first.
+  await more.evaluate((node) => node.scrollIntoView({ block: "center" }));
   await more.focus();
   await page.keyboard.press("Enter");
   await expect(more).toHaveAttribute("aria-expanded", "true");

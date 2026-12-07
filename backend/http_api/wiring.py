@@ -356,6 +356,7 @@ def _race_plan_read(ctx: Any) -> Callable[[str], dict[str, Any] | None]:
         lambda competition: ctx.weather.competition_weather().for_competition(
             competition
         ),
+        lambda competition_id: ctx.planning.race_caffeine().confirmed(competition_id),
     )
 
 
@@ -557,6 +558,7 @@ def _athlete_write_routes(
             body_fat_service=lambda: athlete.body_fat_entries(body_changed),
             competition_service=ctx.planning.competition,
             threshold_change=athlete.threshold_change,
+            race_caffeine=ctx.planning.race_caffeine,
         ),
         AuthPostRoutes(session_auth_service, ctx.maintenance),
         FeedbackPostRoutes(

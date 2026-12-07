@@ -22,7 +22,11 @@ function buttons() {
     for (const match of source.matchAll(/h\("button",\s*/g)) {
       const start = match.index + match[0].length;
       const props = source[start] === "{" ? balanced(source, start) : /^"[^"]*"/.exec(source.slice(start))?.[0] ?? "";
-      const label = /^\s*,\s*"([^"]+)"/.exec(source.slice(start + props.length));
+      const after = source.slice(start + props.length);
+      // A label is a string literal or a variable that a `const name = "text"` of the same file names.
+      const variable = /^\s*,\s*([A-Za-z_]\w*)\s*[,)]/.exec(after)?.[1];
+      const named = variable && new RegExp(`const ${variable} = "([^"]+)"`).exec(source);
+      const label = /^\s*,\s*"([^"]+)"/.exec(after) ?? named;
       if (!label) continue;
       const className = source[start] === "{" ? /className:\s*"([^"]*)"/.exec(props)?.[1] ?? "" : props.slice(1, -1);
       found.push([name, source.slice(0, match.index).split("\n").length, className.split(/\s+/), label[1]]);

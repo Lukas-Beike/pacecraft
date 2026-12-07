@@ -34,6 +34,9 @@ async function overview(page) {
         { kind: "daily", days_before: 1, g_per_kg: [7, 12], grams: [490, 840] },
         { kind: "meal", hours_before: [4, 1], g_per_kg: [1, 4], grams: [70, 280] },
       ] },
+      caffeine: { source: "ISSN 2021 · Spriet 2014 · EFSA 2015", efsa_single_dose_mg: 200, confirmed: null, proposal: { status: "ready", weight_kg: 70, doses: [
+        { kind: "pre", mg: 210, minutes_from_start: -60, above_efsa_single_dose: true },
+      ] } },
       weather: { status: "ready", name: "Musterstadt", country: "Deutschland", day: { icon: "⛅", condition: "Teilweise bewölkt", temperature_min: 8, temperature_max: 14, wind_speed_max: 12, precipitation_probability_max: 10 } },
     } } });
   });
@@ -76,6 +79,10 @@ test("@responsive competition summaries, saved details and archive stay compact 
   await expect(plan).toContainText("490–840 g/Tag");
   await expect(plan).toContainText("04:30–07:30");
   await expect(plan).toContainText("30–60 g/h");
+  await expect(plan).toContainText("60 min vor dem Start");
+  await expect(plan).toContainText("210 mg");
+  await expect(plan).toContainText("Einzeldosen bis 200 mg gelten für gesunde Erwachsene als unbedenklich (EFSA 2015)");
+  await expect(plan.getByRole("button", { name: "Übernehmen" })).toBeVisible();
   await expect(plan).toContainText("Open-Meteo · Musterstadt, Deutschland");
   await expect(plan).toContainText("8–14 °C · Wind 12 km/h · Regen 10 %");
   await expect(alpha.locator(".competition-card-facts")).toContainText("Musterstadt");

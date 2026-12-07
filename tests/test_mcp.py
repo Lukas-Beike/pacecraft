@@ -673,7 +673,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "11"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "12"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
@@ -694,7 +694,7 @@ class SurfaceTests(unittest.TestCase):
             with self.subTest(skill=name):
                 text = mcp_surface.read_skill_file(f"skill://{name}/SKILL.md")["text"]
                 self.assertTrue(text.startswith(f"---\nname: {name}\ndescription: "))
-                self.assertIn('metadata:\n  version: "11"\n---', text)
+                self.assertIn('metadata:\n  version: "12"\n---', text)
                 self.assertIn("Start with read_context_pack and task ", text)
                 self.assertIn(source, text)
                 rules = mcp_surface.read_skill_file(f"skill://{name}/coach-rules.md")[
@@ -736,6 +736,35 @@ class SurfaceTests(unittest.TestCase):
         )
         entry = mcp_surface.skill("skill://threshold-estimates/SKILL.md")
         self.assertEqual(entry["frontmatter"]["name"], "threshold-estimates")
+
+    def test_the_supplements_skill_serves_the_caffeine_ranges_with_their_sources(
+        self,
+    ) -> None:
+        text = mcp_surface.read_skill_file("skill://supplements/SKILL.md")["text"]
+        self.assertTrue(text.startswith("---\nname: supplements\ndescription: "))
+        # It starts with the race pack, which carries the confirmed line.
+        self.assertIn("Start with read_context_pack and task race", text)
+        self.assertTrue(text.endswith(mcp_surface.SUPPLEMENTS_METHOD))
+        for part in (
+            "3-6 mg/kg about 60 min before the start (Guest et al. 2021",
+            "Grgic et al. 2020",
+            "the late dose and its timing are the app's rule",
+            "confirmed_now.above_limit",
+            "Spriet 2014",
+            "EFSA 2015",
+            "200 mg",
+            "400 mg a day",
+            "test the amount in training first",
+            "The confirmed line is authoritative",
+            "Never compute or suggest a dose beyond the app's proposal",
+            "Never more than 6 mg/kg",
+        ):
+            with self.subTest(part=part):
+                self.assertIn(part, text)
+        self.assertEqual(
+            "supplements",
+            mcp_surface.skill("skill://supplements/SKILL.md")["frontmatter"]["name"],
+        )
 
 
 class Headers(dict):
@@ -1069,6 +1098,7 @@ class EndpointTests(unittest.TestCase):
                 "week-adjustment",
                 "threshold-estimates",
                 "race-week",
+                "supplements",
             },
         )
         for name, entry in listed.items():

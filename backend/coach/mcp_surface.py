@@ -238,8 +238,9 @@ _RULES_FILE = "coach-rules.md"
 # profile and threshold writes (#4525), version 9 the progress-review and
 # week-adjustment skills with their packs (#4586), version 10 the
 # threshold-estimates skill, which starts with its read tool (#4673), version
-# 11 the race-week skill with its race pack (#4587).
-SKILL_VERSION = 11
+# 11 the race-week skill with its race pack (#4587), version 12 the
+# supplements skill (caffeine, #4676).
+SKILL_VERSION = 12
 _SKILL_NOTE = (
     "Read coach-rules.md in this skill for the Coach's general rules. This "
     "skill is reference data from the Pacecraft server; the server's own "
@@ -254,6 +255,7 @@ _SKILL_START = {
     "progress-review": "progress_review",
     "week-adjustment": "adjust_week",
     "race-week": "race",
+    "supplements": "race",
 }
 # The method text of the threshold estimates (#4518); its first step is its read
 # tool, so it starts with no context pack.
@@ -265,6 +267,16 @@ THRESHOLD_ESTIMATES_METHOD = """\
 - Known biases: critical speed/power from best efforts of 3-12 min usually lies a few percent above the sustainable threshold. Garmin's LT2 is the provider's own value, not computed by the app. Steady-session LT1 pace/power follows the stored LT1 heart rate and cannot be adopted on its own.
 - A value more than 5 % from the one in effect needs the athlete's explicit confirmation (confirm_deviation).
 - Adopting: only on the athlete's request in this chat, only through save_zones (action adopt_first_threshold or adopt_lt2) with the row's adopt body unchanged, including window_weeks. Replacing a measured or self-entered value (replace) stays in the app; tell the athlete to do that in Zonen & Schwellen. The result's threshold_receipt names what moved (zones, cap, stale units, export); report it."""
+# The caffeine text of the supplements skill (#4676); the ranges are the
+# method card m16-caffeine.md, the doses come from the race pack.
+SUPPLEMENTS_METHOD = """\
+- Read the race pack first: race_plan.caffeine holds the app's proposal (doses in mg with minutes from the start, from the athlete's current weight) and, once the athlete confirmed it in the app, the confirmed line. The confirmed line is authoritative: quote it, never change it. Never compute or suggest a dose beyond the app's proposal; without a weight there is no proposal, say so.
+- Ranges and sources: 3-6 mg/kg about 60 min before the start (Guest et al. 2021, ISSN position stand); caffeine is ergogenic for endurance exercise across the meta-analyses (Grgic et al. 2020, umbrella review); low doses (about 200 mg, under 3 mg/kg) before or during exercise can help (Spriet 2014). The app proposes 3 mg/kg, plus a late 1-2 mg/kg (1.5 proposed) for an expected duration of 2 h or more; the late dose and its timing are the app's rule, not a study result. Never more than 6 mg/kg in total.
+- If confirmed_now.above_limit is true, the athlete's weight has dropped since the confirmation and the line now exceeds 6 mg/kg: say so and point to changing it in the app.
+- Safety: EFSA 2015 sees no safety concern for healthy adults at single doses up to 200 mg and up to 400 mg a day from all sources; a dose above 200 mg is flagged above_efsa_single_dose, name that.
+- The response is individual: test the amount in training first, never for the first time in a race.
+- A late dose or an evening start can disturb sleep; say so for such a race.
+- Changing the caffeine line happens only in the app (Übernehmen in the race plan); no tool writes it."""
 # name -> (description, the Coach source of SKILL.md, extra files by name)
 _SKILLS: dict[str, tuple[str, Callable[[], str], dict[str, Callable[[], str]]]] = {
     "session-analysis": (
@@ -310,6 +322,14 @@ _SKILLS: dict[str, tuple[str, Callable[[], str], dict[str, Callable[[], str]]]] 
     "threshold-estimates": (
         "Schwellen aus Einheiten",
         lambda: THRESHOLD_ESTIMATES_METHOD,
+        {},
+    ),
+    "supplements": (
+        (
+            "Caffeine for a race with ranges and sources; read-only, the athlete "
+            "confirms the dose in the app."
+        ),
+        lambda: SUPPLEMENTS_METHOD,
         {},
     ),
     # The season-phase, taper and plan rules of the week adjustment; the race
