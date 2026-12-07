@@ -418,7 +418,9 @@ class AthletePutRoutes:
         (50 to 250), `sex`
         (`male`, `female` or empty), `birth_year` (a whole year, 1920 to 2010),
         `coaching_style`, `timezone` (IANA name), `weather_location`,
-        `sleep_target_hours` (4 to 12), `fueling_tolerance`, `energy_goal`
+        `sleep_target_hours` (4 to 12), `planned_bedtime` (`HH:MM` or empty;
+        with the sleep target it sets Garmin's sleep times, #4802; the answer
+        then names `remote_garmin_sleep`), `fueling_tolerance`, `energy_goal`
         (`lose`, `hold`, `build` or empty) with `energy_goal_kcal` (whole kcal per
         day, 0 to 1500, required for `lose` and `build`, empty for `hold`),
         `learned_everyday_checked` (`YYYY-MM-DD` the athlete took the learned

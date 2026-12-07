@@ -90,6 +90,7 @@ from backend.sync.garmin_projection_service import GarminProjectionService
 from backend.sync.garmin_sleep_keys import (
     summarize_sleep_temperature_keys,
 )
+from backend.sync.garmin_sleep_push import summarize_sleep_push
 from backend.sync.garmin_summary_keys import summarize_summary_keys
 from backend.sync.garmin_threshold_store import summarize_garmin_threshold_store
 from backend.sync.garmin_wellness_history import summarize_daily_calories
@@ -547,6 +548,10 @@ class DiagnosticReportService:
                 # The check-in illness logged in Garmin, counts only (#4802).
                 "garmin_illness_push": section(
                     "garmin_illness_push", lambda: summarize_illness_push(db)
+                ),
+                # Garmin's sleep times from the planned bedtime, counts only (#4802).
+                "garmin_sleep_push": section(
+                    "garmin_sleep_push", lambda: summarize_sleep_push(db)
                 ),
                 # The one-off Garmin history re-reads, counts only (#3729).
                 "garmin_history_refetch": section(

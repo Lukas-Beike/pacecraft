@@ -500,6 +500,7 @@ Kind of local entity that a provider-neutral remote link refers to.
 | `body_composition` |  |
 | `nutrition_entry` |  |
 | `lifestyle_illness` |  |
+| `sleep_schedule` |  |
 
 ### `RemoteLinkState`
 

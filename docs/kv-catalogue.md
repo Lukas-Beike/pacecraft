@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-101 keys and 29 key patterns; `<value>` stands for a value the code computes.
+104 keys and 29 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -62,6 +62,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `garmin_capability_body_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_illness_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_nutrition_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
+| `garmin_capability_sleep_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_wellness_backfill_<value>` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_detail_fallback` | backend/sync/garmin_activity_details.py:GarminActivityDetailService._count_fallback | - | yes | - | - |
 | `garmin_detail_issue_kinds` | backend/sync/garmin_activity_details.py:GarminActivityDetailService._count_issues | - | yes | - | - |
@@ -81,6 +82,8 @@ read. A new key needs no entry: it appears here when its write is added.
 | `garmin_run_sent:<value>` | backend/sync/garmin_strength_push.py:GarminStrengthPushService._save_link | - | yes | - | - |
 | `garmin_sdk_skipped` | backend/sync/garmin.py:GarminSyncStateService.clear_sdk_skipped<br>backend/sync/garmin.py:GarminSyncStateService.record_sdk_skipped | backend/sync/garmin_login.py:GarminTokenStore.store | yes | - | - |
 | `garmin_sdk_threshold_failures` | backend/sync/garmin.py:GarminSyncStateService._track_threshold_reads | - | yes | - | - |
+| `garmin_sleep_first_push` | backend/sync/garmin_sleep_push.py:GarminSleepPushService._first_link<br>backend/sync/garmin_sleep_push.py:GarminSleepPushService.changed | - | yes | - | - |
+| `garmin_sleep_push_counts` | backend/sync/garmin_sleep_push.py:GarminSleepPushService._bump | - | yes | - | - |
 | `garmin_sleep_temperature_keys` | backend/sync/garmin_sleep_keys.py:SleepKeyRecorder.observe | - | yes | - | - |
 | `garmin_state` | backend/db/garmin_store.py:write_state | - | no | - | - |
 | `garmin_sync_status` | backend/sync/garmin_service.py:GarminSyncLifecycleState.set_sync_status | - | no | - | - |

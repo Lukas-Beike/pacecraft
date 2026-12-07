@@ -182,6 +182,7 @@ def build_public_state(
         """The running and pending Garmin body and Wahoo weight pushes (#4267)."""
         from backend.sync.garmin_body_push import push_state as garmin_push_state
         from backend.sync.garmin_nutrition_push import push_state as meal_push_state
+        from backend.sync.garmin_sleep_push import push_state as sleep_push_state
         from backend.sync.wahoo_weight_push import push_state as wahoo_push_state
 
         with ctx.database().reader() as db:
@@ -190,6 +191,8 @@ def build_public_state(
                 ProviderId.WAHOO.value: wahoo_push_state(db),
                 # The diary meals' Garmin food-log pushes, by entry (#4802).
                 "garmin_meals": meal_push_state(db, ctx.clock.now().date()),
+                # Garmin's sleep times from the planned bedtime (#4802).
+                "garmin_sleep": sleep_push_state(db),
             }
 
     def sync_public_state_service() -> SyncPublicStateService:

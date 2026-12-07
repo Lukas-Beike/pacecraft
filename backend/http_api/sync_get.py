@@ -195,7 +195,9 @@ class SyncGetRoutes:
         `body_push`: `garmin` (`running` and `pending` ISO days, `outcomes` per
         day) and `wahoo` (`running`, `pending`, last `outcome`) of the body
         value pushes, and `garmin_meals` (`running` and `pending` diary entry
-        ids, `outcomes` per entry) of the diary meals' Garmin pushes (#4802).
+        ids, `outcomes` per entry) of the diary meals' Garmin pushes, and
+        `garmin_sleep` (the same keyed `profile`, plus `kept_days`) of Garmin's
+        sleep times from the planned bedtime (#4802).
 
         Errors: none beyond the common ones.
         """

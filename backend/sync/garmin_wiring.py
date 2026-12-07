@@ -78,6 +78,8 @@ class GarminServices:
     nutrition_push_service: Callable[[], Any]
     # Logs the check-in illness in Garmin's lifestyle log (#4802).
     illness_push_service: Callable[[], Any]
+    # Sets Garmin's sleep times from the planned bedtime (#4802).
+    sleep_push_service: Callable[[], Any]
     remote_reader: Callable[[], GarminRemoteReader]
     check_stored_login: Callable[[], None]
     change_check: Callable[[], GarminChangeCheck]
@@ -305,6 +307,23 @@ def build_garmin(
             ),
         )
 
+    def sleep_push_service() -> Any:
+        """Garmin's sleep times from the planned bedtime; it opens no connection yet."""
+        from backend.sync.garmin_sleep_push import GarminSleepPushService
+        from backend.sync.garmin_strength_push import GarminSdkWriteSession
+
+        return GarminSleepPushService(
+            ctx.database(),
+            GarminSdkWriteSession(remote_reader(), fixture_loader(), tokens),
+            sync_state_service(),
+            sdk_write_ready_now,
+            _datetime_now,
+            lambda db: ctx.athlete.profile().get_from_db(db),
+            login_configured=lambda db: sdk_login_configured(
+                ctx.config(), lambda key: ctx.key_values.get(db, key)
+            ),
+        )
+
     # One counter for the process: it adds in memory and writes once a minute.
     call_counts = GarminCallCounts(ctx.database, ctx.key_values, _datetime_now)
     record_call = call_counts.record
@@ -519,6 +538,7 @@ def build_garmin(
         body_push_service,
         nutrition_push_service,
         illness_push_service,
+        sleep_push_service,
         remote_reader,
         check_stored_login,
         change_check,

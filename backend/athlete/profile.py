@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, time
@@ -56,6 +57,14 @@ ENERGY_GOAL_KCAL = (0, 1500)
 # The date the athlete took the learned everyday term of the energy table's
 # formula rows over (#3577); empty until checked. Only the athlete sets it.
 LEARNED_EVERYDAY_FIELD = "learned_everyday_checked"
+# The planned bedtime (HH:MM, 24 h); with the sleep target it sets Garmin's sleep
+# times (athlete, 2026-12-07, #4802).
+PLANNED_BEDTIME_FIELD = "planned_bedtime"
+# The save's Garmin sleep-times state, as the meals' receipt line (#4802).
+REMOTE_SLEEP_FIELD = "remote_garmin_sleep"
+# Told a profile change in its transaction: (db, before, after, push) -> state.
+type SleepHook = Callable[[Any, Mapping[str, Any], Mapping[str, Any], bool], str | None]
+_BEDTIME = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)")
 COACH_READ_ONLY_FIELDS = frozenset(
     {FIRST_THRESHOLD_FIELD, FIRST_THRESHOLD_ORIGIN_FIELD, LEARNED_EVERYDAY_FIELD}
 )
@@ -130,6 +139,8 @@ DEFAULT_PROFILE = {
     "timezone": os.environ.get("TZ", DEFAULT_TIMEZONE),
     "weather_location": "",
     "sleep_target_hours": "",
+    # The planned bedtime, HH:MM; Garmin's sleep times follow it (#4802).
+    PLANNED_BEDTIME_FIELD: "",
     "fueling_tolerance": "",
     "energy_goal": "",
     "energy_goal_kcal": "",
@@ -292,6 +303,32 @@ def _normalize_birth_year(result: dict[str, str], *, strict: bool) -> None:
     result["birth_year"] = ""
 
 
+def _normalize_bedtime(result: dict[str, str], *, strict: bool) -> None:
+    """Keep the planned bedtime as HH:MM; reject (strict) or clear another."""
+    text = result[PLANNED_BEDTIME_FIELD]
+    match = _BEDTIME.fullmatch(text)
+    if match:
+        result[PLANNED_BEDTIME_FIELD] = f"{int(match[1]):02d}:{match[2]}"
+    elif text and strict:
+        raise AppError(400, "Die Schlafenszeit muss als Uhrzeit HH:MM angegeben sein.")
+    elif text:
+        result[PLANNED_BEDTIME_FIELD] = ""
+
+
+def planned_wake_time(profile: Mapping[str, Any]) -> str | None:
+    """The computed wake time (bedtime plus sleep target, HH:MM), else None."""
+    match = _BEDTIME.fullmatch(str(profile.get(PLANNED_BEDTIME_FIELD) or ""))
+    try:
+        hours = float(str(profile.get("sleep_target_hours") or "nan"))
+    except ValueError:
+        return None
+    if match is None or not math.isfinite(hours):
+        return None
+    # Half a minute rounds up, as the browser's Math.round does (Gitar).
+    minutes = (int(match[1]) * 60 + int(match[2]) + math.floor(hours * 60 + 0.5)) % 1440
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
 def _normalize_first_threshold(result: dict[str, str], *, strict: bool) -> None:
     """Keep a plausible stored first threshold (bpm, #3915); reject or clear another."""
     text = result[FIRST_THRESHOLD_FIELD]
@@ -388,6 +425,7 @@ def normalize_profile(
     _normalize_learned_check(result, strict=validate_timezone)
     _normalize_first_threshold(result, strict=validate_timezone)
     _normalize_numbers(result, previous, strict=validate_timezone)
+    _normalize_bedtime(result, strict=validate_timezone)
     if validate_timezone:  # a save keeps what is stored (#3640)
         for field_name in BODY_FIELDS:
             result[field_name] = (previous or {}).get(field_name, "")
@@ -464,7 +502,12 @@ class ProfileService:
         run_lthr_on: Callable[[date | None], float | None] = lambda _day: None,
         first_thresholds: Callable[[], Any] | None = None,
         threshold_change: Callable[[], Any] | None = None,
+        sleep_hooks: list[SleepHook] | None = None,
     ):
+        # Told each profile change in its transaction (db, before, after, push):
+        # Garmin's sleep times follow the planned bedtime (#4802). The first
+        # answer names the save's ``remote_garmin_sleep``.
+        self._sleep_hooks = sleep_hooks if sleep_hooks is not None else []
         self.mutation_coordinator = mutation_coordinator
         # The dated LT1 store a profile edit of the LT1 writes to (#4522).
         self._first_thresholds = first_thresholds
@@ -576,7 +619,20 @@ class ProfileService:
         change_history.record_change(
             db, "profile", "profile", "update", audit_view(stored), audit_view(kept)
         )
-        return self.get_from_db(db)
+        remote = self._sleep_changed(db, previous, normalized, push=True)
+        saved = self.get_from_db(db)
+        return saved if remote is None else {**saved, REMOTE_SLEEP_FIELD: remote}
+
+    def _sleep_changed(
+        self,
+        db: Any,
+        before: Mapping[str, Any],
+        after: Mapping[str, Any],
+        *,
+        push: bool,
+    ) -> str | None:
+        answers = [hook(db, before, after, push) for hook in self._sleep_hooks]
+        return next((answer for answer in answers if answer is not None), None)
 
     def restore_in_transaction(
         self,
@@ -624,6 +680,8 @@ class ProfileService:
             repository=self._key_value_repository,
             db=db,
         )
+        # Garmin's sleep times follow an undo with the next refresh (#4802).
+        self._sleep_changed(db, previous, normalized, push=False)
         return audit_view(kept)
 
     def save(self, profile: dict[str, Any]) -> dict[str, str]:
@@ -659,9 +717,12 @@ class ProfileService:
             hint = self._save_first_threshold(db, changes, current)
             saved: dict[str, Any] = self.save_in_transaction({**current, **changes}, db)
             if thresholds is not None:
+                remote = saved.get(REMOTE_SLEEP_FIELD)
                 saved = {
                     **self.get_from_db(db),
                     THRESHOLD_RECEIPT_FIELD: self._changer().change(db, thresholds),
+                    # The sleep times' Garmin state stays with the receipt (#4802).
+                    **({} if remote is None else {REMOTE_SLEEP_FIELD: remote}),
                 }
             return {**saved, FIRST_THRESHOLD_HINT_FIELD: hint} if hint else saved
 
