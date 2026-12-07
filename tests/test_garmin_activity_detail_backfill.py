@@ -1237,8 +1237,14 @@ class WorkoutLinkTests(_Base):
         with self.manager.unit_of_work() as db:
             db.execute(
                 "INSERT INTO planned_units (id, local_id, payload, created_at, "
-                "updated_at) VALUES ('p1', 'unit-a', '{}', ?, ?)",
-                (NOW, NOW),
+                "updated_at) VALUES ('p1', 'unit-a', '{}', ?, ?), "
+                "('p2', 'unit-b', '{}', ?, ?), "
+                "('p3', 'unit-c', '{\"archived\": true}', ?, ?)",
+                (NOW, NOW, NOW, NOW, NOW, NOW),
+            )
+            db.execute(
+                "INSERT INTO remote_links (entity_kind, local_id, provider, remote_id, "
+                "sync_state) VALUES ('planned_unit', 'unit-c', 'garmin', '66', 'synced')"
             )
             db.execute(
                 "INSERT INTO remote_links (entity_kind, local_id, provider, remote_id, "
@@ -1292,6 +1298,18 @@ class WorkoutLinkTests(_Base):
         )
         self.assertEqual(links["1002"]["planned_unit_id"], "unit-b")
         self.assertNotIn("planned_unit_id", links["1003"])
+        # A unit archived or deleted since names no pairing any more (#4809).
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "UPDATE planned_units SET payload = '{\"archived\": true}' "
+                "WHERE local_id = 'unit-a'"
+            )
+            db.execute(
+                "UPDATE planned_units SET tombstone = 1 WHERE local_id = 'unit-b'"
+            )
+        links = self.links()
+        self.assertNotIn("planned_unit_id", links["1001"])
+        self.assertNotIn("planned_unit_id", links["1002"])
 
     def test_an_activity_without_a_workout_or_answer_stores_no_link(self) -> None:
         _seed(
@@ -1412,7 +1430,7 @@ class WorkoutLinkTests(_Base):
         )
         planned = Mock()
         planned.list_between.return_value = [today]
-        planned.list_by_ids.side_effect = lambda ids: (
+        planned.list_by_ids.side_effect = lambda ids, **_kwargs: (
             [linked] if "unit-a" in ids else []
         )
         reader = ActivityAnalysisReadService.__new__(ActivityAnalysisReadService)
@@ -1425,8 +1443,18 @@ class WorkoutLinkTests(_Base):
         # The Coach's units around the day gain the linked one.
         tools = CoachActivityReadToolService.__new__(CoachActivityReadToolService)
         tools._planned_units = planned
-        around = tools._with_linked_unit([today], summaries, {"activity_id": "act_1"})
+        around = tools._with_linked_unit(
+            [today], [today], summaries, {"activity_id": "act_1"}
+        )
         self.assertEqual([item["id"] for item in around or []], ["unit-b", "unit-a"])
+        # Read with its earlier strength structures (#3521).
+        planned.list_by_ids.assert_called_with(["unit-a"], trained_versions=True)
+        # A unit already read (two days before) is taken from there.
+        held = {**linked, "strength_structure_versions": []}
+        around = tools._with_linked_unit(
+            [today], [held, today], summaries, {"activity_id": "act_1"}
+        )
+        self.assertIs((around or [])[-1], held)
 
     def test_an_empty_answer_is_stored_and_a_missing_one_asked_again(self) -> None:
         _seed(

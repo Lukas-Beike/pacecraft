@@ -573,9 +573,12 @@ class PlannedUnitService:
             )
         return [payload for _row, payload in pairs]
 
-    def list_by_ids(self, local_ids: Iterable[str]) -> builtins.list[dict[str, Any]]:
+    def list_by_ids(
+        self, local_ids: Iterable[str], *, trained_versions: bool = False
+    ) -> builtins.list[dict[str, Any]]:
         """The unarchived planned units with these local ids, whatever their day:
-        the units sessions ran through their Garmin workout (#4809)."""
+        the units sessions ran through their Garmin workout (#4809);
+        ``trained_versions`` adds the earlier strength structures (#3521)."""
         wanted = sorted({str(item) for item in local_ids if item})
         if not wanted:
             return []
@@ -585,6 +588,8 @@ class PlannedUnitService:
                 payload for row in rows if (payload := planned_unit_payload(row, False))
             ]
             _without_deleted_plans(db, payloads)
+            if trained_versions:
+                with_structure_versions(db, payloads)
         return payloads
 
     def list_between(

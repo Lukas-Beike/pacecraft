@@ -767,10 +767,15 @@ class CoachActivityReadToolService:
         )
 
     def _with_linked_unit(
-        self, around: list[dict[str, Any]] | None, nearby: Any, session: Any
+        self,
+        around: list[dict[str, Any]] | None,
+        units: list[dict[str, Any]] | None,
+        nearby: Any,
+        session: Any,
     ) -> list[dict[str, Any]] | None:
         """The units around the day plus the one the session ran through its
-        Garmin workout, whatever the day distance (#4809)."""
+        Garmin workout, whatever the day distance (#4809), with its earlier
+        strength structures (#3521): from the units read already, else read."""
         if (
             around is None
             or self._planned_units is None
@@ -778,7 +783,13 @@ class CoachActivityReadToolService:
         ):
             return around
         ids = linked_unit_ids(nearby or (), session.get("activity_id"), around)
-        return [*around, *self._planned_units.list_by_ids(ids)] if ids else around
+        if not ids:
+            return around
+        held = [unit for unit in units or () if str(unit.get("id")) in ids]
+        return [
+            *around,
+            *(held or self._planned_units.list_by_ids(ids, trained_versions=True)),
+        ]
 
     @staticmethod
     def _units_around(
@@ -868,7 +879,7 @@ class CoachActivityReadToolService:
                 day - timedelta(days=3), day + timedelta(days=1)
             )
         )
-        around = self._with_linked_unit(around, nearby, session)
+        around = self._with_linked_unit(around, units, nearby, session)
         # The checks see only the unit the calendar pairs with the session (#2863).
         paired, unpaired_reason = self._paired_units(session, day, around, nearby)
         calendar = paired is not None and paired is not around

@@ -24,7 +24,7 @@ from typing import Any, Final, cast
 from backend.canonical.planning_fields import UNIT_TOKEN_PREFIX
 from backend.canonical.vocabulary import GARMIN_ID, RemoteEntityKind
 from backend.db.canonical_store import upsert_provider_record
-from backend.db.planning_store import planned_unit_row
+from backend.db.planning_store import planned_unit_row, planned_unit_rows_by_ids
 from backend.db.remote_links import RemoteLinkRepository
 
 RECORD_KIND: Final = "activity_workouts"
@@ -87,7 +87,40 @@ def stored_links(
             link = _link(row["payload"])
             if link is not None:
                 links[str(row["source_record_id"])] = link
+    # A unit archived or deleted since names no pairing any more (#4809): the
+    # session then pairs by day and sport as before.
+    live = _live_unit_ids(
+        db,
+        [
+            str(link["planned_unit_id"])
+            for link in links.values()
+            if "planned_unit_id" in link
+        ],
+    )
+    for link in links.values():
+        if link.get("planned_unit_id") not in live:
+            link.pop("planned_unit_id", None)
     return links
+
+
+def _live_unit_ids(db: Any, unit_ids: list[str]) -> set[str]:
+    """The unarchived stored units among ``unit_ids``, in one read."""
+    if not unit_ids:
+        return set()
+    live: set[str] = set()
+    for row in planned_unit_rows_by_ids(db, sorted(set(unit_ids))):
+        try:
+            payload = json.loads(row["payload"] or "{}")
+        except TypeError, ValueError:
+            continue
+        if (
+            isinstance(payload, dict)
+            and not row["tombstone"]
+            and not payload.get("archived")
+            and not payload.get("local_deleted")
+        ):
+            live.add(str(row["local_id"]))
+    return live
 
 
 def unlinked_ids(db: Any, garmin_activity_ids: Iterable[str]) -> set[str]:
