@@ -136,7 +136,7 @@ test("@responsive an empty calendar without a source is one empty state with the
   await expect(card.getByRole("link", { name: "Datenquelle verbinden" })).toHaveAttribute("href", "#more/connections");
   await expect(page.locator(".planned-sport-filter, .planned-view-switch, .planned-week")).toHaveCount(0);
   // An appointment of the shared calendar keeps the week.
-  await page.evaluate(() => { AppState.state.data.external_calendar = { ...AppState.state.data.external_calendar, events: [{ uid: "g13", name: "Termin", start_local: `${localDateKey(new Date())}T09:00:00`, impact: "none" }] }; renderPlanned([]); });
+  await page.evaluate(() => { AppState.state.data.external_calendar = { ...AppState.state.data.external_calendar, events: [{ uid: "g13", name: "Termin", start_local: `${timezoneDateKey(AppState.state.data?.profile?.timezone, new Date())}T09:00:00`, impact: "none" }] }; renderPlanned([]); });
   await expect(page.locator(".planned-week")).toHaveCount(1);
   await page.evaluate(() => { AppState.state.data.external_calendar = { ...AppState.state.data.external_calendar, events: [] }; renderPlanned([]); });
   await expect(card).toContainText("Noch keine Aktivitäten");

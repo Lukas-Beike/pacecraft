@@ -51,6 +51,16 @@ node scripts/mockup_capture.mjs --url http://127.0.0.1:8095 --route analysis/run
   --out <png in the temp directory> --width 390 --height 700 --scale 2
 ```
 
+To reproduce a browser failure on that host, start the fixture as above (a fresh
+`coach-fixture-data` per run; `FIXTURE_TODAY=YYYY-MM-DD` pins the athlete's day) and
+run the spec with Playwright against it, with the fixture's fake password and a
+state file outside the checkout; `E2E_TODAY` pins the browser clock to the same day:
+
+```text
+E2E_BASE_URL=http://127.0.0.1:8095 E2E_APP_PASSWORD=e2e-fixture-password-1234 \
+  E2E_AUTH_STATE_PATH=<scratch>/auth.json npx playwright test --project=desktop e2e/<spec>
+```
+
 ## Changed-Test Selection
 Local runs can skip modules a change cannot affect. `--changed` compares the
 merge base with `--base` (default `origin/develop`), including uncommitted and

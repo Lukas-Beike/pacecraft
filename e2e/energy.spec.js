@@ -1,4 +1,4 @@
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/today");
 
 // Playwright's messages for a request whose page went away (#3449).
 const GONE = /Response has been disposed|Target page, context or browser has been closed/;
@@ -37,7 +37,7 @@ test("@responsive the diary shows Offene Kalorien and the outlined source's part
   await page.goto("/#nutrition/diary");
   await expect(page.locator("#nutritionEnergy [data-energy]")).toBeVisible();
   await page.evaluate(async () => {
-    const day = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10);
+    const day = addDateKey(timezoneDateKey(state.data?.profile?.timezone, new Date()), -3);
     await api("/api/body/weight", { method: "PUT", body: JSON.stringify({ date: day, kg: 72 }) });
     await api("/api/body/body-fat", { method: "PUT", body: JSON.stringify({ date: day, pct: 18.5 }) });
   });
