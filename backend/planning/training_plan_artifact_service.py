@@ -140,7 +140,8 @@ class TrainingPlanArtifactService:
             )
             updated = db.execute(
                 "UPDATE coach_plan_artifacts SET status='committed', updated_at=? "
-                "WHERE id=? AND conversation_id=? AND status='draft'",
+                # A draft of the retired in-app Coach has no conversation (v35).
+                "WHERE id=? AND COALESCE(conversation_id, '')=? AND status='draft'",
                 (self._now(), artifact_id, conversation_id),
             )
             if updated.rowcount != 1:

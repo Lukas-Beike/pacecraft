@@ -61,7 +61,6 @@ SCHEMA_SOURCE = "backend/db/schema.py"
 RELEASE = r"\d+\.\d+\.\d+"
 
 COUNTS = (
-    "messages",
     "workout_library",
     "competitions",
     "athlete_checkins",

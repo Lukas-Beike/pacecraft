@@ -137,10 +137,6 @@ class DatabaseBootstrapTests(unittest.TestCase):
         old = (self.current_time - timedelta(days=3651)).isoformat()
         recent = (self.current_time - timedelta(days=3649)).isoformat()
         db.executemany(
-            "INSERT INTO messages(role, content, created_at) VALUES ('user', ?, ?)",
-            [("old", old), ("recent", recent)],
-        )
-        db.executemany(
             "INSERT INTO snapshots(payload, created_at) VALUES (?, ?)",
             [("old", old), ("recent", recent)],
         )
@@ -149,38 +145,26 @@ class DatabaseBootstrapTests(unittest.TestCase):
 
         self.assertEqual(
             [
-                row["content"]
-                for row in db.execute("SELECT content FROM messages ORDER BY id")
-            ],
-            ["recent"],
-        )
-        self.assertEqual(
-            [
                 row["payload"]
                 for row in db.execute("SELECT payload FROM snapshots ORDER BY id")
             ],
             ["recent"],
         )
 
-    def test_unlimited_retention_keeps_messages_and_snapshots(self):
+    def test_unlimited_retention_keeps_snapshots(self):
         db = self.make_connection()
         self.addCleanup(db.close)
         self.bootstrap(db)
         old = (self.current_time - timedelta(days=4000)).isoformat()
-        db.execute(
-            "INSERT INTO messages(role, content, created_at) VALUES ('user', 'old', ?)",
-            (old,),
-        )
         db.execute(
             "INSERT INTO snapshots(payload, created_at) VALUES ('old', ?)", (old,)
         )
 
         self.bootstrap(db)
 
-        self.assertEqual(db.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 1)
         self.assertEqual(db.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0], 1)
 
-    def test_non_positive_retention_values_keep_old_messages_and_snapshots(self):
+    def test_non_positive_retention_values_keep_old_snapshots(self):
         for retention_days in (0, -5):
             with self.subTest(retention_days=retention_days):
                 db = self.make_connection()
@@ -188,19 +172,12 @@ class DatabaseBootstrapTests(unittest.TestCase):
                 self.bootstrap(db)
                 old = (self.current_time - timedelta(days=4000)).isoformat()
                 db.execute(
-                    "INSERT INTO messages(role, content, created_at) VALUES ('user', 'old', ?)",
-                    (old,),
-                )
-                db.execute(
                     "INSERT INTO snapshots(payload, created_at) VALUES ('old', ?)",
                     (old,),
                 )
 
                 self.bootstrap(db, retention_days=retention_days)
 
-                self.assertEqual(
-                    db.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 1
-                )
                 self.assertEqual(
                     db.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0], 1
                 )
@@ -212,10 +189,6 @@ class DatabaseBootstrapTests(unittest.TestCase):
         old = (self.current_time - timedelta(days=31)).isoformat()
         recent = (self.current_time - timedelta(days=29)).isoformat()
         db.executemany(
-            "INSERT INTO messages(role, content, created_at) VALUES ('user', ?, ?)",
-            [("old", old), ("recent", recent)],
-        )
-        db.executemany(
             "INSERT INTO snapshots(payload, created_at) VALUES (?, ?)",
             [("old", old), ("recent", recent)],
         )
@@ -223,10 +196,6 @@ class DatabaseBootstrapTests(unittest.TestCase):
         with self.assertLogs("intervals_coach", level="INFO") as logs:
             self.bootstrap(db, retention_days=10)
 
-        self.assertEqual(
-            [row["content"] for row in db.execute("SELECT content FROM messages")],
-            ["recent"],
-        )
         self.assertEqual(
             [row["payload"] for row in db.execute("SELECT payload FROM snapshots")],
             ["recent"],
@@ -237,11 +206,9 @@ class DatabaseBootstrapTests(unittest.TestCase):
             record.context,
             {
                 "retention_days": 30,
-                "messages_deleted": 1,
                 "snapshots_deleted": 1,
                 "coach_commands_deleted": 0,
                 "coach_plan_artifacts_deleted": 0,
-                "coach_action_proposals_deleted": 0,
             },
         )
 
@@ -260,7 +227,7 @@ class DatabaseBootstrapTests(unittest.TestCase):
             (artifact_id, status, created_at, created_at),
         )
 
-    def test_retention_purges_old_receipts_artifacts_and_expired_proposals(self):
+    def test_retention_purges_old_receipts_and_artifacts(self):
         db = self.make_connection()
         self.addCleanup(db.close)
         self.bootstrap(db)
@@ -325,19 +292,6 @@ class DatabaseBootstrapTests(unittest.TestCase):
             "UPDATE coach_commands SET artifact_id='art-linked' "
             "WHERE client_turn_id='old-open-undo'"
         )
-        now = self.current_time.timestamp()
-        for proposal_id, expires_at in (
-            ("expired", now - 1),
-            ("live", now + 600),
-        ):
-            db.execute(
-                "INSERT INTO coach_action_proposals(id, session_csrf_hash, "
-                "action_type, target_system, object_ids, diff, payload, "
-                "payload_hash, status, expires_at, created_at) "
-                "VALUES (?, 'h', 'local_coach_write', 'local', '{}', '{}', '{}', "
-                "'p', 'ready', ?, ?)",
-                (proposal_id, expires_at, recent),
-            )
         db.execute(
             "INSERT INTO planned_units(id, local_id, payload, created_at, updated_at) "
             "VALUES ('unit', 'unit', '{}', ?, ?)",
@@ -359,39 +313,26 @@ class DatabaseBootstrapTests(unittest.TestCase):
             sorted(row[0] for row in db.execute("SELECT id FROM coach_plan_artifacts")),
             ["art-linked", "art-old-draft", "art-recent"],
         )
-        self.assertEqual(
-            [row[0] for row in db.execute("SELECT id FROM coach_action_proposals")],
-            ["live"],
-        )
         (record,) = logs.records
         self.assertEqual(record.context["coach_commands_deleted"], 7)
         self.assertEqual(record.context["coach_plan_artifacts_deleted"], 2)
-        self.assertEqual(record.context["coach_action_proposals_deleted"], 1)
         self.assertEqual(
             db.execute("SELECT COUNT(*) FROM planned_units").fetchone()[0], 1
         )
         self.assertEqual(self.key_values.get(db, "profile"), profile_before)
 
-    def test_unlimited_retention_keeps_old_receipts_and_expired_proposals(self):
+    def test_unlimited_retention_keeps_old_receipts(self):
         db = self.make_connection()
         self.addCleanup(db.close)
         self.bootstrap(db)
         old = (self.current_time - timedelta(days=4000)).isoformat()
         self._insert_command(db, "old", old, "{}")
-        db.execute(
-            "INSERT INTO coach_action_proposals(id, session_csrf_hash, action_type, "
-            "target_system, object_ids, diff, payload, payload_hash, status, "
-            "expires_at, created_at) VALUES ('e', 'h', 'local_coach_write', 'local', "
-            "'{}', '{}', '{}', 'p', 'ready', 1.0, ?)",
-            (old,),
-        )
 
         self.bootstrap(db)
 
-        for table in ("coach_commands", "coach_action_proposals"):
-            self.assertEqual(
-                db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 1
-            )
+        self.assertEqual(
+            db.execute("SELECT COUNT(*) FROM coach_commands").fetchone()[0], 1
+        )
 
     def test_retention_keeps_the_newest_snapshot_after_a_long_sync_gap(self):
         db = self.make_connection()

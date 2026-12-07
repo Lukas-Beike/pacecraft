@@ -1,7 +1,7 @@
-"""Every Coach-use-case SQL statement on ``coach_commands`` and ``messages`` (#2119).
+"""Every Coach-use-case SQL statement on ``coach_commands`` (#2119).
 
-``ChatRepository`` and ``StateVersionRepository`` (``repositories.py``) and the
-retention purge (``bootstrap.py``) keep theirs. Functions take the caller's
+``StateVersionRepository`` (``repositories.py``) and the retention purge
+(``bootstrap.py``) keep theirs. Functions take the caller's
 connection; transactions stay with the use case. Receipt and intent arguments
 are dictionaries stored as JSON; rows come back unparsed.
 """
@@ -15,10 +15,9 @@ from typing import Any
 
 ACTIVE = ("queued", "running")
 OPEN_TURN_ENDED = "Der Coach in der App ist entfernt; dieser offene Zug wurde beendet."
-# Statuses, roles and column lists are written into the statement text; only
-# these values and plain column names pass.
+# Statuses and column lists are written into the statement text; only these
+# values and plain column names pass.
 _STATUSES = frozenset({"queued", "running", "completed"})
-_ROLES = frozenset({"user", "assistant"})
 _COLUMNS = re.compile(r"(\*|1|\w+(, \w+)*)")
 _ORDER = {
     "": "",
@@ -29,10 +28,6 @@ _ORDER = {
 
 def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-
-
-def _marks(values: Sequence[Any]) -> str:
-    return ",".join("?" for _ in values)
 
 
 def _columns(columns: str) -> str:
@@ -133,16 +128,6 @@ def interrupted_foreground_rows(db: Any) -> list[Any]:
     return db.execute(
         "SELECT client_turn_id, intent FROM coach_commands WHERE status='running' "
         "AND COALESCE(json_extract(receipt, '$.mode'), '') != 'background'"
-    ).fetchall()
-
-
-def recent_completed_turn_rows(db: Any) -> list[Any]:
-    """The latest completed turns that still have a local message."""
-    return db.execute(
-        "SELECT c.client_turn_id, c.receipt FROM coach_commands c "
-        "WHERE c.status='completed' AND EXISTS ("
-        "SELECT 1 FROM messages m WHERE m.client_turn_id=c.client_turn_id) "
-        "ORDER BY c.created_at DESC LIMIT 12"
     ).fetchall()
 
 
@@ -290,78 +275,7 @@ def merge_command_receipt(
     )
 
 
-# Messages: reads.
-
-
-def message_by_id(
-    db: Any,
-    message_id: Any,
-    columns: str,
-    role: str = "user",
-    client_turn_id: str | None = None,
-) -> Any:
-    """The message with this id and role, and of this turn when one is given."""
-    if role not in _ROLES:
-        raise ValueError("unknown message role")
-    turn = " AND client_turn_id=?" if client_turn_id is not None else ""
-    return db.execute(
-        f"SELECT {_columns(columns)} FROM messages WHERE id=? AND role='{role}'{turn}",
-        (message_id, *((client_turn_id,) if turn else ())),
-    ).fetchone()
-
-
-def user_message_for_turn(db: Any, client_turn_id: str, columns: str = "id") -> Any:
-    return db.execute(
-        f"SELECT {_columns(columns)} FROM messages "
-        "WHERE client_turn_id=? AND role='user'",
-        (client_turn_id,),
-    ).fetchone()
-
-
-def first_user_message_after(db: Any, message_id: int) -> Any:
-    return db.execute(
-        "SELECT MIN(id) AS id FROM messages WHERE role='user' AND id>?", (message_id,)
-    ).fetchone()
-
-
-def source_message_rows(db: Any, message_ids: Sequence[int]) -> list[Any]:
-    """User messages with the conversation and receipt of the turn they started."""
-    return db.execute(
-        "SELECT m.id, m.client_turn_id, c.conversation_id, c.receipt "
-        "FROM messages m LEFT JOIN coach_commands c "
-        "ON c.client_turn_id=m.client_turn_id "
-        f"WHERE m.role='user' AND m.id IN ({_marks(message_ids)})",
-        tuple(message_ids),
-    ).fetchall()
-
-
-def draft_user_message_ids(db: Any) -> list[int]:
-    """User messages whose turn produced a still-open plan draft."""
-    return [
-        row["id"]
-        for row in db.execute(
-            "SELECT m.id FROM messages m JOIN coach_plan_artifacts a "
-            "ON a.client_turn_id=m.client_turn_id "
-            "WHERE m.role='user' AND a.status='draft'"
-        ).fetchall()
-    ]
-
-
-# The turn id of a day's automatic morning check-in (#4274), read by the push checks.
-AUTOMATIC_MORNING_PREFIX = "auto:morning:"
-# The turn id of a session's automatic analysis (#4275).
-AUTOMATIC_SESSION_PREFIX = "auto:session:"
-
-
-def automatic_message_ids(db: Any) -> list[int]:
-    """The stored prompts of automatic turns (#4274), whose turn ids start ``auto:``."""
-    return [
-        row["id"]
-        for row in db.execute(
-            "SELECT id FROM messages WHERE role='user' "
-            "AND substr(client_turn_id, 1, 5)='auto:'"
-        ).fetchall()
-    ]
+# Plan drafts.
 
 
 def draft_artifact_refs(db: Any) -> list[Any]:
@@ -375,11 +289,7 @@ def draft_artifact_refs(db: Any) -> list[Any]:
 
 
 def open_plan_drafts(db: Any) -> list[Any]:
-    """Every open plan draft by its status alone, newest first (#4645).
-
-    A draft staged over MCP has no ``messages`` row, so ``draft_artifact_refs``
-    does not list it.
-    """
+    """Every open plan draft by its status alone, newest first (#4645)."""
     return db.execute(
         "SELECT id, conversation_id, base_revision, payload, created_at "
         "FROM coach_plan_artifacts WHERE status='draft' "
@@ -402,47 +312,3 @@ def discard_plan_draft(db: Any, artifact_id: str, now: str) -> int:
         "WHERE id=? AND status='draft'",
         (now, artifact_id),
     ).rowcount
-
-
-def message_attachments(db: Any, message_id: Any) -> Any:
-    return db.execute(
-        "SELECT attachments FROM messages WHERE id=?", (message_id,)
-    ).fetchone()
-
-
-def attachment_evidence_rows(db: Any, message_id: int) -> list[Any]:
-    """Attachment items without their encoded file data, which evidence never shows."""
-    return db.execute(
-        "SELECT json_each.type AS kind, CASE WHEN json_each.type='object' "
-        "THEN json_remove(json_each.value, '$.data') ELSE json_each.value END AS item "
-        "FROM messages, json_each(CASE WHEN json_valid(messages.attachments) "
-        "AND json_type(messages.attachments)='array' THEN messages.attachments "
-        "ELSE '[]' END) WHERE messages.id=? ORDER BY json_each.key",
-        (message_id,),
-    ).fetchall()
-
-
-def stored_attachment_bytes(db: Any) -> int:
-    row = db.execute(
-        "SELECT COALESCE(SUM(length(attachments)), 0) AS total FROM messages"
-    ).fetchone()
-    return int(row["total"] or 0)
-
-
-def message_export_rows(db: Any) -> Iterable[Any]:
-    return db.execute(
-        "SELECT role, content, attachments, created_at FROM messages ORDER BY id"
-    )
-
-
-# Messages: writes.
-
-
-def set_message_attachments(db: Any, message_id: int, attachments: str) -> None:
-    db.execute(
-        "UPDATE messages SET attachments=? WHERE id=?", (attachments, message_id)
-    )
-
-
-def delete_messages(db: Any) -> None:
-    db.execute("DELETE FROM messages")

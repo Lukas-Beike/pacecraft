@@ -1,11 +1,9 @@
-"""Create Coach action previews and approval manifests."""
+"""Bind Coach remote writes to stored state and their approval manifests."""
 
 from __future__ import annotations
 
 import hashlib
 import json
-import time
-import uuid
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Any
@@ -13,19 +11,8 @@ from typing import Any
 from backend.athlete.local_date import LocalDate
 from backend.canonical.vocabulary import ProviderId, RemoteEntityKind
 from backend.coach.mcp_snapshots import McpSnapshotStore
-from backend.coach.proposal_models import (
-    COACH_ACTION_TTL_SECONDS,
-    _utc_now,
-    coach_action_hash,
-    coach_action_view,
-    prune_expired_coach_proposals,
-)
-from backend.coach.proposal_validation import (
-    _validate_remote_coach_write,
-    remote_coach_write_diff,
-    remote_write_target,
-    validated_coach_action_preview_input,
-)
+from backend.coach.proposal_models import _utc_now
+from backend.coach.proposal_validation import _validate_remote_coach_write
 from backend.coach.write_gate import garmin_effects
 from backend.db import planning_store
 from backend.db.manager import DatabaseManager
@@ -85,55 +72,10 @@ class CoachProposalCreationService:
         self,
         database_manager: DatabaseManager,
         *,
-        ttl_seconds: int = COACH_ACTION_TTL_SECONDS,
-        now: Callable[[], float] = time.time,
-        utc_now: Callable[[], str] = _utc_now,
-        uuid_factory: Callable[[], uuid.UUID] = uuid.uuid4,
         today: Callable[[], date] | None = None,
     ) -> None:
         self._today = today or _utc_today
         self._database_manager = database_manager
-        self._ttl_seconds = ttl_seconds
-        self._now = now
-        self._utc_now = utc_now
-        self._uuid_factory = uuid_factory
-
-    def create(self, values: Any, session_csrf_hash: str) -> dict[str, Any]:
-        action_type, target_system, object_ids, diff, payload = (
-            validated_coach_action_preview_input(values)
-        )
-        proposal_id = str(self._uuid_factory())
-        expires_at = self._now() + self._ttl_seconds
-        created_at = self._utc_now()
-        with self._database_manager.unit_of_work() as db:
-            # Expired authorization artifacts are deleted on the write path only.
-            prune_expired_coach_proposals(db, self._now())
-            db.execute(
-                "INSERT INTO coach_action_proposals "
-                "(id, session_csrf_hash, action_type, target_system, object_ids, "
-                "diff, payload, payload_hash, status, expires_at, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'preview', ?, ?)",
-                (
-                    proposal_id,
-                    str(session_csrf_hash),
-                    action_type,
-                    target_system,
-                    json.dumps(object_ids, ensure_ascii=False, separators=(",", ":")),
-                    json.dumps(diff, ensure_ascii=False, separators=(",", ":")),
-                    json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-                    coach_action_hash(payload),
-                    expires_at,
-                    created_at,
-                ),
-            )
-            row = db.execute(
-                "SELECT * FROM coach_action_proposals WHERE id=?", (proposal_id,)
-            ).fetchone()
-            result = {
-                "status": "preview",
-                "proposed_action": coach_action_view(dict(row)),
-            }
-        return result
 
     def removes_garmin_workouts(
         self, tool: str, arguments: dict[str, Any], intent: dict[str, Any]
@@ -266,48 +208,6 @@ class CoachProposalCreationService:
         if intent.get("mcp_full") is True:
             receipt["sync_counts"] = self.mcp_sync_bounds(tool, payload["arguments"])
         return {"payload": payload, "details": details, "receipt": receipt}
-
-    def create_remote_write(
-        self,
-        tool: str,
-        arguments: dict[str, Any],
-        intent: dict[str, Any],
-        *,
-        conversation_id: str,
-        client_turn_id: str,
-        session_csrf_hash: str,
-    ) -> dict[str, Any]:
-        """Prepare an independently approved Coach remote-write request."""
-        prepared = self.prepare_remote_write(
-            tool,
-            arguments,
-            intent,
-            conversation_id=conversation_id,
-            client_turn_id=client_turn_id,
-            session_csrf_hash=session_csrf_hash,
-        )
-        payload = prepared["payload"]
-        targets = sorted(
-            value
-            for value in payload["intent"].get("authorization_scope", [])
-            if isinstance(value, str)
-        )
-        return self.create(
-            {
-                "action_type": "remote_coach_write",
-                "target_system": remote_write_target(tool),
-                "object_ids": {"operation": tool, "targets": targets},
-                "diff": remote_coach_write_diff(
-                    tool,
-                    arguments,
-                    intent,
-                    payload["arguments"].get("_approval_manifest"),
-                    prepared["details"],
-                ),
-                "payload": payload,
-            },
-            session_csrf_hash,
-        )
 
 
 # Card rows of what a sync deletes at the provider; the receipt lists them too.

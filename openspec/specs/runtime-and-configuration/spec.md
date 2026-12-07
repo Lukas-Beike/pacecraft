@@ -268,13 +268,13 @@ With DATA_RETENTION_DAYS at 0 or below (default -1) startup SHALL delete nothing
 
 #### Scenario: Coach receipts, drafts and proposals
 - **WHEN** a completed Coach command is older than the cutoff
-- **THEN** it is deleted unless its receipt lists undoable changes that are not yet undone; a non-draft Coach plan artifact older than the cutoff and referenced by no command is deleted, and every action proposal past its expiry is deleted
+- **THEN** it is deleted unless its receipt lists undoable changes that are not yet undone; a non-draft Coach plan artifact older than the cutoff and referenced by no command is deleted
 
 #### Scenario: Untouched data
 - **WHEN** retention runs
 - **THEN** athlete records, plans, settings, canonical provider data, change history and diagnostics stay, and one log event `data_retention_purged` carries the clamped days and the deletion counts
 
-Evidence: `backend/db/bootstrap.py::initialize_application_database`; `backend/config.py::load_config`. Tests: `tests/test_server_runtime.py::test_unlimited_retention_does_not_delete_history`; `tests/test_db_bootstrap.py::test_retention_purges_old_receipts_artifacts_and_expired_proposals`; `tests/test_db_bootstrap.py::test_unlimited_retention_keeps_old_receipts_and_expired_proposals`; `tests/test_db_bootstrap.py::test_retention_keeps_the_newest_snapshot_after_a_long_sync_gap`.
+Evidence: `backend/db/bootstrap.py::initialize_application_database`; `backend/config.py::load_config`. Tests: `tests/test_server_runtime.py::test_unlimited_retention_does_not_delete_history`; `tests/test_db_bootstrap.py::test_retention_purges_old_receipts_and_artifacts`; `tests/test_db_bootstrap.py::test_unlimited_retention_keeps_old_receipts`; `tests/test_db_bootstrap.py::test_retention_keeps_the_newest_snapshot_after_a_long_sync_gap`.
 
 ### Requirement: Bounded request concurrency and graceful stop
 

@@ -30,10 +30,6 @@ class ResetApplicationStateTests(unittest.TestCase):
         """
         with server.database_manager().unit_of_work() as db:
             db.execute(
-                "INSERT INTO messages(role, content, created_at) VALUES ('user', 'synthetic question', ?)",
-                (TIMESTAMP,),
-            )
-            db.execute(
                 "INSERT INTO provider_records(provider, record_kind, source_record_id, payload, payload_hash, fetched_at, state, created_at, updated_at) "
                 "VALUES ('intervals', 'activity', 'i1', '{}', ?, ?, 'active', ?, ?)",
                 (SHA256, TIMESTAMP, TIMESTAMP, TIMESTAMP),

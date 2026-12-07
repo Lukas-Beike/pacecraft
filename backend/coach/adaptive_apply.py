@@ -12,7 +12,6 @@ from backend.coach.authorization import (
     require_coach_scope,
     scope_values,
 )
-from backend.db import coach_store
 from backend.db.manager import DatabaseManager
 from backend.errors import STRUCTURED_AUTHORIZATION_ERROR, AppError
 from backend.planning import plan_checks
@@ -28,6 +27,10 @@ MCP_APPROVAL_WINDOW = timedelta(minutes=30)
 # A full credential's named illness decision, set by the MCP write path (#4432).
 MCP_ILLNESS_ACTION = "mcp_illness_action"
 _MCP_GUIDANCE = "Nicht über MCP möglich; in der Pacecraft-App erledigen."
+# Only a full MCP credential approves a preview here; the app has its own card.
+_APPROVAL_REQUIRED = (
+    "Die Vorschau braucht eine ausdrückliche Freigabe; in der Pacecraft-App freigeben."
+)
 
 
 def _parse_time(value: Any) -> datetime | None:
@@ -39,12 +42,11 @@ def _parse_time(value: Any) -> datetime | None:
 
 
 class CoachAdaptiveApplyService:
-    """Own the authorization and next-message approval boundary for adaptive apply.
+    """Own the authorization and approval boundary for adaptive apply.
 
     A full MCP credential approves by its own explicit rule
-    (``_require_mcp_approval``); otherwise the call must come from the first
-    athlete message after the preview was published, so no later message can
-    approve an older preview.
+    (``_require_mcp_approval``); every other call is refused, since no athlete
+    message is stored any more (#4404).
     """
 
     def __init__(
@@ -62,10 +64,7 @@ class CoachAdaptiveApplyService:
         self._database_manager = database_manager
 
     def apply(
-        self,
-        arguments: dict[str, Any],
-        intent: dict[str, Any],
-        client_turn_id: str,
+        self, arguments: dict[str, Any], intent: dict[str, Any]
     ) -> dict[str, Any]:
         if "apply_adaptive_replan" not in authorized_operations(intent):
             raise AppError(
@@ -94,13 +93,11 @@ class CoachAdaptiveApplyService:
             raise AppError(
                 409, "Bitte zuerst die aktuelle adaptive Planungsvorschau erstellen."
             )
-        illness: dict[str, Any] | None = None
-        if intent.get("mcp_full") is True:
-            illness = self._require_mcp_approval(
-                latest, arguments, intent.get(MCP_ILLNESS_ACTION)
-            )
-        else:
-            self._require_next_message(latest, intent, client_turn_id)
+        if intent.get("mcp_full") is not True:
+            raise AppError(403, _APPROVAL_REQUIRED, reason="adaptive_approval_required")
+        illness = self._require_mcp_approval(
+            latest, arguments, intent.get(MCP_ILLNESS_ACTION)
+        )
         sync_flag = bool(sync_illness)
         applied, notes = self._apply_checked(adjustment_id, arguments)
         # Only an apply that took effect made the illness decision (#4432): a
@@ -192,35 +189,6 @@ class CoachAdaptiveApplyService:
                 {"dates": [day], "stage": block.get("stage")},
             )
         return effects
-
-    def _require_next_message(
-        self, latest: dict[str, Any], intent: dict[str, Any], client_turn_id: str
-    ) -> None:
-        """In the app the approval is the first athlete message after the preview."""
-        with self._database_manager.unit_of_work() as db:
-            current_user = coach_store.user_message_for_turn(db, client_turn_id)
-            publication = coach_store.message_by_id(
-                db, latest.get("published_message_id"), "id", "assistant"
-            )
-            first_reply = (
-                coach_store.first_user_message_after(db, publication["id"])
-                if publication
-                else None
-            )
-        if (
-            not current_user
-            or not first_reply
-            or current_user["id"] != first_reply["id"]
-            or current_user["id"]
-            not in (intent.get("request") or {}).get("source_message_ids", [])
-        ):
-            raise AppError(
-                403,
-                "Die Vorschau muss zuerst angezeigt und in der darauf folgenden "
-                "Nachricht ausdrücklich freigegeben werden. Bitte eine neue Vorschau "
-                "erstellen und erneut fragen.",
-                reason="adaptive_approval_required",
-            )
 
     def _apply_checked(
         self, adjustment_id: str, arguments: dict[str, Any]

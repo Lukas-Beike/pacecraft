@@ -50,7 +50,6 @@ class _Database:
         # What the connection answers to PRAGMA cipher_version; none without SQLCipher.
         self.cipher_row = {"cipher_version": "4.9.0 community"}
         self.values = {
-            "messages": 3,
             "workout_library": 4,
             "competitions": 5,
             "athlete_checkins": 6,
@@ -349,7 +348,6 @@ class DiagnosticReportServiceTests(unittest.TestCase):
             report["database"],
             {
                 "schema_version": 25,
-                "messages": 3,
                 "workout_library": 4,
                 "competitions": 5,
                 "athlete_checkins": 6,
@@ -452,12 +450,11 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # last day add one (#4765); the daily summary key tree reads the stored
         # summaries once (#4798); the diary meals' Garmin mirror reads its counts,
         # links and backfill mark, the illness log and the sleep times their
-        # counts and links (#4802).
-        self.assertEqual(len(self.db.queries), 75)
+        # counts and links (#4802); the retired messages table leaves (#4404).
+        self.assertEqual(len(self.db.queries), 74)
         self.assertEqual(
             [query.rsplit("FROM ", 1)[1] for query in count_queries],
             [
-                "messages",
                 "workout_library",
                 "competitions",
                 "athlete_checkins",

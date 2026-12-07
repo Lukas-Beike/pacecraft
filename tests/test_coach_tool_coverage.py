@@ -523,7 +523,6 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             "sync_jobs",
             "sync_job_items",
             "coach_plan_artifacts",
-            "coach_action_proposals",
             "planning_state",
             "snapshots",
         )

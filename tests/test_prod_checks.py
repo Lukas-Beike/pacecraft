@@ -36,7 +36,7 @@ FAKE_LOGIN = secrets.token_hex(12)
 RECENT = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
 
 
-def report(messages=40):
+def report(library=40):
     return {
         "app": {"version": "2.1.2"},
         "sync": {
@@ -49,7 +49,7 @@ def report(messages=40):
         },
         "database": {
             "schema_version": 27,
-            "messages": messages,
+            "workout_library": library,
             "competitions": 3,
             "workout_library_state": {"pending": 1, "note": "text never printed"},
             "file_bytes": 4096,
@@ -187,7 +187,7 @@ class FakeApp(BaseHTTPRequestHandler):
         if not self.session():
             return self.send(401, {"error": "Anmeldung erforderlich."})
         if self.path == "/api/diagnostics":
-            data = report(self.state.get("messages", 40))
+            data = report(self.state.get("workout_library", 40))
             # One curve build status per read; the last one stays (#3346).
             if curves := self.state.get("curves"):
                 status = curves.pop(0) if len(curves) > 1 else curves[0]
@@ -453,14 +453,16 @@ class ProdChecksTests(unittest.TestCase):
         )
         self.assertIn("ok logout 200", text)
         self.assertEqual(FakeApp.state["logouts"], 1)
-        self.assertEqual(json.loads(result.read_text())["counts"]["messages"], 40)
+        self.assertEqual(
+            json.loads(result.read_text())["counts"]["workout_library"], 40
+        )
 
-        FakeApp.state["messages"] = 39
+        FakeApp.state["workout_library"] = 39
         code, text = self.run_main(
             prod_diagnostics, "--url", self.url, "--password-file", str(self.secret),
             "--compare", str(result),
         )  # fmt: skip
-        self.assertIn("FAIL count messages 40 -> 39", text)
+        self.assertIn("FAIL count workout_library 40 -> 39", text)
         # Storage is shown with the previous release's value (#2848).
         self.assertIn("info storage file_bytes 4096 (was 4096)", text)
         self.assertIn("info storage recovery_count 1 (was 1)", text)
@@ -1081,7 +1083,7 @@ class ProdChecksTests(unittest.TestCase):
         report = {
             "database": {
                 "schema_version": 29,
-                "messages": 40,
+                "workout_library": 40,
                 # #4161: adopted local zones carrying a maximum.
                 "adopted_zone_maximums": 2,
                 "file_bytes": 4096,
@@ -1216,8 +1218,9 @@ class ProdChecksTests(unittest.TestCase):
             "database": [
                 "adopted_zone_maximums 2",
                 "data_dir_free_bytes 1000000000", "file_bytes 4096",
-                "messages 40", "schema_version 29",
+                "schema_version 29",
                 "stored_payload_bytes.garmin_state 7", "wal_bytes 512",
+                "workout_library 40",
                 "workout_library_archive.last_purged 1",
                 "workout_library_archive.waiting 2",
                 "workout_library_state.synced 3",

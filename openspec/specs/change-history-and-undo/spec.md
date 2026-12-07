@@ -198,7 +198,7 @@ The system SHALL require matching operation/change scope for the Coach undo tool
 - **WHEN** the owning session confirms and executes an eligible undo proposal
 - **THEN** the token/hash/session checks apply and only one execution consumes it; foreign, expired or used approvals cannot dispatch another restore.
 
-Evidence: `backend/coach/planning_action_tools.py:CoachPlanningActionToolService.execute`; `backend/http_api/history_undo_post.py:HistoryUndoPostRoutes.routes`; `tests/test_coach_planning_action_tools.py` (preview/apply/scoped undo contracts); `tests/test_coach_planning_action_tools.py:test_create_undo_with_apply_is_only_offered_as_a_card`, `tests/test_coach_planning_action_tools.py:test_update_undo_with_apply_still_runs_directly`.
+Evidence: `backend/coach/planning_action_tools.py:CoachPlanningActionToolService.execute`; `backend/http_api/history_undo_post.py:HistoryUndoPostRoutes.routes`; `tests/test_coach_planning_action_tools.py` (preview/apply/scoped undo contracts); `tests/test_coach_planning_action_tools.py:test_create_undo_with_apply_stays_a_preview`, `tests/test_coach_planning_action_tools.py:test_update_undo_with_apply_still_runs_directly`.
 
 ### Requirement: HU7 Complete-effect receipt undo eligibility
 The system SHALL summarize applied Coach record changes on receipts/answers and expose whole-turn undo only when every applied effect is fully tracked with history references.

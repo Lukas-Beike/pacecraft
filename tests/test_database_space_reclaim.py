@@ -96,8 +96,9 @@ def _seed_sentinel(manager: DatabaseManager, route: str = SENTINEL) -> None:
     with manager.unit_of_work() as db:
         for index in range(40):
             db.execute(
-                "INSERT INTO messages(role, content, created_at) VALUES ('user', ?, ?)",
-                (f"{SENTINEL} {index} " + "x" * 400, STAMP),
+                "INSERT INTO activity_feedback(activity_id, notes, created_at, "
+                "updated_at) VALUES (?, ?, ?, ?)",
+                (f"act-{index}", f"{SENTINEL} {index} " + "x" * 400, STAMP, STAMP),
             )
         db.execute(
             "INSERT INTO snapshots(payload, created_at) VALUES (?, ?)",
@@ -150,7 +151,7 @@ class JournalSizeLimitTests(unittest.TestCase):
 
         self.assertEqual(wal.stat().st_size, 0)
         with manager.reader() as db:
-            count = db.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+            count = db.execute("SELECT COUNT(*) FROM activity_feedback").fetchone()[0]
         self.assertEqual(count, 40)
 
     def test_checkpoint_does_not_wait_on_an_open_reader(self) -> None:
@@ -159,7 +160,7 @@ class JournalSizeLimitTests(unittest.TestCase):
         reader = sqlite3.connect(Path(root) / "athlete.db", timeout=20)
         self.addCleanup(reader.close)
         reader.execute("BEGIN")
-        reader.execute("SELECT COUNT(*) FROM messages").fetchone()
+        reader.execute("SELECT COUNT(*) FROM activity_feedback").fetchone()
         with manager.unit_of_work() as db:
             db.execute(
                 "INSERT INTO kv(key, value, updated_at) VALUES ('later', '1', ?)",
@@ -208,7 +209,7 @@ class SecureDeleteTests(unittest.TestCase):
                 self.skipTest("this SQLite build zeroes deleted content already")
         _seed_sentinel(manager)
         with manager.unit_of_work() as db:
-            db.execute("DELETE FROM messages")
+            db.execute("DELETE FROM activity_feedback")
             db.execute("DELETE FROM snapshots")
         manager.checkpoint_wal()
 
@@ -217,7 +218,7 @@ class SecureDeleteTests(unittest.TestCase):
     def test_reclaim_inside_a_transaction_is_refused(self) -> None:
         _root, manager = _open(self)
         with manager.unit_of_work() as db:
-            db.execute("DELETE FROM messages")
+            db.execute("DELETE FROM activity_feedback")
             with self.assertRaises(RuntimeError):
                 manager.reclaim_space()
 
@@ -234,7 +235,7 @@ class PurgeLeavesNoTraceTests(unittest.TestCase):
         self.assertNotIn(SENTINEL.encode(), _storage_bytes(root))
         with manager.reader() as db:
             self.assertEqual(
-                db.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 0
+                db.execute("SELECT COUNT(*) FROM activity_feedback").fetchone()[0], 0
             )
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
@@ -254,7 +255,7 @@ class PurgeLeavesNoTraceTests(unittest.TestCase):
         with manager.reader() as db:
             # Only the routes and tracks go; other data stays.
             self.assertEqual(
-                db.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 40
+                db.execute("SELECT COUNT(*) FROM activity_feedback").fetchone()[0], 40
             )
 
     def test_a_failing_vacuum_leaves_the_data_intact_and_the_purge_succeeds(
@@ -274,14 +275,15 @@ class PurgeLeavesNoTraceTests(unittest.TestCase):
         self.assertEqual(warning["context"], {"error_class": "OperationalError"})
         with manager.reader() as db:
             self.assertEqual(
-                db.execute("SELECT COUNT(*) FROM messages").fetchone()[0], 0
+                db.execute("SELECT COUNT(*) FROM activity_feedback").fetchone()[0], 0
             )
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         # The writer is free again for the next request.
         with manager.unit_of_work(timeout=1) as db:
             db.execute(
-                "INSERT INTO messages(role, content, created_at) VALUES ('user', 'next', ?)",
-                (STAMP,),
+                "INSERT INTO activity_feedback(activity_id, notes, created_at, "
+                "updated_at) VALUES ('next', 'next', ?, ?)",
+                (STAMP, STAMP),
             )
 
     def test_an_incomplete_checkpoint_is_logged_without_failing_the_purge(
@@ -323,13 +325,14 @@ class SameBuildRestartAfterReclaimTests(unittest.TestCase):
         self.addCleanup(restarted.close)
         with restarted.unit_of_work() as db:
             db.execute(
-                "INSERT INTO messages(role, content, created_at) VALUES ('user', 'after restart', ?)",
-                (STAMP,),
+                "INSERT INTO activity_feedback(activity_id, notes, created_at, "
+                "updated_at) VALUES ('later', 'after restart', ?, ?)",
+                (STAMP, STAMP),
             )
         with restarted.reader() as db:
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
             self.assertEqual(
-                db.execute("SELECT content FROM messages").fetchone()[0],
+                db.execute("SELECT notes FROM activity_feedback").fetchone()[0],
                 "after restart",
             )
 
@@ -341,8 +344,9 @@ class BackupAndRestoreAfterReclaimTests(unittest.TestCase):
         _delete_service(manager).delete(PRIVACY_DELETE_CONFIRMATION_TEXT)
         with manager.unit_of_work() as db:
             db.execute(
-                "INSERT INTO messages(role, content, created_at) VALUES ('user', 'kept', ?)",
-                (STAMP,),
+                "INSERT INTO activity_feedback(activity_id, notes, created_at, "
+                "updated_at) VALUES ('kept', 'kept', ?, ?)",
+                (STAMP, STAMP),
             )
         config = DatabaseBackupConfig(
             database_path=Path(root) / "athlete.db",
@@ -367,7 +371,7 @@ class BackupAndRestoreAfterReclaimTests(unittest.TestCase):
         with manager.reader() as db:
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
             self.assertEqual(
-                db.execute("SELECT content FROM messages").fetchone()[0], "kept"
+                db.execute("SELECT notes FROM activity_feedback").fetchone()[0], "kept"
             )
 
 

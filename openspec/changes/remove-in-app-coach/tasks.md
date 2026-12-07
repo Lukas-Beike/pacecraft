@@ -30,7 +30,7 @@
 
 ## 4. Phase 7 – data deletion migration
 
-- [ ] 4.1 Migration step per D4 with the current DDL without `messages`
-- [ ] 4.2 Evidence: populated upgrade from the v26 baseline, rollback on failure, same-build restart, restore of an older backup, undo of a pre-migration turn, an MCP-staged draft committed after the migration, no statement naming `messages`
-- [ ] 4.3 `docs/schema-history.md`, regenerated schema reference and kv catalogue, `docs/operations.md`
+- [x] 4.1 Migration step per D4 with the current DDL without `messages`
+- [x] 4.2 Evidence: populated upgrade from the v26 baseline, rollback on failure, same-build restart, restore of an older backup, undo of a pre-migration turn, an MCP-staged draft committed after the migration, no statement naming `messages`
+- [x] 4.3 `docs/schema-history.md`, regenerated schema reference and kv catalogue, `docs/operations.md`
 - [ ] 4.4 `npm run openspec -- validate --all --strict --no-interactive`; archive this change and delete the archived folder

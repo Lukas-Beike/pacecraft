@@ -94,7 +94,9 @@ TimeoutErrorFactory = Callable[[], Exception]
 # to nutrition_products.jsonl (schema v33).
 # Version 24 adds activity_feedback.feel, the athlete's feel after a session
 # (schema v34).
-PRIVACY_EXPORT_FORMAT_VERSION = 24
+# Version 25 drops messages.jsonl and coach_action_proposals.jsonl, the retired
+# in-app Coach's conversations and chat cards (schema v35).
+PRIVACY_EXPORT_FORMAT_VERSION = 25
 
 
 class PrivacyArchiveExportService:
@@ -429,7 +431,6 @@ PRIVACY_EXPORT_JSONL_SOURCES: tuple[tuple[str, RowSource], ...] = (
             "FROM remote_links ORDER BY entity_kind, local_id, provider"
         ),
     ),
-    ("messages.jsonl", lambda db: map(dict, coach_store.message_export_rows(db))),
     (
         "coach_plan_artifacts.jsonl",
         _select(
@@ -439,13 +440,6 @@ PRIVACY_EXPORT_JSONL_SOURCES: tuple[tuple[str, RowSource], ...] = (
     (
         "coach_commands.jsonl",
         lambda db: map(dict, coach_store.command_export_rows(db)),
-    ),
-    (
-        "coach_action_proposals.jsonl",
-        _select(
-            "SELECT id, action_type, target_system, object_ids, diff, payload, payload_hash, status, expires_at, created_at, used_at "
-            "FROM coach_action_proposals ORDER BY created_at"
-        ),
     ),
     (
         "snapshots.jsonl",

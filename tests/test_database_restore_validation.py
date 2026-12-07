@@ -174,10 +174,11 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
     def test_validate_accepts_a_populated_baseline_backup(self) -> None:
         # The baseline (v26), released schemas (v28, #2803; v31, the one before
         # the diary rebuild of #3234; v32, the one before product sizes; v33,
-        # production's before the session feel of #4199) and a current backup
+        # production's before the session feel of #4199; v34, production's
+        # before the conversation deletion of #4404) and a current backup
         # restore into the current schema with their rows, the diary entry and
-        # the session note included.
-        for version in (26, 28, 31, 32, 33, CURRENT_SCHEMA_VERSION):
+        # the session note included; each older one loses its conversations.
+        for version in (26, 28, 31, 32, 33, 34, CURRENT_SCHEMA_VERSION):
             with self.subTest(version=version):
                 self.assert_backup_upgrades(version)
 
@@ -190,6 +191,17 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
                 connection.execute(
                     "INSERT INTO messages(role, content, created_at) "
                     "VALUES ('user', 'Hallo', '2026-10-16T08:00:00Z')"
+                )
+                # An in-app turn and its provider state (#4404).
+                connection.execute(
+                    "INSERT INTO coach_commands(id, client_turn_id, conversation_id, "
+                    "intent, target_system, status, receipt, created_at, updated_at) "
+                    "VALUES ('cmd', 'turn', 'conv_1', '{}', 'local', 'completed', "
+                    '\'{"status":"completed","message":"Antwort","usage":{"n":1}}\', '
+                    "'now', 'now')"
+                )
+                connection.execute(
+                    "INSERT INTO kv VALUES ('openai_conversation_id', 'conv_1', 'now')"
                 )
                 connection.execute(
                     "INSERT INTO nutrition_logs(id, meal_date, logged_at, meal_type, "
@@ -205,7 +217,7 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
                     "'weight', 72.5, 'kg', 'athlete_entered', 'manual', NULL, "
                     "'2026-10-15', 'Lokal', 1, 'now', 'now')"
                 )
-                if version in (31, 32, 33):
+                if version in (31, 32, 33, 34):
                     for step in (
                         migrations._canonical_products,
                         migrations._calendar_decisions,
@@ -215,7 +227,9 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
                         # v32, production's since 2.1.28, before the product sizes.
                         *([migrations._session_fuelling] if version >= 32 else []),
                         # v33, production's since 2.1.51, before the session feel.
-                        *([migrations._product_sizes] if version == 33 else []),
+                        *([migrations._product_sizes] if version >= 33 else []),
+                        # v34, production's since 2.2.28, before the deletion.
+                        *([migrations._feedback_feel] if version == 34 else []),
                     ):
                         step(connection)
                     connection.execute(f"PRAGMA user_version = {version}")
@@ -251,9 +265,26 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
                     CURRENT_SCHEMA_VERSION,
                 )
                 self.assertTrue(database_schema_is_current(connection))
+                # The conversations go, the turn keeps its row (#4404).
                 self.assertEqual(
-                    connection.execute("SELECT content FROM messages").fetchone()[0],
-                    "Hallo",
+                    connection.execute(
+                        "SELECT name FROM sqlite_master WHERE name IN "
+                        "('messages', 'coach_action_proposals')"
+                    ).fetchall(),
+                    [],
+                )
+                self.assertEqual(
+                    tuple(
+                        connection.execute(
+                            "SELECT receipt, conversation_id FROM coach_commands"
+                        ).fetchone()
+                    ),
+                    ('{"status":"completed"}', None),
+                )
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT value FROM kv WHERE key = 'openai_conversation_id'"
+                    ).fetchone()
                 )
                 self.assertEqual(
                     [

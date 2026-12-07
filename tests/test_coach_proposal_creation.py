@@ -1,13 +1,11 @@
-"""Tests for session-owned Coach action proposal creation."""
+"""Tests for binding Coach remote writes to stored state and their manifests."""
 
 from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
 import unittest
 from typing import Any
-from uuid import UUID
 
 from support import temp_database
 
@@ -16,7 +14,6 @@ from backend.coach.proposal_creation import (
     CoachProposalCreationService,
     remote_removal_lines,
 )
-from backend.coach.proposal_models import COACH_ACTION_TTL_SECONDS, coach_action_hash
 from backend.db import row_factory
 from backend.db.repositories import CompetitionRepository
 from backend.errors import AppError
@@ -41,48 +38,16 @@ class CoachProposalCreationTests(unittest.TestCase):
             self, "coach-proposals.sqlite", row_factory=row_factory, schema=True
         )
 
-    def _service(self, **overrides: Any) -> CoachProposalCreationService:
-        options: dict[str, Any] = {
-            "now": lambda: 100.0,
-            "utc_now": lambda: "2026-09-23T10:11:12+00:00",
-            "uuid_factory": lambda: UUID("abc12345-6789-4abc-8def-0123456789ab"),
-        }
-        options.update(overrides)
-        return CoachProposalCreationService(
-            self.database_manager,
-            **options,
-        )
-
-    def _undo(self) -> dict[str, object]:
-        return {
-            "action_type": "undo_change",
-            "target_system": "local",
-            "object_ids": ["change-1"],
-            "diff": [{"type": "restore", "label": "Änderung"}],
-            "payload": {"change_id": "change-1", "secret": "private"},
-        }
-
-    def _rows(self) -> list[dict[str, object]]:
-        with self.database_manager.reader() as db:
-            return db.execute("SELECT * FROM coach_action_proposals").fetchall()
-
-    def test_creation_prunes_expired_proposals_on_the_write_path(self) -> None:
-        with self.database_manager.unit_of_work() as db:
-            for proposal_id, expires_at in (("expired", 100), ("live", 101)):
-                db.execute(
-                    "INSERT INTO coach_action_proposals "
-                    "(id, session_csrf_hash, action_type, target_system, object_ids, "
-                    "diff, payload, payload_hash, status, expires_at, created_at) "
-                    "VALUES (?, 's', 'undo_change', 'local', '[]', '[]', '{}', 'h', "
-                    "'preview', ?, '2026-09-23T00:00:00Z')",
-                    (proposal_id, expires_at),
-                )
-
-        self._service().create(self._undo(), "session-csrf-hash")
-
-        self.assertEqual(
-            sorted(row["id"] for row in self._rows()),
-            ["abc12345-6789-4abc-8def-0123456789ab", "live"],
+    def _prepare(
+        self, tool: str, arguments: dict[str, Any], intent: dict[str, Any]
+    ) -> dict[str, Any]:
+        return CoachProposalCreationService(self.database_manager).prepare_remote_write(
+            tool,
+            arguments,
+            intent,
+            conversation_id="conversation-1",
+            client_turn_id="turn-1",
+            session_csrf_hash="session-1",
         )
 
     def test_competition_remote_write_binds_dirty_rows_and_tombstones_to_approval(
@@ -106,24 +71,18 @@ class CoachProposalCreationTests(unittest.TestCase):
             "request": {"remote_write": True, "source_message_ids": [7]},
         }
 
-        result = self._service().create_remote_write(
-            "sync_competitions",
-            {"reason": "approved request"},
-            intent,
-            conversation_id="conversation-1",
-            client_turn_id="turn-1",
-            session_csrf_hash="session-1",
+        prepared = self._prepare(
+            "sync_competitions", {"reason": "approved request"}, intent
         )
 
-        payload = json.loads(str(self._rows()[0]["payload"]))
-        manifest = payload["arguments"]["_approval_manifest"]
+        manifest = prepared["payload"]["arguments"]["_approval_manifest"]
         self.assertEqual(
             {(item["type"], item["id"]) for item in manifest},
             {("competition", "race-1"), ("tombstone", "deleted-1")},
         )
         self.assertTrue(all(len(item["sha256"]) == 64 for item in manifest))
         self.assertEqual(
-            result["proposed_action"]["diff"],
+            prepared["details"],
             [
                 {"name": "Race", "date": "2026-10-01", "sport": "Run", "id": "race-1"},
                 {
@@ -153,17 +112,12 @@ class CoachProposalCreationTests(unittest.TestCase):
             "request": {"remote_write": True, "source_message_ids": [7]},
         }
 
-        result = self._service().create_remote_write(
-            "sync_competitions",
-            {"reason": "approved request"},
-            intent,
-            conversation_id="conversation-1",
-            client_turn_id="turn-1",
-            session_csrf_hash="session-1",
+        prepared = self._prepare(
+            "sync_competitions", {"reason": "approved request"}, intent
         )
 
         self.assertEqual(
-            result["proposed_action"]["diff"],
+            prepared["details"],
             [
                 {
                     "name": "Frühjahrsklassiker",
@@ -173,10 +127,18 @@ class CoachProposalCreationTests(unittest.TestCase):
                 }
             ],
         )
-        # Without a card the receipt names the same deletion (#2342).
+        # The receipt names the same deletion (#2342).
         self.assertEqual(
-            remote_removal_lines(result["proposed_action"]["diff"]),
+            remote_removal_lines(prepared["details"]),
             ["Wird bei Intervals.icu entfernt: Frühjahrsklassiker 2026-04-12"],
+        )
+        self.assertEqual(
+            prepared["receipt"],
+            {
+                "remote_removals": [
+                    "Wird bei Intervals.icu entfernt: Frühjahrsklassiker 2026-04-12"
+                ]
+            },
         )
         # A deletion marker gone or changed before approval reads German (#2134).
         with self.database_manager.reader() as db:
@@ -216,27 +178,23 @@ class CoachProposalCreationTests(unittest.TestCase):
             "authorization_scope": ["adaptive_replan:adjustment-1", "intervals_sync"],
             "request": {"remote_write": True, "source_message_ids": [7]},
         }
-        return self._service().create_remote_write(
+        return self._prepare(
             "apply_adaptive_replan",
             {"adjustment_id": "adjustment-1", "sync_illness_to_intervals": True}
             | arguments,
             intent,
-            conversation_id="conversation-1",
-            client_turn_id="turn-1",
-            session_csrf_hash="session-1",
         )
 
-    def test_illness_sync_proposal_is_built_from_the_stored_preview(self) -> None:
+    def test_illness_sync_is_built_from_the_stored_preview(self) -> None:
         self._stored_preview()
-        result = self._illness_sync(
+        prepared = self._illness_sync(
             illness_pause={"start_date": "2030-01-01", "end_date": "2030-12-31"},
             changes=[{"library_workout_id": "other"}],
             sync_all=True,
         )
 
-        stored = json.loads(str(self._rows()[0]["payload"]))["arguments"]
         self.assertEqual(
-            stored,
+            prepared["payload"]["arguments"],
             {
                 "adjustment_id": "adjustment-1",
                 "sync_illness_to_intervals": True,
@@ -250,28 +208,19 @@ class CoachProposalCreationTests(unittest.TestCase):
                 },
             },
         )
-        shown = json.dumps(result["proposed_action"]["diff"])
-        self.assertIn("2026-09-23", shown)
-        self.assertIn("2026-09-27", shown)
-        self.assertNotIn("2030", shown)
+        self.assertNotIn("2030", json.dumps(prepared))
 
-    def test_illness_sync_proposal_rejects_a_preview_that_is_not_the_latest(
-        self,
-    ) -> None:
+    def test_illness_sync_rejects_a_preview_that_is_not_the_latest(self) -> None:
         self._stored_preview()
         with self.assertRaises(AppError) as raised:
             self._illness_sync(adjustment_id="adjustment-older")
         self.assertEqual(raised.exception.status, 409)
-        self.assertEqual(self._rows(), [])
 
-    def test_illness_sync_proposal_needs_a_pending_pause_in_the_preview(
-        self,
-    ) -> None:
+    def test_illness_sync_needs_a_pending_pause_in_the_preview(self) -> None:
         self._stored_preview(approved=True)
         with self.assertRaises(AppError) as raised:
             self._illness_sync()
         self.assertEqual(raised.exception.status, 409)
-        self.assertEqual(self._rows(), [])
 
     def test_plan_approval_shows_each_concrete_workout(self) -> None:
         raw_payload = json.dumps(
@@ -294,7 +243,7 @@ class CoachProposalCreationTests(unittest.TestCase):
                 "sync_scope": "selected",
             },
         }
-        result = self._service().create_remote_write(
+        prepared = self._prepare(
             "start_intervals_plan_sync",
             {
                 "entries": [
@@ -307,12 +256,9 @@ class CoachProposalCreationTests(unittest.TestCase):
                 ]
             },
             intent,
-            conversation_id="conversation-1",
-            client_turn_id="turn-1",
-            session_csrf_hash="session-1",
         )
         self.assertEqual(
-            result["proposed_action"]["diff"],
+            prepared["details"],
             [
                 {
                     "name": "Tempo ride",
@@ -322,10 +268,9 @@ class CoachProposalCreationTests(unittest.TestCase):
                 }
             ],
         )
-        stored = json.loads(str(self._rows()[0]["payload"]))["intent"]
         self.assertEqual(
             ["intervals_sync", "planned_unit:11111111-1111-4111-8111-111111111111"],
-            stored["authorization_scope"],
+            prepared["payload"]["intent"]["authorization_scope"],
         )
         self.assertEqual(["intervals_sync"], intent["authorization_scope"])
 
@@ -353,17 +298,9 @@ class CoachProposalCreationTests(unittest.TestCase):
             },
             "_sync_all_pending": True,
         }
-        result = self._service().create_remote_write(
-            "start_intervals_plan_sync",
-            {},
-            intent,
-            conversation_id="conversation-1",
-            client_turn_id="turn-2",
-            session_csrf_hash="session-2",
-        )
-        payload = json.loads(str(self._rows()[0]["payload"]))
+        prepared = self._prepare("start_intervals_plan_sync", {}, intent)
         self.assertEqual(
-            payload["arguments"]["entries"],
+            prepared["payload"]["arguments"]["entries"],
             [
                 {
                     "library_workout_id": "unit-2",
@@ -372,7 +309,7 @@ class CoachProposalCreationTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            result["proposed_action"]["diff"],
+            prepared["details"],
             [
                 {
                     "name": "Recovery run",
@@ -383,77 +320,26 @@ class CoachProposalCreationTests(unittest.TestCase):
             ],
         )
 
-    def test_distinct_session_keys_own_distinct_proposals(self) -> None:
-        self._service().create(self._undo(), "session-a")
-        other_id = UUID("def12345-6789-4abc-8def-0123456789ab")
-        self._service(uuid_factory=lambda: other_id).create(self._undo(), "session-b")
-
-        self.assertEqual(
-            {row["session_csrf_hash"] for row in self._rows()},
-            {"session-a", "session-b"},
-        )
-
-    def test_database_failure_rolls_back_insert(self) -> None:
-        with self.database_manager.unit_of_work() as db:
-            db.execute(
-                "CREATE TRIGGER reject_proposal BEFORE INSERT ON coach_action_proposals "
-                "BEGIN SELECT RAISE(ABORT, 'forced failure'); END"
-            )
-
-        with self.assertRaises(sqlite3.IntegrityError):
-            self._service().create(self._undo(), "session")
-
-        self.assertEqual(self._rows(), [])
-
-    def test_undo_creation_persists_session_ttl_hash_and_safe_view(self) -> None:
-        payload = self._undo()["payload"]
-        result = self._service().create(self._undo(), "session-csrf-hash")
-
-        self.assertEqual(COACH_ACTION_TTL_SECONDS, 600)
-        self.assertEqual(result["status"], "preview")
-        self.assertEqual(
-            result["proposed_action"],
-            {
-                "id": "abc12345-6789-4abc-8def-0123456789ab",
-                "action_type": "undo_change",
-                "target_system": "local",
-                "object_ids": ["change-1"],
-                "diff": [{"type": "restore", "label": "Änderung"}],
-                "payload_hash": coach_action_hash(payload),
-                "expires_at": 100 + COACH_ACTION_TTL_SECONDS,
-                "status": "preview",
-            },
-        )
-        self.assertNotIn("payload", result["proposed_action"])
-        row = self._rows()[0]
-        self.assertEqual(row["session_csrf_hash"], "session-csrf-hash")
-        expected_hash = hashlib.sha256(
-            json.dumps(
-                payload,
-                sort_keys=True,
-                ensure_ascii=False,
-                separators=(",", ":"),
-                default=str,
-            ).encode("utf-8")
-        ).hexdigest()
-        self.assertEqual(row["payload_hash"], expected_hash)
-        self.assertEqual(row["payload"], '{"change_id":"change-1","secret":"private"}')
-        self.assertEqual(row["diff"], '[{"type":"restore","label":"Änderung"}]')
-        self.assertEqual(row["created_at"], "2026-09-23T10:11:12+00:00")
-        self.assertNotIn("private", repr(result))
-
-    def test_invalid_inputs_reject_before_inspection_or_insert(self) -> None:
-        invalid_values = [
-            None,
-            {},
-            {**self._undo(), "diff": []},
-            {**self._undo(), "target_system": "intervals"},
-        ]
-        for values in invalid_values:
-            with self.subTest(values=values), self.assertRaises(AppError):
-                self._service().create(values, "session")
-
-        self.assertEqual(self._rows(), [])
+    def test_a_remote_write_needs_its_session_binding_and_request(self) -> None:
+        service = CoachProposalCreationService(self.database_manager)
+        for session, source_ids in (("", [7]), ("session-1", [])):
+            intent = {
+                "operation": "sync_competitions",
+                "intent": "remote_sync",
+                "target_system": "intervals",
+                "authorization_scope": ["local_competitions", "intervals_sync"],
+                "request": {"remote_write": True, "source_message_ids": source_ids},
+            }
+            with self.subTest(session=session), self.assertRaises(AppError) as raised:
+                service.prepare_remote_write(
+                    "sync_competitions",
+                    {},
+                    intent,
+                    conversation_id="conversation-1",
+                    client_turn_id="turn-1",
+                    session_csrf_hash=session,
+                )
+            self.assertEqual(raised.exception.status, 403)
 
 
 if __name__ == "__main__":

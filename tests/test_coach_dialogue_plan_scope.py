@@ -34,16 +34,11 @@ class CoachDialoguePlanScopeServiceTests(unittest.TestCase):
         with self.database.unit_of_work() as db:
             db.executescript(
                 "CREATE TABLE planned_units (local_id TEXT PRIMARY KEY, payload TEXT);"
-                "CREATE TABLE messages (id INTEGER PRIMARY KEY, client_turn_id TEXT, role TEXT);"
                 "CREATE TABLE coach_plan_artifacts (id TEXT PRIMARY KEY, client_turn_id TEXT, payload TEXT, status TEXT, conversation_id TEXT);"
             )
             db.execute(
                 "INSERT INTO planned_units VALUES (?, ?)",
                 ("unit-1", json.dumps({"date": "2026-09-25"})),
-            )
-            db.executemany(
-                "INSERT INTO messages VALUES (?, ?, 'user')",
-                [(11, "turn-1"), (12, "turn-foreign")],
             )
             artifact_payload = json.dumps({"workouts": [{"date": "2026-09-26"}]})
             db.executemany(
@@ -168,12 +163,21 @@ class CoachDialoguePlanScopeServiceTests(unittest.TestCase):
         )
         self.assertNotIn("_artifact_explicit", action)
 
-    def test_marks_only_a_verified_draft_from_a_classified_source_message(self) -> None:
-        action = self.action(source_ids=[11])
-
-        self.service.validate("commit_training_plan", {}, action)
-
-        self.assertIs(action["_artifact_explicit"], True)
+    def test_an_in_app_draft_never_commits_here(self) -> None:
+        # #4404: no stored athlete message binds an in-app draft any more; the
+        # athlete approves it on its card (#4645).
+        for source_ids in ([11], [-1]):
+            action = self.action(source_ids=source_ids)
+            with (
+                self.subTest(source_ids=source_ids),
+                self.assertRaises(AppError) as raised,
+            ):
+                self.service.validate("commit_training_plan", {}, action)
+            self.assertEqual(
+                (raised.exception.status, raised.exception.reason),
+                (409, "artifact_conversation_conflict"),
+            )
+            self.assertNotIn("_artifact_explicit", action)
 
     def test_an_mcp_draft_binds_only_to_an_mcp_request_and_is_never_explicit(
         self,
@@ -206,11 +210,13 @@ class CoachDialoguePlanScopeServiceTests(unittest.TestCase):
     ) -> None:
         with self.database.unit_of_work() as db:
             db.execute(
-                "UPDATE coach_plan_artifacts SET payload=? WHERE id='draft-1'",
+                "UPDATE coach_plan_artifacts SET payload=? WHERE id='draft-mcp'",
                 (json.dumps({"workouts": [{"date": "2026-10-11"}]}),),
             )
         self.backend.statements.clear()
-        action = self.action(source_ids=[11])
+        action = self.action(source_ids=[-1])
+        action["artifact_id"] = "draft-mcp"
+        action["_artifact_explicit"] = True
 
         with self.assertRaises(AppError) as raised:
             self.service.validate("commit_training_plan", {}, action)

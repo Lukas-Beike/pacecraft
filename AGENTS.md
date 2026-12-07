@@ -11,26 +11,27 @@ Overview, setup and operations: `README.md`.
 ## Release and database compatibility contract
 
 - Preserve all athlete data, including records, snapshots, tombstones, plans,
-  sessions, settings, conversations, usage, and sync state.
+  sessions, settings, and sync state.
 - Upgrades start only at the baseline or a later released schema. Production
-  runs v34 since release 2.2.28 (the only production instance; releases per
-  schema in `docs/schema-history.md`); the frozen
-  baseline fixture is v26 (release 2.0.5), v27 to v33 are accepted by their
-  frozen digests, and v34 is the current schema. Older schemas are refused
-  unchanged, and release 2.0.5 opens a v21 to v25 database or backup first.
+  runs v34 since release 2.2.28 (releases in
+  `docs/schema-history.md`); the frozen
+  baseline fixture is v26 (release 2.0.5), v27 to v34 are accepted by their
+  frozen digests, and v35 is the current schema. Older schemas are refused
+  unchanged, and release 2.0.5 opens v21 to v25 databases or backups first.
   Keep one frozen baseline fixture and one
-  versioned, transactional SQLCipher migration chain from it to current; a
+  transactional SQLCipher migration chain to current; a
   schema that never reached production gets no fixture. Schema changes need
-  evidence from the baseline: populated upgrade, rollback on failure, and
+  baseline evidence: populated upgrade, rollback on failure, and
   same-build restart. A schema PR is not release-ready without it.
 - Fresh databases require an explicit user request; tests use temporary storage.
   Never make an empty data directory the default upgrade/development policy.
 - Keep one current Coach/API/persistence contract and the supported migrations.
   Preserve restart, backup/restore, provider sync, and editing existing records.
   Reject unknown/newer schemas without deletion, reset, or partial modification.
-  Named exception: the athlete's confirmed local data purge also deletes the
+  Named exceptions: the athlete's confirmed local data purge also deletes the
   recovery copies and marker files that earlier releases left beside the database,
-  and the automatic backup copies (athlete, 2026-11-20, #3760).
+  and automatic backups (athlete, 2026-11-20, #3760); v35 deletes Coach
+  conversations, provider state and usage (athlete, 2026-11-30/12-07, #4404).
 
 ## Important boundaries
 
