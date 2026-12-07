@@ -13,6 +13,7 @@ SKINFOLDS_PATH = "/api/body/skinfolds"
 WEIGHT_PATH = "/api/body/weight"
 BODY_FAT_PATH = "/api/body/body-fat"
 COMPETITIONS_PATH = "/api/competitions"
+CAFFEINE_PATH = "/api/competitions/caffeine"
 THRESHOLD_ZONES_PATH = "/api/thresholds/zones"
 COMPETITION_FIELDS = (
     "name",
@@ -46,7 +47,9 @@ class AthletePutRoutes:
         body_fat_service: Callable[[], Any] | None = None,
         competition_service: Callable[[], Any] | None = None,
         threshold_change: Callable[[], Any] | None = None,
+        race_caffeine: Callable[[], Any] | None = None,
     ) -> None:
+        self._race_caffeine = race_caffeine
         self._threshold_change = threshold_change
         self._competition_service = competition_service
         self._weight_service = weight_service
@@ -141,7 +144,61 @@ class AthletePutRoutes:
                     self._remove_competition,
                 ),
             ]
+        if self._race_caffeine is not None:
+            routes += [
+                Route("PUT", CAFFEINE_PATH, Access.SESSION_CSRF, self._save_caffeine),
+                Route(
+                    "PUT",
+                    f"{CAFFEINE_PATH}/remove",
+                    Access.SESSION_CSRF,
+                    self._remove_caffeine,
+                ),
+            ]
         return routes
+
+    def _save_caffeine(self, handler: Any, _request: RouteRequest) -> None:
+        """Confirm or change the caffeine line of one race plan.
+
+        Request: JSON body `{"id": "<competition UUID>", "doses": [{"kind":
+        "pre" | "late", "mg": integer, "minutes_from_start": integer}]}`, one or
+        two doses (each kind once), minutes from the start (negative before it).
+        The weight is the current resolved body weight; the doses together may
+        not exceed 6 mg/kg of it. Nothing is written to a provider.
+
+        Response: 200 `{"caffeine": {"doses", "weight_kg", "mg_per_kg",
+        "confirmed_at"}, "change": object | null}`; `change` as for `PUT
+        /api/competitions`.
+
+        Errors: 400 "Koffein braucht eine oder zwei Gaben."; 400 "Eine
+        Koffeingabe ist ungültig."; 400 "Jede Koffeingabe darf nur einmal
+        vorkommen."; 400 "Koffein darf zusammen 6 mg/kg Körpergewicht nicht
+        übersteigen." (`caffeine_above_limit`); 400 "Ohne Körpergewicht lässt
+        sich Koffein nicht festlegen." (`no_weight`); 404 "Wettkampf nicht
+        gefunden.".
+        """
+        assert self._race_caffeine is not None
+        payload = handler.read_json()
+        if not isinstance(payload, dict):
+            raise AppError(400, "Die Koffeindaten müssen als Objekt übergeben werden.")
+        handler.send_json(
+            200, self._race_caffeine().save(payload.get("id"), payload.get("doses"))
+        )
+
+    def _remove_caffeine(self, handler: Any, _request: RouteRequest) -> None:
+        """Remove the confirmed caffeine line of one race plan.
+
+        Request: JSON body `{"id": "<competition UUID>"}`.
+
+        Response: 200 `{"caffeine": null, "change": object | null}`.
+
+        Errors: 400 "Die Koffeindaten müssen als Objekt übergeben werden."; 404
+        "Keine Koffeinplanung gespeichert.".
+        """
+        assert self._race_caffeine is not None
+        payload = handler.read_json()
+        if not isinstance(payload, dict):
+            raise AppError(400, "Die Koffeindaten müssen als Objekt übergeben werden.")
+        handler.send_json(200, self._race_caffeine().remove(payload.get("id")))
 
     def _save_competition(self, handler: Any, _request: RouteRequest) -> None:
         """Create or update one local competition the athlete entered.

@@ -239,3 +239,28 @@ test("the diary date names its weekday and a BLS source its short name", () => {
   assert.equal(ctx.nutritionFoodSource("Max Rubner-Institut (2025): Bundeslebensmittelschlüssel (BLS), Version 4.0"), "BLS");
   assert.equal(ctx.nutritionFoodSource("Open Food Facts"), "Open Food Facts");
 });
+
+test("a diary write shows its Garmin line and follows a running push by its entry (#4802)", () => {
+  const follows = [];
+  const polls = [];
+  const ctx = extractFunctions("nutrition.js", ["appendMealGarminLine"], {
+    h: (_tag, className) => ({ className }),
+    bodyPushTargets: (state) => (state ? { garmin: { running: "running", pending: "failed", sent: "done" }[state] } : {}),
+    renderBodyPushLine: () => {},
+    bodyPushFollows: follows,
+    BODY_PUSH_FOLLOW_MS: 120000,
+    SYNC_POLL_ACTIVE_MS: 1000,
+    scheduleSyncPoll: (ms) => polls.push(ms),
+  });
+  const appended = [];
+  const status = { append: (node) => appended.push(node) };
+  ctx.appendMealGarminLine(status, { entry: { id: "e1", remote_garmin: "running" } });
+  assert.equal(appended.length, 1);
+  assert.deepEqual([follows[0].day, follows[0].meal, follows[0].inline], ["e1", true, true]);
+  assert.deepEqual(polls, [1000]);
+  // A delete names its entry; without a Garmin login there is no line.
+  ctx.appendMealGarminLine(status, { deleted_id: "e2", remote_garmin: "pending" });
+  ctx.appendMealGarminLine(status, { entry: { id: "e3" } });
+  assert.equal(appended.length, 2);
+  assert.equal(follows.length, 1);
+});

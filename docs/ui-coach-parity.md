@@ -44,6 +44,7 @@ that added a row conflicted on it (#4092).
 | Zones | Read the LT1 and LT2 estimates of a window of 6, 8 or 12 weeks (#4518) | Zonen & Schwellen "Aus Einheiten schätzen" `GET /api/thresholds/estimates` | `read_threshold_estimates` | read-only | both | |
 | Zones | Change LT1 and LT2 of a sport and take kept zones over (#4524) | Zonen & Schwellen, with the profile save `PUT /api/profile` (`thresholds`); "Übernehmen" `POST /api/thresholds/zones` | `update_profile` (`thresholds`; "Übernehmen" stays in the UI, #4525) | receipt, one batch undo (over MCP the turn's) | both | |
 | Competitions | Create or change a competition | Kalender › Wettkampf `PUT /api/competitions` | `save_competition`, `list_competitions` | receipt, undo | both | |
+| Competitions | Confirm, change or remove the caffeine line of a race plan | Kalender › Wettkampf › Rennplan `PUT /api/competitions/caffeine`, `PUT /api/competitions/caffeine/remove` | none (the `race` pack and `supplements` skill only read it) | receipt, undo | UI only | |
 | Competitions | Delete a competition | Kalender › Wettkampf `PUT /api/competitions/remove` | `delete_competition` | delete confirmation | both | |
 | Competitions | Send competitions to Intervals.icu | Kalender › Wettkampf `POST /api/intervals/competitions/send` | `sync_competitions` | named sync | both | |
 | Planning | Read planned units and the planning view | Kalender `GET /api/plan` | `list_planned_workouts`, `read_training_state` | — | both | |

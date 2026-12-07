@@ -26,12 +26,14 @@ from backend.activities.matching import match_planned_workouts
 from backend.calendar.canonical import canonical_planned_workouts
 from backend.canonical.mapping import IssueReason, MappingIssue
 from backend.canonical.vocabulary import GARMIN_ID, ActivityRecordState, RecordingOrigin
+from backend.coach.activity_read_tools import CoachActivityReadToolService
 from backend.db.activity_detail_store import (
     activity_detail_backfill_candidates,
     activity_detail_backfill_universe,
     detail_sets_for,
 )
 from backend.errors import AppError
+from backend.performance.activity_read_service import ActivityAnalysisReadService
 from backend.planning.target_snapshot import freeze_targets
 from backend.providers import canonical_plans as plans
 from backend.providers.canonical_plans import ACTIVITY_RECORD_KIND
@@ -1235,8 +1237,14 @@ class WorkoutLinkTests(_Base):
         with self.manager.unit_of_work() as db:
             db.execute(
                 "INSERT INTO planned_units (id, local_id, payload, created_at, "
-                "updated_at) VALUES ('p1', 'unit-a', '{}', ?, ?)",
-                (NOW, NOW),
+                "updated_at) VALUES ('p1', 'unit-a', '{}', ?, ?), "
+                "('p2', 'unit-b', '{}', ?, ?), "
+                "('p3', 'unit-c', '{\"archived\": true}', ?, ?)",
+                (NOW, NOW, NOW, NOW, NOW, NOW),
+            )
+            db.execute(
+                "INSERT INTO remote_links (entity_kind, local_id, provider, remote_id, "
+                "sync_state) VALUES ('planned_unit', 'unit-c', 'garmin', '66', 'synced')"
             )
             db.execute(
                 "INSERT INTO remote_links (entity_kind, local_id, provider, remote_id, "
@@ -1290,6 +1298,18 @@ class WorkoutLinkTests(_Base):
         )
         self.assertEqual(links["1002"]["planned_unit_id"], "unit-b")
         self.assertNotIn("planned_unit_id", links["1003"])
+        # A unit archived or deleted since names no pairing any more (#4809).
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "UPDATE planned_units SET payload = '{\"archived\": true}' "
+                "WHERE local_id = 'unit-a'"
+            )
+            db.execute(
+                "UPDATE planned_units SET tombstone = 1 WHERE local_id = 'unit-b'"
+            )
+        links = self.links()
+        self.assertNotIn("planned_unit_id", links["1001"])
+        self.assertNotIn("planned_unit_id", links["1002"])
 
     def test_an_activity_without_a_workout_or_answer_stores_no_link(self) -> None:
         _seed(
@@ -1382,6 +1402,59 @@ class WorkoutLinkTests(_Base):
         self.assertEqual([planned[index]["local_id"] for index in matches], ["unit-a"])
         frozen = freeze_targets(local, linked, "act_1", {}, NOW)
         self.assertEqual(frozen and frozen["planned_unit_id"], "unit-a")
+
+    def test_a_link_pairs_whatever_the_day_distance(self) -> None:
+        # #4809: the workout of a unit three days before, run today.
+        linked = {"id": "unit-a", "date": "2026-10-14", "sport": "run", "type": "Run",
+                  "description": "- 10m Z2 HR", "planned_duration_s": 600}  # fmt: skip
+        today = {**linked, "id": "unit-b", "date": "2026-10-17"}
+        session = {
+            "id": "act_1",
+            "type": "Run",
+            "sport": "run",
+            "started_at_local": "2026-10-17T07:00:00",
+            "moving_time": 600,
+            "record_ids": {GARMIN_ID: "1001"},
+        }
+        summaries = with_garmin_workouts(
+            [session], {"1001": {"planned_unit_id": "unit-a"}}
+        )
+        # Today's unit alone: the linked session never completes it.
+        self.assertEqual(
+            match_planned_workouts(canonical_planned_workouts([today]), summaries), {}
+        )
+        # Without a link the day-and-sport rule stays.
+        self.assertEqual(
+            len(match_planned_workouts(canonical_planned_workouts([today]), [session])),
+            1,
+        )
+        planned = Mock()
+        planned.list_between.return_value = [today]
+        planned.list_by_ids.side_effect = lambda ids, **_kwargs: (
+            [linked] if "unit-a" in ids else []
+        )
+        reader = ActivityAnalysisReadService.__new__(ActivityAnalysisReadService)
+        reader._planned_units = lambda: planned
+        with patch.object(reader, "summaries_between", return_value=summaries):
+            unit = reader.paired_planned_unit(
+                {"activity_id": "act_1", "started_at_local": "2026-10-17T07:00:00"}
+            )
+        self.assertEqual(unit and unit["id"], "unit-a")
+        # The Coach's units around the day gain the linked one.
+        tools = CoachActivityReadToolService.__new__(CoachActivityReadToolService)
+        tools._planned_units = planned
+        around = tools._with_linked_unit(
+            [today], [today], summaries, {"activity_id": "act_1"}
+        )
+        self.assertEqual([item["id"] for item in around or []], ["unit-b", "unit-a"])
+        # Read with its earlier strength structures (#3521).
+        planned.list_by_ids.assert_called_with(["unit-a"], trained_versions=True)
+        # A unit already read (two days before) is taken from there.
+        held = {**linked, "strength_structure_versions": []}
+        around = tools._with_linked_unit(
+            [today], [held, today], summaries, {"activity_id": "act_1"}
+        )
+        self.assertIs((around or [])[-1], held)
 
     def test_an_empty_answer_is_stored_and_a_missing_one_asked_again(self) -> None:
         _seed(

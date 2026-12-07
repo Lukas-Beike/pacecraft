@@ -136,6 +136,8 @@ class LiveCredentialHarness:
                 activity_detail_service=mock.Mock,
                 strength_push_service=mock.Mock,
                 body_push_service=mock.Mock,
+                nutrition_push_service=mock.Mock,
+                illness_push_service=mock.Mock,
                 wellness_history_service=mock.Mock,
                 stream_backfill_service=mock.Mock,
             ),

@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +30,10 @@ from backend.sync import garmin, garmin_service
 from backend.sync.garmin_activity_details import GarminActivityDetailService
 from backend.sync.garmin_call_counts import GarminCallCounts
 from backend.sync.garmin_change_check import GarminChangeCheck
-from backend.sync.garmin_personal_status import sdk_write_ready
+from backend.sync.garmin_personal_status import (
+    sdk_login_configured,
+    sdk_write_ready,
+)
 from backend.sync.garmin_projection_service import (
     GarminCanonicalSources,
     GarminProjectionService,
@@ -70,6 +74,10 @@ class GarminServices:
     sdk_write_ready: Callable[[], bool]
     # Mirrors the athlete's entered body days to Garmin Connect (#3403).
     body_push_service: Callable[[], Any]
+    # Mirrors the athlete's diary meals to Garmin's food log (#4802).
+    nutrition_push_service: Callable[[], Any]
+    # Logs the check-in illness in Garmin's lifestyle log (#4802).
+    illness_push_service: Callable[[], Any]
     remote_reader: Callable[[], GarminRemoteReader]
     check_stored_login: Callable[[], None]
     change_check: Callable[[], GarminChangeCheck]
@@ -104,6 +112,13 @@ def _non_blocking_garmin_guard(coordination: GarminSyncCoordination) -> Iterator
 
 def _datetime_now() -> datetime:
     return datetime.now(UTC)
+
+
+def _diary_session_start(ctx: AppContext, entry: Any) -> str | None:
+    """The local start of the session a diary slot entry belongs to, if one."""
+    info = ctx.nutrition.diary_service().session_info(dict(entry)) or {}
+    session = info.get("session") or {}
+    return session.get("started_at_local")
 
 
 def _completed_today(ctx: AppContext, today: date) -> set[str]:
@@ -254,6 +269,40 @@ def build_garmin(
             skinfolds.body_fat_on,
             sdk_write_ready_now,
             _datetime_now,
+        )
+
+    def nutrition_push_service() -> Any:
+        """The diary meals' Garmin food log mirror; it opens no connection yet."""
+        from backend.sync.garmin_nutrition_push import GarminNutritionPushService
+        from backend.sync.garmin_strength_push import GarminSdkWriteSession
+
+        return GarminNutritionPushService(
+            ctx.database(),
+            GarminSdkWriteSession(remote_reader(), fixture_loader(), tokens),
+            sync_state_service(),
+            sdk_write_ready_now,
+            _datetime_now,
+            session_start=partial(_diary_session_start, ctx),
+            login_configured=lambda db: sdk_login_configured(
+                ctx.config(), lambda key: ctx.key_values.get(db, key)
+            ),
+        )
+
+    def illness_push_service() -> Any:
+        """The check-in illness's Garmin lifestyle log; it opens no connection yet."""
+        from backend.sync.garmin_illness_push import GarminIllnessPushService
+        from backend.sync.garmin_strength_push import GarminSdkWriteSession
+
+        return GarminIllnessPushService(
+            ctx.database(),
+            GarminSdkWriteSession(remote_reader(), fixture_loader(), tokens),
+            sync_state_service(),
+            sdk_write_ready_now,
+            _datetime_now,
+            lambda db, day: ctx.athlete.checkin().reports_illness(db, day),
+            login_configured=lambda db: sdk_login_configured(
+                ctx.config(), lambda key: ctx.key_values.get(db, key)
+            ),
         )
 
     # One counter for the process: it adds in memory and writes once a minute.
@@ -468,6 +517,8 @@ def build_garmin(
         strength_push_service,
         sdk_write_ready_now,
         body_push_service,
+        nutrition_push_service,
+        illness_push_service,
         remote_reader,
         check_stored_login,
         change_check,

@@ -8,7 +8,7 @@ its source, computed from local data only.
 ## Requirements
 
 ### Requirement: RP1 Read-only race plan of one competition
-The system SHALL compute the race plan of one stored competition on request from the competition record, the body weight the nutrition ranges use (resolved metric, else the profile value) and the fuelling rules, without storing anything, calling a provider or changing sync state. An unknown competition id SHALL answer 404 `competition_not_found`.
+The system SHALL compute the race plan of one stored competition on request from the competition record, the body weight the nutrition ranges use (resolved metric, else the profile value) and the fuelling rules, without storing anything but the athlete's confirmed caffeine line (RP6), calling a provider or changing sync state. An unknown competition id SHALL answer 404 `competition_not_found`.
 
 #### Scenario: Plan of a stored competition
 - **WHEN** the athlete requests the race plan of a stored competition
@@ -101,3 +101,22 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/competition-overview.test.cjs` (race plan weather)
 - `tests/test_planning_race_plan.py` (weather part)
 - `tests/test_weather_competition_forecast.py` (statuses)
+
+### Requirement: RP6 Caffeine proposal and confirmed line
+The race plan SHALL propose caffeine from the current weight: 3 mg/kg 60 min before the start and, from an expected duration of 2 h, a late 1-2 mg/kg (1.5 proposed), rounded to 10 mg. It SHALL store a line only after the athlete confirms it in the app; the line is changeable, removable and undoable, and no entry above 6 mg/kg in total is stored (400).
+
+#### Scenario: Proposal
+- **WHEN** the weight is 70 kg and the race lasts 3:30 h
+- **THEN** the plan proposes 210 mg 60 min before the start and 110 mg (range 70-140 mg) 140 min after it, with the EFSA single-dose note as information; without a weight there is no proposal.
+
+#### Scenario: Confirmation
+- **WHEN** the athlete presses "Übernehmen", changes the amounts or removes the line
+- **THEN** the line is stored, changed or removed with a change-history entry and a receipt with undo; 430 mg at 70 kg is refused with 400, and the race readiness and the MCP `race` pack carry the confirmed line, flagged `above_limit` (never changed) when a lower weight now puts it above 6 mg/kg.
+
+Evidence:
+- `backend/planning/race_caffeine.py:propose`
+- `backend/planning/race_caffeine.py:RaceCaffeineService`
+- `public/plan-views.js:racePlanCaffeine`
+- `docs/performance-methods/m16-caffeine.md`
+- `tests/test_planning_race_plan.py` (proposal, limit, confirmation, undo, readiness)
+- `tests/competition-overview.test.cjs` (caffeine line)

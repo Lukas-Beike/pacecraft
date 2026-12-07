@@ -267,6 +267,94 @@ test("a performed long session reads its advice and its logged intake", async ()
   assert.match(section.children.map(textOf).join("|"), /Getrunken0,5 l\/h/);
 });
 
+test("race plan caffeine shows the proposal with the EFSA note, then the confirmed line", () => {
+  const proposal = { status: "ready", doses: [
+    { kind: "pre", mg: 210, minutes_from_start: -60, above_efsa_single_dose: true },
+    { kind: "late", mg: 110, minutes_from_start: 140, mg_range: [70, 140] },
+  ] };
+  const base = { source: "ISSN 2021 · Spriet 2014 · EFSA 2015", efsa_single_dose_mg: 200, proposal };
+  const reload = () => {};
+  const proposed = rendered.racePlanCaffeine({ ...base, confirmed: null }, { id: "a" }, reload);
+  const text = proposed.map(textOf).join("|");
+  assert.match(text, /Koffein/);
+  assert.match(text, /60 min vor dem Start · 210 mg/);
+  // The range stays in one piece: its spaces do not break.
+  assert.match(text, /140 min nach dem Start · 110 mg \(70⁠–⁠140 mg\)/);
+  assert.match(proposed[1].descendants().find((node) => node.tag === "label").className, /chip/);
+  assert.match(text, /Einzeldosen bis 200 mg gelten für gesunde Erwachsene als unbedenklich \(EFSA 2015\)/);
+  assert.match(text, /Übernehmen/);
+  assert.doesNotMatch(text, /Ändern|Entfernen/);
+  // The edit and remove actions are icon buttons with a name, the accepting buttons are push buttons.
+  const confirmed = rendered.racePlanCaffeine({ ...base, confirmed: { doses: [proposal.doses[0]] } }, { id: "a" }, reload);
+  const confirmedText = confirmed.map(textOf).join("|");
+  assert.match(confirmedText, /60 min vor dem Start\|?210 mg/);
+  assert.doesNotMatch(confirmedText, /Ändern|Entfernen|Übernehmen|EFSA 2015\)|140 min/);
+  const labels = confirmed.flatMap((node) => [node, ...(node.descendants?.() ?? [])]).filter((node) => node.tag === "button").map((node) => [node.className, node.attributes["aria-label"]]);
+  assert.deepEqual(plain(labels), [["message-action", "Koffein ändern"], ["message-action", "Koffein entfernen"]]);
+  assert.equal(proposed.flatMap((node) => node.descendants?.() ?? []).find((node) => node.tag === "button").className, "push-button");
+  assert.match(rendered.racePlanCaffeine({ ...base, proposal: { status: "no_weight" }, confirmed: null }, { id: "a" }, reload).map(textOf).join(""), /Körpergewicht fehlt/);
+  assert.equal(rendered.racePlanCaffeine(undefined, { id: "a" }, reload).length, 0);
+  assert.equal(rendered.racePlanCaffeineWhen(0), "Zum Start");
+  // A weight that dropped since the confirmation is flagged.
+  const flagged = rendered.racePlanCaffeine({ ...base, max_mg_per_kg: 6, confirmed: { doses: [proposal.doses[0]] }, confirmed_now: { above_limit: true, mg_per_kg: 6.2 } }, { id: "a" }, reload);
+  assert.match(flagged.map(textOf).join("|"), /Beim aktuellen Gewicht 6,2 mg\/kg, über 6 mg\/kg\./);
+});
+
+// Values built inside the vm context have another Array prototype; compare them as JSON.
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+function caffeineRun(plan) {
+  const sent = [];
+  const context = loadPublicScript("plan-views.js", {
+    AppFormat: require("../public/format.js"), document: fakeDocument(), URLSearchParams,
+    api: async (path, options) => { sent.push([path, JSON.parse(options.body)]); return { change: null }; },
+    isSessionEndedError: () => false, $: () => null,
+  });
+  const nodes = context.racePlanCaffeine(plan, { id: "a" }, () => {});
+  const all = nodes.flatMap((node) => [node, ...(node.descendants?.() ?? [])]);
+  return { sent, nodes, all, status: all.find((node) => node.tag === "output") };
+}
+
+test("the proposed late dose can be left out, one dose stays", async () => {
+  const proposal = { status: "ready", doses: [
+    { kind: "pre", mg: 210, minutes_from_start: -60 },
+    { kind: "late", mg: 110, minutes_from_start: 140, mg_range: [70, 140] },
+  ] };
+  const base = { source: "s", efsa_single_dose_mg: 200, proposal, confirmed: null };
+  const both = caffeineRun(base);
+  const checkboxes = both.all.filter((node) => node.type === "checkbox");
+  assert.deepEqual(plain(checkboxes.map((node) => node.checked)), [true, true]);
+  const apply = both.all.find((node) => node.tag === "button");
+  await apply.fire("click");
+  assert.deepEqual(plain(both.sent[0][1].doses.map((dose) => dose.kind)), ["pre", "late"]);
+  const late = caffeineRun(base);
+  late.all.filter((node) => node.type === "checkbox")[1].checked = false;
+  await late.all.find((node) => node.tag === "button").fire("click");
+  assert.deepEqual(plain(late.sent), [["/api/competitions/caffeine", { id: "a", doses: [{ kind: "pre", mg: 210, minutes_from_start: -60 }] }]]);
+  // With every dose unchecked, nothing can be taken over.
+  const none = caffeineRun(base);
+  const boxes = none.all.filter((node) => node.type === "checkbox");
+  for (const box of boxes) { box.checked = false; box.fire("change"); }
+  assert.equal(none.all.find((node) => node.tag === "button").disabled, true);
+});
+
+test("an emptied field leaves its dose out when a confirmed line is changed, one dose stays", async () => {
+  const doses = [{ kind: "pre", mg: 210, minutes_from_start: -60 }, { kind: "late", mg: 110, minutes_from_start: 140 }];
+  const run = caffeineRun({ source: "s", efsa_single_dose_mg: 200, proposal: { status: "ready", doses }, confirmed: { doses } });
+  const [edit] = run.all.filter((node) => node.tag === "button");
+  edit.fire("click");
+  const actions = run.nodes.find((node) => node.className === "planned-activity-actions");
+  const save = actions.children.find((node) => node.textContent === "Speichern");
+  const inputs = run.nodes.find((node) => node.className === "race-plan-rows").descendants().filter((node) => node.tag === "input");
+  inputs[1].value = "";
+  await save.fire("click");
+  assert.deepEqual(plain(run.sent), [["/api/competitions/caffeine", { id: "a", doses: [{ kind: "pre", mg: 210, minutes_from_start: -60 }] }]]);
+  inputs[0].value = " ";
+  await save.fire("click");
+  assert.equal(run.sent.length, 1);
+  assert.equal(run.status.textContent, "Mindestens eine Gabe bleibt.");
+});
+
 test("race plan weather shows the race-day forecast or names what is missing", () => {
   const ready = rendered.racePlanWeather({
     status: "ready", name: "Musterstadt", country: "Deutschland",

@@ -20,6 +20,7 @@ _ENTITY_NAMES = {
     "equipment": "Ausrüstung",
     "body_entry": "Körperwert",
     "first_threshold": "Erste Schwelle",
+    "race_caffeine": "Koffein",
 }
 _SUBJECT_FIELDS = ("name", "description")
 _DATE_FIELDS = ("date", "event_date", "meal_date", "checkin_date", "start_date")

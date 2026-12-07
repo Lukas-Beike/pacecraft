@@ -53,17 +53,16 @@ Overview, setup and operations: `README.md`.
 - A new database is created directly as SQLCipher when `APP_PASSWORD` is
   configured. Existing SQLCipher databases are upgraded in place through
   validated, data-preserving migrations; encryption must remain enabled.
-- Coach- or UI-created workouts are local library entries until the
-  athlete explicitly syncs them to Intervals.icu. Do not add
-  implicit remote workout writes. Exceptions after a Garmin refresh: the app
-  sends run and strength units of the next 14 days, bounded (athlete,
-  2026-12-01, #4456), and deletes its linked workouts whose day has passed
-  (athlete, 2026-11-11, #2185) or whose unit was deleted or archived, or lies
-  beyond those days (athlete, 2026-12-01, #4456). Named exception (athlete,
-  2026-11-17, #3403): saving, changing or removing an entered weight or body fat
-  writes, updates or deletes that day's Garmin entry; nothing else is written.
-  Named exception (athlete, 2026-11-18, #3559): saving, changing or removing an
-  entered weight also updates the Wahoo profile weight; nothing else is written to Wahoo.
+- Coach- or UI-created workouts stay local until the athlete explicitly syncs
+  them to Intervals.icu; no implicit remote workout writes. After a Garmin
+  refresh the app sends run and strength units of the next 14 days, bounded,
+  and deletes its linked workouts whose day passed (#2185), whose unit was
+  deleted or archived, or beyond those days (athlete, 2026-12-01, #4456).
+  Named exceptions: saving, changing or removing an entered weight or body fat
+  (2026-11-17, #3403), a diary meal (7-day backfill once), the check-in
+  illness (a tracked behaviour) or planned bedtime (athlete, 2026-12-07, #4802)
+  writes, updates or deletes the matching Garmin entry; a weight also updates
+  the Wahoo profile weight (2026-11-18, #3559). Nothing else is written there.
 - Adaptive replanning may update future local library entries only after its preview is
   explicitly approved (an `approved: true` call on a preview up to 30 minutes
   old approves it; athlete, 2026-12-07, #2342); it must not silently overwrite, delete, or

@@ -64,7 +64,7 @@ PRIVACY_DELETE_SCOPE = (
         ("competitions", "competition_sync_tombstones", "remote_links"),
     ),
     ("plans", "Trainingspläne", ("training_plans", "planning_state")),
-    ("checkins", "Tages-Check-ins", ("athlete_checkins",)),
+    ("checkins", "Tages-Check-ins", ("athlete_checkins", "remote_links")),
     ("feedback", "Aktivitätsfeedback", ("activity_feedback",)),
     (
         "nutrition",
@@ -74,6 +74,7 @@ PRIVACY_DELETE_SCOPE = (
             "nutrition_sync_dates",
             "nutrition_templates",
             "nutrition_products",
+            "remote_links",
         ),
     ),
     ("adaptive", "Adaptive Plananpassungen", ("plan_adjustments",)),
@@ -135,12 +136,16 @@ PRIVACY_DELETE_SCOPE = (
         ),
     ),
 )
-# remote_links is one table listed in three groups: each group reports (and the
+# remote_links is one table listed in five groups: each group reports (and the
 # deletion removes) the links of the entities it owns. Metric-export links point
 # at observations, so they belong to the provider data group.
 _REMOTE_LINK_KINDS_BY_CATEGORY = {
     "library": (RemoteEntityKind.LIBRARY_WORKOUT, RemoteEntityKind.PLANNED_UNIT),
     "competitions": (RemoteEntityKind.COMPETITION,),
+    # The diary entries' Garmin food-log links (#4802).
+    "nutrition": (RemoteEntityKind.NUTRITION_ENTRY,),
+    # The check-in days' Garmin illness log links (#4802).
+    "checkins": (RemoteEntityKind.LIFESTYLE_ILLNESS,),
     "provider_data": (RemoteEntityKind.OBSERVATION, RemoteEntityKind.BODY_COMPOSITION),
 }
 # Not a database table: files beside the database, reported next to the categories.

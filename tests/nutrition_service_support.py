@@ -21,6 +21,7 @@ def build_nutrition_services(
     activity_summaries: Any = None,
     references: Any = None,
     own_day_totals: Any = None,
+    on_change: Any = None,
 ) -> tuple[NutritionDiaryService, NutritionMealLibraryService]:
     food_database = food_database or FoodDatabaseService()
     product_repository = NutritionProductRepository()
@@ -45,5 +46,6 @@ def build_nutrition_services(
         activity_summaries=activity_summaries,
         references=references,
         own_day_totals=own_day_totals,
+        on_change=on_change,
     )
     return diary, meal_library

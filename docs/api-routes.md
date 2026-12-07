@@ -64,6 +64,8 @@ handler's docstring. Regenerate it with
 | GET | `/api/checkins` | Session | no | The stored check-in of one day, for the check-in form. |
 | POST | `/api/checkins` | Session + CSRF | after access | Enter or correct the daily check-in of one day. |
 | PUT | `/api/competitions` | Session + CSRF | before access | Create or update one local competition the athlete entered. |
+| PUT | `/api/competitions/caffeine` | Session + CSRF | before access | Confirm or change the caffeine line of one race plan. |
+| PUT | `/api/competitions/caffeine/remove` | Session + CSRF | before access | Remove the confirmed caffeine line of one race plan. |
 | PUT | `/api/competitions/remove` | Session + CSRF | before access | Delete one local competition. |
 | GET | `/api/competitions/{id}/race-plan` | Session | no | Race plan of one stored competition, computed from local data. |
 | POST | `/api/competitions/{id}/resolve` | Session + CSRF | after access | Keep the local competition or take the Intervals.icu one; nothing is sent. |
@@ -806,7 +808,8 @@ numbers `soreness`, `stress`, `motivation`, `session_rpe` (0 to 10) and
 `available_minutes` (0 to 1440), and the texts `day_form`, `illness`,
 `pain`, `availability_notes`, `notes`. An omitted field keeps its stored
 value; `clear_fields` lists the fields (scores, minutes and texts) to
-empty. Nothing is written remotely; planning reads illness and rest from
+empty. Only an illness reaches a provider: Garmin's lifestyle log, on a
+tracked illness behaviour (#4802); planning reads illness and rest from
 the check-in as before.
 
 Response: 200 `{"status": "ok", "stored_locally": true, "checkin",
@@ -845,6 +848,34 @@ Wettkampf-ID."; 404 "Wettkampf nicht gefunden.".
 
 The route exists only where the competition service is configured.
 
+### `PUT /api/competitions/caffeine`
+
+Request: JSON body `{"id": "<competition UUID>", "doses": [{"kind":
+"pre" | "late", "mg": integer, "minutes_from_start": integer}]}`, one or
+two doses (each kind once), minutes from the start (negative before it).
+The weight is the current resolved body weight; the doses together may
+not exceed 6 mg/kg of it. Nothing is written to a provider.
+
+Response: 200 `{"caffeine": {"doses", "weight_kg", "mg_per_kg",
+"confirmed_at"}, "change": object | null}`; `change` as for `PUT
+/api/competitions`.
+
+Errors: 400 "Koffein braucht eine oder zwei Gaben."; 400 "Eine
+Koffeingabe ist ungültig."; 400 "Jede Koffeingabe darf nur einmal
+vorkommen."; 400 "Koffein darf zusammen 6 mg/kg Körpergewicht nicht
+übersteigen." (`caffeine_above_limit`); 400 "Ohne Körpergewicht lässt
+sich Koffein nicht festlegen." (`no_weight`); 404 "Wettkampf nicht
+gefunden.".
+
+### `PUT /api/competitions/caffeine/remove`
+
+Request: JSON body `{"id": "<competition UUID>"}`.
+
+Response: 200 `{"caffeine": null, "change": object | null}`.
+
+Errors: 400 "Die Koffeindaten müssen als Objekt übergeben werden."; 404
+"Keine Koffeinplanung gespeichert.".
+
 ### `PUT /api/competitions/remove`
 
 Request: JSON body `{"id": "<competition UUID>", "confirmed": true}`.
@@ -874,8 +905,16 @@ Response: 200 with `ok` and `race_plan`: `competition_id`,
 `carbohydrates` (`source`, `during`, `before`, `weight`) and `weather`
 (`status` `ready` with the stored race-day `day`, `name`, `country` and
 `fetched_at`, or `no_location`, `not_in_horizon`, `pending`,
-`not_found` or `unavailable`). It changes no state and calls no
-provider: only the weather sync job fetches race-day forecasts.
+`not_found` or `unavailable`) and `caffeine` (`source`,
+`method_version`, `efsa_single_dose_mg`, `max_mg_per_kg`, `proposal`
+with `status` `ready`, `weight_kg`, `doses` (`kind` `pre` or `late`,
+`mg`, `minutes_from_start`, `above_efsa_single_dose`, for the late dose
+also `mg_range`) and `max_mg`, or `no_weight`; `confirmed`, the
+athlete's confirmed line or null; and `confirmed_now`, that line
+against today's weight: `weight_kg`, `mg_per_kg` and `above_limit`,
+true when it now exceeds 6 mg/kg, null without a line or weight). It
+changes no state and calls no provider: only the weather sync job
+fetches race-day forecasts.
 
 Errors: 404 `competition_not_found` "Dieser Wettkampf ist lokal nicht
 vorhanden." when the id is unknown.
@@ -1222,8 +1261,8 @@ until two later check-ins have none).
 Records illness in today's check-in like a
 check-in or Coach turn: other answers stay and an earlier illness text
 is kept, the new text joining it. Planning then pauses as for any
-reported illness, through the adaptive preview and its approval.
-Nothing is written remotely.
+reported illness, through the adaptive preview and its approval. The
+illness reaches Garmin's lifestyle log like any check-in's (#4802).
 
 Response: 200 `{"status": "ok", "checkin", "change"}`; `checkin` is
 today's stored check-in, `change` the undo reference (`null` when the
@@ -2614,7 +2653,8 @@ Response: 200 with `status`, `phase`, `progress` (0 to 100),
 (`active`, `running_operations`), `jobs` (the recent sync jobs) and
 `body_push`: `garmin` (`running` and `pending` ISO days, `outcomes` per
 day) and `wahoo` (`running`, `pending`, last `outcome`) of the body
-value pushes.
+value pushes, and `garmin_meals` (`running` and `pending` diary entry
+ids, `outcomes` per entry) of the diary meals' Garmin pushes (#4802).
 
 Errors: none beyond the common ones.
 

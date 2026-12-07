@@ -342,6 +342,15 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
         r"status|sent|removed|failed|retried|linked_days|pending_days"
         r"|unlinked_uploads"
     ),
+    # The diary meals mirrored to Garmin's food log, counts only (#4802).
+    "garmin_nutrition_push": re.compile(
+        r"status|sent|removed|failed|retried|linked_entries|pending_entries"
+        r"|backfill_done"
+    ),
+    # The check-in illness logged in Garmin's lifestyle log, counts only (#4802).
+    "garmin_illness_push": re.compile(
+        r"status|sent|cleared|not_tracked|failed|retried|logged_days|pending_days"
+    ),
     # Key paths of the sleep answers that match skin or temp, no values (#4017).
     "garmin_sleep_temperature_keys": re.compile(
         r"collectors\.(get_sleep_data|get_sleep_daily|stored)\.[A-Za-z0-9_.]+"

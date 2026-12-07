@@ -181,12 +181,15 @@ def build_public_state(
     def body_push_state() -> dict[str, Any]:
         """The running and pending Garmin body and Wahoo weight pushes (#4267)."""
         from backend.sync.garmin_body_push import push_state as garmin_push_state
+        from backend.sync.garmin_nutrition_push import push_state as meal_push_state
         from backend.sync.wahoo_weight_push import push_state as wahoo_push_state
 
         with ctx.database().reader() as db:
             return {
                 ProviderId.GARMIN.value: garmin_push_state(db, ctx.clock.now().date()),
                 ProviderId.WAHOO.value: wahoo_push_state(db),
+                # The diary meals' Garmin food-log pushes, by entry (#4802).
+                "garmin_meals": meal_push_state(db, ctx.clock.now().date()),
             }
 
     def sync_public_state_service() -> SyncPublicStateService:
@@ -356,6 +359,7 @@ def _race_plan_read(ctx: Any) -> Callable[[str], dict[str, Any] | None]:
         lambda competition: ctx.weather.competition_weather().for_competition(
             competition
         ),
+        lambda competition_id: ctx.planning.race_caffeine().confirmed(competition_id),
     )
 
 
@@ -557,6 +561,7 @@ def _athlete_write_routes(
             body_fat_service=lambda: athlete.body_fat_entries(body_changed),
             competition_service=ctx.planning.competition,
             threshold_change=athlete.threshold_change,
+            race_caffeine=ctx.planning.race_caffeine,
         ),
         AuthPostRoutes(session_auth_service, ctx.maintenance),
         FeedbackPostRoutes(

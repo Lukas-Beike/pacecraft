@@ -854,12 +854,6 @@
     },
     {
       "tool": "format",
-      "path": "backend/planning/race_plan.py",
-      "code": "format",
-      "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
-    },
-    {
-      "tool": "format",
       "path": "backend/sync/weather.py",
       "code": "format",
       "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
@@ -909,12 +903,6 @@
     {
       "tool": "format",
       "path": "tests/test_nutrition_fuelling.py",
-      "code": "format",
-      "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
-    },
-    {
-      "tool": "format",
-      "path": "tests/test_planning_race_plan.py",
       "code": "format",
       "message_sha256": "f87c4a0ecaf8e40a8d167170353b2aeb564e58f72247b4568c3db29c296f105f"
     },
@@ -1789,7 +1777,7 @@
     "percent_covered": 93.54855670645145
   },
   "instruction_words": {
-    "AGENTS.md": 1980,
+    "AGENTS.md": 1970,
     ".github/AGENTS.md": 286,
     "backend/AGENTS.md": 228,
     "e2e/AGENTS.md": 183,

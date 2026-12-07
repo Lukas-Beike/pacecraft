@@ -52,12 +52,12 @@ function nutritionTemplateCard(template) {
 }
 
 // After a change: the list and the diary read again, the receipt names what happened.
-async function nutritionTemplateChanged(message, change) {
+async function nutritionTemplateChanged(message, change, result) {
   // The line of the tab the change was made on, whatever tab shows when the reads end.
   const status = nutritionTemplateStatus();
   const reload = async () => { await loadNutritionTemplates(); resetEnergy(); await loadNutrition({ preserve: true }); };
   await reload().catch(() => {});
-  showNutritionReceipt(status, message, change, reload);
+  showNutritionReceipt(status, message, change, reload, result);
 }
 
 // One small dialog: a title, fields, and the buttons of the action; the dialog removes itself on close.
@@ -103,7 +103,7 @@ async function nutritionTemplateSend(ui, path, body, done, pressed = ui.form.que
     return;
   }
   ui.dialog.close();
-  await nutritionTemplateChanged(done, result.change);
+  await nutritionTemplateChanged(done, result.change, result);
 }
 
 function openNutritionTemplateLog(template) {
@@ -312,7 +312,7 @@ async function logNutritionAddedMeal(ui, row, log) {
     if (generation !== state.sessionGeneration) return;
     ui.dialog.close();
     if (result.outboxEntry) { nutritionTemplateStatus().textContent = `„${row.name}“ wartet, noch nicht gesendet.`; return; }
-    await nutritionTemplateChanged(`„${row.name}“ als ${label} erfasst.`, result.change);
+    await nutritionTemplateChanged(`„${row.name}“ als ${label} erfasst.`, result.change, result);
   } catch (error) {
     for (const button of buttons) button.disabled = false;
     setSaving(log, false);

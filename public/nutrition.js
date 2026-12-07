@@ -36,10 +36,12 @@ function nutritionNumber(value, unit = "") {
   return Number.isFinite(number) ? AppFormat.number(number, { digits: 1, minDigits: unit === "g" ? 1 : 0 }) : String(value);
 }
 
-// A diary write reports its text with "Rückgängig" while the change can still be undone.
-function showNutritionReceipt(status, message, change, afterUndo) {
+// A diary write reports its text with "Rückgängig" while the change can still be undone,
+// and a meal's Garmin food-log line like the weight's (#4802): sending, then saved or waiting.
+function showNutritionReceipt(status, message, change, afterUndo, result) {
   const text = h("span", null, `${message} `);
   status.replaceChildren(text);
+  appendMealGarminLine(status, result);
   if (!change?.id) return;
   const undo = h("button", { type: "button", className: "message-undo" }, "Rückgängig");
   undo.addEventListener("click", async () => {
@@ -56,13 +58,28 @@ function showNutritionReceipt(status, message, change, afterUndo) {
   status.append(undo);
 }
 
+// The save answer's Garmin state of one diary entry; a running push is followed by the sync poll.
+function appendMealGarminLine(status, result) {
+  const state = result?.remote_garmin ?? result?.entry?.remote_garmin;
+  const id = result?.deleted_id ?? result?.entry?.id;
+  const targets = bodyPushTargets(state);
+  if (!id || !Object.keys(targets).length) return;
+  const line = h("span", "body-push");
+  renderBodyPushLine(line, targets, "gespeichert");
+  status.append(line);
+  if (targets.garmin !== "running") return;
+  const since = Date.now();
+  bodyPushFollows.push({ day: id, meal: true, inline: true, targets, done: "gespeichert", line, since, until: since + BODY_PUSH_FOLLOW_MS });
+  scheduleSyncPoll(SYNC_POLL_ACTIVE_MS);
+}
+
 async function deleteNutritionEntry(item) {
   // Acts at once (athlete decision, #3934 G-03): "Rückgängig" in the receipt takes the question's place.
   const status = document.querySelector("#nutritionStatus");
   try {
     const result = await api("/api/nutrition/entry/delete", { method: "POST", body: JSON.stringify({ id: item.id }) });
     await loadNutrition({ preserve: true });
-    showNutritionReceipt(status, "Mahlzeit gelöscht.", result.change, () => loadNutrition({ preserve: true }));
+    showNutritionReceipt(status, "Mahlzeit gelöscht.", result.change, () => loadNutrition({ preserve: true }), result);
     return true;
   } catch (error) { status.textContent = `Mahlzeit konnte nicht gelöscht werden: ${error.message}`; return false; }
 }
@@ -75,7 +92,7 @@ async function markNutritionEstimate(item) {
   try {
     const result = await api("/api/nutrition/entry/estimate", { method: "POST", body: JSON.stringify({ id: item.id, estimate_uncertain: flag }) });
     await reload();
-    showNutritionReceipt(status, flag ? "Als geschätzt markiert." : "Markierung entfernt.", result.change, reload);
+    showNutritionReceipt(status, flag ? "Als geschätzt markiert." : "Markierung entfernt.", result.change, reload, result);
   } catch (error) { status.textContent = `Markierung konnte nicht gespeichert werden: ${error.message}`; }
 }
 
@@ -167,7 +184,7 @@ async function chooseNutritionSession(item, session) {
   try {
     const result = await api("/api/nutrition/entry/session", { method: "POST", body: JSON.stringify({ id: item.id, session_id: session.id }) });
     await loadNutrition({ preserve: true });
-    showNutritionReceipt(status, "Einheit zugeordnet.", result.change, () => loadNutrition({ preserve: true }));
+    showNutritionReceipt(status, "Einheit zugeordnet.", result.change, () => loadNutrition({ preserve: true }), result);
   } catch (error) { status.textContent = `Einheit konnte nicht zugeordnet werden: ${error.message}`; }
 }
 
@@ -1381,7 +1398,7 @@ async function addNutritionProductToMeal() {
     // The receipt comes with the write's answer; the list then reads the new use count (#3435)
     // without waiting for it: that read scans the whole diary (#4269).
     const reload = () => { void reloadNutritionProducts({ keepStatus: true }); };
-    showNutritionReceipt(document.querySelector("#nutritionProductStatus"), `„${use.product.name}“ ${mealId ? "zur Mahlzeit ergänzt" : "als " + mealLabel + " erfasst"}.`, result.change, reload);
+    showNutritionReceipt(document.querySelector("#nutritionProductStatus"), `„${use.product.name}“ ${mealId ? "zur Mahlzeit ergänzt" : "als " + mealLabel + " erfasst"}.`, result.change, reload, result);
     reload();
   } catch (error) {
     if (generation !== state.sessionGeneration) return;

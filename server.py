@@ -225,7 +225,7 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DB_PATH = DATA_DIR / "intervals-coach.db"
 LOG_PATH = DATA_DIR / "intervals-coach.log"
 APP_NAME = "Pacecraft"
-APP_VERSION = "2.2.75"
+APP_VERSION = "2.2.76"
 MAX_BODY_BYTES = 1_000_000
 
 
@@ -588,6 +588,10 @@ GARMIN_ASSEMBLY: GarminServices = build_garmin(
     ),
 )
 APP.garmin = GARMIN_ASSEMBLY
+# A check-in's illness reaches Garmin's lifestyle log (#4802).
+ATHLETE_DATA.checkin_hooks.append(
+    lambda db, day, push: GARMIN_ASSEMBLY.illness_push_service().changed(db, day, push)
+)
 
 
 SYNC_JOB_QUEUE = build_sync_job_queue(

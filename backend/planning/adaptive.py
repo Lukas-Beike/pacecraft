@@ -327,6 +327,7 @@ class AdaptiveReplanApplyService:
         now: Callable[[], str],
         calendar_conflict_service: Any | None = None,
         follow_plans: Callable[[Any, set[str]], None] = lambda _db, _ids: None,
+        checkins: CheckinService | None = None,
     ):
         self._follow_plans = follow_plans
         self._database_manager = database_manager
@@ -335,7 +336,11 @@ class AdaptiveReplanApplyService:
         self._today = today
         self._now = now
         self._calendar_conflict_service = calendar_conflict_service
-        self._checkins = CheckinService(database_manager, CheckinRepository(now), today)
+        # The app's check-in service, so an illness the pause fills in reaches the
+        # Garmin lifestyle log like any check-in (#4802).
+        self._checkins = checkins or CheckinService(
+            database_manager, CheckinRepository(now), today
+        )
 
     def apply(self, adjustment_id: Any) -> dict[str, Any]:
         try:
