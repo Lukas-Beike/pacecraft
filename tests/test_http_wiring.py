@@ -119,6 +119,7 @@ class PublicStateWiringTests(unittest.TestCase):
         ctx = SimpleNamespace(
             coach_read_tools=SimpleNamespace(read_service=lambda: reads),
             clock=SimpleNamespace(now=lambda: datetime(2026, 9, 9, 12, tzinfo=UTC)),
+            briefing_counts=SimpleNamespace(record=lambda _briefing: None),
         )
         with (
             patch.object(wiring, "_race_plan_read", return_value=lambda _id: None),
