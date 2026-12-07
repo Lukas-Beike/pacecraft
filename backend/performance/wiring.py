@@ -234,6 +234,9 @@ class AthleteDataServices:
     activity_feedback: Callable[[], ActivityFeedbackService]
     session_corrections: Callable[[], SessionCorrectionService]
     checkin: Callable[[], CheckinService]
+    # Told each check-in day change in its transaction (db, ISO day, push); the
+    # composition root adds the Garmin illness log (#4802).
+    checkin_hooks: list[Callable[[Any, str, bool], None]]
     first_threshold: Callable[[], FirstThresholdService]
     # The local LT2 estimates read the session curves of the performance services.
     second_threshold: Callable[
@@ -296,6 +299,13 @@ def build_athlete_data(
     """
     profiles = ProfileRepository(key_values)
     checkins = CheckinRepository(utc_now)
+    # Told each check-in day change in its transaction; the composition root adds
+    # the Garmin illness log once the context exists (#4802).
+    checkin_hooks: list[Callable[[Any, str, bool], None]] = []
+
+    def checkin_changed(db: Any, day: str, push: bool) -> None:
+        for hook in checkin_hooks:
+            hook(db, day, push)
 
     def activity_summaries() -> tuple[ActivitySummary, ...]:
         with database_manager().reader() as db:
@@ -457,12 +467,19 @@ def build_athlete_data(
         session_corrections=lambda: SessionCorrectionService(
             database_manager(), utc_now, event_buffer, on_change=load_inputs_changed
         ),
-        checkin=lambda: CheckinService(database_manager(), checkins, local_date),
+        checkin=lambda: CheckinService(
+            database_manager(),
+            checkins,
+            local_date,
+            # The Garmin lifestyle log follows the day's illness (#4802).
+            on_change=checkin_changed,
+        ),
         first_threshold=first_threshold,
         second_threshold=second_threshold,
         threshold_estimates=threshold_estimates,
         profile=profile,
         profile_for=profile_for,
+        checkin_hooks=checkin_hooks,
         first_thresholds=first_thresholds,
         threshold_change=threshold_change,
         skinfolds=lambda on_change=None: SkinfoldService(

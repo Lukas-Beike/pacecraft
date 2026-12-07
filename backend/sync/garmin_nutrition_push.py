@@ -352,12 +352,9 @@ class GarminNutritionPushService:
             ids = self._pending_ids()
             if len(ids) < RETRY_BATCH:
                 ids += self._backfill_ids(RETRY_BATCH - len(ids))
-            tried = 0
-            for entry_id in ids:
-                tried += 1
-                if self.push(entry_id, retry=True) == PENDING and self._paused():
-                    break
-            return tried
+            return retry_each(
+                ids, lambda item: self.push(item, retry=True), self._paused
+            )
         except Exception as error:  # noqa: BLE001 - must not fail the refresh job
             _LOGGER.warning(
                 "Garmin nutrition retry stopped",
@@ -485,7 +482,7 @@ class GarminNutritionPushService:
                     meal_time=wanted.time,
                 )
             except Exception as error:
-                if _refused(error):
+                if refused_write(error):
                     known.sending = None  # nothing landed: the next try sends it
                 raise
             found = _log_id(response) or _find(sdk, wanted, taken)
@@ -503,31 +500,10 @@ class GarminNutritionPushService:
             }
 
     def _paused(self) -> bool:
-        limited = self._sync_state.last_rate_limit()
-        if limited is not None:
-            if limited.tzinfo is None:
-                limited = limited.replace(tzinfo=UTC)
-            if self._now() - limited < timedelta(
-                seconds=GARMIN_CAPABILITY_PAUSE_SECONDS
-            ):
-                return True
-        return not self._sync_state.capability_allowed(CAPABILITY_SOURCE)
+        return write_paused(self._sync_state, self._now(), CAPABILITY_SOURCE)
 
     def _record(self, error: BaseException | None) -> None:
-        try:
-            if error is None:
-                self._sync_state.record_capability_success(CAPABILITY_SOURCE)
-            else:
-                self._sync_state.record_capability_failure(CAPABILITY_SOURCE, error)
-                _LOGGER.warning(
-                    "Garmin nutrition push failed",
-                    extra={"event": "garmin_nutrition_push_failed", "context": {"error_type": type(error).__name__}},
-                )  # fmt: skip
-        except Exception:  # noqa: BLE001 - keep the outcome
-            _LOGGER.warning(
-                "Garmin nutrition push state not recorded",
-                extra={"event": "garmin_nutrition_push_state_failed"},
-            )
+        record_write(self._sync_state, CAPABILITY_SOURCE, error, "nutrition")
 
     def _mark_pending(self, entry_id: str, *, linked_only: bool = False) -> bool:
         with self._database_manager.reader() as db:
@@ -597,7 +573,52 @@ def _meal_id(meals: Any, wanted: QuickAdd) -> int:
     return int(rows[0]["mealId"])
 
 
-def _refused(error: BaseException) -> bool:
+def write_paused(sync_state: Any, now: datetime, source: str) -> bool:
+    """Whether a #4802 write waits: Garmin's rate-limit pause holds, or its
+    capability is paused after repeated failures."""
+    limited = sync_state.last_rate_limit()
+    if limited is not None:
+        if limited.tzinfo is None:
+            limited = limited.replace(tzinfo=UTC)
+        if now - limited < timedelta(seconds=GARMIN_CAPABILITY_PAUSE_SECONDS):
+            return True
+    return not sync_state.capability_allowed(source)
+
+
+def record_write(
+    sync_state: Any, source: str, error: BaseException | None, name: str
+) -> None:
+    """Record a #4802 write's success or failure; never its text."""
+    try:
+        if error is None:
+            sync_state.record_capability_success(source)
+            return
+        sync_state.record_capability_failure(source, error)
+        _LOGGER.warning(
+            f"Garmin {name} push failed",
+            extra={"event": f"garmin_{name}_push_failed", "context": {"error_type": type(error).__name__}},
+        )  # fmt: skip
+    except Exception:  # noqa: BLE001 - keep the outcome
+        _LOGGER.warning(
+            f"Garmin {name} push state not recorded",
+            extra={"event": f"garmin_{name}_push_state_failed"},
+        )
+
+
+def retry_each(
+    items: list[str], push: Callable[[str], str], paused: Callable[[], bool]
+) -> int:
+    """Retry the items in order; stop once Garmin answered with a rate limit.
+    Returns how many were tried."""
+    tried = 0
+    for item in items:
+        tried += 1
+        if push(item) == PENDING and paused():
+            break
+    return tried
+
+
+def refused_write(error: BaseException) -> bool:
     """Whether Garmin surely did not apply a write: a 4xx answer, as the library
     itself tells a refusal from a write that may have landed, except a 408
     timeout, which may still be applied."""

@@ -282,10 +282,19 @@ class CheckinService:
         manager: Any,
         repository: CheckinRepository,
         today: Callable[[], date],
+        on_change: Callable[[Any, str, bool], None] | None = None,
     ):
         self._manager = manager
         self._repository = repository
         self._today = today
+        # Told each day's change inside its transaction, and whether to push it
+        # once committed (an undo waits for the next refresh): the Garmin
+        # lifestyle log's illness (#4802).
+        self._on_change = on_change
+
+    def reports_illness(self, db: Any, day: str) -> bool:
+        """Whether the stored check-in of ``day`` reports an illness (#4802)."""
+        return reports_complaint((self._repository.get(db, day) or {}).get("illness"))
 
     def list(self, limit: int = 30) -> list[dict[str, Any]]:
         bounded_limit = max(1, min(int(limit), 365))
@@ -355,6 +364,8 @@ class CheckinService:
             # An empty list removes the day's symptoms.
             self._set_kv(db, SYMPTOMS_KEY + day, checkin["symptoms"] or None)
         after = self._stored(db, day)
+        if self._on_change is not None:
+            self._on_change(db, day, True)
         record = change_history.record_change(
             db, ENTITY_TYPE, day, "update" if before else "create", before, after
         )
@@ -482,7 +493,20 @@ class CheckinService:
         current: dict[str, Any] | None,
         target: dict[str, Any] | None,
     ) -> dict[str, Any] | None:
-        """Put one day back as recorded, including cleared fields and tags."""
+        """Put one day back as recorded, including cleared fields and tags; the
+        Garmin illness log follows with the next refresh (#4802)."""
+        restored = self._restore(db, entity_id, current, target)
+        if self._on_change is not None:
+            self._on_change(db, entity_id, False)
+        return restored
+
+    def _restore(
+        self,
+        db: Any,
+        entity_id: str,
+        current: dict[str, Any] | None,
+        target: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
         if target is None:
             # Undo of a first check-in: the day had no row, status or tags.
             self._repository.delete(db, entity_id)

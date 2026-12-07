@@ -167,6 +167,7 @@ def build_planning_data(ctx: AppContext) -> PlanningDataServices:
             runtime_clock.utc_now,
             ctx.planning_workflows.calendar_conflict_service(),
             lambda db, plan_ids: training_plan().update_bounds(db, plan_ids),
+            checkins=ctx.athlete.checkin(),
         )
 
     def race_caffeine() -> RaceCaffeineService:
