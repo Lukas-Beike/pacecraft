@@ -1295,6 +1295,13 @@ test("a followed body push ends with its outcome, never on an older status, and 
   set(sent);
   fns.followBodyPush({ garmin_meals: { running: [], outcomes: { "entry-2": "sent" }, pending: [] } }, 1000);
   assert.equal(sent.line.text, "✓ In Garmin gespeichert");
+  // A meal's line a later receipt replaced ends without a toast.
+  const replaced = { ...follow({ garmin: "running" }), day: "entry-3", meal: true, inline: true };
+  replaced.line.isConnected = false;
+  set(replaced);
+  const before = toasts.length;
+  assert.equal(fns.followBodyPush({ garmin_meals: { running: [], outcomes: { "entry-3": "sent" }, pending: [] } }, 1000), false);
+  assert.equal(toasts.length, before);
 });
 
 const FIT_FUNCTIONS = ["ANALYSIS_PERIODS", "analysisPeriod", "verlaufPeriod", "verlaufHead", "FIT_SOURCE_NAMES", "FIT_COLORS", "deficitDay", "energyKcalRange", "energyKcalSpan", "energyFitSources", "energyFitSigned", "energyFitSpan", "energyFitVerdict", "energyFitDomain", "energyFitMark", "energyFitLane", "energyFitAxis", "energyFitOwnRow", "energyFitLabel", "energyFitSourceRow", "energyFitLegend", "energyFitNoteText", "energyFitScale"];

@@ -189,7 +189,7 @@ def build_public_state(
                 ProviderId.GARMIN.value: garmin_push_state(db, ctx.clock.now().date()),
                 ProviderId.WAHOO.value: wahoo_push_state(db),
                 # The diary meals' Garmin food-log pushes, by entry (#4802).
-                "garmin_meals": meal_push_state(db),
+                "garmin_meals": meal_push_state(db, ctx.clock.now().date()),
             }
 
     def sync_public_state_service() -> SyncPublicStateService:

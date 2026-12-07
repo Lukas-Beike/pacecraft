@@ -42,7 +42,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
 
 from backend.canonical.vocabulary import (
@@ -122,16 +122,23 @@ def _finish(entry_id: str, outcome: str) -> None:
             del _OUTCOMES[next(iter(_OUTCOMES))]
 
 
-def push_state(db: Any) -> dict[str, Any]:
+def push_state(db: Any, today: date) -> dict[str, Any]:
     """The entries whose save push runs now, how each one's last push ended, and
-    the entries still pending; after a restart only the pending ones remain."""
+    the entries still retried (removed ones and those of the last ``RETRY_DAYS``);
+    after a restart only the pending ones remain."""
     with _RUNNING_LOCK:
         running = sorted(+_RUNNING)
         outcomes = dict(_OUTCOMES)
+    oldest = (today - timedelta(days=RETRY_DAYS)).isoformat()
+    entries = NutritionRepository(lambda: "")
     pending = sorted(
         link.local_id
         for link in RemoteLinkRepository().list_for_provider(db, GARMIN, KIND)
         if link.sync_state is RemoteLinkState.PENDING
+        and (
+            (entry := entries.get(db, link.local_id)) is None
+            or str(entry["meal_date"]) >= oldest
+        )
     )
     return {"running": running, "outcomes": outcomes, "pending": pending}
 
@@ -280,7 +287,13 @@ class GarminNutritionPushService:
         if not push:
             return PENDING
         self._database_manager.after_commit(lambda: self._start_push(entry_id))
-        return RUNNING
+        # A meal Garmin never gets and never had shows no line (review).
+        nothing = known.remote_id is None and not known.sending
+        return (
+            None
+            if nothing and quick_add(self._entries.get(db, entry_id)) is None
+            else RUNNING
+        )
 
     def _start_push(self, entry_id: str) -> None:
         with _RUNNING_LOCK:

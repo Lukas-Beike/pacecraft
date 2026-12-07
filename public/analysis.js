@@ -2281,6 +2281,8 @@ function followBodyPush(pushes, requestedAt = Date.now()) {
     settleBodyPush(follow, pushes);
     if (Object.values(follow.targets).includes("running")) return true;
     const failed = bodyPushFailed(follow.targets);
+    // A meal's line replaced by a later receipt (an undo) ends silently.
+    if (!shown && follow.inline) return false;
     if (!shown) toast(bodyPushText(follow.targets, follow.done), failed);
     else {
       renderBodyPushLine(follow.line, follow.targets, follow.done);

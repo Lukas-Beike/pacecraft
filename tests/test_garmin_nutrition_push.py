@@ -168,14 +168,24 @@ class GarminNutritionPushTests(unittest.TestCase):
         # push ended (#4802); a removal's receipt too.
         self.assertEqual(entry["remote_garmin"], "running")
         with self.manager.reader() as db:
-            state = push_state(db)
+            state = push_state(db, NOW.date())
         self.assertEqual(state["outcomes"][entry["id"]], "sent")
         self.assertNotIn(entry["id"], state["running"])
         removed = self.diary.delete_meal(entry["id"])
         self.assertEqual(removed["remote_garmin"], "running")
+        # A meal Garmin never gets shows no line (review).
+        water = self.log(
+            description="Wasser", kcal=0, carbs_g=None, protein_g=None, fat_g=None
+        )
+        self.assertNotIn("remote_garmin", water)
         # Without a Garmin login a receipt names nothing.
         self.login = False
         self.assertNotIn("remote_garmin", self.log(description="Brot"))
+        # A pending meal older than the retry window is no longer listed.
+        self.ready, self.login = False, True
+        old = self.log(meal_date="2026-09-01", description="Alt")
+        with self.manager.reader() as db:
+            self.assertNotIn(old["id"], push_state(db, NOW.date())["pending"])
 
     def test_a_change_replaces_the_log_and_a_removal_deletes_it(self):
         entry = self.log()
