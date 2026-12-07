@@ -53,7 +53,6 @@ from backend.http_api.bootstrap_state import (
 from backend.http_api.export_streams import ExportStreamTransport
 from backend.http_api.readiness import ReadinessService
 from backend.http_api.response_transport import STREAM_CHUNK_BYTES
-from backend.providers import openai_requests
 from backend.runtime import clock as runtime_clock
 from backend.runtime import maintenance as runtime_maintenance
 from backend.sync import queue as sync_queue
@@ -178,8 +177,7 @@ class ServerDatabaseTests(ServerTestCase):
             self.assertEqual(database_table_names(db), set(CURRENT_DATABASE_SCHEMA))
             self.assertEqual(database_index_names(db), CURRENT_DATABASE_INDEXES)
 
-    def test_provider_state_service_is_recreated_with_database_manager(self):
-        first = server.provider_state_service()
+    def test_provider_services_are_recreated_with_database_manager(self):
         first_http_client = server.PROVIDER_TRANSPORT.json_http_client()
         self.assertIs(server.PROVIDER_TRANSPORT.json_http_client(), first_http_client)
         first_refresh_tracker = server.PROVIDER_SYNC.refresh_tracker()
@@ -189,26 +187,15 @@ class ServerDatabaseTests(ServerTestCase):
         self.assertIs(server.morning_body_battery_service(), first_morning_service)
         server.database_manager.reset()
 
-        second = server.provider_state_service()
-        second_http_client = server.PROVIDER_TRANSPORT.json_http_client()
         second_refresh_tracker = server.PROVIDER_SYNC.refresh_tracker()
         second_weather_service = server.WEATHER.service()
         second_morning_service = server.morning_body_battery_service()
 
-        self.assertIsNot(second, first)
-        self.assertIsNot(second_http_client, first_http_client)
         self.assertIsNot(second_refresh_tracker, first_refresh_tracker)
         self.assertIsNot(second_weather_service, first_weather_service)
         self.assertIsNot(second_morning_service, first_morning_service)
-        self.assertIs(second_http_client.provider_error_details.cache_key(), second)
-        second.record_status(
-            "openai",
-            state="ok",
-            reason="ok",
-            message="OpenAI ist verfügbar.",
-            http_status=200,
-        )
-        self.assertEqual(second.summary("openai")["status"]["state"], "ok")
+        # The shared transport holds no database state and outlives the manager.
+        self.assertIs(server.PROVIDER_TRANSPORT.json_http_client(), first_http_client)
 
     def test_initialise_database_rejects_a_non_current_schema_without_modifying_it(
         self,
@@ -507,8 +494,6 @@ class ServerDatabaseTests(ServerTestCase):
                 config=SimpleNamespace(
                     garmin_tokenstore=str(Path("missing-garmin-tokenstore")),
                     intervals_api_key="",
-                    openai_api_key="",
-                    anthropic_api_key="",
                     calendar_ical_url="",
                     wahoo_configured=False,
                 ),
@@ -1073,19 +1058,18 @@ class ServerDatabaseTests(ServerTestCase):
             handler.log_client_disconnect.assert_called_once()
             self.assertFalse(path.exists())
 
-    def test_privacy_delete_reports_remote_attempt_and_failure(self):
+    def test_privacy_delete_leaves_a_stored_openai_conversation_at_the_provider(self):
+        # The athlete decided the remote copy stays; no request is made (#4404).
         server.key_value_service().set("openai_conversation_id", "conv-test")
-        with patch.object(
-            openai_requests.OpenAIResponsesClient,
-            "delete_conversation",
-            side_effect=AppError(503, "upstream"),
-        ):
-            result = server.PRIVACY.delete_service().delete(
-                privacy_module.PRIVACY_DELETE_CONFIRMATION_TEXT
-            )
-        self.assertTrue(result["remote_delete_attempted"])
-        self.assertFalse(result["remote_conversation_deleted"])
+        preview = server.PRIVACY.delete_service().preview()
+        self.assertNotIn("openai_conversation", preview)
+        self.assertTrue(any("OpenAI" in line for line in preview["remote_untouched"]))
+        result = server.PRIVACY.delete_service().delete(
+            privacy_module.PRIVACY_DELETE_CONFIRMATION_TEXT
+        )
         self.assertTrue(result["local_data_deleted"])
+        self.assertNotIn("remote_delete_attempted", result)
+        self.assertNotIn("remote_conversation_deleted", result)
         self.assertIn("remote_untouched", result)
 
     def test_privacy_delete_preview_covers_every_durable_table_and_reports_counts(self):
@@ -1109,14 +1093,9 @@ class ServerDatabaseTests(ServerTestCase):
         )
         self.assertEqual(preview["confirmation_text"], "LOKALE DATEN LÖSCHEN")
         self.assertTrue(preview["remote_untouched"])
-        with patch.object(
-            openai_requests.OpenAIResponsesClient,
-            "delete_conversation",
-            return_value=True,
-        ):
-            result = server.PRIVACY.delete_service().delete(
-                privacy_module.PRIVACY_DELETE_CONFIRMATION_TEXT
-            )
+        result = server.PRIVACY.delete_service().delete(
+            privacy_module.PRIVACY_DELETE_CONFIRMATION_TEXT
+        )
         self.assertTrue(result["local_data_deleted"])
         self.assertEqual(
             set(result["deleted_categories"]),
@@ -1526,14 +1505,9 @@ class ServerDatabaseTests(ServerTestCase):
     def test_privacy_delete_removes_change_history(self):
         server.ATHLETE_DATA.profile().save({"name": "Ada"})
         self.assertTrue(server.HISTORY.change_history_service().list())
-        with patch.object(
-            openai_requests.OpenAIResponsesClient,
-            "delete_conversation",
-            return_value=True,
-        ):
-            server.PRIVACY.delete_service().delete(
-                privacy_module.PRIVACY_DELETE_CONFIRMATION_TEXT
-            )
+        server.PRIVACY.delete_service().delete(
+            privacy_module.PRIVACY_DELETE_CONFIRMATION_TEXT
+        )
         self.assertEqual(server.HISTORY.change_history_service().list(), [])
 
 

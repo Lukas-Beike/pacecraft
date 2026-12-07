@@ -63,9 +63,6 @@ def strength(name: str = "Strength") -> dict[str, Any]:
 def config() -> Config:
     return Config(
         port=8090,
-        openai_api_key="",
-        openai_base_url="",
-        openai_model="",
         intervals_api_key="fake-key",
         intervals_athlete_id="0",
         garmin_email="",
@@ -357,8 +354,6 @@ class LibrarySyncThroughFakePortTests(_LibraryDatabase):
         )
 
 
-
-
 class LibraryReadsResolveThroughRemoteLinksTests(_LibraryDatabase):
     def test_preview_prefers_the_link_and_uses_the_slot_only_without_one(self) -> None:
         self.add_entry("lib-linked", external_id="slot-id", link=True)
@@ -422,8 +417,6 @@ class LibraryReadsResolveThroughRemoteLinksTests(_LibraryDatabase):
             )._mark_missing_remote_library_workouts(db, set(), NOW)
 
         self.assertEqual(self.row("lib-linked-only")["sync_state"], "remote_missing")
-
-
 
 
 class IntervalsLibraryAdapterParityTests(unittest.TestCase):

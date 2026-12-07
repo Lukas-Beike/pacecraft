@@ -148,8 +148,6 @@ class GarminReadFixture(CanonicalReadFixture):
         selector = make_selector(self)
         config = make_config(
             **{
-                "openai_base_url": "",
-                "openai_model": "",
                 "intervals_athlete_id": "",
                 "garmin_password": "synthetic-garmin-password",
                 "garmin_tokenstore": "synthetic-tokenstore",

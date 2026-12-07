@@ -360,7 +360,6 @@ async function deletePrivacyData() {
     const categories = (preview.categories || []).map((category) => `${category.label}: ${category.records || 0}`).join("\n");
     const scope = `Unwiderruflich lokal gelöscht werden:\n${categories}\n\n` +
       `${(preview.remote_untouched || []).join("\n")}\n\n` +
-      `${preview.openai_conversation || "Eine vorhandene OpenAI-Konversation wird separat behandelt."}\n\n` +
       "Erstelle bei Bedarf vorher ein verschlüsseltes Backup oder einen Export. Dieser Schritt kann nicht rückgängig gemacht werden.";
     // The backend preview is the single source of the required text; fail closed without it.
     if (!preview.confirmation_text) throw new Error("Die Löschbestätigung ist derzeit nicht verfügbar.");
@@ -377,7 +376,6 @@ async function deletePrivacyData() {
     const notice = $("#privacyDeleteNotice");
     if (notice) {
       const problems = [];
-      if (result.remote_delete_attempted && !result.remote_conversation_deleted) problems.push("die OpenAI-Konversation konnte remote nicht bestätigt gelöscht werden");
       if (result.wahoo_revoke_attempted && !result.wahoo_revoked) problems.push("der Wahoo-Zugriff konnte bei Wahoo nicht widerrufen werden (in den Wahoo-Kontoeinstellungen entfernen)");
       notice.hidden = !problems.length;
       notice.textContent = problems.length

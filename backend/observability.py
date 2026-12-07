@@ -48,54 +48,10 @@ REDACTED_URL_QUERY_KEYS = frozenset(
     }
 )
 URL_VALUE_RE = re.compile(r"(?i)https?://[^\s<>\"'`]+")
-OPENAI_RESPONSE_ERROR_CODES = frozenset(
-    {
-        "server_error",
-        "rate_limit_exceeded",
-        "model_not_found",
-        "unsupported_parameter",
-        "context_length_exceeded",
-        "credit_balance_exhausted",
-        "insufficient_quota",
-        "billing_hard_limit_reached",
-        "organization_spend_limit_exceeded",
-        "project_spend_limit_exceeded",
-        "organization_usage_limit_exceeded",
-        "invalid_api_key",
-        "invalid_organization",
-        "permission_denied",
-        "conversation_locked",
-        "conversation_lock_timeout",
-        "concurrent_request",
-        "conversation_not_found",
-        "invalid_conversation",
-        "conversation_state_invalid",
-        "invalid_function_call_output",
-        "invalid_prompt",
-        "data_residency_mismatch",
-        "bio_policy",
-        "misalignment_policy_violation",
-        "vector_store_timeout",
-        "invalid_image",
-        "invalid_image_format",
-        "invalid_base64_image",
-        "invalid_image_url",
-        "image_too_large",
-        "image_too_small",
-        "image_parse_error",
-        "image_content_policy_violation",
-        "invalid_image_mode",
-        "image_file_too_large",
-        "unsupported_image_media_type",
-        "empty_image_file",
-        "failed_to_download_image",
-        "image_file_not_found",
-    }
-)
 
 DIAGNOSTIC_CAPTURE_MAX_ENTRIES = 10000
 # Each flush writes the whole list, so the total bounds the write size. Request
-# bodies of non-OpenAI services are stored as shapes, which keeps entries small.
+# bodies are stored as shapes, which keeps entries small.
 DIAGNOSTIC_CAPTURE_MAX_BYTES = 2 * 1024 * 1024
 DIAGNOSTIC_CAPTURE_MAX_ENTRY_BYTES = 512 * 1024
 DIAGNOSTIC_CAPTURE_MAX_AGE_DAYS = 7
@@ -167,8 +123,6 @@ def config_secret_values(config: Any) -> tuple[str, ...]:
     return tuple(
         str(getattr(config, name, "") or "")
         for name in (
-            "openai_api_key",
-            "anthropic_api_key",
             "transcription_api_key",
             "intervals_api_key",
             "garmin_email",
@@ -494,8 +448,6 @@ class Redactor:
 
 def _encoded_diagnostic_secrets(config: Config) -> tuple[str, ...]:
     attributes = (
-        "openai_api_key",
-        "anthropic_api_key",
         "transcription_api_key",
         "intervals_api_key",
         "garmin_email",
@@ -986,12 +938,6 @@ def diagnostic_capture_response(value: Any) -> dict[str, Any]:
 
 
 _SAFE_CODE_RE = re.compile(r"[a-z_]{1,80}")
-_SAFE_TYPE_RE = re.compile(r"[a-z0-9_.\[\]-]{1,160}")
-_SAFE_TYPE_FIELDS = (
-    "provider_error_type",
-    "provider_response_status",
-    "provider_incomplete_reason",
-)
 
 
 def _safe_code_attribute(exc: BaseException, name: str) -> str | None:
@@ -1009,13 +955,6 @@ def safe_diagnostic_error(exc: BaseException) -> dict[str, Any]:
         code = _safe_code_attribute(exc, name)
         if code:
             result[name] = code
-    provider_code = getattr(exc, "provider_error_code", None)
-    if isinstance(provider_code, str) and provider_code in OPENAI_RESPONSE_ERROR_CODES:
-        result["provider_error_code"] = provider_code
-    for name in _SAFE_TYPE_FIELDS:
-        value = getattr(exc, name, None)
-        if isinstance(value, str) and _SAFE_TYPE_RE.fullmatch(value):
-            result[name] = value
     return result
 
 

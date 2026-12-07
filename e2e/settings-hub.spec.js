@@ -106,7 +106,7 @@ test("@responsive an open card holds only its own provider's status, access, set
   for (const selector of ["#garminSourceLines", "#freshness-garmin", "#garmin-connection-status", "#cred-garmin_personal_api_key", "#cred-garmin_personal_api_key_expires", "#garmin-metric-export", "#garminSyncButton", "[data-check-button='garmin']"]) {
     await expect(garmin.locator(selector)).toHaveCount(1);
   }
-  await expect(garmin.locator("[id*='openai'], [id*='anthropic'], [id*='wahoo'], [id*='intervals_'], [id*='yazio']")).toHaveCount(0);
+  await expect(garmin.locator("[id*='wahoo'], [id*='intervals_'], [id*='yazio']")).toHaveCount(0);
   await expect(page.locator("#connection-wahoo .connection-card-body")).toBeHidden();
   await expect(page.locator("#connection-weather a[href='https://open-meteo.com/']")).toHaveText("Open-Meteo.com");
   await expandConnections(page, ["wahoo"]);

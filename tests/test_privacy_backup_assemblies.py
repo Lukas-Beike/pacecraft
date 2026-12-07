@@ -37,7 +37,6 @@ class PrivacyBuilderTests(unittest.TestCase):
             "competition_service": Mock(return_value=active["competition"]),
             "adaptive_preview_service": Mock(return_value=active["preview"]),
             "planning_revision_service": Mock(name="planning_revision"),
-            "openai_client": Mock(return_value=Mock(name="openai")),
             "local_now": Mock(name="local_now"),
             "diagnostics_suspended": MagicMock(name="diagnostics_suspended"),
             "refresh_credentials": Mock(name="refresh_credentials"),
@@ -70,7 +69,6 @@ class PrivacyBuilderTests(unittest.TestCase):
             "profile_service",
             "competition_service",
             "adaptive_preview_service",
-            "openai_client",
             "local_now",
             "diagnostics_suspended",
             "refresh_credentials",
@@ -128,7 +126,6 @@ class PrivacyBuilderTests(unittest.TestCase):
             dependencies.planning_revision_service,
             arguments["planning_revision_service"],
         )
-        self.assertIs(dependencies.openai_client, arguments["openai_client"]())
         self.assertIs(dependencies.logger, logging.getLogger("intervals_coach"))
         self.assertIs(
             dependencies.diagnostics_suspended, arguments["diagnostics_suspended"]

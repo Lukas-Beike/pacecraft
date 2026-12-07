@@ -15,21 +15,18 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import logging
 from collections.abc import Callable, Mapping
 from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
 from backend.canonical.vocabulary import ProviderId
-from backend.config import Config, validated_base_url
+from backend.config import Config
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
 from backend.providers import calendar as calendar_provider
 from backend.providers.garmin_capability import clear_capability_state
-
-_LOGGER = logging.getLogger("intervals_coach")
 
 PROVIDER_CREDENTIALS_KEY = "provider_credentials"
 GARMIN_TOKENS_KEY = "garmin_oauth_tokens"
@@ -70,8 +67,6 @@ PERSONAL_KEY_EXPIRES_FIELD = "garmin_personal_api_key_expires"
 # Secret values: never returned, only their source and presence.
 SECRET_FIELDS = frozenset(
     {
-        "openai_api_key",
-        "anthropic_api_key",
         "intervals_api_key",
         "garmin_personal_api_key",
         "wahoo_client_secret",
@@ -83,8 +78,6 @@ SECRET_FIELDS = frozenset(
 # Non-secret values that the PWA may display.
 VISIBLE_FIELDS = frozenset(
     {
-        "openai_base_url",
-        "anthropic_base_url",
         "intervals_athlete_id",
         "wahoo_client_id",
         PERSONAL_KEY_EXPIRES_FIELD,
@@ -93,16 +86,9 @@ VISIBLE_FIELDS = frozenset(
 # Reported as configured only; the address itself is not echoed back.
 MASKED_FIELDS = frozenset({"garmin_email", "yazio_email"})
 CREDENTIAL_FIELDS = SECRET_FIELDS | VISIBLE_FIELDS | MASKED_FIELDS
-# Setting one of these redirects a model provider key or replaces the Wahoo OAuth
-# app, so it needs the APP_PASSWORD again on top of the session.
-REAUTH_FIELDS = frozenset(
-    {"openai_base_url", "anthropic_base_url", "wahoo_client_id", "wahoo_client_secret"}
-)
-# Base URL fields and the setting name their validation errors refer to.
-BASE_URL_SETTINGS = {
-    "openai_base_url": "OPENAI_BASE_URL",
-    "anthropic_base_url": "ANTHROPIC_BASE_URL",
-}
+# Setting one of these replaces the Wahoo OAuth app, so it needs the
+# APP_PASSWORD again on top of the session.
+REAUTH_FIELDS = frozenset({"wahoo_client_id", "wahoo_client_secret"})
 
 MAX_VALUE_LENGTH = 4096
 SOURCE_DB = "db"
@@ -155,28 +141,10 @@ def _unpaired_expiry(stored: Mapping[str, str]) -> dict[str, str]:
 
 
 def effective_config(env_config: Config, stored: Mapping[str, str]) -> Config:
-    """Return the runtime configuration with stored credentials overlaid.
-
-    A stored base URL that no longer validates is ignored with a warning rather
-    than failing boot; the environment value then applies.
-    """
-    overrides: dict[str, str] = {}
-    for field, value in stored.items():
-        if field not in CREDENTIAL_FIELDS:
-            continue
-        if field in BASE_URL_SETTINGS:
-            try:
-                value = validated_base_url(value, BASE_URL_SETTINGS[field])
-            except AppError:
-                _LOGGER.warning(
-                    "Ignoring stored base URL that failed validation",
-                    extra={
-                        "event": "provider_credential_invalid",
-                        "context": {"setting": field},
-                    },
-                )
-                continue
-        overrides[field] = value
+    """Return the runtime configuration with stored credentials overlaid."""
+    overrides: dict[str, str] = {
+        field: value for field, value in stored.items() if field in CREDENTIAL_FIELDS
+    }
     overrides.update(_unpaired_expiry(stored))
     if not overrides:
         return env_config
@@ -212,8 +180,6 @@ def credential_status(
         "fields": fields,
         "garmin_connected": garmin_source in {GARMIN_SOURCE_DB, GARMIN_SOURCE_FILE},
         "garmin_connection_source": garmin_source,
-        "openai_configured": bool(effective.openai_api_key.strip()),
-        "anthropic_configured": bool(effective.anthropic_api_key.strip()),
         "intervals_configured": bool(
             effective.intervals_api_key.strip()
             and str(effective.intervals_athlete_id).strip()
@@ -251,11 +217,6 @@ def _validated_change(field: str, value: object) -> str | None:
         return None
     if len(text) > MAX_VALUE_LENGTH or any(_is_control(char) for char in text):
         raise AppError(400, f"Ungültiger Wert für {field}.")
-    if field in BASE_URL_SETTINGS:
-        try:
-            return validated_base_url(text, BASE_URL_SETTINGS[field])
-        except AppError as exc:
-            raise AppError(400, exc.message) from exc
     if field == "calendar_ical_url":
         return calendar_provider.validated_calendar_url(text)
     if field == PERSONAL_KEY_EXPIRES_FIELD:

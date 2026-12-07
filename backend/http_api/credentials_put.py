@@ -12,17 +12,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from backend.errors import AppError
 from backend.http_api.auth import SessionAuthService
 from backend.http_api.route_table import Access, Route, RouteRequest
 from backend.provider_credentials import ProviderCredentialService, requires_password
 
 CREDENTIALS_PATH = "/api/settings/credentials"
 PASSWORD_FIELD = "app_password"
-# The model provider fields the app no longer sets (#4404); stored values stay.
-MODEL_FIELDS = frozenset(
-    {"openai_api_key", "openai_base_url", "anthropic_api_key", "anthropic_base_url"}
-)
 
 
 class CredentialsPutRoutes:
@@ -71,15 +66,12 @@ class CredentialsPutRoutes:
 
         Errors: 403 "Das App-Passwort fehlt oder ist falsch. Es wurde nichts
         geändert." when `app_password` is missing or wrong for a field above; 400
-        "Unbekanntes Zugangsdatenfeld." (also for an OpenAI or Anthropic field,
-        which the app no longer sets); 400 "Ungültiger Wert für {field}." for a
+        "Unbekanntes Zugangsdatenfeld."; 400 "Ungültiger Wert für {field}." for a
         non-string value, an over-long one or one with control characters; 400
         "Ungültiges Ablaufdatum."; 400 "Die Kalenderadresse muss eine HTTPS-URL ohne
         Zugangsdaten sein." (also for a local host or a bad port).
         """
         values = handler.read_json()
-        if isinstance(values, dict) and MODEL_FIELDS.intersection(values):
-            raise AppError(400, "Unbekanntes Zugangsdatenfeld.")
         if isinstance(values, dict):
             # Never part of the credential submission itself.
             password = values.pop(PASSWORD_FIELD, None)

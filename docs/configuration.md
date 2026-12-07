@@ -7,7 +7,7 @@ Configuration comes from container environment variables or a `.env` file in the
 | Variable | Default Value | Required? | Description |
 | :--- | :--- | :--- | :--- |
 | `APP_PASSWORD` | *None* | **Yes** | Master password (minimum 12 characters). Secures web UI authentication and acts as the encryption key for the SQLCipher database. |
-| `OPENAI_API_KEY` | *None* | No | Used only to delete the stored OpenAI conversation of a confirmed local data purge; the app does not set it any more. |
+| `OPENAI_*`, `ANTHROPIC_*` | removed | No | The app calls no model provider (#4404). A value left in `.env` is ignored; one startup warning names it. |
 | `INTERVALS_API_KEY` | *None* | No | Personal API key of Intervals.icu, the output target. Needed only to synchronize workouts, competitions and sport settings. Can also be set in its card under **Mehr > Anbindungen**. |
 | `INTERVALS_ATHLETE_ID` | `0` | No | Athlete ID for Intervals.icu (`0` targets the athlete account associated with the API key). |
 | `GARMIN_EMAIL` | *None* | No | Garmin Connect account email. Read-only fallback used when no Garmin login is stored in the app. The UI login does not need it. |

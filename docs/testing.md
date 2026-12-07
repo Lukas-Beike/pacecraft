@@ -1,6 +1,6 @@
 # Testing and quality assurance
 
-The [Coach dialogue evaluation rubric](coach-dialogue-evaluation.md) and [executable tool coverage matrix](coach-tool-coverage.md) describe the in-app Coach's conversation and tool checks; the MCP surface is tested in `tests/test_mcp*.py`.
+The [executable tool coverage matrix](coach-tool-coverage.md) describes the tool checks; the MCP surface is tested in `tests/test_mcp*.py`.
 
 The current HTTP route inventory is in [docs/api-routes.md](api-routes.md).
 
@@ -299,11 +299,6 @@ is no required check; a failure opens or updates the issue labelled
 `calendar-edges` (#4291). To reproduce a day: `python scripts/run_browser_tests.py
 --project desktop --today YYYY-MM-DD --clock-pinned`.
 
-The browser fixture runs with the in-app Coach off, as production does until
-2.3.0. A spec of the Coach itself starts with the line `// Fixture: in-app Coach
-on (#4598).`, and the runner starts its fixture with the Coach on; those specs
-go with the Coach (#4404).
-
 CI builds and shares the current application image once, then starts browser
 jobs beside the native suite. Its prepared browser image is pinned by exact
 version and digest in `scripts/browser_environment.json`; ordinary matrix jobs
@@ -490,12 +485,8 @@ Garmin history (race predictions, thresholds, readiness, sleep and body battery)
 adds manual nutrition products on gram and millilitre bases (one archived) and
 reusable library templates for Ride, VirtualRide and Run. Version 8 adds one
 distance-based run, "Tempolauf nach Distanz", on the first free day from day 4 on.
-The default seed does not add a long
-chat history; longer conversations are added on demand for specific scenarios.
 
-The fixture blocks every provider request; OpenAI stays deliberately configured
-with a fake key (`OPENAI_API_KEY="e2e-fixture-openai-key"`), so no real credential
-is needed.
+The fixture blocks every provider request, so no real credential is needed.
 
 Use a fresh fixture browser profile and check the mobile
 project when reviewing this preview.

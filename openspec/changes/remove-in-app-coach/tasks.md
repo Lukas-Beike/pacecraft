@@ -23,9 +23,10 @@
 - [x] 3.0c Slice 2: the coach-conversation deltas, MU1 to MU3, MU5, MU16 to MU18, CP9 and the label photo moved to `remove-coach-routes-and-worker` and were archived with the routes and worker removal
 - [x] 3.0d Slice 3: the specs, schemas, dispatch and handlers of the 13 tools no MCP scope offered were removed with the change `remove-chat-only-tools`
 - [x] 3.1 Chat UI, automations and Coach push removed; the switch-off's `IN_APP_COACH`, CC16 and MU18 removed with them (slices 1 and 2)
-- [ ] 3.2 The moves of D1 first (move 5 only its wiring and import, fail-closed, D2), each with its test; then providers, settings, conversation, jobs, streams, attachments, the model loop and the live eval removed; the import-graph allowlist is empty
+- [x] 3.0e Slice 4: the model providers, settings, usage, `OPENAI_*` and `ANTHROPIC_*` configuration and the remote OpenAI delete of the purge removed with the change `remove-model-providers`; the stored OpenAI conversation stays at the provider (athlete, 2026-12-05)
+- [ ] 3.2 The moves of D1 first (move 5 only its wiring and import, fail-closed, D2), each with its test; then providers, settings, conversation, jobs, streams, attachments, the model loop and the live eval removed; the import-graph allowlist is empty (providers, settings and the live eval are done with slice 4; the import-graph allowlist and the gate's classifier pieces are open)
 - [ ] 3.3 The classifier pieces of `write_gate.py` and the write gate with one authority model (D2), wording guards MCP reaches kept as denials, and its Fable security review; context tests moved to `read_coach_context`
-- [ ] 3.4 AGENTS.md, README and docs per D5 with word counts not grown (`instruction_words` baseline lowered, never raised)
+- [x] 3.4 AGENTS.md, README and docs per D5 with word counts not grown (`instruction_words` baseline lowered, never raised)
 
 ## 4. Phase 7 – data deletion migration
 

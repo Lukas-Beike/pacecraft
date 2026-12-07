@@ -711,11 +711,10 @@ Request: no body.
 
 Response: 200 with the bounded, local-only projection of
 `PublicBootstrapService.read`, read from one database snapshot. Top-level
-keys include `state_versions`, `app`, `messages`, `planned`, `calendar`,
+keys include `state_versions`, `app`, `planned`, `calendar`,
 `profile`, `competitions`, `planning`, `external_calendar`, `garmin`,
-`intervals`, `wahoo`, `sync`, `sync_settings`, `model`, `service_tier`,
-`thinking_level`, `configured`, `credentials`, `usage` and
-`provider_status`. Lists that have their own route (`library`,
+`intervals`, `wahoo`, `sync`, `sync_settings`, `configured` and
+`credentials`. Lists that have their own route (`library`,
 `activities`, `checkins`) are empty.
 
 Errors: none beyond the common ones.
@@ -904,7 +903,7 @@ Request: no body.
 
 Response: 200 with the redacted report of `DiagnosticReportService.report`,
 read from one database snapshot. Top-level keys include `generated_at`,
-`app`, `runtime`, `configuration`, `openai`, `coach_commands`, `sync`,
+`app`, `runtime`, `configuration`, `coach_commands`, `sync`,
 `garmin`, `wahoo`, `provider_freshness`, `external_calendar`, `database`,
 `recovery_copies`, `curve_build`, `plan_sync`, `garmin_strength_push`, the `canonical_*` sections, `logs` (recent warnings, errors
 and INFO entries), `debug_capture` (status and captured request and
@@ -2144,8 +2143,7 @@ compared exactly.
 Response: 200 with `status` (`"ok"`), `local_data_deleted` (`true`),
 `deleted_categories` (record count per category, as in the preview),
 `recovery_copies_failed`, `automatic_backups_failed` and `log_files_failed` (what could not be
-erased), `remote_delete_attempted` and `remote_conversation_deleted`
-(the OpenAI conversation), `wahoo_revoke_attempted`, `wahoo_revoked` and
+erased), `wahoo_revoke_attempted`, `wahoo_revoked` and
 `remote_untouched`. The deletion runs under the maintenance gate and also
 ends every session.
 
@@ -2163,8 +2161,7 @@ Response: 200 with `status` (`"preview"`), `confirmation_text` (the text
 `POST /api/privacy/delete` requires), `categories` (list of `id`, `label`
 and `records`, including the recovery copies and the server log files),
 `remote_untouched` (list of statements about data at providers that stays
-unchanged) and `openai_conversation` (statement about the OpenAI
-conversation).
+unchanged).
 
 Errors: none beyond the common ones.
 
@@ -2502,8 +2499,7 @@ only.
 
 Errors: 403 "Das App-Passwort fehlt oder ist falsch. Es wurde nichts
 geändert." when `app_password` is missing or wrong for a field above; 400
-"Unbekanntes Zugangsdatenfeld." (also for an OpenAI or Anthropic field,
-which the app no longer sets); 400 "Ungültiger Wert für {field}." for a
+"Unbekanntes Zugangsdatenfeld."; 400 "Ungültiger Wert für {field}." for a
 non-string value, an over-long one or one with control characters; 400
 "Ungültiges Ablaufdatum."; 400 "Die Kalenderadresse muss eine HTTPS-URL ohne
 Zugangsdaten sein." (also for a local host or a bad port).

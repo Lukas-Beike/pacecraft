@@ -34,11 +34,9 @@ class DiagnosticsBuilderTests(unittest.TestCase):
         self.assertIs(deps.database_manager, ctx.database.return_value)
         self.assertIs(deps.key_values, ctx.key_values)
         self.assertIs(deps.config, ctx.config.return_value)
-        self.assertIs(deps.settings, ctx.settings)
         self.assertEqual((deps.app_name, deps.app_version), (ctx.app_name, "test"))
         self.assertIs(deps.redactor, ctx.redactor)
         self.assertIs(deps.diagnostic_capture, ctx.diagnostic_capture)
-        self.assertIs(deps.provider_state, ctx.provider_state.return_value)
         self.assertIs(
             deps.provider_freshness, ctx.provider_sync.freshness_service.return_value
         )

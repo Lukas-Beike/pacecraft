@@ -1850,8 +1850,6 @@ class BackfillAssemblyTests(unittest.TestCase):
 def _real_reader(garmin_tokens: Any, factory: Any) -> GarminRemoteReader:
     return GarminRemoteReader(
         make_config(
-            openai_base_url="",
-            openai_model="",
             intervals_athlete_id="",
             data_retention_days=30,
             garmin_email="athlete@example.invalid",

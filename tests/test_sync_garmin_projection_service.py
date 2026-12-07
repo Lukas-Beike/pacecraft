@@ -120,8 +120,6 @@ class _GarminClientFactory:
 
 def _config(*, email="", fixture="", tokenstore="synthetic-tokenstore"):
     return make_config(
-        openai_base_url="",
-        openai_model="",
         intervals_api_key="",
         intervals_athlete_id="",
         garmin_email=email,

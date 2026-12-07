@@ -71,14 +71,9 @@ from backend.planning.state_service import StructuredTrainingStateService
 from backend.planning.training_plan_artifact_service import TrainingPlanArtifactService
 from backend.planning.training_plans import TrainingPlanService
 from backend.privacy import PrivacyDeleteService
-from backend.providers.claude_models import ClaudeModelResolver
-from backend.providers.claude_requests import ClaudeMessagesClient
 from backend.providers.garmin import GarminClientFactory
 from backend.providers.http import JsonHttpClient
 from backend.providers.intervals_client import IntervalsClient
-from backend.providers.model_wiring import OPENAI_RESPONSE_TIMEOUT_SECONDS
-from backend.providers.openai_requests import OpenAIResponsesClient
-from backend.providers.openai_stream import OpenAIStreamClient
 from backend.providers.wahoo_client import WahooClient
 from backend.sync import freshness, job_outcomes, jobs, observation, refresh
 from backend.sync.adaptive import IllnessPauseSyncService
@@ -319,17 +314,6 @@ class CompositionRootTests(ServerTestCase):
         self.assertIsInstance(provider.intervals_client(), IntervalsClient)
         explicit = replace(server.CONFIG_HOLDER.value, intervals_api_key="test-key")
         self.assertIs(provider.intervals_client(explicit).config, explicit)
-
-        model = server.MODEL_TRANSPORT
-        self.assertIsInstance(model.openai_responses_client(), OpenAIResponsesClient)
-        self.assertIsInstance(model.openai_stream_client(), OpenAIStreamClient)
-        self.assertIsInstance(model.claude_client(), ClaudeMessagesClient)
-        self.assertIsInstance(model.claude_models(), ClaudeModelResolver)
-        self.assertEqual(
-            model.openai_stream_client().config.timeout,
-            OPENAI_RESPONSE_TIMEOUT_SECONDS,
-        )
-        self.assertTrue(callable(model.complete) and callable(model.stream))
 
     def test_sync_services_resolve_through_the_root(self) -> None:
         persistence, provider = server.SYNC_PERSISTENCE, server.PROVIDER_SYNC

@@ -40,7 +40,6 @@ Set variables in the container environment or a root `.env`; `DATA_DIR` and `TZ`
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `APP_PASSWORD` | none, required | Login password (12+ characters) and SQLCipher key. |
-| `OPENAI_API_KEY` | none | Only to delete the stored OpenAI conversation in a confirmed local data purge. |
 | `INTERVALS_API_KEY`, `INTERVALS_ATHLETE_ID` | none, `0` | Intervals.icu output target. |
 | `GARMIN_PERSONAL_API_KEY` | none | Official read-only Garmin Personal API key. |
 | `GARMIN_PERSONAL_API_KEY_EXPIRES` | none | Key expiry date (`YYYY-MM-DD`) for the renewal warning. |
@@ -55,7 +54,7 @@ Set variables in the container environment or a root `.env`; `DATA_DIR` and `TZ`
 | `COOKIE_SECURE` | `false` | `true` behind an HTTPS proxy. |
 | `TRUSTED_PROXY_IPS` | none | Proxy addresses whose `X-Forwarded-For` is trusted. |
 | `MCP_ALLOWED_NETWORKS` | none (MCP off) | Private addresses of MCP clients ([MCP clients](docs/setup.md#mcp-clients)). |
-| `DATA_RETENTION_DAYS` | `-1` | `-1` keeps everything; positive values (30-3650) prune old chats, snapshots and Coach receipts. |
+| `DATA_RETENTION_DAYS` | `-1` | `-1` keeps everything; positive values (30-3650) prune old snapshots and receipts. |
 | `BACKUP_DIR` | empty | Automatic verified backups; empty uses `automatic-backups` in the data directory, `off` disables. |
 | `SYNC_HISTORY_EARLIEST_DATE` | `2000-01-01` | Earliest date of the historical Garmin backfill. |
 | `PORT` | `8090` | Listening port. |
@@ -95,7 +94,7 @@ Releases keep the athlete's encrypted database. Schema v26 (release 2.0.5, the f
 
 ## Medical disclaimer
 
-Pacecraft is a personal planning assistant, not a medical device. The app's own analytics are local methods; recommendations come from the AI model of your MCP client, or of the in-app Coach when it is on. Stop at sharp pain, dizziness or signs of overtraining, and consult a physician before high-intensity training or when recovering from illness or injury.
+Pacecraft is a personal planning assistant, not a medical device. The app's own analytics are local methods; recommendations come from the AI model of your MCP client. Stop at sharp pain, dizziness or signs of overtraining, and consult a physician before high-intensity training or when recovering from illness or injury.
 
 ## License
 

@@ -3,7 +3,7 @@
 Each case builds synthetic observations, projects them as the Coach receives them
 and checks structure and text: what the context says about coverage and limits.
 Nothing here calls a model, so it shows the context and instruction text, not how
-well a model answers (docs/coach-dialogue-evaluation.md).
+well a model answers.
 """
 
 import json

@@ -33,10 +33,10 @@ None.
 
 ### Modified Capabilities
 
-- `model-selection-and-usage`: the provider requirements (MU4, MU6 to MU15)
-  are removed in the provider slice of phase 6; MU1 to MU3, MU5, MU16, MU17
-  and MU18 are done and archived with the routes and worker slice (change
-  `remove-coach-routes-and-worker`).
+- `model-selection-and-usage`: done and archived with phase 6 (MU1 to MU3,
+  MU5, MU16 to MU18 with the change `remove-coach-routes-and-worker`; MU4 and
+  MU6 to MU15 with the change `remove-model-providers`, which retired the
+  capability).
 - `coach-conversation`: done and archived with the routes and worker slice
   (change `remove-coach-routes-and-worker`).
 - `notifications`, `mcp-desktop-interface` (MD22) and the chat-UI requirements
@@ -54,7 +54,8 @@ None.
   - `runtime-and-configuration`, `authentication-and-http`,
     `provider-connections`, `diagnostics-and-observability`: the OpenAI and
     Anthropic settings, routes, credential fields, connection probes and
-    diagnostics sections go, and so do `IN_APP_COACH` and the CC16/MU18
+    diagnostics sections go (done in place with the providers slice, change
+    `remove-model-providers`), and so do `IN_APP_COACH` and the CC16/MU18
     switch requirements;
   - `nutrition-photo-analysis`: removed or kept per the athlete's G13 decision;
   - `coach-tool-authority`: the classifier and the in-app turn authority go,

@@ -43,8 +43,7 @@ from backend.observability import (
 def _config(**updates: str) -> Config:
     """Synthetic secret-bearing values; redaction tests assert they are masked."""
     values: dict[str, Any] = {
-        "openai_api_key": "synthetic-openai-value",
-        "openai_model": "test-model",
+        "garmin_personal_api_key": "synthetic-openai-value",
         "intervals_api_key": "synthetic-intervals-value",
         "intervals_athlete_id": "synthetic-athlete",
         "garmin_email": "synthetic@example.invalid",
@@ -498,11 +497,9 @@ class ObservabilityTests(unittest.TestCase):
                 "status": 502,
                 "reason": "provider_error",
                 "validation_reason": "invalid_request",
-                "provider_error_code": "server_error",
             },
         )
         self.assertNotIn("synthetic", json.dumps(safe))
-        error.provider_error_code = "synthetic-secret"
         error.reason = "not safe"
         self.assertNotIn("provider_error_code", safe_diagnostic_error(error))
         self.assertNotIn("reason", safe_diagnostic_error(error))

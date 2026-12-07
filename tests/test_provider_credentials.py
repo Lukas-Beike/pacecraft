@@ -43,9 +43,6 @@ from backend.provider_credentials import (
 
 ENV = {
     "APP_PASSWORD": "synthetic-password-123",
-    "OPENAI_API_KEY": "env-openai-key",
-    "OPENAI_BASE_URL": "https://env.example.test/v1",
-    "ANTHROPIC_BASE_URL": "https://claude-env.example.test",
     "INTERVALS_API_KEY": "env-intervals-key",
     "INTERVALS_ATHLETE_ID": "i42",
     "GARMIN_EMAIL": "env@example.test",
@@ -99,27 +96,29 @@ class ProviderCredentialTests(unittest.TestCase):
         self.assertNotIn("i222", self.holder["config"].intervals_athlete_id)
 
     def test_stored_value_overrides_env_and_clearing_restores_env(self):
-        self.service.update({"openai_api_key": "db-openai-key"})
-        self.assertEqual(self.holder["config"].openai_api_key, "db-openai-key")
+        self.service.update({"intervals_api_key": "db-intervals-key"})
+        self.assertEqual(self.holder["config"].intervals_api_key, "db-intervals-key")
 
-        self.service.update({"openai_api_key": None})
-        self.assertEqual(self.holder["config"].openai_api_key, "env-openai-key")
+        self.service.update({"intervals_api_key": None})
+        self.assertEqual(self.holder["config"].intervals_api_key, "env-intervals-key")
         self.assertIsNone(self._stored_row(PROVIDER_CREDENTIALS_KEY))
 
     def test_refresh_keeps_runtime_settings_outside_the_credentials(self):
         # A runtime value that differs from the environment, such as a patched
         # database key, survives refreshes; only credential fields change.
         self.holder["config"] = dataclasses.replace(
-            self.env_config, app_password="runtime-password", openai_api_key="patched"
+            self.env_config,
+            app_password="runtime-password",
+            intervals_api_key="patched",
         )
         self.service.refresh()
         self.assertEqual(self.holder["config"].app_password, "runtime-password")
-        self.assertEqual(self.holder["config"].openai_api_key, "patched")
+        self.assertEqual(self.holder["config"].intervals_api_key, "patched")
 
-        self.service.update({"openai_api_key": "db-openai-key"})
-        self.assertEqual(self.holder["config"].openai_api_key, "db-openai-key")
-        self.service.update({"openai_api_key": None})
-        self.assertEqual(self.holder["config"].openai_api_key, "env-openai-key")
+        self.service.update({"intervals_api_key": "db-intervals-key"})
+        self.assertEqual(self.holder["config"].intervals_api_key, "db-intervals-key")
+        self.service.update({"intervals_api_key": None})
+        self.assertEqual(self.holder["config"].intervals_api_key, "env-intervals-key")
         self.assertEqual(self.holder["config"].app_password, "runtime-password")
 
     def _seed_capability_pauses(self) -> None:
@@ -148,7 +147,7 @@ class ProviderCredentialTests(unittest.TestCase):
 
     def test_unrelated_credential_change_keeps_capability_pauses(self):
         self._seed_capability_pauses()
-        self.service.update({"openai_api_key": "db-openai-key"})
+        self.service.update({"intervals_api_key": "db-intervals-key"})
         self.assertIsNotNone(self._stored_row("garmin_capability_activities"))
 
     def test_empty_string_clears_like_null(self):
@@ -162,108 +161,62 @@ class ProviderCredentialTests(unittest.TestCase):
         self.service.update({"intervals_athlete_id": "i99"})
         self.assertEqual(reader().intervals_athlete_id, "i99")
 
-    def test_invalid_base_url_is_rejected_with_400_and_nothing_is_written(self):
-        for field, setting in (
-            ("openai_base_url", "OPENAI_BASE_URL"),
-            ("anthropic_base_url", "ANTHROPIC_BASE_URL"),
-        ):
-            for value in (
-                "http://example.test/v1",
-                "ftp://example.test",
-                "https://a/../b",
-                "https://user:pw@example.test",
-                "https://example.test/?key=x",
-            ):
-                with (
-                    self.subTest(field=field, value=value),
-                    self.assertRaises(AppError) as raised,
-                ):
-                    self.service.update({field: value})
-                self.assertEqual(raised.exception.status, 400)
-                self.assertIn(setting, raised.exception.message)
-        self.assertIsNone(self._stored_row(PROVIDER_CREDENTIALS_KEY))
-
-    def test_loopback_http_base_url_is_accepted_and_normalized(self):
-        self.service.update({"openai_base_url": "http://localhost:8080/v1/"})
-        self.assertEqual(
-            self.holder["config"].openai_base_url, "http://localhost:8080/v1"
-        )
-        self.service.update({"anthropic_base_url": "http://127.0.0.1:8317/"})
-        self.assertEqual(
-            self.holder["config"].anthropic_base_url, "http://127.0.0.1:8317"
-        )
-
-    def test_anthropic_key_overrides_env_and_base_urls_need_the_password(self):
-        self.assertEqual(self.holder["config"].anthropic_api_key, "")
-        self.service.update({"anthropic_api_key": "db-claude-key"})
-        self.assertEqual(self.holder["config"].anthropic_api_key, "db-claude-key")
-        self.assertTrue(self.service.status()["anthropic_configured"])
-        self.service.update({"anthropic_api_key": None})
-        self.assertFalse(self.service.status()["anthropic_configured"])
-        self.assertTrue(requires_password({"anthropic_base_url": "https://x.test"}))
-        self.assertFalse(requires_password({"anthropic_base_url": None}))
-        self.assertFalse(requires_password({"anthropic_api_key": "k"}))
+    def test_only_the_wahoo_app_fields_need_the_password(self):
+        self.assertTrue(requires_password({"wahoo_client_id": "x"}))
+        self.assertFalse(requires_password({"wahoo_client_id": None}))
+        self.assertFalse(requires_password({"intervals_api_key": "k"}))
 
     def test_malformed_submissions_are_rejected_with_400(self):
         for values in (
             None,
-            ["openai_api_key"],
+            ["intervals_api_key"],
             {"UNKNOWN_FIELD": "x"},
-            {"openai_api_key": 12},
-            {"openai_api_key": "bad\x00value"},
-            {"openai_api_key": "x" * 5000},
+            {"intervals_api_key": 12},
+            {"intervals_api_key": "bad\x00value"},
+            {"intervals_api_key": "x" * 5000},
         ):
             with self.subTest(values=values), self.assertRaises(AppError) as raised:
                 self.service.update(values)
             self.assertEqual(raised.exception.status, 400)
 
-    def test_stored_invalid_base_url_is_ignored_at_boot(self):
-        effective = effective_config(
-            self.env_config,
-            {
-                "openai_base_url": "http://example.test",
-                "anthropic_base_url": "http://example.test",
-            },
-        )
-        self.assertEqual(effective.openai_base_url, "https://env.example.test/v1")
-        self.assertEqual(
-            effective.anthropic_base_url, "https://claude-env.example.test"
-        )
-
     def test_stored_credentials_ignore_unknown_and_non_string_entries(self):
+        # The retired model provider fields of #4404 are unknown too.
         raw = json.dumps(
-            {"openai_api_key": "k", "unknown": "x", "intervals_api_key": 3}
+            {
+                "openai_api_key": "k",
+                "anthropic_base_url": "https://x.test",
+                "unknown": "x",
+                "intervals_api_key": 3,
+                "intervals_athlete_id": "i1",
+            }
         )
-        self.assertEqual(stored_credentials(raw), {"openai_api_key": "k"})
+        self.assertEqual(stored_credentials(raw), {"intervals_athlete_id": "i1"})
         self.assertEqual(stored_credentials("not json"), {})
+        self.assertEqual(
+            effective_config(self.env_config, {"openai_api_key": "k"}), self.env_config
+        )
 
     def test_status_never_contains_secret_values(self):
         self.service.update(
             {
-                "openai_api_key": "secret-openai-value",
-                "anthropic_api_key": "secret-claude-value",
+                "intervals_api_key": "secret-intervals-value",
                 "wahoo_client_secret": "secret-wahoo-value",
                 "garmin_email": "stored@example.test",
             }
         )
         payload = json.dumps(self.service.status())
         for secret in (
-            "secret-openai-value",
-            "secret-claude-value",
+            "secret-intervals-value",
             "secret-wahoo-value",
             "stored@example",
         ):
             self.assertNotIn(secret, payload)
         status = self.service.status()
-        self.assertEqual(status["fields"]["openai_api_key"]["source"], "db")
-        self.assertTrue(status["fields"]["openai_api_key"]["configured"])
-        self.assertNotIn("value", status["fields"]["openai_api_key"])
-        self.assertNotIn("value", status["fields"]["anthropic_api_key"])
-        self.assertEqual(
-            status["fields"]["anthropic_base_url"]["value"],
-            "https://claude-env.example.test",
-        )
-        self.assertEqual(status["fields"]["intervals_api_key"]["source"], "env")
+        self.assertEqual(status["fields"]["intervals_api_key"]["source"], "db")
+        self.assertTrue(status["fields"]["intervals_api_key"]["configured"])
+        self.assertNotIn("value", status["fields"]["intervals_api_key"])
+        self.assertNotIn("openai_configured", status)
+        self.assertNotIn("anthropic_configured", status)
         self.assertEqual(status["fields"]["intervals_athlete_id"]["value"], "i42")
 
     def test_yazio_needs_email_and_password_and_never_appears_in_status(self):
@@ -306,15 +259,15 @@ class ProviderCredentialTests(unittest.TestCase):
         ):
             with self.subTest(address=address), self.assertRaises(AppError) as raised:
                 self.service.update(
-                    {"calendar_ical_url": address, "openai_api_key": "test"}
+                    {"calendar_ical_url": address, "intervals_api_key": "test"}
                 )
             self.assertEqual(raised.exception.status, 400)
         self.assertEqual(self.holder["config"].calendar_ical_url, "")
-        self.assertNotEqual(self.holder["config"].openai_api_key, "test")
+        self.assertNotEqual(self.holder["config"].intervals_api_key, "test")
 
     def test_yazio_generation_ignores_other_credentials_and_tracks_replacements(self):
         start = self.holder["config"].yazio_credential_generation
-        unrelated = {"openai_api_key": "test"}
+        unrelated = {"intervals_api_key": "test"}
         first, second = "first", "second"
         self.service.update(unrelated)
         self.assertEqual(self.holder["config"].yazio_credential_generation, start)
@@ -362,10 +315,10 @@ class ProviderCredentialTests(unittest.TestCase):
         self.assertTrue(status["garmin_connection"]["mfa_pending"])
 
     def test_wipe_then_refresh_returns_to_environment(self):
-        self.service.update({"openai_api_key": "db-openai-key"})
+        self.service.update({"intervals_api_key": "db-intervals-key"})
         self.connection.execute("DELETE FROM kv")
         self.service.refresh()
-        self.assertEqual(self.holder["config"].openai_api_key, "env-openai-key")
+        self.assertEqual(self.holder["config"].intervals_api_key, "env-intervals-key")
 
     def test_refresh_applies_the_configuration_inside_the_unit_of_work(self):
         held: list[bool] = []
@@ -389,7 +342,7 @@ class ProviderCredentialTests(unittest.TestCase):
         )
         self.connection.execute(
             "INSERT INTO kv(key, value, updated_at) VALUES (?, ?, ?)",
-            (PROVIDER_CREDENTIALS_KEY, '{"openai_api_key":"db-key"}', "now"),
+            (PROVIDER_CREDENTIALS_KEY, '{"intervals_api_key":"db-key"}', "now"),
         )
         service.refresh()
         self.assertEqual(applied_in_unit_of_work, [True])
@@ -398,18 +351,18 @@ class ProviderCredentialTests(unittest.TestCase):
         self,
     ):
         self.service.update(
-            {"openai_api_key": "db-openai-key", "anthropic_api_key": "db-claude-key"}
+            {"intervals_api_key": "db-intervals-key", "yazio_password": "db-yazio-pw"}
         )
         redactor = Redactor(
             lambda: self.holder["config"],
             extra_secrets=lambda: config_secret_values(self.env_config),
         )
         redacted = redactor.redact_text(
-            "keys env-openai-key, db-openai-key and db-claude-key"
+            "keys env-intervals-key, db-intervals-key and db-yazio-pw"
         )
-        self.assertNotIn("env-openai-key", redacted)
-        self.assertNotIn("db-openai-key", redacted)
-        self.assertNotIn("db-claude-key", redacted)
+        self.assertNotIn("env-intervals-key", redacted)
+        self.assertNotIn("db-intervals-key", redacted)
+        self.assertNotIn("db-yazio-pw", redacted)
 
     def test_credential_kv_keys_cover_every_stored_secret_key(self):
         self.assertEqual(

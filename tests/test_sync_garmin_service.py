@@ -208,8 +208,6 @@ class _RemoteReader:
 
 def _config(**changes) -> Config:
     overrides: dict[str, Any] = {
-        "openai_base_url": "",
-        "openai_model": "",
         "intervals_athlete_id": "",
         "data_retention_days": 30,
         "garmin_email": "athlete@example.invalid",

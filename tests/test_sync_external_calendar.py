@@ -105,9 +105,6 @@ class ExternalCalendarSyncTests(unittest.TestCase):
         self.lock = threading.Lock()
         self.config = Config(
             port=8090,
-            openai_api_key="",
-            openai_base_url="https://api.openai.com/v1",
-            openai_model="test",
             intervals_api_key="",
             intervals_athlete_id="",
             garmin_email="",
