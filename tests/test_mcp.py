@@ -2898,11 +2898,8 @@ class ResultSizeTests(unittest.TestCase):
         self.assertEqual("unavailable", facts["maintenance_due"]["status"])
         self.assertEqual("unavailable", facts["units_not_pushed"]["status"])
         self.assertNotIn("maintenance_due", facts["open_kinds"])
-        # The conflicts still count the competition and say the units are unknown.
-        self.assertEqual(
-            (1, "unavailable"),
-            (facts["sync_conflicts"]["count"], facts["sync_conflicts"]["units"]),
-        )
+        # Without the units the conflict count would be partial: the kind is unknown.
+        self.assertEqual({"status": "unavailable"}, facts["sync_conflicts"])
         with self.assertRaises(AppError):
             _briefing_pack(_briefing_reads(), None)
 

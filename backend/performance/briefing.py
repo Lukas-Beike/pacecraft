@@ -222,6 +222,9 @@ def _hint(sources: BriefingSources) -> dict[str, Any]:
 
 
 def _conflicts(read: ReadTool, units: list[dict[str, Any]] | None) -> dict[str, Any]:
+    # Without the units a count would be partial, so the kind is unknown.
+    if units is None:
+        return {"status": "unavailable"}
     competitions = [
         {"kind": "competition", "id": row.get("id"), "name": row.get("name")}
         for row in read("list_competitions", {}).get("competitions") or []
@@ -229,7 +232,7 @@ def _conflicts(read: ReadTool, units: list[dict[str, Any]] | None) -> dict[str, 
     ]
     local = [
         {"kind": "planned_unit", "id": unit.get("id"), "date": unit.get("date")}
-        for unit in units or []
+        for unit in units
         if unit.get("sync_status") == "conflict"
     ]
     return _item(
@@ -238,7 +241,6 @@ def _conflicts(read: ReadTool, units: list[dict[str, Any]] | None) -> dict[str, 
         "list_competitions, list_planned_workouts",
         # A competition's conflict is resolved under Wettkämpfe, a unit's in the calendar.
         _PLAN_SCREEN if local or not competitions else _SEASON_SCREEN,
-        **({} if units is not None else {"units": "unavailable"}),
     )
 
 
