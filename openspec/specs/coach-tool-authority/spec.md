@@ -44,78 +44,58 @@ The system SHALL require each mutating dialogue step to reference stored athlete
 
 Evidence: `backend/coach/authorization.py:validate_request`, `backend/coach/authorization.py:require_coach_scope`, `backend/coach/authorization.py:dialogue_tools`; `backend/coach/dialogue_action.py:CoachDialogueActionService.classify`.
 
-### Requirement: CA3 Direct local writes with impact checks
-The system SHALL permit ordinary bounded local changes from a stored athlete-started turn without an extra UI confirmation, while retaining provenance, scope, domain validation and the distinct preview/approval flows.
+### Requirement: CA3 Direct local writes under the credential's scope
+The system SHALL permit ordinary bounded local changes of a Schreibend MCP credential without an extra UI confirmation, while retaining scope, domain validation and the distinct preview/approval flows, and SHALL deny every write of a Lesend credential.
 
 #### Scenario: Reversible local create or edit
-- **WHEN** an authorized Coach step makes an ordinary local profile, check-in, competition, equipment, nutrition-diary, template or workout change
+- **WHEN** a Schreibend step makes an ordinary local profile, check-in, competition, equipment, nutrition-diary, template or workout change
 - **THEN** it executes the corresponding local service and returns its actual local result rather than requiring a general save-confirmation button.
 
 #### Scenario: Unattended or explicitly read-only turn
-- **WHEN** no stored athlete message authorizes the turn, or its persisted intent withholds mutations
-- **THEN** local writes remain denied even if the model emits a valid tool call.
+- **WHEN** the credential is Lesend (the only level scheduled client runs use) or a former `read_write` one, and the client sends a valid write call
+- **THEN** the gate denies it with `mcp_scope_denied` before any other rule, counts nothing and writes nothing.
 
 #### Scenario: Natural-language interpretation boundary
-- **WHEN** the athlete gives a paraphrase, correction, pronoun or hypothetical question
-- **THEN** the model receives instructions to resolve meaning, ask consequential ambiguities and keep advice read-only; server provenance and impact checks still apply rather than treating an instruction prompt as an independent proof of intent.
+- **WHEN** a call arrives with any request summary, paraphrase, correction or instruction
+- **THEN** the gate reads only the tool, its arguments, the turn's counters and the credential's scope; no text grants, widens or revokes a write.
 
-Evidence: `backend/coach/write_gate.py:build_turn_authority`, `backend/coach/write_gate.py:check_write`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate.denial`; `tests/test_coach_write_gate.py:test_reversible_local_writes_need_no_domain_wording`, `tests/test_coach_write_gate.py:test_a_turn_without_a_stored_athlete_message_writes_nothing`. Scripted tests exercise execution mechanics; they do not establish universal natural-language intent accuracy.
+Evidence: `backend/coach/write_gate.py:check_write`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate.denial`; `tests/test_coach_write_gate.py:ScopeMatrixTests.test_a_full_credential_is_decided_by_the_tables`, `tests/test_coach_write_gate.py:ScopeMatrixTests.test_a_read_credential_writes_nothing`, `tests/test_coach_turn_write_gate.py:TurnWriteGateTests.test_a_read_credential_writes_nothing`.
 
-### Requirement: CA4 Domain-confirmed destructive and bulk effects
-The system SHALL require a successful domain-specific impact confirmation for local deletes/archives, whole-plan commit/replacement, and a turn touching more than seven counted records; classifier absence, failure or unrelated-domain confirmation SHALL fail closed.
+### Requirement: CA4 Named removing pairs and bulk kinds
+The system SHALL pass a local delete or archive only as a (tool, action) pair `MCP_FULL_DELETES` names, and a whole-plan commit or replacement, or a turn touching more than seven counted records, only for a tool `MCP_FULL_ALLOWED` names for bulk; every other removing spelling, bulk change or unnamed tool SHALL be denied, never confirmed by a model or by wording.
 
 #### Scenario: Small edit versus delete
-- **WHEN** a stored athlete-started turn updates a few local records
-- **THEN** ordinary edits can proceed; changing an action/status into deletion or archival additionally requires confirmed deletion intent in that record's domain.
+- **WHEN** a Schreibend turn updates a few local records
+- **THEN** ordinary edits proceed; an action or status that removes records (`delete`, `archive`, `archived`, its German alias, a `replace`, a forget or clean-up) passes only as a named pair and is otherwise denied with `impact_not_confirmed`.
 
 #### Scenario: Whole plan or accumulated bulk
-- **WHEN** committing/replacing a whole plan, or accumulated counted records exceed seven
-- **THEN** the impact verdict must confirm the bulk request for that domain, including effects resumed from prior receipts. Only calls that did not fail count: a failed write saved nothing, so its records go back to the turn and a corrected retry stays within the original authority (it still counts toward the per-turn write cap).
+- **WHEN** committing or replacing a whole plan, or accumulated counted records exceed seven
+- **THEN** the call passes only for a tool whose entry names the bulk kind, including effects resumed from prior receipts, and is otherwise denied with `impact_not_confirmed`. Only calls that did not fail count: a failed write saved nothing, so its records go back to the turn and a corrected retry stays within the original authority (it still counts toward the per-turn write cap).
 
-#### Scenario: Classifier failure or cross-domain approval
-- **WHEN** the classifier is unavailable, errors, emits invalid output or confirms only another domain
-- **THEN** the server denies the destructive/bulk call without opening its write transaction, adding a durable effect receipt or claiming a save.
+#### Scenario: Unnamed tool or spelling
+- **WHEN** a tool, action or removing spelling no table names is called, or the credential is Lesend
+- **THEN** the server denies the destructive or bulk call without opening its write transaction, adding a durable effect receipt or claiming a save.
 
-Evidence: `backend/coach/write_gate.py:call_impact`, `backend/coach/write_gate.py:record_count`, `backend/coach/write_gate.py:check_write`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate`; `tests/test_coach_write_gate.py:test_delete_confirmation_is_bound_to_its_domain`, `tests/test_coach_write_gate.py:test_whole_plan_tools_need_a_confirmed_bulk_change`, `tests/test_coach_write_gate.py:test_many_records_in_one_turn_need_a_confirmed_bulk_change`, `tests/test_coach_write_gate.py:test_no_classifier_and_failures_fail_closed`, `tests/test_coach_turn_write_gate.py:test_a_failed_write_refunds_its_bulk_records_to_the_retry`, `tests/test_coach_turn_write_gate.py:test_resumed_budget_adds_up_the_gates_own_record_counts`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate.settle`.
+Evidence: `backend/coach/write_gate.py:call_impact`, `backend/coach/write_gate.py:record_count`, `backend/coach/write_gate.py:check_write`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate`; `tests/test_coach_write_gate.py:ImpactTests.test_delete_tools_are_deletes_that_only_the_named_pairs_pass`, `tests/test_coach_write_gate.py:ImpactTests.test_whole_plan_tools_are_bulk_and_pass_only_with_the_bulk_kind`, `tests/test_coach_write_gate.py:ImpactTests.test_many_records_in_one_turn_are_bulk`, `tests/test_coach_write_gate.py:ScopeMatrixTests.test_a_full_credential_is_decided_by_the_tables`, `tests/test_coach_turn_write_gate.py:TurnWriteGateTests.test_a_failed_write_refunds_its_bulk_records_to_the_retry`, `tests/test_coach_turn_write_gate.py:TurnWriteGateTests.test_resumed_budget_adds_up_the_gates_own_record_counts`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate.settle`.
 
-### Requirement: CA5 Named remote synchronization and explicit proposals
-The system SHALL require the athlete's named sync request for the step's own provider before a remote-write step (the Intervals.icu name or a sync verb for Intervals.icu, Garmin or watch wording for a Garmin push), preserve a separate per-step remote target/scope, and run a named remote write without an approval card, bound to stored state as a card would bind it; only an explicit Garmin removal still goes through the explicit approval proposal.
+### Requirement: CA5 Remote writes only as a tool's bounded sync
+The system SHALL write to Intervals.icu or Garmin only through a tool for which `MCP_FULL_ALLOWED` names the remote kind, called by a Schreibend credential, whatever any text says: a sync bound to stored state before it runs, a separate per-step remote target and scope, and no approval card over MCP. No wording grants, widens or revokes it, and a Lesend credential is denied every one.
 
 #### Scenario: Local save only
-- **WHEN** the athlete requests local plan, competition or meal saving without naming remote synchronization
-- **THEN** no Intervals.icu write is authorized by that request; provider refresh remains a provider read rather than a workout push.
+- **WHEN** a Schreibend call saves a plan, a competition or a meal without calling a sync tool
+- **THEN** no Intervals.icu or Garmin write follows; a provider refresh remains a provider read rather than a workout push.
 
-#### Scenario: Explicit named sync
-- **WHEN** the athlete names an unnegated Intervals.icu synchronization, uses an unnegated sync verb (such as synchronisieren, abgleichen, hochladen or reparieren), or accepts the directly preceding concrete sync offer
-- **THEN** the step still needs the matching provider target, sync scope and remote-write declaration; it is bound to the current stored units, payload hashes and manifests and queued in the same turn without a card; the request's own unit tokens bound the units it may push, and only orphan leftovers the server adds gain a token. The turn receipt lists the queued sync and each remote deletion it carries (orphaned Intervals.icu events, deleted competitions, orphaned Garmin workouts), and the turn has no whole-turn undo.
+#### Scenario: Named sync
+- **WHEN** a Schreibend credential calls `start_intervals_plan_sync`, `sync_competitions`, `push_strength_to_garmin` or `apply_adaptive_replan` with `sync_illness_to_intervals`
+- **THEN** the step still needs the matching provider target, sync scope and remote-write declaration (CA14); it is bound to the current stored units, payload hashes and manifests and queued in the same turn without a card; the request's own unit tokens bound the units it may push, and only orphan leftovers the server adds gain a token. The turn receipt lists the queued sync and each remote deletion it carries (orphaned Intervals.icu events, deleted competitions, orphaned Garmin workouts), and the turn has no whole-turn undo.
 
-#### Scenario: Unclear sync request
-- **WHEN** the wording gate finds no named sync for the step's provider
-- **THEN** nothing is written or queued and the Coach offers the sync in its answer; the athlete's yes to that closing offer is a named sync.
-
-#### Scenario: Negated sync or classifier-only approval
-- **WHEN** sync is negated or kept by the athlete ("Synchronisieren mache ich selbst"), merely discussed, or supplied only by an impact-classifier verdict
-- **THEN** the remote write is denied; a negated sync blocks the whole message until a later contrast word ("Nicht synchronisieren! Der Sync kommt später." asks nothing); a local or bulk confirmation cannot grant remote permission.
-
-#### Scenario: Training term Intervals
-- **WHEN** a message names "Intervals" without ".icu" and without a sync or push verb ("Mach mir 5x4 min Intervals am Dienstag")
-- **THEN** it names no Intervals.icu sync.
-
-#### Scenario: Another provider or a past sync
-- **WHEN** a sentence part names Garmin or Wahoo but not Intervals.icu ("Sync meine Garmin-Daten"), or describes a past sync with an auxiliary and only past participles ("Ich habe gestern synchronisiert", "Ich habe mit Intervals gesynct")
-- **THEN** that part names no Intervals.icu sync; generic sync verbs in a request ("Synchronisiere den Plan") still do.
-
-#### Scenario: Information question or "without"
-- **WHEN** a sentence is a question that starts with an interrogative ("Wie synchronisiere ich?") and has no second-person request verb (kannst, könntest, würdest, solltest, willst, "can you"), or a phrase starts with "ohne"/"without"
-- **THEN** the question asks nothing ("Kannst du das syncen?" does ask), and the "ohne" phrase negates only when it names the sync or the calendar ("Sync mit Intervals ohne die Ruhetage" still asks).
-
-#### Scenario: Accepting an offer
-- **WHEN** the athlete's whole message is a bare yes (an anchor such as ja, ok, gerne or mach with filler words, at most 5 words) or a yes followed only by transfer or scope words (at most 15 words), without negation or question mark
-- **THEN** it accepts only the sync that the closing question of the Coach's previous message (its last 1,200 characters) offers; a pending request that is retried or answered contributes its original athlete text to the wording check.
+#### Scenario: Remote flag on another tool
+- **WHEN** a call of a tool that `MCP_FULL_ALLOWED` names no remote kind carries `remote_write: true` or the illness sync flag, or the credential is Lesend
+- **THEN** it is denied with `remote_not_requested` or `mcp_scope_denied` and nothing is written or queued.
 
 #### Scenario: Garmin strength push
-- **WHEN** the athlete's own message names Garmin or the watch with a transfer verb, or accepts the directly preceding Garmin offer
-- **THEN** `push_strength_to_garmin` queues the selected strength or run units with target `garmin` and scope `garmin_sync` without a card, each bound to its stored payload hash; a call with an explicit removal entry, or a retry of a Garmin job that has one, asks on a card, and only its approval queues that job. A refusal blocks the Garmin wording of the whole message as it does for Intervals.icu. Intervals.icu wording never grants it, a Garmin push or removal request never grants an Intervals.icu write, an upload entry needs the athlete's own push wording and a removal entry the athlete's own Garmin removal wording (no classifier is asked).
+- **WHEN** a Schreibend credential calls `push_strength_to_garmin`
+- **THEN** the selected strength or run units are queued with target `garmin` and scope `garmin_sync` without a card, each bound to its stored payload hash, and an explicit removal entry is bound the same way; a call without an upload or removal entry is denied with `remote_garmin_not_requested`; Intervals.icu flags never grant it and a Garmin push never grants an Intervals.icu write.
 
 Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/proposal_creation.py:_approved_garmin_arguments`
@@ -124,24 +104,14 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `backend/coach/proposal_creation.py:remote_removal_lines`
 - `backend/coach/sync_tools.py:CoachSyncToolService._push_strength_to_garmin`
 - `backend/coach/tool_execution_service.py:CoachStructuredToolExecutionService.execute`
-- `backend/coach/write_gate.py:build_turn_authority`
+- `backend/coach/write_gate.py:_check_garmin_write`
 - `backend/coach/write_gate.py:check_write`
-- `backend/coach/write_gate.py:garmin_removal_requested`
-- `backend/coach/write_gate.py:is_bare_affirmation`
-- `backend/coach/write_gate.py:is_contextual_affirmation`
-- `backend/coach/write_gate.py:remote_requested`
-- `backend/coach/write_gate.py:requested_providers`
 - `tests/test_coach_change_receipts.py:test_a_card_free_sync_lists_its_remote_removals_without_turn_undo`
 - `tests/test_coach_sync_tools.py:test_garmin_push_needs_the_garmin_target_scope_and_approved_entries`
 - `tests/test_coach_tool_execution_service.py:test_a_named_illness_sync_runs_the_bound_payload_with_accepted_findings`
-- `tests/test_coach_write_gate.py:GarminTierTests`
-- `tests/test_coach_write_gate.py:test_contextual_affirmation_accepts_a_detailed_yes_to_a_sync_offer`
-- `tests/test_coach_write_gate.py:test_named_sync_requests_allow_remote_tools_without_the_classifier`
-- `tests/test_coach_write_gate.py:test_negation_covers_its_sentence_up_to_a_contrast_word`
-- `tests/test_coach_write_gate.py:test_pending_origin_carries_a_sync_request`
-- `tests/test_coach_write_gate.py:test_the_classifier_never_grants_the_illness_sync_to_intervals`
-- `tests/test_coach_write_gate.py:test_unnamed_negated_or_asked_syncs_are_denied`
-- `tests/test_coach_write_gate.py:test_without_negates_only_a_phrase_that_names_the_sync`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_a_garmin_push_needs_an_entry_and_names_no_other_provider`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_bounded_syncs_pass_only_for_the_full_credential`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_the_full_remote_authority_never_reaches_another_tool`
 - `tests/test_coach_tool_coverage.py:test_competition_lifecycle_syncs_only_after_explicit_followup`
 - `tests/test_coach_tool_coverage.py:test_garmin_strength_push_is_bound_to_the_stored_units`
 
@@ -423,16 +393,16 @@ The system SHALL check the resulting future plan of every Coach tool write that 
 - **THEN** it holds the last 6 non-future weeks, the next 3 competitions, the planned sessions of the next 14 days (at most 40, with focus and origin), the busy minutes and all-day events of the next 35 days, the planned distribution and strength weeks, the strength progress, `season_phase`, the rule summary, `lessons` and `last_tests` (the last test or race per sport within 120 days), within 20,000 characters.
 
 #### Scenario: Acknowledged deviation
-- **WHEN** the model resubmits with `accept_plan_findings` listing illness_hard, the write actually produced a blocking illness_hard finding, and the write gate's classifier confirms that the athlete's current message, or a short confirmation of the Coach's question about exactly this, explicitly asks to train despite the illness
-- **THEN** the write is saved and the result carries the finding in `plan_check_notes`; the receipt persists only its safe structured summary.
+- **WHEN** a plan write of a full MCP credential names `illness_action: override` (CA21) and actually produces a blocking illness_hard finding
+- **THEN** the write is saved and the result carries the finding in `plan_check_notes`; the receipt persists only its safe structured summary, and the override holds for that call only.
 
 #### Scenario: Unconfirmed deviation
-- **WHEN** the write produced a blocking illness_hard finding that `accept_plan_findings` lists, but the classifier does not confirm an explicit athlete request, or fails or is unavailable
-- **THEN** nothing is saved, the tool result is a failure with reason `illness_not_confirmed`, and the Coach asks one clarification question.
+- **WHEN** the write produced a blocking illness_hard finding and its call names no matching `illness_action`, whatever `accept_plan_findings` lists
+- **THEN** nothing is saved, the tool result is a failure with reason `illness_not_confirmed`, and the guidance names the Pacecraft app; no wording, classifier or model confirms it.
 
 #### Scenario: Listing without a finding
-- **WHEN** the model lists illness_hard in `accept_plan_findings` but the write produced no blocking illness_hard finding
-- **THEN** the classifier is not asked and the write is saved normally.
+- **WHEN** a call lists illness_hard in `accept_plan_findings` but the write produced no blocking illness_hard finding and names no `illness_action`
+- **THEN** no illness decision is asked and the write is saved normally.
 
 #### Scenario: Visible plan notes
 - **WHEN** a successful Coach plan write produces notes
@@ -442,7 +412,6 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService._apply_checked`
 - `backend/coach/change_receipts.py:change_summary`
 - `backend/coach/tool_execution_service.py:CoachStructuredToolExecutionService.execute`
-- `backend/coach/write_gate.py:illness_override_confirmed`
 - `backend/planning/brief_budget.py:fit_brief`
 - `backend/planning/intensity_distribution.py:MODEL_RANGES`
 - `backend/planning/intensity_distribution.py:distribution_findings`
@@ -471,7 +440,7 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/coach-turn-undo.test.cjs`
 - `tests/test_coach_adaptive_apply.py:AdaptiveApplyPlanGuardTests`
 - `tests/test_coach_change_receipts.py:test_plan_notes_are_safe_and_only_attached_to_successful_writes`
-- `tests/test_coach_write_gate.py:IllnessOverrideTests`
+- `tests/test_coach_write_gate.py:ImpactTests.test_the_only_blocking_plan_code_is_the_illness_the_server_derives`
 - `tests/test_intensity_distribution.py:RunningWeekTests`
 - `tests/test_intensity_distribution.py:test_easy_and_partial_weeks_are_not_judged`
 - `tests/test_intensity_distribution.py:UnitFallbackTests`
@@ -541,28 +510,28 @@ The Coach plan and template tools SHALL accept `strength_structure` (strict plan
 Evidence: `backend/coach/tool_schemas.py`, `backend/coach/playbooks.py`; `tests/test_strength_structure.py`, `tests/test_coach_playbooks.py`.
 
 ### Requirement: Tool-specific bulk threshold
-A Coach write tool MAY declare that it counts as a bulk change from a lower number of records than the general threshold; a call reaching that number SHALL need the athlete's confirmed bulk request in the tool's domain, failing closed like any bulk change. Filling product gaps counts as bulk from two products.
+A Coach write tool MAY declare that it counts as a bulk change from a lower number of records than the general threshold; a call reaching that number SHALL pass only for a tool `MCP_FULL_ALLOWED` names for bulk, failing closed like any bulk change. Filling product gaps counts as bulk from two products.
 
 #### Scenario: Several products filled
-- **WHEN** the Coach fills gaps of two or more products in one turn without a confirmed bulk request in the nutrition domain
-- **THEN** the call is denied before any write, and the Coach asks the athlete first.
+- **WHEN** a Schreibend credential fills gaps of two or more products in one call
+- **THEN** it passes as one capped bulk change with an undo snapshot (#4595), because `fill_nutrition_product_gaps` is named for bulk; a Lesend credential is denied before any write.
 
 #### Scenario: One product filled
-- **WHEN** the Coach fills gaps of one product, also with values from several origins or in a second attempt within the turn
-- **THEN** no bulk confirmation is needed, because products count by id; the write still needs the athlete's own request and shows a receipt.
+- **WHEN** a Schreibend credential fills gaps of one product, also with values from several origins or in a second attempt within the turn
+- **THEN** it is no bulk change, because products count by id; the write still shows a receipt.
 
-Evidence: `backend/coach/tool_specs.py:ToolSpec.bulk_from`, `backend/coach/tool_specs.py:ToolSpec.distinct_records`, `backend/coach/write_gate.py:record_ids`, `backend/coach/write_gate.py:call_impact`, `backend/coach/turn_write_gate.py:CoachTurnWriteGate`, `backend/coach/dialogue_action.py` (`local_nutrition_gaps`); `tests/test_coach_write_gate.py:test_many_records_in_one_turn_need_a_confirmed_bulk_change` (gap scope cases).
+Evidence: `backend/coach/tool_specs.py:ToolSpec.bulk_from`, `backend/coach/tool_specs.py:ToolSpec.distinct_records`, `backend/coach/write_gate.py:record_ids`, `backend/coach/write_gate.py:call_impact`, `backend/coach/turn_write_gate.py:CoachTurnWriteGate`; `tests/test_coach_write_gate.py:ImpactTests.test_many_records_in_one_turn_are_bulk` (gap scope cases), `tests/test_coach_write_gate.py:ImpactTests.test_a_product_gap_fill_counts_each_product_once_in_the_turn`, `tests/test_coach_turn_write_gate.py:TurnWriteGateTests.test_a_resumed_gap_fill_counts_each_product_once`.
 
 ### Requirement: CA12 Gate decision order and denial result
 The write gate SHALL decide every non-read tool call in one fixed order and SHALL answer a denied call with a not-performed result that is neither executed nor recorded as a step.
 
 #### Scenario: Decision order
 - **WHEN** a call reaches the gate (after replay lookup and request classification)
-- **THEN** the gate checks in this order: an ungated tool (`start_provider_refresh`) is allowed; a tool without a gate domain is `unknown_tool`; 25 allowed gated writes, counting those of the turn's stored receipts, end in `cap_exceeded`; a turn not started by a stored athlete message is `no_athlete_message`; a Garmin push follows its own wording rules (CA5); an Intervals.icu write (an Intervals.icu domain tool, `remote_write: true` or the illness sync) needs the named sync (`remote_not_requested`); a delete, a whole-plan or bulk change and the approval of a previewed change need the classifier verdict of their domain (`impact_not_confirmed`, `approval_not_confirmed`); only then the call counts as a write with its records (counts per tool are in `openspec/COACH_TOOLS.md`)
+- **THEN** the gate checks in this order: a Lesend credential is `mcp_scope_denied` for every write; an ungated tool (`start_provider_refresh`) is allowed unless it asks for a full resync (`full_resync_not_requested`); a tool without a gate domain is `unknown_tool`; 25 allowed gated writes, counting those of the turn's stored receipts, end in `cap_exceeded` (an own undo is exempt); a Garmin push needs an upload or removal entry and a remote kind in `MCP_FULL_ALLOWED` (`remote_garmin_not_requested`); an Intervals.icu write (an Intervals.icu domain tool, `remote_write: true` or the illness sync) needs the tool's remote kind (`remote_not_requested`); a delete, a whole-plan or bulk change, an unnamed action, a cleared decision, the approval of a previewed change and a plan sync's scope pass only as `MCP_FULL_DELETES`, `MCP_FULL_ALLOWED`, `MCP_FULL_ACTIONS` and `MCP_FULL_NO_CLEAR` name them (`impact_not_confirmed`, `approval_not_confirmed`, `mcp_sync_scope`); only then the call counts as a write with its records (counts per tool are in `openspec/COACH_TOOLS.md`); last, a tool whose MCP scope does not offer it is `mcp_scope_denied`, whatever allowed it before
 
 #### Scenario: Denial result
 - **WHEN** the gate denies a call
-- **THEN** the model receives `{"ok": false, "status": "not_performed", "reason": "write_not_authorized", "gate_reason": <reason>, "message": <guidance>}` (`reason` is `write_cap_exceeded` for the cap) with fixed English guidance that nothing was saved or sent and the call must be neither repeated nor claimed, naming the provider for a remote denial; no step is recorded, so the denial becomes neither a failure nor a pending request, and a `coach_write_denied` warning with the tool (or `unknown`), domain and reason is logged
+- **THEN** the client receives `{"ok": false, "status": "not_performed", "reason": "write_not_authorized", "gate_reason": <reason>, "message": <guidance>}` (`reason` is `write_cap_exceeded` for the cap) with fixed English text that nothing was saved or sent and the call must be neither repeated nor claimed, followed by the German guidance that names the Pacecraft app (the budget text for the cap); no step is recorded, so the denial becomes neither a failure nor a pending request, and a `coach_write_denied` warning with the tool (or `unknown`), domain and reason is logged
 
 #### Scenario: Retry of a provider job
 - **WHEN** a sync job failed
@@ -576,24 +545,9 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `backend/coach/write_gate.py:check_write`
 - `backend/coach/write_gate.py:record_count`
 - `tests/test_coach_write_gate.py:RegistryCoverageTests.test_every_non_read_registry_tool_is_gated_or_explicitly_ungated`
+- `tests/test_coach_write_gate.py:ScopeMatrixTests.test_a_full_credential_is_decided_by_the_tables`
 - `tests/test_coach_write_gate.py:WriteCapTests.test_cap_is_25_and_counts_allowed_writes`
-
-### Requirement: CA13 Impact classifier request
-The impact classifier SHALL be one stateless model request with a strict JSON schema, fed only the athlete's text, the tail of the previous Coach message and the original text of a retried request, and its verdict SHALL never grant a remote write or an Intervals.icu sync.
-
-#### Scenario: Classifier request
-- **WHEN** a delete, whole-plan, bulk or approval call, or an `illness_hard` finding the athlete is said to accept, needs a verdict
-- **THEN** one request goes to the turn's own model on its own transport (OpenAI or Claude) with reasoning effort `low`, at most 1,024 output tokens and nothing stored at the provider; its input is compact JSON of `athlete_message` (at most 2,000 characters), `previous_assistant_message` (its last 1,200 characters) and, when a pending request has one, `original_athlete_request` (at most 2,000 characters); the schema `write_impact` is `{requests: [{domain, delete, bulk}], accepts_proposal, accepts_illness_override}` with the domains planning, profile, competition, checkin, nutrition and undo; the instruction text is `CLASSIFIER_INSTRUCTIONS`, normative like the modules of CC9c
-
-#### Scenario: Verdict use
-- **WHEN** the verdict is read
-- **THEN** it is requested at most once per turn and reused; domains outside the six are dropped; only a boolean `true` accepts a proposal or the illness override; a delete or bulk confirmation holds only for its own domain
-
-#### Scenario: Failure
-- **WHEN** no model is set, the request fails or its output is no valid JSON of that shape
-- **THEN** nothing is confirmed and the gate denies the call
-
-Evidence: `backend/coach/turn_write_gate.py:build_impact_classifier`, `backend/coach/write_gate.py:CLASSIFIER_INSTRUCTIONS`, `backend/coach/write_gate.py:CLASSIFIER_SCHEMA`, `backend/coach/write_gate.py:classifier_input`, `backend/coach/write_gate.py:parse_verdict`, `backend/coach/tool_wiring.py:build_coach_tool_rounds`, `tests/test_coach_write_gate.py:DestructiveTierTests.test_classifier_runs_once_per_turn_and_only_for_high_impact`.
+- `tests/test_coach_turn_write_gate.py:TurnWriteGateTests.test_denial_is_logged_with_tool_domain_and_reason_only`
 
 ### Requirement: CA14 Request classification before the write gate
 The system SHALL classify every non-read dialogue call from its validated `_request` and live local state before the gate runs: it decides whether the step is a local action, a remote write or a provider refresh, checks target, sync scope, scope tokens and period, and refuses a mismatch without executing the tool.
@@ -752,38 +706,39 @@ The system SHALL apply `update_profile`, `apply_training_patch`, `manage_trainin
 
 Evidence: `backend/coach/profile_update.py:CoachProfileUpdateService.apply`, `backend/coach/training_patch.py:CoachTrainingPatchService.apply`, `backend/coach/training_template_tools.py`, `backend/coach/library_plan_tools.py:require_complete_template`, `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService.apply`, `backend/coach/planning_action_tools.py:CoachPlanningActionToolService._undo_training_change`, `tests/test_coach_training_patch.py:test_named_plan_stores_constraints_only_under_that_plan`, `tests/test_coach_adaptive_apply.py:test_only_the_first_athlete_message_after_the_preview_can_approve`, `tests/test_coach_planning_action_tools.py:CoachPlanningActionToolServiceTests.test_create_undo_with_apply_is_only_offered_as_a_card`.
 
-### Requirement: CA20 MCP origin authority
-The system SHALL treat a Coach tool call over MCP as its own origin (athlete decision 2026-11-30, #4389): the athlete's MCP credential replaces the stored athlete message only for offered ordinary local writes without delete or bulk impact and the body push of the named exceptions #3403/#3559; the authority is marked `mcp_origin`, never `athlete_started`, and has no classifier, remote request or approval.
+### Requirement: CA20 The credential scope is the one write authority
+The system SHALL treat a Coach tool call over MCP as its own origin (athlete decision 2026-11-30, #4389) and SHALL decide it by the credential's scope and the deterministic guards of the gate alone (D2, #4404): a Lesend credential writes nothing, and a Schreibend one only what the tables of the gate name; there is no stored athlete message, impact classifier, sync wording or other confirmation, and a decision that once depended on one is an explicit denial.
 
 #### Scenario: Ordinary local write over MCP
 - **WHEN** an MCP call with a `full` credential ("Schreibend", #4519) makes an offered local write within the MCP budgets
-- **THEN** `check_write` admits it under the MCP authority and the Coach's scope, object, period and plan checks still apply
+- **THEN** `check_write` admits it under the credential's scope and the Coach's scope, object, period and plan checks still apply
 
 #### Scenario: Guard that does not know MCP
-- **WHEN** a guard decides by `athlete_started`, the impact classifier, the athlete's sync wording or an approval
+- **WHEN** a call needs a confirmation that no table grants (a delete or archive no pair names, a whole-plan or bulk change of an unnamed tool, an approval, a remote write of an unnamed tool, a full resync)
 - **THEN** the MCP call is denied, so a guard added later fails closed for MCP
 
 #### Scenario: Tool without an MCP scope
 - **WHEN** a tool spec names no MCP scope
-- **THEN** the tool is not offered over MCP
+- **THEN** the tool is not offered over MCP, and the gate denies it last with `mcp_scope_denied`
 
 #### Scenario: Profile, thresholds and zones over MCP
 - **WHEN** a `full` credential calls `update_profile`, with or without `thresholds`, or `save_zones` (`save`, `adopt_first_threshold`, `adopt_lt2`) (#4525)
-- **THEN** each is one ordinary profile write of one record, an LT1 clear included; `replace: true` stays a delete the MCP authority never confirms, a `read` credential is denied both tools, and an in-app Coach call with `thresholds` is refused (403 `thresholds_mcp_only`): the in-app Coach keeps the #3956 replace confirmation
+- **THEN** each is one ordinary profile write of one record, an LT1 clear included; `replace: true` stays a delete that no pair names, and a `read` credential is denied both tools
 
 Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/profile_update.py:CoachProfileUpdateService.apply`
 - `backend/coach/tool_specs.py:MCP_SCOPES`
 - `backend/coach/write_gate.py:check_write`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_a_tool_without_the_scope_is_denied_inside_the_gate`
+- `tests/test_coach_write_gate.py:ScopeMatrixTests.test_a_tool_the_scope_does_not_offer_is_denied_after_every_other_check`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_a_tool_without_the_scope_is_denied_for_a_read_credential`
 - `tests/test_coach_profile_update.py:CoachProfileUpdateTests.test_thresholds_come_only_from_a_schreibend_mcp_call`
 - `tests/test_mcp.py:SurfaceTests.test_a_tool_without_an_mcp_scope_is_never_offered`
 - `tests/test_mcp.py:SurfaceTests.test_unoffered_tools_fail_without_effect`
-- `tests/test_mcp_writes.py:McpWriteTests.test_guards_keyed_on_the_athlete_stay_closed_for_mcp`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_read_credential_is_denied_every_write`
 - `tests/test_mcp_writes.py:McpWriteTests.test_zones_are_saved_and_tracked_and_a_replace_stays_in_the_app`
 
 ### Requirement: CA21 MCP full authority
-The system SHALL decide a `full` MCP credential's calls as `mcp_origin` and `mcp_full`, never `athlete_started`, without classifier (#4402), against `MCP_FULL_ALLOWED` inside `check_write`: bulk only for planning tools, approval only for `apply_adaptive_replan`, remote only for the 3 sync tools and the illness sync, refresh only for a normal refresh; an unoffered tool is denied, `remote_write` is off elsewhere, a delete, archive or illness decision passes only as named (#4432).
+The system SHALL decide a `full` MCP credential's calls by its scope (#4402), against `MCP_FULL_ALLOWED` inside `check_write`: bulk only for planning tools, approval only for `apply_adaptive_replan`, remote only for the 3 sync tools and the illness sync, refresh only for a normal refresh; an unoffered tool is denied, `remote_write` is off elsewhere, a delete, archive or illness decision passes only as named (#4432).
 
 #### Scenario: Allowlist from the tool specs
 - **WHEN** the deny matrix is generated from `TOOL_SPECS`
@@ -830,11 +785,11 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_coach_dialogue_plan_scope.py:CoachDialoguePlanScopeServiceTests.test_an_mcp_draft_binds_only_to_an_mcp_request_and_is_never_explicit`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_a_full_plan_sync_names_its_units_and_never_repairs`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_a_full_refresh_is_a_normal_one_never_a_full_resync`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_an_illness_sync_only_for_full_and_never_athlete_started`
+- `tests/test_coach_write_gate.py:McpFullTierTests.test_an_illness_sync_only_for_full`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_bounded_syncs_pass_only_for_the_full_credential`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_only_the_named_removing_pairs_pass_and_only_for_full`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_records_counted_in_the_turn_never_make_an_approval_bulk`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_the_deny_matrix_follows_the_tool_specs`
+- `tests/test_coach_write_gate.py:ImpactTests.test_records_counted_in_the_turn_never_make_an_approval_bulk`
+- `tests/test_coach_write_gate.py:ScopeMatrixTests.test_the_deny_matrix_follows_the_tool_specs`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_the_full_remote_authority_never_reaches_another_tool`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_full_apply_syncs_its_new_illness_pause_with_its_dates`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_named_override_holds_for_its_own_call_only`

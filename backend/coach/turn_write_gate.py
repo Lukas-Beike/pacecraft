@@ -1,84 +1,27 @@
-"""Bind the pure write gate to one Coach turn and its tool calls."""
+"""Bind the pure write gate to one MCP turn and its tool calls."""
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
-from backend.coach.context_selection import request_chain_ids, select_coach_context
 from backend.coach.tool_specs import TOOL_DOMAIN, UNGATED_TOOLS
 from backend.coach.write_gate import (
-    MCP_AUTHORITY,
-    MCP_FULL_AUTHORITY,
-    REMOTE_DENIALS,
-    REMOTE_GARMIN,
-    REMOTE_INTERVALS,
-    REMOTE_WAHOO,
     GateDecision,
-    ImpactClassifier,
-    ImpactVerdict,
-    PendingOrigin,
-    TurnAuthority,
     TurnGateState,
-    build_turn_authority,
     call_impact,
     check_write,
     count_records,
-    illness_override_confirmed,
     resumed_records,
 )
 
-_RETRYABLE_PENDING_STATUSES = frozenset({"needs_clarification", "failed"})
 _NOT_PERFORMED = (
     "Nothing was saved or sent. Do not repeat this write call and do not claim it "
     "happened."
 )
-_DENIAL_GUIDANCE = {
-    "impact_not_confirmed": (
-        "Deleting or archiving records, replacing or committing a whole plan, and "
-        "changing many records at once need the athlete's explicit request for "
-        "exactly that. Ask one concise question that names what would be "
-        "deleted, replaced or changed."
-    ),
-    "approval_not_confirmed": (
-        "The athlete's message does not ask to apply the previewed plan change. "
-        "Do not apply it. Only the athlete's very next message after a preview "
-        "can approve it, so create a fresh preview with preview_adaptive_replan "
-        "now and ask once, in your answer, whether to apply it."
-    ),
-    "cap_exceeded": (
-        "This turn already made the maximum number of changes. Tell the athlete "
-        "what was saved so far and offer to continue in a new message."
-    ),
-    "full_resync_not_requested": (
-        "A full resync runs only when the athlete's own message names Garmin or "
-        "Wahoo and asks for a full resync. Run a normal refresh instead, or ask "
-        "whether the athlete wants the full resync."
-    ),
-}
-# A remote denial names only the provider the call targeted (decision.domain).
-_REMOTE_GUIDANCE = {
-    REMOTE_INTERVALS: (
-        "The athlete's message does not ask to write to Intervals.icu. Keep the "
-        "change local and offer the sync instead."
-    ),
-    REMOTE_GARMIN: (
-        "The athlete's message does not ask to send workouts to Garmin. Keep the "
-        "change local and offer the Garmin send instead."
-    ),
-    REMOTE_WAHOO: (
-        "The athlete's message does not ask to send workouts to Wahoo. Keep the "
-        "change local and offer the Wahoo send instead."
-    ),
-}
-_DEFAULT_GUIDANCE = (
-    "This change is not available in this turn. Answer without saving and say "
-    "that nothing was changed."
-)
 
-
-# An MCP client cannot ask the athlete in this chat: it names the app (#4397).
+# An MCP client cannot ask the athlete in a chat: it names the app (#4397).
 MCP_GUIDANCE = "Nicht über MCP möglich; in der Pacecraft-App erledigen."
 MCP_CAP_GUIDANCE = (
     "Das MCP-Budget dieser Runde oder des Tages ist aufgebraucht; in der "
@@ -90,16 +33,6 @@ MCP_FULL_CAP_GUIDANCE = (
     "in großem Umfang, 3 Freigaben, 4 Synchronisierungen, 4 Datenabrufe); in der "
     "Pacecraft-App weitermachen."
 )
-
-
-def _guidance(decision: GateDecision, *, mcp: bool = False) -> str:
-    if mcp:
-        return MCP_CAP_GUIDANCE if decision.reason == "cap_exceeded" else MCP_GUIDANCE
-    if decision.reason in REMOTE_DENIALS:
-        return _REMOTE_GUIDANCE.get(
-            decision.domain or "", _REMOTE_GUIDANCE[REMOTE_INTERVALS]
-        )
-    return _DENIAL_GUIDANCE.get(decision.reason, _DEFAULT_GUIDANCE)
 
 
 def _succeeded(result: Any) -> bool:
@@ -117,79 +50,19 @@ def _entry_records(entry: Mapping[str, Any]) -> int:
     return len(changes) if isinstance(changes, list) else 0
 
 
-def _previous_assistant_text(context: Mapping[str, Any]) -> str:
-    """Return the directly preceding chat message, only when it is the Coach's."""
-    current_id = context.get("current_user_message_id")
-    if not isinstance(current_id, int):
-        return ""
-    earlier = [
-        item
-        for item in context.get("messages") or []
-        if isinstance(item, dict)
-        and isinstance(item.get("id"), int)
-        and item["id"] < current_id
-    ]
-    previous = max(earlier, key=lambda item: item["id"], default=None)
-    if previous is None or previous.get("role") != "assistant":
-        return ""
-    return str(previous.get("content") or "")
-
-
-def _pending_origin(
-    message: str, context: Mapping[str, Any], current_id: int
-) -> PendingOrigin | None:
-    """Let an explicit retry or answer inherit the athlete's original request."""
-    pending = context.get("pending_request")
-    if (
-        not isinstance(pending, dict)
-        or pending.get("status") not in _RETRYABLE_PENDING_STATUSES
-        or not select_coach_context(message, dict(context)).retain_pending_request
-    ):
-        return None
-    # Only the server-recorded chain (the request and its clarification answers);
-    # older ids the model cited never widen the authority.
-    wanted = set(request_chain_ids(pending)) - {current_id}
-    origins = [
-        item
-        for item in context.get("messages") or []
-        if isinstance(item, dict)
-        and item.get("role") == "user"
-        and item.get("id") in wanted
-    ]
-    if not origins:
-        return None
-    return PendingOrigin(
-        origin_message_id=max(item["id"] for item in origins),
-        origin_text="\n".join(str(item.get("content") or "") for item in origins),
-    )
-
-
 class CoachTurnWriteGate:
-    """Decide every non-read tool call of one turn; owns the per-turn counters."""
+    """Decide every non-read tool call of one MCP turn; owns the per-turn
+    counters. Without ``full`` (a Lesend credential) every write is denied."""
 
     def __init__(
         self,
         *,
-        message: str,
-        context: Mapping[str, Any],
-        model: str | None,
         command_receipts: list[dict[str, Any]],
         read_only_tools: frozenset[str],
-        classifier_factory: Callable[[str], ImpactClassifier] | None,
         logger: logging.Logger,
-        authority: TurnAuthority | None = None,
+        full: bool = False,
     ) -> None:
-        self._message = message
-        self._previous = _previous_assistant_text(context)
-        current_id = context.get("current_user_message_id")
-        self._authority = authority or build_turn_authority(
-            current_id if isinstance(current_id, int) else 0,
-            message,
-            self._previous,
-            _pending_origin(
-                message, context, current_id if isinstance(current_id, int) else 0
-            ),
-        )
+        self._full = full
         # A resumed turn already spent part of its write and bulk budget; only
         # a call that did not fail counts toward the bulk budget (#2335).
         writes = [
@@ -210,30 +83,8 @@ class CoachTurnWriteGate:
                 resumed_records(self._state, tool, _entry_records(entry), ids),
                 ids,
             )
-        self._model = model
         self._read_only_tools = read_only_tools
-        self._classifier_factory = classifier_factory
-        self._classifier: ImpactClassifier | None = None
         self._logger = logger
-
-    def _classify(
-        self, current_text: str, previous_text: str, origin_text: str
-    ) -> ImpactVerdict:
-        if not self._model or self._classifier_factory is None:
-            raise LookupError("no impact classifier")
-        if self._classifier is None:
-            self._classifier = self._classifier_factory(self._model)
-        return self._classifier(current_text, previous_text, origin_text)
-
-    def confirms_illness_override(self) -> bool:
-        """Whether the athlete asked to train despite the reported illness."""
-        return illness_override_confirmed(
-            self._state,
-            self._classify,
-            self._authority,
-            self._message,
-            self._previous,
-        )
 
     def impact(
         self, tool_name: str, arguments: Mapping[str, Any] | None
@@ -261,27 +112,20 @@ class CoachTurnWriteGate:
             dict(state.tool_record_ids),
         )
         decision = check_write(
-            tool_name,
-            self._authority,
-            state=self._state,
-            classifier=self._classify,
-            current_text=self._message,
-            previous_assistant_text=self._previous,
-            arguments=arguments,
+            tool_name, full=self._full, state=self._state, arguments=arguments
         )
         if decision.allowed:
             self._before_call = before
             return None
         self._log(tool_name, decision)
+        capped = decision.reason == "cap_exceeded"
         return {
             "ok": False,
             "status": "not_performed",
-            "reason": "write_cap_exceeded"
-            if decision.reason == "cap_exceeded"
-            else "write_not_authorized",
+            "reason": "write_cap_exceeded" if capped else "write_not_authorized",
             "gate_reason": decision.reason,
             "message": f"{_NOT_PERFORMED} "
-            + _guidance(decision, mcp=self._authority.mcp_origin),
+            + (MCP_CAP_GUIDANCE if capped else MCP_GUIDANCE),
         }
 
     def settle(self, result: Any) -> None:
@@ -314,49 +158,21 @@ class CoachTurnWriteGate:
 
 
 class CoachWriteGateService:
-    """Open one write gate per turn; without a classifier factory none confirms."""
+    """Open one write gate per MCP turn."""
 
-    def __init__(
-        self,
-        read_only_tools: frozenset[str],
-        logger: logging.Logger,
-        classifier_factory: Callable[[str], ImpactClassifier] | None = None,
-    ) -> None:
+    def __init__(self, read_only_tools: frozenset[str], logger: logging.Logger) -> None:
         self._read_only_tools = read_only_tools
-        self._classifier_factory = classifier_factory
         self._logger = logger
-
-    def open_turn(
-        self,
-        *,
-        message: str,
-        context: Mapping[str, Any],
-        model: str | None,
-        command_receipts: list[dict[str, Any]],
-    ) -> CoachTurnWriteGate:
-        return CoachTurnWriteGate(
-            message=message,
-            context=context,
-            model=model,
-            command_receipts=command_receipts,
-            read_only_tools=self._read_only_tools,
-            classifier_factory=self._classifier_factory,
-            logger=self._logger,
-        )
 
     def open_mcp_turn(
         self, command_receipts: list[dict[str, Any]], *, full: bool = False
     ) -> CoachTurnWriteGate:
-        """The gate of an MCP turn (#4389): no athlete text, no model, so no
-        classifier verdict and no named sync; only plain local writes pass,
-        and for a full credential what ``MCP_FULL_ALLOWED`` names (#4402)."""
+        """The gate of an MCP turn (#4389), decided by the credential's scope:
+        a Lesend credential writes nothing, a Schreibend one what
+        ``MCP_FULL_ALLOWED`` and the other tables of the write gate name (#4402)."""
         return CoachTurnWriteGate(
-            message="",
-            context={},
-            model=None,
             command_receipts=command_receipts,
             read_only_tools=self._read_only_tools,
-            classifier_factory=self._classifier_factory,
             logger=self._logger,
-            authority=MCP_FULL_AUTHORITY if full else MCP_AUTHORITY,
+            full=full,
         )

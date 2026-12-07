@@ -1,9 +1,13 @@
-"""Coach write gate: impact tiers, never a grant of authority."""
+"""MCP write gate: one authority model, the credential scope (#4404, D2).
 
-import logging
+A Lesend credential writes nothing; a Schreibend ("full") one passes what the
+tables of the gate name. Nothing is confirmed by a model or an athlete's words,
+so every decision is checked per scope.
+"""
+
 import unittest
 from contextlib import contextmanager
-from dataclasses import FrozenInstanceError
+from unittest.mock import Mock, patch
 
 from backend.coach import write_gate as gate
 from backend.coach.authorization import dialogue_tools
@@ -15,51 +19,192 @@ from backend.coach.tool_registry import build_tool_contracts
 from backend.coach.tool_specs import DELETE_TOOLS, TOOL_SPECS
 from backend.coach.training_template_tools import TrainingTemplateToolService
 from backend.coach.turn_write_gate import CoachTurnWriteGate
+from backend.planning import plan_checks
 
 _DELETE_TOOLS = (
     "delete_competition",
     "delete_nutrition_entry",
     "delete_nutrition_template",
 )
+LESEND = "mcp_scope_denied"
 
 
-def _authority(text, previous="", message_id=7, pending_origin=None):
-    return gate.build_turn_authority(message_id, text, previous, pending_origin)
+def _check(tool, *, full=True, **kwargs):
+    return gate.check_write(tool, full=full, **kwargs)
 
 
-def _check(tool, text, previous="", **kwargs):
-    authority = kwargs.pop("authority", None) or _authority(text, previous)
-    return gate.check_write(
-        tool,
-        authority,
-        current_text=text,
-        previous_assistant_text=previous,
-        **kwargs,
-    )
+def _plan_request(*scope):
+    return {"_request": {"scope": list(scope or ["training_plan:p1"])}}
 
 
-def _verdict(domains=(), delete=False, bulk=False, accepts=False, illness=False):
-    listed = frozenset(domains)
-    return gate.ImpactVerdict(
-        listed,
-        listed if delete else frozenset(),
-        listed if bulk else frozenset(),
-        accepts,
-        illness,
-    )
+# A full credential's bounded sync as the Coach's preparation leaves it (#4402).
+_FULL_SYNCS = {
+    "start_intervals_plan_sync": {
+        "_request": {"sync_scope": "selected", "remote_write": True}
+    },
+    "sync_competitions": {"_request": {"sync_scope": None, "remote_write": True}},
+    "push_strength_to_garmin": {
+        "entries": [{"local_id": "u1"}, {"local_id": "u2", "remove": True}],
+        "_request": {"sync_scope": "selected", "remote_write": True},
+    },
+}
+GARMIN_PUSH = {"entries": [{"local_id": "u1", "remove": False}]}
+GARMIN_REMOVE = {"entries": [{"local_id": "u1", "remove": True}]}
+_WEEK = [{"action": "update"}] * (gate.BULK_THRESHOLD + 1)
 
-
-class _Classifier:
-    def __init__(self, result=gate.NO_IMPACT, error=None):
-        self.result = result
-        self.error = error
-        self.calls = []
-
-    def __call__(self, current_text, previous_assistant_text, origin_text):
-        self.calls.append((current_text, previous_assistant_text, origin_text))
-        if self.error:
-            raise self.error
-        return self.result
+# (tool, arguments, a Schreibend credential's decision reason). A Lesend
+# credential is denied every row with `mcp_scope_denied`.
+MATRIX = (
+    # Ordinary reversible local writes.
+    ("update_profile", None, "ok"),
+    ("save_nutrition_entry", None, "ok"),
+    ("save_checkin", None, "ok"),
+    ("save_competition", None, "ok"),
+    ("save_activity_feedback", None, "ok"),
+    ("apply_training_patch", {"changes": [{"action": "update"}]}, "ok"),
+    ("manage_training_templates", {"templates": [{"action": "create"}]}, "ok"),
+    ("save_body_entry", {"kind": "weight", "date": "2026-11-19", "value": 80}, "ok"),
+    ("save_skinfolds", {"date": "2026-11-19", "folds_mm": {"chest": 8}}, "ok"),
+    ("save_zones", {"action": "adopt_lt2", "sport": "run", "shown": 172}, "ok"),
+    ("save_equipment", {"payload": {"name": "Rad", "status": "active"}}, "ok"),
+    ("update_training_plan", {"payload": {"plan_id": "p", "status": "active"}}, "ok"),
+    ("preview_adaptive_replan", None, "ok"),
+    ("undo_training_change", None, "ok"),
+    ("classify_calendar_event", {"impact": "x"}, "ok"),
+    # Deletes and archives pass only as MCP_FULL_DELETES names the pair.
+    *((tool, {"id": "x"}, "ok") for tool in _DELETE_TOOLS),
+    ("apply_training_patch", {"changes": [{"action": "delete"}]}, "ok"),
+    ("apply_training_patch", {"changes": [{"action": " DELETE "}]}, "ok"),
+    (
+        "apply_training_patch",
+        {"changes": [{"action": "archive"}]},
+        "impact_not_confirmed",
+    ),
+    ("manage_training_templates", {"templates": [{"action": "archive"}]}, "ok"),
+    ("manage_training_templates", {"templates": [{"action": " Archive "}]}, "ok"),
+    (
+        "manage_training_templates",
+        {"templates": [{"action": "delete"}]},
+        "impact_not_confirmed",
+    ),
+    ("update_training_plan", {"payload": {"status": "archived"}}, "ok"),
+    ("update_training_plan", {"payload": {"status": " ARCHIVED "}}, "ok"),
+    (
+        "update_training_plan",
+        {"payload": {"status": "archiviert"}},
+        "impact_not_confirmed",
+    ),
+    ("update_training_plan", {"payload": {"action": "delete"}}, "impact_not_confirmed"),
+    (
+        "save_equipment",
+        {"payload": {"name": "Rad", "status": "archived"}},
+        "impact_not_confirmed",
+    ),
+    (
+        "save_equipment",
+        {"payload": {"name": "Rad", "action": "delete"}},
+        "impact_not_confirmed",
+    ),
+    (
+        "save_body_entry",
+        {"kind": "weight", "value": 80, "replace": True},
+        "impact_not_confirmed",
+    ),
+    (
+        "save_skinfolds",
+        {"folds_mm": {"chest": 8}, "replace": True},
+        "impact_not_confirmed",
+    ),
+    ("save_zones", {"action": "adopt_lt2", "replace": True}, "impact_not_confirmed"),
+    ("manage_nutrition_products", {"payload": {"action": "favorite"}}, "ok"),
+    (
+        "manage_nutrition_products",
+        {"payload": {"action": "archive"}},
+        "impact_not_confirmed",
+    ),
+    (
+        "manage_nutrition_products",
+        {"payload": {"action": "forget"}},
+        "impact_not_confirmed",
+    ),
+    (
+        "manage_nutrition_products",
+        {"payload": {"action": "cleanup"}},
+        "impact_not_confirmed",
+    ),
+    ("manage_nutrition_products", None, "impact_not_confirmed"),
+    ("classify_calendar_event", {"impact": None}, "impact_not_confirmed"),
+    (
+        "classify_calendar_event",
+        {"impact": "x", "series": True},
+        "impact_not_confirmed",
+    ),
+    # Bulk passes only for the tools MCP_FULL_ALLOWED names.
+    ("apply_training_patch", {"changes": _WEEK}, "ok"),
+    ("apply_workout_library_plan", {"entries": [{}] * 8}, "ok"),
+    ("fill_nutrition_product_gaps", {"products": [{}] * 3}, "ok"),
+    (
+        "manage_training_templates",
+        {"templates": [{"action": "create"}] * 8},
+        "impact_not_confirmed",
+    ),
+    ("stage_training_plan", None, "ok"),
+    ("commit_training_plan", _plan_request(), "ok"),
+    ("replace_training_plan", _plan_request(), "ok"),
+    ("replace_training_plan", _plan_request("local_plan"), "impact_not_confirmed"),
+    (
+        "replace_training_plan",
+        _plan_request("training_plan:a", "training_plan:b"),
+        "impact_not_confirmed",
+    ),
+    ("replace_training_plan", _plan_request("training_plan:"), "impact_not_confirmed"),
+    ("replace_training_plan", None, "impact_not_confirmed"),
+    # Approval and the bounded syncs.
+    ("apply_adaptive_replan", None, "ok"),
+    ("apply_adaptive_replan", {"sync_illness_to_intervals": True}, "ok"),
+    ("start_intervals_plan_sync", _FULL_SYNCS["start_intervals_plan_sync"], "ok"),
+    ("start_intervals_plan_sync", {"_request": {"sync_scope": "created"}}, "ok"),
+    (
+        "start_intervals_plan_sync",
+        {"_request": {"sync_scope": "all_pending"}},
+        "mcp_sync_scope",
+    ),
+    ("start_intervals_plan_sync", {"_request": {"sync_scope": None}}, "mcp_sync_scope"),
+    (
+        "start_intervals_plan_sync",
+        {"_request": {"sync_scope": "selected"}, "repair": True},
+        "mcp_sync_scope",
+    ),
+    ("start_intervals_plan_sync", None, "mcp_sync_scope"),
+    ("sync_competitions", _FULL_SYNCS["sync_competitions"], "ok"),
+    ("push_strength_to_garmin", GARMIN_PUSH, "ok"),
+    ("push_strength_to_garmin", GARMIN_REMOVE, "ok"),
+    ("push_strength_to_garmin", _FULL_SYNCS["push_strength_to_garmin"], "ok"),
+    ("push_strength_to_garmin", {"entries": []}, "remote_garmin_not_requested"),
+    ("push_strength_to_garmin", None, "remote_garmin_not_requested"),
+    ("start_provider_refresh", {"_request": {"target": "garmin"}}, "ok"),
+    ("start_provider_refresh", {"full_resync": False}, "ok"),
+    # A remote flag grants nothing to a tool MCP_FULL_ALLOWED names no sync.
+    ("save_checkin", {"_request": {"remote_write": True}}, "remote_not_requested"),
+    ("update_profile", {"sync_illness_to_intervals": True}, "remote_not_requested"),
+    (
+        "apply_training_patch",
+        {"_request": {"remote_write": True}},
+        "remote_not_requested",
+    ),
+    # Denied for every credential, whatever its scope.
+    (
+        "start_provider_refresh",
+        {"full_resync": True, "_request": {"target": "garmin"}},
+        "full_resync_not_requested",
+    ),
+    (
+        "start_provider_refresh",
+        {"full_resync": True, "_request": {"target": "wahoo"}},
+        "full_resync_not_requested",
+    ),
+    ("brand_new_write_tool", None, "unknown_tool"),
+)
 
 
 class RegistryCoverageTests(unittest.TestCase):
@@ -86,357 +231,159 @@ class RegistryCoverageTests(unittest.TestCase):
         self.assertLessEqual(set(gate.TOOL_DOMAIN.values()), gate.DOMAINS)
         proposal_tools = REMOTE_COACH_WRITE_TOOLS | LOCAL_COACH_WRITE_TOOLS
         self.assertLessEqual(proposal_tools, set(gate.TOOL_DOMAIN))
-        # Remote tools need a named sync; adaptive apply is local unless flagged.
+        # Remote tools need a tool MCP_FULL_ALLOWED names one; adaptive apply is
+        # local unless flagged.
         for tool in REMOTE_COACH_WRITE_TOOLS - {
             "apply_adaptive_replan",
             "push_strength_to_garmin",
         }:
             self.assertEqual(gate.TOOL_DOMAIN[tool], "remote_intervals", tool)
+            self.assertIn(gate.REMOTE, gate.MCP_FULL_ALLOWED[tool])
         self.assertEqual(gate.TOOL_DOMAIN["push_strength_to_garmin"], "remote_garmin")
         self.assertEqual(gate.TOOL_DOMAIN["apply_adaptive_replan"], "planning")
         self.assertEqual(gate.TOOL_DOMAIN["undo_training_change"], "undo")
         for tool in _DELETE_TOOLS:
             self.assertIn(tool, gate.TOOL_DOMAIN)
 
-    def test_unknown_non_read_tool_is_denied(self):
-        decision = _check("brand_new_write_tool", "Schieb den Lauf auf Mittwoch")
-        self.assertFalse(decision.allowed)
-        self.assertEqual(decision.reason, "unknown_tool")
-
-    def test_refresh_and_control_tools_are_not_gated(self):
-        for tool in sorted(gate.UNGATED_TOOLS):
-            with self.subTest(tool=tool):
-                decision = _check(tool, "danke")
-                self.assertTrue(decision.allowed)
-                self.assertIsNone(decision.domain)
+    def test_nutrition_transfer_request_has_no_tool_to_call(self):
+        # Athlete decision (#4031): nutrition is never sent to Intervals.icu.
+        self.assertNotIn("sync_nutrition", REMOTE_COACH_WRITE_TOOLS)
 
 
-class NormalizeTests(unittest.TestCase):
-    def test_spellings_fold_together(self):
-        for left, right in (
-            ("Löschen", "loeschen"),
-            ("KÜRZER", "kuerzer"),
-            ("Frühstück", "fruehstueck"),
-            ("Größe", "groesse"),
-            ("äöü", "aeoeue"),
-            ("  viele   Leerzeichen ", "viele leerzeichen"),
-        ):
-            with self.subTest(left=left):
-                self.assertEqual(gate.normalize(left), gate.normalize(right))
+class ScopeMatrixTests(unittest.TestCase):
+    def test_a_full_credential_is_decided_by_the_tables(self):
+        for tool, arguments, reason in MATRIX:
+            with self.subTest(tool=tool, arguments=arguments):
+                decision = _check(tool, arguments=arguments)
+                self.assertEqual(reason, decision.reason)
+                self.assertEqual(reason == "ok", decision.allowed)
 
-    def test_decomposed_umlauts_match(self):
-        self.assertEqual(gate.normalize("übernimm"), "uebernimm")
-
-
-class ApprovalTierTests(unittest.TestCase):
-    TOOL = "apply_adaptive_replan"
-
-    def test_acknowledgement_or_unrelated_message_does_not_approve_a_preview(self):
-        for text in ("danke", "Wie war mein Schlaf?", "👍", ""):
-            with self.subTest(text=text):
-                classifier = _Classifier()
-                decision = _check(self.TOOL, text, classifier=classifier)
+    def test_a_read_credential_writes_nothing(self):
+        for tool, arguments, _reason in MATRIX:
+            with self.subTest(tool=tool, arguments=arguments):
+                state = gate.TurnGateState()
+                decision = _check(tool, full=False, state=state, arguments=arguments)
                 self.assertFalse(decision.allowed)
-                self.assertEqual(decision.reason, "approval_not_confirmed")
-                self.assertEqual(decision.domain, "planning")
-                self.assertTrue(decision.classifier_used)
-                self.assertEqual(len(classifier.calls), 1)
+                self.assertEqual(LESEND, decision.reason)
+                self.assertEqual((0, 0), (state.writes_count, state.records_count))
+        # The default scope of the gate is the closed one.
+        self.assertEqual(LESEND, gate.check_write("update_profile").reason)
 
-    def test_no_classifier_or_a_failing_one_fails_closed(self):
-        text = "Ja, übernimm die Anpassung"
-        self.assertFalse(_check(self.TOOL, text).allowed)
-        for classifier in (
-            _Classifier(error=RuntimeError("synthetic")),
-            _Classifier(result=None),
-            _Classifier(result=_verdict(["nutrition"])),
-        ):
-            with self.subTest(classifier=classifier.result):
-                self.assertFalse(_check(self.TOOL, text, classifier=classifier).allowed)
+    def test_a_denied_call_counts_nothing_and_an_allowed_one_counts_once(self):
+        for tool, arguments, reason in MATRIX:
+            if tool in gate.UNGATED_TOOLS:
+                continue
+            with self.subTest(tool=tool, arguments=arguments):
+                state = gate.TurnGateState()
+                decision = _check(tool, state=state, arguments=arguments)
+                self.assertEqual(int(decision.allowed), state.writes_count)
+                if not decision.allowed:
+                    self.assertEqual(0, state.records_count, reason)
 
-    def test_a_confirming_verdict_approves_the_preview(self):
-        decision = _check(
-            self.TOOL,
-            "Ja, übernimm die Anpassung",
-            classifier=_Classifier(_verdict(["planning"], accepts=True)),
-        )
-        self.assertTrue(decision.allowed, decision)
-        self.assertEqual(decision.domain, "planning")
-
-    def test_a_new_planning_request_instead_of_the_preview_does_not_approve_it(self):
-        text = "Übernimm das nicht, verschieb stattdessen den Dienstag"
-        decision = _check(
-            self.TOOL,
-            text,
-            previous="Vorschlag: Intervalle am Donnerstag kürzen. Übernehmen?",
-            classifier=_Classifier(_verdict(["planning"], delete=True, bulk=True)),
-        )
-        self.assertFalse(decision.allowed)
-        self.assertEqual(decision.reason, "approval_not_confirmed")
-        # The same verdict still confirms ordinary planning writes in that turn.
-        self.assertTrue(
-            _check(
-                "apply_training_patch",
-                text,
-                classifier=_Classifier(_verdict(["planning"])),
-            ).allowed
-        )
-
-    def test_the_turn_verdict_is_reused_across_writes(self):
-        classifier = _Classifier(_verdict(["planning", "competition"], accepts=True))
-        authority = _authority("Ja, übernimm die Anpassung")
+    def test_a_tool_the_scope_does_not_offer_is_denied_after_every_other_check(self):
+        scopes = {name: scope for name, scope in gate.MCP_SCOPES.items()}
+        del scopes["save_checkin"], scopes["delete_competition"]
+        del scopes["manage_training_templates"]
         state = gate.TurnGateState()
-        for tool in (self.TOOL, "update_profile", self.TOOL):
-            self.assertTrue(
-                _check(
-                    tool,
-                    "Ja, übernimm die Anpassung",
-                    authority=authority,
-                    state=state,
-                    classifier=classifier,
-                ).allowed
+        with patch.object(gate, "MCP_SCOPES", scopes):
+            for tool, arguments, reason in (
+                ("save_checkin", None, LESEND),
+                ("delete_competition", {"id": "x"}, LESEND),
+                # An earlier denial keeps its own reason.
+                (
+                    "manage_training_templates",
+                    {"templates": [{"action": "delete"}]},
+                    "impact_not_confirmed",
+                ),
+            ):
+                with self.subTest(tool=tool):
+                    decision = _check(tool, state=state, arguments=arguments)
+                    self.assertFalse(decision.allowed)
+                    self.assertEqual(reason, decision.reason)
+        # The refused calls spent no write and no record.
+        self.assertEqual((0, 0), (state.writes_count, state.records_count))
+
+    def test_every_write_tool_has_the_full_scope_only(self):
+        for name in gate.TOOL_DOMAIN:
+            self.assertEqual(gate.MCP_FULL, gate.MCP_SCOPES.get(name), name)
+
+    def test_a_full_resync_is_denied_for_every_credential(self):
+        resync = {"full_resync": True, "_request": {"target": "garmin"}}
+        self.assertEqual(
+            "full_resync_not_requested",
+            _check("start_provider_refresh", arguments=resync).reason,
+        )
+        self.assertEqual(
+            LESEND,
+            _check("start_provider_refresh", full=False, arguments=resync).reason,
+        )
+        # A normal refresh is the full credential's own.
+        refresh = _check(
+            "start_provider_refresh", arguments={"_request": {"target": "garmin"}}
+        )
+        self.assertTrue(refresh.allowed)
+        self.assertIsNone(refresh.domain)
+
+    def test_the_deny_matrix_follows_the_tool_specs(self):
+        # Seven records already counted: every record-writing call is bulk.
+        allowed = set()
+        for spec in TOOL_SPECS:
+            if spec.effect == "read":
+                continue
+            state = gate.TurnGateState(records_count=gate.BULK_THRESHOLD)
+            decision = _check(
+                spec.name,
+                state=state,
+                arguments=_FULL_SYNCS.get(spec.name, _plan_request()),
             )
-        self.assertEqual(len(classifier.calls), 1)
-
-    def test_the_classifier_never_grants_the_illness_sync_to_intervals(self):
-        classifier = _Classifier(_verdict(sorted(gate.DOMAINS), True, True))
-        flagged = {"sync_illness_to_intervals": True}
-        text = "Ja, übernimm die Anpassung"
-        decision = _check(self.TOOL, text, arguments=flagged, classifier=classifier)
-        self.assertFalse(decision.allowed)
-        self.assertEqual(decision.reason, "remote_not_requested")
-        self.assertEqual(classifier.calls, [])
-
-    def test_a_named_sync_still_needs_the_classifier_to_confirm_the_approval(self):
-        flagged = {"sync_illness_to_intervals": True}
-        named = "Übernimm die Pause und synchronisier sie mit Intervals"
-        denied = _check(self.TOOL, named, arguments=flagged, classifier=_Classifier())
-        self.assertFalse(denied.allowed)
-        self.assertEqual(denied.reason, "approval_not_confirmed")
-        allowed = _check(
-            self.TOOL,
-            named,
-            arguments=flagged,
-            classifier=_Classifier(_verdict(["planning"], accepts=True)),
+            if decision.allowed:
+                allowed.add(spec.name)
+            elif decision.reason != LESEND:
+                self.assertEqual(state.writes_count, 0, spec.name)
+        # Allowed by name with its kinds, plus the full scope's preview that
+        # has none; any other spec, a new one included, is denied.
+        # An own undo (#4597) counts no record, so it is no bulk of a full turn.
+        self.assertEqual(
+            allowed,
+            set(gate.MCP_FULL_ALLOWED)
+            | {"preview_adaptive_replan", "undo_training_change"},
         )
-        self.assertTrue(allowed.allowed, allowed)
-
-
-_ILLNESS_ARGS = {"accept_plan_findings": ["illness_hard"], "changes": []}
-
-
-class IllnessOverrideTests(unittest.TestCase):
-    def _write(self, classifier, arguments=None):
-        return _check(
-            "apply_training_patch",
-            "Ich bin krank, aber ich will trotzdem hart trainieren",
-            classifier=classifier,
-            arguments=_ILLNESS_ARGS if arguments is None else arguments,
+        for name in _DELETE_TOOLS:
+            self.assertNotIn(name, allowed)
+        self.assertEqual(
+            {name for name, kinds in gate.MCP_FULL_ALLOWED.items() if kinds - {"bulk"}},
+            {*_FULL_SYNCS, "start_provider_refresh", "apply_adaptive_replan"},
         )
 
-    def test_listing_alone_never_asks_the_classifier(self):
-        classifier = _Classifier(_verdict(["planning"]))
-        decision = self._write(classifier)
-        self.assertTrue(decision.allowed, decision)
-        self.assertEqual(classifier.calls, [])
 
-    def _confirmed(self, classifier, text="Ja", previous=""):
-        state = gate.TurnGateState()
-        authority = gate.build_turn_authority(7, text, previous, None)
-        return gate.illness_override_confirmed(
-            state, classifier, authority, text, previous
-        )
-
-    def test_override_without_athlete_request_is_not_confirmed(self):
-        self.assertFalse(self._confirmed(_Classifier(_verdict(["planning"]))))
-
-    def test_explicit_request_is_confirmed(self):
-        self.assertTrue(
-            self._confirmed(_Classifier(_verdict(["planning"], illness=True)))
-        )
-
-    def test_classifier_failure_or_absence_is_not_confirmed(self):
-        for classifier in (_Classifier(error=RuntimeError("down")), None):
-            with self.subTest(classifier=classifier):
-                self.assertFalse(self._confirmed(classifier))
-
-    def test_gated_code_is_the_only_blocking_code(self):
-        from backend.planning import plan_checks
-
-        self.assertEqual(plan_checks.BLOCKING_CODES, (gate.ILLNESS_CODE,))
-
-    def test_verdict_parses_the_flag_independently(self):
-        self.assertTrue(
-            gate._verdict({"accepts_illness_override": True}).illness_override
-        )
-        self.assertFalse(gate._verdict({"requests": []}).illness_override)
-        parsed = gate._verdict({"requests": [], "accepts_illness_override": True})
-        self.assertTrue(parsed.illness_override)
-
-    def test_confirmation_of_the_coach_question_is_accepted(self):
-        classifier = _Classifier(_verdict(illness=True))
-        question = "Du bist krank. Willst du trotzdem hart trainieren?"
-        self.assertTrue(self._confirmed(classifier, "Ja", question))
-        self.assertEqual(classifier.calls[0][1], question)
-
-    def test_turn_gate_asks_once_and_caches_the_verdict(self):
-        classifier = _Classifier(_verdict(illness=True))
-        turn = CoachTurnWriteGate(
-            message="plane hart",
-            context={"current_user_message_id": 7},
-            model="m",
-            command_receipts=[],
-            read_only_tools=frozenset(),
-            classifier_factory=lambda model: classifier,
-            logger=logging.getLogger("test"),
-        )
-        self.assertTrue(turn.confirms_illness_override())
-        self.assertTrue(turn.confirms_illness_override())
-        self.assertEqual(1, len(classifier.calls))
-
-    def test_plain_writes_never_call_the_classifier(self):
-        classifier = _Classifier()
-        decision = self._write(classifier, {"accept_plan_findings": [], "changes": []})
-        self.assertTrue(decision.allowed)
-        self.assertEqual(classifier.calls, [])
-
-
-class LocalTierTests(unittest.TestCase):
-    def test_reversible_local_writes_need_no_domain_wording(self):
-        local_tools = (
-            set(gate.TOOL_DOMAIN)
-            - set(_DELETE_TOOLS)
-            - {
-                "replace_training_plan",
-                "commit_training_plan",
-                # Applying a preview needs the classifier; see ApprovalTierTests.
-                "apply_adaptive_replan",
-            }
-        )
-        for text in ("danke", "Das war gestern lecker", "👍", ""):
-            for tool in sorted(local_tools):
-                if gate.TOOL_DOMAIN[tool] in gate.REMOTE_DOMAINS:
-                    continue
-                with self.subTest(text=text, tool=tool):
-                    decision = _check(tool, text, classifier=_Classifier())
-                    self.assertTrue(decision.allowed, decision)
-                    self.assertEqual(decision.domain, gate.TOOL_DOMAIN[tool])
-                    self.assertFalse(decision.classifier_used)
-
-    def test_a_turn_without_a_stored_athlete_message_writes_nothing(self):
-        authority = _authority("Schieb den Lauf auf Mittwoch", message_id=0)
-        self.assertFalse(authority.athlete_started)
-        decision = gate.check_write("update_profile", authority)
-        self.assertFalse(decision.allowed)
-        self.assertEqual(decision.reason, "no_athlete_message")
-
-    def test_small_edits_and_creates_stay_local(self):
-        arguments = {
-            "changes": [
-                {"local_id": "a", "action": "update", "date": "2026-10-15"},
-                {"local_id": "b", "action": "restore"},
-            ],
-            "workouts": [{"date": "2026-10-16"}],
-        }
-        self.assertEqual(gate.call_impact("apply_training_patch", arguments), set())
-        self.assertTrue(
-            _check("apply_training_patch", "ok", arguments=arguments).allowed
-        )
-        create = {"templates": [{"action": "create"}, {"action": "update"}]}
-        self.assertTrue(
-            _check("manage_training_templates", "ok", arguments=create).allowed
-        )
-        plan = {"payload": {"plan_id": "p", "name": "Neu", "status": "active"}}
-        self.assertTrue(_check("update_training_plan", "ok", arguments=plan).allowed)
-
-    def test_authority_is_frozen(self):
-        authority = _authority("ja", "Einheit kürzen?")
-        with self.assertRaises(FrozenInstanceError):
-            authority.remote_requested = True  # type: ignore[misc]
-
-
-class DestructiveTierTests(unittest.TestCase):
-    def test_delete_tools_need_a_confirmed_delete(self):
+class ImpactTests(unittest.TestCase):
+    def test_delete_tools_are_deletes_that_only_the_named_pairs_pass(self):
         for tool in _DELETE_TOOLS:
-            domain = gate.TOOL_DOMAIN[tool]
             with self.subTest(tool=tool):
                 self.assertEqual(gate.call_impact(tool, {}), {"delete"})
-                self.assertEqual(
-                    _check(tool, "weg damit").reason, "impact_not_confirmed"
-                )
-                for verdict in (
-                    _verdict([domain]),
-                    _verdict([], delete=True),
-                    _verdict(["planning" if domain != "planning" else "profile"], True),
-                ):
-                    decision = _check(
-                        tool, "weg damit", classifier=_Classifier(verdict)
-                    )
-                    self.assertFalse(decision.allowed)
-                    self.assertTrue(decision.classifier_used)
-                confirmed = _check(
-                    tool, "weg damit", classifier=_Classifier(_verdict([domain], True))
-                )
-                self.assertTrue(confirmed.allowed, confirmed)
+                self.assertIn(tool, gate.MCP_FULL_DELETES)
+                self.assertIn(tool, DELETE_TOOLS)
 
-    def test_replacing_an_entered_body_value_is_a_delete_in_body(self):
+    def test_replacing_an_entered_value_is_a_delete(self):
         # #3640: a new day's weight is a local write; changing an existing one
-        # removes the old value and needs the athlete's confirmed request.
+        # removes the old value.
         new = {"kind": "weight", "date": "2026-11-19", "value": 80, "replace": False}
-        replace = {**new, "replace": True}
         self.assertEqual(gate.call_impact("save_body_entry", new), frozenset())
-        self.assertTrue(_check("save_body_entry", "80 kg", arguments=new).allowed)
-        self.assertEqual(gate.call_impact("save_body_entry", replace), {"delete"})
+        self.assertEqual(
+            gate.call_impact("save_body_entry", {**new, "replace": True}), {"delete"}
+        )
         # #3959: so does replacing a day's skinfold measurement.
         folds = {"date": "2026-11-19", "folds_mm": {"chest": 8}}
         self.assertEqual(gate.call_impact("save_skinfolds", folds), frozenset())
         self.assertEqual(
             gate.call_impact("save_skinfolds", {**folds, "replace": True}), {"delete"}
         )
-        self.assertEqual(
-            "impact_not_confirmed",
-            _check("save_body_entry", "80 kg", arguments=replace).reason,
-        )
-        for verdict, allowed in (
-            (_verdict(["body"], True), True),
-            (_verdict(["profile"], True), False),
-            (_verdict(["body"]), False),
-        ):
-            with self.subTest(verdict=verdict):
-                decision = _check(
-                    "save_body_entry", "korrigier auf 80 kg",
-                    classifier=_Classifier(verdict), arguments=replace,
-                )  # fmt: skip
-                self.assertEqual(allowed, decision.allowed, decision)
-        # #3956: replacing a measured or entered threshold is a delete in profile.
+        # #3956: replacing a measured or entered threshold is a delete.
         adopt = {"action": "adopt_lt2", "sport": "run", "shown": 172}
         self.assertEqual(gate.call_impact("save_zones", adopt), frozenset())
         self.assertEqual(
             gate.call_impact("save_zones", {**adopt, "replace": True}), {"delete"}
         )
-        for verdict, allowed in (
-            (_verdict(["profile"], True), True),
-            (_verdict(["body"], True), False),
-        ):
-            with self.subTest(verdict=verdict):
-                decision = _check(
-                    "save_zones", "ersetze meine Schwelle",
-                    classifier=_Classifier(verdict), arguments={**adopt, "replace": True},
-                )  # fmt: skip
-                self.assertEqual(allowed, decision.allowed, decision)
-
-    def test_delete_confirmation_is_bound_to_its_domain(self):
-        verdict = gate.ImpactVerdict(
-            frozenset({"competition", "nutrition"}), delete=frozenset({"nutrition"})
-        )
-        mixed = _Classifier(verdict)
-        self.assertFalse(_check("delete_competition", "x", classifier=mixed).allowed)
-        self.assertTrue(_check("delete_nutrition_entry", "x", classifier=mixed).allowed)
-        bulk = _Classifier(
-            gate.ImpactVerdict(
-                frozenset({"planning", "nutrition"}), bulk=frozenset({"nutrition"})
-            )
-        )
-        self.assertFalse(_check("replace_training_plan", "x", classifier=bulk).allowed)
 
     def test_archiving_equipment_is_a_delete(self):
         # save_equipment wraps its fields in payload like the other record tools.
@@ -444,93 +391,55 @@ class DestructiveTierTests(unittest.TestCase):
         active = {"payload": {"name": "Neues Rad", "status": "active"}}
         self.assertEqual(gate.call_impact("save_equipment", archive), {"delete"})
         self.assertEqual(gate.call_impact("save_equipment", active), set())
-        self.assertTrue(_check("save_equipment", "Neues Rad").allowed)
-        self.assertFalse(
-            _check(
-                "save_equipment",
-                "Das Rad ist gut",
-                arguments=archive,
-                classifier=_Classifier(_verdict(["profile"])),
-            ).allowed
-        )
-        self.assertTrue(
-            _check(
-                "save_equipment",
-                "Archivier das alte Rad",
-                arguments=archive,
-                classifier=_Classifier(_verdict(["profile"], delete=True)),
-            ).allowed
-        )
-
-    def test_removing_actions_inside_plan_tools_are_deletes(self):
-        for tool, arguments in (
-            ("apply_training_patch", {"changes": [{"action": "delete"}]}),
-            ("manage_training_templates", {"templates": [{"action": "delete"}]}),
-            ("manage_training_templates", {"templates": [{"action": "archive"}]}),
-            ("update_training_plan", {"payload": {"action": "delete"}}),
-            ("update_training_plan", {"payload": {"status": "archived"}}),
-        ):
-            with self.subTest(tool=tool, arguments=arguments):
-                self.assertIn("delete", gate.call_impact(tool, arguments))
-                self.assertFalse(
-                    _check(
-                        tool,
-                        "Mach das",
-                        arguments=arguments,
-                        classifier=_Classifier(_verdict(["planning"])),
-                    ).allowed
-                )
-                self.assertTrue(
-                    _check(
-                        tool,
-                        "Lösch das",
-                        arguments=arguments,
-                        classifier=_Classifier(_verdict(["planning"], delete=True)),
-                    ).allowed
-                )
 
     def test_removing_values_are_read_as_the_handlers_read_them(self):
         # Handlers strip and casefold action/status before dispatch (plan status
-        # also maps "archiviert" to "archived"), so the gate must classify the
-        # same spellings as deletes.
+        # also maps "archiviert" to "archived"), so the gate classifies the
+        # same spellings as deletes; each is then decided by its named pair.
         cases = []
         for value in (" DELETE ", "Delete", "delete\t"):
             cases += [
-                ("apply_training_patch", {"changes": [{"action": value}]}),
-                ("manage_training_templates", {"templates": [{"action": value}]}),
-                ("update_training_plan", {"payload": {"action": value}}),
-                ("save_equipment", {"payload": {"name": "Rad", "action": value}}),
+                ("apply_training_patch", {"changes": [{"action": value}]}, True),
+                (
+                    "manage_training_templates",
+                    {"templates": [{"action": value}]},
+                    False,
+                ),
+                ("update_training_plan", {"payload": {"action": value}}, False),
+                (
+                    "save_equipment",
+                    {"payload": {"name": "Rad", "action": value}},
+                    False,
+                ),
             ]
         for value in ("Archive", " archive "):
             cases += [
-                ("apply_training_patch", {"changes": [{"action": value}]}),
-                ("manage_training_templates", {"templates": [{"action": value}]}),
+                ("apply_training_patch", {"changes": [{"action": value}]}, False),
+                ("manage_training_templates", {"templates": [{"action": value}]}, True),
             ]
-        for value in (" Archived ", "ARCHIVED", "archiviert", " Archiviert "):
+        for value in (" Archived ", "ARCHIVED"):
             cases += [
-                ("update_training_plan", {"payload": {"status": value}}),
-                ("save_equipment", {"payload": {"name": "Rad", "status": value}}),
+                ("update_training_plan", {"payload": {"status": value}}, True),
+                (
+                    "save_equipment",
+                    {"payload": {"name": "Rad", "status": value}},
+                    False,
+                ),
             ]
-        for tool, arguments in cases:
+        for value in ("archiviert", " Archiviert "):
+            cases += [
+                ("update_training_plan", {"payload": {"status": value}}, False),
+                (
+                    "save_equipment",
+                    {"payload": {"name": "Rad", "status": value}},
+                    False,
+                ),
+            ]
+        for tool, arguments, named in cases:
             with self.subTest(tool=tool, arguments=arguments):
                 self.assertIn("delete", gate.call_impact(tool, arguments))
-                domain = gate.TOOL_DOMAIN[tool]
-                self.assertFalse(
-                    _check(
-                        tool,
-                        "Mach das",
-                        arguments=arguments,
-                        classifier=_Classifier(_verdict([domain])),
-                    ).allowed
-                )
-                self.assertTrue(
-                    _check(
-                        tool,
-                        "Lösch das",
-                        arguments=arguments,
-                        classifier=_Classifier(_verdict([domain], delete=True)),
-                    ).allowed
-                )
+                self.assertEqual(named, _check(tool, arguments=arguments).allowed)
+                self.assertFalse(_check(tool, full=False, arguments=arguments).allowed)
 
     def test_plain_values_and_non_removing_actions_stay_local(self):
         for tool, arguments in (
@@ -540,26 +449,23 @@ class DestructiveTierTests(unittest.TestCase):
             ),
             ("update_training_plan", {"payload": {"action": "update", "status": ""}}),
             ("manage_training_templates", {"templates": [{"action": " Restore "}]}),
+            (
+                "apply_training_patch",
+                {"changes": [{"action": "update"}, {"action": "restore"}]},
+            ),
         ):
             with self.subTest(tool=tool, arguments=arguments):
                 self.assertEqual(gate.call_impact(tool, arguments), set())
+                self.assertTrue(_check(tool, arguments=arguments).allowed)
 
-    def test_whole_plan_tools_need_a_confirmed_bulk_change(self):
+    def test_whole_plan_tools_are_bulk_and_pass_only_with_the_bulk_kind(self):
         for tool in ("replace_training_plan", "commit_training_plan"):
             with self.subTest(tool=tool):
                 self.assertEqual(gate.call_impact(tool, {}), {"bulk"})
-                self.assertFalse(
-                    _check(
-                        tool, "ok", classifier=_Classifier(_verdict(["planning"]))
-                    ).allowed
-                )
-                self.assertTrue(
-                    _check(
-                        tool,
-                        "Erstell mir einen Plan für acht Wochen",
-                        classifier=_Classifier(_verdict(["planning"], bulk=True)),
-                    ).allowed
-                )
+                self.assertIn(gate.BULK, gate.MCP_FULL_ALLOWED[tool])
+                arguments = _plan_request()
+                self.assertTrue(_check(tool, arguments=arguments).allowed)
+                self.assertFalse(_check(tool, full=False, arguments=arguments).allowed)
 
     def test_product_removals_are_deletes_and_the_cleanup_also_bulk(self):
         # #3958: archive, forget and the clean-up remove products; the
@@ -578,29 +484,19 @@ class DestructiveTierTests(unittest.TestCase):
                     ),
                     impact,
                 )
-        cleanup = {"payload": {"action": "cleanup", "days": 90}}
-        for verdict, allowed in (
-            (_verdict(["nutrition"], True, bulk=True), True),
-            (_verdict(["nutrition"], True), False),
-            (_verdict(["profile"], True, bulk=True), False),
-        ):
-            with self.subTest(verdict=verdict):
-                decision = _check(
-                    "manage_nutrition_products", "ja, räum auf",
-                    classifier=_Classifier(verdict), arguments=cleanup,
-                )  # fmt: skip
-                self.assertEqual(allowed, decision.allowed, decision)
+        self.assertEqual(
+            {"favorite"}, set(gate.MCP_FULL_ACTIONS["manage_nutrition_products"])
+        )
 
-    def test_many_records_in_one_turn_need_a_confirmed_bulk_change(self):
+    def test_many_records_in_one_turn_are_bulk(self):
         week = {"changes": [{"action": "update"}] * gate.BULK_THRESHOLD}
         self.assertEqual(gate.call_impact("apply_training_patch", week), set())
-        more = {"changes": [{"action": "update"}] * (gate.BULK_THRESHOLD + 1)}
+        more = {"changes": _WEEK}
         self.assertEqual(gate.call_impact("apply_training_patch", more), {"bulk"})
         library = {"entries": [{}] * (gate.BULK_THRESHOLD + 1)}
         self.assertEqual(
             gate.call_impact("apply_workout_library_plan", library), {"bulk"}
         )
-
         # A tool may count as bulk from fewer records: two products, not one.
         fill = "fill_nutrition_product_gaps"
         for count, impact in ((1, set()), (2, {"bulk"}), (25, {"bulk"})):
@@ -608,23 +504,6 @@ class DestructiveTierTests(unittest.TestCase):
                 self.assertEqual(
                     gate.call_impact(fill, {"products": [{}] * count}), impact
                 )
-                self.assertEqual(
-                    _check(
-                        fill,
-                        "Trag die Lücken ein",
-                        arguments={"products": [{}] * count},
-                        classifier=_Classifier(_verdict(["nutrition"])),
-                    ).allowed,
-                    not impact,
-                )
-        self.assertTrue(
-            _check(
-                fill,
-                "Ja, trag sie ein",
-                arguments={"products": [{}] * 3},
-                classifier=_Classifier(_verdict(["nutrition"], bulk=True)),
-            ).allowed
-        )
         # Only this tool's own earlier records count toward its threshold: a
         # product saved earlier in the turn does not make one fill bulk.
         self.assertEqual(gate.call_impact(fill, {"products": [{}]}, 1, 0), set())
@@ -646,34 +525,29 @@ class DestructiveTierTests(unittest.TestCase):
                     impact,
                 )
         self.assertEqual(gate.record_count(fill, one_twice), 1)
-        state = gate.TurnGateState()
-        for _ in range(2):
-            self.assertTrue(
-                _check(
-                    fill,
-                    "Trag die Lücken von Skyr ein",
-                    arguments=one_twice,
-                    classifier=_Classifier(_verdict(["nutrition"])),
-                    state=state,
-                ).allowed
-            )
 
-        # Small calls add up across the turn.
-        authority = _authority("Verschieb alles")
-        classifier = _Classifier()
+    def test_small_calls_add_up_across_the_turn(self):
         state = gate.TurnGateState()
         for _ in range(gate.BULK_THRESHOLD):
-            self.assertTrue(
-                gate.check_write(
-                    "update_profile", authority, state=state, classifier=classifier
-                ).allowed
-            )
+            self.assertTrue(_check("update_profile", state=state).allowed)
         self.assertEqual(state.records_count, gate.BULK_THRESHOLD)
-        decision = gate.check_write(
-            "update_profile", authority, state=state, classifier=classifier
-        )
+        decision = _check("update_profile", state=state)
         self.assertEqual(decision.reason, "impact_not_confirmed")
         self.assertEqual(state.records_count, gate.BULK_THRESHOLD)
+        # A tool MCP_FULL_ALLOWED names a bulk kind passes beyond the threshold.
+        self.assertTrue(
+            _check(
+                "apply_training_patch", state=state, arguments={"changes": _WEEK}
+            ).allowed
+        )
+
+    def test_a_product_gap_fill_counts_each_product_once_in_the_turn(self):
+        fill = "fill_nutrition_product_gaps"
+        one_twice = {"products": [{"id": "p1"}, {"id": "p1"}]}
+        state = gate.TurnGateState()
+        for _ in range(2):
+            self.assertTrue(_check(fill, state=state, arguments=one_twice).allowed)
+        self.assertEqual(1, state.tool_records[fill])
 
     def test_drafts_previews_and_adaptive_apply_count_no_records(self):
         for tool in (
@@ -685,521 +559,66 @@ class DestructiveTierTests(unittest.TestCase):
                 self.assertEqual(gate.record_count(tool, {"workouts": [{}] * 50}), 0)
                 self.assertEqual(gate.call_impact(tool, {}, 100), set())
 
-    def test_no_classifier_and_failures_fail_closed(self):
-        tool = "delete_competition"
-        self.assertFalse(_check(tool, "Lösch das Rennen").allowed)
-        for classifier in (
-            _Classifier(error=RuntimeError("synthetic")),
-            _Classifier(result=frozenset({"competition"})),
-            _Classifier(result=None),
-        ):
-            with self.subTest(classifier=classifier.result):
-                decision = _check(tool, "Lösch das Rennen", classifier=classifier)
-                self.assertFalse(decision.allowed)
-                self.assertTrue(decision.classifier_used)
+    def test_records_counted_in_the_turn_never_make_an_approval_bulk(self):
+        # An approval writes no counted record, so the turn's bulk rule never
+        # turns it into a misleading impact_not_confirmed (#4419 review).
+        state = gate.TurnGateState(records_count=3 * gate.BULK_THRESHOLD)
+        self.assertEqual(
+            gate.call_impact("apply_adaptive_replan", {}, state.records_count),
+            frozenset(),
+        )
+        self.assertTrue(_check("apply_adaptive_replan", state=state).allowed)
 
-    def test_classifier_runs_once_per_turn_and_only_for_high_impact(self):
-        classifier = _Classifier(_verdict(["competition"], delete=True))
-        authority = _authority("Lösch das Rennen", "Soll ich es löschen?")
-        state = gate.TurnGateState()
-        kwargs = {
-            "state": state,
-            "classifier": classifier,
-            "current_text": "Lösch das Rennen",
-            "previous_assistant_text": "Soll ich es löschen?",
+    def test_the_only_blocking_plan_code_is_the_illness_the_server_derives(self):
+        self.assertEqual(plan_checks.BLOCKING_CODES, ("illness_hard",))
+        # A named override exists for the plan-checked tools and no other.
+        override = {
+            tool
+            for tool, actions in gate.MCP_FULL_ILLNESS_ACTIONS.items()
+            if "override" in actions
         }
-        self.assertTrue(gate.check_write("update_profile", authority, **kwargs).allowed)
-        self.assertEqual(classifier.calls, [])
-        self.assertTrue(
-            gate.check_write("delete_competition", authority, **kwargs).allowed
-        )
-        self.assertFalse(
-            gate.check_write("delete_nutrition_entry", authority, **kwargs).allowed
+        self.assertEqual(override, gate.PLAN_CHECKED_TOOLS - {"apply_adaptive_replan"})
+        self.assertEqual(
+            {"end_pause", "approve_return"},
+            gate.MCP_FULL_ILLNESS_ACTIONS["apply_adaptive_replan"],
         )
         self.assertEqual(
-            classifier.calls, [("Lösch das Rennen", "Soll ich es löschen?", "")]
+            {"end", "shorten"}, gate.MCP_FULL_ILLNESS_ACTIONS["save_checkin"]
         )
-        self.assertFalse(gate.TurnGateState().classifier_used)
-
-    def test_classifier_sees_the_original_pending_request(self):
-        classifier = _Classifier(_verdict(["competition"], delete=True))
-        origin = gate.PendingOrigin(3, "Lösch den Wettkampf in Roth")
-        authority = _authority("Ja, den", "Welchen meinst du?", pending_origin=origin)
-        self.assertEqual(authority.allowed_message_ids, {3, 7})
-        decision = _check(
-            "delete_competition",
-            "Ja, den",
-            "Welchen meinst du?",
-            authority=authority,
-            classifier=classifier,
-        )
-        self.assertTrue(decision.allowed)
-        self.assertEqual(
-            classifier.calls,
-            [("Ja, den", "Welchen meinst du?", "Lösch den Wettkampf in Roth")],
-        )
-
-    def test_classifier_output_outside_its_domains_is_ignored(self):
-        classifier = _Classifier(_verdict(["remote_intervals", "admin"], True, True))
-        decision = _check("delete_competition", "x", classifier=classifier)
-        self.assertFalse(decision.allowed)
-
-
-class RemoteTierTests(unittest.TestCase):
-    OFFER = "Soll ich die drei Einheiten zu Intervals.icu übertragen?"
-    REMOTE = (
-        ("Synchronisier den Plan mit Intervals", "start_intervals_plan_sync"),
-        ("Sync die Wettkämpfe zu Intervals.icu", "sync_competitions"),
-        ("Kannst du meinen Plan zu Intervals hochladen?", "start_intervals_plan_sync"),
-        ("Please upload it to my calendar", "start_intervals_plan_sync"),
-    )
-
-    def test_named_sync_requests_allow_remote_tools_without_the_classifier(self):
-        for text, tool in self.REMOTE:
-            with self.subTest(text=text):
-                self.assertTrue(gate.remote_requested(text))
-                classifier = _Classifier()
-                decision = _check(tool, text, classifier=classifier)
-                self.assertTrue(decision.allowed, decision)
-                self.assertEqual(classifier.calls, [])
-
-    def test_nutrition_transfer_request_has_no_tool_to_call(self):
-        # Athlete decision (#4031): nutrition is never sent to Intervals.icu.
-        self.assertNotIn("sync_nutrition", REMOTE_COACH_WRITE_TOOLS)
-
-    def test_unnamed_negated_or_asked_syncs_are_denied(self):
-        for text in (
-            "Schieb den Lauf auf Mittwoch",
-            "danke",
-            "Do not sync anything to Intervals",
-            "Synchronisier nichts mit Intervals",
-            "Bitte nicht zu Intervals hochladen",
-            "Don't upload it to Intervals",
-            "Lade das doch nicht zu Intervals hoch",
-            "How can I sync my plan to Intervals?",
-            "Wie kann ich meinen Plan zu Intervals synchronisieren?",
-            # Another provider or a past sync names no Intervals.icu sync (#2134).
-            "Sync meine Garmin-Daten",
-            "Ich habe gestern mit Wahoo synchronisiert",
-            "Ich habe gestern mit Intervals synchronisiert",
-            "Der Plan wurde schon synchronisiert.",
-            "Ich habe gestern mit Intervals gesynct",
-        ):
-            with self.subTest(text=text):
-                self.assertFalse(gate.remote_requested(text))
-                decision = _check(
-                    "start_intervals_plan_sync",
-                    text,
-                    classifier=_Classifier(_verdict(sorted(gate.DOMAINS), True, True)),
-                )
-                self.assertFalse(decision.allowed)
-                self.assertEqual(decision.reason, "remote_not_requested")
-                self.assertFalse(decision.classifier_used)
-
-    def test_unnegated_clause_still_requests_the_sync(self):
-        self.assertTrue(
-            gate.remote_requested("Ändere den Plan nicht, aber sync ihn zu Intervals")
-        )
-        self.assertFalse(
-            gate.remote_requested(
-                "Nicht zu Intervals hochladen, aber den Plan anpassen"
-            )
-        )
-
-    def test_negation_covers_its_sentence_up_to_a_contrast_word(self):
-        for text in (
-            "ohne Sync",
-            "nein, nicht synchronisieren",
-            "Passe die Woche an ohne Intervals zu synchronisieren.",
-            "Passe die Woche an, ohne dass du mit Intervals synchronisierst.",
-            "Ich will nicht, dass du mit Intervals synchronisierst.",
-            "Move the run without syncing it to Intervals",
-            "Ich will nicht, dass du mit Intervals.icu synchronisierst.",
-            "Bitte nicht zu Intervals.icu hochladen.",
-            "Passe die Woche an ohne Intervals.icu zu synchronisieren.",
-            "Nicht mit Intervals.icu syncen, nur lokal.",
-            "Don\u2019t sync it to Intervals.",
-            "Bitte keinesfalls zu Intervals hochladen.",
-            "Zu Intervals hochladen, lieber nicht.",
-            "Nein; nur lokal: Intervals bleibt so.",
-            # Accepted fail-closed limits: a leading "nein" covers its sentence,
-            # and an "ohne" phrase that names the target negates its part.
-            "Nein, synchronisiere den Plan mit Intervals.",
-            "Lade die Woche ohne die Krafteinheiten zu Intervals hoch.",
-            # A negated or self-kept sync blocks the whole message, and the
-            # training term "Intervals" names no sync (#2341).
-            "Plane die Woche. Synchronisieren mache ich selbst.",
-            "Nicht synchronisieren! Nur lokal speichern. Der Sync kommt später.",
-            "Sync den Plan. Nein, doch nicht synchronisieren.",
-            "Mach mir 5x4 min Intervals am Dienstag.",
-            "Plane 6x800 m Intervals für Donnerstag und sync es nicht.",
-            "Pack 5x4 min Intervals in den Dienstag.",
-            "Plane die Intervals gleich ab Montag.",
-            "Plane gleich 5x4 min Intervals ab Montag.",
-            "Ändere den Dienstag zu Intervals.",
-            "Wandle den Lauf in Intervals um.",
-            "Nicht synchronisieren, aber plane die Woche neu. Der Sync kommt später.",
-            "Den Sync mache ich selber.",
-            "I'll sync it myself.",
-            # Accepted fail-closed limit: a negation that only narrows the
-            # scope still blocks the whole message.
-            "Sync den Plan zu Intervals.icu. Die Ruhetage nicht hochladen.",
-        ):
-            with self.subTest(text=text):
-                self.assertFalse(gate.remote_requested(text))
-                decision = _check(
-                    "start_intervals_plan_sync",
-                    text,
-                    classifier=_Classifier(_verdict(sorted(gate.DOMAINS), True, True)),
-                )
-                self.assertEqual(decision.reason, "remote_not_requested")
-        for text in (
-            "ja, aber synchronisiere",
-            "Nicht hochladen, sondern synchronisieren.",
-            "Don't move it, but sync it to Intervals",
-            "Sync mit Intervals bitte.",
-            "Nicht verschieben. Sync den Plan zu Intervals.",
-            "Synchronisiere mit Intervals.icu.",
-            "Nicht synchronisieren. Aber den Plan danach zu Intervals hochladen.",
-            "Synchronisier den Plan bitte selbst mit Intervals.",
-            "Mach mir 5x4 min Intervals und schick sie zu Intervals.icu.",
-            "Keine Intervals diese Woche. Synchronisiere den Plan mit Intervals.icu.",
-            "Nicht zu Garmin synchronisieren. Sync den Plan zu Intervals.icu.",
-            "Trag die Woche in Intervals ein.",
-            "Ich möchte, dass du den Plan selbst zu Intervals.icu hochlädst.",
-        ):
-            with self.subTest(text=text):
-                self.assertTrue(gate.remote_requested(text))
-
-    def test_without_negates_only_a_phrase_that_names_the_sync(self):
-        for text in (
-            "Korrigiere den Lauf und gleiche alle Einheiten erneut mit Intervals ab, ohne doppelte Eintraege.",
-            "Synchronisiere den Plan mit Intervals ohne die Ruhetage.",
-            "Push the week to Intervals without the strength sessions.",
-            "Sync the plan to Intervals without changing anything else.",
-            "Synchronisiere den Plan mit Intervals, ohne etwas anderes zu ändern.",
-            "Synchronisiere den Plan mit Intervals, ohne Konflikte.",
-        ):
-            with self.subTest(text=text):
-                self.assertTrue(gate.remote_requested(text))
-                self.assertTrue(_check("start_intervals_plan_sync", text).allowed)
-
-    def test_a_negated_reply_to_a_sync_offer_does_not_inherit_it(self):
-        previous = self.OFFER
-        for reply, expected in (
-            ("ja, ohne zu synchronisieren", False),
-            ("Ja, ohne Upload.", False),
-            ("Yes, without uploading.", False),
-            ("nein, nicht synchronisieren", False),
-            ("Nein danke", False),
-            ("ja", True),
-            ("Ja, synchronisiere alle", True),
-            ("ja, aber synchronisiere", True),
-        ):
-            with self.subTest(reply=reply):
-                self.assertEqual(_authority(reply, previous).remote_requested, expected)
-        # Guard: "ohne"/"without" are outside both affirmation allowlists.
-        for reply in ("ja ohne", "Ja, ohne Upload.", "ok without", "Yes, without."):
-            with self.subTest(reply=reply):
-                self.assertFalse(gate.is_bare_affirmation(reply))
-                self.assertFalse(gate.is_contextual_affirmation(reply))
-
-    def test_remote_flags_on_local_tools_need_a_named_sync(self):
-        text = "Schieb den Lauf auf Mittwoch"
-        confirming = _Classifier(_verdict(["planning"], accepts=True))
-        self.assertTrue(
-            _check("apply_adaptive_replan", text, classifier=confirming).allowed
-        )
-        flagged = {"sync_illness_to_intervals": True}
-        self.assertFalse(
-            _check(
-                "apply_adaptive_replan", text, arguments=flagged, classifier=confirming
-            ).allowed
-        )
-        remote_request = {"_request": {"remote_write": True}}
-        self.assertFalse(
-            _check("apply_training_patch", text, arguments=remote_request).allowed
-        )
-        named = text + " und synchronisier es mit Intervals"
-        self.assertTrue(
-            _check(
-                "apply_adaptive_replan", named, arguments=flagged, classifier=confirming
-            ).allowed
-        )
-        self.assertTrue(
-            _check("apply_training_patch", named, arguments=remote_request).allowed
-        )
-        local = {"_request": {"remote_write": False}}
-        self.assertTrue(_check("apply_training_patch", text, arguments=local).allowed)
-
-    def test_affirmation_inherits_a_sync_offer(self):
-        previous = "Soll ich den Plan zu Intervals synchronisieren?"
-        for reply in ("ja", "Ja!", "ok", "passt", "mach das", "Ja, bitte", "yes"):
-            with self.subTest(reply=reply):
-                self.assertTrue(_authority(reply, previous).remote_requested)
-        for reply in ("nein", "doch nicht", "lieber nicht", "ja?", "danke",
-                      "ja ich glaube schon dass das gut ist"):  # fmt: skip
-            with self.subTest(reply=reply):
-                self.assertFalse(_authority(reply, previous).remote_requested)
-        self.assertFalse(_authority("ja", "Soll ich den Lauf kürzen?").remote_requested)
-
-    def test_everyday_planning_words_grant_no_remote_write(self):
-        for text in (
-            "Ich habe heute doppelt so lange trainiert, pass bitte den Plan an.",
-            "Trag mir den Lauf in den Kalender ein.",
-            "Kannst du den Konflikt am Dienstag lösen?",
-            "Zeig mir das Duplikat im Kalender.",
-        ):
-            with self.subTest(text=text):
-                self.assertFalse(gate.remote_requested(text))
-                decision = _check("start_intervals_plan_sync", text)
-                self.assertEqual(decision.reason, "remote_not_requested")
-        for text in (
-            "Synchronisiere mit Intervals",
-            "Lade den Kalender zu Intervals hoch.",
-            "Sync den Kalender.",
-            "Bitte den Konflikt im Kalender reparieren",
-            # Generic verbs stay accepted; a past clause does not hide a request.
-            "Synchronisiere den Plan",
-            "Ich habe den Plan geändert, synchronisiere ihn bitte.",
-            "Lade die Einheit von meiner Uhr zu Intervals hoch.",
-            "Ich hätte den Plan gerne synchronisiert.",
-            "Ich würde den Plan gerne synchronisiert sehen.",
-        ):
-            with self.subTest(text=text):
-                self.assertTrue(gate.remote_requested(text))
-
-    def test_a_yes_grants_a_sync_only_after_a_closing_sync_question(self):
-        for previous in (
-            "Der Kalender ist aktuell. Soll ich die Woche kürzen?",
-            "Ich kann das mit Intervals synchronisieren. Soll ich den Lauf kürzen?",
-            "Am Dienstag gibt es einen Konflikt. Passt das so?",
-            "Dein Kalender ist eingetragen.",
-        ):
-            with self.subTest(previous=previous):
-                self.assertFalse(_authority("ja", previous).remote_requested)
-        self.assertTrue(
-            _authority(
-                "ja", "Die Woche ist angepasst. Soll ich sie zu Intervals hochladen?"
-            ).remote_requested
-        )
-
-    def test_pending_origin_carries_a_sync_request(self):
-        origin = gate.PendingOrigin(3, "Sync den Plan zu Intervals")
-        self.assertTrue(_authority("nochmal", pending_origin=origin).remote_requested)
-
-    def test_contextual_affirmation_accepts_a_detailed_yes_to_a_sync_offer(self):
-        previous = self.OFFER
-        for reply in (
-            "Ja, bitte übertrage die drei Einheiten dorthin.",
-            "Ja, mach das bitte für diese drei Einheiten.",
-            "Ja, bitte.",
-            "Ja, lade 3 Einheiten hoch.",
-            "Yes, please upload the three sessions.",
-        ):
-            with self.subTest(reply=reply):
-                self.assertTrue(_authority(reply, previous).remote_requested)
-                decision = _check(
-                    "start_intervals_plan_sync",
-                    reply,
-                    previous,
-                    classifier=_Classifier(_verdict(["planning"], accepts=True)),
-                )
-                self.assertTrue(decision.allowed, decision)
-        self.assertFalse(
-            _authority(
-                "Ja, bitte übertrage die drei Einheiten dorthin.",
-                "Soll ich die drei Einheiten lokal speichern?",
-            ).remote_requested
-        )
-
-    def test_contextual_affirmation_denies_qualified_or_negated_replies(self):
-        previous = self.OFFER
-        for reply in (
-            "Ja, aber nur lokal speichern.",
-            "Ja, aber nicht hochladen.",
-            "Ja? Was passiert dann?",
-            "Ja, aber erst morgen.",
-            "Ja, wenn es passt.",
-            "Nein, lass das.",
-            "Ja, ich glaube schon dass das gut ist.",
-            "Ok, speichere es erstmal in der Bibliothek.",
-            "Ja, zunächst nur in die Bibliothek.",
-            "Mach lieber eine Pause-Woche daraus.",
-            "Ja, stattdessen die Kraftwoche planen.",
-            # Unrelated instructions after a yes or a verb anchor, without any
-            # qualifier word, must not count as naming the sync.
-            "Ja, in der Bibliothek lassen.",
-            "Mach eine Pause-Woche daraus.",
-            "Klingt nach zu viel, kürze die Woche.",
-            "Ja, kürze auf 45 Minuten.",
-            "Genau, plane die Kraftwoche.",
-        ):
-            with self.subTest(reply=reply):
-                self.assertFalse(gate.is_contextual_affirmation(reply))
-                self.assertFalse(_authority(reply, previous).remote_requested)
-                decision = _check(
-                    "start_intervals_plan_sync",
-                    reply,
-                    previous,
-                    classifier=_Classifier(_verdict(sorted(gate.DOMAINS), True, True)),
-                )
-                self.assertFalse(decision.allowed)
-                self.assertEqual(decision.reason, "remote_not_requested")
-
-    def test_bare_affirmation_table(self):
-        for text, expected in (
-            ("ja", True), ("Jo.", True), ("OK", True), ("okay", True),
-            ("passt", True), ("gerne", True), ("mach das", True),
-            ("mach es", True), ("klingt gut", True), ("einverstanden", True),
-            ("yes", True), ("go", True), ("los", True), ("mach", True),
-            ("ja danke", True), ("ja, mach das bitte", True),
-            ("danke", False), ("super", False), ("👍", False), ("", False),
-            ("nein", False), ("nicht", False), ("doch nicht", False),
-            ("lieber nicht", False), ("no", False), ("ja?", False),
-            ("mach das nicht", False), ("ja nein", False),
-            ("ja, aber nicht am Dienstag", False),
-        ):  # fmt: skip
-            with self.subTest(text=text):
-                self.assertEqual(gate.is_bare_affirmation(text), expected)
 
 
 class WriteCapTests(unittest.TestCase):
     def test_cap_is_25_and_counts_allowed_writes(self):
         self.assertEqual(gate.WRITE_CAP, 25)
-        authority = _authority("Schieb den Lauf auf Mittwoch")
         state = gate.TurnGateState()
         for _ in range(gate.WRITE_CAP):
-            self.assertTrue(
-                gate.check_write("stage_training_plan", authority, state=state).allowed
-            )
+            self.assertTrue(_check("stage_training_plan", state=state).allowed)
         self.assertEqual(state.writes_count, 25)
-        decision = gate.check_write("stage_training_plan", authority, state=state)
+        decision = _check("stage_training_plan", state=state)
         self.assertFalse(decision.allowed)
         self.assertEqual(decision.reason, "cap_exceeded")
         self.assertEqual(state.writes_count, 25)
 
     def test_denied_calls_do_not_count(self):
-        authority = _authority("danke")
         state = gate.TurnGateState()
-        gate.check_write("delete_competition", authority, state=state)
-        gate.check_write("sync_competitions", authority, state=state)
+        _check("replace_training_plan", state=state)
+        _check("sync_competitions", full=False, state=state)
+        _check("manage_nutrition_products", state=state)
         self.assertEqual((state.writes_count, state.records_count), (0, 0))
 
-
-def _plan_request(*scope):
-    return {"_request": {"scope": list(scope or ["training_plan:p1"])}}
-
-
-# A full credential's bounded sync as the Coach's preparation leaves it (#4402).
-_FULL_SYNCS = {
-    "start_intervals_plan_sync": {
-        "_request": {"sync_scope": "selected", "remote_write": True}
-    },
-    "sync_competitions": {"_request": {"sync_scope": None, "remote_write": True}},
-    "push_strength_to_garmin": {
-        "entries": [{"local_id": "u1"}, {"local_id": "u2", "remove": True}],
-        "_request": {"sync_scope": "selected", "remote_write": True},
-    },
-}
-
-
-class McpFullTierTests(unittest.TestCase):
-    """The full MCP credential's explicit allowlist (#4402, CA21)."""
-
-    def test_the_deny_matrix_follows_the_tool_specs(self):
-        # Seven records already counted: every record-writing call is bulk.
-        allowed = set()
-        for spec in TOOL_SPECS:
-            if spec.effect == "read":
-                continue
-            state = gate.TurnGateState(records_count=gate.BULK_THRESHOLD)
-            decision = gate.check_write(
-                spec.name,
-                gate.MCP_FULL_AUTHORITY,
-                state=state,
-                arguments=_FULL_SYNCS.get(spec.name, _plan_request()),
-            )
-            if decision.allowed:
-                allowed.add(spec.name)
-            elif decision.reason != "mcp_scope_denied":
-                self.assertEqual(state.writes_count, 0, spec.name)
-        # Allowed by name with its kinds, plus the full scope's preview that
-        # has none; any other spec, a new one included, is denied.
-        # An own undo (#4597) counts no record, so it is no bulk of a full turn.
-        self.assertEqual(
-            allowed,
-            set(gate.MCP_FULL_ALLOWED)
-            | {"preview_adaptive_replan", "undo_training_change"},
-        )
-        for name in _DELETE_TOOLS:
-            self.assertNotIn(name, allowed)
-        self.assertEqual(
-            {name for name, kinds in gate.MCP_FULL_ALLOWED.items() if kinds - {"bulk"}},
-            {*_FULL_SYNCS, "start_provider_refresh", "apply_adaptive_replan"},
-        )
-
-    def test_a_tool_without_the_scope_is_denied_inside_the_gate(self):
-        state = gate.TurnGateState()
-        for tool, authority in (
-            ("preview_adaptive_replan", gate.MCP_AUTHORITY),
-            ("start_provider_refresh", gate.MCP_AUTHORITY),
-            # Unit refinement is Schreibend's (#4596).
-            ("classify_calendar_event", gate.MCP_AUTHORITY),
-            ("split_activity_session", gate.MCP_AUTHORITY),
-            ("merge_activity_sessions", gate.MCP_AUTHORITY),
-            ("rename_activity_route", gate.MCP_AUTHORITY),
-            # Profile, thresholds and zones are Schreibend's (#4525).
-            ("update_profile", gate.MCP_AUTHORITY),
-            ("save_zones", gate.MCP_AUTHORITY),
-            # Equipment is Schreibend's too (#4594).
-            ("save_equipment", gate.MCP_AUTHORITY),
-            ("assign_activity_equipment", gate.MCP_AUTHORITY),
-            ("log_equipment_maintenance", gate.MCP_AUTHORITY),
-            # Product upkeep is Schreibend's too (#4595).
-            ("fill_nutrition_product_gaps", gate.MCP_AUTHORITY),
-            ("manage_nutrition_products", gate.MCP_AUTHORITY),
-            # An own undo is Schreibend's too (#4597).
-            ("undo_training_change", gate.MCP_AUTHORITY),
-        ):
-            with self.subTest(tool=tool):
-                decision = gate.check_write(tool, authority, state=state)
-                self.assertFalse(decision.allowed)
-                self.assertEqual(decision.reason, "mcp_scope_denied")
-        self.assertEqual((state.writes_count, state.records_count), (0, 0))
-        # A threshold change, an LT1 clear included, is one ordinary write of
-        # one record; only replace makes a zone call a delete.
-        clear = {"thresholds": {"run": {"lt1_hr": None, "lt2_hr": 174}}}
-        self.assertEqual(gate.call_impact("update_profile", clear), frozenset())
-        self.assertTrue(
-            gate.check_write(
-                "update_profile", gate.MCP_FULL_AUTHORITY, state=state, arguments=clear
-            ).allowed
-        )
-        self.assertEqual((state.writes_count, state.records_count), (1, 1))
-        # The in-app Coach is not limited by MCP scopes.
-        self.assertTrue(
-            gate.check_write("classify_calendar_event", _authority("Ordne ein")).allowed
-        )
-
-    def test_an_own_undo_counts_no_record_only_for_the_full_credential(self):
+    def test_an_own_undo_counts_no_record_and_ignores_the_turn_cap(self):
         # #4597: a full credential's undo is no bulk and no record, whatever the
-        # turn holds; the in-app Coach's undo keeps counting.
+        # turn holds.
         full = gate.TurnGateState(
             writes_count=gate.WRITE_CAP, records_count=gate.BULK_THRESHOLD
         )
-        decision = gate.check_write(
-            "undo_training_change", gate.MCP_FULL_AUTHORITY, state=full
-        )
+        decision = _check("undo_training_change", state=full)
         self.assertTrue(decision.allowed)
         self.assertEqual(gate.WRITE_CAP + 1, full.writes_count)
         self.assertEqual(gate.BULK_THRESHOLD, full.records_count)
         # Any other full call is still capped at the turn's writes.
         self.assertEqual(
-            "cap_exceeded",
-            gate.check_write(
-                "save_nutrition_entry", gate.MCP_FULL_AUTHORITY, state=full
-            ).reason,
+            "cap_exceeded", _check("save_nutrition_entry", state=full).reason
         )
         self.assertEqual(
             {"bulk"},
@@ -1207,6 +626,52 @@ class McpFullTierTests(unittest.TestCase):
                 "undo_training_change", {}, records_so_far=gate.BULK_THRESHOLD
             ),
         )
+        # A read credential has no undo.
+        self.assertEqual(
+            LESEND, _check("undo_training_change", full=False, state=full).reason
+        )
+
+
+class McpFullTierTests(unittest.TestCase):
+    """The full MCP credential's explicit allowlist (#4402, CA21)."""
+
+    def test_a_tool_without_the_scope_is_denied_for_a_read_credential(self):
+        state = gate.TurnGateState()
+        for tool in (
+            "preview_adaptive_replan",
+            "start_provider_refresh",
+            # Unit refinement is Schreibend's (#4596).
+            "classify_calendar_event",
+            "split_activity_session",
+            "merge_activity_sessions",
+            "rename_activity_route",
+            # Profile, thresholds and zones are Schreibend's (#4525).
+            "update_profile",
+            "save_zones",
+            # Equipment is Schreibend's too (#4594).
+            "save_equipment",
+            "assign_activity_equipment",
+            "log_equipment_maintenance",
+            # Product upkeep is Schreibend's too (#4595).
+            "fill_nutrition_product_gaps",
+            "manage_nutrition_products",
+            # An own undo is Schreibend's too (#4597).
+            "undo_training_change",
+        ):
+            with self.subTest(tool=tool):
+                decision = _check(tool, full=False, state=state)
+                self.assertFalse(decision.allowed)
+                self.assertEqual(decision.reason, LESEND)
+        self.assertEqual((state.writes_count, state.records_count), (0, 0))
+
+    def test_a_threshold_change_is_one_ordinary_write_of_one_record(self):
+        # An LT1 clear included; only replace makes a zone call a delete.
+        clear = {"thresholds": {"run": {"lt1_hr": None, "lt2_hr": 174}}}
+        self.assertEqual(gate.call_impact("update_profile", clear), frozenset())
+        state = gate.TurnGateState()
+        self.assertTrue(_check("update_profile", state=state, arguments=clear).allowed)
+        self.assertEqual((state.writes_count, state.records_count), (1, 1))
+        self.assertFalse(_check("update_profile", full=False, arguments=clear).allowed)
 
     def test_whole_plans_and_bulk_pass_only_for_the_full_credential(self):
         changes = {
@@ -1219,46 +684,17 @@ class McpFullTierTests(unittest.TestCase):
             ("apply_training_patch", changes),
         ):
             with self.subTest(tool=tool):
-                self.assertTrue(
-                    gate.check_write(
-                        tool, gate.MCP_FULL_AUTHORITY, arguments=arguments
-                    ).allowed
-                )
-                self.assertFalse(
-                    gate.check_write(
-                        tool, gate.MCP_AUTHORITY, arguments=arguments
-                    ).allowed
-                )
+                self.assertTrue(_check(tool, arguments=arguments).allowed)
+                self.assertFalse(_check(tool, full=False, arguments=arguments).allowed)
         # A bulk change of a tool not named in the allowlist stays denied.
         meals = {"templates": [{"name": f"T{index}"} for index in range(8)]}
-        decision = gate.check_write(
-            "manage_training_templates", gate.MCP_FULL_AUTHORITY, arguments=meals
-        )
+        decision = _check("manage_training_templates", arguments=meals)
         self.assertEqual(decision.reason, "impact_not_confirmed")
-
-    def test_a_replace_names_exactly_the_one_plan_it_may_archive(self):
-        for scope in (
-            (),
-            ("local_plan",),
-            ("training_plan:a", "training_plan:b"),
-            # An empty id names no plan (Gitar on #4419).
-            ("training_plan:",),
-            ("training_plan: ",),
-            ("training_plan:", "training_plan:a", "training_plan:b"),
-        ):
-            with self.subTest(scope=scope):
-                decision = gate.check_write(
-                    "replace_training_plan",
-                    gate.MCP_FULL_AUTHORITY,
-                    arguments={"_request": {"scope": list(scope)}},
-                )
-                self.assertEqual(decision.reason, "impact_not_confirmed")
 
     def test_only_the_named_removing_pairs_pass_and_only_for_full(self):
         # #4432: every named pair and every removing spelling of the gate
         # (_REMOVING_ACTIONS, _ARCHIVED_STATUSES, the delete tools, replace,
-        # forget, cleanup) against read_write and full; read never reaches the
-        # gate (its scope offers no write).
+        # forget, cleanup) against read and full.
         def changes(tool, action):
             key = gate.RECORD_LISTS[tool][0]
             return {key: [{"local_id": "u1", "id": "t1", "action": action}]}
@@ -1311,62 +747,28 @@ class McpFullTierTests(unittest.TestCase):
         for tool, arguments, named in cases:
             with self.subTest(tool=tool, arguments=arguments):
                 self.assertIn(gate.DELETE, gate.call_impact(tool, arguments))
-                full = gate.check_write(
-                    tool, gate.MCP_FULL_AUTHORITY, arguments=arguments
-                )
+                full = _check(tool, arguments=arguments)
                 self.assertEqual(full.allowed, named, full.reason)
-                limited = gate.check_write(
-                    tool, gate.MCP_AUTHORITY, arguments=arguments
-                )
+                limited = _check(tool, full=False, arguments=arguments)
                 self.assertFalse(limited.allowed)
         self.assertEqual(
             {tool for tool in DELETE_TOOLS if tool in gate.MCP_FULL_DELETES},
-            {
-                "delete_competition",
-                "delete_nutrition_entry",
-                "delete_nutrition_template",
-            },
-        )
-
-    def test_records_counted_in_the_turn_never_make_an_approval_bulk(self):
-        # An approval writes no counted record, so the turn's bulk rule never
-        # turns it into a misleading impact_not_confirmed (#4419 review).
-        state = gate.TurnGateState(records_count=3 * gate.BULK_THRESHOLD)
-        self.assertEqual(
-            gate.call_impact("apply_adaptive_replan", {}, state.records_count),
-            frozenset(),
-        )
-        self.assertTrue(
-            gate.check_write(
-                "apply_adaptive_replan", gate.MCP_FULL_AUTHORITY, state=state
-            ).allowed
+            set(_DELETE_TOOLS),
         )
 
     def test_bounded_syncs_pass_only_for_the_full_credential(self):
         for tool, arguments in _FULL_SYNCS.items():
             with self.subTest(tool=tool):
                 state = gate.TurnGateState()
-                self.assertTrue(
-                    gate.check_write(
-                        tool, gate.MCP_FULL_AUTHORITY, state=state, arguments=arguments
-                    ).allowed
-                )
+                self.assertTrue(_check(tool, state=state, arguments=arguments).allowed)
                 self.assertEqual(state.writes_count, 1)
-                # Lesen/Schreiben, and an in-app turn without sync wording.
-                for authority in (gate.MCP_AUTHORITY, _authority("Speicher den Plan")):
-                    self.assertFalse(
-                        gate.check_write(tool, authority, arguments=arguments).allowed
-                    )
+                self.assertFalse(_check(tool, full=False, arguments=arguments).allowed)
 
     def test_a_full_plan_sync_names_its_units_and_never_repairs(self):
         for sync_scope in ("created", "selected"):
             arguments = {"_request": {"sync_scope": sync_scope}}
             self.assertTrue(
-                gate.check_write(
-                    "start_intervals_plan_sync",
-                    gate.MCP_FULL_AUTHORITY,
-                    arguments=arguments,
-                ).allowed
+                _check("start_intervals_plan_sync", arguments=arguments).allowed
             )
         for arguments in (
             {"_request": {"sync_scope": "all_pending"}},
@@ -1377,58 +779,83 @@ class McpFullTierTests(unittest.TestCase):
             {"_request": {"sync_scope": "selected"}, "repair": "true"},
         ):
             with self.subTest(arguments=arguments):
-                decision = gate.check_write(
-                    "start_intervals_plan_sync",
-                    gate.MCP_FULL_AUTHORITY,
-                    arguments=arguments,
-                )
+                decision = _check("start_intervals_plan_sync", arguments=arguments)
                 self.assertEqual(decision.reason, "mcp_sync_scope")
+
+    def test_a_garmin_push_needs_an_entry_and_names_no_other_provider(self):
+        for arguments in (GARMIN_PUSH, GARMIN_REMOVE):
+            self.assertTrue(
+                _check("push_strength_to_garmin", arguments=arguments).allowed
+            )
+        for arguments in ({"entries": []}, {"entries": ["x"]}, {}, None):
+            with self.subTest(arguments=arguments):
+                decision = _check("push_strength_to_garmin", arguments=arguments)
+                self.assertEqual(
+                    ("remote_garmin", "remote_garmin_not_requested"),
+                    (decision.domain, decision.reason),
+                )
+        # A Garmin push is no Intervals.icu write and the reverse.
+        self.assertEqual(
+            "remote_garmin_not_requested",
+            _check(
+                "push_strength_to_garmin", arguments={"sync_illness_to_intervals": True}
+            ).reason,
+        )
+        self.assertEqual(
+            "mcp_sync_scope",
+            _check("start_intervals_plan_sync", arguments=GARMIN_PUSH).reason,
+        )
 
     def test_the_full_remote_authority_never_reaches_another_tool(self):
         remote = {"_request": {"remote_write": True, "scope": ["local_checkin"]}}
-        decision = gate.check_write(
-            "save_checkin", gate.MCP_FULL_AUTHORITY, arguments=remote
-        )
+        decision = _check("save_checkin", arguments=remote)
         self.assertEqual(decision.reason, "remote_not_requested")
 
     def test_a_full_refresh_is_a_normal_one_never_a_full_resync(self):
         refresh = {"_request": {"target": "garmin"}}
-        self.assertTrue(
-            gate.check_write(
-                "start_provider_refresh", gate.MCP_FULL_AUTHORITY, arguments=refresh
-            ).allowed
-        )
-        decision = gate.check_write(
-            "start_provider_refresh",
-            gate.MCP_FULL_AUTHORITY,
-            arguments={**refresh, "full_resync": True},
+        self.assertTrue(_check("start_provider_refresh", arguments=refresh).allowed)
+        decision = _check(
+            "start_provider_refresh", arguments={**refresh, "full_resync": True}
         )
         self.assertEqual(decision.reason, "full_resync_not_requested")
 
-    def test_an_illness_sync_only_for_full_and_never_athlete_started(self):
-        authority = gate.MCP_FULL_AUTHORITY
-        self.assertFalse(authority.athlete_started or authority.remote_requested)
+    def test_an_illness_sync_only_for_full(self):
         # The illness pause sync is a full credential's remote sync (#4432);
-        # Schreiben is never offered the approval at all.
+        # Lesend is never offered the approval at all.
         illness_sync = {"sync_illness_to_intervals": True}
-        self.assertTrue(
-            gate.check_write(
-                "apply_adaptive_replan", authority, arguments=illness_sync
-            ).allowed
-        )
+        self.assertTrue(_check("apply_adaptive_replan", arguments=illness_sync).allowed)
         self.assertFalse(
-            gate.check_write(
-                "apply_adaptive_replan", gate.MCP_AUTHORITY, arguments=illness_sync
-            ).allowed
+            _check("apply_adaptive_replan", full=False, arguments=illness_sync).allowed
         )
-        self.assertTrue(gate.check_write("apply_adaptive_replan", authority).allowed)
-        classifier = _Classifier(_verdict(illness=True))
-        self.assertFalse(
-            gate.illness_override_confirmed(
-                gate.TurnGateState(), classifier, authority, "", ""
-            )
+        self.assertTrue(_check("apply_adaptive_replan").allowed)
+        # No other tool is made a remote write by the flag.
+        self.assertEqual(
+            "remote_not_requested",
+            _check("apply_training_patch", arguments=illness_sync).reason,
         )
-        self.assertEqual(classifier.calls, [])
+
+    def test_an_approval_needs_the_allowlist_naming_it(self):
+        self.assertIn(gate.APPROVAL, gate.MCP_FULL_ALLOWED["apply_adaptive_replan"])
+        with patch.dict(gate.MCP_FULL_ALLOWED, {"apply_adaptive_replan": frozenset()}):
+            decision = _check("apply_adaptive_replan")
+        self.assertEqual("approval_not_confirmed", decision.reason)
+
+    def test_a_replace_names_exactly_the_one_plan_it_may_archive(self):
+        for scope in (
+            (),
+            ("local_plan",),
+            ("training_plan:a", "training_plan:b"),
+            # An empty id names no plan (Gitar on #4419).
+            ("training_plan:",),
+            ("training_plan: ",),
+            ("training_plan:", "training_plan:a", "training_plan:b"),
+        ):
+            with self.subTest(scope=scope):
+                decision = _check(
+                    "replace_training_plan",
+                    arguments={"_request": {"scope": list(scope)}},
+                )
+                self.assertEqual(decision.reason, "impact_not_confirmed")
 
 
 class _TemplateManager:
@@ -1450,17 +877,14 @@ class _TemplateLibrary:
 
 
 class CoachToolPathDeleteTests(unittest.TestCase):
-    """Dispatch runs only after the gate allows the call, as in the Coach turn."""
+    """Dispatch runs only after the gate allows the call, as in an MCP turn."""
 
-    def _turn(self, message, verdict):
+    def _gate(self, *, full):
         return CoachTurnWriteGate(
-            message=message,
-            context={"current_user_message_id": 7},
-            model="test-model",
             command_receipts=[],
             read_only_tools=frozenset(),
-            classifier_factory=lambda model: _Classifier(verdict),
-            logger=logging.getLogger("test-coach-write-gate"),
+            logger=Mock(),
+            full=full,
         )
 
     def _dispatch(self, turn, arguments, library):
@@ -1478,224 +902,23 @@ class CoachToolPathDeleteTests(unittest.TestCase):
         )
         return None
 
-    def test_padded_delete_is_not_dispatched_without_delete_authorization(self):
+    def test_padded_delete_is_not_dispatched_for_any_credential(self):
         arguments = {"templates": [{"action": " DELETE ", "local_id": "x"}]}
-        library = _TemplateLibrary()
-        denial = self._dispatch(
-            self._turn("Räum die Vorlage auf", _verdict(["planning"])),
-            arguments,
-            library,
-        )
-        self.assertEqual(denial["status"], "not_performed")
-        self.assertEqual(denial["gate_reason"], "impact_not_confirmed")
-        self.assertEqual(library.updated, [])
+        for full, reason in ((True, "impact_not_confirmed"), (False, LESEND)):
+            with self.subTest(full=full):
+                library = _TemplateLibrary()
+                denial = self._dispatch(self._gate(full=full), arguments, library)
+                self.assertEqual(denial["status"], "not_performed")
+                self.assertEqual(denial["gate_reason"], reason)
+                self.assertEqual(library.updated, [])
 
-    def test_padded_archive_is_dispatched_only_with_delete_authorization(self):
+    def test_padded_archive_is_dispatched_only_for_a_full_credential(self):
         arguments = {"templates": [{"action": " Archive ", "local_id": "x"}]}
         library = _TemplateLibrary()
-        self.assertIsNotNone(
-            self._dispatch(
-                self._turn("Mach das", _verdict(["planning"])), arguments, library
-            )
-        )
+        self.assertIsNotNone(self._dispatch(self._gate(full=False), arguments, library))
         self.assertEqual(library.updated, [])
-        self.assertIsNone(
-            self._dispatch(
-                self._turn(
-                    "Archivier die Vorlage", _verdict(["planning"], delete=True)
-                ),
-                arguments,
-                library,
-            )
-        )
+        self.assertIsNone(self._dispatch(self._gate(full=True), arguments, library))
         self.assertEqual(library.updated, [("x", " Archive ")])
-
-
-GARMIN_PUSH = {"entries": [{"local_id": "u1", "remove": False}]}
-GARMIN_REMOVE = {"entries": [{"local_id": "u1", "remove": True}]}
-
-
-class GarminTierTests(unittest.TestCase):
-    def test_only_naming_garmin_a_workout_and_a_transfer_verb_grants_a_push(self):
-        for text in (
-            "Schick die Krafteinheit an Garmin",
-            "Sync die Kraft auf meine Uhr",
-            "Kannst du sie an Garmin senden?",
-            "Lade die Kraft auf meine Garmin-Uhr hoch",
-            "Pack die Einheit auf die Uhr",
-            "Spiel nicht zu hart. Schick die Kraft auf meine Uhr.",
-            "Nicht an Wahoo schicken, aber die Krafteinheit an Garmin senden.",
-        ):
-            with self.subTest(text=text):
-                decision = _check(
-                    "push_strength_to_garmin", text, arguments=GARMIN_PUSH
-                )
-                self.assertTrue(decision.allowed, decision)
-                self.assertEqual("remote_garmin", decision.domain)
-        for text in (
-            "Synchronisiere den Plan mit Intervals",
-            "Trainiere um 7 Uhr und sync mit Intervals",
-            "Nicht an Garmin schicken",
-            "Wie sende ich an Garmin?",
-            "Garmin Daten aktualisieren",
-            "Synchronisiere meine Garmin-Daten mit Intervals",
-            "Sync meine Garmin-Daten",
-            "Lade die Garmin-Aktivität zu Intervals hoch",
-            "Meine Uhr zeigt die falsche Entfernung an",
-            "Zum Beispiel misst meine Uhr den Puls",
-            "Push-ups mit der Garmin gezählt",
-            # A refusal blocks the whole message, as for Intervals.icu (#2342).
-            "Schick die Kraft auf meine Uhr. Nein, doch nicht schicken.",
-            "Nicht an Garmin schicken! Die Kraft schicke ich später auf meine Uhr.",
-            "Die Krafteinheit schicke ich selbst auf meine Uhr.",
-            "Schick die Kraft auf meine Uhr. Nein, doch nicht hochladen.",
-            "Schick die Kraft auf meine Uhr. Bitte nicht synchronisieren.",
-        ):
-            with self.subTest(text=text):
-                decision = _check(
-                    "push_strength_to_garmin", text, arguments=GARMIN_PUSH
-                )
-                self.assertFalse(decision.allowed)
-                self.assertEqual("remote_garmin_not_requested", decision.reason)
-
-    def test_a_full_resync_needs_the_athletes_own_words_for_that_provider(self):
-        # #3960: the server, not the model's argument, decides the full resync.
-        def resync(provider):
-            return {"full_resync": True, "_request": {"target": provider}}
-
-        for text, provider in (
-            ("Mach einen vollständigen Garmin-Resync", "garmin"),
-            ("Bitte Wahoo komplett neu synchronisieren", "wahoo"),
-            ("Kannst du einen Full Resync von Garmin starten?", "garmin"),
-        ):
-            with self.subTest(text=text):
-                decision = _check(
-                    "start_provider_refresh", text, arguments=resync(provider)
-                )
-                self.assertTrue(decision.allowed, decision)
-        for text, provider in (
-            ("Aktualisiere Garmin", "garmin"),
-            ("Mach einen vollständigen Wahoo-Resync", "garmin"),
-            ("Keinen vollständigen Garmin-Resync bitte", "garmin"),
-            ("Was macht ein vollständiger Garmin-Resync?", "garmin"),
-            ("Mach einen vollständigen Resync", "garmin"),
-            # A later retraction takes it back (Gitar on #4083).
-            (
-                "Mach einen vollständigen Garmin-Resync. Nein, doch lieber nicht.",
-                "garmin",
-            ),
-            ("Vollständiger Garmin-Resync bitte, aber nicht jetzt.", "garmin"),
-        ):
-            with self.subTest(text=text):
-                decision = _check(
-                    "start_provider_refresh", text, arguments=resync(provider)
-                )
-                self.assertEqual(
-                    (False, "full_resync_not_requested"),
-                    (decision.allowed, decision.reason),
-                )
-        # An unattended turn starts no full resync; a plain refresh stays ungated.
-        unattended = _authority("Mach einen vollständigen Garmin-Resync", message_id=0)
-        for tool, arguments in (("start_provider_refresh", resync("garmin")),):
-            with self.subTest(tool=tool):
-                decision = gate.check_write(tool, unattended, arguments=arguments)
-                self.assertFalse(decision.allowed, decision)
-        refresh = {"_request": {"target": "garmin"}}
-        self.assertTrue(
-            _check(
-                "start_provider_refresh", "Aktualisiere Garmin", arguments=refresh
-            ).allowed
-        )
-
-    def test_a_yes_grants_it_only_after_a_garmin_offer(self):
-        offer = "Soll ich die Krafteinheit an deine Garmin-Uhr senden?"
-        self.assertTrue(
-            _check(
-                "push_strength_to_garmin", "Ja", offer, arguments=GARMIN_PUSH
-            ).allowed
-        )
-        for previous in (
-            "Soll ich den Plan mit Intervals synchronisieren?",
-            (
-                "Laut Garmin war dein Schlaf kurz. Soll ich den Plan mit Intervals "
-                "synchronisieren?"
-            ),
-        ):
-            with self.subTest(previous=previous):
-                self.assertFalse(
-                    _check(
-                        "push_strength_to_garmin", "Ja", previous, arguments=GARMIN_PUSH
-                    ).allowed
-                )
-
-    def test_garmin_wording_never_grants_an_intervals_write(self):
-        for text in (
-            "Schick die Krafteinheit an Garmin",
-            "Synchronisiere die Krafteinheit mit Garmin",
-            "Sync die Kraft auf meine Uhr",
-        ):
-            with self.subTest(text=text):
-                self.assertFalse(_check("start_intervals_plan_sync", text).allowed)
-
-    def test_removal_needs_the_athletes_own_removal_wording(self):
-        classifier = _Classifier(_verdict({"planning"}, delete=True))
-        denied = _check(
-            "push_strength_to_garmin",
-            "Schick die Krafteinheit an Garmin",
-            arguments=GARMIN_REMOVE,
-            classifier=classifier,
-        )
-        self.assertFalse(denied.allowed)
-        self.assertEqual("impact_not_confirmed", denied.reason)
-        self.assertFalse(
-            _check(
-                "push_strength_to_garmin",
-                "Ja",
-                "Soll ich die Krafteinheit von deiner Garmin-Uhr entfernen?",
-                arguments=GARMIN_REMOVE,
-            ).allowed
-        )
-        allowed = _check(
-            "push_strength_to_garmin",
-            "Entferne die Krafteinheit von meiner Garmin-Uhr",
-            arguments=GARMIN_REMOVE,
-            classifier=classifier,
-        )
-        self.assertTrue(allowed.allowed, allowed)
-        # No classifier verdict is cached, so no local delete is confirmed.
-        self.assertEqual([], classifier.calls)
-        # A withdrawn removal blocks the whole message (#2342).
-        self.assertFalse(
-            gate.garmin_removal_requested(
-                "Entferne die Krafteinheit von Garmin. Nein, doch nicht löschen."
-            )
-        )
-
-    def test_a_removal_request_never_grants_an_upload(self):
-        decision = _check(
-            "push_strength_to_garmin",
-            "Entferne die Krafteinheit von meiner Garmin-Uhr",
-            arguments=GARMIN_PUSH,
-        )
-        self.assertFalse(decision.allowed)
-        self.assertEqual("remote_garmin_not_requested", decision.reason)
-
-
-class ProviderWordingTests(unittest.TestCase):
-    """A named provider grants only its own sync."""
-
-    def test_provider_wording_never_grants_another_provider(self):
-        for text in (
-            "Schick die Krafteinheit an Wahoo",
-            "Synchronisiere die Krafteinheit mit Wahoo",
-        ):
-            with self.subTest(text=text):
-                self.assertFalse(_check("start_intervals_plan_sync", text).allowed)
-                self.assertFalse(
-                    _check(
-                        "push_strength_to_garmin", text, arguments=GARMIN_PUSH
-                    ).allowed
-                )
 
 
 if __name__ == "__main__":

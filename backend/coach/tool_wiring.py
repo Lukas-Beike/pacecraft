@@ -283,7 +283,6 @@ def build_coach_tool_rounds(
         )
 
     def write_gate_service() -> CoachWriteGateService:
-        # No classifier: MCP writes never use one (#4404, D2).
         return CoachWriteGateService(read_only, ctx.logger)
 
     limits_state = McpWriteLimits(

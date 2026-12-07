@@ -541,7 +541,7 @@ The Coach SHALL record the athlete's weight and body fat as Körper entries thro
 
 #### Scenario: Changing or removing an entered value
 - **WHEN** the call would replace (`replace: true`) or remove a day's entry
-- **THEN** the write gate needs the athlete's confirmed request to change or delete in `body`; a save without `replace` on such a day is refused (`body_entry_exists`).
+- **THEN** the write gate denies it for every MCP credential, because `replace` is a delete no pair names (`impact_not_confirmed`); a save without `replace` on such a day is refused (`body_entry_exists`).
 
 #### Scenario: Skinfolds through the Coach
 - **WHEN** the athlete states a 3-site skinfold measurement of a day or asks to remove one (#3959)
@@ -571,7 +571,7 @@ The Coach SHALL change Zonen & Schwellen through the same use cases as its route
 
 #### Scenario: Replacing or removing
 - **WHEN** the call would remove a configuration or replace a measured or self-entered value (`replace: true`)
-- **THEN** the write gate needs the athlete's confirmed request to delete in `profile`; without `replace` such a value is refused as in the UI.
+- **THEN** the write gate denies it for every MCP credential, because `replace` is a delete no pair names (`impact_not_confirmed`); without `replace` such a value is refused as in the UI.
 
 Evidence: `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService._execute_zones`, `backend/coach/write_gate.py:_removes_records`, `backend/athlete/zones.py:EXPORT_NOTE`, `tests/test_coach_athlete_record_tools.py:test_the_zone_tools_refuse_without_scope_or_action`, `tests/test_mcp_writes.py:McpWriteTests.test_zones_are_saved_and_tracked_and_a_replace_stays_in_the_app`; `tests/test_coach_tool_coverage.py:test_the_coach_saves_and_adopts_zones_like_the_zone_editor`.
 

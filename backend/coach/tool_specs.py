@@ -82,7 +82,7 @@ class ToolSpec:
     # Items naming the same record id count once (values of one product
     # from several origins are one product).
     distinct_records: bool = False
-    needs_approval: bool = False  # the classifier confirms an approved preview
+    needs_approval: bool = False  # MCP_FULL_ALLOWED must name the approval
     plan_checked: bool = False  # the resulting plan is checked
     self_guarded: bool = False  # the plan check runs inside the tool
     mutates_profile: bool = False  # runs under the profile coordinator
