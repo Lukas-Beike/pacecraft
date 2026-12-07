@@ -11,7 +11,7 @@ import copy
 import json
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from typing import Any, Final
@@ -24,6 +24,10 @@ from backend.providers.garmin_capability import (
     GarminRateLimitSkipped,
     RateLimitGate,
     capability_failure_class,
+)
+from backend.providers.garmin_daily_families import (
+    FAMILY_SECTIONS,
+    collect_daily_families,
 )
 from backend.providers.garmin_fields import (
     GARMIN_ACTIVE_KCAL_ALIASES,
@@ -97,6 +101,8 @@ class GarminCollectionOptions:
     history_days: int = HISTORY_READ_DAYS
     # Earlier ISO days whose daily training status and load balance to read (#3729).
     daily_training_days: tuple[str, ...] = ()
+    # The stored state of the raw daily families: ``provider_sync["daily_families"]`` (#4800).
+    daily_families: Mapping[str, Any] = field(default_factory=dict)
     # Until when a rate limit holds the account, or None; the per-day reads wait for it (#4760).
     rate_limit_until: Callable[[], Any] | None = None
 
@@ -131,6 +137,8 @@ GARMIN_DAILY_METRIC_SOURCES = (
     "running_tolerance",
     "training_readiness_history",
     "weekly_training_status",
+    # Raw Personal API families, read once a day without mapping (#4800).
+    *FAMILY_SECTIONS,
 )
 
 
@@ -2169,6 +2177,16 @@ def collect_garmin_data(
             include_daily=read_daily,
             weight_days=collection_options.weight_days,
         )
+    daily_families = collect_daily_families(
+        client,
+        today,
+        payload,
+        collection_options.daily_families,
+        read,
+        lambda source, exc: _add_error(payload, source, exc, redact, warn),
+        daily=read_daily,
+        current=collection_options.include_current_metrics,
+    )
     include_historic_metrics = collection_options.include_historic_metrics
     if include_historic_metrics is None:
         include_historic_metrics = read_daily and (
@@ -2204,6 +2222,7 @@ def collect_garmin_data(
         **weight_window,
         **training_window,
         **daily_read,
+        **daily_families,
     }
     _record_device_sync(
         provider_sync,
@@ -2307,7 +2326,12 @@ def _record_daily_metrics(
         for error in payload.get("errors") or []
         if isinstance(error, dict)
     }
-    retry = [source for source in GARMIN_DAILY_METRIC_SOURCES if source in failed]
+    # A failed raw family waits for tomorrow: it never starts another daily run (#4800).
+    retry = [
+        source
+        for source in GARMIN_DAILY_METRIC_SOURCES
+        if source in failed and source not in FAMILY_SECTIONS
+    ]
     if retry:
         provider_sync["daily_metrics_retry"] = retry
         # A rate-limited source waits for its ladder step; another error is

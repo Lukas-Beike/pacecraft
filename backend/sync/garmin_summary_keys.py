@@ -7,7 +7,9 @@ by letters, digits or underscores (so no id, date or text can pass as a key), at
 most 4 levels and 120 characters, and the tree holds at most 200 paths. A list of
 objects contributes the keys of its first item under ``_item``. Counts say
 how many of the summaries stored in the last 90 days carried each path and each
-mapped block, and how many observations each new kind has. No Garmin call is made.
+mapped block, and how many observations each new kind has. The raw daily families
+of #4800 get the same key tree of their stored answer, each with its empty-day
+count and skip state. No Garmin call is made.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from typing import Any, Final
 from backend.canonical.vocabulary import GARMIN_ID, MetricKind
 from backend.db import canonical_store, garmin_store
 from backend.providers.canonical_plans import current_observation_mapper_versions
+from backend.providers.garmin_daily_families import FAMILY_SECTIONS, family_due
 
 MAX_DEPTH: Final = 4
 MAX_PATHS: Final = 200
@@ -102,16 +105,8 @@ def _observation_counts(db: Any) -> dict[str, int]:
     return {kind.value: found.get(kind.value, 0) for kind in KINDS}
 
 
-def summarize_summary_keys(db: Any, today: date) -> dict[str, Any]:
-    """Key paths of the newest stored daily summary, never a value (#4798).
-
-    ``keys`` groups the newest record's paths by value type, each with the number
-    of stored summaries of the last 90 days that carried it. ``blocks`` counts the
-    summaries carrying each mapped block and ``observations`` the stored
-    observations of each new kind. Raw hydration rows are not stored: only the
-    day summary's own ``hydration`` block is.
-    """
-    records = _records(db, today)
+def _keys_by_type(records: list[Mapping[str, Any]]) -> dict[str, dict[str, int]]:
+    """The newest record's key paths by value type, each with the records carrying it."""
     carried: dict[str, int] = {}
     for record in records:
         for path in key_tree(record):
@@ -119,6 +114,47 @@ def summarize_summary_keys(db: Any, today: date) -> dict[str, Any]:
     keys: dict[str, dict[str, int]] = {}
     for path, kind in (key_tree(records[-1]) if records else {}).items():
         keys.setdefault(kind, {})[path] = carried.get(path, 0)
+    return keys
+
+
+def _family_summaries(db: Any, today: date) -> dict[str, dict[str, Any]]:
+    """Per raw daily family (#4800): stored elements, empty days, whether it is
+    skipped today, and the key tree of its stored answer; never a value or a day."""
+    stored = garmin_store.read_sections(db, FAMILY_SECTIONS)
+    state = (garmin_store.read_state(db).get("provider_sync") or {}).get(
+        "daily_families"
+    )
+    summaries: dict[str, dict[str, Any]] = {}
+    for section in FAMILY_SECTIONS:
+        answer = stored.get(section)
+        records = [
+            row
+            for row in (answer if isinstance(answer, list) else [answer])
+            if isinstance(row, Mapping)
+        ]
+        entry = state.get(section) if isinstance(state, Mapping) else None
+        entry = entry if isinstance(entry, Mapping) else {}
+        summaries[section] = {
+            "stored": len(records),
+            "empty_days": int(entry.get("empty") or 0),
+            "skipped": not family_due(entry, today),
+            "keys": _keys_by_type(records),
+        }
+    return summaries
+
+
+def summarize_summary_keys(db: Any, today: date) -> dict[str, Any]:
+    """Key paths of the newest stored daily summary, never a value (#4798).
+
+    ``keys`` groups the newest record's paths by value type, each with the number
+    of stored summaries of the last 90 days that carried it. ``blocks`` counts the
+    summaries carrying each mapped block and ``observations`` the stored
+    observations of each new kind. Raw hydration rows are not stored: only the
+    day summary's own ``hydration`` block is. ``families`` does the same for each
+    raw daily family of #4800 over its stored answer, plus its empty-day count and
+    whether the family is skipped today.
+    """
+    records = _records(db, today)
     return {
         "window_days": STORED_DAYS,
         "records": len(records),
@@ -128,7 +164,8 @@ def summarize_summary_keys(db: Any, today: date) -> dict[str, Any]:
             )
             for block in BLOCKS
         },
-        "keys": keys,
+        "keys": _keys_by_type(records),
         "hydration_row_stored": False,
         "observations": _observation_counts(db),
+        "families": _family_summaries(db, today),
     }

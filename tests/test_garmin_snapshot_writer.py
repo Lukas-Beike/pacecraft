@@ -8,7 +8,7 @@ from __future__ import annotations
 import sqlite3
 import tempfile
 import unittest
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -20,6 +20,7 @@ from backend.db.repositories import KeyValueRepository
 from backend.db.schema import initialize_schema
 from backend.performance.morning_battery_service import MorningBatteryStore
 from backend.providers.garmin import merge_weight_snapshots
+from backend.providers.garmin_health_mapping import map_garmin_health
 from backend.sync.canonical_coverage_store import CanonicalCoverageStore
 from backend.sync.canonical_ingest import CanonicalIngestCounters
 from backend.sync.garmin import activity_deletion_window
@@ -157,6 +158,38 @@ class WriteTests(WriterFixture):
         self.assertEqual(
             garmin_store.section_names(self.db), frozenset({"sleep", "hrv"})
         )
+
+    def test_the_raw_daily_families_are_stored_replaced_and_mapped_to_nothing(
+        self,
+    ) -> None:
+        # #4800: kept as read; the health mapper has no section for them.
+        raw = {
+            "hrv_readings": {"hrvReadings": [{"value": 61}]},
+            "wellness_activities": [{"id": "a1"}, {"id": "a2"}],
+            "menstrual_cycle": {"summary": {"phase": "x"}, "dayview": {"flag": True}},
+        }
+        self.writer.write(self.db, payload(**raw))
+        view = garmin_store.read_view(self.db, set(raw))
+        self.assertEqual({section: view[section] for section in raw}, raw)
+        self.assertEqual(garmin_store.section_names(self.db), frozenset(raw))
+        state = garmin_store.read_state(self.db)
+        self.assertFalse(set(raw) & set(state))
+
+        # The newest answer replaces the stored one.
+        self.writer.write(self.db, payload(wellness_activities=[{"id": "a2"}]))
+        self.assertEqual(
+            garmin_store.read_view(self.db, {"wellness_activities"})[
+                "wellness_activities"
+            ],
+            [{"id": "a2"}],
+        )
+        self.assertEqual(
+            self.db.execute("SELECT COUNT(*) FROM observations").fetchone()[0], 0
+        )
+        mapped = map_garmin_health(
+            raw, zone=ZONE, retrieved_at=datetime(2026, 10, 10, 8, tzinfo=UTC)
+        )
+        self.assertEqual((mapped.records, mapped.issues), ((), ()))
 
     def test_sync_time_is_read_in_the_zone_from_the_provider(self) -> None:
         self.writer.write(self.db, payload())

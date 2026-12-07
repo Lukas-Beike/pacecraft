@@ -121,6 +121,21 @@ class GarminPayloadServiceTests(unittest.TestCase):
         self.store_garmin_snapshot(self.service.prepare_remote(later))
         self.assertFalse(self.service.sdk_read_due())
 
+    def test_the_raw_family_skip_state_survives_runs_that_read_none(self):
+        # #4800: the empty-day counts of the families persist past runs that skip them.
+        families = {"food_logs": {"empty": 7, "on": "2026-09-20"}}
+        seed = self.collection_payload("2026-06-29", "2026-09-20")
+        seed["provider_sync"]["daily_families"] = families
+        self.store_garmin_snapshot(self.service.prepare_remote(seed))
+        self.assertEqual(self.service.daily_families(), families)
+
+        later = self.collection_payload("2026-09-19", "2026-09-20")
+        del later["provider_sync"]["daily_metrics_on"]
+        merged = self.service.prepare_remote(later)
+        self.assertEqual(merged["provider_sync"]["daily_families"], families)
+        self.store_garmin_snapshot(merged)
+        self.assertEqual(self.service.daily_families(), families)
+
     def test_skipped_daily_metrics_keep_values_freshness_and_day_marker(self):
         seed_payload = self.collection_payload("2026-06-29", "2026-09-20")
         seed_payload["activities"] = [

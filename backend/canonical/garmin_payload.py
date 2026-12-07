@@ -64,6 +64,16 @@ REPLACE_SECTIONS: Final = (
     "training_readiness_history",
     "weekly_training_status",
     "performance_history",
+    # Raw Personal API answers, kept as read and mapped by nothing yet (#4800); the
+    # families of ``backend/providers/garmin_daily_families.py``.
+    "hrv_readings",
+    "spo2_acclimation",
+    "user_settings",
+    "fitness_age",
+    "weight_goal",
+    "wellness_activities",
+    "food_logs",
+    "menstrual_cycle",
 )
 SECTIONS: Final = frozenset((*MERGE_SECTIONS, *REPLACE_SECTIONS))
 # The athlete's ratings of single activities (summaryDTO), read per activity.

@@ -96,6 +96,15 @@ PERSONAL_METHODS: Final = frozenset(
         "get_max_metrics_range",
         # Not an SDK method: the original FIT file is read only through Personal.
         "download_activity_fit",
+        # Raw reads of the once-a-day set (#4800), read only through Personal.
+        "get_hrv_night",
+        "get_spo2_acclimation",
+        "get_profile_settings",
+        "get_fitness_age",
+        "get_weight_goal",
+        "get_wellness_activities",
+        "get_food_logs",
+        "get_menstrual_cycle",
     }
 )
 
@@ -386,6 +395,15 @@ class GarminPersonalClient:
                 "Garmin Personal API response is not valid JSON"
             ) from None
 
+    def _get_or_none(self, path: str) -> Any:
+        """The answer of a raw read; a 404 is no answer (None), not a failure."""
+        try:
+            return self._get(path)
+        except provider_http.ProviderHTTPError as error:
+            if error.status == 404:
+                return None
+            raise
+
     # -- activities ------------------------------------------------------------
 
     def get_activities_by_date(
@@ -612,6 +630,57 @@ class GarminPersonalClient:
             NOT_SERVED.add("get_max_metrics_range")
             raise provider_http.ProviderInvalidResponse("Garmin VO2max range is empty")
         return value
+
+    # -- raw reads of the once-a-day set (#4800) ---------------------------------
+    # No response shape is recorded for these paths; each answer is kept as it is.
+    # A 404 reads as no answer (None).
+
+    def get_hrv_night(self, cdate: str) -> Any:
+        """The overnight HRV readings of one night."""
+        return self._get_or_none(f"/hrv-service/hrv/{_day(cdate)}")
+
+    def get_spo2_acclimation(self, cdate: str) -> Any:
+        return self._get_or_none(
+            f"/wellness-service/wellness/daily/spo2acclimation/{_day(cdate)}"
+        )
+
+    def get_profile_settings(self) -> Any:
+        return self._get_or_none("/userprofile-service/userprofile/settings")
+
+    def get_fitness_age(self, cdate: str) -> Any:
+        return self._get_or_none(f"/fitnessage-service/fitnessage/v2/{_day(cdate)}")
+
+    def get_weight_goal(self, start: str, end: str) -> Any:
+        """The weight goal in effect between two days."""
+        return self._get_or_none(
+            f"/goal-service/goal/user/effective/weightgoal/{_day(start)}/{_day(end)}"
+        )
+
+    def get_wellness_activities(self, start: str, end: str) -> Any:
+        """The wellness activity summaries (not workouts) of a day range."""
+        return self._get_or_none(
+            f"/wellnessactivity-service/activity/summary/range/{_day(start)}/{_day(end)}"
+        )
+
+    def get_food_logs(self, cdate: str) -> Any:
+        return self._get_or_none(f"/nutrition-service/food/logs/{_day(cdate)}")
+
+    def get_menstrual_cycle(self, cdate: str) -> dict[str, Any] | None:
+        """The cycle summary and day view of one day, one request each.
+
+        Returns the parts Garmin answered as ``{"summary": ..., "dayview": ...}``;
+        None when it answered neither.
+        """
+        day = _day(cdate)
+        parts = {
+            "summary": self._get_or_none(
+                f"/periodichealth-service/menstrualcycle/summary/{day}"
+            ),
+            "dayview": self._get_or_none(
+                f"/periodichealth-service/menstrualcycle/dayview/{day}"
+            ),
+        }
+        return {name: part for name, part in parts.items() if part} or None
 
 
 def _counted(name: str, method: Callable[..., Any]) -> Callable[..., Any]:
