@@ -93,17 +93,20 @@ class FakeSdk:
 class FakeSyncState:
     def __init__(self) -> None:
         self.limited_at: datetime | None = None
+        self.unsupported = 0
 
     def last_rate_limit(self):
         return self.limited_at
 
     def capability_allowed(self, source):
-        return True
+        return self.unsupported < 3  # the ladder's three in a row
 
     def record_capability_success(self, source):
-        return None
+        self.unsupported = 0
 
     def record_capability_failure(self, source, error):
+        if capability_failure_class(error) == "unsupported":
+            self.unsupported += 1
         if getattr(getattr(error, "response", None), "status_code", None) == 429:
             self.limited_at = NOW
 
@@ -369,6 +372,7 @@ class GarminNutritionPushTests(unittest.TestCase):
         self.assertEqual(
             _key_tree({"2026-12-07": {"mealId": 1}}), {"<key>.mealId": "int"}
         )
+        self.assertEqual(_key_tree({"Käsebrot": 1}), {"<key>": "int"})
 
     def test_an_unusable_meals_answer_pauses_instead_of_retrying_forever(self):
         self.sdk.get_nutrition_daily_meals = lambda day: {"meals": [{"x": 1}]}
@@ -378,14 +382,24 @@ class GarminNutritionPushTests(unittest.TestCase):
         counts = self.counts()
         self.assertEqual((counts["error__Shape"], counts["error_shape_meals"]), (1, 1))
         self.assertEqual(counts["meals_shape"], {"meals[].x": "int"})
-        # The ladder counts it as unsupported, so repeats pause the source.
+        # The ladder counts it as unsupported: three in a row pause the push, and
+        # the next entry makes no Garmin call.
         self.assertEqual(capability_failure_class(_Shape("meals")), "unsupported")
-        # Values the SDK refuses before any request leave nothing sent.
+        self.log(description="Suppe")
+        self.log(description="Brot")
+        self.assertFalse(self.state.capability_allowed("nutrition_push"))
+        self.sdk.calls.clear()
+        self.log(description="Tee")
+        self.assertEqual(self.sdk.calls, [])
+        # Values the SDK refuses before any request leave nothing sent and no
+        # pause of their own.
+        self.state.unsupported = 0
         self.sdk.get_nutrition_daily_meals = lambda day: MEALS
         self.sdk.fail = ValueError("name too long")
         second = self.log(description="Reis")
         self.assertIsNone(self.link(second["id"]).remote_external_id)
         self.assertEqual(self.counts()["error_shape_add"], 1)
+        self.assertEqual(self.state.unsupported, 0)
 
     def test_the_refresh_job_retries_the_pending_meals(self):
         jobs = SimpleNamespace(execute=lambda job, payload, reason: {"status": "ok"})

@@ -641,7 +641,7 @@ def _grams(value: Any) -> float | None:
     return round(float(value), 1)
 
 
-_KEY_NAME = re.compile(r"[A-Za-z]\w{0,39}")
+_KEY_NAME = re.compile(r"[A-Za-z]\w{0,39}", re.ASCII)
 
 
 def _key_tree(value: Any, path: str = "", depth: int = 4) -> dict[str, str]:
