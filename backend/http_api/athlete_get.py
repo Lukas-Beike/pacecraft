@@ -158,15 +158,16 @@ class AthleteGetRoutes:
         session is linked to it) and `first_threshold_estimate`: `percent_lthr`,
         `bpm`, `sessions`, `quality`, `from`, `to`, `spread_pct`, `source`, or null
         without an estimate or when computing it fails. `lt2_estimates` (#3273)
-        holds per sport (`run`, `ride`) the local LT2 estimates `dfa_alpha1` and
-        `critical_speed` (run) or `critical_power` (ride): `status` `ok` with the
+        holds per sport (`run`, `ride`) the local LT2 estimate `dfa_alpha1` and
+        the model values `critical_speed` (run) or `critical_power` (ride), never
+        LT2 or FTP: `status` `ok` with the
         value (`heart_rate_bpm` and `pace_seconds_per_km`, or
         `pace_seconds_per_km`, or `power_w`), `quality`, its basis and `source`, or
         `unknown` with `reason`; null when computing them fails.
         `threshold_offers` (#4135) lists the open offers of a new LT1 or LT2, each
         with `key`, `threshold` (`lt1`, `lt2`), `sport`, `metric` (`heart_rate`,
-        `pace`, `power`), `source` (`dfa_alpha1`, `critical_speed`,
-        `critical_power`, `garmin`), `value` and `unit` (bpm, s/km, W), `current`
+        `pace`, `power`), `source` (`dfa_alpha1`, `garmin`; critical speed
+        and power are never offered, #4858), `value` and `unit` (bpm, s/km, W), `current`
         (the value in effect, null when none), `sessions`, `window_days`,
         `quality`, `spread_pct` and `newest` (the newest session's or Garmin
         value's day; each null when the source has none) and `adopt`, the exact

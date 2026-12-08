@@ -4,7 +4,7 @@
 own sessions of the last 6, 8 or 12 weeks, one list per threshold and sport:
 DFA-a1 (``FirstThresholdService``, ``SecondThresholdService``), the last good
 run step test of the window, the pace or power of steady sessions at the LT1
-heart rate (``pace_at_hr``), critical speed or power and Garmin's LT2. Each
+heart rate (``pace_at_hr``) and Garmin's LT2. Each
 row names the value in effect and carries the exact request bodies of the
 adoption endpoints; nothing here writes, and no estimate is computed anew.
 """
@@ -41,8 +41,8 @@ _FIELDS: Final = {
 }
 # Each threshold's methods per sport, in the order shown.
 _LT2_METHODS: Final = {
-    "run": (GARMIN_SOURCE, DFA, "critical_speed", STEP_TEST_SOURCE),
-    "ride": (GARMIN_SOURCE, "critical_power"),
+    "run": (GARMIN_SOURCE, DFA, STEP_TEST_SOURCE),
+    "ride": (GARMIN_SOURCE,),
 }
 NO_LT1: Final = "keine erste Schwelle bekannt"
 
@@ -389,7 +389,7 @@ def _step_lt2(tests: Sequence[Mapping[str, Any]], weeks: object) -> dict[str, An
 def _estimate_lt2(
     sport: str, source: str, estimate: Mapping[str, Any], weeks: object
 ) -> dict[str, Any]:
-    """A local LT2 estimate (DFA-a1, CS or CP) as a row."""
+    """A local LT2 estimate (DFA-a1) as a row."""
     if estimate.get("status") != "ok":
         return _unknown(
             source, str(estimate.get("reason") or ""), sessions=estimate.get("sessions")
@@ -408,6 +408,5 @@ def _estimate_lt2(
         quality=estimate.get("quality"),
         spread_pct=estimate.get("spread_pct"),
         adopt=_lt2_adopt(sport, source, values, weeks),
-        durations_s=estimate.get("durations_s"),
         range=estimate.get("range"),
     )

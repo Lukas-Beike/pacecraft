@@ -2,8 +2,8 @@
 
 After each session the profile read compares every known candidate with the
 value in effect: the local DFA-a1 LT1 heart rate, the DFA-a1 LT2 heart rate and
-pace, critical speed (run pace) and critical power (ride power), and Garmin's
-LT2 values (threshold heart rate, threshold pace, FTP). A candidate is offered
+pace, and Garmin's LT2 values (threshold heart rate, threshold pace, FTP).
+Critical speed and power are never offered (athlete, 2026-12-08, #4858). A candidate is offered
 when it is known, of good quality where its source rates one, at least the
 notice step (F10: 2 bpm, 3 s/km, 5 W) away from the value in effect, and not
 dismissed for exactly this value. Offers are computed on read; nothing here
@@ -45,8 +45,6 @@ LT2_KEYS: Final = {
 _LOCAL_LT2: Final = (
     ("run", "dfa_alpha1", "heart_rate", "heart_rate_bpm"),
     ("run", "dfa_alpha1", "pace", "pace_seconds_per_km"),
-    ("run", "critical_speed", "pace", "pace_seconds_per_km"),
-    ("ride", "critical_power", "power", "power_w"),
 )
 
 

@@ -652,16 +652,18 @@ class AdoptTests(unittest.TestCase):
         self.assertEqual(
             {"run": {"lt2_pace": 256}}, self.changer.change.call_args.args[1]
         )
-        self.adopt(
-            zones, sport="ride", source="critical_power", value="power", shown=271
-        )
-        self.assertEqual(
-            ({"ride": {"ftp": 271}}, "critical_power"),
-            (
-                self.changer.change.call_args.args[1],
-                self.changer.change.call_args.kwargs["threshold_origin"],
-            ),
-        )
+
+    def test_critical_speed_and_power_are_never_adopted(self) -> None:
+        # #4858: both stay visible as estimates, but no adoption takes them as LT2/FTP.
+        zones = FakeZones(zone("power", 265, percent=[55, 75, 90, 105, 120, 150, 999]))
+        for sport, source, value, shown in (
+            ("ride", "critical_power", "power", 271),
+            ("run", "critical_speed", "pace", 250),
+        ):
+            with self.subTest(source=source), self.assertRaises(AppError) as raised:
+                self.adopt(zones, sport=sport, source=source, value=value, shown=shown)
+            self.assertEqual(raised.exception.status, 400)
+        self.changer.change.assert_not_called()
 
     def test_refusals_name_their_reason(self) -> None:
         hr = zone("heart_rate", 165, percent=[80, 89, 94, 100, 103, 110])
@@ -837,8 +839,8 @@ class AdoptTests(unittest.TestCase):
             (
                 {
                     "sport": "run",
-                    "source": "critical_speed",
-                    "value": "pace",
+                    "source": "dfa_alpha1",
+                    "value": "power",
                     "shown": 250,
                 },
                 409,
@@ -993,14 +995,6 @@ class AdoptThroughThresholdChangeTests(unittest.TestCase):
             )
         # 256 s per km is 1000 / 256 = 3.906 m/s.
         self.assertAlmostEqual(3.906, getattr(stored, "threshold", 0.0), places=3)
-        ride = self.adopt(
-            sport="ride",
-            source="critical_power",
-            value="power",
-            shown=271,
-            confirm_deviation=True,
-        )["threshold_receipt"]
-        self.assertTrue(ride["text"].startswith("FTP 271 W"))
 
     def test_the_threshold_changes_own_refusals_are_not_zone_limit_errors(self) -> None:
         self.lt1_store.save(Sport.RUN, 160.0, ORIGIN_MEASURED)
@@ -1105,11 +1099,8 @@ class OfferTests(unittest.TestCase):
             ({"run": {"heart_rate": 169, "pace": 252}, "ride": {"power": 280}}, []),
             (
                 {"run": {"heart_rate": 168, "pace": 253}, "ride": {"power": 279}},
-                [
-                    "lt2:run:heart_rate:dfa_alpha1:170",
-                    "lt2:run:pace:critical_speed:250",
-                    "lt2:ride:power:critical_power:284",
-                ],
+                # Critical speed and power are never offered (#4858).
+                ["lt2:run:heart_rate:dfa_alpha1:170"],
             ),
         ):
             with self.subTest(in_effect=in_effect):
@@ -1548,12 +1539,12 @@ class GarminThresholdStoreTests(unittest.TestCase):
     def test_an_estimate_without_zones_is_adopted_with_the_standard_zones(
         self,
     ) -> None:
-        # No pace zones exist: the CS pace is adopted with the standard zones.
-        cs = {"status": "ok", "pace_seconds_per_km": 250, "quality": "good"}
+        # No pace zones exist: the DFA-a1 pace is adopted with the standard zones.
+        dfa = {**GOOD_DFA, "pace_seconds_per_km": 250}
         status, body = self.adopt(
-            estimates=offer_estimates(cs=cs),
+            estimates=offer_estimates(dfa=dfa),
             sport="run",
-            source="critical_speed",
+            source="dfa_alpha1",
             value="pace",
             shown=250,
         )
@@ -1561,7 +1552,7 @@ class GarminThresholdStoreTests(unittest.TestCase):
         pace = self.local()[("run", "pace")]
         self.assertEqual(
             (pace.threshold, pace.percent_limits, pace.threshold_origin),
-            (4.0, (77.5, 87.7, 94.3, 100, 103.4, 111.5, 999), "critical_speed"),
+            (4.0, (77.5, 87.7, 94.3, 100, 103.4, 111.5, 999), "dfa_alpha1"),
         )
         self.assertTrue(body["threshold_receipt"]["text"].startswith("LT2 4:10 /km"))
 
@@ -1854,9 +1845,9 @@ class ThresholdEstimatesTests(unittest.TestCase):
             ],
             [
                 ["dfa_alpha1", "step_test", "steady_sessions"],
-                ["garmin", "dfa_alpha1", "critical_speed", "step_test"],
+                ["garmin", "dfa_alpha1", "step_test"],
                 ["steady_sessions"],
-                ["garmin", "critical_power"],
+                ["garmin"],
             ],
         )
 
@@ -2053,42 +2044,12 @@ class ThresholdEstimatesTests(unittest.TestCase):
             ],
             [("heart_rate", 169, 8), ("pace", 256, 8)],
         )
-        cs = rows["critical_speed"]
-        self.assertEqual(
-            (cs["status"], cs["reason"], cs["adopt"]), ("unknown", "zu wenig", [])
-        )
+        self.assertNotIn("critical_speed", rows)
 
     def test_the_ride_lt2_rows(self) -> None:
         rows = self.rows(self.estimates().read(12), "ride", "lt2")
-        power = rows["critical_power"]
-        self.assertEqual(
-            (
-                power["values"],
-                power["durations_s"],
-                power["from"],
-                power["to"],
-                power["quality"],
-            ),
-            (
-                {"power_w": 271},
-                [180, 420, 720, 1200],
-                "2026-10-12",
-                "2026-11-10",
-                "low",
-            ),
-        )
-        self.assertEqual(
-            power["adopt"],
-            [
-                {
-                    "sport": "ride",
-                    "source": "critical_power",
-                    "value": "power",
-                    "shown": 271,
-                    "window_weeks": 12,
-                }
-            ],
-        )
+        # Critical power is no FTP row (#4858): only Garmin's value is listed.
+        self.assertEqual(list(rows), ["garmin"])
         self.assertEqual(rows["garmin"]["values"], {"power_w": 280})
         self.assertNotIn("durations_s", rows["garmin"])
 
@@ -2177,9 +2138,9 @@ class ThresholdEstimatesTests(unittest.TestCase):
         # An adopted Garmin value is Garmin's.
         taken = zone("heart_rate", 158, local=True, origin="garmin", percent=percent)
         self.assertEqual(effect(taken), ["garmin"])
-        # The ride's threshold is its power.
+        # An earlier critical-power adoption (#4858) stays stored but is no row's.
         power = zone("power", 271, local=True, origin="critical_power", percent=percent)
-        self.assertEqual(effect(power, sport="ride"), ["critical_power"])
+        self.assertEqual(effect(power, sport="ride"), [])
 
 
 if __name__ == "__main__":
