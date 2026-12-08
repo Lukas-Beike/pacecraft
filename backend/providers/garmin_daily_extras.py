@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Any, Final
 
 from backend.providers.garmin_health_mapping import GARMIN_LABEL
@@ -181,6 +181,91 @@ _PROJECTIONS: Final = {
     "weight_goal": _weight_goal,
     "user_settings": _user_settings,
 }
+
+
+_FOOD_ENTRY_LIMIT: Final = 40
+_FOOD_WALK_LIMIT: Final = 2000
+_APP_WRITTEN_CATEGORY: Final = "QUICK_ADD"
+_MACRO_KEYS: Final = (("carbs_g", "carbs"), ("protein_g", "protein"), ("fat_g", "fat"))
+
+
+def _food_items(answer: Any) -> list[Mapping[str, Any]]:
+    """Every mapping of the answer that carries a ``logId``, each id once."""
+    found: dict[str, Mapping[str, Any]] = {}
+    stack = [answer]
+    visited = 0
+    while stack and visited < _FOOD_WALK_LIMIT:
+        current = stack.pop()
+        visited += 1
+        if isinstance(current, Mapping):
+            log_id = current.get("logId")
+            if isinstance(log_id, str | int) and not isinstance(log_id, bool):
+                found.setdefault(str(log_id), current)
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+    return list(found.values())
+
+
+def garmin_food_log(
+    answer: Any,
+    day: str,
+    *,
+    is_linked: Callable[[str], bool],
+    local_kcal: Collection[int],
+) -> dict[str, Any]:
+    """The foods Garmin's log of ``day`` holds that the app did not write (#4800).
+
+    An entry counts as the app's own, and is left out so nothing echoes back into the
+    diary, when its ``logId`` is linked in ``remote_links`` (``is_linked``), when it has
+    no ``logId`` at all (it cannot be matched), or when it is a quick add whose rounded
+    kcal equals one local entry of the day (an add that landed without its link). Empty
+    when the answer is another day's or holds no foreign entry.
+    """
+    body = _mapping(answer)
+    if _text(body.get("mealDate")) != day:
+        return {}
+    entries: list[dict[str, Any]] = []
+    excluded = 0
+    for item in _food_items(answer):
+        content = _mapping(item.get("nutritionContent"))
+        calories = _number(item.get("calories"))
+        if calories is None:
+            calories = _number(content.get("calories"))
+        quick_add = item.get("logCategory") == _APP_WRITTEN_CATEGORY
+        if is_linked(str(item["logId"])) or (
+            quick_add and calories is not None and round(calories) in local_kcal
+        ):
+            excluded += 1
+            continue
+        entries.append(
+            _kept(
+                {
+                    "name": _text(item.get("name")),
+                    "meal_time": _text(item.get("mealTime")),
+                    "kcal": calories,
+                    **{
+                        out: _number(
+                            content.get(key) if key in content else item.get(key)
+                        )
+                        for out, key in _MACRO_KEYS
+                    },
+                }
+            )
+        )
+    goals = _mapping(body.get("dailyNutritionGoals"))
+    if not entries:
+        return {}
+    return _kept(
+        {
+            "date": day,
+            "entries": entries[:_FOOD_ENTRY_LIMIT],
+            "entry_count": len(entries),
+            "app_entries_left_out": excluded,
+            "goal_kcal": _number(goals.get("calories")),
+            "source": GARMIN_DAILY_EXTRAS_SOURCE,
+        }
+    )
 
 
 def garmin_daily_extras(sections: Mapping[str, Any]) -> dict[str, Any]:
