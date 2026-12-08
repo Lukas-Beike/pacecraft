@@ -376,7 +376,7 @@ Evidence: `backend/privacy.py::PrivacyDeleteService.preview`; `backend/privacy.p
 
 Privacy deletion SHALL report local erasure separately from its best-effort Wahoo revoke, preserve the declared untouched remote-provider scope, cancel pending Garmin login and mark legacy Garmin token state disconnected to prevent silent re-import.
 
-#### Scenario: Remote conversation deletion fails
+#### Scenario: A stored OpenAI conversation stays at the provider
 - **WHEN** a conversation of an earlier release is stored at OpenAI
 - **THEN** the erasure makes no request to OpenAI and the preview says the conversation stays there (athlete decision 2026-12-05, #4404)
 

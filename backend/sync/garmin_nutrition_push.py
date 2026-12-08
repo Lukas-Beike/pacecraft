@@ -510,40 +510,73 @@ class GarminNutritionPushService:
         if found is None and known.sending == ACCEPTED + target:
             raise _Unlinked  # Garmin has it: search again later, never send it twice
         if found is None:
-            meals = sdk.get_nutrition_daily_meals(wanted.day)
-            self._keep_shape(meals)
-            meal_id = _meal_id(meals, wanted)
+            meal_id, borrowed = self._find_meal(sdk, wanted)
             # From here on the add may land, also when its answer is lost or the
             # process stops: it is only searched for until Garmin refused it.
             known.sending = ACCEPTED + target
             self._store(entry_id, known)
-            try:
-                response = sdk.quick_add_food(
-                    wanted.day,
-                    meal_id,
-                    wanted.kcal,
-                    name=wanted.name or None,
-                    carbs=wanted.carbs,
-                    protein=wanted.protein,
-                    fat=wanted.fat,
-                    meal_time=wanted.time,
-                )
-            except Exception as error:
-                if isinstance(error, ValueError):
-                    # The SDK checked the values before any request: nothing landed.
-                    known.sending = None
-                    raise _Shape("add") from error
-                if refused_write(error):
-                    known.sending = None  # nothing landed: the next try sends it
-                raise
+            response = self._add(sdk, known, wanted, meal_id, borrowed)
             found = _log_id(response) or _find(sdk, wanted, taken)
         if found is None:
             raise _Unlinked
         known.remote_id, known.baseline, known.sending = found, target, None
 
-    def _keep_shape(self, meals: Any) -> None:
-        """Keep the key tree of Garmin's last meals answer for the diagnostics."""
-        shape = json.dumps(_key_tree(meals), sort_keys=True)
+    @staticmethod
+    def _add(
+        sdk: Any, known: _Known, wanted: QuickAdd, meal_id: int, borrowed: bool
+    ) -> Any:
+        try:
+            return sdk.quick_add_food(
+                wanted.day,
+                meal_id,
+                wanted.kcal,
+                name=wanted.name or None,
+                carbs=wanted.carbs,
+                protein=wanted.protein,
+                fat=wanted.fat,
+                meal_time=wanted.time,
+            )
+        except Exception as error:
+            if isinstance(error, ValueError):
+                # The SDK checked the values before any request: nothing landed.
+                known.sending = None
+                raise _Shape("add") from error
+            if refused_write(error):
+                known.sending = None  # nothing landed: the next try sends it
+                if borrowed:  # today's meal does not fit this day: pause
+                    raise _Shape("meals") from error
+            raise
+
+    def _find_meal(self, sdk: Any, wanted: QuickAdd) -> tuple[int, bool]:
+        """Garmin's meal of the add and whether it is borrowed from today. The
+        day's own meal definitions come first; a day without any (Garmin
+        answered an empty list in production, #4850) falls back to the
+        definitions Garmin lists for that day, then to those in effect today.
+        Their key trees join the diagnostics (never values)."""
+        meals = sdk.get_nutrition_daily_meals(wanted.day)
+        tree = _key_tree(meals)
+        try:
+            meal_id = _meal_id(meals, wanted)
+            if meal_id is None and callable(
+                getattr(sdk, "get_nutrition_meals_range", None)
+            ):
+                listed = sdk.get_nutrition_meals_range(wanted.day, wanted.day)
+                tree.update({f"range.{k}": v for k, v in _key_tree(listed).items()})
+                meal_id = _meal_id(listed, wanted, nested=True)
+            borrowed = meal_id is None and self._now().date().isoformat() != wanted.day
+            if borrowed:
+                current = sdk.get_nutrition_daily_meals(self._now().date().isoformat())
+                tree.update({f"today.{k}": v for k, v in _key_tree(current).items()})
+                meal_id = _meal_id(current, wanted)
+        finally:
+            self._keep_shape(tree)
+        if meal_id is None:
+            raise _Shape("meals")
+        return meal_id, borrowed
+
+    def _keep_shape(self, tree: dict[str, str]) -> None:
+        """Keep the key tree of Garmin's last meals answers for the diagnostics."""
+        shape = json.dumps(tree, sort_keys=True)
         with self._database_manager.reader() as db:
             if self._key_values.get(db, MEALS_SHAPE_KEY) == shape:
                 return
@@ -644,15 +677,20 @@ def _grams(value: Any) -> float | None:
 _KEY_NAME = re.compile(r"[A-Za-z]\w{0,39}", re.ASCII)
 
 
+def _key_label(key: Any) -> str:
+    name = str(key)
+    return (
+        "<key>" if not _KEY_NAME.fullmatch(name) or re.search(r"\d{3}", name) else name
+    )
+
+
 def _key_tree(value: Any, path: str = "", depth: int = 4) -> dict[str, str]:
     """The key paths and value types of an answer, never a value: a key that
     is not a plain name (data as a key) shows as ``<key>``."""
     if isinstance(value, Mapping) and depth > 0:
         tree: dict[str, str] = {}
         for key, item in list(value.items())[:40]:
-            name = str(key)
-            if not _KEY_NAME.fullmatch(name) or re.search(r"\d{3}", name):
-                name = "<key>"
+            name = _key_label(key)
             tree.update(_key_tree(item, f"{path}.{name}" if path else name, depth - 1))
         return tree
     if isinstance(value, list | tuple) and value and depth > 0:
@@ -675,12 +713,25 @@ def _id_of(row: Mapping[str, Any]) -> int | None:
     return None
 
 
-def _meal_id(meals: Any, wanted: QuickAdd) -> int:
+def _meal_rows(node: Any, depth: int = 5) -> list[Mapping[str, Any]]:
+    """Every mapping with a ``mealId`` key in a nested answer (a range answer)."""
+    if isinstance(node, Mapping):
+        if "mealId" in node:
+            return [node]
+        node = list(node.values())
+    if isinstance(node, list | tuple) and depth > 0:
+        return [row for item in node for row in _meal_rows(item, depth - 1)]
+    return []
+
+
+def _meal_id(meals: Any, wanted: QuickAdd, nested: bool = False) -> int | None:
     """Garmin's meal of the add: named like it, else the one whose window holds its time.
 
     The answer is ``{"meals": [{"mealId": ...}]}`` (garminconnect 0.3.22); a bare
-    list is read too. No usable meal raises ``_Shape``."""
+    list is read too, with ``nested`` any depth. No usable meal gives ``None``."""
     rows = meals.get("meals") if isinstance(meals, Mapping) else meals
+    if nested:
+        rows = _meal_rows(meals)
     found = [
         (number, row)
         for row in (rows if isinstance(rows, list | tuple) else [])
@@ -697,9 +748,7 @@ def _meal_id(meals: Any, wanted: QuickAdd) -> int:
         start, end = str(row.get("startTime") or ""), str(row.get("endTime") or "")
         if start and end and start <= wanted.time < end:
             return number
-    if not found:
-        raise _Shape("meals")
-    return found[0][0]
+    return found[0][0] if found else None
 
 
 def write_paused(sync_state: Any, now: datetime, source: str) -> bool:

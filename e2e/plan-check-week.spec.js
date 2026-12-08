@@ -51,17 +51,24 @@ test("@responsive the calendar overview opens with the Offen list and its links"
     moved_units: open(1, "#plan/overview"),
     stale_thresholds: open(1, "#more/profile"),
     infection_hint: { status: "unavailable" },
-    maintenance_due: open(0, "#more/equipment"),
+    incomplete_products: open(2, "#nutrition/products"),
+    maintenance_due: open(1, "#more/equipment"),
   } } }));
   await page.goto("/#plan/overview");
   await page.waitForFunction(() => state.initialStateLoaded);
   const card = page.getByRole("region", { name: "Offen" });
   await expect(card).toBeVisible();
-  await expect(card.getByRole("link")).toHaveText(["Einheiten ohne Feedback3›", "Verpasst oder verschoben2›", "Schwellenwerte1›"]);
+  // Only the session items stay here (#4834); the other kinds sit at the top of their own screens.
+  await expect(card.getByRole("link")).toHaveText(["Einheiten ohne Feedback3›", "Verpasst oder verschoben2›"]);
   // The card sits above the calendar, and a row opens the screen that owns it.
   expect((await card.boundingBox()).y).toBeLessThan((await page.locator("#plannedCalendar").boundingBox()).y);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
-  await card.getByRole("link", { name: /Schwellenwerte/ }).click();
+  await page.evaluate(() => AppRouter.navigate("nutrition/products", { historyMode: "push" }));
+  await expect(page.locator("#nutritionOffen").getByRole("link")).toHaveText(["Unvollständige Produkte2›"]);
+  await page.evaluate(() => AppRouter.navigate("more/equipment", { historyMode: "push" }));
+  await expect(page.locator("#equipmentOffen").getByRole("link")).toHaveText(["Wartung fällig1›"]);
+  await page.evaluate(() => AppRouter.navigate("analysis/running", { historyMode: "push" }));
+  await page.locator("#analysisOffen").getByRole("link", { name: /Schwellenwerte/ }).click();
   await expect(page).toHaveURL(/#more\/profile$/);
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });

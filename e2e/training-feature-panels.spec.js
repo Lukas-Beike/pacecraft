@@ -91,6 +91,11 @@ test("@responsive training focus legend labels never overlap for lopsided shares
 test("@responsive training focus draws pace-zone time after power zones", async ({ page }) => {
   await page.goto("/#analysis/load");
   await expect(page.locator("#analysisEmptyState")).toBeVisible();
+  // The performance read re-renders the focus card when it lands; render the fixture report only after that (#4846).
+  // loadedAreas is set before the final render, so also wait for no pending load and the rendered (not loading) cards.
+  await page.waitForFunction(() => state.loadedAreas.has("performance") && !areaLoading("performance") && state.pendingLoads.size === 0
+    && document.querySelector("#currentPerformance")?.dataset.analysisEmpty !== "loading");
+  await page.waitForLoadState("networkidle");
   // The stored run pace-zone seconds arrive in the focus report like heart rate and power (#2808).
   await page.evaluate(() => {
     const zone = (sensor, seconds) => ({ sensor, zone_model: "local", seconds, measured_seconds: Object.values(seconds).reduce((a, b) => a + b, 0), source: "lokale Zonen" });

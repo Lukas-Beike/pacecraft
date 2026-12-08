@@ -266,7 +266,9 @@ class NutritionGetRoutes:
         `total_sugar_g`, `total_fiber_g`, `total_salt_g`, `known_macro_totals`,
         `known_intake_totals`, `entries_without_macros`, `entry_count`, `entries` and
         `energy_expenditure` and, when Garmin reports any, `hydration` (`intake_ml`,
-        `goal_ml`, `sweat_loss_ml`, `activity_intake_ml`, `source`); a
+        `goal_ml`, `sweat_loss_ml`, `activity_intake_ml`, `source`) and, when Garmin's
+        food log of the day holds foods the app did not write, `garmin_food_log`
+        (`entries`, `entry_count`, `app_entries_left_out`, `source`); a
         macro total is `null` unless every entry reports it. `sessions` lists the
         day's sessions (`id`, `sport`, `started_at_local`, `elapsed_duration_s`); each
         `pre_session`/`during_session` entry carries `session`, its attached

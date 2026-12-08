@@ -727,11 +727,12 @@ Errors: none beyond the common ones.
 
 Request: no parameters.
 
-Response: 200 `{"as_of", "open_kinds", "items"}`. `items` holds each kind
+Response: 200 `{"as_of", "open_kinds", "tabs", "items"}`. `tabs` names
+the kinds each tab shows (Kalender, Analyse, Ernährung, Mehr). `items` holds each kind
 (`sessions_without_feedback`, `session_analysis`, `missed_units`,
 `moved_units`, `threshold_offers`, `stale_thresholds`, `infection_hint`,
 `sync_conflicts`, `failed_jobs`, `units_not_pushed`, `incomplete_products`,
-`energy_gaps`, `maintenance_due`) as `{"status", "count", "samples",
+`maintenance_due`) as `{"status", "count", "samples",
 "read", "screen"}`: `status` `ok`, `not_covered` (no source answers the
 kind) or `unavailable` (its source failed), both without a count and
 never zero; `samples` at most 5 identifiers; `screen` the route hash that
@@ -1537,7 +1538,9 @@ Response: 200 `{"ok": true, ...}` with the day of `get_day_summary`: `date`,
 `total_sugar_g`, `total_fiber_g`, `total_salt_g`, `known_macro_totals`,
 `known_intake_totals`, `entries_without_macros`, `entry_count`, `entries` and
 `energy_expenditure` and, when Garmin reports any, `hydration` (`intake_ml`,
-`goal_ml`, `sweat_loss_ml`, `activity_intake_ml`, `source`); a
+`goal_ml`, `sweat_loss_ml`, `activity_intake_ml`, `source`) and, when Garmin's
+food log of the day holds foods the app did not write, `garmin_food_log`
+(`entries`, `entry_count`, `app_entries_left_out`, `source`); a
 macro total is `null` unless every entry reports it. `sessions` lists the
 day's sessions (`id`, `sport`, `started_at_local`, `elapsed_duration_s`); each
 `pre_session`/`during_session` entry carries `session`, its attached

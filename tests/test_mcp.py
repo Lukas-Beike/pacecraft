@@ -1942,17 +1942,6 @@ _BRIEFING_READS: dict[str, dict[str, Any]] = {
             {"id": "p-2", "name": "Gel", "missing_fields": ["carbs_g", "kcal"]},
         ]
     },
-    "read_nutrition": {
-        "energy": {
-            "window_basis": [
-                {"end": "2026-08-30", "insufficient": "weighins"},
-                {"end": "2026-09-06", "insufficient": "intake_days"},
-                {"end": "2026-09-07", "insufficient": None},
-                {"end": "2026-09-08", "insufficient": "weight_span"},
-            ],
-            "skinfold_missing": "skinfold_too_old",
-        }
-    },
 }
 _BRIEFING_UNITS = [
     {"id": "u-a", "date": "2026-09-10", "push_pending": {"garmin": True}},
@@ -2751,8 +2740,18 @@ class ResultSizeTests(unittest.TestCase):
         facts = pack["facts"]
         self.assertTrue(pack["projection"]["complete"])
         self.assertLessEqual(_chars(pack), mcp_surface.RESULT_CHARS - 1_000)
-        for key in ("open_kinds", *KINDS, "context"):
+        for key in ("open_kinds", "tabs", *KINDS, "context"):
             self.assertIn(key, facts)
+        # Grouped by the tab that shows each kind (#4834); no kind is lost.
+        self.assertEqual(
+            ["Kalender", "Analyse", "Ernährung", "Mehr"], list(facts["tabs"])
+        )
+        self.assertEqual(
+            sorted(KINDS),
+            sorted(kind for kinds in facts["tabs"].values() for kind in kinds),
+        )
+        self.assertEqual(["incomplete_products"], facts["tabs"]["Ernährung"])
+        self.assertNotIn("energy_gaps", facts)
         # Every kind but the uncovered one is open, in the order of KINDS.
         self.assertEqual(
             [kind for kind in KINDS if kind != "session_analysis"], facts["open_kinds"]
@@ -2762,8 +2761,8 @@ class ResultSizeTests(unittest.TestCase):
         # By hand from the fixtures: 4 unrated sessions of the 7 days, 1 missed
         # unit, 1 moved unit (u-1 twice), 2 offers, 1 stale threshold, 1 hint,
         # 2 conflicts (a competition, a unit), 2 newest-failed jobs (Garmin and
-        # Intervals), 2 units waiting for Garmin in 14 days, 2 products, 3
-        # energy gaps (2 weigh-in windows, 1 stale skinfold) and 1 part due.
+        # Intervals), 2 units waiting for Garmin in 14 days, 2 products and
+        # 1 part due.
         self.assertEqual(
             {
                 "sessions_without_feedback": 4,
@@ -2777,7 +2776,6 @@ class ResultSizeTests(unittest.TestCase):
                 "failed_jobs": 2,
                 "units_not_pushed": 2,
                 "incomplete_products": 2,
-                "energy_gaps": 3,
                 "maintenance_due": 1,
             },
             counts,
@@ -2797,19 +2795,12 @@ class ResultSizeTests(unittest.TestCase):
             ["competition", "planned_unit"],
             [row["kind"] for row in facts["sync_conflicts"]["samples"]],
         )
-        self.assertEqual(
-            ["weigh_ins", "weigh_ins", "skinfold"],
-            [gap["gap"] for gap in facts["energy_gaps"]["samples"]],
-        )
         self.assertEqual("e-1", facts["maintenance_due"]["samples"][0]["id"])
         # Each open kind points at the tool that reads more and the screen.
         for kind in facts["open_kinds"]:
             self.assertTrue(
                 facts[kind]["read"] and facts[kind]["screen"].startswith("#")
             )
-        self.assertIn(
-            ("read_nutrition", {"energy": True, "date": "2026-09-08"}), reads.calls
-        )
         # The "Offen" list links these: the sync state of a provider is shown
         # under Anbindungen, a unit's conflict in the calendar, a competition's
         # alone under Wettkämpfe.
@@ -2821,7 +2812,7 @@ class ResultSizeTests(unittest.TestCase):
     def test_the_briefing_reads_every_kind_over_the_real_wiring(self) -> None:
         # The route of the "Offen" list asks the same owners as the pack: on an
         # empty athlete every kind answers and none says unavailable, and none
-        # is open (no skinfold ever recorded is no gap).
+        # is open.
         from support import (
             canonical_backfill_stopped,
             isolated_server,
@@ -2879,24 +2870,6 @@ class ResultSizeTests(unittest.TestCase):
         for kind in found["kinds"].values():
             self.assertEqual({"status", "count"}, set(kind))
 
-    def test_skinfold_gaps_count_only_once_a_skinfold_was_recorded(self) -> None:
-        # Athlete decision (#4585): without a skinfold ever, only missing
-        # weigh-ins are a gap; a recorded skinfold gone stale is one too.
-        windows = [{"end": "2026-08-30", "insufficient": "weighins"}]
-
-        def gaps(missing: str | None) -> list[str]:
-            energy = {"window_basis": windows, "skinfold_missing": missing}
-            facts = _briefing_pack(
-                _briefing_reads({"read_nutrition": {"energy": energy}}),
-                _briefing_sources(),
-            )["facts"]
-            return [gap["gap"] for gap in facts["energy_gaps"]["samples"]]
-
-        self.assertEqual(["weigh_ins"], gaps("no_skinfold"))
-        self.assertEqual(["weigh_ins"], gaps("no_weight"))
-        self.assertEqual(["weigh_ins"], gaps(None))
-        self.assertEqual(["weigh_ins", "skinfold"], gaps("skinfold_too_old"))
-
     def test_the_briefing_counts_nothing_as_zero_and_names_unreadable_sources(
         self,
     ) -> None:
@@ -2910,9 +2883,7 @@ class ResultSizeTests(unittest.TestCase):
             planned_units=list,
             equipment=dict,
         )
-        facts = _briefing_pack(
-            _briefing_reads({"read_nutrition": {"energy": {}}}), empty
-        )["facts"]
+        facts = _briefing_pack(_briefing_reads({}), empty)["facts"]
         self.assertEqual([], facts["open_kinds"])
         for kind in KINDS:
             if kind != "session_analysis":

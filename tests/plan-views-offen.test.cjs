@@ -17,7 +17,7 @@ function offen(api = () => Promise.reject(new Error("offline"))) {
   const timers = [];
   const saves = [];
   const state = { sessionGeneration: 1, data: {} };
-  const names = ["OFFEN_ROWS", "offenRows", "offenSequence", "offenAnswer", "refreshOffen", "OFFEN_UNKNOWN", "renderedOffen", "deferredOffen", "offenMenuOpen", "releaseOffen", "renderOffen"];
+  const names = ["OFFEN_ROWS", "OFFEN_PLACES", "offenRows", "offenCard", "renderOffenPlaces", "offenSequence", "offenAnswer", "refreshOffen", "OFFEN_UNKNOWN", "renderedOffen", "deferredOffen", "offenMenuOpen", "releaseOffen", "renderOffen"];
   const context = extractFunctions("plan-views.js", names, {
     document, state, api, $: (selector) => document.querySelector(selector),
     setTimeout: (callback) => timers.push(callback), scheduleStateSnapshotSave: () => saves.push("save"),
@@ -43,7 +43,6 @@ const briefing = {
     failed_jobs: open(2, "#more/connections"),
     units_not_pushed: open(4, "#plan/overview"),
     incomplete_products: open(50, "#nutrition/products", { at_least: true }),
-    energy_gaps: open(0, "#nutrition/body"),
     maintenance_due: open(1, "#more/equipment"),
   },
 };
@@ -53,18 +52,28 @@ test("a row is a group of open kinds with the summed count and the screen of its
   assert.deepEqual(plain(context.offenRows(briefing)), [
     { label: "Einheiten ohne Feedback", warn: false, href: "#plan/overview", count: "3" },
     { label: "Verpasst oder verschoben", warn: true, href: "#plan/overview", count: "2" },
-    { label: "Schwellenwerte", warn: false, href: "#more/profile", count: "1" },
     { label: "Konflikte und Fehler", warn: true, href: "#more/connections", count: "2" },
     { label: "Nicht gesendet (14 Tage)", warn: false, href: "#plan/overview", count: "4" },
-    { label: "Unvollständige Produkte", warn: false, href: "#nutrition/products", count: "50+" },
-    { label: "Wartung fällig", warn: false, href: "#more/equipment", count: "1" },
   ]);
 });
 
 test("a kind that is zero, not covered or unavailable adds no row, and an unknown screen no link", () => {
   const { context } = offen();
   assert.deepEqual(plain(context.offenRows(null)), []);
-  assert.deepEqual(plain(context.offenRows({ items: { infection_hint: { status: "unavailable" }, session_analysis: { status: "not_covered" }, missed_units: open(0, "#plan/overview"), maintenance_due: open(1, "javascript:alert(1)") } })), []);
+  assert.deepEqual(plain(context.offenRows({ items: { infection_hint: { status: "unavailable" }, session_analysis: { status: "not_covered" }, missed_units: open(0, "#plan/overview"), moved_units: open(1, "javascript:alert(1)") } })), []);
+});
+
+// #4834: the other kinds show their own row at the top of the screen that owns them, only when open.
+test("nutrition, threshold and maintenance rows sit in their screens' slots and the calendar card keeps sessions only", () => {
+  const { context } = offen();
+  context.renderOffen(briefing);
+  const document = context.document;
+  const rows = (selector) => document.querySelector(selector).children.flatMap((card) => card.descendants().filter((node) => node.tag === "a").map((link) => [link.href, textOf(link).replace("›", "")]));
+  assert.deepEqual(rows("#nutritionOffen"), [["#nutrition/products", "Unvollständige Produkte50+"]]);
+  assert.deepEqual(rows("#analysisOffen"), [["#more/profile", "Schwellenwerte1"]]);
+  assert.deepEqual(rows("#equipmentOffen"), [["#more/equipment", "Wartung fällig1"]]);
+  context.renderOffen({ items: { missed_units: open(1, "#plan/overview") } });
+  for (const selector of ["#nutritionOffen", "#analysisOffen", "#equipmentOffen"]) assert.equal(document.querySelector(selector).children.length, 0);
 });
 
 test("the card lists the rows as links and leaves nothing behind without a row", () => {
@@ -76,11 +85,8 @@ test("the card lists the rows as links and leaves nothing behind without a row",
   assert.deepEqual(links.map((link) => [link.href, textOf(link).replace("›", "")]), [
     ["#plan/overview", "Einheiten ohne Feedback3"],
     ["#plan/overview", "Verpasst oder verschoben2"],
-    ["#more/profile", "Schwellenwerte1"],
     ["#more/connections", "Konflikte und Fehler2"],
     ["#plan/overview", "Nicht gesendet (14 Tage)4"],
-    ["#nutrition/products", "Unvollständige Produkte50+"],
-    ["#more/equipment", "Wartung fällig1"],
   ]);
   context.renderOffen({ items: {} });
   assert.equal(root.children.length, 0);
@@ -92,12 +98,12 @@ test("the read shows the latest answer only and a failed read keeps the card", a
   const [first, second, third] = [context.refreshOffen(), context.refreshOffen(), context.refreshOffen()];
   pending[2].resolve(briefing);
   await third;
-  assert.equal(root.children[0].descendants().filter((node) => node.tag === "a").length, 7);
+  assert.equal(root.children[0].descendants().filter((node) => node.tag === "a").length, 4);
   // An older answer arrives late, and a failed one: neither changes the card.
   pending[0].resolve({ items: {} });
   pending[1].reject(new Error("offline"));
   await Promise.all([first, second]);
-  assert.equal(root.children[0].descendants().filter((node) => node.tag === "a").length, 7);
+  assert.equal(root.children[0].descendants().filter((node) => node.tag === "a").length, 4);
   // After a new session the answer of the old one is dropped.
   const last = context.refreshOffen();
   state.sessionGeneration += 1;
@@ -133,7 +139,7 @@ test("the slot is reserved before the answer, filled in place by it and given up
   assert.deepEqual([root.className, root.children.length], ["offen-slot", 0]);
   context.renderOffen(briefing);
   assert.deepEqual([root.className, root.children.length], ["offen-slot", 1]);
-  context.renderOffen({ items: { maintenance_due: open(0, "#more/equipment") } });
+  context.renderOffen({ items: { missed_units: open(0, "#plan/overview") } });
   assert.deepEqual([root.className, root.children.length], ["", 0]);
 });
 
@@ -145,7 +151,7 @@ test("an open menu keeps the card as it is, and the change comes when the menu h
   menu.open = true;
   // The answer says nothing is open, then a smaller one: both wait, the latest is applied.
   context.renderOffen({ items: {} });
-  context.renderOffen({ items: { maintenance_due: open(1, "#more/equipment") } });
+  context.renderOffen({ items: { missed_units: open(1, "#plan/overview") } });
   assert.equal(root.children[0], card);
   assert.equal(root.className, "offen-slot");
   tick();
@@ -158,7 +164,7 @@ test("an open menu keeps the card as it is, and the change comes when the menu h
   assert.equal(timers.length, 0);
   // Nothing waits for a menu that opens later, and an unchanged answer never waits at all.
   menu.open = true;
-  context.renderOffen({ items: { maintenance_due: open(1, "#more/equipment") } });
+  context.renderOffen({ items: { missed_units: open(1, "#plan/overview") } });
   assert.equal(timers.length, 0);
 });
 

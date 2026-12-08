@@ -389,8 +389,8 @@ PACK_DESCRIPTION = (
     "race, taper, last comparable result, predictions by source) or briefing "
     "(what needs attention: sessions without feedback, missed or moved units, "
     "threshold offers and stale thresholds, infection hint, sync conflicts and "
-    "failed jobs, units not pushed, incomplete products, energy gaps, "
-    "maintenance due; start here when the athlete just says hello). "
+    "failed jobs, units not pushed, incomplete products, "
+    "maintenance due, grouped by the tab that shows them; start here when the athlete just says hello). "
     "Read-only; start every task with it."
 )
 
@@ -724,7 +724,11 @@ class McpContextPacks:
                 503, "Die Übersicht ist nicht lesbar.", reason="pack_unavailable"
             )
         found = read_briefing(reads, self._briefing_sources, self._today())
-        return {"open_kinds": found["open_kinds"], **found["items"]}
+        return {
+            "open_kinds": found["open_kinds"],
+            "tabs": found["tabs"],
+            **found["items"],
+        }
 
     def _progress_review(
         self, reads: CoachReadToolService, days: Any, context: dict[str, Any]
