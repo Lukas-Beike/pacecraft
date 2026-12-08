@@ -140,6 +140,12 @@ class Either(tuple[Any, ...]):
 # The leaves that hold a dotted version number, printed only as one (#4571).
 VERSION_PATHS = FieldNames(("python", "libraries.sqlite", "libraries.sqlcipher"))
 
+# The diary meals' Garmin counts and the meals answer's key paths (#4802, #4831).
+NUTRITION_PUSH_FIELDS = (
+    r"status|sent|removed|failed|failed_[a-z_]+|error_[A-Za-z0-9_]+",
+    r"retried|linked_entries|pending_entries|backfill_done",
+    r"meals_shape(\..+)?",
+)
 SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     # Storage and runtime health for the post-release check (#2848).
     "database": re.compile(
@@ -354,15 +360,7 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
         r"|unlinked_uploads"
     ),
     # The diary meals mirrored to Garmin's food log, counts only (#4802).
-    "garmin_nutrition_push": re.compile(
-        "|".join(
-            (
-                r"status|sent|removed|failed|failed_[a-z_]+|error_[A-Za-z0-9_]+",
-                r"retried|linked_entries|pending_entries|backfill_done",
-                r"meals_shape(\..+)?",
-            )
-        )
-    ),
+    "garmin_nutrition_push": re.compile("|".join(NUTRITION_PUSH_FIELDS)),
     # The check-in illness logged in Garmin's lifestyle log, counts only (#4802).
     "garmin_illness_push": re.compile(
         r"status|sent|cleared|not_tracked|failed|retried|logged_days|pending_days"
