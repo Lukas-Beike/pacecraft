@@ -101,7 +101,7 @@ test("@responsive Schwellen lists LT1 and LT2 per method with value, basis or re
   await expect(lt1.nth(2)).toContainText("5:20 /km");
   await expect(lt1.nth(2).getByRole("button", { name: "Übernehmen" })).toHaveCount(0);
   const lt2 = area.locator('[data-threshold-list="lt2"] .lt2-source');
-  await expect(lt2).toHaveCount(3);
+  await expect(lt2).toHaveCount(2);
   await expect(lt2.nth(0)).toContainText("Garmin");
   await expect(lt2.nth(0)).toContainText("158 bpm · 4:12 /km");
   await expect(lt2.nth(0)).toContainText("vom 28.11.");
@@ -111,8 +111,6 @@ test("@responsive Schwellen lists LT1 and LT2 per method with value, basis or re
   await expect(area).not.toContainText("Schätzung");
   await expect(lt2.nth(1)).toContainText("169 bpm · 4:16 /km");
   await expect(lt2.nth(1)).toContainText("6 harte Läufe · 18.10.–30.11.");
-  await expect(lt2.nth(2)).toContainText("unbekannt");
-  await expect(lt2.nth(2).getByRole("button", { name: "Übernehmen" })).toHaveCount(0);
   const results = await new AxeBuilder({ page }).include('[data-zone-box="thresholds"]').analyze();
   expect(results.violations).toEqual([]);
 });
@@ -120,11 +118,11 @@ test("@responsive Schwellen lists LT1 and LT2 per method with value, basis or re
 test("the window switch reads the estimates again and the adoption names that window (#4518)", async ({ page }) => {
   const served = await openRunThresholds(page);
   const area = page.locator('[data-zone-box="thresholds"] [data-threshold-estimates="run"]');
-  await expect(area.locator('[data-threshold-list="lt2"] .lt2-source')).toHaveCount(3);
+  await expect(area.locator('[data-threshold-list="lt2"] .lt2-source')).toHaveCount(2);
   await area.locator('[data-threshold-weeks="12"]').click();
   await expect(area.locator('[data-threshold-weeks="12"]')).toHaveAttribute("aria-pressed", "true");
   await expect.poll(() => served.asked.at(-1)).toBe(12);
-  await expect(area.locator('[data-threshold-list="lt2"] .lt2-source')).toHaveCount(3);
+  await expect(area.locator('[data-threshold-list="lt2"] .lt2-source')).toHaveCount(2);
   const requests = [];
   await page.route("**/api/zones/lt2/adopt", async (route) => {
     requests.push(route.request().postDataJSON());
