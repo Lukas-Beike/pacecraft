@@ -62,21 +62,21 @@ The system SHALL permit ordinary bounded local changes of a Schreibend MCP crede
 Evidence: `backend/coach/write_gate.py:check_write`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate.denial`; `tests/test_coach_write_gate.py:ScopeMatrixTests.test_a_full_credential_is_decided_by_the_tables`, `tests/test_coach_write_gate.py:ScopeMatrixTests.test_a_read_credential_writes_nothing`, `tests/test_coach_turn_write_gate.py:TurnWriteGateTests.test_a_read_credential_writes_nothing`.
 
 ### Requirement: CA4 Named removing pairs and bulk kinds
-The system SHALL pass a local delete or archive only as a (tool, action) pair `MCP_FULL_DELETES` names, and a whole-plan commit or replacement, or a turn touching more than seven counted records, only for a tool `MCP_FULL_ALLOWED` names for bulk; every other removing spelling, bulk change or unnamed tool SHALL be denied, never confirmed by a model or by wording.
+The system SHALL pass a local delete or archive only as a (tool, action) pair `MCP_FULL_DELETES` names, and a whole-plan commit or replacement only for a tool `MCP_FULL_ALLOWED` names for bulk; every other removing spelling, bulk change or unnamed tool SHALL be denied, never confirmed by a model or by wording.
 
 #### Scenario: Small edit versus delete
 - **WHEN** a Schreibend turn updates a few local records
 - **THEN** ordinary edits proceed; an action or status that removes records (`delete`, `archive`, `archived`, its German alias, a `replace`, a forget or clean-up) passes only as a named pair and is otherwise denied with `impact_not_confirmed`.
 
-#### Scenario: Whole plan or accumulated bulk
-- **WHEN** committing or replacing a whole plan, or accumulated counted records exceed seven
-- **THEN** the call passes only for a tool whose entry names the bulk kind, including effects resumed from prior receipts, and is otherwise denied with `impact_not_confirmed`. Only calls that did not fail count: a failed write saved nothing, so its records go back to the turn and a corrected retry stays within the original authority (it still counts toward the per-turn write cap).
+#### Scenario: Whole plan or a tool's own bulk threshold
+- **WHEN** committing or replacing a whole plan, or a tool's own records in the turn reach its bulk threshold (a gap fill of two products)
+- **THEN** the call passes only for a tool whose entry names the bulk kind, including effects resumed from prior receipts, and is otherwise denied with `impact_not_confirmed`; no count of writes or records in a turn makes any other call bulk. Only calls that did not fail count: a failed write saved nothing, so its records go back to the turn and a corrected retry stays within the original authority.
 
 #### Scenario: Unnamed tool or spelling
 - **WHEN** a tool, action or removing spelling no table names is called, or the credential is Lesend
 - **THEN** the server denies the destructive or bulk call without opening its write transaction, adding a durable effect receipt or claiming a save.
 
-Evidence: `backend/coach/write_gate.py:call_impact`, `backend/coach/write_gate.py:record_count`, `backend/coach/write_gate.py:check_write`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate`; `tests/test_coach_write_gate.py:ImpactTests.test_delete_tools_are_deletes_that_only_the_named_pairs_pass`, `tests/test_coach_write_gate.py:ImpactTests.test_whole_plan_tools_are_bulk_and_pass_only_with_the_bulk_kind`, `tests/test_coach_write_gate.py:ImpactTests.test_many_records_in_one_turn_are_bulk`, `tests/test_coach_write_gate.py:ScopeMatrixTests.test_a_full_credential_is_decided_by_the_tables`, `tests/test_coach_turn_write_gate.py:TurnWriteGateTests.test_a_failed_write_refunds_its_bulk_records_to_the_retry`, `tests/test_coach_turn_write_gate.py:TurnWriteGateTests.test_resumed_budget_adds_up_the_gates_own_record_counts`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate.settle`.
+Evidence: `backend/coach/write_gate.py:call_impact`, `backend/coach/write_gate.py:record_count`, `backend/coach/write_gate.py:check_write`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate`; `tests/test_coach_write_gate.py:ImpactTests.test_delete_tools_are_deletes_that_only_the_named_pairs_pass`, `tests/test_coach_write_gate.py:ImpactTests.test_whole_plan_tools_are_bulk_and_pass_only_with_the_bulk_kind`, `tests/test_coach_write_gate.py:ImpactTests.test_only_a_tools_own_threshold_makes_records_bulk`, `tests/test_coach_write_gate.py:ScopeMatrixTests.test_a_full_credential_is_decided_by_the_tables`, `tests/test_coach_turn_write_gate.py:TurnWriteGateTests.test_a_failed_write_refunds_its_bulk_records_to_the_retry`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate.settle`.
 
 ### Requirement: CA5 Remote writes only as a tool's bounded sync
 The system SHALL write to Intervals.icu or Garmin only through a tool for which `MCP_FULL_ALLOWED` names the remote kind, called by a Schreibend credential, whatever any text says: a sync bound to stored state before it runs, a separate per-step remote target and scope, and no approval card over MCP. No wording grants, widens or revokes it, and a Lesend credential is denied every one.
@@ -200,11 +200,7 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_coach_tool_coverage.py:test_nutrition_entries_can_be_saved_read_and_deleted`
 
 ### Requirement: CA8 Bounded execution and cancellation boundaries
-The system SHALL bound tool calls and rounds, count allowed mutations across resumed receipts, stop further writes on clarification/cancellation, and preserve completed effects when stopping.
-
-#### Scenario: Per-turn mutation cap
-- **WHEN** twenty-five allowed gated writes have been spent in a turn including resumed receipts
-- **THEN** additional writes return not-performed with cap guidance; denied calls do not consume that budget.
+The system SHALL bound tool rounds, stop further writes on clarification/cancellation, and preserve completed effects when stopping.
 
 #### Scenario: Clarification or cancellation in a tool round
 - **WHEN** a model requests clarification or cancellation alongside mutation calls
@@ -219,8 +215,8 @@ The system SHALL bound tool calls and rounds, count allowed mutations across res
 - **THEN** those calls are answered with `{"ok": false, "reason": "tool_step_limit_reached", "executed": false}`, the final request is sent with `tool_choice: none` and a notice that nothing further was saved or sent, and the answer ends with "Hinweis: Das Schrittlimit dieser Antwort wurde erreicht; möglicherweise ist nicht alles erledigt. Antworte mit „weiter“, um den Auftrag fortzusetzen."; the pending request stays resumable, and a model that answers after saving in the last round is not marked exhausted
 
 #### Scenario: Invalid, surplus or unoffered call
-- **WHEN** a call id is empty or longer than 200 characters, a new call id arrives when the turn already holds 40 steps, or the tool is not offered in this turn
-- **THEN** the call fails with `invalid_tool_call` (400), `command_limit` (400) or `tool_scope_denied` (403) and has no effect; calls run one at a time in the order received
+- **WHEN** a call id is empty or longer than 200 characters, or the tool is not offered in this turn
+- **THEN** the call fails with `invalid_tool_call` (400) or `tool_scope_denied` (403) and has no effect; calls run one at a time in the order received
 
 #### Scenario: Released turn
 - **WHEN** a tool is called after the turn's command was closed by a stale release or by recovery
@@ -232,8 +228,7 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `backend/coach/tool_call_metadata.py:structured_tool_call_metadata`
 - `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService._request_is_paused`
 - `backend/coach/turn_outcome.py:_BUDGET_EXHAUSTED_NOTE`
-- `tests/test_coach_tool_call_metadata.py:test_command_limit_allows_only_existing_replay_id`
-- `tests/test_coach_write_gate.py:test_cap_is_25_and_counts_allowed_writes`
+- `tests/test_coach_tool_call_metadata.py:test_rejects_tool_outside_allowlist`
 - `tests/test_coach_write_gate.py:test_denied_calls_do_not_count`
 
 ### Requirement: CA9 Truthful durable receipts and supported undo
@@ -514,24 +509,24 @@ A Coach write tool MAY declare that it counts as a bulk change from a lower numb
 
 #### Scenario: Several products filled
 - **WHEN** a Schreibend credential fills gaps of two or more products in one call
-- **THEN** it passes as one capped bulk change with an undo snapshot (#4595), because `fill_nutrition_product_gaps` is named for bulk; a Lesend credential is denied before any write.
+- **THEN** it passes as one bulk change with an undo snapshot (#4595), because `fill_nutrition_product_gaps` is named for bulk; a Lesend credential is denied before any write.
 
 #### Scenario: One product filled
 - **WHEN** a Schreibend credential fills gaps of one product, also with values from several origins or in a second attempt within the turn
 - **THEN** it is no bulk change, because products count by id; the write still shows a receipt.
 
-Evidence: `backend/coach/tool_specs.py:ToolSpec.bulk_from`, `backend/coach/tool_specs.py:ToolSpec.distinct_records`, `backend/coach/write_gate.py:record_ids`, `backend/coach/write_gate.py:call_impact`, `backend/coach/turn_write_gate.py:CoachTurnWriteGate`; `tests/test_coach_write_gate.py:ImpactTests.test_many_records_in_one_turn_are_bulk` (gap scope cases), `tests/test_coach_write_gate.py:ImpactTests.test_a_product_gap_fill_counts_each_product_once_in_the_turn`, `tests/test_coach_turn_write_gate.py:TurnWriteGateTests.test_a_resumed_gap_fill_counts_each_product_once`.
+Evidence: `backend/coach/tool_specs.py:ToolSpec.bulk_from`, `backend/coach/tool_specs.py:ToolSpec.distinct_records`, `backend/coach/write_gate.py:record_ids`, `backend/coach/write_gate.py:call_impact`, `backend/coach/turn_write_gate.py:CoachTurnWriteGate`; `tests/test_coach_write_gate.py:ImpactTests.test_only_a_tools_own_threshold_makes_records_bulk` (gap scope cases), `tests/test_coach_write_gate.py:ImpactTests.test_a_product_gap_fill_counts_each_product_once_in_the_turn`, `tests/test_coach_turn_write_gate.py:TurnWriteGateTests.test_a_resumed_gap_fill_counts_each_product_once`.
 
 ### Requirement: CA12 Gate decision order and denial result
 The write gate SHALL decide every non-read tool call in one fixed order and SHALL answer a denied call with a not-performed result that is neither executed nor recorded as a step.
 
 #### Scenario: Decision order
 - **WHEN** a call reaches the gate (after replay lookup and request classification)
-- **THEN** the gate checks in this order: a Lesend credential is `mcp_scope_denied` for every write; an ungated tool (`start_provider_refresh`) is allowed unless it asks for a full resync (`full_resync_not_requested`); a tool without a gate domain is `unknown_tool`; 25 allowed gated writes, counting those of the turn's stored receipts, end in `cap_exceeded` (an own undo is exempt); a Garmin push needs an upload or removal entry and a remote kind in `MCP_FULL_ALLOWED` (`remote_garmin_not_requested`); an Intervals.icu write (an Intervals.icu domain tool, `remote_write: true` or the illness sync) needs the tool's remote kind (`remote_not_requested`); a delete, a whole-plan or bulk change, an unnamed action, a cleared decision, the approval of a previewed change and a plan sync's scope pass only as `MCP_FULL_DELETES`, `MCP_FULL_ALLOWED`, `MCP_FULL_ACTIONS` and `MCP_FULL_NO_CLEAR` name them (`impact_not_confirmed`, `approval_not_confirmed`, `mcp_sync_scope`); only then the call counts as a write with its records (counts per tool are in `openspec/COACH_TOOLS.md`); last, a tool whose MCP scope does not offer it is `mcp_scope_denied`, whatever allowed it before
+- **THEN** the gate checks in this order: a Lesend credential is `mcp_scope_denied` for every write; an ungated tool (`start_provider_refresh`) is allowed unless it asks for a full resync (`full_resync_not_requested`); a tool without a gate domain is `unknown_tool`; a Garmin push needs an upload or removal entry and a remote kind in `MCP_FULL_ALLOWED` (`remote_garmin_not_requested`); an Intervals.icu write (an Intervals.icu domain tool, `remote_write: true` or the illness sync) needs the tool's remote kind (`remote_not_requested`); a delete, a whole-plan or bulk change, an unnamed action, a cleared decision, the approval of a previewed change and a plan sync's scope pass only as `MCP_FULL_DELETES`, `MCP_FULL_ALLOWED`, `MCP_FULL_ACTIONS` and `MCP_FULL_NO_CLEAR` name them (`impact_not_confirmed`, `approval_not_confirmed`, `mcp_sync_scope`); only then the call counts as a write with its records (counts per tool are in `openspec/COACH_TOOLS.md`); last, a tool whose MCP scope does not offer it is `mcp_scope_denied`, whatever allowed it before
 
 #### Scenario: Denial result
 - **WHEN** the gate denies a call
-- **THEN** the client receives `{"ok": false, "status": "not_performed", "reason": "write_not_authorized", "gate_reason": <reason>, "message": <guidance>}` (`reason` is `write_cap_exceeded` for the cap) with fixed English text that nothing was saved or sent and the call must be neither repeated nor claimed, followed by the German guidance that names the Pacecraft app (the budget text for the cap); no step is recorded, so the denial becomes neither a failure nor a pending request, and a `coach_write_denied` warning with the tool (or `unknown`), domain and reason is logged
+- **THEN** the client receives `{"ok": false, "status": "not_performed", "reason": "write_not_authorized", "gate_reason": <reason>, "message": <guidance>}` with fixed English text that nothing was saved or sent and the call must be neither repeated nor claimed, followed by the German guidance that names the Pacecraft app; no step is recorded, so the denial becomes neither a failure nor a pending request, and a `coach_write_denied` warning with the tool (or `unknown`), domain and reason is logged
 
 #### Scenario: Retry of a provider job
 - **WHEN** a sync job failed
@@ -546,7 +541,7 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `backend/coach/write_gate.py:record_count`
 - `tests/test_coach_write_gate.py:RegistryCoverageTests.test_every_non_read_registry_tool_is_gated_or_explicitly_ungated`
 - `tests/test_coach_write_gate.py:ScopeMatrixTests.test_a_full_credential_is_decided_by_the_tables`
-- `tests/test_coach_write_gate.py:WriteCapTests.test_cap_is_25_and_counts_allowed_writes`
+- `tests/test_coach_write_gate.py:NoQuantityLimitTests.test_a_turn_takes_any_number_of_ordinary_writes`
 - `tests/test_coach_turn_write_gate.py:TurnWriteGateTests.test_denial_is_logged_with_tool_domain_and_reason_only`
 
 ### Requirement: CA14 Request classification before the write gate
@@ -617,7 +612,7 @@ The system SHALL bind every Coach remote write to stored local state before it r
 
 #### Scenario: Intervals.icu plan sync
 - **WHEN** a plan sync is prepared
-- **THEN** its entries carry the payload hash of each stored unit; `all_pending` lists the library entries and planned units in sync state local, sync_error, remote_missing or conflict that are not before the export horizon, without live run, strength and outdoor ride units, which Intervals.icu takes no part in (they are not counted in the library sync state either); `created` lists the units created in this turn that Intervals.icu takes; a sync of `selected`, `created` or `changed` units also carries, while the sync stays within the library bulk limit of 100 entries, the Intervals.icu events of deleted or replaced units as removals labelled "Wird bei Intervals.icu entfernt"; more than 5,000 rows fail with 409 "Der Plan enthält zu viele Sync-Einheiten für eine Freigabe."; on a card the model's unit tokens are replaced by tokens of exactly the listed units, a card-free run keeps the request's own unit scope and adds tokens only for the server's removals; Intervals.icu takes indoor and virtual ride units only, so units of the turn it leaves out are counted, a turn with nothing left queues no job, and the tool result names the count (`skipped`) and the reason in its message; the job skips any such unit that is selected explicitly without a remote write
+- **THEN** its entries carry the payload hash of each stored unit; `all_pending` lists the library entries and planned units in sync state local, sync_error, remote_missing or conflict that are not before the export horizon, without live run, strength and outdoor ride units, which Intervals.icu takes no part in (they are not counted in the library sync state either); `created` lists the units created in this turn that Intervals.icu takes; a sync of `selected`, `created` or `changed` units also carries the Intervals.icu events of deleted or replaced units as removals labelled "Wird bei Intervals.icu entfernt"; more than 5,000 rows fail with 409 "Der Plan enthält zu viele Sync-Einheiten für eine Freigabe."; on a card the model's unit tokens are replaced by tokens of exactly the listed units, a card-free run keeps the request's own unit scope and adds tokens only for the server's removals; Intervals.icu takes indoor and virtual ride units only, so units of the turn it leaves out are counted, a turn with nothing left queues no job, and the tool result names the count (`skipped`) and the reason in its message; the job skips any such unit that is selected explicitly without a remote write
 
 #### Scenario: Garmin strength push
 - **WHEN** a Garmin push is prepared
@@ -642,7 +637,6 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `backend/coach/proposal_creation.py:CoachProposalCreationService.prepare_remote_write`
 - `backend/coach/proposal_execution.py:CoachProposalExecutionService._dispatch_action`
 - `backend/coach/proposal_execution.py:CoachProposalExecutionService._validate_remote_write_provenance`
-- `backend/planning/library.py:LIBRARY_BULK_MAX_ENTRIES`
 - `tests/test_coach_proposal_creation.py:test_all_pending_plan_approval_freezes_and_displays_pending_entries`
 - `tests/test_coach_proposal_creation.py:test_competition_remote_write_binds_dirty_rows_and_tombstones_to_approval`
 - `tests/test_coach_proposal_creation.py:test_illness_sync_is_built_from_the_stored_preview`
@@ -677,7 +671,7 @@ The system SHALL turn every failed tool call into a result the model can act on,
 
 #### Scenario: Unknown or unoffered tool
 - **WHEN** the tool is not offered in this turn or the dispatcher knows no owner
-- **THEN** the result carries `tool_scope_denied` (403 "Dieses Werkzeug steht in diesem Auftrag nicht zur Verfügung.") or `unknown_coach_tool` (400 "Unbekanntes Coach-Werkzeug."); a call denied by the write gate records no step and does not count toward the 40 steps
+- **THEN** the result carries `tool_scope_denied` (403 "Dieses Werkzeug steht in diesem Auftrag nicht zur Verfügung.") or `unknown_coach_tool` (400 "Unbekanntes Coach-Werkzeug."); a call denied by the write gate records no step
 
 #### Scenario: Diagnostics
 - **WHEN** a step fails
@@ -710,7 +704,7 @@ Evidence: `backend/coach/profile_update.py:CoachProfileUpdateService.apply`, `ba
 The system SHALL treat a Coach tool call over MCP as its own origin (athlete decision 2026-11-30, #4389) and SHALL decide it by the credential's scope and the deterministic guards of the gate alone (D2, #4404): a Lesend credential writes nothing, and a Schreibend one only what the tables of the gate name; there is no stored athlete message, impact classifier, sync wording or other confirmation, and a decision that once depended on one is an explicit denial.
 
 #### Scenario: Ordinary local write over MCP
-- **WHEN** an MCP call with a `full` credential ("Schreibend", #4519) makes an offered local write within the MCP budgets
+- **WHEN** an MCP call with a `full` credential ("Schreibend", #4519) makes an offered local write
 - **THEN** `check_write` admits it under the credential's scope and the Coach's scope, object, period and plan checks still apply
 
 #### Scenario: Guard that does not know MCP
@@ -788,12 +782,11 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_an_illness_sync_only_for_full`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_bounded_syncs_pass_only_for_the_full_credential`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_only_the_named_removing_pairs_pass_and_only_for_full`
-- `tests/test_coach_write_gate.py:ImpactTests.test_records_counted_in_the_turn_never_make_an_approval_bulk`
 - `tests/test_coach_write_gate.py:ScopeMatrixTests.test_the_deny_matrix_follows_the_tool_specs`
 - `tests/test_coach_write_gate.py:McpFullTierTests.test_the_full_remote_authority_never_reaches_another_tool`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_full_apply_syncs_its_new_illness_pause_with_its_dates`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_named_override_holds_for_its_own_call_only`
-- `tests/test_mcp_writes.py:McpWriteTests.test_a_named_preview_is_approved_once_within_its_cap`
+- `tests/test_mcp_writes.py:McpWriteTests.test_a_named_preview_is_approved_once`
 - `tests/test_mcp_writes.py:McpWriteTests.test_a_plan_staged_over_mcp_is_committed_only_by_its_credential`
 - `tests/test_mcp_writes.py:McpWriteTests.test_an_mcp_check_in_never_ends_a_reported_illness`
 - `tests/test_mcp_writes.py:McpWriteTests.test_only_a_full_credential_names_an_illness_action_on_its_tools`

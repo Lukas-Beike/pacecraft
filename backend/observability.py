@@ -743,7 +743,7 @@ class McpUsageCounts:
 
     # Characters of a tool result; the MCP budget is 60,000 (#4401).
     BUCKETS = (15_000, 30_000, 45_000, 60_000)
-    CAP_REASONS = frozenset({"cap_exceeded", "rate_limited", "write_cap_exceeded"})
+    CAP_REASONS = frozenset({"rate_limited"})
 
     def __init__(self) -> None:
         self._lock = threading.Lock()

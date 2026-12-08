@@ -316,7 +316,6 @@ class SchemaTests(unittest.TestCase):
             checkin_text_limits={},
             checkin_score_fields=(),
             training_change_limit=20,
-            library_bulk_max_entries=20,
             training_plan_statuses=("draft",),
         )
         seen = 0

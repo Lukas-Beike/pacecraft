@@ -6,7 +6,6 @@ import uuid
 
 from backend.errors import AppError
 from backend.planning.library import (
-    LIBRARY_BULK_MAX_ENTRIES,
     PAYLOAD_HASH_PATTERN,
     library_bulk_request_entries,
     library_payload_hash,
@@ -25,14 +24,10 @@ class LibraryBulkRequestEntriesTests(unittest.TestCase):
         self.assertEqual(error.exception.status, 400)
         self.assertEqual(error.exception.message, message)
 
-    def test_public_constants_and_default_limit(self):
+    def test_public_constants_and_no_default_limit(self):
         self.assertEqual(PAYLOAD_HASH_PATTERN, r"[0-9a-f]{64}")
-        self.assertEqual(LIBRARY_BULK_MAX_ENTRIES, 100)
-        entries = [
-            {"library_workout_id": str(uuid.uuid4())}
-            for _ in range(LIBRARY_BULK_MAX_ENTRIES)
-        ]
-        self.assertEqual(len(library_bulk_request_entries(entries)), 100)
+        entries = [{"library_workout_id": str(uuid.uuid4())} for _ in range(150)]
+        self.assertEqual(len(library_bulk_request_entries(entries)), 150)
 
     def test_empty_and_non_list_selections_are_rejected(self):
         message = "Mindestens eine Bibliothekseinheit muss ausgewählt werden."

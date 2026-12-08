@@ -1,15 +1,14 @@
-"""The write gate still decides every case as the gate before the Coach removal.
+"""The write gate still decides every case as the reviewed table says.
 
-``tests/fixtures/write_gate_golden.json`` holds what the gate of commit
-44dcb05a9 (the classifier and the MCP authorities, before #4404 slice 5)
-decided for a Schreibend credential over the cases enumerated below: allowed,
-domain, reason and the turn counters afterwards. The cases are fully enumerated
-(tools x argument shapes x turn states), so no random seed exists and the order
-is fixed. A Lesend credential is checked directly: every write is denied.
+``tests/fixtures/write_gate_golden.json`` holds what the gate decided for a
+Schreibend credential over the cases enumerated below, once the quantity caps
+went (#4836): allowed, domain, reason and the turn counters afterwards. The
+cases are fully enumerated (tools x argument shapes x turn states), so no
+random seed exists and the order is fixed. A Lesend credential is checked
+directly: every write is denied.
 
 A changed decision, or a new tool, fails here on purpose: review the change,
-then regenerate with ``python scripts/regenerate_write_gate_golden.py``
-(the current gate; pass ``--old-gate FILE`` to record another baseline).
+then regenerate with ``python scripts/regenerate_write_gate_golden.py``.
 """
 
 import copy
@@ -80,21 +79,15 @@ ARGUMENTS: tuple[dict[str, Any] | None, ...] = (
 )
 STATES: tuple[dict[str, Any], ...] = (
     {},
-    {"records_count": 7},
-    {"records_count": 21},
-    {"writes_count": 25},
-    {"writes_count": 25, "records_count": 7},
-    {"tool_records": {"fill_nutrition_product_gaps": 1}, "records_count": 1},
+    {"tool_records": {"fill_nutrition_product_gaps": 1}},
     # Product ids the turn already touched: a distinct-record tool counts them once.
     {
         "tool_records": {"fill_nutrition_product_gaps": 1},
         "tool_record_ids": {"fill_nutrition_product_gaps": frozenset({"p1"})},
-        "records_count": 1,
     },
     {
         "tool_records": {"fill_nutrition_product_gaps": 2},
         "tool_record_ids": {"fill_nutrition_product_gaps": frozenset({"p1", "p2"})},
-        "records_count": 2,
     },
 )
 
@@ -113,8 +106,6 @@ def outcome(decision, state):
         decision.allowed,
         decision.domain,
         decision.reason,
-        state.writes_count,
-        state.records_count,
         dict(sorted(state.tool_records.items())),
         {key: sorted(value) for key, value in sorted(state.tool_record_ids.items())},
     ]
@@ -141,7 +132,7 @@ def decide_full(tool, arguments, state_arguments):
 
 
 class WriteGateGoldenTests(unittest.TestCase):
-    def test_a_schreibend_credential_is_decided_as_before_the_removal(self):
+    def test_a_schreibend_credential_is_decided_as_the_table_says(self):
         expected = json.loads(FIXTURE.read_text(encoding="utf-8"))
         table = golden(decide_full)
         self.assertEqual(
@@ -165,7 +156,7 @@ class WriteGateGoldenTests(unittest.TestCase):
 
     def test_the_golden_table_is_compact_and_names_its_baseline(self):
         expected = json.loads(FIXTURE.read_text(encoding="utf-8"))
-        self.assertEqual("44dcb05a9", expected["baseline"])
+        self.assertEqual("9f239558c8", expected["baseline"])
         self.assertLess(len(expected["outcomes"]), 400)
         self.assertLess(FIXTURE.stat().st_size, 100_000)
 

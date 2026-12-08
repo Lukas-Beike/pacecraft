@@ -12,8 +12,7 @@ history and the receipt.
 
 A full credential also runs the planning bulk changes,
 whole plans, preview approvals, bounded syncs and a normal refresh that
-``write_gate.MCP_FULL_ALLOWED`` names, each reserved against a rolling 24-hour
-cap before it runs or its job is queued, each bulk call with an undo snapshot
+``write_gate.MCP_FULL_ALLOWED`` names, each bulk call with an undo snapshot
 (``mcp_snapshots``), each but a refresh announced by an ``mcp_action`` push.
 Its authority is read from the credential store under the write lock, with its
 bound client; revoking it cancels the jobs its calls queued that have not
@@ -25,11 +24,7 @@ before and after the call and refuses, rolling it back, any other.
 
 All MCP writes share one server-owned turn, a ``coach_commands`` row with the
 ``client_turn_id`` ``mcp:<uuid>``. It opens with a write and closes after
-30 minutes without one or once its whole-turn undo ran. Inside it the Coach's
-own limits hold (25 writes, 7 counted records, per-tool bulk thresholds);
-daily budgets per domain hold across turns, sized for MCP as the only
-coaching path (#4401): a normal day of meal logging and plan edits fits,
-while bulk and remote writes stay closed or tightly capped.
+30 minutes without one or once its whole-turn undo ran.
 """
 
 from __future__ import annotations
@@ -73,8 +68,6 @@ from backend.coach.tool_specs import (
     TOOL_DOMAIN,
 )
 from backend.coach.turn_write_gate import (
-    MCP_CAP_GUIDANCE,
-    MCP_FULL_CAP_GUIDANCE,
     MCP_GUIDANCE,
     CoachTurnWriteGate,
     CoachWriteGateService,
@@ -86,7 +79,6 @@ from backend.coach.write_gate import (
     MCP_FULL_ILLNESS_ACTIONS,
     REFRESH,
     REMOTE,
-    record_count,
 )
 from backend.db import coach_store
 from backend.db.manager import DatabaseManager
@@ -102,26 +94,6 @@ TURN_IDLE_SECONDS = 30 * 60
 # An identical call within this window is a client retry and is replayed; a
 # later identical call (a second coffee) is a new entry (#4397 review).
 REPLAY_SECONDS = 120
-# Writes and counted records per UTC day and domain, across credentials
-# (orchestrator decision 2026-11-30, #4401); another domain gets DEFAULT_BUDGET.
-# The UTC day, not the athlete's: a timezone written over MCP never moves it
-# (#4525). Profile: profile, thresholds (one write each) and zones.
-DOMAIN_BUDGETS = {
-    "nutrition": (60, 40),
-    "checkin": (20, 20),
-    "planning": (20, 15),
-    "body": (10, 10),
-    "profile": (10, 10),
-    "competition": (5, 5),
-    # Previews and applies of an own undo (#4597): roomy, so a wrong write
-    # never locks its own correction out; each undoes only an own change.
-    "undo": (20, 20),
-}
-DEFAULT_BUDGET = (10, 10)
-# A full credential's operations per rolling 24 hours, across credentials
-# (#4402): counted when reserved, before the call runs, and never refunded.
-# A job retry the sync worker makes is no new call and counts nothing.
-FULL_CAPS = {"bulk": 3, "approval": 3, REMOTE: 4, REFRESH: 4, "illness": 3}
 # A full credential's named illness decision (#4432).
 ILLNESS_ACTION = "illness_action"
 _ILLNESS_LABELS = {
@@ -135,7 +107,6 @@ _SYNCED_PAUSE_NOTE = (
     "Die Krankheitspause steht schon in Intervals.icu; dort bleibt sie, bis sie "
     "in der Pacecraft-App angepasst wird."
 )
-CAP_WINDOW_SECONDS = 24 * 3600
 _STATE_KEY = MCP_STATE_KEY
 _RATE_LIMITS = {"food": (30, 3600)}
 _RATE_KINDS = dict.fromkeys(EXTERNAL_FOOD_LOOKUP_TOOLS, "food")
@@ -159,7 +130,7 @@ KEPT_TURNS_LISTED = 50
 
 class McpWriteLimits:
     """Process-wide: one gated MCP write at a time, its authority read from the
-    credential store under the lock, the hourly call counts, the illness the
+    credential store under the lock, the food lookup's call counts, the illness the
     plan guard reads (until when, and the approved pause it comes from), the
     ``mcp_action`` push and the cancel of queued jobs."""
 
@@ -197,14 +168,11 @@ def _denied(reason: str, message: str) -> dict[str, Any]:
 
 
 def _flags(full: bool, kind: str | None, removing: bool = False) -> dict[str, bool]:
-    """The marks a full credential's step keeps: the turn's full access, a
-    bulk call whose records count against the tool's own limits, and a bulk
-    or removing call that keeps an undo snapshot in a turn of its own."""
+    """The marks a full credential's step keeps: the turn's full access, and a
+    bulk or removing call that keeps an undo snapshot in a turn of its own."""
     if not full:
         return {}
     marks = {"mcp_full": True}
-    if kind == "bulk":
-        marks["mcp_bulk"] = True
     if kind == "bulk" or removing:
         marks["mcp_snapshot"] = True
     return marks
@@ -234,7 +202,7 @@ def _stepped(name: str, full: bool) -> bool:
 
 
 def _full_kind(name: str, impact: frozenset[str], remote: bool) -> str | None:
-    """The capped kind of a full credential's call: a refresh, a remote sync
+    """The kind of a full credential's call: a refresh, a remote sync
     (an approval whose illness pause it syncs too, #4432), bulk, approval or
     none."""
     allowed = MCP_FULL_ALLOWED.get(name, frozenset())
@@ -245,20 +213,6 @@ def _full_kind(name: str, impact: frozenset[str], remote: bool) -> str | None:
     if BULK in impact:
         return "bulk"
     return "approval" if name in APPROVAL_TOOLS else None
-
-
-def _spend(
-    domains: dict[str, dict[str, int]], metadata: dict[str, Any], *, records: bool
-) -> None:
-    """Spend one write, and with ``records`` its records, from the day's budget
-    of the tool's domain; a refresh has none, its cap counts it (#4402)."""
-    domain = TOOL_DOMAIN.get(metadata["name"])
-    if domain is None:
-        return
-    used = domains.setdefault(domain, {"writes": 0, "records": 0})
-    used["writes"] += 1
-    if records:
-        used["records"] += record_count(metadata["name"], metadata["arguments"])
 
 
 def _jobs(state: dict[str, Any]) -> list[dict[str, Any]]:
@@ -280,18 +234,6 @@ def _illness_label(info: dict[str, Any]) -> str:
     if info["action"] == "shorten":
         label += f", jetzt bis {_short_day(info.get('until'))}"
     return label
-
-
-def _cap_kinds(kind: str | None, name: str, illness: bool) -> list[str]:
-    """The rolling caps a full call spends: its kind; an approval that syncs
-    its illness pause both, a named illness decision the shared illness cap
-    too (#4432)."""
-    kinds = [kind] if kind is not None else []
-    if kind == REMOTE and name in APPROVAL_TOOLS:
-        kinds.append("approval")
-    if illness:
-        kinds.append("illness")
-    return kinds
 
 
 def _covers(pause: Any, day: str) -> bool:
@@ -477,39 +419,6 @@ class McpWriteService:
             return False
         return today - timedelta(days=BODY_DAYS - 1) <= day <= today
 
-    def _budget_day(self) -> str:
-        """The UTC day the domain budgets count, which no client moves (#4525)."""
-        return _iso(self._now())[:10]
-
-    def _daily(self, state: dict[str, Any]) -> dict[str, dict[str, int]]:
-        """Today's writes and records per domain; another day starts at zero."""
-        daily = state.get("daily") or {}
-        domains = daily.get("domains")
-        if daily.get("day") != self._budget_day() or not isinstance(domains, dict):
-            return {}
-        return {
-            str(domain): {
-                "writes": int(used.get("writes") or 0),
-                "records": int(used.get("records") or 0),
-            }
-            for domain, used in domains.items()
-            if isinstance(used, dict)
-        }
-
-    def _caps(self, state: dict[str, Any]) -> dict[str, list[float]]:
-        """All full credentials' reservations of the last 24 hours, per kind."""
-        stored = state.get("full_caps")
-        stored = stored if isinstance(stored, dict) else {}
-        since = self._now() - CAP_WINDOW_SECONDS
-        return {
-            kind: [
-                float(stamp)
-                for stamp in stored.get(kind) or []
-                if isinstance(stamp, (int, float)) and float(stamp) > since
-            ]
-            for kind in FULL_CAPS
-        }
-
     # -- limits ------------------------------------------------------------
 
     def _rate_limited(self, name: str) -> bool:
@@ -525,22 +434,6 @@ class McpWriteService:
             return True
         calls[kind] = [*recent, now]
         return False
-
-    def _reserve(self, *kinds: str) -> bool:
-        """Reserve one capped operation of each kind, committed before the call
-        runs; False, reserving none, when a rolling cap is spent. A reservation
-        is never refunded: a call that fails still counts, the safer side."""
-        with self._database_manager().unit_of_work() as db:
-            state = self._state(db)
-            caps = self._caps(state)
-            if any(len(caps[kind]) >= FULL_CAPS[kind] for kind in kinds):
-                return False
-            for kind in kinds:
-                caps[kind].append(self._now())
-            self._key_values.set(
-                db, _STATE_KEY, json.dumps({**state, "full_caps": caps})
-            )
-        return True
 
     def _push(self, event: str, body: str) -> None:
         """Queue the informational push; it is sent after the write lock."""
@@ -677,7 +570,7 @@ class McpWriteService:
             "call_id": "mcp-" + self._new_id(),
             "arguments": json.dumps(arguments),
         }
-        metadata = structured_tool_call_metadata(item, self._dialogue_tools(), receipts)
+        metadata = structured_tool_call_metadata(item, self._dialogue_tools())
         now = self._now()
         # Only this credential's own steps replay: another client's identical
         # call runs as its own (#4533).
@@ -715,13 +608,13 @@ class McpWriteService:
             # bounds (#4402), and its named illness decision (#4432).
             action["mcp_full"] = full
             action[MCP_ILLNESS_ACTION] = illness_action
-            # A named delete or archive runs in a turn of its own, with no
-            # daily cap; its impact is judged there (#4432).
+            # A named delete or archive runs in a turn of its own; its impact is
+            # judged there (#4432).
             removing = full and DELETE in gate.impact(name, gate_arguments)
             if removing:
                 turn_id, receipts = None, []
                 gate = self._write_gate.open_mcp_turn([], full=full)
-            kind, denial = self._admit(name, full, gate, gate_arguments, action, state)
+            kind, denial = self._admit(name, full, gate, gate_arguments, action)
             if denial is not None:
                 return denial
             flags = _flags(full, kind, removing)
@@ -823,39 +716,20 @@ class McpWriteService:
         gate: CoachTurnWriteGate,
         arguments: dict[str, Any],
         action: dict[str, Any],
-        state: dict[str, Any],
     ) -> tuple[str | None, dict[str, Any] | None]:
-        """The call's capped kind and its denial: the day's domain budget, the
-        turn's write gate, then a full credential's rolling cap (#4402)."""
+        """The call's kind and its denial: the turn's write gate, then a
+        sync's bounds and an approval's illness decision (#4402)."""
         request = arguments.get("_request")
         remote = isinstance(request, dict) and request.get("remote_write") is True
         kind = _full_kind(name, gate.impact(name, arguments), remote) if full else None
-        domain = TOOL_DOMAIN.get(name)
-        if domain is not None:
-            used = self._daily(state).get(domain, {})
-            write_budget, record_budget = DOMAIN_BUDGETS.get(domain, DEFAULT_BUDGET)
-            if used.get("writes", 0) >= write_budget:
-                return kind, _denied("cap_exceeded", MCP_CAP_GUIDANCE)
-            # A bulk call's records count against the tool's own limits (#4402).
-            added = 0 if kind == "bulk" else record_count(name, arguments)
-            if used.get("records", 0) + added > record_budget:
-                return kind, _denied("impact_not_confirmed", MCP_GUIDANCE)
         denial = gate.denial(name, arguments)
         if denial is not None:
             return kind, denial
         if kind == REMOTE:
-            # The bounds before the cap: a refused sync spends no slot (#4402).
             self._execution.check_mcp_sync(name, arguments, action)
         if full and name in APPROVAL_TOOLS:
             # So does a refused illness decision of a replan apply (#4432).
             self._execution.check_mcp_illness(arguments, action)
-        kinds = _cap_kinds(kind, name, bool(action.get(MCP_ILLNESS_ACTION)))
-        if kinds and not self._reserve(*kinds):
-            self._push(
-                f"cap:{'+'.join(kinds)}:{_iso(self._now())[:13]}",
-                "Über MCP: Limit erreicht",
-            )
-            return kind, _denied("cap_exceeded", MCP_FULL_CAP_GUIDANCE)
         return kind, None
 
     def _execute(
@@ -931,7 +805,7 @@ class McpWriteService:
                 result = {**result, MCP_ILLNESS_ACTION: effect}
             if not _stepped(name, bool(flags)):
                 return result
-            # The receipt and the budgets commit with the write, or neither does;
+            # The receipt commits with the write, or neither does;
             # a tool that commits on its own (a food lookup inside) gets its own.
             step = command_step(metadata, action, result, changes)
             steps = [*receipts, {**step, "sync_job_ids": jobs}]
@@ -1020,7 +894,7 @@ class McpWriteService:
         snapshot: dict[str, Any] | None = None,
         flags: dict[str, bool] | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
-        """Keep the turn's receipt and spend the budgets, in the caller's transaction.
+        """Keep the turn's receipt and state, in the caller's transaction.
 
         Each step names its credential, and the receipt keeps every writing
         credential's label as it was, so a revoked one stays named (#4533).
@@ -1074,24 +948,18 @@ class McpWriteService:
                 db, turn_id, receipt, stamp, only=(), repair=False
             )
         state = self._state(db)
-        domains = self._daily(state)
-        _spend(
-            domains,
-            metadata,
-            # A failed write counts, as in a Coach turn, its records do not.
-            records=result.get("ok") is not False and not step.get("mcp_bulk"),
-        )
         queued = [
             {"credential": credential_id, "job": job, "at": now}
             for job in step.get("sync_job_ids") or []
         ]
         state["full_jobs"] = [*_jobs(state), *queued][-_JOBS_KEPT:]
+        for retired in ("daily", "full_caps"):  # caps #4836 removed, never read
+            state.pop(retired, None)
         state.update(
             {
                 "turn_id": turn_id,
                 "last_write_at": now,
                 "turn_closed": step.get("mcp_snapshot") is True,
-                "daily": {"day": self._budget_day(), "domains": domains},
                 # The day's removed records, for the evening digest (#4432).
                 "removed": self._removed_today(state, turn_id, result),
             }
@@ -1141,22 +1009,6 @@ class McpWriteService:
                 ]
                 self._key_values.set(db, _STATE_KEY, json.dumps(state))
             return cancelled
-
-    def budget_use(self, db: Any) -> dict[str, Any]:
-        """Today's use of each domain budget, counts only (#4401)."""
-        used = self._daily(self._state(db))
-        return {
-            domain: {
-                "writes": used.get(domain, {}).get("writes", 0),
-                "write_budget": budget[0],
-                "records": used.get(domain, {}).get("records", 0),
-                "record_budget": budget[1],
-            }
-            for domain, budget in {
-                **DOMAIN_BUDGETS,
-                **dict.fromkeys(set(used) - set(DOMAIN_BUDGETS), DEFAULT_BUDGET),
-            }.items()
-        }
 
     def recent_turns(self, limit: int = 10) -> dict[str, Any]:
         """The newest MCP turns with their change summaries, for the MCP card,

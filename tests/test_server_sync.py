@@ -37,7 +37,6 @@ from backend.http_api import wiring as http_wiring
 from backend.http_api.static_assets import StaticAssetService
 from backend.planning import adaptive as planning_adaptive
 from backend.planning import competitions as planning_competitions
-from backend.planning import library as planning_library
 from backend.providers import intervals_client as intervals_client_module
 from backend.runtime import clock as runtime_clock
 from backend.sync import executor as sync_executor
@@ -427,7 +426,7 @@ class ServerSyncTests(ServerTestCase):
                     "description": "- 30m 60% Synthetic easy session",
                     "duration_minutes": 30,
                 }
-                for index in range(planning_library.LIBRARY_BULK_MAX_ENTRIES + 1)
+                for index in range(101)
             ]
         )
         local_ids = [item["id"] for item in planned]

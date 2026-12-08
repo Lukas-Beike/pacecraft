@@ -137,7 +137,7 @@ class CoachErrorMetadataTests(unittest.TestCase):
 
     def test_backend_call_sites_are_kept_without_exception_text(self) -> None:
         try:
-            structured_tool_call_metadata({"name": "x", "call_id": ""}, [], [])
+            structured_tool_call_metadata({"name": "x", "call_id": ""}, [])
         except AppError as exc:
             result = coach_error_metadata(exc, self.root)
 

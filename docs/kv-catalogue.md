@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-134 keys and 29 key patterns; `<value>` stands for a value the code computes.
+135 keys and 29 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -82,6 +82,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `garmin_metric_export_enabled` | backend/sync/metric_export_consent.py:store_fields | - | yes | - | - |
 | `garmin_metric_export_fields` | backend/sync/metric_export_consent.py:store_fields | - | yes | - | - |
 | `garmin_nutrition_backfill_done` | backend/sync/garmin_nutrition_push.py:GarminNutritionPushService._backfill_ids | - | yes | - | - |
+| `garmin_nutrition_meals_shape` | backend/sync/garmin_nutrition_push.py:GarminNutritionPushService._keep_shape | - | yes | - | - |
 | `garmin_nutrition_push_counts` | backend/sync/garmin_nutrition_push.py:GarminNutritionPushService._store | - | yes | - | - |
 | `garmin_oauth_tokens` | backend/sync/garmin_login.py:GarminTokenStore.store<br>backend/sync/garmin_login.py:GarminTokenStore.write_back | backend/sync/garmin_login.py:GarminTokenStore.clear | no | - | - |
 | `garmin_own_cleanup` | backend/sync/garmin_own_cleanup.py:GarminOwnCleanup._save<br>backend/sync/garmin_own_cleanup.py:GarminOwnCleanup._save_run | - | yes | - | - |
@@ -122,7 +123,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `local_load_strength_gaps` | backend/sync/local_load.py:LocalLoadStage.run_batch | - | yes | - | - |
 | `mcp_credentials` | backend/coach/mcp_credentials.py:McpCredentialStore._save | backend/backup/restore_validation.py:DatabaseRestoreValidationService.validate<br>backend/coach/mcp_credentials.py:McpCredentialStore._save | no | - | - |
 | `mcp_snapshot:<value>` | backend/coach/mcp_snapshots.py:McpSnapshotStore.store | backend/coach/mcp_snapshots.py:McpSnapshotStore.store | yes | - | - |
-| `mcp_write_state` | backend/coach/mcp_snapshots.py:McpSnapshotStore.forget_removed<br>backend/coach/mcp_writes.py:McpWriteService._record<br>backend/coach/mcp_writes.py:McpWriteService._reserve<br>backend/coach/mcp_writes.py:McpWriteService.cancel_jobs | - | yes | - | - |
+| `mcp_write_state` | backend/coach/mcp_snapshots.py:McpSnapshotStore.forget_removed<br>backend/coach/mcp_writes.py:McpWriteService._record<br>backend/coach/mcp_writes.py:McpWriteService.cancel_jobs | - | yes | - | - |
 | `metric_export_baseline:intervals:<value>` | backend/sync/metric_export.py:MetricExportService._record | - | yes | - | - |
 | `morning_body_battery_history` | backend/performance/morning_battery_service.py:MorningBatteryStore.persist | - | yes | - | - |
 | `morning_checkin_attempt_count` | - | backend/db/migrations.py:_v35_rows | yes | - | - |

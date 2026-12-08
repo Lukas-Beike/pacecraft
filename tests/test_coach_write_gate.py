@@ -50,7 +50,7 @@ _FULL_SYNCS = {
 }
 GARMIN_PUSH = {"entries": [{"local_id": "u1", "remove": False}]}
 GARMIN_REMOVE = {"entries": [{"local_id": "u1", "remove": True}]}
-_WEEK = [{"action": "update"}] * (gate.BULK_THRESHOLD + 1)
+_MANY = [{"action": "update"}] * 30
 
 # (tool, arguments, a Schreibend credential's decision reason). A Lesend
 # credential is denied every row with `mcp_scope_denied`.
@@ -139,15 +139,11 @@ MATRIX = (
         {"impact": "x", "series": True},
         "impact_not_confirmed",
     ),
-    # Bulk passes only for the tools MCP_FULL_ALLOWED names.
-    ("apply_training_patch", {"changes": _WEEK}, "ok"),
+    # No count makes a call bulk.
+    ("apply_training_patch", {"changes": _MANY}, "ok"),
     ("apply_workout_library_plan", {"entries": [{}] * 8}, "ok"),
     ("fill_nutrition_product_gaps", {"products": [{}] * 3}, "ok"),
-    (
-        "manage_training_templates",
-        {"templates": [{"action": "create"}] * 8},
-        "impact_not_confirmed",
-    ),
+    ("manage_training_templates", {"templates": [{"action": "create"}] * 30}, "ok"),
     ("stage_training_plan", None, "ok"),
     ("commit_training_plan", _plan_request(), "ok"),
     ("replace_training_plan", _plan_request(), "ok"),
@@ -214,7 +210,6 @@ class RegistryCoverageTests(unittest.TestCase):
             checkin_text_limits={},
             checkin_score_fields=(),
             training_change_limit=366,
-            library_bulk_max_entries=100,
             training_plan_statuses=(),
             dialogue_tools=dialogue_tools,
         )
@@ -265,7 +260,7 @@ class ScopeMatrixTests(unittest.TestCase):
                 decision = _check(tool, full=False, state=state, arguments=arguments)
                 self.assertFalse(decision.allowed)
                 self.assertEqual(LESEND, decision.reason)
-                self.assertEqual((0, 0), (state.writes_count, state.records_count))
+                self.assertEqual({}, state.tool_records)
         # The default scope of the gate is the closed one.
         self.assertEqual(LESEND, gate.check_write("update_profile").reason)
 
@@ -280,18 +275,16 @@ class ScopeMatrixTests(unittest.TestCase):
                     )
                     self.assertFalse(decision.allowed)
                     self.assertEqual(LESEND, decision.reason)
-                    self.assertEqual((0, 0), (state.writes_count, state.records_count))
+                    self.assertEqual({}, state.tool_records)
 
-    def test_a_denied_call_counts_nothing_and_an_allowed_one_counts_once(self):
+    def test_a_denied_call_counts_nothing(self):
         for tool, arguments, reason in MATRIX:
-            if tool in gate.UNGATED_TOOLS:
+            if tool in gate.UNGATED_TOOLS or reason == "ok":
                 continue
             with self.subTest(tool=tool, arguments=arguments):
                 state = gate.TurnGateState()
-                decision = _check(tool, state=state, arguments=arguments)
-                self.assertEqual(int(decision.allowed), state.writes_count)
-                if not decision.allowed:
-                    self.assertEqual(0, state.records_count, reason)
+                self.assertFalse(_check(tool, state=state, arguments=arguments).allowed)
+                self.assertEqual({}, state.tool_records, reason)
 
     def test_a_tool_the_scope_does_not_offer_is_denied_after_every_other_check(self):
         scopes = {name: scope for name, scope in gate.MCP_SCOPES.items()}
@@ -313,8 +306,8 @@ class ScopeMatrixTests(unittest.TestCase):
                     decision = _check(tool, state=state, arguments=arguments)
                     self.assertFalse(decision.allowed)
                     self.assertEqual(reason, decision.reason)
-        # The refused calls spent no write and no record.
-        self.assertEqual((0, 0), (state.writes_count, state.records_count))
+        # The refused calls spent no record.
+        self.assertEqual(({}, {}), (state.tool_records, state.tool_record_ids))
 
     def test_every_write_tool_has_the_full_scope_only(self):
         for name in gate.TOOL_DOMAIN:
@@ -338,31 +331,28 @@ class ScopeMatrixTests(unittest.TestCase):
         self.assertIsNone(refresh.domain)
 
     def test_the_deny_matrix_follows_the_tool_specs(self):
-        # Seven records already counted: every record-writing call is bulk.
-        allowed = set()
+        denied = {}
         for spec in TOOL_SPECS:
             if spec.effect == "read":
                 continue
-            state = gate.TurnGateState(records_count=gate.BULK_THRESHOLD)
+            state = gate.TurnGateState()
             decision = _check(
                 spec.name,
                 state=state,
                 arguments=_FULL_SYNCS.get(spec.name, _plan_request()),
             )
-            if decision.allowed:
-                allowed.add(spec.name)
-            elif decision.reason != LESEND:
-                self.assertEqual(state.writes_count, 0, spec.name)
-        # Allowed by name with its kinds, plus the full scope's preview that
-        # has none; any other spec, a new one included, is denied.
-        # An own undo (#4597) counts no record, so it is no bulk of a full turn.
+            if not decision.allowed:
+                denied[spec.name] = decision.reason
+                self.assertEqual({}, state.tool_records, spec.name)
+        # Only a call that names no action or decision is denied: the tool's
+        # table names what passes.
         self.assertEqual(
-            allowed,
-            set(gate.MCP_FULL_ALLOWED)
-            | {"preview_adaptive_replan", "undo_training_change"},
+            denied,
+            {
+                "manage_nutrition_products": "impact_not_confirmed",
+                "classify_calendar_event": "impact_not_confirmed",
+            },
         )
-        for name in _DELETE_TOOLS:
-            self.assertNotIn(name, allowed)
         self.assertEqual(
             {name for name, kinds in gate.MCP_FULL_ALLOWED.items() if kinds - {"bulk"}},
             {*_FULL_SYNCS, "start_provider_refresh", "apply_adaptive_replan"},
@@ -501,16 +491,16 @@ class ImpactTests(unittest.TestCase):
             {"favorite"}, set(gate.MCP_FULL_ACTIONS["manage_nutrition_products"])
         )
 
-    def test_many_records_in_one_turn_are_bulk(self):
-        week = {"changes": [{"action": "update"}] * gate.BULK_THRESHOLD}
-        self.assertEqual(gate.call_impact("apply_training_patch", week), set())
-        more = {"changes": _WEEK}
-        self.assertEqual(gate.call_impact("apply_training_patch", more), {"bulk"})
-        library = {"entries": [{}] * (gate.BULK_THRESHOLD + 1)}
-        self.assertEqual(
-            gate.call_impact("apply_workout_library_plan", library), {"bulk"}
-        )
-        # A tool may count as bulk from fewer records: two products, not one.
+    def test_only_a_tools_own_threshold_makes_records_bulk(self):
+        # A week of units stays ordinary; eight or more keep an undo snapshot.
+        patch, library = "apply_training_patch", "apply_workout_library_plan"
+        for tool, key in ((patch, "changes"), (library, "entries")):
+            for count, impact in ((7, set()), (8, {"bulk"}), (30, {"bulk"})):
+                with self.subTest(tool=tool, records=count):
+                    self.assertEqual(
+                        gate.call_impact(tool, {key: [{}] * count}), impact
+                    )
+        # A tool may count as bulk from a number of records: two products, not one.
         fill = "fill_nutrition_product_gaps"
         for count, impact in ((1, set()), (2, {"bulk"}), (25, {"bulk"})):
             with self.subTest(products=count):
@@ -519,8 +509,8 @@ class ImpactTests(unittest.TestCase):
                 )
         # Only this tool's own earlier records count toward its threshold: a
         # product saved earlier in the turn does not make one fill bulk.
-        self.assertEqual(gate.call_impact(fill, {"products": [{}]}, 1, 0), set())
-        self.assertEqual(gate.call_impact(fill, {"products": [{}]}, 1, 1), {"bulk"})
+        self.assertEqual(gate.call_impact(fill, {"products": [{}]}, 0), set())
+        self.assertEqual(gate.call_impact(fill, {"products": [{}]}, 1), {"bulk"})
         # Products count by id: one product with values from two origins is
         # one product, also after an earlier attempt for it in the turn (#2336).
         one_twice = {"products": [{"id": "p1"}, {"id": "p1"}]}
@@ -534,25 +524,10 @@ class ImpactTests(unittest.TestCase):
         ):
             with self.subTest(arguments=arguments, seen=seen):
                 self.assertEqual(
-                    gate.call_impact(fill, arguments, len(seen), len(seen), seen),
+                    gate.call_impact(fill, arguments, len(seen), seen),
                     impact,
                 )
         self.assertEqual(gate.record_count(fill, one_twice), 1)
-
-    def test_small_calls_add_up_across_the_turn(self):
-        state = gate.TurnGateState()
-        for _ in range(gate.BULK_THRESHOLD):
-            self.assertTrue(_check("update_profile", state=state).allowed)
-        self.assertEqual(state.records_count, gate.BULK_THRESHOLD)
-        decision = _check("update_profile", state=state)
-        self.assertEqual(decision.reason, "impact_not_confirmed")
-        self.assertEqual(state.records_count, gate.BULK_THRESHOLD)
-        # A tool MCP_FULL_ALLOWED names a bulk kind passes beyond the threshold.
-        self.assertTrue(
-            _check(
-                "apply_training_patch", state=state, arguments={"changes": _WEEK}
-            ).allowed
-        )
 
     def test_a_product_gap_fill_counts_each_product_once_in_the_turn(self):
         fill = "fill_nutrition_product_gaps"
@@ -572,16 +547,6 @@ class ImpactTests(unittest.TestCase):
                 self.assertEqual(gate.record_count(tool, {"workouts": [{}] * 50}), 0)
                 self.assertEqual(gate.call_impact(tool, {}, 100), set())
 
-    def test_records_counted_in_the_turn_never_make_an_approval_bulk(self):
-        # An approval writes no counted record, so the turn's bulk rule never
-        # turns it into a misleading impact_not_confirmed (#4419 review).
-        state = gate.TurnGateState(records_count=3 * gate.BULK_THRESHOLD)
-        self.assertEqual(
-            gate.call_impact("apply_adaptive_replan", {}, state.records_count),
-            frozenset(),
-        )
-        self.assertTrue(_check("apply_adaptive_replan", state=state).allowed)
-
     def test_the_only_blocking_plan_code_is_the_illness_the_server_derives(self):
         self.assertEqual(plan_checks.BLOCKING_CODES, ("illness_hard",))
         # A named override exists for the plan-checked tools and no other.
@@ -600,48 +565,37 @@ class ImpactTests(unittest.TestCase):
         )
 
 
-class WriteCapTests(unittest.TestCase):
-    def test_cap_is_25_and_counts_allowed_writes(self):
-        self.assertEqual(gate.WRITE_CAP, 25)
+class NoQuantityLimitTests(unittest.TestCase):
+    def test_a_turn_takes_any_number_of_ordinary_writes(self):
         state = gate.TurnGateState()
-        for _ in range(gate.WRITE_CAP):
-            self.assertTrue(_check("stage_training_plan", state=state).allowed)
-        self.assertEqual(state.writes_count, 25)
-        decision = _check("stage_training_plan", state=state)
-        self.assertFalse(decision.allowed)
-        self.assertEqual(decision.reason, "cap_exceeded")
-        self.assertEqual(state.writes_count, 25)
+        for tool in ("stage_training_plan", "update_profile", "save_nutrition_entry"):
+            for _ in range(30):
+                self.assertTrue(_check(tool, state=state).allowed, tool)
+        # Neither the number of calls nor of records makes a call bulk.
+        self.assertTrue(
+            _check(
+                "apply_training_patch",
+                state=state,
+                arguments={"changes": _MANY, **_plan_request()},
+            ).allowed
+        )
 
     def test_denied_calls_do_not_count(self):
         state = gate.TurnGateState()
         _check("replace_training_plan", state=state)
         _check("sync_competitions", full=False, state=state)
         _check("manage_nutrition_products", state=state)
-        self.assertEqual((state.writes_count, state.records_count), (0, 0))
+        self.assertEqual({}, state.tool_records)
 
-    def test_an_own_undo_counts_no_record_and_ignores_the_turn_cap(self):
-        # #4597: a full credential's undo is no bulk and no record, whatever the
-        # turn holds.
-        full = gate.TurnGateState(
-            writes_count=gate.WRITE_CAP, records_count=gate.BULK_THRESHOLD
-        )
-        decision = _check("undo_training_change", state=full)
-        self.assertTrue(decision.allowed)
-        self.assertEqual(gate.WRITE_CAP + 1, full.writes_count)
-        self.assertEqual(gate.BULK_THRESHOLD, full.records_count)
-        # Any other full call is still capped at the turn's writes.
-        self.assertEqual(
-            "cap_exceeded", _check("save_nutrition_entry", state=full).reason
-        )
-        self.assertEqual(
-            {"bulk"},
-            gate.call_impact(
-                "undo_training_change", {}, records_so_far=gate.BULK_THRESHOLD
-            ),
-        )
+    def test_an_own_undo_counts_no_record(self):
+        # #4597: a full credential's undo is no bulk and no record.
+        state = gate.TurnGateState()
+        self.assertTrue(_check("undo_training_change", state=state).allowed)
+        self.assertEqual({"undo_training_change": 0}, state.tool_records)
+        self.assertEqual(frozenset(), gate.call_impact("undo_training_change", {}))
         # A read credential has no undo.
         self.assertEqual(
-            LESEND, _check("undo_training_change", full=False, state=full).reason
+            LESEND, _check("undo_training_change", full=False, state=state).reason
         )
 
 
@@ -675,7 +629,7 @@ class McpFullTierTests(unittest.TestCase):
                 decision = _check(tool, full=False, state=state)
                 self.assertFalse(decision.allowed)
                 self.assertEqual(decision.reason, LESEND)
-        self.assertEqual((state.writes_count, state.records_count), (0, 0))
+        self.assertEqual({}, state.tool_records)
 
     def test_a_threshold_change_is_one_ordinary_write_of_one_record(self):
         # An LT1 clear included; only replace makes a zone call a delete.
@@ -683,7 +637,7 @@ class McpFullTierTests(unittest.TestCase):
         self.assertEqual(gate.call_impact("update_profile", clear), frozenset())
         state = gate.TurnGateState()
         self.assertTrue(_check("update_profile", state=state, arguments=clear).allowed)
-        self.assertEqual((state.writes_count, state.records_count), (1, 1))
+        self.assertEqual({"update_profile": 1}, state.tool_records)
         self.assertFalse(_check("update_profile", full=False, arguments=clear).allowed)
 
     def test_whole_plans_and_bulk_pass_only_for_the_full_credential(self):
@@ -699,10 +653,9 @@ class McpFullTierTests(unittest.TestCase):
             with self.subTest(tool=tool):
                 self.assertTrue(_check(tool, arguments=arguments).allowed)
                 self.assertFalse(_check(tool, full=False, arguments=arguments).allowed)
-        # A bulk change of a tool not named in the allowlist stays denied.
-        meals = {"templates": [{"name": f"T{index}"} for index in range(8)]}
-        decision = _check("manage_training_templates", arguments=meals)
-        self.assertEqual(decision.reason, "impact_not_confirmed")
+        # Many records of a tool not named in the allowlist are no bulk change.
+        meals = {"templates": [{"name": f"T{index}"} for index in range(30)]}
+        self.assertTrue(_check("manage_training_templates", arguments=meals).allowed)
 
     def test_only_the_named_removing_pairs_pass_and_only_for_full(self):
         # #4432: every named pair and every removing spelling of the gate
@@ -774,7 +727,6 @@ class McpFullTierTests(unittest.TestCase):
             with self.subTest(tool=tool):
                 state = gate.TurnGateState()
                 self.assertTrue(_check(tool, state=state, arguments=arguments).allowed)
-                self.assertEqual(state.writes_count, 1)
                 self.assertFalse(_check(tool, full=False, arguments=arguments).allowed)
 
     def test_a_full_plan_sync_names_its_units_and_never_repairs(self):

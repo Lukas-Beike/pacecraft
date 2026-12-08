@@ -91,7 +91,6 @@ from backend.performance.wiring import (
     build_athlete_data,
     build_performance,
 )
-from backend.planning import library as planning_library
 from backend.planning import training_plans as planning_training_plans
 from backend.planning.block_review import block_review, last_completed_test
 from backend.planning.leg_strength import sides as strength_sides
@@ -225,7 +224,7 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DB_PATH = DATA_DIR / "intervals-coach.db"
 LOG_PATH = DATA_DIR / "intervals-coach.log"
 APP_NAME = "Pacecraft"
-APP_VERSION = "2.3.1"
+APP_VERSION = "2.3.2"
 MAX_BODY_BYTES = 1_000_000
 
 
@@ -754,7 +753,6 @@ APP.sync_commands = SYNC_COMMANDS
     checkin_text_limits=CHECKIN_TEXT_LIMITS,
     checkin_score_fields=CHECKIN_SCORE_FIELDS,
     training_change_limit=coach_limits.COACH_TRAINING_CHANGE_LIMIT,
-    library_bulk_max_entries=planning_library.LIBRARY_BULK_MAX_ENTRIES,
     training_plan_statuses=planning_training_plans.TRAINING_PLAN_STATUSES,
     dialogue_tools=dialogue_tools,
 )

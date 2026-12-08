@@ -23,21 +23,11 @@ _NOT_PERFORMED = (
 
 # An MCP client cannot ask the athlete in a chat: it names the app (#4397).
 MCP_GUIDANCE = "Nicht über MCP möglich; in der Pacecraft-App erledigen."
-MCP_CAP_GUIDANCE = (
-    "Das MCP-Budget dieser Runde oder des Tages ist aufgebraucht; in der "
-    "Pacecraft-App weitermachen."
-)
-# The rolling 24-hour caps of a full credential (#4402).
-MCP_FULL_CAP_GUIDANCE = (
-    "Das MCP-Limit der letzten 24 Stunden ist erreicht (3 Änderungen "
-    "in großem Umfang, 3 Freigaben, 4 Synchronisierungen, 4 Datenabrufe); in der "
-    "Pacecraft-App weitermachen."
-)
 
 
 def _succeeded(result: Any) -> bool:
     """Whether a call is no recorded failure; a waiting card or a receipt kept
-    without its result still counts, so the budget never shrinks by doubt."""
+    without its result still counts, so the bulk count never shrinks by doubt."""
     return not (isinstance(result, Mapping) and result.get("ok") is False)
 
 
@@ -63,17 +53,16 @@ class CoachTurnWriteGate:
         full: bool = False,
     ) -> None:
         self._full = full is True
-        # A resumed turn already spent part of its write and bulk budget; only
-        # a call that did not fail counts toward the bulk budget (#2335).
-        writes = [
-            entry for entry in command_receipts if entry.get("tool") in TOOL_DOMAIN
-        ]
-        self._state = TurnGateState(writes_count=len(writes))
+        # A resumed turn already counted records of a tool's own bulk threshold;
+        # only a call that did not fail counts toward it (#2335).
+        self._state = TurnGateState()
         # The bulk counters before the last allowed call, until it settles.
-        self._before_call: tuple[int, dict[str, int], dict[str, frozenset[str]]] | None
+        self._before_call: tuple[dict[str, int], dict[str, frozenset[str]]] | None
         self._before_call = None
-        for entry in writes:
-            if not _succeeded(entry.get("result")):
+        for entry in command_receipts:
+            if entry.get("tool") not in TOOL_DOMAIN or not _succeeded(
+                entry.get("result")
+            ):
                 continue
             tool = str(entry["tool"])
             ids = frozenset(str(item) for item in entry.get("record_ids") or ())
@@ -94,7 +83,6 @@ class CoachTurnWriteGate:
         return call_impact(
             tool_name,
             arguments,
-            state.records_count,
             state.tool_records.get(tool_name, 0),
             state.tool_record_ids.get(tool_name, frozenset()),
         )
@@ -106,11 +94,7 @@ class CoachTurnWriteGate:
         if tool_name in self._read_only_tools:
             return None
         state = self._state
-        before = (
-            state.records_count,
-            dict(state.tool_records),
-            dict(state.tool_record_ids),
-        )
+        before = (dict(state.tool_records), dict(state.tool_record_ids))
         decision = check_write(
             tool_name, full=self._full, state=self._state, arguments=arguments
         )
@@ -118,27 +102,23 @@ class CoachTurnWriteGate:
             self._before_call = before
             return None
         self._log(tool_name, decision)
-        capped = decision.reason == "cap_exceeded"
         return {
             "ok": False,
             "status": "not_performed",
-            "reason": "write_cap_exceeded" if capped else "write_not_authorized",
+            "reason": "write_not_authorized",
             "gate_reason": decision.reason,
-            "message": f"{_NOT_PERFORMED} "
-            + (MCP_CAP_GUIDANCE if capped else MCP_GUIDANCE),
+            "message": f"{_NOT_PERFORMED} {MCP_GUIDANCE}",
         }
 
     def settle(self, result: Any) -> None:
         """Refund the bulk records of the last allowed call when it failed.
 
         A failed write saved nothing, so its corrected retry stays within the
-        original authority (#2335); it still counts toward the write cap.
+        original authority (#2335).
         """
         if self._before_call is not None and not _succeeded(result):
             state = self._state
-            (state.records_count, state.tool_records, state.tool_record_ids) = (
-                self._before_call
-            )
+            state.tool_records, state.tool_record_ids = self._before_call
         self._before_call = None
 
     def _log(self, tool_name: str, decision: GateDecision) -> None:

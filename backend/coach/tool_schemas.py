@@ -290,11 +290,9 @@ def build_structured_tool_schemas(
     checkin_text_limits: dict[str, int],
     checkin_score_fields: tuple[str, ...],
     training_change_limit: int,
-    library_bulk_max_entries: int,
     training_plan_statuses: Any,
 ):
     COACH_TRAINING_CHANGE_LIMIT = training_change_limit
-    LIBRARY_BULK_MAX_ENTRIES = library_bulk_max_entries
     DEFAULT_PROFILE = default_profile
     # Körper owns weight and body fat (#3640).
     writable_profile = [
@@ -1141,7 +1139,6 @@ def build_structured_tool_schemas(
                 "entries": {
                     "type": "array",
                     "minItems": 1,
-                    "maxItems": LIBRARY_BULK_MAX_ENTRIES,
                     "items": {
                         "type": "object",
                         "additionalProperties": False,

@@ -25,11 +25,7 @@ from backend.errors import AppError
 from backend.planning import library as planning_library
 from backend.planning import planned_units
 from backend.planning.garmin_orphans import find_orphans, removal_entries
-from backend.planning.intervals_orphans import (
-    find_intervals_orphans,
-    leftover_ids,
-    sync_entries,
-)
+from backend.planning.intervals_orphans import find_intervals_orphans, sync_entries
 from backend.planning.push_state import beyond_garmin_horizon, skips_intervals
 from backend.planning.repository import parse_payload
 from backend.planning.workout_export import past_export_horizon
@@ -39,16 +35,14 @@ from backend.sync.authority import competition_push_manifest
 _MAX_REMOTE_APPROVAL_DETAILS = 5000
 # Entries of one Garmin plan_push job (backend/sync/jobs.py).
 _MAX_GARMIN_ENTRIES = 28
-# A full MCP credential's sync (#4402, #4432): at most 14 deletions at
-# Intervals.icu and 7 removals of the app's own Garmin workouts per call, at any
-# date, Garmin sends only within its 14-day horizon (#4456), and no competition
-# sync while a competition is in conflict.
-MCP_MAX_DELETIONS = 14
+# A full MCP credential's sync (#4402, #4432): at most 7 removals of the app's
+# own Garmin workouts per call, Garmin sends only within its 14-day horizon
+# (#4456), and no competition sync while a competition is in conflict.
 MCP_MAX_GARMIN_REMOVALS = 7
 MCP_SYNC_GUIDANCE = (
-    "Über MCP höchstens 14 Löschungen bei Intervals.icu oder 7 eigene Workouts "
-    "bei Garmin, an Garmin nur die nächsten 14 Tage und keine Wettkämpfe im "
-    "Konflikt; alles Weitere in der Pacecraft-App synchronisieren."
+    "Über MCP höchstens 7 eigene Workouts bei Garmin, an Garmin nur die "
+    "nächsten 14 Tage und keine Wettkämpfe im Konflikt; alles Weitere in der "
+    "Pacecraft-App synchronisieren."
 )
 
 
@@ -236,12 +230,12 @@ def _approved_remote_arguments(
 
 
 def _carried(
-    intent: dict[str, Any], items: list[Any], budget: int, room: int
+    intent: dict[str, Any], items: list[Any], budget: int | None, room: int
 ) -> list[Any]:
     """The leftovers a sync carries besides what it names, up to ``room``; a
-    full MCP credential's sync the nearest ``budget`` of them, the rest waits
-    for a sync in the app (#4424)."""
-    if intent.get("mcp_full") is True:
+    full MCP credential's Garmin sync the nearest ``budget`` of them, the rest
+    waits for a sync in the app (#4424)."""
+    if intent.get("mcp_full") is True and budget is not None:
         room = min(room, budget)
     return items[: max(room, 0)]
 
@@ -264,15 +258,15 @@ def _left_for_app(db: Any, tool: str, arguments: dict[str, Any], today: date) ->
 
 
 def _tally(
-    effects: list[str | None], deletions: int, ids: list[str]
+    effects: list[str | None], deletions: int | None, ids: list[str]
 ) -> tuple[dict[str, int] | None, list[str]]:
     """The created, changed and deleted counts, and the ids of the deleted;
     None when an effect is outside the bounds (None) or the deletions pass
-    ``deletions``."""
+    ``deletions`` (None: no limit)."""
     deleted = [
         item for item, effect in zip(ids, effects, strict=True) if effect == "deleted"
     ]
-    if None in effects or len(deleted) > deletions:
+    if None in effects or (deletions is not None and len(deleted) > deletions):
         return None, []
     counts = {kind: effects.count(kind) for kind in ("created", "changed", "deleted")}
     return counts, deleted
@@ -318,7 +312,7 @@ def _plan_sync_counts(
         for row in planning_store.planned_unit_rows_by_ids(db, ids)
     }
     effects = [_unit_effect(rows.get(local_id), today) for local_id in ids]
-    return _tally(effects, MCP_MAX_DELETIONS, ids)
+    return _tally(effects, None, ids)
 
 
 def _garmin_counts(
@@ -374,7 +368,7 @@ def _competition_counts(
         else:
             effects.append("changed" if row["intervals_event_id"] else "created")
     ids = [str(item.get("id") or "") for item in manifest]
-    return _tally(effects, MCP_MAX_DELETIONS, ids)
+    return _tally(effects, None, ids)
 
 
 def _adaptive_approval_arguments(
@@ -552,13 +546,11 @@ def _with_intervals_leftovers(
     }
     with database_manager.reader() as db:
         orphans, _total = find_intervals_orphans(db, today)
-        # The deletions a full MCP sync has left after the hidden units it names.
-        budget = MCP_MAX_DELETIONS - len(leftover_ids(db, chosen))
     extra = _carried(
         intent,
         [item for item in orphans if item.local_id not in chosen],
-        budget,
-        planning_library.LIBRARY_BULK_MAX_ENTRIES - len(given),
+        None,
+        len(orphans),
     )
     return {**approved, "entries": [*given, *sync_entries(extra)]}
 

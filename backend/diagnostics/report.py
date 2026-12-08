@@ -150,8 +150,6 @@ class DiagnosticReportDependencies:
     mcp_usage: Callable[[], dict[str, Any]] | None = None
     # The Offen list's counts per kind from its last read, none computed here (#4678).
     offen_counts: Callable[[], dict[str, Any]] = dict
-    # Today's MCP budget use per domain from the read snapshot (#4401).
-    mcp_budget_use: Callable[[Any], dict[str, Any]] | None = None
     # Waits of the heavy view reads for their gate, counts only (#3029).
     heavy_read_gate: Callable[[], dict[str, Any]] | None = None
     # The adaptive expenditure's basis in the read snapshot, counts only (#3100).
@@ -177,13 +175,11 @@ _VERSION = re.compile(r"\d{1,5}(?:\.\d{1,5}){1,3}")
 
 
 def _mcp_summary(deps: DiagnosticReportDependencies, db: Any) -> dict[str, Any]:
-    """MCP use since start, today's budget use, the stored accesses per level
-    (#4519) and the skill version (#4401)."""
+    """MCP use since start, the stored accesses per level (#4519) and the skill
+    version (#4401)."""
     usage = deps.mcp_usage() if deps.mcp_usage else {}
-    budget = deps.mcp_budget_use(db) if deps.mcp_budget_use else {}
     return {
         **usage,
-        "budget_use": budget,
         "credentials_by_scope": stored_scope_counts(deps.key_values, db),
         "skill_version": SKILL_VERSION,
     }

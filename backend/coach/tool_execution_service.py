@@ -78,8 +78,8 @@ class CoachStructuredToolExecutionService:
     def check_mcp_sync(
         self, name: str, arguments: dict[str, Any], action: dict[str, Any]
     ) -> None:
-        """Refuse a full MCP credential's sync past its bounds before its cap is
-        spent; its run binds the stored state and checks them again (#4402)."""
+        """Refuse a full MCP credential's sync past its bounds before it runs;
+        its run binds the stored state and checks them again (#4402)."""
         # Nothing is kept from this check: the run binds its own turn.
         self._proposal_creation.prepare_remote_write(
             name,
@@ -95,7 +95,7 @@ class CoachStructuredToolExecutionService:
         self, arguments: dict[str, Any], action: dict[str, Any]
     ) -> None:
         """Refuse a full MCP replan apply whose illness decision does not match
-        the latest preview before its caps are spent; its run checks again (#4432)."""
+        the latest preview before it runs; its run checks again (#4432)."""
         if self._adaptive_apply is not None:
             self._adaptive_apply().check_mcp_illness(
                 arguments, action.get(MCP_ILLNESS_ACTION)

@@ -466,7 +466,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # summaries once (#4798); the diary meals' Garmin mirror reads its counts,
         # links and backfill mark, the illness log and the sleep times their
         # counts and links (#4802); the retired messages table leaves (#4404).
-        self.assertEqual(len(self.db.queries), 74)
+        self.assertEqual(len(self.db.queries), 75)
         self.assertEqual(
             [query.rsplit("FROM ", 1)[1] for query in count_queries],
             [
@@ -482,7 +482,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "kv WHERE key = ?",
                 # The Garmin body push counts (#3403).
                 "kv WHERE key = ?",
-                # The diary meals' Garmin counts and backfill mark (#4802).
+                # The diary meals' Garmin counts, backfill mark and the meals
+                # answer's key tree (#4802, #4831).
+                "kv WHERE key = ?",
                 "kv WHERE key = ?",
                 "kv WHERE key = ?",
                 # The illness log's Garmin counts (#4802).
