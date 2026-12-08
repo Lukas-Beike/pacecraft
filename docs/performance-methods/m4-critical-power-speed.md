@@ -15,12 +15,11 @@ distance-time model for running (CS, D′), fitted to suitable maximal efforts o
 one sport and one comparable period. They are model parameters, not measured
 FTP, lactate threshold, MLSS or an isolated anaerobic energy store (R3).
 
-Athlete decisions (2026-11-16, #3273, F4 to F7): the fit is also shown as a
-local LT2 estimate beside Garmin's LT2 under Zonen & Schwellen, as critical
-speed (pace) for runs and critical power for rides, unchanged and without a
-heart rate, over the best efforts of 42 days. The athlete may adopt it as the
-LT2 pace or FTP with an explicit action; it is stored with its origin and never
-adopted automatically.
+Athlete decisions (2026-11-16, #3273, F4 to F7; narrowed 2026-12-08, #4858): the
+fit is shown as critical speed (pace) for runs and critical power for rides,
+unchanged and without a heart rate, over the best efforts of 42 days, under its
+own name. It is never offered or adopted as LT2 or FTP: LT2 offers come only
+from DFA-α1 and Garmin.
 
 ## Formula and units
 
@@ -233,15 +232,13 @@ athlete's power meter or GPS.
 - Quality (F6): `good` when every effort lies within 1.5 % of the model line
   and leaving any one effort out moves CS or CP by at most 3 %; otherwise
   `low` (shown as "mittel"). A withheld fit is unknown with its reason.
-- Note (athlete decision B2, #3919): the row says the value usually lies a
-  few percent above the sustainable threshold; adoption itself is unchanged.
+- Note (athlete decision B2, #3919): the value usually lies a few percent above
+  the sustainable threshold. Since #4858 it has no adopt action and no offer;
+  Zonen & Schwellen lists no CS or CP row. It stays in the current values.
 - Range at adoption (#3920, C7): the DFA-α1 heart rate shows the cited limits
   of agreement in brackets, "(−24/+16)" bpm (R76, group error against VT2, not
   an individual interval). CS and CP show no range: no verified source states
-  one (R4 reports standard errors of estimate of 4.5 to 5.8 % and limits of
-  agreement in watts for cycling only; R5 gives no pooled agreement for
-  running), so none is invented. The LT1 adoption and the step test show none
-  either.
+  one, so none is invented.
 - Unsupported threshold (#3920, C5): the line under the FTP (rides) or the
   threshold pace (runs) reads "no recorded effort supports the value" when the
   value in effect exceeds the best 20-minute power, or is faster than the best
@@ -253,9 +250,8 @@ athlete's power meter or GPS.
 
 ## Forbidden statements
 
-- CP as FTP, lactate threshold, MLSS or a zone boundary, except as the athlete's
-  own explicit adoption of the LT2 row, stored with its origin (#3273); any
-  automatic zone change from CP stays forbidden (#1421).
+- CP or CS as FTP, LT2, lactate threshold, MLSS or a zone boundary, in an offer
+  or an adoption (#4858); any automatic zone change from CP stays forbidden (#1421).
 - W′ or D′ as a measured anaerobic capacity, or as reliable as CP or CS.
 - Marathon or long-race predictions from the short-duration model.
 - "Scientifically validated" for this athlete's estimate, or validity claimed

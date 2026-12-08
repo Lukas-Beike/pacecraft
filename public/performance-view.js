@@ -180,8 +180,8 @@ function withLt2Estimates(metrics, estimates) {
     ...metrics,
     run_lt2_dfa_hr_bpm: value(ok(estimates?.run?.dfa_alpha1).heart_rate_bpm, "bpm"),
     run_lt2_dfa_pace_seconds_per_km: value(ok(estimates?.run?.dfa_alpha1).pace_seconds_per_km, "s/km"),
-    run_lt2_cs_pace_seconds_per_km: value(ok(estimates?.run?.critical_speed).pace_seconds_per_km, "s/km"),
-    cycling_lt2_cp_watts: value(ok(estimates?.ride?.critical_power).power_w, "W"),
+    run_cs_pace_seconds_per_km: value(ok(estimates?.run?.critical_speed).pace_seconds_per_km, "s/km"),
+    cycling_cp_watts: value(ok(estimates?.ride?.critical_power).power_w, "W"),
   };
 }
 
@@ -199,7 +199,7 @@ function renderCurrentPerformance(metrics, history, status = [], thresholds = nu
       ["run_threshold_hr_bpm", "Anaerobe Schwelle (LT2) · Herzfrequenz"],
       ["run_lt2_dfa_hr_bpm", "Anaerobe Schwelle (LT2) · DFA-α1 Herzfrequenz"],
       ["run_lt2_dfa_pace_seconds_per_km", "Anaerobe Schwelle (LT2) · DFA-α1 Pace"],
-      ["run_lt2_cs_pace_seconds_per_km", "Anaerobe Schwelle (LT2) · CS"],
+      ["run_cs_pace_seconds_per_km", "Kritische Geschwindigkeit (CS)"],
       ["run_lt1_pace_seconds_per_km", "Aerobe Schwelle (LT1) · Pace"],
       ["run_lt1_hr_bpm", "Aerobe Schwelle (LT1) · Herzfrequenz"],
       ["running_vo2max_ml_kg_min", "VO\u2082max"],
@@ -207,7 +207,7 @@ function renderCurrentPerformance(metrics, history, status = [], thresholds = nu
     ["Radfahren", "ride", [
       ["cycling_ftp_watts", "Anaerobe Schwelle (LT2) · FTP"],
       ["bike_threshold_hr_bpm", "Anaerobe Schwelle (LT2) · Herzfrequenz"],
-      ["cycling_lt2_cp_watts", "Anaerobe Schwelle (LT2) · CP"],
+      ["cycling_cp_watts", "Kritische Leistung (CP)"],
       ["cycling_w_per_kg", "Leistung pro Gewicht"],
       ["cycling_lt1_watts", "Aerobe Schwelle (LT1) · Leistung"],
       ["cycling_lt1_hr_bpm", "Aerobe Schwelle (LT1) · Herzfrequenz"],

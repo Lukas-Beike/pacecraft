@@ -2328,15 +2328,16 @@ Response: 200 with `profile` (every profile field as a string),
 session is linked to it) and `first_threshold_estimate`: `percent_lthr`,
 `bpm`, `sessions`, `quality`, `from`, `to`, `spread_pct`, `source`, or null
 without an estimate or when computing it fails. `lt2_estimates` (#3273)
-holds per sport (`run`, `ride`) the local LT2 estimates `dfa_alpha1` and
-`critical_speed` (run) or `critical_power` (ride): `status` `ok` with the
+holds per sport (`run`, `ride`) the local LT2 estimate `dfa_alpha1` and
+the model values `critical_speed` (run) or `critical_power` (ride), never
+LT2 or FTP: `status` `ok` with the
 value (`heart_rate_bpm` and `pace_seconds_per_km`, or
 `pace_seconds_per_km`, or `power_w`), `quality`, its basis and `source`, or
 `unknown` with `reason`; null when computing them fails.
 `threshold_offers` (#4135) lists the open offers of a new LT1 or LT2, each
 with `key`, `threshold` (`lt1`, `lt2`), `sport`, `metric` (`heart_rate`,
-`pace`, `power`), `source` (`dfa_alpha1`, `critical_speed`,
-`critical_power`, `garmin`), `value` and `unit` (bpm, s/km, W), `current`
+`pace`, `power`), `source` (`dfa_alpha1`, `garmin`; critical speed
+and power are never offered, #4858), `value` and `unit` (bpm, s/km, W), `current`
 (the value in effect, null when none), `sessions`, `window_days`,
 `quality`, `spread_pct` and `newest` (the newest session's or Garmin
 value's day; each null when the source has none) and `adopt`, the exact
@@ -2707,7 +2708,7 @@ Request: query `weeks` (optional): 6, 8 (default) or 12; no body.
 Response: 200 with `weeks`, `from` and `to` (the window's first and last
 day) and `sports` (`run`, `ride`), each with `lt1` and `lt2`: a list of
 rows `method` (`dfa_alpha1`, `step_test`, `steady_sessions`,
-`critical_speed`, `critical_power`, `garmin`), `status` (`ok`, `unknown`),
+`garmin`), `status` (`ok`, `unknown`),
 `reason` (null when ok), `values` (`heart_rate_bpm`,
 `pace_seconds_per_km`, `power_w`; only the known ones), `sessions`,
 `from` and `to` (the sessions the value rests on, null where it has none),
@@ -2717,8 +2718,7 @@ effect comes from this method) and `adopt`, the exact request bodies: for
 "heart_rate_bpm"}` of `POST /api/profile/first-threshold/adopt`, for `lt2`
 `{"sport", "source", "value", "shown", "window_weeks"}` (with
 `activity_id` for a step test) of `POST /api/zones/lt2/adopt`, one per
-value. Critical speed and power also carry `durations_s` (the best-effort
-durations), DFA-α1 LT2 `range`. Every method reads the same window; the
+value. DFA-α1 LT2 carries `range`. Every method reads the same window; the
 step test is the last good one in it, Garmin's value its current one.
 Nothing is stored.
 
@@ -2942,7 +2942,7 @@ The route exists only where zone editing is configured.
 ### `POST /api/zones/lt2/adopt`
 
 Request: JSON body `{"sport": "run" | "ride", "source": "dfa_alpha1" |
-"critical_speed" | "critical_power" | "step_test" | "garmin", "value": "heart_rate" |
+"step_test" | "garmin", "value": "heart_rate" |
 "pace" | "power", "shown": number, "confirm_deviation": boolean,
 "replace_local": boolean, "activity_id": string, "window_weeks": 6 | 8 |
 12}`. `shown` is the number `GET /api/profile` showed in `lt2_estimates`

@@ -486,7 +486,7 @@ Profil SHALL order its closed sections Person, Ziele & Woche, Zonen & Schwellen,
 
 #### Scenario: Aus Einheiten schätzen (#4518)
 - **WHEN** Zonen & Schwellen shows a sport's thresholds
-- **THEN** under the grid "Aus Einheiten schätzen" holds one switch "6 Wochen", "8 Wochen" (default) and "12 Wochen" for every method, then the list "Aerob (LT1)" and the list "Anaerob (LT2)" read from `GET /api/thresholds/estimates?weeks=`: run LT1 DFA-α1 0,75, the last good step test and the pace of steady runs at the LT1 heart rate; ride LT1 the power of steady rides at it; run LT2 Garmin, DFA-α1 0,5, critical speed and the last good step test; ride LT2 Garmin and critical power; each row shows the method, its quality chip or the reason of an unknown value, "gilt" when its value is in effect, its values and its basis (runs, best efforts or test with their days, "vom" for Garmin)
+- **THEN** under the grid "Aus Einheiten schätzen" holds one switch "6 Wochen", "8 Wochen" (default) and "12 Wochen" for every method, then the list "Aerob (LT1)" and the list "Anaerob (LT2)" read from `GET /api/thresholds/estimates?weeks=`: run LT1 DFA-α1 0,75, the last good step test and the pace of steady runs at the LT1 heart rate; ride LT1 the power of steady rides at it; run LT2 Garmin, DFA-α1 0,5 and the last good step test; ride LT2 Garmin (critical speed and power are no rows, #4858); each row shows the method, its quality chip or the reason of an unknown value, "gilt" when its value is in effect, its values and its basis (runs, best efforts or test with their days, "vom" for Garmin)
 - **WHEN** the athlete taps "Übernehmen" on a row that is not in effect
 - **THEN** its values go through the existing adoption with `window_weeks`, which checks the shown value against the estimate of that window, with the confirmations, the threshold receipt and its undo; the steady sessions have no "Übernehmen", and changing the window reads the rows again.
 
@@ -495,7 +495,7 @@ Profil SHALL order its closed sections Person, Ziele & Woche, Zonen & Schwellen,
 - **THEN** one muted line under that threshold row reads "20-min-Bestwert 241 W (90 T.) · Test empfohlen" or "5-km-Bestwert 4:38 /km (90 T.) · Test empfohlen"; without a recorded 20-minute or 5 km effort nothing is shown, and the line never says the value is wrong
 - **WHEN** a chest-strap recording of the last 12 months exceeds the max HR in effect by at least 3 bpm
 - **THEN** one muted line under Z5 of the heart-rate zones reads "Brustgurt 191 bpm am 14.09.2026"; optical recordings never count
-- **THEN** the DFA-α1 LT2 row shows its heart rate with the cited limits of agreement "(−24/+16)" (Rogers et al. 2021, R76); CS, CP, the LT1 adoption and the step test show no range, and the Coach receives `unsupported_by_recent_effort`, `recorded_max_hr_above` and `range` with the same facts
+- **THEN** the DFA-α1 LT2 row shows its heart rate with the cited limits of agreement "(−24/+16)" (Rogers et al. 2021, R76); the LT1 adoption and the step test show no range, and the Coach receives `unsupported_by_recent_effort`, `recorded_max_hr_above` and `range` with the same facts
 
 #### Scenario: LT1 without a measured value or zones
 - **WHEN** no first threshold is stored and the sport has no heart-rate, pace or power zones

@@ -33,7 +33,7 @@ class SecondThresholdPostRoutes:
         """Adopt one value of a local LT2 estimate as the threshold in effect.
 
         Request: JSON body `{"sport": "run" | "ride", "source": "dfa_alpha1" |
-        "critical_speed" | "critical_power" | "step_test" | "garmin", "value": "heart_rate" |
+        "step_test" | "garmin", "value": "heart_rate" |
         "pace" | "power", "shown": number, "confirm_deviation": boolean,
         "replace_local": boolean, "activity_id": string, "window_weeks": 6 | 8 |
         12}`. `shown` is the number `GET /api/profile` showed in `lt2_estimates`

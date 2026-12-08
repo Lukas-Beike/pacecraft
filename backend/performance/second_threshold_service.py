@@ -1,9 +1,10 @@
 """The local LT2 estimates of one athlete and their adoption (#3273).
 
-Garmin's LT2 stays where it is (the current metrics); this service adds the two
-local estimates beside it: DFA-a1 at 0.5 for runs (heart rate, and the pace at
-that heart rate from the athlete's own steady runs, card M9) and critical speed
-or power over 42 days (card M4). The profile and the Coach read them; only the
+Garmin's LT2 stays where it is (the current metrics); this service adds the
+local estimate beside it: DFA-a1 at 0.5 for runs (heart rate, and the pace at
+that heart rate from the athlete's own steady runs, card M9). Critical speed
+or power over 42 days (card M4) is read here as its own value, never adopted or
+offered as LT2 or FTP (#4858). The profile and the Coach read them; only the
 athlete's explicit adoption (``adopt``) writes, one value at a time (F8), as the
 LT2 valid from today with its origin, method and window, through the threshold
 change use case (#4518) with its receipt and undo. Nothing is adopted
@@ -86,8 +87,8 @@ OPEN_ZONE_PERCENT = 999.0
 # effect (athlete decision 2026-11-24, #4135).
 GARMIN_STORE_SOURCE = "system:#4135"
 _SOURCES = {
-    "run": ("dfa_alpha1", "critical_speed", GARMIN_SOURCE),
-    "ride": ("critical_power", GARMIN_SOURCE),
+    "run": ("dfa_alpha1", GARMIN_SOURCE),
+    "ride": (GARMIN_SOURCE,),
 }
 
 
@@ -264,8 +265,8 @@ class SecondThresholdService:
     ) -> dict[str, Any]:
         """Adopt one shown value of a local estimate as the LT2 threshold in effect.
 
-        ``payload``: ``sport``, ``source`` (``dfa_alpha1``, ``critical_speed``,
-        ``critical_power`` or ``step_test``), ``value`` (``heart_rate``, ``pace`` or
+        ``payload``: ``sport``, ``source`` (``dfa_alpha1`` or ``step_test``; never
+        critical speed or power, #4858), ``value`` (``heart_rate``, ``pace`` or
         ``power``) and ``shown`` (the number displayed, so a changed estimate is
         refused). A value more than 5 % from the one in effect needs
         ``confirm_deviation``; a value the athlete entered needs ``replace_local``.

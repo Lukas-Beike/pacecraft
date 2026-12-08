@@ -1844,8 +1844,6 @@ def build_structured_tool_schemas(
                     "type": "string",
                     "enum": [
                         "dfa_alpha1",
-                        "critical_speed",
-                        "critical_power",
                         "step_test",
                         ProviderId.GARMIN.value,
                     ],
