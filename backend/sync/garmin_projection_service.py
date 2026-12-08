@@ -10,6 +10,7 @@ from typing import Any
 from backend.canonical.activity_summary import ActivitySummary
 from backend.canonical.vocabulary import GARMIN_ID, ProviderId
 from backend.config import Config
+from backend.db import garmin_store
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import KeyValueRepository
 from backend.observability import Redactor
@@ -24,6 +25,7 @@ from backend.performance.garmin_canonical import (
 from backend.performance.morning_battery_service import MorningBodyBatteryService
 from backend.provider_credentials import garmin_tokens_connected
 from backend.providers.garmin import GarminClientFactory
+from backend.providers.garmin_daily_extras import EXTRA_SECTIONS, garmin_daily_extras
 from backend.runtime.ports import (
     ActivitySummaryReader,
     ObservationReader,
@@ -248,6 +250,7 @@ class GarminProjectionService:
             )
             state = read_garmin_state(observations, db) if include_performance else None
             body_battery = self._morning_body_battery_service.current_in(db)
+            extras = garmin_daily_extras(garmin_store.read_sections(db, EXTRA_SECTIONS))
         context = {
             "synced_at": status.synced_at,
             "start": status.start,
@@ -266,6 +269,9 @@ class GarminProjectionService:
                 if error
             ][:20],
         }
+        if extras:
+            # Garmin's raw daily families, a few named values each (#4800).
+            context["daily_extras"] = extras
         if state is not None:
             context["performance"] = (
                 performance_garmin_metrics.garmin_performance_context(
