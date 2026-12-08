@@ -50,7 +50,8 @@ every named number the code fixes. A test fails when it is out of date.
 | `SAMPLES` | `5` | `backend/performance/briefing.py` |  |
 | `PRODUCT_LIMIT` | `50` | `backend/performance/briefing.py` | list_incomplete_nutrition_products answers at most this many products. |
 | `NOT_COVERED_ANALYSIS` | `'No source lists which sessions lack an analysis; read the session with get_activity_details.'` | `backend/performance/briefing.py` |  |
-| `KINDS` | `('sessions_without_feedback', 'session_analysis', 'missed_units', 'moved_units', 'threshold_offer... (sha256 e4cfe75f)` | `backend/performance/briefing.py` |  |
+| `KINDS` | `('sessions_without_feedback', 'session_analysis', 'missed_units', 'moved_units', 'threshold_offer... (sha256 0bc7cfca)` | `backend/performance/briefing.py` |  |
+| `TABS` | `{'sessions_without_feedback': 'Kalender', 'session_analysis': 'Kalender', 'missed_units': 'Kalend... (sha256 c18729f8)` | `backend/performance/briefing.py` | The tab that shows each kind (#4834); the Offen card of the calendar keeps the session kinds, the infection hint has its own calendar card. |
 | `WINDOW_DAYS` | `91` | `backend/performance/canonical_body.py` | The base read serves 4 Wochen and 3 Monate; a longer period reads its own span. |
 | `WEIGHT_LOOKBACK_DAYS` | `7` | `backend/performance/canonical_body.py` | The weight quotient looks back 7 days before the chart window. |
 | `WEIGHT_BOUNDS` | `(30.0, 300.0)` | `backend/performance/canonical_body.py` |  |

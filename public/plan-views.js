@@ -3377,18 +3377,19 @@ function plannedNoSourceState(entries) {
 const OFFEN_ROWS = Object.freeze([
   ["Einheiten ohne Feedback", ["sessions_without_feedback"], false],
   ["Verpasst oder verschoben", ["missed_units", "moved_units"], true],
-  ["Schwellenwerte", ["threshold_offers", "stale_thresholds"], false],
-  ["Infektionshinweis", ["infection_hint"], true],
   ["Konflikte und Fehler", ["sync_conflicts", "failed_jobs"], true],
   ["Nicht gesendet (14 Tage)", ["units_not_pushed"], false],
-  ["Unvollständige Produkte", ["incomplete_products"], false],
-  ["Messlücken", ["energy_gaps"], false],
-  ["Wartung fällig", ["maintenance_due"], false],
+]);
+// The other kinds show their row at the top of the screen that owns them (#4834): the same card, only when open.
+const OFFEN_PLACES = Object.freeze([
+  ["#nutritionOffen", [["Unvollständige Produkte", ["incomplete_products"], false]]],
+  ["#analysisOffen", [["Schwellenwerte", ["threshold_offers", "stale_thresholds"], false]]],
+  ["#equipmentOffen", [["Wartung fällig", ["maintenance_due"], false]]],
 ]);
 
-function offenRows(briefing) {
+function offenRows(briefing, table = OFFEN_ROWS) {
   const items = briefing?.items || {};
-  return OFFEN_ROWS.flatMap(([label, kinds, warn]) => {
+  return table.flatMap(([label, kinds, warn]) => {
     const open = kinds.map((kind) => items[kind]).filter((item) => item?.status === "ok" && item.count > 0 && /^#[a-z]+\/[a-z]+$/.test(item.screen));
     if (!open.length) return [];
     const count = open.reduce((sum, item) => sum + item.count, 0);
@@ -3445,7 +3446,7 @@ function renderOffen(briefing) {
   const root = $("#planOffen");
   if (!root) return;
   const rows = offenRows(briefing);
-  const signature = briefing ? JSON.stringify(rows) : OFFEN_UNKNOWN;
+  const signature = briefing ? JSON.stringify([rows, ...OFFEN_PLACES.map(([, table]) => offenRows(briefing, table))]) : OFFEN_UNKNOWN;
   if (signature === renderedOffen) { deferredOffen = null; return; }
   if (offenMenuOpen()) {
     if (!deferredOffen) setTimeout(releaseOffen, 250);
@@ -3455,11 +3456,25 @@ function renderOffen(briefing) {
   renderedOffen = signature;
   deferredOffen = null;
   root.className = briefing && !rows.length ? "" : "offen-slot";
-  root.replaceChildren(...(rows.length ? [h("section", { className: "library-card offen-card", "aria-labelledby": "planOffenTitle" },
-    h("div", null, h("h4", { id: "planOffenTitle" }, "Offen")),
+  root.replaceChildren(...(rows.length ? [offenCard(rows, "planOffenTitle")] : []));
+  renderOffenPlaces(briefing);
+}
+
+// The calendar's title follows its hidden h3; in the other screens it is the first heading under the h2.
+function offenCard(rows, titleId, level = "h4") {
+  return h("section", { className: "library-card offen-card", "aria-labelledby": titleId },
+    h("div", null, h(level, { id: titleId }, "Offen")),
     h("div", "offen-list", rows.map((row) => h("a", { href: row.href },
       h("span", null, row.label),
-      h("span", "offen-end", h("span", `offen-count${row.warn ? " is-warn" : ""}`, row.count), h("span", { className: "offen-go", "aria-hidden": "true" }, "›"))))))] : []));
+      h("span", "offen-end", h("span", `offen-count${row.warn ? " is-warn" : ""}`, row.count), h("span", { className: "offen-go", "aria-hidden": "true" }, "›"))))));
+}
+
+function renderOffenPlaces(briefing) {
+  for (const [selector, table] of OFFEN_PLACES) {
+    const root = $(selector);
+    const rows = offenRows(briefing, table);
+    root?.replaceChildren(...(rows.length ? [offenCard(rows, selector.slice(1) + "Title", "h3")] : []));
+  }
 }
 
 // The latest answer of this session, else the one the shown data (the device snapshot) carries.

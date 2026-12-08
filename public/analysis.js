@@ -3586,6 +3586,7 @@ function renderAnalysisSegments(route = state.route) {
   const load = segment === "load" && !empty;
   document.getElementById("analysisHistoryCharts").hidden = !sport;
   document.getElementById("currentPerformance").hidden = !sport;
+  document.getElementById("analysisOffen").hidden = !sport;
   // Laufen and Radfahren share the containers; each part names its sport.
   document.querySelectorAll("#dataPanel [data-analysis-sport]").forEach((part) => { part.hidden = part.dataset.analysisSport !== sport || !part.hasChildNodes(); });
   const endurance = document.getElementById("performanceEnduranceCharts");
