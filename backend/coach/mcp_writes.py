@@ -953,6 +953,8 @@ class McpWriteService:
             for job in step.get("sync_job_ids") or []
         ]
         state["full_jobs"] = [*_jobs(state), *queued][-_JOBS_KEPT:]
+        for retired in ("daily", "full_caps"):  # caps #4836 removed, never read
+            state.pop(retired, None)
         state.update(
             {
                 "turn_id": turn_id,

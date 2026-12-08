@@ -27,7 +27,6 @@ from backend.providers.intervals_workouts import (
 )
 
 PAYLOAD_HASH_PATTERN = r"[0-9a-f]{64}"
-LIBRARY_BULK_MAX_ENTRIES = 100
 
 LIBRARY_WORKOUT_FIELDS = {
     "name",
@@ -380,13 +379,13 @@ def library_bulk_request_entries(
     entries: Any,
     *,
     require_hash: bool = False,
-    max_entries: int = LIBRARY_BULK_MAX_ENTRIES,
+    max_entries: int | None = None,
 ) -> list[dict[str, Any]]:
     if not isinstance(entries, list) or not entries:
         raise AppError(
             400, "Mindestens eine Bibliothekseinheit muss ausgewählt werden."
         )
-    if len(entries) > max_entries:
+    if max_entries is not None and len(entries) > max_entries:
         raise AppError(
             400,
             f"Es können höchstens {max_entries} Bibliothekseinheiten gleichzeitig ausgewählt werden.",

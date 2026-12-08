@@ -210,7 +210,6 @@ class RegistryCoverageTests(unittest.TestCase):
             checkin_text_limits={},
             checkin_score_fields=(),
             training_change_limit=366,
-            library_bulk_max_entries=100,
             training_plan_statuses=(),
             dialogue_tools=dialogue_tools,
         )

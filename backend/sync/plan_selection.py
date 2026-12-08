@@ -136,7 +136,7 @@ class StructuredPlanSyncService:
             # The turn's units plus the leftovers its proposal adds (#2373).
             max_entries = self._coach_training_change_limit + MAX_CLEANUP
         else:
-            max_entries = planning_library.LIBRARY_BULK_MAX_ENTRIES
+            max_entries = None
         normalized = planning_library.library_bulk_request_entries(
             entries,
             require_hash=True,

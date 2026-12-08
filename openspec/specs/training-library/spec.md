@@ -348,7 +348,7 @@ The system SHALL bind explicit plan pushes to concrete local IDs/current hashes,
 - **WHEN** created units are named before they are stored, no changed unit is known or the selection is not exactly the authorized set
 - **THEN** the answers are 409 `plan_commit_required`, 409 `plan_changes_required` and 403 `intent_scope_denied`.
 
-Detailed contract: the repair manifest is every planned unit of the period, hidden ones included, ordered by id, and only active ones pass the workout validation; a selection entry needs `library_workout_id` (UUID) and `expected_payload_hash` (64 lower-case hex characters), a malformed or repeated entry is 400, and an explicit selection has at most 100 entries (a turn's units at most 366 plus 20 leftovers, an all-pending selection 5000).
+Detailed contract: the repair manifest is every planned unit of the period, hidden ones included, ordered by id, and only active ones pass the workout validation; a selection entry needs `library_workout_id` (UUID) and `expected_payload_hash` (64 lower-case hex characters), a malformed or repeated entry is 400, and an explicit selection has no entry limit (a turn's units at most 366 plus 20 leftovers, an all-pending selection 5000).
 
 Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
 - `backend/coach/proposal_creation.py:_approved_plan_sync_arguments`
