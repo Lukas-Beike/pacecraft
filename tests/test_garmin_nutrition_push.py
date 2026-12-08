@@ -7,6 +7,7 @@ import contextlib
 import unittest
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest import mock
 
 from nutrition_service_support import build_nutrition_services
 from support import temp_database
@@ -373,6 +374,37 @@ class GarminNutritionPushTests(unittest.TestCase):
             _key_tree({"2026-12-07": {"mealId": 1}}), {"<key>.mealId": "int"}
         )
         self.assertEqual(_key_tree({"Käsebrot": 1}), {"<key>": "int"})
+
+    def test_a_day_without_meal_definitions_uses_the_range_then_today(self):
+        # Production 2.3.2 (#4850): the day answered {"dailyViewType", "meals": []}.
+        empty = {"dailyViewType": "DAILY", "meals": []}
+        self.sdk.get_nutrition_daily_meals = lambda day: empty if day == DAY else MEALS
+        # Range answer keyed by date: found without asking for today.
+        self.sdk.get_nutrition_meals_range = lambda start, end: {
+            DAY: [{"mealId": 77, "mealName": "Lunch"}]
+        }
+        self.log()
+        self.assertEqual(self.sdk.writes()[0][2], 77)
+        # An empty range falls back to the definitions in effect today.
+        self.sdk.get_nutrition_daily_meals = lambda day: (
+            empty if day == "2026-11-10" else MEALS
+        )
+        self.sdk.get_nutrition_meals_range = lambda start, end: []
+        self.log(meal_date="2026-11-10", description="Reis")
+        self.assertEqual(self.sdk.writes()[1][2], 12)
+        with self.manager.reader() as db:
+            tree = summarize_nutrition_push(db)["meals_shape"]
+        self.assertEqual(tree["meals"], "list")
+        self.assertEqual(tree["range.answer"], "list")
+        self.assertEqual(tree["today.meals[].mealId"], "int")
+        # Garmin refusing the add with today's meal on that day pauses the push.
+        self.sdk.fail = RuntimeError("refused")
+        with mock.patch(
+            "backend.sync.garmin_nutrition_push.refused_write", return_value=True
+        ):
+            entry = self.log(meal_date="2026-11-10", description="Tee")
+        self.assertEqual(self.counts()["error_shape_meals"], 1)
+        self.assertEqual(self.link(entry["id"]).sync_state, RemoteLinkState.PENDING)
 
     def test_an_unusable_meals_answer_pauses_instead_of_retrying_forever(self):
         self.sdk.get_nutrition_daily_meals = lambda day: {"meals": [{"x": 1}]}
