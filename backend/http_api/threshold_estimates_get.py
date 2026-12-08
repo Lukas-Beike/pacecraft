@@ -34,7 +34,7 @@ class ThresholdEstimatesGetRoutes:
         Response: 200 with `weeks`, `from` and `to` (the window's first and last
         day) and `sports` (`run`, `ride`), each with `lt1` and `lt2`: a list of
         rows `method` (`dfa_alpha1`, `step_test`, `steady_sessions`,
-        `critical_speed`, `critical_power`, `garmin`), `status` (`ok`, `unknown`),
+        `garmin`), `status` (`ok`, `unknown`),
         `reason` (null when ok), `values` (`heart_rate_bpm`,
         `pace_seconds_per_km`, `power_w`; only the known ones), `sessions`,
         `from` and `to` (the sessions the value rests on, null where it has none),
@@ -44,8 +44,7 @@ class ThresholdEstimatesGetRoutes:
         "heart_rate_bpm"}` of `POST /api/profile/first-threshold/adopt`, for `lt2`
         `{"sport", "source", "value", "shown", "window_weeks"}` (with
         `activity_id` for a step test) of `POST /api/zones/lt2/adopt`, one per
-        value. Critical speed and power also carry `durations_s` (the best-effort
-        durations), DFA-α1 LT2 `range`. Every method reads the same window; the
+        value. DFA-α1 LT2 carries `range`. Every method reads the same window; the
         step test is the last good one in it, Garmin's value its current one.
         Nothing is stored.
 

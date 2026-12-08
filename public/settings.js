@@ -720,10 +720,10 @@ function setThresholdWindow(weeks) {
 
 const THRESHOLD_ROW_NAMES = {
   lt1: { dfa_alpha1: "DFA-α1 0,75", step_test: "Stufentest" },
-  lt2: { dfa_alpha1: "DFA-α1 0,5", step_test: "Stufentest", critical_speed: "Kritische Geschwindigkeit (CS)", critical_power: "Kritische Leistung (CP)" },
+  lt2: { dfa_alpha1: "DFA-α1 0,5", step_test: "Stufentest" },
 };
 // Any other method is a provider's own value, named after it (as the offers do).
-const THRESHOLD_LOCAL_METHODS = new Set(["dfa_alpha1", "step_test", "steady_sessions", "critical_speed", "critical_power"]);
+const THRESHOLD_LOCAL_METHODS = new Set(["dfa_alpha1", "step_test", "steady_sessions"]);
 const thresholdProviderName = (method) => String(method).charAt(0).toUpperCase() + String(method).slice(1);
 const THRESHOLD_STEADY_NAMES = { run: "Lockere Läufe am LT1-Puls", ride: "Lockere Fahrten am LT1-Puls" };
 // What a row's sessions are called: [one, many].
@@ -745,8 +745,6 @@ function thresholdRowBasis(sport, threshold, row) {
   const span = thresholdSpan(row.from, row.to);
   // A provider's day is not bound to the window: it keeps its year.
   if (!THRESHOLD_LOCAL_METHODS.has(row.method)) return row.to ? `vom ${dateLabel(String(row.to).slice(0, 10))}` : "";
-  // CS/CP usually lie a few percent above the sustainable threshold (athlete decision B2, #3919).
-  if (row.durations_s) return [`Bestwerte ${lt2Duration(row.durations_s)}`, span, "meist einige Prozent über der Dauerschwelle"].filter(Boolean).join(" · ");
   const nouns = THRESHOLD_SESSION_NOUNS[row.method];
   const [one, many] = (nouns?.[threshold] || nouns?.[sport] || nouns || []);
   return [row.sessions == null || !one ? "" : AppFormat.plural(row.sessions, one, many), span].filter(Boolean).join(" · ");
@@ -794,11 +792,6 @@ function thresholdEstimateArea(sport) {
     return rows.length ? [h("h5", null, title), h("ul", { dataset: { thresholdList: threshold } }, ...rows.map((row) => thresholdEstimateItem(thresholdEstimateRow(sport, threshold, row))))] : [];
   });
   return h("div", { className: "lt2-sources", dataset: { thresholdEstimates: sport } }, h("h4", null, "Aus Einheiten schätzen"), switcher, ...groups);
-}
-
-function lt2Duration(seconds) {
-  const minutes = seconds.map((value) => Math.round(value / 60));
-  return minutes.length > 1 ? `${minutes.slice(0, -1).join(", ")} und ${minutes.at(-1)} min` : `${minutes[0]} min`;
 }
 
 const LT2_VALUE_LABELS = { heart_rate: (number) => `Herzfrequenz ${number} bpm`, pace: (number) => `Pace ${thresholdMainText("pace", number)}`, power: (number) => `Leistung ${number} W` };
@@ -926,7 +919,7 @@ async function confirmLt2Step(error, flags) {
 // New LT1 and LT2 values as offers (#4135): one card each above the thresholds, on wide screens one
 // card of rows, and a "Neue Schwelle" card in Analyse. They replace the status-strip LT2 notice.
 // The local sources; any other source is the provider the value comes from, named as such.
-const THRESHOLD_OFFER_SOURCES = { dfa_alpha1: "DFA-α1", critical_speed: "CS", critical_power: "CP" };
+const THRESHOLD_OFFER_SOURCES = { dfa_alpha1: "DFA-α1" };
 const THRESHOLD_OFFER_DFA = { lt1: ["LT1", "DFA-α1 0,75", "Läufe"], lt2: ["LT2", "DFA-α1 0,5", "harte Läufe"] };
 const THRESHOLD_OFFER_UNITS = { heart_rate: "bpm", power: "W" };
 const THRESHOLD_OFFER_WIDE = globalThis.matchMedia?.("(min-width: 1100px)");
@@ -945,11 +938,10 @@ function thresholdOfferNumber(offer, value) {
   return offer.metric === "pace" ? AppFormat.clock(value) : String(Math.round(value));
 }
 
-// DFA-α1: the runs of its window; CS and CP: their best efforts; a provider names none.
+// DFA-α1: the runs of its window; a provider names none.
 function thresholdOfferBasis(offer, runs) {
   if (offer.source === "dfa_alpha1") return offer.sessions == null ? null : `${offer.sessions} ${runs} in ${offer.window_days} Tagen`;
-  if (!(offer.source in THRESHOLD_OFFER_SOURCES) || offer.window_days == null) return null;
-  return `Bestwerte in ${offer.window_days} Tagen`;
+  return null;
 }
 
 // Pure: the texts of one offer as the cards, the rows and the Analyse card show them.
@@ -957,7 +949,7 @@ function thresholdOfferView(offer) {
   const dfa = offer.source === "dfa_alpha1";
   const [label, dfaSource, runs] = THRESHOLD_OFFER_DFA[offer.threshold] || THRESHOLD_OFFER_DFA.lt2;
   const provider = String(offer.source || "");
-  const source = dfa ? dfaSource : THRESHOLD_OFFER_SOURCES[provider] || provider.charAt(0).toUpperCase() + provider.slice(1);
+  const source = dfa ? dfaSource : provider.charAt(0).toUpperCase() + provider.slice(1);
   const value = offer.metric === "pace" ? AppFormat.pace(offer.value) : `${thresholdOfferNumber(offer, offer.value)} ${THRESHOLD_OFFER_UNITS[offer.metric]}`;
   const before = offer.current == null ? null : `bisher ${thresholdOfferNumber(offer, offer.current)}`;
   const basis = thresholdOfferBasis(offer, runs);

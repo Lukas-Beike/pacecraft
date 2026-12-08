@@ -15,8 +15,9 @@ Critical speed or power: the M4 fit over the best efforts of 42 days (athlete
 decision F5), unchanged; good when every effort lies within 1.5 % of the model
 line and leaving any one out moves CS or CP by at most 3 % (F6).
 
-Every value is an estimate for the athlete to review and adopt; nothing here
-writes. Missing data gives an unknown value with its reason, never a number.
+Only the DFA-a1 value is an LT2 estimate for the athlete to review and adopt;
+critical speed and power are shown under their own names, never offered or
+adopted as LT2 or FTP (#4858). Nothing here writes. Missing data gives an unknown value with its reason, never a number.
 
 Pure; stdlib and canonical records only.
 """
