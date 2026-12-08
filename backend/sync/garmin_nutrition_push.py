@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 from collections import Counter
 from collections.abc import Callable, Mapping
@@ -63,6 +64,8 @@ RETRY_DAYS: Final = 30
 BACKFILL_DAYS: Final = 7
 BACKFILL_KEY: Final = "garmin_nutrition_backfill_done"
 COUNTS_KEY: Final = "garmin_nutrition_push_counts"
+# Keys and value types (never values) of Garmin's last meals answer (#4831).
+MEALS_SHAPE_KEY: Final = "garmin_nutrition_meals_shape"
 FAIL_REASONS: Final = (
     "not_ready",
     "busy",
@@ -243,6 +246,16 @@ def _needs_garmin(known: _Known, target: str | None) -> bool:
 
 class _Unlinked(Exception):
     """Garmin accepted the add, but its log cannot be found yet."""
+
+
+class _Shape(NotImplementedError):
+    """Garmin's meals answer or the add's values were not usable: nothing landed.
+    As NotImplementedError it counts as unsupported, so repeats pause the push
+    under the capability ladder instead of retrying on every refresh (#4831)."""
+
+    def __init__(self, site: str) -> None:
+        super().__init__(site)
+        self.site = site
 
 
 class GarminNutritionPushService:
@@ -447,7 +460,8 @@ class GarminNutritionPushService:
         except Exception as error:  # noqa: BLE001 - provider boundary, text never kept
             if isinstance(error, _Unlinked):
                 reason = "unlinked"
-            else:
+            elif not (isinstance(error, _Shape) and error.site == "add"):
+                # One entry's refused values say nothing about Garmin's capability.
                 self._record(error)
             self._store(
                 entry_id,
@@ -496,7 +510,9 @@ class GarminNutritionPushService:
         if found is None and known.sending == ACCEPTED + target:
             raise _Unlinked  # Garmin has it: search again later, never send it twice
         if found is None:
-            meal_id = _meal_id(sdk.get_nutrition_daily_meals(wanted.day), wanted)
+            meals = sdk.get_nutrition_daily_meals(wanted.day)
+            self._keep_shape(meals)
+            meal_id = _meal_id(meals, wanted)
             # From here on the add may land, also when its answer is lost or the
             # process stops: it is only searched for until Garmin refused it.
             known.sending = ACCEPTED + target
@@ -513,6 +529,10 @@ class GarminNutritionPushService:
                     meal_time=wanted.time,
                 )
             except Exception as error:
+                if isinstance(error, ValueError):
+                    # The SDK checked the values before any request: nothing landed.
+                    known.sending = None
+                    raise _Shape("add") from error
                 if refused_write(error):
                     known.sending = None  # nothing landed: the next try sends it
                 raise
@@ -520,6 +540,15 @@ class GarminNutritionPushService:
         if found is None:
             raise _Unlinked
         known.remote_id, known.baseline, known.sending = found, target, None
+
+    def _keep_shape(self, meals: Any) -> None:
+        """Keep the key tree of Garmin's last meals answer for the diagnostics."""
+        shape = json.dumps(_key_tree(meals), sort_keys=True)
+        with self._database_manager.reader() as db:
+            if self._key_values.get(db, MEALS_SHAPE_KEY) == shape:
+                return
+        with self._database_manager.unit_of_work() as db:
+            self._key_values.set(db, MEALS_SHAPE_KEY, shape)
 
     def _taken(self, entry_id: str) -> set[str]:
         """The logs other entries are linked to: never linked or deleted for this one."""
@@ -596,6 +625,8 @@ def _count_names(
         names.append(f"{outcome}_{reason}")
     if error:
         names.append(f"error_{type(error).__name__[:40]}")
+        if isinstance(error, _Shape):
+            names.append(f"error_shape_{error.site}")
         code = getattr(error, "reason", None)
         if code in SESSION_CODES:
             names.append(f"error_{code}")
@@ -610,22 +641,65 @@ def _grams(value: Any) -> float | None:
     return round(float(value), 1)
 
 
+_KEY_NAME = re.compile(r"[A-Za-z]\w{0,39}", re.ASCII)
+
+
+def _key_tree(value: Any, path: str = "", depth: int = 4) -> dict[str, str]:
+    """The key paths and value types of an answer, never a value: a key that
+    is not a plain name (data as a key) shows as ``<key>``."""
+    if isinstance(value, Mapping) and depth > 0:
+        tree: dict[str, str] = {}
+        for key, item in list(value.items())[:40]:
+            name = str(key)
+            if not _KEY_NAME.fullmatch(name) or re.search(r"\d{3}", name):
+                name = "<key>"
+            tree.update(_key_tree(item, f"{path}.{name}" if path else name, depth - 1))
+        return tree
+    if isinstance(value, list | tuple) and value and depth > 0:
+        return _key_tree(value[0], f"{path}[]", depth - 1)
+    kind = "dict" if isinstance(value, Mapping) else type(value).__name__
+    return {path or "answer": kind}
+
+
+def _id_of(row: Mapping[str, Any]) -> int | None:
+    for key in ("mealId", "id", "meal_id"):
+        value = row.get(key)
+        if value is None or isinstance(value, bool):
+            continue
+        try:
+            number = int(str(value).strip()) if isinstance(value, str) else int(value)
+        except TypeError, ValueError, OverflowError:
+            continue
+        if number > 0:
+            return number
+    return None
+
+
 def _meal_id(meals: Any, wanted: QuickAdd) -> int:
-    """Garmin's meal of the add: named like it, else the one whose window holds its time."""
-    rows = meals.get("meals") if isinstance(meals, Mapping) else None
-    rows = [row for row in rows or [] if isinstance(row, Mapping) and row.get("mealId")]
+    """Garmin's meal of the add: named like it, else the one whose window holds its time.
+
+    The answer is ``{"meals": [{"mealId": ...}]}`` (garminconnect 0.3.22); a bare
+    list is read too. No usable meal raises ``_Shape``."""
+    rows = meals.get("meals") if isinstance(meals, Mapping) else meals
+    found = [
+        (number, row)
+        for row in (rows if isinstance(rows, list | tuple) else [])
+        if isinstance(row, Mapping) and (number := _id_of(row)) is not None
+    ]
     words = _MEAL_NAMES[wanted.meal]
-    for row in rows:
-        name = " ".join(str(row.get(key) or "") for key in ("mealName", "name")).lower()
+    for number, row in found:
+        name = " ".join(
+            str(row.get(key) or "") for key in ("mealName", "name", "title")
+        ).lower()
         if any(word in name for word in words):
-            return int(row["mealId"])
-    for row in rows:
+            return number
+    for number, row in found:
         start, end = str(row.get("startTime") or ""), str(row.get("endTime") or "")
         if start and end and start <= wanted.time < end:
-            return int(row["mealId"])
-    if not rows:
-        raise ValueError("Garmin has no meals for the day")
-    return int(rows[0]["mealId"])
+            return number
+    if not found:
+        raise _Shape("meals")
+    return found[0][0]
 
 
 def write_paused(sync_state: Any, now: datetime, source: str) -> bool:
@@ -756,6 +830,13 @@ def _counts(key_values: KeyValueRepository, db: Any) -> dict[str, Any]:
     return counts if isinstance(counts, dict) else {}
 
 
+def _stored_shape(key_values: KeyValueRepository, db: Any) -> Any:
+    try:
+        return json.loads(key_values.get(db, MEALS_SHAPE_KEY) or "null")
+    except TypeError, ValueError:
+        return None
+
+
 def summarize_nutrition_push(db: Any) -> dict[str, Any]:
     """Counts only (#4802): adds, removals, failures and retries so far, the
     entries now linked and pending, and whether the one-time backfill ended."""
@@ -780,4 +861,5 @@ def summarize_nutrition_push(db: Any) -> dict[str, Any]:
         "linked_entries": len(links) - len(pending),
         "pending_entries": len(pending),
         "backfill_done": bool(key_values.get(db, BACKFILL_KEY)),
+        "meals_shape": _stored_shape(key_values, db),
     }
