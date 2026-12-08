@@ -13,7 +13,7 @@ Overview, setup and operations: `README.md`.
 - Preserve all athlete data, including records, snapshots, tombstones, plans,
   sessions, settings, and sync state.
 - Upgrades start only at the baseline or a later released schema. Production
-  runs v34 since release 2.2.28 (releases in
+  runs v35 since release 2.3.0 (releases in
   `docs/schema-history.md`); the frozen
   baseline fixture is v26 (release 2.0.5), v27 to v34 are accepted by their
   frozen digests, and v35 is the current schema. Older schemas are refused
