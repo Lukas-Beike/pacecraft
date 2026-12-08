@@ -799,9 +799,11 @@ test("@responsive a planned run's card shows its shoe chip right after opening a
   });
   await page.goto("/#plan/overview");
   await expect(page.locator("#appShell")).toBeVisible();
-  await page.waitForFunction(() => state.initialStateLoaded);
+  // The start's background refreshes redraw the calendar and would rebuild the injected card.
+  await page.waitForFunction(() => state.initialStateLoaded && !state.loadPromise && !state.pendingLoads.size);
   await page.evaluate(async () => {
     await AppRouter.navigate("plan/overview", { historyMode: "replace" });
+    while (state.loadPromise) await state.loadPromise;
     const today = timezoneDateKey(state.data?.profile?.timezone, new Date());
     state.data.training_calendar = [{ id: "unit-run", local_id: "unit-run", date: today, name: "Langer, lockerer Lauf", type: "Run", duration_minutes: 80 }];
     renderPlanned(state.data.training_calendar);
