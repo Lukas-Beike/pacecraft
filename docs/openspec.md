@@ -60,9 +60,12 @@ but a behavior change still updates the affected main specs in `openspec/specs/`
 directly; the `pr` workflow finds them by the changed files they cite.
 Use an OpenSpec change for a larger feature (a new capability or a behavior change
 across several flows) or when asked, created with the CLI. `archive` refuses a
-MODIFIED requirement that drops or renames a scenario: write the old scenario
-in a REMOVED section and the new one in an ADDED section of the delta instead
-of keeping the old name over new text. It also refuses to empty a spec: to
+MODIFIED requirement that drops or renames a scenario, and the REMOVED and
+ADDED sections work on whole requirements, never on scenarios. To drop or
+rename a scenario, list the whole requirement under REMOVED and add it again
+under a new requirement name (the same name in REMOVED and ADDED is a
+conflict), or rename the scenario in the main spec directly; do not keep the
+old scenario name over new text. It also refuses to empty a spec: to
 retire a whole spec, delete its file by hand, run `archive` with `--skip-specs`
 and say so in the proposal.
 
