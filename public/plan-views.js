@@ -3460,9 +3460,10 @@ function renderOffen(briefing) {
   renderOffenPlaces(briefing);
 }
 
-function offenCard(rows, titleId) {
+// The calendar's title follows its hidden h3; in the other screens it is the first heading under the h2.
+function offenCard(rows, titleId, level = "h4") {
   return h("section", { className: "library-card offen-card", "aria-labelledby": titleId },
-    h("div", null, h("h4", { id: titleId }, "Offen")),
+    h("div", null, h(level, { id: titleId }, "Offen")),
     h("div", "offen-list", rows.map((row) => h("a", { href: row.href },
       h("span", null, row.label),
       h("span", "offen-end", h("span", `offen-count${row.warn ? " is-warn" : ""}`, row.count), h("span", { className: "offen-go", "aria-hidden": "true" }, "›"))))));
@@ -3472,7 +3473,7 @@ function renderOffenPlaces(briefing) {
   for (const [selector, table] of OFFEN_PLACES) {
     const root = $(selector);
     const rows = offenRows(briefing, table);
-    root?.replaceChildren(...(rows.length ? [offenCard(rows, selector.slice(1) + "Title")] : []));
+    root?.replaceChildren(...(rows.length ? [offenCard(rows, selector.slice(1) + "Title", "h3")] : []));
   }
 }
 
