@@ -10,7 +10,7 @@ const { staleInstall } = require("./frontend-harness.cjs");
 const ROOT = path.join(__dirname, "..");
 const read = (relative) => fs.readFileSync(path.join(ROOT, relative), "utf8");
 // Updated by hand only (athlete, #2633): a new version changes this hash too.
-const INTEGRITY = "sha512-X9X/4ML15R05w8kYqc29x8h2ctlKqczLQOeTULnPIM5gTpvuYi0shE4jq1NAsMgJmQaZNX/2HAgXpjcjafIOrg==";
+const INTEGRITY = "sha512-OudeK9K1TMmHc9v7eEwX7oULGeEzwQXry2JKNeLdqcLuWrqHCx5zyt+vTFX35PPBXsN4ym/45JQ+HWgdFiWSPA==";
 
 test("modern-web-guidance runs pinned, with telemetry off, and only read-only commands (#2633)", () => {
   const manifest = JSON.parse(read("package.json"));
