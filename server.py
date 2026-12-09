@@ -224,7 +224,7 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DB_PATH = DATA_DIR / "intervals-coach.db"
 LOG_PATH = DATA_DIR / "intervals-coach.log"
 APP_NAME = "Pacecraft"
-APP_VERSION = "2.3.4"
+APP_VERSION = "2.3.5"
 MAX_BODY_BYTES = 1_000_000
 
 
