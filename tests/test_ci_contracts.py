@@ -98,6 +98,13 @@ class WorkflowSourceTests(unittest.TestCase):
             "npm": "    ignore:\n      - dependency-name: modern-web-guidance\n",
         }
         for update in updates:
+            if update.startswith("pip"):
+                # The updater's Python 3.15 cannot resolve the Graphify lock
+                # (graphifyy needs <3.15); only that pair is excluded (#4570).
+                self.assertIn(
+                    '    exclude-paths:\n      - "requirements-graphify.*"\n', update
+                )
+                self.assertEqual(update.count("exclude-paths:"), 1)
             self.assertIn("target-branch: develop", update)
             self.assertIn("commit-message:", update)
             ecosystem = update.splitlines()[0]
