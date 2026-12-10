@@ -106,7 +106,6 @@ class WorkflowSourceTests(unittest.TestCase):
                     "    ignore:\n",
                     update,
                 )
-        self.assertEqual(configuration.count("exclude-paths:"), 1)
             self.assertIn("target-branch: develop", update)
             self.assertIn("commit-message:", update)
             ecosystem = update.splitlines()[0]
@@ -115,6 +114,7 @@ class WorkflowSourceTests(unittest.TestCase):
                 update = update.replace(allowed[ecosystem], "")
             self.assertNotIn("ignore:", update)
             self.assertNotIn("dependency-name:", update)
+        self.assertEqual(configuration.count("exclude-paths:"), 1)
 
     def test_workflow_actions_are_immutable_and_ci_does_not_persist_credentials(self):
         root = Path(__file__).resolve().parents[1]
