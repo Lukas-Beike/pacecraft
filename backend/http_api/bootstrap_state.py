@@ -15,6 +15,7 @@ from backend.config import Config
 from backend.db.manager import DatabaseManager
 from backend.provider_credentials import WAHOO_TOKENS_KEY, garmin_tokens_connected
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
+from backend.sync.provider_table import CONNECTION_LABELS
 from backend.sync.wahoo_connection import connection_status
 
 
@@ -81,9 +82,14 @@ class PublicBootstrapService:
                 "provider_ids": {
                     member.name.lower(): member.value for member in ProviderId
                 },
+                # Every provider card needs its name; only Garmin still syncs
+                # through the registry (#4866), the others take their base label.
                 "provider_labels": {
-                    descriptor.provider_id: descriptor.label
-                    for descriptor in DEFAULT_PROVIDER_REGISTRY.all()
+                    **CONNECTION_LABELS,
+                    **{
+                        descriptor.provider_id: descriptor.label
+                        for descriptor in DEFAULT_PROVIDER_REGISTRY.all()
+                    },
                 },
                 "garmin_sync": {
                     "running": deps.garmin_sync_service().running(),

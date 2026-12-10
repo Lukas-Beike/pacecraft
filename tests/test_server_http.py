@@ -603,7 +603,11 @@ class ServerHttpTests(ServerTestCase):
             ),
         ):
             bootstrap = server.PUBLIC_STATE.bootstrap_service().read()
-        self.assertEqual(bootstrap["provider_labels"], {"garmin": "Garmin"})
+        # The Wahoo and Intervals.icu cards need their names too (#4866).
+        self.assertEqual(
+            bootstrap["provider_labels"],
+            {"intervals": "Intervals.icu", "garmin": "Garmin", "wahoo": "Wahoo"},
+        )
         self.assertEqual(
             bootstrap["provider_ids"],
             {"intervals": "intervals", "garmin": "garmin", "wahoo": "wahoo"},
