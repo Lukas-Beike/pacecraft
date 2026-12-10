@@ -34,6 +34,22 @@ FAKE_PASSWORD = "e2e-fixture-password-1234"
 PROJECTS = ("desktop", "mobile", "tablet-landscape")
 SPEC = re.compile(r"e2e/[\w.-]+\.spec\.js")
 READY_SECONDS = 45
+HOST_ENV = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "TZ",
+        "TMPDIR",
+        "PYTHONPATH",
+        "DISPLAY",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "XDG_CACHE_HOME",
+        "XDG_RUNTIME_DIR",
+    }
+)
+RESULTS = Path(tempfile.gettempdir()) / "native-fixture-results"
 
 
 def free_port() -> int:
@@ -66,17 +82,22 @@ def pinned_day(spec: str, today: date | None) -> date | None:
     return today
 
 
+def host_env() -> dict[str, str]:
+    """Only the host settings a process needs; a provider key or a backup path of
+    the shell never reaches the fixture or the browser."""
+    return {k: v for k, v in os.environ.items() if k in HOST_ENV}
+
+
 def fixture_env(
     data_dir: Path, port: int, seed: bool, today: date | None
 ) -> dict[str, str]:
-    env = {
-        k: v for k, v in os.environ.items() if not k.startswith(("E2E_", "FIXTURE_"))
-    }
+    env = host_env()
     env.update(
         AI_COACH_DISPOSABLE_FIXTURE="1",
         PORT=str(port),
         FIXTURE_APP_DIR=str(ROOT),
         FIXTURE_DATA_DIR=str(data_dir),
+        BACKUP_DIR=str(data_dir.parent / "backups"),
     )
     if seed:
         env["FIXTURE_AUTO_SEED"] = "1"
@@ -86,7 +107,7 @@ def fixture_env(
 
 
 def browser_env(port: int, scratch: Path, today: date | None) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("E2E_")}
+    env = host_env()
     env.update(
         E2E_BASE_URL=f"http://127.0.0.1:{port}",
         E2E_APP_PASSWORD=FAKE_PASSWORD,
@@ -145,8 +166,12 @@ def start_fixture(
                 stderr=subprocess.STDOUT,
             )
         print(f"fixture pid {proc.pid} on port {port}", flush=True)
-        if wait_ready(proc, port):
-            return proc, port
+        try:
+            if wait_ready(proc, port):
+                return proc, port
+        except BaseException:  # a signal or Ctrl-C while waiting
+            stop(proc)
+            raise
         stop(proc)
         tail = "\n".join(log.read_text(errors="replace").splitlines()[-8:])
     print(f"The fixture did not start:\n{tail}", file=sys.stderr)
@@ -158,8 +183,9 @@ def run_spec(spec: str, args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="native-fixture-") as scratch_name:
         scratch = Path(scratch_name)
         proc, port = start_fixture(args, scratch, today)
+        results = RESULTS / Path(spec).stem
         try:
-            return subprocess.run(
+            code = subprocess.run(
                 [
                     "node",
                     "node_modules/@playwright/test/cli.js",
@@ -168,8 +194,9 @@ def run_spec(spec: str, args: argparse.Namespace) -> int:
                     "--project",
                     args.project,
                     "--workers=1",
+                    "--pass-with-no-tests",  # a spec with no @responsive test on mobile
                     "--output",
-                    str(scratch / "results"),
+                    str(results),
                 ],
                 cwd=ROOT,
                 env=browser_env(port, scratch, today),
@@ -177,6 +204,9 @@ def run_spec(spec: str, args: argparse.Namespace) -> int:
             ).returncode
         finally:
             stop(proc)
+    if code:
+        print(f"{spec}: traces and screenshots in {results}")
+    return code
 
 
 def parse(argv: list[str]) -> argparse.Namespace:
@@ -195,8 +225,15 @@ def parse(argv: list[str]) -> argparse.Namespace:
         "--python", default=os.environ.get("FIXTURE_PYTHON") or sys.executable
     )
     args = parser.parse_args(argv)
+    if (ROOT / ".env").exists():  # the server would load it into the fixture
+        parser.error(
+            "the checkout holds a local settings file; the fixture never runs with one"
+        )
     if args.changed:
-        args.spec += changed_specs(args.base)
+        try:
+            args.spec += changed_specs(args.base)
+        except subprocess.CalledProcessError:
+            parser.error(f"cannot compare with {args.base}")
     bad = [s for s in args.spec if not SPEC.fullmatch(s) or not (ROOT / s).is_file()]
     if bad:
         parser.error(f"not an e2e spec: {', '.join(bad)}")
@@ -209,7 +246,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.spec:
         print("No spec selected; nothing to run.")
         return 0
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # runs the finally blocks
+    for name in (signal.SIGTERM, signal.SIGHUP):  # raise, so the finally blocks run
+        signal.signal(name, lambda *_: sys.exit(143))
     failed = [spec for spec in args.spec if run_spec(spec, args) != 0]
     for spec in failed:
         print(f"FAILED {args.project}: {spec}")

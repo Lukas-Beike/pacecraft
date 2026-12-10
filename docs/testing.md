@@ -67,7 +67,9 @@ pins the athlete's day and, in specs built on `e2e/helpers/today.js`, the browse
 clock (any other spec runs on the real day: a pinned fixture day alone makes the
 nutrition, saved-meals and skinfolds specs fail on a clean `develop`); `--seed`
 opts into the demo data.
-The helper starts each fixture itself, prints its PID and stops only that PID.
+The helper starts each fixture itself with a minimal environment (no provider keys
+of the shell), prints its PID, stops only that PID and keeps the traces of a failed
+spec under the temp directory's `native-fixture-results`.
 Stop a fixture you started by hand the same way (`kill <pid>`), never with
 `pkill -f`, which also ends the fixtures of other lanes on the shared host. Locally
 run only the changed or failing specs and compare them with `develop` through the

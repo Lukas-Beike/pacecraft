@@ -4,6 +4,7 @@ import io
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
@@ -20,7 +21,13 @@ def args(*extra):
 
 class NativeFixtureTests(unittest.TestCase):
     def test_fixture_env_is_unseeded_and_ignores_inherited_settings(self):
-        inherited = {"FIXTURE_AUTO_SEED": "1", "E2E_TODAY": "2020-01-01", "KEEP": "x"}
+        inherited = {
+            "FIXTURE_AUTO_SEED": "1",
+            "E2E_TODAY": "2020-01-01",
+            "WAHOO_CLIENT_SECRET": "host-secret",
+            "BACKUP_DIR": "/host/backups",
+            "TZ": "UTC",
+        }
         with mock.patch.dict(os.environ, inherited):
             env = native_fixture.fixture_env(
                 Path("/s/coach-fixture-data"), 1234, False, None
@@ -29,9 +36,13 @@ class NativeFixtureTests(unittest.TestCase):
         self.assertEqual(env["AI_COACH_DISPOSABLE_FIXTURE"], "1")
         self.assertEqual(env["PORT"], "1234")
         self.assertEqual(env["FIXTURE_DATA_DIR"], "/s/coach-fixture-data")
+        self.assertEqual(env["BACKUP_DIR"], "/s/backups")
         self.assertNotIn("FIXTURE_AUTO_SEED", env)
         self.assertNotIn("E2E_TODAY", env)
-        self.assertEqual(env["KEEP"], "x")
+        self.assertEqual(env["TZ"], "UTC")
+        for name in ("WAHOO_CLIENT_SECRET", "BACKUP_DIR"):
+            self.assertNotEqual(browser.get(name), inherited[name])
+        self.assertNotIn("WAHOO_CLIENT_SECRET", env)
         self.assertNotIn("E2E_TODAY", browser)
         self.assertEqual(browser["E2E_BASE_URL"], "http://127.0.0.1:1234")
         self.assertEqual(browser["E2E_AUTH_STATE_PATH"], "/s/state.json")
@@ -79,6 +90,20 @@ class NativeFixtureTests(unittest.TestCase):
                 native_fixture.changed_specs("origin/develop"),
                 ["e2e/offline-errors.spec.js", "e2e/toast.spec.js"],
             )
+
+    def test_a_signal_while_the_fixture_starts_still_stops_it(self):
+        proc = mock.Mock(pid=4242, **{"poll.return_value": None})
+        with (
+            tempfile.TemporaryDirectory() as scratch,
+            mock.patch.object(native_fixture.subprocess, "Popen", return_value=proc),
+            mock.patch.object(
+                native_fixture, "wait_ready", side_effect=SystemExit(143)
+            ),
+            redirect_stdout(io.StringIO()),
+            self.assertRaises(SystemExit),
+        ):
+            native_fixture.start_fixture(args(), Path(scratch), None)
+        proc.terminate.assert_called_once_with()
 
     def test_stop_ends_only_the_process_it_was_given(self):
         running = mock.Mock(**{"poll.return_value": None})
