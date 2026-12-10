@@ -71,7 +71,9 @@ class CheckChangedTests(unittest.TestCase):
         code, out, err = run_main(check_changed, ["--base", "origin/main"], runner)
         self.assertEqual(code, 0)
         steps = [line.split()[1] for line in out.splitlines()]
-        self.assertEqual(steps, ["tests", "compile", "quality", "conflict-markers"])
+        self.assertEqual(
+            steps, ["tests", "catalogue", "compile", "quality", "conflict-markers"]
+        )
         # #3865: each step is named on stderr as it starts, so a long run is not silent.
         self.assertEqual(err.splitlines(), [f"running {step}" for step in steps])
         self.assertTrue(all(line.startswith("ok ") for line in out.splitlines()))
@@ -83,7 +85,22 @@ class CheckChangedTests(unittest.TestCase):
         full = FakeRun()
         run_main(check_changed, ["--full"], full)
         self.assertNotIn("--skip-full-fallback", full.calls[0])
-        self.assertEqual(runner.calls[1][1:3], ["-m", "compileall"])
+        # #4878: the kv catalogue and the field map documents are checked on every run,
+        # whatever the selection picked, and by the --guards bundle too.
+        catalogue = runner.calls[1]
+        self.assertEqual(catalogue[1], "tests/run_tests.py")
+        self.assertEqual(
+            [
+                catalogue[i + 1]
+                for i, word in enumerate(catalogue)
+                if word == "--module"
+            ],
+            list(check_changed.CATALOGUE_MODULES),
+        )
+        self.assertLessEqual(
+            set(check_changed.CATALOGUE_MODULES), set(check_changed.GUARD_MODULES)
+        )
+        self.assertEqual(runner.calls[2][1:3], ["-m", "compileall"])
         # #2832: only the ratchet reads this checkout's node_modules, as the
         # pre-push hook does, so a missing ESLint fails here, not at the push.
         envs = dict(zip(steps, runner.envs, strict=True))
@@ -123,7 +140,7 @@ class CheckChangedTests(unittest.TestCase):
         with mock.patch.object(check_changed.tempfile, "tempdir", logs.name):
             code, out, _ = run_main(check_changed, [], runner)
         self.assertEqual(code, 1)
-        self.assertEqual(len(runner.calls), 4)
+        self.assertEqual(len(runner.calls), 5)
         self.assertIn("FAILED compile", out)
         self.assertIn("ok quality", out)
         self.assertIn("line 29", out)
@@ -278,7 +295,7 @@ class CheckChangedTests(unittest.TestCase):
         runner = FakeRun(missing=(sys.executable, "node"))
         code, out, _ = run_main(check_changed, ["--js"], runner)
         self.assertEqual(code, 2)
-        self.assertEqual(out.count(" is not installed."), 5)
+        self.assertEqual(out.count(" is not installed."), 6)
 
     @staticmethod
     def since_git(changed, calls, ancestor=True, known=True):
@@ -309,7 +326,7 @@ class CheckChangedTests(unittest.TestCase):
         )
         self.assertEqual(code, 0)
         self.assertEqual(runner.calls[0][-3:], ["--changed", "--base", "green1"])
-        self.assertEqual(runner.calls[2][1:], ["tools/quality_baseline.py"])
+        self.assertEqual(runner.calls[3][1:], ["tools/quality_baseline.py"])
         self.assertIn(("merge-base", "--is-ancestor", "green1", "HEAD"), calls)
         # Node tests follow the follow-up diff: no JS in it, none run.
         self.assertIn(("merge-base", "green1", "HEAD"), calls)
@@ -537,7 +554,7 @@ class FormatChangedTests(unittest.TestCase):
                 code, out, _err = run_main(check_changed, ["--fix-format"], runner)
                 self.assertEqual(code, exit_code)
                 self.assertIn(f"FAILED format (0.0s)\n  {error}", out)
-                self.assertEqual(len(runner.calls), 4)
+                self.assertEqual(len(runner.calls), 5)
 
 
 if __name__ == "__main__":
