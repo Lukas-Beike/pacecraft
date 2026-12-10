@@ -10,6 +10,12 @@ Run standard unit tests with temporary in-memory fixtures (mocking external prov
 python -m unittest discover -s tests -v
 python -m compileall -q server.py backend tests
 ```
+`tests/run_tests.py` (and any import of `tests/support.py`) makes a test that opens a
+non-loopback connection or looks up a non-local name fail with `RealNetworkCall`
+(#4877); a refusal in a worker thread fails the server test class. Loopback and Unix
+sockets keep working, and a test mocks the provider call it exercises. Plain
+`python -m unittest discover` guards only the modules that import `tests/support.py`;
+CI and the local gate run through `tests/run_tests.py`.
 
 ## Native Linux host
 Docker validation is CI's (#4539): the PR's `Build CI image and SBOM` job builds

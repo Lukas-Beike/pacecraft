@@ -82,7 +82,15 @@ def iter_tests(suite: unittest.TestSuite):
             yield test
 
 
+def block_network() -> None:
+    """Every run, whatever modules it loads, refuses a real network call (#4877)."""
+    import support
+
+    support.block_real_network()
+
+
 def discover_tests(directory: Path | None = None):
+    block_network()
     loader = unittest.TestLoader()
     loaded = loader.discover(
         str(directory or Path(__file__).resolve().parent), pattern="test_*.py"
@@ -96,6 +104,7 @@ def discover_tests(directory: Path | None = None):
 
 def load_modules(names) -> list:
     """Load only the named test modules, failing like discovery on import errors."""
+    block_network()
     loader = unittest.TestLoader()
     loaded = unittest.TestSuite(
         loader.loadTestsFromName(name) for name in sorted(names)
