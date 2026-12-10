@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from backend.app.context import AppContext
 from backend.db.manager import background_writer
+from backend.errors import AppError
 from backend.sync import scheduler
 from backend.sync.backfill_resume import BackfillChainResumer
 from backend.sync.garmin_service import GARMIN_AUTOMATIC_SYNC_DAYS, GarminSyncService
@@ -114,6 +115,14 @@ def build_sync_schedulers(
             # database steps only, never around a push service call.
             with background_writer():
                 ctx.push_checks.check()
+        # The Intervals.icu nutrition totals (#4867): retry pending days and keep
+        # the freshness mark; a restore in progress skips this tick.
+        try:
+            with ctx.maintenance.operation():
+                ctx.nutrition.intervals_push().retry_pending()
+        except AppError as exc:
+            if exc.reason != "maintenance":
+                raise
 
     def daily_loop() -> scheduler.DailySyncLoop:
         """The unstarted periodic loop and its stop event."""

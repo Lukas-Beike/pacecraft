@@ -664,6 +664,8 @@ class RemoteEntityKind(StrEnum):
     BODY_COMPOSITION = "body_composition"
     # One diary entry mirrored to Garmin Connect's food log as a quick add (#4802).
     NUTRITION_ENTRY = "nutrition_entry"
+    # One diary day's totals in the Intervals.icu wellness record (#4867).
+    NUTRITION_DAY = "nutrition_day"
     # One day's check-in illness logged in Garmin's lifestyle log (#4802).
     LIFESTYLE_ILLNESS = "lifestyle_illness"
     # The planned bedtime's sleep times in Garmin's user settings (#4802).

@@ -276,6 +276,11 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
         r"status|sent|removed|failed|retried|linked_days|pending_days"
         r"|unlinked_uploads"
     ),
+    # The diary days sent to Intervals.icu wellness, counts only, failures by
+    # error class (#4867).
+    "intervals_nutrition_push": re.compile(
+        r"sent|retried|synced_days|pending_days|backfill_done|failed\.[a-z][a-z0-9_]*"
+    ),
     "garmin_summary_keys": re.compile("|".join(SUMMARY_KEY_FIELDS)),
     # The Wahoo profile-weight write, counts only (#3559), and why the last push
     # ended as it did, an enum (#3677).

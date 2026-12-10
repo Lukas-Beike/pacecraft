@@ -6,16 +6,23 @@ import base64
 import hashlib
 import json
 from collections.abc import Callable, Mapping
+from datetime import date
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from backend.errors import AppError
 
 JsonGetter = Callable[[str, dict[str, Any]], Any]
 ErrorFactory = Callable[[str], Exception]
 INTERVALS_API_BASE_URL = "https://intervals.icu/api/v1"
-# Pacecraft sends no training to Intervals.icu (#4866): it only reads.
+# Pacecraft sends no training to Intervals.icu (#4866): it reads, and writes one
+# thing, a day's nutrition totals (#4867).
 TRAINING_WRITES_STOPPED = "Pacecraft sendet kein Training an Intervals.icu."
+# The only fields of the one allowed write: kcal consumed, carbohydrates,
+# protein and total fat of a day's wellness record (Intervals.icu API docs).
+NUTRITION_WELLNESS_FIELDS = frozenset(
+    {"kcalConsumed", "carbohydrates", "protein", "fatTotal"}
+)
 
 
 class IntervalsApiClient:
@@ -67,8 +74,31 @@ class IntervalsApiClient:
             cancel_event=cancel_event,
         )
 
-    # Every non-GET request is refused before it leaves (#4866): whatever it
-    # names, Pacecraft sends no training to Intervals.icu.
+    def put_nutrition_totals(
+        self, athlete_id: str, day: str, fields: Mapping[str, Any]
+    ) -> Any:
+        """The one write (#4867): PUT the day's nutrition totals to its wellness
+        record. Only the four nutrition fields of an ISO day, nothing else."""
+        if set(fields) != NUTRITION_WELLNESS_FIELDS or not all(
+            isinstance(value, int | float) and not isinstance(value, bool)
+            for value in fields.values()
+        ):
+            raise _training_writes_stopped()
+        try:
+            day = date.fromisoformat(day).isoformat()
+        except ValueError:
+            raise _training_writes_stopped() from None
+        path = f"/athlete/{quote(athlete_id, safe='')}/wellness/{day}"
+        return self._request(
+            "PUT",
+            self._url(path, None),
+            {"id": day, **fields},
+            self._headers,
+            service="intervals",
+        )
+
+    # Every other non-GET request is refused before it leaves (#4866): whatever
+    # it names, Pacecraft sends no training to Intervals.icu.
     def post(self, *_args: Any, **_kwargs: Any) -> Any:
         raise _training_writes_stopped()
 

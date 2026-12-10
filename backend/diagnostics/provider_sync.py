@@ -6,6 +6,7 @@ import re
 from typing import Any, Final
 
 from backend.canonical.vocabulary import GARMIN_ID, INTERVALS_ID, WAHOO_ID
+from backend.sync.intervals_nutrition_push import last_ok_at
 from backend.sync.jobs import last_completed_jobs
 
 _INPUT_PROVIDERS: Final = (GARMIN_ID, WAHOO_ID)
@@ -44,9 +45,10 @@ def summarize_provider_sync(db: Any) -> dict[str, dict[str, str | None]]:
     """Report timestamps only, never provider text.
 
     ``last_sync_at`` is the last successful refresh of Garmin and Wahoo. For
-    Intervals.icu, which is an output target and is never read, it is the last
-    completed push job of any type. ``last_plan_sync_at`` is the last completed
-    ``plan_push`` job of each provider.
+    Intervals.icu it is the last time the nutrition-totals push had no pending
+    day (#4867), so a day without diary changes stays fresh and a stuck day
+    does not. ``last_plan_sync_at`` is the last completed ``plan_push`` job of
+    each provider.
     """
     refreshes = {
         row["provider"]: row["finished_at"]
@@ -66,7 +68,7 @@ def summarize_provider_sync(db: Any) -> dict[str, dict[str, str | None]]:
             "last_sync_at": (
                 refreshes.get(provider)
                 if provider in _INPUT_PROVIDERS
-                else max(jobs.values(), default=None)
+                else last_ok_at(db)
             ),
             "last_plan_sync_at": jobs.get(_PLAN_PUSH),
         }
