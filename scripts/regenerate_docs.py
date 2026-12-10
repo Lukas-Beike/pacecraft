@@ -41,6 +41,15 @@ GENERATORS = (
         ("docs/kv-catalogue.md",),
     ),
     (
+        [
+            sys.executable,
+            "tests/test_server_database.py",
+            "--write",
+            "ServerDatabaseTests.test_bootstrap_contract_is_current",
+        ],
+        ("docs/bootstrap-contract.md",),
+    ),
+    (
         ["node", "tests/navigation-state.test.cjs", "--write"],
         ("docs/view-catalogue.md",),
     ),
