@@ -8,9 +8,9 @@ client model's interpretation.
 `tests/test_coach_tool_coverage.py` scripts the tool calls an MCP client makes
 and runs them against disposable athlete state. Successful scenarios run the real
 scope check, request validator, write gate, dispatcher, local persistence and
-receipt logic. Provider network access is blocked; provider refresh/illness-sync
-results are simulated, and queued jobs are inspected without starting a provider
-worker. No live account or previous installation is used.
+receipt logic. Provider network access is blocked; provider refresh results are
+simulated, and queued jobs are inspected without starting a provider worker. No
+live account or previous installation is used.
 
 ## Enforced coverage matrix
 
@@ -18,9 +18,8 @@ The `covers` decorator checks that every declared case actually produced a
 successful tool result during that test. A catalog test compares the matrix to
 the MCP scopes (`tool_specs.MCP_SCOPES`), so a newly offered tool needs an
 executable success case. Multi-action tools also have explicitly required
-variants; a variant the MCP authority denies (the archive of a unit, a hard
-delete, a replace, a sweep sync, a full resync) has a denial test instead of a
-success case. Each scenario checks returned data, durable state or the provider
+variants; a variant the MCP authority denies (a product action other than
+favourite, a full resync) has a denial test instead of a success case. Each scenario checks returned data, durable state or the provider
 boundary, not just the success flag.
 
 All test names below refer to `tests/test_coach_tool_coverage.py`. The table is
@@ -54,35 +53,13 @@ generated from the `covers` declarations; regenerate it with
 | `update_profile` | `success` | `test_permanent_profile_acceptance_reads_and_preserves_existing_facts` |
 <!-- END GENERATED TOOL TABLE -->
 
-`get_activity_details` returns a recognised route as `route` with `label`,
-`repeat_index`, `repeat_count`, `route_id` and `history`. `history` lists the
-session's own visit and up to five visits of its sport before it, newest first. Each visit has
-`activity_id`, `date`, `sport`, `moving_duration_s`, `distance_m`, `avg_hr`,
-`avg_speed_mps` and the activity weather's `temperature_c`. A missing value is
-null, and a ride with power has no speeds. The block never holds a coordinate or
-cell. `test_the_route_history_is_this_visit_and_the_five_before_it` and
-`test_a_ride_reaches_the_coach_in_the_athletes_signal_order` in
-`tests/test_coach_activity_read_tools.py` cover it (#3763).
+## Failure coverage
 
-## Failure and conversation coverage
-
-- **Every write tool carrying `_request`:** `test_every_mutating_tool_rejects_missing_user_authorization_without_effect` drives the real chat loop with missing provenance and compares all affected athlete tables before/after. Clarification and cancellation have their distinct dialogue-only contracts.
-- **Invalid values, missing references, atomic rejection:** `test_invalid_arguments_and_missing_objects_do_not_partially_write` covers the tool-specific cases, including a template batch whose first valid item must roll back when a later item fails. Parameterless operations use authorization checks rather than invented invalid-field cases.
-- **Wrong scope, stale profile fields, hashes and revisions:** the existing `test_coach_dialogue.py` regressions remain active, including `test_different_target_id_cannot_escape_action_scope`, `test_profile_patch_conflict_is_atomic_and_can_be_repaired`, `test_selected_sync_validates_hash_before_changing_state`, `test_failed_local_step_blocks_following_all_pending_push` and `test_stale_hash_rolls_back_whole_patch`.
-- **Plan correction and explicit follow-up sync:** `test_friday_correction_retry_and_sync_keep_sunday_unchanged` replaces Friday strength with an easy run, rejects an obsolete revision, rereads current state, applies once despite repeated calls/replayed turns, preserves Sunday, and queues only the selected unit on a later sync request.
-- **Short follow-up:** `test_short_answer_completes_persisted_clarification_after_an_intervening_read` resolves "Die zweite." against a saved clarification and preserves the unselected unit.
-- **Permanent facts:** `test_permanent_profile_acceptance_reads_and_preserves_existing_facts` accepts a visible proposal, reads the profile and appends information without losing existing fields or queuing remote writes.
-- **Advice, negation and cancellation:** scripted advice/negation leaves athlete state unchanged; cancellation clears only the pending request. Assistant/nonexistent message IDs cannot supply user provenance.
-- **Adaptive approval:** self-approval in the preview-generating turn is rejected; a later acceptance applies local changes, while illness sync additionally requires explicit Intervals authorization. A stale preview preserves an intervening workout edit.
-- **Read-only previews:** undo returns a bound preview without applying it (`test_undo_is_a_bound_preview_until_explicit_confirmation`). Existing API tests cover the separate explicit confirmation/execution paths.
-
-## Defect found by the new conversation scenario
-
-Changing a planned unit's sport updated only its `type` projection. Normalization
-then restored the unchanged canonical `sport`, so a requested run could remain
-strength training despite a successful receipt. The update now changes canonical
-`sport`; normalization derives the matching provider `type`. Tests cover both
-exposed input fields, preserve unit identity, and keep the change local.
+- **Every write tool carrying `_request`:** `test_every_mutating_tool_rejects_a_call_without_a_request_and_has_no_effect` compares the affected athlete tables before and after a call without provenance.
+- **Invalid values, missing references, atomic rejection:** `test_invalid_arguments_and_missing_objects_do_not_partially_write` covers the tool-specific cases, including a template batch whose first valid item rolls back when a later item fails.
+- **Permanent facts:** `test_permanent_profile_acceptance_reads_and_preserves_existing_facts` reads the profile and appends information without losing existing fields.
+- **Undo:** `test_a_credential_undoes_its_own_change_after_a_bound_preview` returns a bound preview first and applies only the confirmed one.
+- **No remote training writes:** `test_no_coach_tool_sends_nutrition_to_intervals` and `test_the_tools_of_the_removed_chat_are_gone` keep the removed tools and Intervals.icu writes out of the surface (#4866).
 
 ## What this does not prove
 
@@ -106,8 +83,8 @@ python -m compileall -q server.py backend tests
 ```
 
 The repository's standard discovery and CI sharding include the module. The
-shared `DialogueHarness` (`tests/test_coach_dialogue.py`) is not a `TestCase`, so
-reusing it does not duplicate the dialogue tests.
+shared `DialogueHarness` (`tests/dialogue_harness.py`) is not a `TestCase`, so
+reusing it does not duplicate tests.
 
 ## Validation results
 

@@ -18,9 +18,8 @@ of its own modules.
 The training methods (M1 to M10, M14 to M16) left with the training (#4866).
 
 Method ids, versions, statuses and limits of the offered methods are
-registered in `openspec/specs/performance-and-readiness/spec.md`;
-`tests/test_performance_coach_ui_parity.py` checks that Coach and UI show the
-same value, status and scope (gate G5, #1433). No observation phase has run;
+registered in `openspec/specs/performance-and-readiness/spec.md`. No
+observation phase has run;
 one needs the athlete's consent with scope and duration fixed in advance.
 
 ## Three separate proofs
