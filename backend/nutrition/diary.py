@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -67,6 +67,12 @@ def _canonical_meal_changes(changes: dict[str, Any]) -> dict[str, Any]:
     return canonical
 
 
+def _with_remote(value: dict[str, Any], remote: str | None) -> dict[str, Any]:
+    """A save's answer with its Intervals.icu totals state (``remote_intervals``),
+    the receipt line of #4867; unchanged without one."""
+    return value if remote is None else {**value, "remote_intervals": remote}
+
+
 def _merged_entry(existing: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
     """The stored entry with ``changes``; leaving a session slot clears its session."""
     merged = {**existing, **changes}
@@ -122,7 +128,11 @@ class NutritionDiaryService:
         meal_library: NutritionMealLibraryService,
         observation_reader: Callable[[], ObservationReader],
         own_day_totals: OwnDayTotals | None = None,
+        on_change: Callable[[Any, Iterable[str]], str | None] | None = None,
     ) -> None:
+        # Told the changed days inside the entry's transaction, also an undone
+        # one: the Intervals.icu nutrition totals (#4867). Returns the receipt state.
+        self._on_change = on_change
         self._database_manager = database_manager
         self._nutrition_repository = nutrition_repository
         self._utc_now = utc_now
@@ -603,16 +613,18 @@ class NutritionDiaryService:
         clean_id = str(entry_id or "").strip()
         if not clean_id:
             raise AppError(400, INVALID_ENTRY_ID)
+        remote = None
         with self._database_manager.unit_of_work() as db:
             existing = self._nutrition_repository.get(db, clean_id)
             deleted = bool(existing) and self._nutrition_repository.delete(db, clean_id)
-            if deleted:
+            if deleted and existing:
                 change_history.record_change(
                     db, ENTITY_TYPE, clean_id, "delete", existing, None
                 )
+                remote = self._changed(db, existing["meal_date"])
         if not deleted:
             raise AppError(404, ENTRY_NOT_FOUND)
-        return {"status": "ok", "deleted_id": clean_id}
+        return _with_remote({"status": "ok", "deleted_id": clean_id}, remote)
 
     @staticmethod
     def _without_session(entry: dict[str, Any]) -> dict[str, Any]:
@@ -625,7 +637,7 @@ class NutritionDiaryService:
         change_history.record_change(
             db, ENTITY_TYPE, str(created["id"]), "create", None, created
         )
-        return created
+        return _with_remote(created, self._changed(db, created["meal_date"]))
 
     def _update(
         self,
@@ -639,8 +651,18 @@ class NutritionDiaryService:
             change_history.record_change(
                 db, ENTITY_TYPE, str(existing["id"]), "update", existing, updated
             )
-            return updated
+            return _with_remote(
+                updated,
+                self._changed(db, existing["meal_date"], updated["meal_date"]),
+            )
         return updated
+
+    def _changed(self, db: Any, *days: Any) -> str | None:
+        """Mark the days of one entry change for the Intervals.icu totals; the
+        receipt state, None when they are not sent."""
+        if self._on_change is None:
+            return None
+        return self._on_change(db, [str(day) for day in days if day])
 
     def current(
         self, db: Any, entity_id: str
@@ -658,6 +680,9 @@ class NutritionDiaryService:
     ) -> dict[str, Any] | None:
         """Put one entry back as recorded; the day is marked for sync again, and
         a restored entry has no activity link (#4866)."""
+        self._changed(
+            db, (current or {}).get("meal_date"), (target or {}).get("meal_date")
+        )
         if target is None:
             self._nutrition_repository.delete(db, entity_id)
             return None

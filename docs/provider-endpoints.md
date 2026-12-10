@@ -23,10 +23,11 @@ The normative table of every outbound provider call. A change that adds, removes
 
 ## Intervals.icu
 
-Intervals.icu is a read-only calendar for the energy model (athlete decisions F2 and F4, #4866). The app never reads activities or wellness history from it and never writes to it: `providers/intervals_client.py:IntervalsClient` refuses every non-GET request with 409 `training_writes_stopped` before it leaves the process (`tests/test_intervals_client.py:test_no_write_path_reaches_intervals`). Its only calls are:
+Intervals.icu is a read-only calendar for the energy model (athlete decisions F2 and F4, #4866) and receives one write, a diary day's nutrition totals (athlete decision 2026-12-09, #4867). The app never reads activities or wellness history from it. `providers/intervals_client.py:IntervalsClient` refuses every other non-GET request with 409 `training_writes_stopped` before it leaves the process (`tests/test_intervals_client.py:test_no_write_path_reaches_intervals`, `test_the_only_intervals_write_is_one_days_nutrition_totals`). Its only calls are:
 
 - the calendar events of today to today plus 8 days (row I1), read by the energy model's background refresh;
-- the explicit connection check (row I2).
+- the explicit connection check (row I2);
+- the day's nutrition totals (row I3).
 
 Base `https://intervals.icu/api/v1`, Basic auth user `API_KEY`, paths with `{id}` = `INTERVALS_ATHLETE_ID`. The mapping of events (WORKOUT to a planned unit, RACE_A, RACE_B and RACE_C to competition days, every other event ignored, only the name kept as plain text) is `providers/intervals_calendar.py:map_events`.
 
@@ -34,6 +35,7 @@ Base `https://intervals.icu/api/v1`, Basic auth user `API_KEY`, paths with `{id}
 | --- | --- | --- | --- | --- | --- |
 | I1 | `GET /athlete/{id}/events?oldest&newest` (paged, 500 per page, at most 100 pages) | read | Planned workouts and RACE A/B/C entries of the window today to today plus 8 days; one background refresh when the kept copy is 15 minutes old or older than the last Garmin refresh, a failure keeps the last good copy as stale | `list_events_window` <- `nutrition/training_calendar.py:IntervalsCalendar` | shared |
 | I2 | `GET /athlete/{id}` | check | Explicit connection check; the answer is discarded | `providers/connection_check_probes.py:_intervals_check` <- `ProviderConnectionChecks.check` | a 404 is 400 `configuration_invalid` (misconfigured); else shared |
+| I3 | `PUT /athlete/{id}/wellness/{date}` with `{id, kcalConsumed, carbohydrates, protein, fatTotal}` only | write | The diary day's kcal consumed and carbohydrates, protein and fat in grams; replaces the day's four values, so a resend is harmless, and an emptied day is written as zeros. Marked pending inside the diary change, sent after its commit; the five-minute housekeeping retries pending days (5 per tick) and, once, backfills the last 7 days with entries. No meal and no other wellness field; nothing is sent without API key and athlete id | `put_nutrition_totals` <- `sync/intervals_nutrition_push.py:IntervalsNutritionPush` | shared; a failure keeps the day pending and counts by error class |
 
 ## Garmin Personal API
 

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from typing import Any
 
 from backend.db import snapshot_rows as rows_store
@@ -110,8 +111,15 @@ def changed_rows(before: Rows, after: Rows) -> dict[str, dict[str, Any]]:
 class McpSnapshotStore:
     """Keep and restore the undo snapshots of MCP bulk calls."""
 
-    def __init__(self, key_values: KeyValueRepository) -> None:
+    def __init__(
+        self,
+        key_values: KeyValueRepository,
+        meal_days_changed: Callable[[Any, set[str]], object] | None = None,
+    ) -> None:
         self._key_values = key_values
+        # Told the diary days a restore changed, inside its transaction: the
+        # Intervals.icu nutrition totals follow an undone meal delete (#4867).
+        self._meal_days_changed = meal_days_changed
 
     def _calls(self, db: Any, key: str) -> list[Any]:
         try:
@@ -214,6 +222,16 @@ class McpSnapshotStore:
             )
         for table, row_id, item in rows:
             rows_store.restore_snapshot_row(db, table, row_id, item["before"])
+        if self._meal_days_changed is not None:
+            days = {
+                str(row["meal_date"])
+                for table, row_id, item in rows
+                if table == "nutrition_logs"
+                for row in (current.get(table, {}).get(row_id), item["before"])
+                if row
+            }
+            if days:
+                self._meal_days_changed(db, days)
 
 
 def turn_snapshots(steps: list[Any]) -> list[Any]:
