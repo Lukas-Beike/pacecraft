@@ -14,7 +14,7 @@ async function toastContrast(page) {
   });
 }
 
-test("@responsive error toasts are readable, dismissible and stay above the bottom navigation", async ({ page }) => {
+test("@responsive error toasts are readable, dismissible and stay inside the screen", async ({ page }) => {
   await page.goto("/#nutrition/diary");
   await expect(page.locator("#appShell")).toBeVisible();
   await expect.poll(() => page.evaluate(() => !state.loadPromise)).toBe(true);
@@ -33,13 +33,9 @@ test("@responsive error toasts are readable, dismissible and stay above the bott
     expect(await toastContrast(page), `${theme} error toast contrast`).toBeGreaterThanOrEqual(4.5);
   }
 
-  // Under 1100 px the floating bar sits at the bottom edge; the toast stays above it.
-  const bar = page.locator(".bottom-nav");
-  if (await bar.isVisible()) {
-    const toastBox = await toastNode.boundingBox();
-    const barBox = await bar.boundingBox();
-    expect(toastBox.y + toastBox.height).toBeLessThanOrEqual(barBox.y + 1);
-  }
+  // No bar sits at the bottom edge any more; the toast stays inside the screen there.
+  const toastBox = await toastNode.boundingBox();
+  expect(toastBox.y + toastBox.height).toBeLessThanOrEqual(page.viewportSize().height);
 
   // The geometry checks can outlast the 8 s error lifetime on a slow runner, so dismiss a freshly shown toast.
   await page.evaluate(() => toast("Testfehler", true));

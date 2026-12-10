@@ -502,7 +502,7 @@ The app SHALL contain no model provider client, model selection or chat. Coachin
 
 #### Scenario: No in-app Coach
 - **WHEN** the athlete opens the app
-- **THEN** it opens on Ernährung (Tagebuch), the bottom navigation has Ernährung and Mehr, no screen offers a chat, a model choice, an API key field or a "Mit Coach besprechen" button, and `/api/chat/*` and `/api/coach/*` answer 404
+- **THEN** it opens on Ernährung (Tagebuch), the Ernährung header has a Mehr button that opens the Mehr menu, no screen offers a chat, a model choice, an API key field or a "Mit Coach besprechen" button, and `/api/chat/*` and `/api/coach/*` answer 404
 
 #### Scenario: Parity is checked
 - **WHEN** a tool spec with an MCP scope is added or changed

@@ -596,12 +596,6 @@
     },
     {
       "tool": "eslint",
-      "path": "tests/navigation-state.test.cjs",
-      "code": "sonarjs/no-nested-template-literals",
-      "message_sha256": "97c9d913a81eae95a369b395aaae2aff303a4cfa89fdcd11cee7d0ee40a3bcaa"
-    },
-    {
-      "tool": "eslint",
       "path": "tests/provider_coupling.py",
       "code": "sonarjs/regex-complexity",
       "message_sha256": "3bb8b51af075215f9c6bdb77cafd65a863428eb850401e88c31e65ae82dbe360"

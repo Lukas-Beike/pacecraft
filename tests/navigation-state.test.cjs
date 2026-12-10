@@ -20,26 +20,17 @@ function element(dataset = {}) {
   };
 }
 
-// State and navigation run in one context, with a small page of four nav items and their panels.
+// State and navigation run in one context, with a small page of panels.
 function router({ hash = "" } = {}) {
   const panels = new Map(["nutritionPanel", "settingsPanel", "profilePanel"].map((id) => [id, element()]));
-  const items = new Map([["nutrition", "nutritionPanel"], ["more", "settingsPanel"]]
-    .map(([route, panel]) => [route, element({ route, panel })]));
   const listeners = [];
   const history = [];
   const location = { hash };
   const document = {
-    querySelectorAll(selector) {
-      if (selector === ".nav-item, .panel") return [...items.values(), ...panels.values()];
-      if (selector === ".nav-item") return [...items.values()];
-      const route = /data-route="([^"]+)"/.exec(selector)?.[1];
-      return items.has(route) ? [items.get(route)] : [];
-    },
+    querySelectorAll: (selector) => (selector === ".panel" ? [...panels.values()] : []),
     querySelector(selector) {
-      const route = /data-route="([^"]+)"/.exec(selector)?.[1];
-      if (route) return items.get(route) || null;
       if (selector === "#appShell") return { hidden: false };
-      if (selector === ".nav-item.active") return [...items.values()].find((item) => item.classes.has("active")) || null;
+      if (selector === ".panel.active") return [...panels.values()].find((panel) => panel.classes.has("active")) || null;
       return panels.get(selector.slice(1)) || null;
     },
   };
@@ -60,7 +51,7 @@ function router({ hash = "" } = {}) {
     restoreRouteScroll: () => {},
     ensureRouteData: (route) => calls.push(["data", route]),
   };
-  return { context, panels, items, listeners, history, location, handlers, calls };
+  return { context, panels, listeners, history, location, handlers, calls };
 }
 
 test("the app state starts with its defaults", () => {
@@ -79,10 +70,9 @@ test("the route is set through the state owner", () => {
 
 test("the routes name their panels and the segments the views offer", () => {
   const { context } = router();
-  const { routes, moreSegments, linkRoutes, defaultRoute } = context.AppNavigation;
+  const { routes, moreSegments, defaultRoute } = context.AppNavigation;
   assert.ok(Object.isFrozen(context.AppNavigation));
   assert.deepEqual(plain(moreSegments), ["profile", "connections", "app", "operations"]);
-  assert.deepEqual(plain(Object.keys(linkRoutes)), ["nutrition", "more"]);
   assert.equal(defaultRoute, "nutrition/diary");
   assert.equal(routes.coach, undefined);
   assert.equal(routes.plan, undefined);
@@ -137,15 +127,13 @@ test("the router needs every handler before it navigates and listens to the hash
   assert.equal(listeners[0][1], context.AppRouter.syncFromHash);
 });
 
-test("navigating shows the panel and its nav item, records the history and focuses the panel", async () => {
-  const { context, handlers, panels, items, history, calls } = router();
+test("navigating shows the panel, records the history and focuses the panel", async () => {
+  const { context, handlers, panels, history, calls } = router();
   context.AppRouter.configure(handlers);
   assert.equal(await context.AppRouter.navigate("nutrition/week", { historyMode: "push" }), true);
   assert.equal(context.AppState.state.route, "nutrition/week");
   assert.equal(panels.get("nutritionPanel").classes.has("active"), true);
   assert.equal(panels.get("settingsPanel").classes.has("active"), false);
-  assert.equal(items.get("nutrition").attributes["aria-current"], "page");
-  assert.equal(items.get("more").attributes["aria-current"], undefined);
   assert.deepEqual(plain(history), [["push", { route: "nutrition/week" }, "", "#nutrition/week"]]);
   assert.deepEqual(plain(calls), [["render", "nutrition", "nutrition/week"], ["data", "nutrition/week"]]);
   assert.equal(panels.get("nutritionPanel").attributes.tabindex, "-1");
@@ -288,15 +276,15 @@ const BEGIN = (name) => `<!-- BEGIN GENERATED ${name} -->\n`;
 const END = (name) => `<!-- END GENERATED ${name} -->\n`;
 
 function viewCatalogue() {
-  const { routes, views, linkRoutes, defaultRoute, moreSegments } = loadPublicScript("navigation.js").AppNavigation;
+  const { routes, views, defaultRoute, moreSegments } = loadPublicScript("navigation.js").AppNavigation;
   const { ROUTE_ALIASES } = extractFunctions("navigation.js", ["ROUTE_ALIASES"]);
   const list = (items, code) => items.map((item) => (code ? `\`${item}\`` : item)).join(", ");
   const lines = [
-    `Default route: \`#${defaultRoute}\`. Navigation items: ${Object.values(linkRoutes).map((route) => `\`#${route}\``).join(", ")}.`,
+    `Default route: \`#${defaultRoute}\`.`,
     "",
-    "| Route | Panel | Navigation item | Loads | Actions | States |",
-    "| --- | --- | --- | --- | --- | --- |",
-    ...Object.keys(routes).sort().map((route) => `| \`#${route}\` | \`${routes[route]}\` | \`${linkRoutes[route.split("/")[0]] || route.split("/")[0]}\` | ${list(views[route].loads, true)} | ${list(views[route].actions)} | ${list(views[route].states)} |`),
+    "| Route | Panel | Loads | Actions | States |",
+    "| --- | --- | --- | --- | --- |",
+    ...Object.keys(routes).sort().map((route) => `| \`#${route}\` | \`${routes[route]}\` | ${list(views[route].loads, true)} | ${list(views[route].actions)} | ${list(views[route].states)} |`),
     "",
     `Mehr segments: ${moreSegments.map((segment) => `\`${segment}\``).join(", ")}.`,
     "",

@@ -21,28 +21,41 @@ $("#confirmationDialogCancel")?.addEventListener("click", () => {
 });
 confirmationDialog?.addEventListener("close", () => settleConfirmation(false));
 
-document.querySelectorAll(".nav-item").forEach((link) => link.addEventListener("click", (event) => {
+// The Mehr menu (#4881): a sheet over the Ernährung views. A row closes it first (a modal dialog makes the
+// page inert, so the router could not move the focus), then opens its section through the hash routes.
+const moreMenuDialog = $("#moreMenuDialog");
+$("#moreMenuButton").addEventListener("click", () => showAccessibleDialog(moreMenuDialog));
+// A tap on the scrim is a click on the dialog itself; the content sits in .sheet-body.
+moreMenuDialog.addEventListener("click", (event) => { if (event.target === moreMenuDialog) moreMenuDialog.close(); });
+moreMenuDialog.querySelectorAll("a[data-more-menu-link]").forEach((link) => link.addEventListener("click", (event) => {
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  const linkedRoute = String(link.getAttribute("href") || "").replace(/^#/, "").trim();
-  void AppRouter.navigate(linkedRoute || link.dataset.route, { historyMode: "push" });
+  moreMenuDialog.close();
+  // Return the focus now, so the later close event does not take it from the panel the router focuses.
+  restoreDialogFocus(moreMenuDialog);
+  void AppRouter.navigate(`more/${link.dataset.moreMenuLink}`, { historyMode: "push" });
 }));
+$("#moreBackLink").addEventListener("click", (event) => {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  void AppRouter.navigate("nutrition/diary", { historyMode: "push" });
+});
 // The skip link must not reach the hash router: it moves the focus to the content.
 document.querySelector(".skip-link")?.addEventListener("click", (event) => {
   event.preventDefault();
   document.querySelector("#main")?.focus();
 });
 
-// Alt+1 and Alt+2 open the main views in navigation order (#2812): never while typing or behind a dialog or menu;
-// Ctrl+Alt (AltGr) types characters, so it is left alone.
+// Alt+1 opens Ernährung and Alt+2 the Mehr menu, from every view (#2812, #4881): never while typing or behind
+// a dialog or menu; Ctrl+Alt (AltGr) types characters, so it is left alone.
 document.addEventListener("keydown", (event) => {
   const position = /^Digit([1-2])$/.exec(event.code)?.[1];
   if (!position || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return;
   if (event.target?.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open], [role='menu']:popover-open")) return;
-  const link = document.querySelectorAll(".desktop-nav .nav-item")[Number(position) - 1];
-  if (!link) return;
+  if (document.querySelector("#appShell")?.hidden) return;
   event.preventDefault();
-  link.click();
+  if (position === "1") void AppRouter.navigate("nutrition/diary", { historyMode: "push" });
+  else showAccessibleDialog(moreMenuDialog);
 });
 document.querySelectorAll("[data-more-segment]").forEach((link) => link.addEventListener("click", (event) => {
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
