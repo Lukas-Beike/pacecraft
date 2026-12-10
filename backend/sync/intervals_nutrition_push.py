@@ -317,43 +317,47 @@ class IntervalsNutritionPush:
         """Once per connection: the days of the last days with entries or a link
         (a day emptied meanwhile) go out as pending; a day that already matches
         sends nothing."""
-        today = self._now().date()
-        first = (today - timedelta(days=BACKFILL_DAYS - 1)).isoformat()
         with self._database().reader() as db:
             if self._key_values.get(db, BACKFILL_KEY):
                 return
         with self._database().unit_of_work() as db:
-            days = {
-                str(entry["meal_date"])
-                for entry in self._entries.list_by_range(db, first, today.isoformat())
-            } | {
-                link.local_id
-                for link in self._links.list_for_provider(db, INTERVALS, KIND)
-                if link.local_id >= first
-            }
-            for day in sorted(days):
+            for day in sorted(self._recent_days(db)):
                 self._mark_pending(db, day)
-            self._key_values.set(db, BACKFILL_KEY, today.isoformat())
+            self._key_values.set(db, BACKFILL_KEY, self._now().date().isoformat())
 
-    def resend_after_restore(self) -> None:
-        """A restored backup brings older links whose baselines no longer say
-        what Intervals.icu holds: mark the last days with entries or a link
-        pending against a baseline nothing matches, so the tick resends them.
-        Never raises: the restore is complete."""
+    def _recent_days(self, db: Any) -> set[str]:
+        """The last ``BACKFILL_DAYS`` days with entries or a link."""
+        today = self._now().date()
+        first = (today - timedelta(days=BACKFILL_DAYS - 1)).isoformat()
+        return {
+            str(entry["meal_date"])
+            for entry in self._entries.list_by_range(db, first, today.isoformat())
+        } | {
+            link.local_id
+            for link in self._links.list_for_provider(db, INTERVALS, KIND)
+            if link.local_id >= first
+        }
+
+    def days_before_restore(self) -> list[str]:
+        """The live database's recent days, read before a restore replaces it: a
+        day only the replaced diary holds still needs its totals corrected."""
         try:
-            today = self._now().date()
-            first = (today - timedelta(days=BACKFILL_DAYS - 1)).isoformat()
+            with self._database().reader() as db:
+                return sorted(self._recent_days(db))
+        except Exception:  # noqa: BLE001 - never stops a restore
+            return []
+
+    def resend_after_restore(self, replaced_days: Iterable[str] = ()) -> None:
+        """A restored backup brings older links whose baselines no longer say
+        what Intervals.icu holds: mark its recent days and the replaced diary's
+        (``days_before_restore``) pending against a baseline nothing matches, so
+        the tick resends them. Never raises: the restore is complete."""
+        try:
+            if not self._configured():
+                return  # the backfill of a later connection covers them
             with self._database().unit_of_work() as db:
-                links = {
-                    link.local_id: link
-                    for link in self._links.list_for_provider(db, INTERVALS, KIND)
-                    if link.local_id >= first
-                }
-                entries = self._entries.list_by_range(db, first, today.isoformat())
-                for day in sorted(
-                    {str(row["meal_date"]) for row in entries} | set(links)
-                ):
-                    link = links.get(day)
+                for day in sorted(self._recent_days(db) | set(replaced_days)):
+                    link = self._links.get(db, KIND, day, INTERVALS)
                     self._links.upsert(
                         db,
                         RemoteLink(

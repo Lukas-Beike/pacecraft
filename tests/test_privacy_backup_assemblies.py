@@ -202,9 +202,15 @@ class BackupBuilderTests(unittest.TestCase):
         self.assertIs(dependencies.refresh_credentials, ctx.refresh_config)
         self.assertIs(dependencies.redact, ctx.redactor.redact_text)
         ctx.nutrition.intervals_push.assert_not_called()
-        assert dependencies.resend_nutrition is not None
-        dependencies.resend_nutrition()
-        ctx.nutrition.intervals_push.return_value.resend_after_restore.assert_called_once_with()
+        assert dependencies.nutrition_resend is not None
+        push = ctx.nutrition.intervals_push.return_value
+        resend = dependencies.nutrition_resend()
+        push.days_before_restore.assert_called_once_with()
+        push.resend_after_restore.assert_not_called()
+        resend()
+        push.resend_after_restore.assert_called_once_with(
+            push.days_before_restore.return_value
+        )
 
     def test_restore_validation_gets_the_cipher_schema_and_startup_invariants(
         self,

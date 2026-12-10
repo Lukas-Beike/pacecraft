@@ -482,6 +482,6 @@ The system SHALL refuse every non-GET request to Intervals.icu before it leaves 
 
 #### Scenario: A completed restore
 - **WHEN** a database restore has completed
-- **THEN** the last 7 days with entries or a link are marked pending against a baseline no totals match, so the next housekeeping pass writes the restored diary's totals (zeros for a day the restored diary no longer holds), and no other endpoint or field is written (#4876).
+- **THEN** the last 7 days with entries or a link, in the replaced and in the restored diary, are marked pending against a baseline no totals match (nothing is marked without an API key and athlete id), so the next housekeeping pass writes the restored diary's totals (zeros for a day it no longer holds), and no other endpoint or field is written (#4876).
 
 Evidence: `backend/providers/intervals.py:IntervalsApiClient.put_nutrition_totals`; `backend/sync/intervals_nutrition_push.py:IntervalsNutritionPush`; `backend/sync/intervals_nutrition_push.py:IntervalsNutritionPush.resend_after_restore`; `tests/test_intervals_client.py:test_no_write_path_reaches_intervals`; `tests/test_intervals_client.py:test_the_only_intervals_write_is_one_days_nutrition_totals`; `tests/test_intervals_nutrition_push.py`.

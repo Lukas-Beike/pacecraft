@@ -331,6 +331,32 @@ class IntervalsNutritionPushTests(unittest.TestCase):
         self.push.retry_pending()
         self.assertEqual([], self.client.puts)
 
+    def test_a_restore_also_corrects_a_day_only_the_replaced_diary_held(self):
+        self.diary.log_meal(meal(DAY))
+        self.diary.log_meal(meal(OTHER, kcal=300))
+        replaced = self.push.days_before_restore()
+        self.assertEqual([OTHER, DAY], replaced)
+        # The restored backup never knew today: no entry, no link.
+        with self.manager.unit_of_work() as db:
+            db.execute("DELETE FROM nutrition_logs WHERE meal_date = ?", (DAY,))
+            RemoteLinkRepository().delete(db, KIND, DAY, INTERVALS)
+        self.client.puts.clear()
+
+        self.push.resend_after_restore(replaced)
+        self.push.retry_pending()
+
+        self.assertEqual(
+            {DAY: 0, OTHER: 300},
+            {day: fields["kcalConsumed"] for day, fields in self.client.puts},
+        )
+
+    def test_a_restore_marks_nothing_without_an_intervals_connection(self):
+        self.diary.log_meal(meal())
+        self.configured = False
+        self.push.resend_after_restore([DAY, OTHER])
+        self.assertIsNone(self.link(OTHER))
+        self.assertIs(RemoteLinkState.SYNCED, self.link().sync_state)
+
     def test_the_counts_hold_numbers_only(self):
         self.diary.log_meal(meal())
         stored = self.read(
