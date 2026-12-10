@@ -7,7 +7,7 @@
 // Starts from `scripts/demo-container.ps1`: logs in with the demo's published fake
 // password, opens the route, runs the optional inject script in the page (the app's
 // own globals such as `h` and `analysisChart` draw the new
-// part), hides the bottom navigation and the notices, and writes the page or the
+// part), hides the notices, and writes the page or the
 // selected element as a PNG. Only a loopback address is accepted, so it never
 // reaches the connected app. Exit 0 written, 1 capture failed, 2 bad input.
 import fs from "node:fs";
@@ -20,7 +20,7 @@ import { baseUrl, scratchPath } from "./ui_walk.mjs";
 // The demo container's fake password, printed by scripts/demo-container.ps1.
 export const DEMO_PASSWORD = "e2e-fixture-password-1234";
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
-const HIDDEN = [".bottom-nav", "#statusStrip"];
+const HIDDEN = ["#statusStrip"];
 
 export function options(argv) {
   const { values } = parseArgs({

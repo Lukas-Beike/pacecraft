@@ -1,9 +1,11 @@
 const { test, expect } = require("@playwright/test");
 const { AxeBuilder } = require("@axe-core/playwright");
+const { openMoreSection } = require("./helpers/navigation");
 
+// [view, panel, route]: Mehr opens on its Profil section.
 const navigation = [
   ["Ernährung", "nutritionPanel", "nutrition/diary"],
-  ["Mehr", "profilePanel", "more"],
+  ["Mehr", "profilePanel", "more/profile"],
 ];
 
 async function openAuthenticatedApp(page) {
@@ -51,23 +53,21 @@ test.describe("critical browser states", { tag: "@responsive" }, () => {
     await expect(page.locator(".dirty-indicator")).toHaveCount(1);
     const hiddenIndicators = await page.locator(".dirty-indicator").evaluateAll((nodes) => nodes.every((node) => node.hidden));
     expect(hiddenIndicators).toBe(true);
-    for (const [label, panelId, route] of navigation) {
-      await page.getByRole("link", { name: label, exact: true }).click();
-      await expect(page.locator(`#${panelId}`)).toHaveClass(/active/);
-      await expect(page.getByRole("link", { name: label, exact: true })).toHaveAttribute("aria-current", "page");
-      await expect(page.getByRole("link", { name: label, exact: true })).toHaveAttribute("href", `#${route}`);
-    }
-
-    await page.getByRole("link", { name: "Ernährung", exact: true }).click();
+    // From the Mehr page the back link leads to the Tagebuch; the Mehr menu opens its sections again.
+    const back = page.getByRole("link", { name: "← Ernährung" });
+    await expect(back).toHaveAttribute("href", "#nutrition/diary");
+    await back.click();
+    await expect(page.locator("#nutritionPanel")).toHaveClass(/active/);
     await expect(page).toHaveURL(/#nutrition\/diary$/);
-    await page.getByRole("link", { name: "Mehr", exact: true }).click();
-    await expect(page).toHaveURL(/#more$/);
+    await expect(page.locator("#moreMenuButton")).toHaveAttribute("aria-haspopup", "dialog");
+    await openMoreSection(page, "Profil");
+    await expect(page).toHaveURL(/#more\/profile$/);
     await page.goBack();
     await expect(page.locator("#nutritionPanel")).toHaveClass(/active/);
     await expect(page).toHaveURL(/#nutrition\/diary$/);
-    await page.getByRole("link", { name: "Mehr", exact: true }).click();
+    await openMoreSection(page, "Profil");
     await expect(page.locator("#profilePanel")).toHaveClass(/active/);
-    await expect(page).toHaveURL(/#more$/);
+    await expect(page).toHaveURL(/#more\/profile$/);
     // The removed training routes open the Tagebuch.
     for (const removed of ["#analysis/performance", "#plan/overview", "#unknown-route"]) {
       await page.goto(`/${removed}`);
@@ -76,16 +76,18 @@ test.describe("critical browser states", { tag: "@responsive" }, () => {
     }
 
     const settingsNav = page.locator(".more-area > .more-segment-nav");
-    await page.getByRole("link", { name: "Mehr", exact: true }).click();
-    await expect(page).toHaveURL(/#more$/);
+    await openMoreSection(page, "Profil");
+    await expect(page).toHaveURL(/#more\/profile$/);
     await expect(page.locator("#profilePanel")).toHaveClass(/active/);
     await settingsNav.getByRole("link", { name: "Anbindungen", exact: true }).focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/#more\/connections$/);
     await expect(page.locator('[data-more-segment-panel="connections"]').first()).toBeVisible();
-    await page.getByRole("link", { name: "Mehr", exact: true }).focus();
+    await page.getByRole("link", { name: "← Ernährung" }).focus();
     await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(/#more$/);
+    await expect(page).toHaveURL(/#nutrition\/diary$/);
+    await openMoreSection(page, "Profil");
+    await expect(page).toHaveURL(/#more\/profile$/);
     await expect(page.locator('[data-more-segment-panel="connections"]').first()).toBeHidden();
     await expect(settingsNav.getByRole("link", { name: "Daten & Datenschutz" })).toHaveCount(0);
     await settingsNav.getByRole("link", { name: "Betrieb & Diagnose", exact: true }).click();
@@ -96,7 +98,7 @@ test.describe("critical browser states", { tag: "@responsive" }, () => {
     await expect(page.locator("#profilePanel")).toHaveClass(/active/);
     await expect(page.locator("#profileForm")).toBeVisible();
 
-    await page.getByRole("link", { name: "Ernährung", exact: true }).click();
+    await page.getByRole("link", { name: "← Ernährung" }).click();
     await expect(page).toHaveURL(/#nutrition\/diary$/);
     await expect(page.getByRole("heading", { name: "Ernährung", exact: true })).toBeVisible();
     await page.locator(".plan-segment-nav").getByRole("link", { name: "Produkte", exact: true }).click();
@@ -107,7 +109,7 @@ test.describe("critical browser states", { tag: "@responsive" }, () => {
 
     await expect(page.getByRole("link", { name: "Heute", exact: true })).toHaveCount(0);
 
-    const undersizedTargets = await page.locator(".panel.active button:visible, .panel.active a:visible, .panel.active input:visible, .panel.active textarea:visible, .panel.active select:visible, .panel.active summary:visible, .bottom-nav a:visible").evaluateAll((nodes) => nodes
+    const undersizedTargets = await page.locator(".panel.active button:visible, .panel.active a:visible, .panel.active input:visible, .panel.active textarea:visible, .panel.active select:visible, .panel.active summary:visible").evaluateAll((nodes) => nodes
       .filter((node) => !node.closest("[hidden]"))
       .filter((node) => node.getBoundingClientRect().width < 44 || node.getBoundingClientRect().height < 44)
       .map((node) => ({ tag: node.tagName, id: node.id, text: node.textContent.trim().slice(0, 40) })));
@@ -121,8 +123,10 @@ test.describe("critical browser states", { tag: "@responsive" }, () => {
     await expect(segment).toBeInViewport();
     await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.getByRole("link", { name: "Ernährung", exact: true }).focus();
+    await page.locator("#moreMenuButton").focus();
     await page.keyboard.press("Enter");
+    await expect(page.locator("#moreMenuDialog")).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(page.locator("#nutritionPanel")).toHaveClass(/active/);
 
     await page.goto("/#more/profile");
@@ -157,8 +161,8 @@ test.describe("critical browser states", { tag: "@responsive" }, () => {
       await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.ready).active?.state)).toBe("activated");
     }
 
-    for (const [label, panelId] of navigation) {
-      await page.getByRole("link", { name: label, exact: true }).click();
+    for (const [label, panelId, route] of navigation) {
+      await page.evaluate((target) => AppRouter.navigate(target, { historyMode: "push" }), route);
       await expect(page.locator(`#${panelId}`)).toHaveClass(/active/);
       const results = await new AxeBuilder({ page })
         .include(`#${panelId}`)
@@ -166,6 +170,13 @@ test.describe("critical browser states", { tag: "@responsive" }, () => {
         .analyze();
       expect(results.violations, `${label} accessibility violations`).toEqual([]);
     }
+    // The open Mehr menu is a dialog outside the panels.
+    await page.evaluate(() => AppRouter.navigate("nutrition/diary", { historyMode: "push" }));
+    await page.locator("#moreMenuButton").click();
+    await expect(page.locator("#moreMenuDialog")).toBeVisible();
+    const menuResults = await new AxeBuilder({ page }).include("#moreMenuDialog").withTags(["wcag2a", "wcag2aa"]).analyze();
+    expect(menuResults.violations, "Mehr menu accessibility violations").toEqual([]);
+    await page.keyboard.press("Escape");
 
     await expectNoBrowserErrorsOrOverflow(page, browserErrors);
     await page.screenshot({ path: testInfo.outputPath("settings-core.png"), fullPage: true });
@@ -174,7 +185,7 @@ test.describe("critical browser states", { tag: "@responsive" }, () => {
   test("inactive panels stay hidden and compact labels remain readable", async ({ page }) => {
     const browserErrors = installBrowserGuards(page);
     await openAuthenticatedApp(page);
-    await page.getByRole("link", { name: "Ernährung", exact: true }).click();
+    await expect(page.locator("#nutritionPanel")).toHaveClass(/active/);
     const panelState = await page.locator("main .panel").evaluateAll((panels) => panels.map((panel) => ({
       id: panel.id,
       active: panel.classList.contains("active"),

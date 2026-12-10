@@ -15,8 +15,7 @@
   --surface-raised: #222428;
   --surface-input: #1d1f23;
   --control-bg: #222428;
-  --nav-bg: #17181b;
-  --composer-offset: calc(74px + max(12px, env(safe-area-inset-bottom)));
+  --composer-offset: max(12px, env(safe-area-inset-bottom));
   --code-bg: #17181b;
   --primary-control-bg: #34cfa1;
   --primary-control-ink: #04231a;
@@ -91,7 +90,6 @@
   --sync-progress-border: rgba(52, 207, 161, .38);
   --sync-progress-surface: rgba(52, 207, 161, .07);
   --progress-track: rgba(255, 255, 255, .12);
-  --navigation-shadow: rgba(0, 0, 0, .38);
   --overlay-scrim: rgba(0, 0, 0, .62);
   --toast-shadow: rgba(52, 207, 161, .28);
   --error-toast-shadow: rgba(255, 132, 121, .25);
@@ -111,7 +109,6 @@
   --surface-raised: #eceef0;
   --surface-input: #ffffff;
   --control-bg: #ffffff;
-  --nav-bg: #ffffff;
   --code-bg: #eceef0;
   --primary-control-bg: #08785f;
   --primary-control-ink: #ffffff;
@@ -196,7 +193,6 @@ button { cursor: pointer; }
 .skip-link { position: absolute; z-index: 20; top: 8px; left: 8px; display: inline-flex; min-height: 44px; align-items: center; padding: 0 16px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); color: var(--ink); background: var(--surface-raised); font-weight: 700; text-decoration: none; transform: translateY(-200%); }
 .skip-link:focus { transform: none; }
 main:focus { outline: none; }
-.nav-icon { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
 /* One surface-card family (#2434); view rules add only layout. */
 .card,
 .analysis-chart-card,
@@ -231,8 +227,6 @@ fieldset { min-width: 0; }
 .error-state span { color: var(--muted); overflow-wrap: anywhere; }
 .value-missing { color: var(--muted); font-weight: 400; font-style: italic; }
 strong.value-missing, .nutrition-total strong.value-missing { font-size: 1rem; white-space: normal; }
-
-.desktop-nav { display: none; }
 
 h1, h2, h3, p { margin-top: 0; }
 h1, h2, h3, h4 { overflow-wrap: break-word; }
@@ -428,7 +422,6 @@ h2 {
 .login-button { display: inline-flex; width: 100%; align-items: center; justify-content: center; }
 .auth-loading { position: fixed; z-index: 20; inset: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px; color: var(--subtle); background: var(--bg); font-size: .9rem; }
 :is(button, .body-push).is-loading .button-spinner:not(:last-child) { margin-inline-end: .5em; }
-#appShell.is-loading .bottom-nav { visibility: hidden; }
 .button-spinner { display: none; width: 15px; height: 15px; border: 2px solid color-mix(in srgb, currentColor 35%, var(--transparent)); border-top-color: currentColor; border-radius: 50%; }
 :is(button, .body-push).is-loading .button-spinner { display: inline-block; vertical-align: -.15em; animation: spin .7s linear infinite; }
 .fine-print { margin: 10px 4px 0; color: var(--muted); text-align: left; font-size: .75rem; }
@@ -439,6 +432,21 @@ h2 {
 .tab-sync-detail { display: block; margin-top: 5px; color: var(--muted); font-size: .75rem; font-weight: 400; }
 #nutritionEmptyDay[hidden] { display: none; }
 .section-heading > .secondary-button { padding: 8px 11px; font-size: .72rem; }
+.section-heading > .heading-actions { display: flex; align-items: flex-start; gap: 8px; }
+.heading-actions > .icon-button { cursor: pointer; }
+.heading-actions > .icon-button svg { width: 20px; height: 20px; fill: currentColor; stroke: none; }
+#moreBackLink { align-self: flex-start; padding: 10px 14px; font-size: .875rem; text-decoration: none; }
+/* The Mehr menu (#4881): a bottom sheet on the native dialog; a tap on the scrim closes it. */
+.sheet { width: min(100%, 520px); max-width: none; max-height: calc(100dvh - 48px); margin: auto auto 0; padding: 0; border-width: 1px 1px 0; border-radius: 24px 24px 0 0; overflow: auto; transition: transform .22s ease; }
+@starting-style { .sheet[open] { transform: translateY(100%); } }
+.sheet-body { display: grid; gap: 12px; padding: 10px 18px calc(18px + env(safe-area-inset-bottom)); }
+.sheet-body::before { content: ""; justify-self: center; width: 40px; height: 4px; border-radius: 2px; background: var(--line-strong); }
+.sheet-body h2 { margin: 4px 0 0; font-size: 1.2rem; }
+.sheet nav { display: grid; gap: 8px; }
+.sheet nav a { display: flex; min-height: 52px; align-items: center; justify-content: space-between; gap: 12px; padding: 0 16px; border: 1px solid var(--line); border-radius: 14px; color: var(--ink); background: var(--surface); font-weight: 700; text-decoration: none; }
+.sheet nav a svg { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sheet nav a:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
+@media (hover: hover) { .sheet nav a:hover { border-color: var(--line-strong); } }
 .view-refresh { position: relative; display: grid; justify-items: end; align-content: start; gap: 4px; }
 .view-refresh .icon-button { cursor: pointer; }
 .view-refresh .icon-button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -687,50 +695,6 @@ textarea { line-height: 1.45; overflow-wrap: anywhere; }
 input::placeholder, textarea::placeholder { color: var(--subtle); }
 input:focus, select:focus { border-color: var(--accent-bright); background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); }
 
-.bottom-nav {
-  position: fixed;
-  z-index: 5;
-  left: 50%;
-  bottom: max(12px, env(safe-area-inset-bottom));
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  width: min(calc(100% - 28px), 620px);
-  padding: 6px;
-  transform: translateX(-50%);
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  background: var(--nav-bg);
-  box-shadow: 0 14px 42px var(--navigation-shadow);
-  backdrop-filter: blur(22px) saturate(145%);
-  transition: opacity .16s ease, transform .16s ease, visibility 0s linear 0s;
-}
-.nav-item { display: flex; min-height: 48px; align-items: center; justify-content: center; flex-direction: column; border: 0; border-radius: 14px; color: var(--muted); background: var(--transparent); font-size: .72rem; font-weight: 650; text-decoration: none; transition: color .16s ease, background .16s ease; }
-.nav-item > .nav-icon { display: block; margin-bottom: 2px; }
-.nav-item.active { color: var(--ink); background: var(--accent-soft); }
-.nav-item.active > .nav-icon { color: var(--accent-bright); }
-.nav-item:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
-.nav-item b { display: inline-grid; min-width: 1.3em; height: 1.3em; margin-left: 2px; place-items: center; border-radius: 50%; color: var(--on-accent); background: var(--accent); font-size: .72rem; }
-.nav-item b:empty { display: none; }
-.nav-item:has(> b.nav-count) { position: relative; }
-
-/* Large text: labels that no longer fit collapse to icons; each link keeps its aria-label as accessible name.
-   Thresholds are the bar's content width in rem at which the widest label ("Ernährung") stops fitting. */
-.bottom-nav, .desktop-nav { container-type: inline-size; }
-.nav-item > span { white-space: nowrap; }
-@container (max-width: 17rem) {
-  .bottom-nav .nav-item > span { display: none; }
-  .bottom-nav .nav-item > .nav-icon { margin-bottom: 0; }
-}
-@media (min-width: 560px) {
-  @container (max-width: 19.5rem) {
-    .bottom-nav .nav-item > span { display: none; }
-    .bottom-nav .nav-item > .nav-icon { margin-bottom: 0; }
-  }
-}
-@container (max-width: 3.6rem) {
-  .desktop-nav .nav-item > span { display: none; }
-}
-
 dialog { width: min(90vw, 420px); border: 1px solid var(--line); border-radius: 22px; padding: 24px; color: var(--ink); background: var(--surface-raised); box-shadow: var(--shadow); }
 dialog::backdrop { background: var(--overlay-scrim); backdrop-filter: blur(8px); }
 #loginDialog::backdrop { background: var(--bg); backdrop-filter: none; }
@@ -745,7 +709,7 @@ dialog form { display: grid; gap: 15px; }
 dialog h2 { margin-bottom: 0; }
 dialog p { margin-bottom: 0; color: var(--muted); }
 .error:not(.toast) { min-height: 1.2em; color: var(--danger-ink); font-size: .8rem; }
-.toast { position: fixed; z-index: 10; left: 0; right: 0; bottom: 102px; margin-inline: auto; width: fit-content; max-width: min(calc(100vw - 32px), 500px); display: flex; align-items: center; gap: 8px; padding: 11px 16px; transform: translateY(20px); border-radius: 16px; color: var(--on-accent); background: var(--accent); box-shadow: 0 8px 24px var(--toast-shadow); opacity: 0; pointer-events: none; transition: transform .2s ease, opacity .2s ease, background .2s ease, color .2s ease, box-shadow .2s ease, bottom .2s ease; font-size: .8rem; font-weight: 700; overflow-wrap: anywhere; text-align: center; }
+.toast { position: fixed; z-index: 10; left: 0; right: 0; bottom: max(24px, env(safe-area-inset-bottom)); margin-inline: auto; width: fit-content; max-width: min(calc(100vw - 32px), 500px); display: flex; align-items: center; gap: 8px; padding: 11px 16px; transform: translateY(20px); border-radius: 16px; color: var(--on-accent); background: var(--accent); box-shadow: 0 8px 24px var(--toast-shadow); opacity: 0; pointer-events: none; transition: transform .2s ease, opacity .2s ease, background .2s ease, color .2s ease, box-shadow .2s ease, bottom .2s ease; font-size: .8rem; font-weight: 700; overflow-wrap: anywhere; text-align: center; }
 .toast.show { transform: translateY(0); opacity: 1; }
 .toast.error { color: var(--white); background: var(--danger-toast); box-shadow: 0 8px 24px var(--error-toast-shadow); }
 .toast .toast-close { display: inline-flex; flex: 0 0 auto; min-width: 44px; min-height: 44px; align-items: center; justify-content: center; margin: -10px -8px -10px 4px; padding: 0; border: 0; color: inherit; background: none; font-size: 1.1rem; line-height: 1; vertical-align: middle; cursor: pointer; }
@@ -758,46 +722,18 @@ dialog p { margin-bottom: 0; color: var(--muted); }
 /* A message stays above the profile save bar while it shows (#3934 G-04). */
 body:has(#profilePanel.active .dirty-indicator:not([hidden])) .toast { bottom: calc(var(--composer-offset) + 64px); }
 
+main { min-width: 0; }
 @media (min-width: 768px) {
-  .shell { display: grid; grid-template-columns: 72px minmax(0, 1fr); grid-template-rows: auto 1fr; align-content: start; grid-template-areas: "nav header" "nav main"; gap: 0 24px; padding: 0 24px 32px 0; }
-  .desktop-nav { grid-area: nav; position: sticky; top: 0; display: flex; height: 100dvh; flex-direction: column; gap: 8px; padding: 24px 4px; border-right: 1px solid var(--line); }
-  .desktop-nav .nav-item { display: grid; min-height: 52px; place-items: center; gap: 5px; padding: 7px 2px; border-radius: 12px; color: var(--muted); text-decoration: none; }
-  .desktop-nav .nav-item > span { font-size: .72rem; font-weight: 650; }
-  .desktop-nav .nav-item.active { color: var(--ink); background: var(--accent-soft); }
-  .desktop-nav .nav-item.active .nav-icon { color: var(--accent-bright); }
-  main { grid-area: main; min-width: 0; }
-  .bottom-nav { display: none; }
-  /* The side rail leaves the bottom free: the toast sits at the edge instead of over the content. */
-  .toast { bottom: max(24px, env(safe-area-inset-bottom)); }
-  body:has(#profilePanel.active .dirty-indicator:not([hidden])) .toast { bottom: 84px; }
-  .section-heading { margin-top: 8px; }
+  .section-heading { margin-top: 24px; }
 }
 
 @media (min-width: 1100px) {
-  .shell { grid-template-columns: 216px minmax(0, 1fr); gap: 0 32px; padding-right: 32px; }
-  .desktop-nav { padding: 32px 16px; }
-  .desktop-nav .nav-item { display: flex; min-height: 48px; flex-direction: row; justify-content: flex-start; gap: 12px; padding: 10px 14px; }
-  .desktop-nav .nav-item > span { display: inline; font-size: .875rem; font-weight: 700; }
-  /* Large-text collapse of the wide rail; after the declarations above so it wins the cascade. */
-  @container (max-width: 7.5rem) {
-    .desktop-nav .nav-item { justify-content: center; }
-    .desktop-nav .nav-item > span { display: none; }
-
-  }
   /* One Mehr navigation: the heading and the rail stand beside whichever Mehr page is shown. */
   .more-area:has(> .panel.active) { display: grid; grid-template-columns: minmax(190px, 220px) minmax(0, 1fr); align-items: start; align-content: start; gap: 0 24px; }
   .more-area > .section-heading { grid-column: 1 / -1; }
   .more-area > .more-segment-nav { position: sticky; top: 24px; grid-column: 1; grid-row: 2; display: grid; align-content: start; gap: 4px; margin: 0; overflow: visible; }
   .more-area > .more-segment-nav a { flex: none; white-space: normal; min-height: 46px; justify-content: start; padding: 10px 12px; text-align: left; }
   .more-area > .panel { grid-column: 2; grid-row: 2; width: 100%; }
-}
-
-@media (max-width: 767px) {
-  html { scroll-padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
-  .panel { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
-  /* An opaque strip from the floating bar down to the screen edge: no control shows through beside or below it. */
-  #appShell::after { content: ""; position: fixed; z-index: 4; right: 0; bottom: 0; left: 0; height: calc(76px + env(safe-area-inset-bottom)); background: var(--bg); pointer-events: none; }
-  #appShell.is-loading::after { display: none; }
 }
 
 @media (max-width: 559px) {
@@ -832,12 +768,6 @@ body:has(#profilePanel.active .dirty-indicator:not([hidden])) .toast { bottom: c
   .dialog-actions { display: grid; }
   .dialog-actions button { width: 100%; }
   .logs-output { max-height: 360px; min-height: 120px; font-size: .72rem; }
-  .nav-item { padding-right: 2px; padding-left: 2px; font-size: .72rem; }
-}
-
-/* Five labels in 320 px: "Ernährung" needs the one exception below the .72rem floor. */
-@media (max-width: 340px) {
-  .nav-item { font-size: .66rem; letter-spacing: -.01em; }
 }
 
 @media (min-width: 700px) {

@@ -1,5 +1,5 @@
 const { test, expect } = require("@playwright/test");
-const { expectEachRouteRenderedOnce, expectFittingNavigation, expectNavigationLinks } = require("./helpers/navigation");
+const { expectEachRouteRenderedOnce, expectMoreButton, expectMoreMenuDialog, expectMoreMenuLinks } = require("./helpers/navigation");
 
 // Routes miss requests that pass through the service worker's fetch listener; this spec
 // does not test the worker, so it is blocked and every route applies (#3842).
@@ -23,7 +23,7 @@ test("@responsive the app opens on the Tagebuch, shows no Coach surface and call
   await expect(page.locator("#appShell")).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
   await expect(page).toHaveURL(/#nutrition\/diary$/);
-  for (const item of await page.locator('.nav-item[data-route="coach"]').all()) await expect(item).toBeHidden();
+  await expect(page.locator("#moreMenuDialog").getByRole("link", { name: "Coach" })).toHaveCount(0);
   await expect(page.locator("#chatPanel")).toBeHidden();
   await page.goto("/#coach");
   await expect(page).toHaveURL(/#nutrition\/diary$/);
@@ -39,11 +39,13 @@ test("@responsive the app opens on the Tagebuch, shows no Coach surface and call
   await expect(page.locator("#nutritionLabelButton")).toBeHidden();
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press("Alt+Digit2");
-  await expect(page).toHaveURL(/#more/);
+  await expect(page.locator("#moreMenuDialog")).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Alt+Digit3");
-  // A negative check: there is no third tab, so a wrong jump has the time a route change takes.
+  // A negative check: there is no third entry, so a wrong jump has the time a route change takes.
   await page.waitForTimeout(500);
-  await expect(page).toHaveURL(/#more/);
+  await expect(page).toHaveURL(/#nutrition/);
+  await expect(page.locator("#moreMenuDialog")).toBeHidden();
   // A reload starts cold again: its first load must not read the chat either.
   await page.reload();
   await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
@@ -71,28 +73,49 @@ test("@responsive the logout button only appears in Betrieb & Diagnose", async (
   await expect(page.locator("#privacyExportButton")).toBeVisible();
 });
 
-test("@responsive the navigation shows fitting labels and no panel outline after reload", async ({ page }) => {
-  await expectFittingNavigation(page, 2);
+test("@responsive the Ernährung header holds the Mehr button, no bar or rail exists and no panel has an outline after reload", async ({ page }) => {
+  await expectMoreButton(page);
 });
 
-test("@responsive each navigation item is a stable hash link that opens and focuses its panel", async ({ page }) => {
+test("@responsive each Mehr menu row is a stable hash link that opens and focuses its section", async ({ page }) => {
   // A hash of a removed route opens the Tagebuch, the start view, and replaces the address.
-  await expectNavigationLinks(page, [["Mehr", "#more", "profilePanel"], ["Ernährung", "#nutrition/diary", "nutritionPanel"]], [/#nutrition\/diary$/, "nutritionPanel"]);
+  await expectMoreMenuLinks(page, [
+    ["Profil", "#more/profile", "profilePanel"],
+    ["Anbindungen", "#more/connections", "settingsPanel"],
+    ["App", "#more/app", "settingsPanel"],
+    ["Betrieb & Diagnose", "#more/operations", "settingsPanel"],
+  ], [/#nutrition\/diary$/, "nutritionPanel"]);
 });
 
-test("@responsive Alt+1 and Alt+2 switch the main views outside text fields and are listed in App", async ({ page }) => {
+test("@responsive the Mehr menu is a modal sheet that traps the focus and closes on Esc and a tap on the scrim", async ({ page }) => {
+  await expectMoreMenuDialog(page);
+});
+
+test("@responsive Alt+1 opens Ernährung and Alt+2 the Mehr menu outside text fields, both are listed in App", async ({ page }) => {
   await page.route("**/api/state/events*", (route) => route.abort());
   await page.goto("/");
   await expect(page.locator("#appShell")).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
-  const current = page.locator(".bottom-nav .nav-item[aria-current='page'], .desktop-nav .nav-item[aria-current='page']").first();
-  // Navigation order, as the nav lists them (#2812).
-  for (const [digit, name, hash] of [[2, "Mehr", /#more/], [1, "Ernährung", /#nutrition/]]) {
-    await page.keyboard.press(`Alt+Digit${digit}`);
-    await expect(page).toHaveURL(hash);
-    await expect(current).toHaveAttribute("aria-label", name);
-    await expect(page.locator(`.desktop-nav .nav-item[aria-label='${name}']`)).toHaveAttribute("aria-keyshortcuts", `Alt+${digit}`);
-  }
+  // Alt+2 opens the Mehr menu from any view; Alt+1 returns to the Tagebuch (#2812, #4881).
+  const menu = page.locator("#moreMenuDialog");
+  await expect(page.locator("#moreMenuButton")).toHaveAttribute("aria-keyshortcuts", "Alt+2");
+  await expect(page.locator("#moreBackLink")).toHaveAttribute("aria-keyshortcuts", "Alt+1");
+  await page.keyboard.press("Alt+Digit2");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await page.evaluate(async () => { await AppRouter.navigate("more/app", { historyMode: "replace" }); });
+  // From a Mehr page the sheet opens over a focused segment link; a row still moves the focus to its panel.
+  await page.locator('.more-segment-nav a[data-more-segment="profile"]:visible').focus();
+  await page.keyboard.press("Alt+Digit2");
+  await expect(menu).toBeVisible();
+  await menu.getByRole("link", { name: "Anbindungen", exact: true }).click();
+  await expect(page).toHaveURL(/#more\/connections$/);
+  await expect(page.locator("#settingsPanel")).toBeFocused();
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("Alt+Digit1");
+  await expect(page).toHaveURL(/#nutrition\/diary$/);
+  await expect(menu).toBeHidden();
   // Typing keeps the view; Ctrl+Alt (AltGr) types characters and switches nothing.
   await page.evaluate(async () => { await AppRouter.navigate("nutrition/products", { historyMode: "replace" }); });
   const search = page.locator("#nutritionProductQuery");
@@ -115,9 +138,11 @@ test("@responsive Alt+1 and Alt+2 switch the main views outside text fields and 
     await page.evaluate(() => document.getElementById("shortcutProbe").remove());
   }
   await expect(page).toHaveURL(/#nutrition/);
+  await expect(menu).toBeHidden();
   await probe("tooltip");
   await page.keyboard.press("Alt+Digit2");
-  await expect(page).toHaveURL(/#more/);
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.evaluate(async () => { document.getElementById("shortcutProbe").remove(); await AppRouter.navigate("more/app", { historyMode: "replace" }); });
   const help = page.locator(".shortcut-help");
   if ((page.viewportSize()?.width || 0) < 768) {

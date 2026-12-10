@@ -1,14 +1,14 @@
 # View catalogue
 
-Every route of the PWA's hash router, with the panel it shows, the navigation
-item it belongs to and its view contract, plus the state texts and the
+Every route of the PWA's hash router, with the panel it shows and its view
+contract, plus the state texts and the
 confirmation texts the views show. Everything between the markers is generated
 by `node tests/navigation-state.test.cjs --write`; a test per section fails when
 it is out of date. An unknown route opens the default route.
 
 ## Views
 
-The router's tables in `public/navigation.js` (`NAV_ROUTES`, `NAV_LINK_ROUTES`,
+The router's tables in `public/navigation.js` (`NAV_ROUTES`,
 the segment lists and `ROUTE_ALIASES`) give the routes. `NAV_VIEWS` holds one
 descriptor per route, for documentation only: `Loads` are the API reads the
 view relies on, the areas of the start load (profile, body) included.
@@ -19,20 +19,20 @@ route has no descriptor, a descriptor names no route, or a read path or control
 label appears in none of the public sources.
 
 <!-- BEGIN GENERATED VIEWS -->
-Default route: `#nutrition/diary`. Navigation items: `#nutrition`, `#more`.
+Default route: `#nutrition/diary`.
 
-| Route | Panel | Navigation item | Loads | Actions | States |
-| --- | --- | --- | --- | --- | --- |
-| `#more` | `profilePanel` | `more` | `/api/logs?limit=250`, `/api/profile` | Profil speichern | empty, offline |
-| `#more/app` | `settingsPanel` | `more` | `/api/logs?limit=250`, `/api/push` | System, Hell, Dunkel, Benachrichtigungen aktivieren | loading, offline |
-| `#more/connections` | `settingsPanel` | `more` | `/api/logs?limit=250`, `/api/providers/connections`, `/api/nutrition/yazio/status` | Verbindung prüfen, Mit Garmin anmelden, Garmin trennen, Wahoo verbinden, Garmin synchronisieren, Speichern, Entfernen | loading, error, notConfigured, offline |
-| `#more/operations` | `settingsPanel` | `more` | `/api/logs?limit=250` | Logs herunterladen, Daten exportieren, Lokale Daten löschen, Backup herunterladen, Backup wiederherstellen, Diagnose herunterladen, Diagnose löschen, Abmelden | loading, empty, error, offline |
-| `#more/profile` | `profilePanel` | `more` | `/api/logs?limit=250`, `/api/profile` | Profil speichern | empty, offline |
-| `#nutrition` | `nutritionPanel` | `nutrition` | `/api/nutrition/day`, `/api/body/energy` | Ernährung aktualisieren, Vorheriger Tag, Nächster Tag, Heute, Mahlzeit bearbeiten, Mahlzeit löschen, Als geschätzt markieren, Markierung entfernen, Als Mahlzeit speichern, Rückgängig, Erneut laden | loading, empty, error, offline |
-| `#nutrition/body` | `nutritionPanel` | `nutrition` | `/api/body/history`, `/api/body/skinfolds`, `/api/body/energy` | Ernährung aktualisieren, 4 Wochen, 3 Monate, 6 Monate, 12 Monate, Gewicht eintragen, Körperfett eintragen, Prozent, Hautfalten, Speichern, Löschen, Abbrechen | loading, empty, error, offline |
-| `#nutrition/diary` | `nutritionPanel` | `nutrition` | `/api/nutrition/day`, `/api/body/energy` | Ernährung aktualisieren, Vorheriger Tag, Nächster Tag, Heute, Mahlzeit bearbeiten, Mahlzeit löschen, Als geschätzt markieren, Markierung entfernen, Als Mahlzeit speichern, Rückgängig, Erneut laden | loading, empty, error, offline |
-| `#nutrition/products` | `nutritionPanel` | `nutrition` | `/api/nutrition/products?scope=all`, `/api/nutrition/products/refresh-all` | Barcode scannen, Produkt manuell erfassen, Suchen, Alle aktualisieren, Aufräumen | loading, empty, error, offline |
-| `#nutrition/week` | `nutritionPanel` | `nutrition` | `/api/nutrition/week` | Ernährung aktualisieren, 4 Wochen, 3 Monate, 6 Monate, 12 Monate, Tageswerte anzeigen | loading, empty, error, offline |
+| Route | Panel | Loads | Actions | States |
+| --- | --- | --- | --- | --- |
+| `#more` | `profilePanel` | `/api/logs?limit=250`, `/api/profile` | Profil speichern | empty, offline |
+| `#more/app` | `settingsPanel` | `/api/logs?limit=250`, `/api/push` | System, Hell, Dunkel, Benachrichtigungen aktivieren | loading, offline |
+| `#more/connections` | `settingsPanel` | `/api/logs?limit=250`, `/api/providers/connections`, `/api/nutrition/yazio/status` | Verbindung prüfen, Mit Garmin anmelden, Garmin trennen, Wahoo verbinden, Garmin synchronisieren, Speichern, Entfernen | loading, error, notConfigured, offline |
+| `#more/operations` | `settingsPanel` | `/api/logs?limit=250` | Logs herunterladen, Daten exportieren, Lokale Daten löschen, Backup herunterladen, Backup wiederherstellen, Diagnose herunterladen, Diagnose löschen, Abmelden | loading, empty, error, offline |
+| `#more/profile` | `profilePanel` | `/api/logs?limit=250`, `/api/profile` | Profil speichern | empty, offline |
+| `#nutrition` | `nutritionPanel` | `/api/nutrition/day`, `/api/body/energy` | Ernährung aktualisieren, Vorheriger Tag, Nächster Tag, Heute, Mahlzeit bearbeiten, Mahlzeit löschen, Als geschätzt markieren, Markierung entfernen, Als Mahlzeit speichern, Rückgängig, Erneut laden | loading, empty, error, offline |
+| `#nutrition/body` | `nutritionPanel` | `/api/body/history`, `/api/body/skinfolds`, `/api/body/energy` | Ernährung aktualisieren, 4 Wochen, 3 Monate, 6 Monate, 12 Monate, Gewicht eintragen, Körperfett eintragen, Prozent, Hautfalten, Speichern, Löschen, Abbrechen | loading, empty, error, offline |
+| `#nutrition/diary` | `nutritionPanel` | `/api/nutrition/day`, `/api/body/energy` | Ernährung aktualisieren, Vorheriger Tag, Nächster Tag, Heute, Mahlzeit bearbeiten, Mahlzeit löschen, Als geschätzt markieren, Markierung entfernen, Als Mahlzeit speichern, Rückgängig, Erneut laden | loading, empty, error, offline |
+| `#nutrition/products` | `nutritionPanel` | `/api/nutrition/products?scope=all`, `/api/nutrition/products/refresh-all` | Barcode scannen, Produkt manuell erfassen, Suchen, Alle aktualisieren, Aufräumen | loading, empty, error, offline |
+| `#nutrition/week` | `nutritionPanel` | `/api/nutrition/week` | Ernährung aktualisieren, 4 Wochen, 3 Monate, 6 Monate, 12 Monate, Tageswerte anzeigen | loading, empty, error, offline |
 
 Mehr segments: `profile`, `connections`, `app`, `operations`.
 

@@ -1,5 +1,6 @@
 const { test, expect } = require("./helpers/today");
 const { captureReadFixture, installReadFixture } = require("./read-fixture");
+const { openMoreSection } = require("./helpers/navigation");
 
 let fixture;
 test.beforeAll(async ({ request }) => { fixture = await captureReadFixture(request); });
@@ -30,8 +31,7 @@ async function ready(page) {
 
 test("appearance choice updates the theme and survives reload on this device", { tag: "@responsive" }, async ({ page }) => {
   await ready(page);
-  await page.getByRole("link", { name: "Mehr", exact: true }).click();
-  await page.locator(".more-area > .more-segment-nav").getByRole("link", { name: "App", exact: true }).click();
+  await openMoreSection(page, "App");
   await page.locator("#appearanceSelect").getByRole("radio", { name: "Hell", exact: true }).check();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect.poll(() => page.locator('meta[name="theme-color"]').getAttribute("content")).toBe("#f4f5f6");
