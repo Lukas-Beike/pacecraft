@@ -72,6 +72,12 @@ _DAY_SQL: Final = (
 )
 
 
+def _run_in_background(run: Callable[[], None]) -> None:
+    """A save's push on its own thread; server tests replace this so no
+    background request or write outlives a test."""
+    threading.Thread(target=run, name="intervals-nutrition-push", daemon=True).start()
+
+
 @dataclass(frozen=True, slots=True)
 class DayTotals:
     """What Intervals.icu should hold for one day."""
@@ -123,11 +129,7 @@ class IntervalsNutritionPush:
         self._client = client
         self._configured = configured
         self._now = now
-        self._start = start or (
-            lambda run: threading.Thread(
-                target=run, name="intervals-nutrition-push", daemon=True
-            ).start()
-        )
+        self._start = start or (lambda run: _run_in_background(run))
         self._links = RemoteLinkRepository()
         self._entries = NutritionRepository(lambda: self._now().isoformat())
         self._key_values = KeyValueRepository(lambda: self._now().isoformat())
@@ -307,7 +309,9 @@ class IntervalsNutritionPush:
             ]
 
     def _backfill(self) -> None:
-        """Once: the days with entries of the last days go out as pending."""
+        """Once per connection: the days of the last days with entries or a link
+        (a day emptied meanwhile) go out as pending; a day that already matches
+        sends nothing."""
         today = self._now().date()
         first = (today - timedelta(days=BACKFILL_DAYS - 1)).isoformat()
         with self._database().reader() as db:
@@ -317,10 +321,13 @@ class IntervalsNutritionPush:
             days = {
                 str(entry["meal_date"])
                 for entry in self._entries.list_by_range(db, first, today.isoformat())
+            } | {
+                link.local_id
+                for link in self._links.list_for_provider(db, INTERVALS, KIND)
+                if link.local_id >= first
             }
             for day in sorted(days):
-                if self._links.get(db, KIND, day, INTERVALS) is None:
-                    self._mark_pending(db, day)
+                self._mark_pending(db, day)
             self._key_values.set(db, BACKFILL_KEY, today.isoformat())
 
     def _mark_ok(self) -> None:
@@ -332,12 +339,15 @@ class IntervalsNutritionPush:
                 self._key_values.set(db, OK_KEY, now.isoformat())
 
     def _forget_ok(self) -> None:
-        """Without a connection there is nothing to be fresh about."""
+        """Without a connection there is nothing to be fresh about, and the days
+        changed meanwhile were never marked: a new connection backfills again."""
+        keys = (OK_KEY, BACKFILL_KEY)
         with self._database().reader() as db:
-            if self._key_values.get(db, OK_KEY) is None:
-                return
-        with self._database().unit_of_work() as db:
-            self._key_values.delete(db, OK_KEY)
+            held = [key for key in keys if self._key_values.get(db, key) is not None]
+        if held:
+            with self._database().unit_of_work() as db:
+                for key in held:
+                    self._key_values.delete(db, key)
 
 
 def _instant(value: str | None) -> datetime | None:

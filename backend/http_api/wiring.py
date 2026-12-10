@@ -285,7 +285,12 @@ def _athlete_write_routes(
         HistoryUndoPostRoutes(
             history_undo,
             CoachTurnUndoService(
-                ctx.database, history_undo, snapshots=McpSnapshotStore(ctx.key_values)
+                ctx.database,
+                history_undo,
+                snapshots=McpSnapshotStore(
+                    ctx.key_values,
+                    lambda db, days: ctx.nutrition.intervals_push().changed(db, days),
+                ),
             ),
         ),
         CredentialsPutRoutes(ctx.provider_credential_service, session_auth_service),

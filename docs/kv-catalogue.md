@@ -97,7 +97,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `intervals_full_resync_status` | - | backend/db/migrations.py:_v36_rows | no | - | - |
 | `intervals_last_output_failed_at` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `intervals_last_output_ok_at` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
-| `intervals_nutrition_backfill_done` | backend/sync/intervals_nutrition_push.py:IntervalsNutritionPush._backfill | - | yes | - | - |
+| `intervals_nutrition_backfill_done` | backend/sync/intervals_nutrition_push.py:IntervalsNutritionPush._backfill | backend/sync/intervals_nutrition_push.py:IntervalsNutritionPush._forget_ok | yes | - | - |
 | `intervals_nutrition_push_counts` | backend/sync/intervals_nutrition_push.py:IntervalsNutritionPush._bump | - | yes | - | - |
 | `intervals_nutrition_push_ok_at` | backend/sync/intervals_nutrition_push.py:IntervalsNutritionPush._mark_ok | backend/sync/intervals_nutrition_push.py:IntervalsNutritionPush._forget_ok | yes | - | - |
 | `intervals_sync_days` | - | backend/db/migrations.py:_v36_rows | yes | - | - |

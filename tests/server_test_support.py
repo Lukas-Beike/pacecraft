@@ -53,8 +53,14 @@ def _isolated_read_text(path, *args, **kwargs):
 with patch.object(Path, "read_text", _isolated_read_text):
     import server
 
+from backend.sync import intervals_nutrition_push
+
 # A delayed diagnostics write would outlive the test class and its temporary data.
 server.DIAGNOSTIC_CAPTURE.close()
+# A diary save would push to Intervals.icu (the fake key counts as configured) on a
+# thread that outlives the test and reaches for the network (#4867); the push tests
+# inject their own starter.
+intervals_nutrition_push._run_in_background = lambda run: None
 
 server.CONFIG_HOLDER.value = replace(
     server.CONFIG_HOLDER.value,

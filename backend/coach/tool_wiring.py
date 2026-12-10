@@ -126,7 +126,12 @@ def build_coach_tool_dispatch(
                     lambda: CoachTurnUndoService(
                         ctx.database,
                         history.undo_service,
-                        snapshots=McpSnapshotStore(ctx.key_values),
+                        snapshots=McpSnapshotStore(
+                            ctx.key_values,
+                            lambda db, days: ctx.nutrition.intervals_push().changed(
+                                db, days
+                            ),
+                        ),
                     ),
                     McpSnapshotStore(ctx.key_values),
                 ),

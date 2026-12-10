@@ -14,6 +14,7 @@ from nutrition_service_support import build_nutrition_services
 from support import temp_database
 
 from backend.canonical.vocabulary import RemoteLinkState
+from backend.coach.mcp_snapshots import McpSnapshotStore, capture, changed_rows
 from backend.db.remote_links import RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
 from backend.diagnostics.provider_sync import summarize_provider_sync
@@ -250,6 +251,39 @@ class IntervalsNutritionPushTests(unittest.TestCase):
         self.deferred.pop()()
         self.assertEqual(700, self.client.puts[-1][1]["kcalConsumed"])
         self.assertIs(RemoteLinkState.SYNCED, self.link().sync_state)
+
+    def test_an_undone_mcp_meal_delete_sends_the_restored_totals(self):
+        # The turn undo restores the snapshot row with raw SQL, not through the
+        # diary, so the snapshot store tells the push the day (#4867 review).
+        saved = self.diary.log_meal(meal())
+        store = McpSnapshotStore(
+            KeyValueRepository(lambda: self.now.isoformat()), self.push.changed
+        )
+        with self.manager.unit_of_work() as db:
+            before = capture(db, "delete_nutrition_entry", {"id": saved["id"]})
+        self.diary.delete_meal(saved["id"])
+        self.assertEqual(0, self.client.puts[-1][1]["kcalConsumed"])
+        with self.manager.unit_of_work() as db:
+            after = capture(db, "delete_nutrition_entry", {"id": saved["id"]})
+            reference = store.store(
+                db, "turn-1", changed_rows(before, after), "2026-01-01"
+            )
+            store.restore(db, reference)
+        self.assertEqual(600, self.client.puts[-1][1]["kcalConsumed"])
+        self.assertIs(RemoteLinkState.SYNCED, self.link().sync_state)
+
+    def test_a_new_connection_backfills_again_and_reconciles_an_emptied_day(self):
+        saved = self.diary.log_meal(meal())
+        self.configured = False
+        self.push.retry_pending()
+        # Changed while not connected: nothing is marked, nothing is sent.
+        self.diary.delete_meal(saved["id"])
+        self.diary.log_meal(meal(OTHER, kcal=300))
+        self.assertEqual(1, len(self.client.puts))
+        self.configured = True
+        self.push.retry_pending()
+        sent = {day: fields["kcalConsumed"] for day, fields in self.client.puts[1:]}
+        self.assertEqual({DAY: 0, OTHER: 300}, sent)
 
     def test_the_counts_hold_numbers_only(self):
         self.diary.log_meal(meal())
