@@ -1,4 +1,4 @@
-"""Run the local checks for a change: affected tests, compile, quality, JS tests.
+"""Run the local checks for a change: affected tests, catalogues, compile, quality, JS.
 
     python scripts/check_changed.py [--base origin/develop] [--js] [--fix-format | --format-only | --guards]
         [--tests-since SHA]
@@ -53,6 +53,7 @@ JS_SUFFIXES = (".js", ".cjs", ".mjs")
 WORKFLOWS = ".github/workflows/"
 SELECTION_LINES = ("Changed-test selection", "Full-suite fallback skipped")
 SPECS = "openspec/"
+TEST_RUNNER = "tests/run_tests.py"
 # Spec evidence cites `tests/<file>.py:<name>`, so a renamed test breaks it too.
 SPEC_EVIDENCE = re.compile(r"tests/[^/]+\.py$")
 # The image and flags of .github/workflows/workflow-lint.yml (#3377); a test
@@ -73,9 +74,17 @@ DOCKER_DOWN = re.compile(
     r"|failed to connect to the docker API",
     re.IGNORECASE,
 )
+# The generated-catalogue and vocabulary document checks (#4878): seconds, and a stale
+# kv catalogue or field map only shows in them, not in the changed-test selection.
+CATALOGUE_MODULES = (
+    "test_key_value_service",
+    "test_canonical_field_map_doc",
+    "test_canonical_vocabulary_accountability",
+)
 # The cheap repository-wide guards `--guards` runs (#4714): the pre-push hook's
 # architecture guards, the repository-wide checks and the frontend design tokens.
 GUARD_MODULES = (
+    *CATALOGUE_MODULES,
     "test_provider_coupling_guard",
     "test_backend_layer_contracts",
     "test_server_composition_architecture",
@@ -307,9 +316,11 @@ def build_steps(
     selection = tests_base or base
     # CI runs the full suite on every PR; a fallback runs here only on --full.
     skip = [] if full else ["--skip-full-fallback"]
-    runner = [python, "tests/run_tests.py", *skip, "--changed", "--base", selection]
+    runner = [python, TEST_RUNNER, *skip, "--changed", "--base", selection]
+    catalogue = [arg for name in CATALOGUE_MODULES for arg in ("--module", name)]
     steps = [
         ("tests", runner),
+        ("catalogue", [python, TEST_RUNNER, *catalogue]),
         (
             "compile",
             [python, "-m", "compileall", "-q", "server.py", "backend", "tests"],
@@ -342,7 +353,7 @@ def guard_steps() -> list[tuple[str, list[str]]]:
     modules = [arg for name in GUARD_MODULES for arg in ("--module", name)]
     return [
         ("docs", [python, "scripts/regenerate_docs.py", "--check", str(ROOT)]),
-        ("guards", [python, "tests/run_tests.py", *modules]),
+        ("guards", [python, TEST_RUNNER, *modules]),
     ]
 
 
