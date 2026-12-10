@@ -274,8 +274,11 @@ class IntervalsNutritionPushTests(unittest.TestCase):
 
     def test_a_new_connection_backfills_again_and_reconciles_an_emptied_day(self):
         saved = self.diary.log_meal(meal())
+        self.push.retry_pending()
+        self.assertTrue(self.counts()["backfill_done"])
         self.configured = False
         self.push.retry_pending()
+        self.assertFalse(self.counts()["backfill_done"])
         # Changed while not connected: nothing is marked, nothing is sent.
         self.diary.delete_meal(saved["id"])
         self.diary.log_meal(meal(OTHER, kcal=300))

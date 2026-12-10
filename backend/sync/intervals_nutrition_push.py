@@ -17,9 +17,10 @@ Each diary change, also an undo, marks the day pending inside the diary's own
 transaction, so a restart or a failed request never loses it; a save then pushes
 after the commit on its own thread. A failure leaves the day pending, and the
 five-minute housekeeping tick retries pending days (``RETRY_BATCH`` per tick). A
-one-time backfill sends the days with entries of the last ``BACKFILL_DAYS`` days
-(``BACKFILL_KEY``). Nothing is sent without an Intervals.icu API key and athlete
-id.
+backfill, once per connection, sends the days with entries or a link of the last
+``BACKFILL_DAYS`` days (``BACKFILL_KEY``; a gap without an API key and athlete id
+clears it). Nothing is sent without them. A restored backup is not reconciled
+(#4876).
 
 Freshness for the diagnostics (``last_ok_at``): the last time a tick found no
 pending day, so a day without diary changes stays fresh; a stuck pending day
@@ -274,7 +275,7 @@ class IntervalsNutritionPush:
             self._bump(db, "failed", error_class)
 
     def retry_pending(self) -> int:
-        """The housekeeping tick: the one-time backfill, then retry pending days.
+        """The housekeeping tick: the backfill, then retry pending days.
         Returns how many days were tried. A tick that ends with no pending day
         refreshes the freshness mark."""
         try:
