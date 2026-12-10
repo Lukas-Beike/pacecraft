@@ -36,7 +36,7 @@ The client SHALL use semantic labels, focusable controls and scroll regions, cur
 
 #### Scenario: Large text size
 - **WHEN** the text size grows up to 200 %
-- **THEN** the Mehr menu and the status strip wrap their text, so neither clips text nor leaves the viewport.
+- **THEN** the Mehr menu and the status strip wrap their text, so neither clips text nor leaves the viewport, and the rows of Verlauf's fit scale ("Welche Quelle trifft dein Gewicht?") in a card narrower than 16rem put the lane on its own full-width line under the name and value, so it keeps a usable width (#4869).
 
 #### Scenario: Dialog opens and closes
 - **WHEN** an accessible application dialog opens and later closes

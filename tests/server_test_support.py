@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 import shutil
 import sys
 import tempfile
 import unittest
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
 from support import (
+    VIOLATIONS,
     create_test_session,  # noqa: F401 - compatibility export for tests
     reset_application_state,
 )
@@ -41,6 +44,9 @@ os.environ.update(
     }
 )
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# Not a static import: the selector would then tie every server test to the nutrition wiring.
+nutrition_wiring = importlib.import_module("backend.nutrition.wiring")
+
 _original_read_text = Path.read_text
 
 
@@ -50,6 +56,23 @@ def _isolated_read_text(path, *args, **kwargs):
     return _original_read_text(path, *args, **kwargs)
 
 
+class _InertThread:
+    """A thread that never starts: the app's background calendar refresh would read
+    Intervals.icu with the fake key (the network guard refuses it, #4877); the
+    calendar's own tests build `IntervalsCalendar` directly with their own factory."""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def start(self):
+        pass
+
+
+patch.object(
+    nutrition_wiring,
+    "IntervalsCalendar",
+    partial(nutrition_wiring.IntervalsCalendar, thread_factory=_InertThread),
+).start()
 with patch.object(Path, "read_text", _isolated_read_text):
     import server
 
@@ -78,6 +101,14 @@ class ServerTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        refused_before = len(VIOLATIONS)
+
+        def no_network_call_was_refused():
+            # A refusal inside a worker thread only prints there (#4877).
+            if refused := VIOLATIONS[refused_before:]:
+                raise AssertionError(f"Real network calls were refused: {refused}")
+
+        cls.addClassCleanup(no_network_call_was_refused)
         cls._original_config = server.CONFIG_HOLDER.value
         cls._original_data_dir = server.DATA_DIR
         cls._original_db_path = server.DB_PATH

@@ -22,9 +22,13 @@ setup then fails. Dependabot therefore ignores the direct Graphify requirements
 reports a newer version, or a Dependabot alert names one of them, raise the pin
 in `requirements-graphify.in` and run the Graphify command above on Windows.
 `prepare_worktree.py` reports only `==` pins, so it names `graphifyy`; `pywin32`
-(`>=`) moves to its newest release whenever that command regenerates the lock. A
-Dependabot update of a package the Graphify lock shares or pulls in transitively
-can still touch that lock; regenerate it on Windows the same way. The
+(`>=`) moves to its newest release whenever that command regenerates the lock.
+The pip updater excludes `requirements-graphify.*` (`exclude-paths`) and never
+touches that pair: it runs Python 3.15 and `graphifyy` requires `<3.15`, so
+resolving the pair failed every pip run (#4570). After a change here read one
+"Check for updates" log: no `dependency_file_not_resolvable`. A Dependabot
+alert for another package in that lock is fixed by hand on Windows: run the
+Graphify command with `--upgrade-package <name>`. The
 lock contract test accepts the options in any order, as pip-tools releases
 differ, but requires exactly the options shown.
 

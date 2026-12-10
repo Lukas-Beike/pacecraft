@@ -77,6 +77,13 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
             self.calls.append("drain")
             yield
 
+        def nutrition_days() -> Any:
+            # Read under the gate, before the swap; the resend runs after it.
+            self.assertTrue(self.gate.state()["active"])
+            self.calls.append("nutrition-days")
+            return lambda: self.calls.append("nutrition-resend")
+
+        self.nutrition_days = nutrition_days
         self.validation.stage.side_effect = stage
         self.validation.validate.side_effect = validate
         self.backup.checkpoint.side_effect = lambda: self.calls.append("checkpoint")
@@ -108,6 +115,7 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
                 diagnostics_suspended=self.diagnostics_suspended,
                 logger=self.logger,
                 refresh_credentials=lambda: self.calls.append("credentials-refresh"),
+                nutrition_resend=self.nutrition_days,
             )
         )
 
@@ -135,6 +143,7 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
             self.calls,
             [
                 "stage",
+                "nutrition-days",
                 "diagnostics-suspend",
                 "validate",
                 "checkpoint",
@@ -142,6 +151,7 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
                 "diagnostics-discard",
                 "credentials-refresh",
                 "sync-resume",
+                "nutrition-resend",
                 "sync-wake",
             ],
         )
@@ -297,7 +307,9 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
         self.assertEqual(self.database_path.read_bytes(), b"replacement database")
         self.assertTrue(result["restored"])
         self.assertFalse((self.data_dir / "staged.db").exists())
-        self.assertEqual(self.calls[:2], ["stage", "diagnostics-suspend"])
+        self.assertEqual(
+            self.calls[:3], ["stage", "nutrition-days", "diagnostics-suspend"]
+        )
 
     def test_staged_upload_is_removed_when_the_maintenance_gate_refuses(self) -> None:
         with (

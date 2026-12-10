@@ -98,6 +98,14 @@ class WorkflowSourceTests(unittest.TestCase):
             "npm": "    ignore:\n      - dependency-name: modern-web-guidance\n",
         }
         for update in updates:
+            if update.startswith("pip"):
+                # The updater's Python 3.15 cannot resolve the Graphify lock
+                # (graphifyy needs <3.15); only that pair is excluded (#4570).
+                self.assertIn(
+                    '    exclude-paths:\n      - "requirements-graphify.*"\n'
+                    "    ignore:\n",
+                    update,
+                )
             self.assertIn("target-branch: develop", update)
             self.assertIn("commit-message:", update)
             ecosystem = update.splitlines()[0]
@@ -106,6 +114,7 @@ class WorkflowSourceTests(unittest.TestCase):
                 update = update.replace(allowed[ecosystem], "")
             self.assertNotIn("ignore:", update)
             self.assertNotIn("dependency-name:", update)
+        self.assertEqual(configuration.count("exclude-paths:"), 1)
 
     def test_workflow_actions_are_immutable_and_ci_does_not_persist_credentials(self):
         root = Path(__file__).resolve().parents[1]

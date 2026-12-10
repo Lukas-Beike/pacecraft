@@ -702,6 +702,9 @@ function energyFitAxis(domain) {
   const axis = h("div", { className: "energy-fit-axis", "aria-hidden": "true" });
   for (let value = domain.low; value <= domain.high; value += domain.step) {
     const tick = energyFitMark("energy-fit-tick", domain.at(value));
+    // The labels at the axis ends align to them when the lane takes the full width (#4869).
+    if (value === domain.low) tick.dataset.edge = "start";
+    else if (domain.at(value) > 99.9) tick.dataset.edge = "end";
     tick.textContent = formatWhole(value);
     axis.append(tick);
   }
