@@ -57,9 +57,9 @@ only those, each against its own fresh unseeded fixture as CI does (a logout or
 privacy spec ends the shared session; the demo seed changes what a spec counts):
 
 ```text
-python scripts/native_fixture.py --python <venv>/bin/python --project desktop \
+<venv>/bin/python scripts/native_fixture.py --project desktop \
   --spec e2e/<spec> [--today YYYY-MM-DD]
-python scripts/native_fixture.py --python <venv>/bin/python --changed
+<venv>/bin/python scripts/native_fixture.py --changed
 ```
 
 `--changed` selects the specs the diff against `origin/develop` changes; `--today`

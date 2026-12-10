@@ -1,17 +1,18 @@
 """Run named browser specs, each against its own fresh native fixture (#4883).
 
-    python scripts/native_fixture.py [--project desktop] [--today YYYY-MM-DD] [--seed]
-        [--python PATH] [--base REF] (--spec e2e/<name>.spec.js ... | --changed)
+    <venv>/bin/python scripts/native_fixture.py [--project desktop]
+        [--today YYYY-MM-DD] [--seed] [--base REF]
+        (--spec e2e/<name>.spec.js ... | --changed)
 
-For a Linux host without Docker (docs/testing.md). Every spec gets a new
-disposable fixture in its own temporary directory, started unseeded as in CI
+For a Linux host without Docker (docs/testing.md); run it with the interpreter
+that has `sqlcipher3` installed, which also starts the fixtures. Every spec gets a
+new disposable fixture in its own temporary directory, started unseeded as in CI
 (`--seed` opts into the demo data). The helper starts the fixture itself, keeps
-its PID, and stops only that PID when the spec ends, on an error and on SIGTERM;
-it never matches other processes by name, so a fixture of another lane survives.
-`--python` (or FIXTURE_PYTHON) names the interpreter with `sqlcipher3` installed.
-`--changed` selects the e2e specs the diff against `--base` (default
-origin/develop) adds or changes. Exit 0: every spec passed; 1: a spec failed;
-2: bad input or a fixture that never became ready.
+its PID, and stops only that PID when the spec ends, on an error and on SIGTERM
+or SIGHUP; it never matches other processes by name, so a fixture of another
+lane survives. `--changed` selects the e2e specs the diff against `--base`
+(default origin/develop) adds or changes. Exit 0: every spec passed; 1: a spec
+failed or its fixture did not start; 2: bad input.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -32,7 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FAKE_PASSWORD = "e2e-fixture-password-1234"
 PROJECTS = ("desktop", "mobile", "tablet-landscape")
-SPEC = re.compile(r"e2e/[\w.-]+\.spec\.js")
+REF = re.compile(r"[A-Za-z0-9][\w./-]*")
 READY_SECONDS = 45
 HOST_ENV = frozenset(
     {
@@ -50,6 +52,16 @@ HOST_ENV = frozenset(
     }
 )
 RESULTS = Path(tempfile.gettempdir()) / "native-fixture-results"
+LIVE: list[subprocess.Popen] = []  # the fixtures this run started, until stopped
+
+
+class FixtureStartError(RuntimeError):
+    """The fixture of one spec did not become ready."""
+
+
+def known_specs() -> dict[str, Path]:
+    """The specs of this checkout by name; only these ever reach a command."""
+    return {p.relative_to(ROOT).as_posix(): p for p in (ROOT / "e2e").glob("*.spec.js")}
 
 
 def free_port() -> int:
@@ -69,15 +81,15 @@ def changed_specs(base: str) -> list[str]:
 
     names = set(git("diff", "--name-only", git("merge-base", base, "HEAD")[0]))
     names |= set(git("ls-files", "--others", "--exclude-standard"))
-    return sorted(n for n in names if SPEC.fullmatch(n) and (ROOT / n).is_file())
+    return sorted(names & known_specs().keys())
 
 
-def pinned_day(spec: str, today: date | None) -> date | None:
+def pinned_day(spec: Path, today: date | None) -> date | None:
     """The day a spec runs on. Only a spec built on e2e/helpers/today.js moves its
     browser clock to the pinned day; for any other spec a pinned fixture day
     disagrees with the browser's real day and fails it on a clean develop (#4883)."""
-    if today and "helpers/today" not in (ROOT / spec).read_text(encoding="utf-8"):
-        print(f"{spec}: no helpers/today.js; run on the real day, --today ignored")
+    if today and "helpers/today" not in spec.read_text(encoding="utf-8"):
+        print(f"{spec.name}: no helpers/today.js; run on the real day, --today ignored")
         return None
     return today
 
@@ -137,6 +149,8 @@ def wait_ready(proc: subprocess.Popen, port: int) -> bool:
 
 def stop(proc: subprocess.Popen) -> None:
     """Stop the process this helper started, by its PID object, never by name."""
+    if proc in LIVE:
+        LIVE.remove(proc)
     if proc.poll() is None:
         proc.terminate()
         try:
@@ -147,7 +161,7 @@ def stop(proc: subprocess.Popen) -> None:
 
 
 def start_fixture(
-    args: argparse.Namespace, scratch: Path, today: date | None
+    seed: bool, scratch: Path, today: date | None
 ) -> tuple[subprocess.Popen, int]:
     """A ready fixture and its port. A start that loses its port to another process
     exits at once, so it is retried on a new port with new data (three tries)."""
@@ -159,38 +173,39 @@ def start_fixture(
         log = scratch / f"fixture-{attempt}.log"
         with log.open("wb") as sink:
             proc = subprocess.Popen(
-                [args.python, str(ROOT / "e2e/fixture_runtime.py")],
+                [sys.executable, str(ROOT / "e2e/fixture_runtime.py")],
                 cwd=ROOT,
-                env=fixture_env(data_dir, port, args.seed, today),
+                env=fixture_env(data_dir, port, seed, today),
                 stdout=sink,
                 stderr=subprocess.STDOUT,
             )
+            LIVE.append(proc)  # main's finally stops it on any later signal
         print(f"fixture pid {proc.pid} on port {port}", flush=True)
-        try:
-            if wait_ready(proc, port):
-                return proc, port
-        except BaseException:  # a signal or Ctrl-C while waiting
-            stop(proc)
-            raise
+        if wait_ready(proc, port):
+            return proc, port
         stop(proc)
         tail = "\n".join(log.read_text(errors="replace").splitlines()[-8:])
-    print(f"The fixture did not start:\n{tail}", file=sys.stderr)
-    raise SystemExit(2)
+    raise FixtureStartError(tail)
 
 
-def run_spec(spec: str, args: argparse.Namespace) -> int:
+def run_spec(name: str, spec: Path, args: argparse.Namespace) -> int:
     today = pinned_day(spec, args.today)
     with tempfile.TemporaryDirectory(prefix="native-fixture-") as scratch_name:
         scratch = Path(scratch_name)
-        proc, port = start_fixture(args, scratch, today)
-        results = RESULTS / Path(spec).stem
+        try:
+            proc, port = start_fixture(args.seed, scratch, today)
+        except FixtureStartError as error:
+            print(f"{name}: the fixture did not start:\n{error}", file=sys.stderr)
+            return 1
+        RESULTS.mkdir(exist_ok=True)
+        results = Path(tempfile.mkdtemp(prefix=f"{spec.stem}-", dir=RESULTS))
         try:
             code = subprocess.run(
                 [
                     "node",
                     "node_modules/@playwright/test/cli.js",
                     "test",
-                    re.escape(spec) + "$",
+                    re.escape(name) + "$",
                     "--project",
                     args.project,
                     "--workers=1",
@@ -205,7 +220,9 @@ def run_spec(spec: str, args: argparse.Namespace) -> int:
         finally:
             stop(proc)
     if code:
-        print(f"{spec}: traces and screenshots in {results}")
+        print(f"{name}: traces and screenshots in {results}")
+    else:
+        shutil.rmtree(results, ignore_errors=True)
     return code
 
 
@@ -221,20 +238,19 @@ def parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--seed", action="store_true", help="demo data, as FIXTURE_AUTO_SEED=1"
     )
-    parser.add_argument(
-        "--python", default=os.environ.get("FIXTURE_PYTHON") or sys.executable
-    )
     args = parser.parse_args(argv)
     if (ROOT / ".env").exists():  # the server would load it into the fixture
         parser.error(
             "the checkout holds a local settings file; the fixture never runs with one"
         )
     if args.changed:
+        if not REF.fullmatch(args.base):
+            parser.error(f"not a git ref: {args.base}")
         try:
             args.spec += changed_specs(args.base)
         except subprocess.CalledProcessError:
             parser.error(f"cannot compare with {args.base}")
-    bad = [s for s in args.spec if not SPEC.fullmatch(s) or not (ROOT / s).is_file()]
+    bad = [s for s in args.spec if s not in known_specs()]
     if bad:
         parser.error(f"not an e2e spec: {', '.join(bad)}")
     args.spec = list(dict.fromkeys(args.spec))
@@ -248,9 +264,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     for name in (signal.SIGTERM, signal.SIGHUP):  # raise, so the finally blocks run
         signal.signal(name, lambda *_: sys.exit(143))
-    failed = [spec for spec in args.spec if run_spec(spec, args) != 0]
-    for spec in failed:
-        print(f"FAILED {args.project}: {spec}")
+    specs = known_specs()
+    try:
+        failed = [n for n in args.spec if run_spec(n, specs[n], args) != 0]
+    finally:
+        while LIVE:  # stop() takes the process off the list
+            stop(LIVE[-1])
+    for name in failed:
+        print(f"FAILED {args.project}: {name}")
     return 1 if failed else 0
 
 

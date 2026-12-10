@@ -16,7 +16,11 @@ import native_fixture
 
 
 def args(*extra):
-    return native_fixture.parse(["--python", "py", *extra])
+    return native_fixture.parse(list(extra))
+
+
+def spec_path(name):
+    return native_fixture.ROOT / "e2e" / name
 
 
 class NativeFixtureTests(unittest.TestCase):
@@ -61,9 +65,10 @@ class NativeFixtureTests(unittest.TestCase):
     def test_a_pinned_day_reaches_only_specs_that_move_the_browser_clock(self):
         day = date(2026, 12, 2)
         with redirect_stdout(io.StringIO()):
-            self.assertEqual(native_fixture.pinned_day("e2e/energy.spec.js", day), day)
-            self.assertIsNone(native_fixture.pinned_day("e2e/toast.spec.js", day))
-            self.assertIsNone(native_fixture.pinned_day("e2e/toast.spec.js", None))
+            energy, toast = spec_path("energy.spec.js"), spec_path("toast.spec.js")
+            self.assertEqual(native_fixture.pinned_day(energy, day), day)
+            self.assertIsNone(native_fixture.pinned_day(toast, day))
+            self.assertIsNone(native_fixture.pinned_day(toast, None))
 
     def test_only_existing_e2e_specs_are_accepted(self):
         for bad in ("e2e/missing.spec.js", "../e2e/toast.spec.js", "scripts/x.py"):
@@ -75,6 +80,8 @@ class NativeFixtureTests(unittest.TestCase):
                 args("--spec", bad)
         chosen = args("--spec", "e2e/toast.spec.js", "--spec", "e2e/toast.spec.js")
         self.assertEqual(chosen.spec, ["e2e/toast.spec.js"])
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            args("--changed", "--base", "--upload-pack=x")
 
     def test_changed_lists_only_changed_existing_specs(self):
         def run(argv, **_):
@@ -99,11 +106,37 @@ class NativeFixtureTests(unittest.TestCase):
             mock.patch.object(
                 native_fixture, "wait_ready", side_effect=SystemExit(143)
             ),
+            mock.patch.object(native_fixture.signal, "signal"),
             redirect_stdout(io.StringIO()),
             self.assertRaises(SystemExit),
         ):
-            native_fixture.start_fixture(args(), Path(scratch), None)
+            real_start = native_fixture.start_fixture
+
+            def run_spec(name, spec, chosen):
+                real_start(False, Path(scratch), None)
+
+            with mock.patch.object(native_fixture, "run_spec", run_spec):
+                native_fixture.main(["--spec", "e2e/toast.spec.js"])
         proc.terminate.assert_called_once_with()
+        self.assertEqual(native_fixture.LIVE, [])
+
+    def test_a_fixture_that_does_not_start_fails_its_spec_and_the_run_continues(self):
+        failing = mock.Mock(side_effect=native_fixture.FixtureStartError("log tail"))
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(native_fixture, "start_fixture", failing),
+            mock.patch.object(native_fixture.signal, "signal"),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            code = native_fixture.main(
+                ["--spec", "e2e/toast.spec.js", "--spec", "e2e/history-undo.spec.js"]
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(failing.call_count, 2)
+        self.assertIn("FAILED desktop: e2e/toast.spec.js", out.getvalue())
+        self.assertIn("FAILED desktop: e2e/history-undo.spec.js", out.getvalue())
+        self.assertIn("log tail", err.getvalue())
 
     def test_stop_ends_only_the_process_it_was_given(self):
         running = mock.Mock(**{"poll.return_value": None})
