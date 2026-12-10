@@ -1109,6 +1109,17 @@ textarea,
 .energy-span { display: block; color: var(--muted); font-size: .72rem; font-weight: 400; white-space: nowrap; }
 /* "mit Alltag ≈ …" wraps inside the value column (#3723). */
 .energy-fit-value [data-fit-learned] { white-space: normal; }
+/* Larger text or a narrow card: the lane takes its own full-width line under the name and value, so it keeps its width at 200 % text (#4869). */
+.energy-fit { container-type: inline-size; }
+@container (max-width: 16rem) {
+  .energy-fit-axis { margin: 0 0 8px; }
+  .energy-fit-tick[data-edge="start"] { transform: none; }
+  .energy-fit-tick[data-edge="end"] { transform: translateX(-100%); }
+  .energy-fit-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+  .energy-fit-name { flex: 1 1 auto; }
+  .energy-fit-value { margin-left: auto; }
+  .energy-fit-lane { order: 1; flex: 0 0 100%; }
+}
 .energy-fit [data-color="1"] { --fit-color: var(--chart-series-1); }
 .energy-fit [data-color="2"] { --fit-color: var(--chart-series-2); }
 .energy-fit [data-color="3"] { --fit-color: var(--chart-series-3); }
