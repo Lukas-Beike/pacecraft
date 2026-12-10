@@ -12,16 +12,13 @@ from collections.abc import Callable, Mapping
 from datetime import date
 from typing import Any, Protocol
 
-from backend.errors import COACH_ABORTED_ERROR, AppError
-from backend.performance.morning_battery_service import MorningBodyBatteryService
+from backend.errors import AppError
 from backend.sync.garmin_service import (
     GARMIN_AUTOMATIC_SYNC_DAYS,
     GarminSyncService,
-    refresh_morning_battery_after_sync,
 )
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
 from backend.sync.queue import SyncJobQueueService
-from backend.sync.wahoo_sync import WahooSyncService
 
 
 def _requested_days(requested_days: Any, provider: str, all_sync_days: int) -> int:
@@ -44,10 +41,6 @@ def _requested_days(requested_days: Any, provider: str, all_sync_days: int) -> i
             reason="invalid_refresh_request",
         )
     return days
-
-
-def _cancel_kwargs(cancel_event: threading.Event | None) -> dict[str, Any]:
-    return {"cancel_event": cancel_event} if cancel_event is not None else {}
 
 
 def _raise_if_busy(result: Mapping[str, Any], provider_label: str) -> None:
@@ -80,19 +73,14 @@ class GarminSynchronousRefresh:
     backfill stays a queued job. The result flags a narrowed whole-history
     request as ``history_limited``. A catch-up window that ends before today,
     or an awaited run whose window could not be confirmed, makes the result
-    ``partial``, as does a morning Body Battery refresh that failed, was busy
-    or was cancelled. Only an ``ok`` or ``partial`` run counts as completed;
+    ``partial``. Only an ``ok`` or ``partial`` run counts as completed;
     any other outcome fails the refresh.
     """
 
     def __init__(
-        self,
-        garmin_sync_service: GarminSyncService,
-        morning_body_battery_service: MorningBodyBatteryService,
-        all_sync_days: int,
+        self, garmin_sync_service: GarminSyncService, all_sync_days: int
     ) -> None:
         self._garmin_sync_service = garmin_sync_service
-        self._morning_body_battery_service = morning_body_battery_service
         self._all_sync_days = all_sync_days
 
     def refresh(
@@ -114,18 +102,13 @@ class GarminSynchronousRefresh:
                 f"Die {label}-Aktualisierung lieferte kein verwertbares Ergebnis.",
                 reason="provider_refresh_failed",
             )
-        battery_refreshed = refresh_morning_battery_after_sync(
-            result, self._morning_body_battery_service, cancel_event
-        )
         window_unconfirmed = bool(result.get("window_unconfirmed"))
         return {
             "ok": True,
             "status": "completed",
             "provider": provider,
             "activity_days": None if window_unconfirmed else days,
-            "partial": status == "partial"
-            or end_date is not None
-            or not battery_refreshed,
+            "partial": status == "partial" or end_date is not None,
             "history_limited": history_limited,
             "synchronous_refresh": True,
         }
@@ -182,97 +165,6 @@ class GarminSynchronousRefresh:
             cancel_event=cancel_event,
             include_recovery=True,
         )
-
-
-# Days a waiting Coach refresh reads from Wahoo when it names no usable window.
-WAHOO_COACH_REFRESH_DAYS = 7
-
-
-class WahooSynchronousRefresh:
-    """Runs the Wahoo workout refresh inline for a Coach request that waits.
-
-    A scheduled or manual run that holds the Wahoo lock is awaited for up to
-    ``wait_seconds`` before this request reads; a cancelled request never starts
-    a read. Like the Garmin refresh it reads a short catch-up window: no ``days``
-    or the whole-history sentinel use ``WAHOO_COACH_REFRESH_DAYS`` and an
-    explicit window is kept, both bounded by the stored Wahoo sync period
-    (``stored_days``). A partial read is reported as ``partial`` and an
-    unconnected Wahoo account fails the refresh.
-    """
-
-    def __init__(
-        self,
-        wahoo_sync_service: WahooSyncService,
-        all_sync_days: int,
-        *,
-        wait_seconds: float = 120.0,
-        stored_days: Callable[[], int] | None = None,
-    ) -> None:
-        self._stored_days = stored_days
-        self._wahoo_sync_service = wahoo_sync_service
-        self._all_sync_days = all_sync_days
-        self._wait_seconds = wait_seconds
-
-    def refresh(
-        self,
-        provider: str,
-        arguments: Mapping[str, Any],
-        cancel_event: threading.Event | None,
-    ) -> dict[str, Any]:
-        requested_days: Any = arguments.get("days")
-        days = (
-            None
-            if requested_days is None
-            else _requested_days(requested_days, provider, self._all_sync_days)
-        )
-        label = DEFAULT_PROVIDER_REGISTRY.get(provider).label
-        if cancel_event is not None and cancel_event.is_set():
-            raise AppError(499, COACH_ABORTED_ERROR, reason="chat_cancelled")
-        # The sync acquires the lock itself, waiting for a running read to end.
-        result = self._wahoo_sync_service.sync(
-            self._window(days),
-            "Chat-Anfrage",
-            wait_seconds=self._wait_seconds,
-            cancel_event=cancel_event,
-        )
-        if (
-            result.get("status") == "already_running"
-            and cancel_event is not None
-            and cancel_event.is_set()
-        ):
-            raise AppError(499, COACH_ABORTED_ERROR, reason="chat_cancelled")
-        _raise_if_busy(result, label)
-        status = result.get("status")
-        if status == "not_configured":
-            raise AppError(
-                503,
-                str(result.get("message") or f"{label} ist nicht verbunden."),
-                reason="not_configured",
-            )
-        if status not in {"ok", "partial"}:
-            raise AppError(
-                503,
-                f"Die {label}-Aktualisierung lieferte kein verwertbares Ergebnis.",
-                reason="provider_refresh_failed",
-            )
-        return {
-            "ok": True,
-            "status": "completed",
-            "provider": provider,
-            "partial": status == "partial",
-            "synchronous_refresh": True,
-        }
-
-    def _window(self, days: int | None) -> int:
-        """Return the short catch-up window, bounded by the stored sync period."""
-        if days is None or days == self._all_sync_days:
-            window = WAHOO_COACH_REFRESH_DAYS
-        else:
-            window = days
-        if self._stored_days is None:
-            return window
-        stored = self._stored_days()
-        return window if stored == self._all_sync_days else max(1, min(window, stored))
 
 
 class ProviderRefreshCommandService:

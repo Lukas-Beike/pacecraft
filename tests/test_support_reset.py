@@ -24,19 +24,18 @@ class ResetApplicationStateTests(unittest.TestCase):
     def _seed_populated_state(self):
         """Insert one row per table family, including a parent-child chain.
 
-        activity_detail_sets -> activity_records -> activity_sessions and
-        activity_laps -> activity_detail_sets form FK chains that the
-        alphabetical delete order cannot satisfy without deferred checks.
+        sync_job_items -> sync_jobs forms an FK chain that the alphabetical
+        delete order cannot satisfy without deferred checks.
         """
         with server.database_manager().unit_of_work() as db:
             db.execute(
                 "INSERT INTO provider_records(provider, record_kind, source_record_id, payload, payload_hash, fetched_at, state, created_at, updated_at) "
-                "VALUES ('intervals', 'activity', 'i1', '{}', ?, ?, 'active', ?, ?)",
+                "VALUES ('garmin', 'weight', 'w1', '{}', ?, ?, 'active', ?, ?)",
                 (SHA256, TIMESTAMP, TIMESTAMP, TIMESTAMP),
             )
             db.execute(
                 "INSERT INTO observations(natural_key, metric, value, unit, source_kind, recorded_by, observed_on, mapper_version, created_at, updated_at) "
-                "VALUES ('synthetic-observation', 'load', 1.0, 'tss', 'provider', 'sync', '2026-10-01', 1, '2026-10-01T08:00:00+00:00', '2026-10-01T08:00:00+00:00')"
+                "VALUES ('synthetic-observation', 'weight', 80.0, 'kg', 'provider', 'sync', '2026-10-01', 1, '2026-10-01T08:00:00+00:00', '2026-10-01T08:00:00+00:00')"
             )
             db.execute(
                 "INSERT INTO nutrition_logs(id, meal_date, logged_at, meal_type, description, kcal, created_at, updated_at) "
@@ -44,34 +43,14 @@ class ResetApplicationStateTests(unittest.TestCase):
                 (TIMESTAMP, TIMESTAMP, TIMESTAMP),
             )
             db.execute(
-                "INSERT INTO activity_sessions(activity_id, primary_provider, primary_provider_activity_id, started_at, created_at, updated_at) "
-                "VALUES ('act_synthetic1', 'intervals', 'i1', ?, ?, ?)",
-                (TIMESTAMP, TIMESTAMP, TIMESTAMP),
+                "INSERT INTO sync_jobs(id, provider, type, status, payload, requested_by, created_at, updated_at) "
+                "VALUES ('synthetic-job', 'garmin', 'refresh', 'completed', '{}', 'test', ?, ?)",
+                (TIMESTAMP, TIMESTAMP),
             )
             db.execute(
-                "INSERT INTO activity_records(provider, provider_activity_id, activity_id, mapper_version, source_kind, recorded_by, "
-                "sport, environment, started_at, load_model, fetched_at, created_at, updated_at) "
-                "VALUES ('intervals', 'i1', 'act_synthetic1', 1, 'provider', 'sync', 'Ride', 'outdoor', ?, 'synthetic', ?, ?, ?)",
-                (TIMESTAMP, TIMESTAMP, TIMESTAMP, TIMESTAMP),
-            )
-            db.execute(
-                "INSERT INTO activity_detail_sets(provider, provider_activity_id, detail_kind, mapper_version, origin, source_kind, "
-                "recorded_by, lap_source, content_sha256, fetched_at, created_at, updated_at) "
-                "VALUES ('intervals', 'i1', 'laps', 1, 'fetch', 'provider', 'sync', 'provider', ?, ?, ?, ?)",
-                (SHA256, TIMESTAMP, TIMESTAMP, TIMESTAMP),
-            )
-            db.execute(
-                "INSERT INTO activity_laps(provider, provider_activity_id, lap_index, kind, start_offset_s, end_offset_s) "
-                "VALUES ('intervals', 'i1', 0, 'lap', 0, 60)"
-            )
-            db.execute(
-                "INSERT INTO activity_detail_analysis(activity_id, analysis_version, input_sha256, payload, computed_at, created_at, updated_at) "
-                "VALUES ('act_synthetic1', 1, ?, '{}', ?, ?, ?)",
-                (SHA256, TIMESTAMP, TIMESTAMP, TIMESTAMP),
-            )
-            db.execute(
-                "INSERT OR REPLACE INTO planning_state(id, revision, updated_at) VALUES (1, 7, ?)",
-                (TIMESTAMP,),
+                "INSERT INTO sync_job_items(id, job_id, item_key, operation, payload_hash, status, created_at, updated_at) "
+                "VALUES ('synthetic-item', 'synthetic-job', 'garmin:refresh', 'refresh', 'hash', 'completed', ?, ?)",
+                (TIMESTAMP, TIMESTAMP),
             )
             db.execute(
                 "INSERT INTO kv(key, value, updated_at) VALUES ('synthetic-key', 'synthetic-value', ?)",
@@ -104,21 +83,16 @@ class ResetApplicationStateTests(unittest.TestCase):
         )
         self.assertNotIn("sqlite_sequence", discovered)
         self.assertEqual(discovered, sorted(discovered))
-        for table in (
-            "activity_laps",
-            "activity_detail_analysis",
-            "planning_state",
-            "kv",
-        ):
+        for table in ("sync_job_items", "nutrition_logs", "kv"):
             self.assertIn(table, discovered)
 
     def test_reset_clears_populated_state_across_every_table_family(self):
         self._seed_populated_state()
-        self.assertIn("activity_laps", self._non_empty_tables())
+        self.assertIn("sync_job_items", self._non_empty_tables())
 
         reset_application_state(server)
 
-        self.assertEqual(self._non_empty_tables(), {"kv", "planning_state"})
+        self.assertEqual(self._non_empty_tables(), {"kv"})
 
     def test_reset_keeps_foreign_keys_consistent_after_populated_state(self):
         self._seed_populated_state()
@@ -128,15 +102,6 @@ class ResetApplicationStateTests(unittest.TestCase):
         with server.database_manager().unit_of_work() as db:
             violations = db.execute("PRAGMA foreign_key_check").fetchall()
         self.assertEqual(violations, [])
-
-    def test_reset_reseeds_planning_state_at_revision_zero(self):
-        self._seed_populated_state()
-
-        reset_application_state(server)
-
-        with server.database_manager().unit_of_work() as db:
-            rows = db.execute("SELECT id, revision FROM planning_state").fetchall()
-        self.assertEqual([(row["id"], row["revision"]) for row in rows], [(1, 0)])
 
     def test_reset_removes_synthetic_kv_rows_but_writes_profile(self):
         self._seed_populated_state()
@@ -154,7 +119,7 @@ class ResetApplicationStateTests(unittest.TestCase):
         reset_application_state(server)
         reset_application_state(server)
 
-        self.assertEqual(self._non_empty_tables(), {"kv", "planning_state"})
+        self.assertEqual(self._non_empty_tables(), {"kv"})
 
 
 if __name__ == "__main__":

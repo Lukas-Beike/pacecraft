@@ -570,7 +570,7 @@ class McpRoutes:
             if method == "ping":
                 return {}
             if method == "prompts/get":
-                return prompt(str(params.get("name")), params.get("arguments"))
+                return prompt(str(params.get("name")))
             handler = handlers.get(method)
             return {**handler(), **_CACHE} if handler else None
         except AppError as exc:

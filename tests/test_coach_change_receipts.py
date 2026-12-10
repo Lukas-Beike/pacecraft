@@ -16,7 +16,7 @@ _PROFILE_CHANGE = {
 }
 _LIBRARY_CHANGE = {
     "id": "change-2",
-    "entity_type": "workout_library",
+    "entity_type": "nutrition_template",
     "action": "create",
     "after_hash": "hash-2",
 }
@@ -30,59 +30,13 @@ def _step(tool, result=None, changes=None):
 
 
 class ChangeSummaryTests(unittest.TestCase):
-    def test_accepted_blocking_finding_is_a_warning(self) -> None:
-        summary = change_summary(
-            [
-                _step(
-                    "apply_training_patch",
-                    {
-                        "ok": True,
-                        "plan_check_notes": [
-                            {
-                                "code": "illness_hard",
-                                "dates": ["2026-11-02"],
-                                "evidence": {},
-                            }
-                        ],
-                    },
-                )
-            ]
-        )
-        assert summary is not None
-        self.assertEqual(summary["plan_check_notes"][0]["severity"], "warning")
-
-    def test_plan_notes_are_safe_and_only_attached_to_successful_writes(self) -> None:
-        note = {
-            "code": "run_spike",
-            "dates": ["2026-11-02", "unsafe"],
-            "evidence": {"severity": "warning", "provider_text": "private"},
-            "message": "private",
-        }
-        summary = change_summary(
-            [
-                _step(
-                    "apply_training_patch",
-                    {"ok": True, "plan_check_notes": [note, note]},
-                ),
-                _step(
-                    "apply_training_patch", {"ok": False, "plan_check_notes": [note]}
-                ),
-            ]
-        )
-        assert summary is not None
-        self.assertEqual(
-            summary["plan_check_notes"],
-            [{"code": "run_spike", "dates": ["2026-11-02"], "severity": "warning"}],
-        )
-        self.assertNotIn("private", str(summary))
-
     def test_applied_tracked_writes_are_listed_once_and_undoable(self) -> None:
         summary = change_summary(
             [
                 _step("update_profile", changes=[_PROFILE_CHANGE]),
                 _step("update_profile", changes=[_PROFILE_CHANGE]),
                 _step(
-                    "manage_training_templates",
+                    "save_nutrition_template",
                     {"ok": True, "templates": [{"id": "a"}, {"id": "b"}]},
                     [_LIBRARY_CHANGE],
                 ),
@@ -113,7 +67,7 @@ class ChangeSummaryTests(unittest.TestCase):
             {
                 "labels": [
                     "Profil aktualisiert",
-                    "Trainingsvorlagen bearbeitet (2)",
+                    "Mahlzeitvorlage gespeichert (2)",
                     "Produktlücken gefüllt (1)",
                     "Riegel: Salz 0,4 (Web), Energie 540 (Yazio), Fett 9 (eigene Angabe), Ballaststoffe 2 (BLS)",
                 ],
@@ -128,13 +82,13 @@ class ChangeSummaryTests(unittest.TestCase):
         summary = change_summary(
             [
                 _step("update_profile", changes=[_PROFILE_CHANGE]),
-                _step("save_checkin"),
+                _step("save_skinfolds"),
             ]
         )
 
         assert summary is not None
         self.assertEqual(
-            summary["labels"], ["Profil aktualisiert", "Tages-Check-in gespeichert"]
+            summary["labels"], ["Profil aktualisiert", "Hautfalten gespeichert"]
         )
         self.assertFalse(summary["undoable"])
 
@@ -144,35 +98,12 @@ class ChangeSummaryTests(unittest.TestCase):
         summary = change_summary(
             [
                 _step("update_profile", changes=[_PROFILE_CHANGE]),
-                _step("apply_training_patch", changes=[_LIBRARY_CHANGE]),
+                _step("manage_nutrition_products", changes=[_LIBRARY_CHANGE]),
             ]
         )
 
         assert summary is not None
         self.assertEqual(len(summary["labels"]), 2)
-        self.assertFalse(summary["undoable"])
-
-    def test_a_card_free_sync_lists_its_remote_removals_without_turn_undo(
-        self,
-    ) -> None:
-        removal = "Wird bei Intervals.icu entfernt: Lauf 13.11.2026"
-        summary = change_summary(
-            [
-                _step(
-                    "start_intervals_plan_sync",
-                    {
-                        "ok": True,
-                        "status": "queued",
-                        "sync_job_id": "job-1",
-                        "remote_removals": [removal, removal],
-                    },
-                )
-            ]
-        )
-
-        assert summary is not None
-        # Two alike deletions stay two lines.
-        self.assertEqual(summary["labels"][1:], [removal, removal])
         self.assertFalse(summary["undoable"])
 
     def test_an_applied_history_undo_is_listed_and_blocks_turn_undo(self) -> None:
@@ -220,7 +151,7 @@ class ChangeSummaryTests(unittest.TestCase):
             _step("update_profile", changes=[_PROFILE_CHANGE]),
             "malformed",
             {"tool": "x", "changes": "malformed"},
-            _step("manage_training_templates", changes=[_LIBRARY_CHANGE]),
+            _step("save_nutrition_template", changes=[_LIBRARY_CHANGE]),
         ]
 
         self.assertEqual(turn_changes(receipts), [_PROFILE_CHANGE, _LIBRARY_CHANGE])
@@ -240,22 +171,12 @@ class ChangeSummaryTests(unittest.TestCase):
         self.assertEqual(turn_changes(receipts), [_PROFILE_CHANGE])
 
     def test_a_change_names_its_record_and_the_values_it_replaced(self) -> None:
-        update = _LIBRARY_CHANGE | {
-            "entity_type": "planned_unit",
-            "action": "update",
-            "detail": {
-                "subject": "Langer Lauf",
-                "date": "2026-11-22",
-                "fields": [["duration_minutes", 80, 85]],
-            },
-        }
         created = _LIBRARY_CHANGE | {
             "entity_type": "nutrition_template",
             "detail": {"subject": "Haferbrei", "date": "", "fields": []},
         }
         summary = change_summary(
             [
-                _step("apply_training_patch", changes=[update]),
                 _step("save_nutrition_template", changes=[created, created]),
             ]
         )
@@ -263,20 +184,19 @@ class ChangeSummaryTests(unittest.TestCase):
         assert summary is not None
         self.assertEqual(
             summary["details"],
-            ["Langer Lauf, So 22.11.: Dauer 80 → 85 min", "Haferbrei: neu"],
+            ["Haferbrei: neu"],
         )
 
     def test_a_turn_without_undo_says_why(self) -> None:
-        planning = change_summary([_step("apply_training_patch")])
-        mixed = change_summary([_step("apply_training_patch"), _step("save_checkin")])
+        mixed = change_summary(
+            [_step("manage_nutrition_products"), _step("save_skinfolds")]
+        )
         tracked = change_summary([_step("update_profile", changes=[_PROFILE_CHANGE])])
 
-        assert planning is not None and mixed is not None and tracked is not None
-        self.assertEqual(planning["undo_note"], "Rückgängig im Kalender")
+        assert mixed is not None and tracked is not None
         self.assertEqual(
             mixed["undo_note"],
-            "Nicht rückgängig zu machen: Geplante Einheiten angepasst"
-            " · Tages-Check-in gespeichert",
+            "Nicht rückgängig zu machen: Produkte geändert · Hautfalten gespeichert",
         )
         self.assertNotIn("undo_note", tracked)
 

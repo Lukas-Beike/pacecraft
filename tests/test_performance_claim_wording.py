@@ -1,6 +1,5 @@
 """Runtime sources must not make statements the M2 and M3 evidence cards forbid."""
 
-import re
 import unittest
 from pathlib import Path
 
@@ -8,16 +7,10 @@ from performance_claim_support import claim_wording_violations
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = (
-    "backend/performance/personal_recovery.py",
-    "backend/performance/report_service.py",
-    "backend/performance/recovery_context.py",
-    "backend/performance/canonical_recovery.py",
-    "backend/canonical/sleep_bounds.py",
-    "backend/providers/sleep_period_mapping.py",
     "backend/coach/tool_schemas.py",
     "backend/coach/context.py",
-    "backend/coach/activity_read_tools.py",
-    "public/analysis.js",
+    "public/body-charts.js",
+    "public/energy.js",
     "public/index.html",
 )
 
@@ -31,9 +24,6 @@ class ClaimWordingScanTests(unittest.TestCase):
         for path in SOURCES:
             with self.subTest(path=path):
                 self.assertEqual([], claim_wording_violations(_read(path)))
-
-    def test_recovery_labels_do_not_call_the_range_a_basis(self):
-        self.assertIsNone(re.search(r"\bBasis\b", _read("public/analysis.js")))
 
     def test_scan_flags_forbidden_terms_and_unqualified_sri(self):
         for text in (

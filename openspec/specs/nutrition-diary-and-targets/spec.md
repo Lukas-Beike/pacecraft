@@ -97,7 +97,7 @@ The system SHALL let the athlete in Ernährung › Produkte list the saved meals
 - **WHEN** the athlete presses "+ Mahlzeit" under a diary day that is not in the future
 - **THEN** a sheet offers the meal types Frühstück, Mittagessen, Abendessen and Snack, the product and food search and the saved meals; a picked product or food asks for its amount in its own unit and is logged on the shown day through the meal create path (a product also through its offline outbox), and a saved meal is logged with `POST /api/nutrition/templates/log` (#4304)
 
-Evidence: `backend/http_api/nutrition.py::NutritionPostRoutes._save_template`, `backend/nutrition/meal_library.py::NutritionMealLibraryService.save_template_from_meal`, `public/nutrition-templates.js`; `tests/test_nutrition_composition.py::NutritionCompositionTests::test_saved_meal_routes_keep_log_and_delete_with_the_server_values`, `tests/test_nutrition_uncertain_flag.py::UncertainMealFlagTests::test_the_compose_dialog_logs_an_estimate_component_like_the_mcp_tool`, `tests/nutrition-session-slots.test.cjs`, `e2e/saved-meals.spec.js`.
+Evidence: `backend/http_api/nutrition.py::NutritionPostRoutes._save_template`, `backend/nutrition/meal_library.py::NutritionMealLibraryService.save_template_from_meal`, `public/nutrition-templates.js`; `tests/test_nutrition_composition.py::NutritionCompositionTests::test_saved_meal_routes_keep_log_and_delete_with_the_server_values`, `tests/test_nutrition_uncertain_flag.py::UncertainMealFlagTests::test_the_compose_dialog_logs_an_estimate_component_like_the_mcp_tool`, `e2e/saved-meals.spec.js`.
 
 ### Requirement: A logged meal's components are edited directly
 The system SHALL let the athlete remove a component of a logged meal, change its amount, or swap it for another database food or saved product, addressed by position, or add one as a new component (#4270). The server SHALL scale the stored snapshot or calculate from the food or product ID and the amount; a client SHALL send no nutrient values. The meal keeps its name and source, becomes a composite, gets a change-history record and has its date marked pending; templates stay unchanged.
@@ -278,10 +278,10 @@ The client SHALL expose body history under nutrition with the selectable periods
 - **WHEN** the response has no measured series from the server-preferred body source
 - **THEN** the latest-values table shows missing values and empty metric charts are omitted rather than silently substituting another source or profile value.
 
-Evidence: `backend/performance/body.py::body_history`, `public/analysis.js::renderBodyAnalysis`, `public/analysis.js::bodyWeeklyPoints`, `public/analysis.js::analysisPlottable`, `public/navigation.js::NAV_ROUTES`; `e2e/body-analysis.spec.js::@responsive Body keeps old measurements dated and long gaps empty`, `tests/analysis-presentation.test.cjs::12-week body charts show the latest reading of each week and draw a single week as a point`, `e2e/body-analysis.spec.js::@responsive Body plots measurements and W/kg appears only in the cycling table`, `tests/test_nutrition_garmin_refresh.py::GarminNutritionRefreshTests.test_remote_body_refresh_keeps_body_fat_only_measurements_and_normalizes_date`. Exact body-chart runtime conformance remains unexecuted in this worker; detailed body-series calculation belongs to the performance domain specification.
+Evidence: `backend/performance/body.py::body_history`, `public/navigation.js::NAV_ROUTES`; `e2e/body-analysis.spec.js::@responsive Body keeps old measurements dated and long gaps empty`, `tests/analysis-presentation.test.cjs::12-week body charts show the latest reading of each week and draw a single week as a point`, `e2e/body-analysis.spec.js::@responsive Body plots measurements and W/kg appears only in the cycling table`, `tests/test_nutrition_garmin_refresh.py::GarminNutritionRefreshTests.test_remote_body_refresh_keeps_body_fat_only_measurements_and_normalizes_date`. Exact body-chart runtime conformance remains unexecuted in this worker; detailed body-series calculation belongs to the performance domain specification.
 
 ### Requirement: Daily macro comparison
-The diary SHALL subtly color complete macro totals outside athlete-specific daily reference ranges using the latest available weight and training data.
+The diary SHALL subtly color complete macro totals outside athlete-specific daily reference ranges using the latest available weight and the day's training from the Garmin activity list, else the planned workouts of the read-only Intervals.icu calendar.
 
 #### Scenario: Protein target
 - **WHEN** a current body weight is available
@@ -293,15 +293,11 @@ The diary SHALL subtly color complete macro totals outside athlete-specific dail
 
 #### Scenario: Training-adjusted carbohydrate range
 - **WHEN** the day's training is known
-- **THEN** the base range is 3–5 g/kg below 60 minutes, 5–7 g/kg from 60 minutes, and 6–10 g/kg from 90 minutes; at least ten minutes in zone 4 or above within one session raises it one range, capped at 6–10 g/kg; from 240 minutes it is 8–12 g/kg (Thomas, Erdman & Burke 2016, Table 1, #3920).
+- **THEN** the base range is 3–5 g/kg below 60 minutes, 5–7 g/kg from 60 minutes, and 6–10 g/kg from 90 minutes; a hard day (a long run, a key workout, or at least ten minutes in heart-rate zones 4 and 5) raises it one range, capped at 6–10 g/kg; from 240 minutes it is 8–12 g/kg (Thomas, Erdman & Burke 2016, Table 1, #3920).
 
 #### Scenario: Planned and completed sessions
-- **WHEN** a completed activity is matched to a planned session
-- **THEN** its actual duration (a strength session's total time, other sports' moving time) replaces the planned duration on the activity's actual date without double counting.
-
-#### Scenario: Missed session
-- **WHEN** a planned session is marked missed
-- **THEN** it does not contribute training to the day's carbohydrate range.
+- **WHEN** the day has completed activities in the Garmin list
+- **THEN** their actual durations (a strength session's total time, other sports' moving time) count on the activity's actual date and the day's planned workouts count nothing; a day without completed activities uses its planned workouts from the calendar window.
 
 #### Scenario: Fat reference
 - **WHEN** complete fat and positive calorie totals are available
@@ -315,25 +311,17 @@ The diary SHALL subtly color complete macro totals outside athlete-specific dail
 - **WHEN** a required weight, calorie value or macro total is unknown
 - **THEN** the affected comparison is not colored and no missing value is assumed.
 
-#### Scenario: Intensity source
-- **WHEN** a session of the day is read for its intensity
-- **THEN** recorded power zone times decide, else pace zone times, else heart-rate zone times, else a planned duration profile; seconds in zone 4 or above are summed, and a recorded session without readable zone times has no usable intensity.
-
-#### Scenario: Planned profile
-- **WHEN** a planned session has a duration-axis profile with constant segments
-- **THEN** its seconds in zone 4 or above count toward the ten-minute threshold; ramps, ranged labels or another axis make the intensity unknown.
-
 #### Scenario: Several sessions
 - **WHEN** a day has several sessions
-- **THEN** their minutes add up, and one session with at least 600 seconds in zone 4 or above raises the level by one; a session without duration or usable intensity, or a calendar entry that cannot be dated, keeps the carbohydrate range at 3 to 5 g/kg.
+- **THEN** their minutes add up, and one hard session raises the level by one; a session without duration, or a calendar entry that cannot be dated, keeps the carbohydrate range at 3 to 5 g/kg.
 
 #### Scenario: Low value on the running day
 - **WHEN** a complete total lies below its range
 - **THEN** it is marked low only for days before today; a value above its range is marked on every day.
 
-Detailed contract: the fat range is 20 to 30 percent of the recorded kcal divided by 9 kcal per gram. The weight is the current performance weight; without one there is no weight-based range, never the profile's stored weight (#3640). A missed, archived or locally deleted calendar entry contributes nothing. The classes are `nutrition-above-range` and `nutrition-below-range`.
+Detailed contract: the fat range is 20 to 30 percent of the recorded kcal divided by 9 kcal per gram. The weight is the current performance weight; without one there is no weight-based range, never the profile's stored weight (#3640). The classes are `nutrition-above-range` and `nutrition-below-range`.
 
-Evidence: `backend/nutrition/macro_ranges.py`, `backend/http_api/nutrition.py`, `public/nutrition.js`; `tests/test_nutrition_macro_ranges.py::test_ambiguous_zone_range_uses_light_fallback`, `tests/test_nutrition_macro_ranges.py::test_multiple_sessions_and_exact_high_intensity_cutoff`, `tests/test_nutrition_macro_ranges.py::test_completed_activity_uses_actual_day_and_skips_missed_plan`, `tests/test_nutrition_macro_ranges.py::test_context_keeps_the_weight_when_plan_is_unavailable`, `tests/test_nutrition_api_and_sync.py`, `tests/nutrition-macro-ranges.test.cjs::marks complete values outside a range and avoids premature low warnings`, `e2e/nutrition-macro-ranges.spec.js`.
+Evidence: `backend/nutrition/macro_ranges.py`, `backend/http_api/nutrition.py`, `public/nutrition.js`, `tests/test_nutrition_api_and_sync.py`, `tests/nutrition-macro-ranges.test.cjs::marks complete values outside a range and avoids premature low warnings`, `e2e/nutrition-macro-ranges.spec.js`.
 
 ### Requirement: Nutrition history shows average daily calorie balance
 The nutrition history SHALL show a signed average daily calorie balance alongside the total balance for the 4-week, 3-month, 6-month and 12-month views (28, 91, 182 and 365 days), with the count of days used and the period's day count.
@@ -419,7 +407,7 @@ The energy card SHALL show two non-blocking notes as its last lines and, for tod
 - **WHEN** today's read has every part known
 - **THEN** `expected_total_kcal` is the outlined source's resting energy and everyday term, plus the latest window's mean steps and digestion, plus today's planned units costed from their planned duration, and the card shows "Tag inkl. Plan ≈ N" directly under "Tag gesamt"; a past day, or an unknown part, shows no row. Evidence: `tests/test_energy_view.py::ExpectedTotalTests::test_it_adds_the_usual_steps_digestion_and_the_planned_units`, `tests/test_energy_view.py::ExpectedTotalTests::test_it_is_for_today_and_known_parts_only`, `tests/test_energy_view.py::ExpectedTotalTests::test_the_goal_stays_on_the_total_so_far`, `tests/test_energy_view.py::PlannedUnitCostTests::test_strength_takes_its_general_met_and_other_sports_their_own_rate`.
 
-Evidence: `backend/nutrition/energy_guard.py`, `backend/nutrition/energy_expected.py`, `public/analysis.js::energyUsage`; `tests/analysis-presentation.test.cjs::the diary's usage card draws the outlined source's parts, its day total and the info behind the small i (#3252, #3703)`.
+Evidence: `backend/nutrition/energy_guard.py`, `backend/nutrition/energy_expected.py`; `tests/analysis-presentation.test.cjs::the diary's usage card draws the outlined source's parts, its day total and the info behind the small i (#3252, #3703)`.
 
 ### Requirement: A marked weigh-in step is explained as probable water
 The energy read SHALL carry `water_hint` for this morning's weigh-in (today's, read beside the history that ends yesterday): a hint only, with no kilogram figure, that changes no weight, trend or energy estimate. The weigh-in is marked when it lies beyond twice the robust scatter of the athlete's own weigh-ins around their trend, and at least 0.7 kg; the cause is read from yesterday against the athlete's usual 28 days, counting only completely logged days.
@@ -440,7 +428,7 @@ The energy read SHALL carry `water_hint` for this morning's weigh-in (today's, r
 - **WHEN** the Coach reads the energy of a day
 - **THEN** it receives the same `water_hint`, which carries `coach_note`: name the cause, give no kilogram figure, and salt binds water only for a short time and never causes tissue or fat gain.
 
-Evidence: `backend/nutrition/water_hint.py`, `backend/nutrition/energy_view.py::read_energy_view`, `public/analysis.js::waterHintText`; `tests/test_water_hint.py`, `tests/analysis-presentation.test.cjs::body overview: the newest own body fat with its source, weight with its source, lean mass derived (#3402)`; `tests/test_coach_tool_coverage.py::test_the_energy_read_takes_the_asked_day`.
+Evidence: `backend/nutrition/water_hint.py`, `backend/nutrition/energy_view.py::read_energy_view`; `tests/test_water_hint.py`, `tests/analysis-presentation.test.cjs::body overview: the newest own body fat with its source, weight with its source, lean mass derived (#3402)`; `tests/test_coach_tool_coverage.py::test_the_energy_read_takes_the_asked_day`.
 
 ### Requirement: Correction and meal-extension semantics
 A correction SHALL accept only meal date, time, time knowledge, meal type, description, kcal, macros (and their aliases), `food_ingredients`, `components` and `packaging_label`, SHALL keep the stored source, and SHALL mark hand-edited nutrients with the basis `manual_correction`. Adding a product to a meal SHALL keep the earlier values as the first component.

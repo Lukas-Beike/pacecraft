@@ -1,18 +1,13 @@
 ## 1. Decisions before phase 4
 
 - [x] 1.1 Record the athlete's decisions on G1, G8, G11, G12, G13, G16, G19, G21, G23, G25 and the remote OpenAI conversation in this design and in #4404
-- [ ] 1.2 Record the orchestrator's decision on dropping `coach_action_proposals` in phase 7
-- [ ] 1.3 Add counts-only diagnostics of archived planned units, plan drafts, stored messages and in-app receipts
+- [x] 1.2 The orchestrator's decision on `coach_action_proposals` is superseded: no proposal path remains
+- [x] 1.3 Counts-only diagnostics of archived planned units and plan drafts are void: the planning tables are gone
 
 ## 2. Phase 4 – UI parity
 
-- [x] 2.1a Kalender: G4 plan notes on receipts (#4490, #4495, #4497), G5 Plan-Prüfung (#4498), G9 free Garmin exercise (#4492), G10 Neu prüfen (#4500)
-- [ ] 2.1 Kalender: G1, G21 and G25 as decided; matrix rows split so `OPEN_GAPS` tracks G21 and G25
-- [ ] 2.2 Sessions and Analyse: G2 Befunde, G3 performed-session fuelling, G6 Rückblick, G7 pace at heart rate, G8 and G11 as decided
-- [ ] 2.3 Ernährung: G22 estimate entry; G12/G13 as decided
-- [x] 2.4a Parity test re-keyed to `MCP_SCOPES` (#4493) and the plan-check label check (#4495)
-- [ ] 2.4 The `session_report` label check (with G2), an empty `OPEN_GAPS`, and the import-graph test with its allowlist
-- [ ] 2.5 Browser specs for each new UI path; run the affected browser selection
+- [x] 2.1 Dropped: the calendar, library, plan, session and analysis gaps concern features that Pacecraft-lite removed (#4866); the parity test keeps tracking whatever gaps remain for the nutrition, body and profile tools
+- [x] 2.4a Parity test re-keyed to `MCP_SCOPES` (#4493)
 
 ## 3. Phase 6 – code removal (release 2.3.0)
 

@@ -30,7 +30,10 @@ async function authenticate(config) {
     await page.getByRole("button", { name: "Anmelden" }).click();
     await page.locator("#loginDialog").waitFor({ state: "hidden" });
     await page.locator("#appShell").waitFor({ state: "visible" });
-    await context.storageState({ path: AUTH_STATE_PATH });
+    // Only the session cookies carry over: the start view's device cache (the diary of today, written
+    // as the login lands on it) would otherwise reach every test and race its own stubbed reads.
+    const { cookies } = await context.storageState();
+    await fs.writeFile(AUTH_STATE_PATH, JSON.stringify({ cookies, origins: [] }));
     await context.close();
   } finally {
     await browser.close();

@@ -18,17 +18,6 @@ test("a service worker update reloads an idle page once", async ({ page }) => {
   expect(await loads(page)).toBe(3);
 });
 
-async function openProfileForms(page) {
-  await page.goto("/#more/profile");
-  await expect(page.locator("#appShell")).toBeVisible();
-  await page.locator("#zoneSettings > summary").click();
-  // #2262: a zone kind's "Bearbeiten"/"Anlegen" opens the editor under it.
-  await page.locator('#zoneOverview [data-zone-box="power"] [data-zone-edit]').click();
-  await expect(page.locator("#zoneLimits")).toBeVisible();
-  // The fixture has no FTP to prefill, and the power editor needs one.
-  await page.locator("#zoneThreshold").fill("250");
-}
-
 async function openYazioForm(page) {
   await page.goto("/#more/connections");
   await expect(page.locator("#appShell")).toBeVisible();
@@ -38,24 +27,18 @@ async function openYazioForm(page) {
 
 const settle = (page) => page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 500)));
 
-// The press reaches the save: the rejected zone form keeps its value, the credential
-// form shows the server error and is emptied, so no credential lingers in the DOM.
-const zoneSaved = async (page, field, value) => {
-  await expect(page.locator("#toast")).toContainText("fixture");
-  await expect(page.locator(field)).toHaveValue(value);
-};
+// The press reaches the save: the credential form shows the server error and is emptied,
+// so no credential lingers in the DOM.
 const credentialSaved = async (page, field) => {
   await expect(page.locator("#cred-error-yazio")).toHaveText("fixture");
   await expect(page.locator(field)).toHaveValue("");
 };
 
 for (const [name, open, field, save, value, saved] of [
-  ["zone form", openProfileForms, "#zoneLimits", "#zoneSaveButton", "55 75 90", zoneSaved],
   ["Yazio form", openYazioForm, "#cred-yazio_email", "#cred-submit-yazio", "athlet@example.test", credentialSaved],
 ]) {
   test(`@responsive a service worker update keeps a typed ${name} value while focus leaves and the save button is pressed`, async ({ page }) => {
     await controlledApp(page);
-    await page.route("**/api/zones", (route) => (route.request().method() === "GET" ? route.fallback() : route.fulfill({ status: 400, json: { error: "fixture" } })));
     await page.route("**/api/settings/credentials", (route) => route.fulfill({ status: 400, json: { error: "fixture" } }));
     await open(page);
     const before = await loads(page);

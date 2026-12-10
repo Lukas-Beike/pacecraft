@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { extractFunctions } = require("./frontend-harness.cjs");
 
-const PROFILE_SAVE = ["profileSaveInFlight", "profileFormValues", "profileSaveConfirmed", "profileFieldText", "applyAdoptedFirstThreshold","determineChangedProfileFields", "saveProfile"];
+const PROFILE_SAVE = ["profileSaveInFlight", "profileFormValues", "profileSaveConfirmed", "profileFieldText", "determineChangedProfileFields", "saveProfile"];
 const SYNC_POLL = ["changedSyncAreas", "renderSyncStatus", "renderMaintenanceStatus", "handleSyncStatus", "scheduleSyncPoll", "pollSyncStatus"];
 
 // Objects created inside a vm context have their own prototypes; compare plain copies.
@@ -52,33 +52,10 @@ function profileContext({ server, baseline, stateProfile, error }) {
     invalidateContextPreview() {},
     resetSkinfolds: () => skinfoldResets.push(true),
     load: async () => {},
-    // The Schwellen editor (#4524): no threshold edits unless a test sets some.
-    thresholdChanges: () => null,
-    resetThresholdEdits() {},
-    loadZones: async () => calls.push({ path: "zones" }),
-    showZoneReceipt: (...args) => calls.push({ path: "receipt", args }),
     $: () => ({ hidden: false }),
   });
   return { context, state, calls, toasts, skinfoldResets };
 }
-
-test("a profile save carries the changed thresholds and shows their receipt (#4524)", async () => {
-  const { context, calls } = profileContext({ server: {}, baseline: { name: "Anna", sports: "" }, stateProfile: {} });
-  const editor = { hidden: false };
-  context.$ = () => editor;
-  context.thresholdChanges = () => ({ run: { lt2_hr: 174 } });
-  const receipt = { text: "LT2 174 bpm", changes: [{ id: "c1" }], hints: [], previews: [] };
-  context.api = async (path, options) => {
-    calls.push({ path, method: options.method, body: JSON.parse(options.body) });
-    return { name: "Anna", threshold_receipt: receipt };
-  };
-  await context.saveProfile(submitEvent([["name", "Anna"]]).event);
-  assert.deepEqual(plain(calls[0].body), { thresholds: { run: { lt2_hr: 174 } } });
-  assert.equal(editor.hidden, true);
-  const shown = calls.find((call) => call.path === "receipt");
-  assert.deepEqual(plain(shown.args.slice(0, 2)), ["LT2 174 bpm", [{ id: "c1" }]]);
-  assert.ok(calls.some((call) => call.path === "zones"));
-});
 
 test("a saved birth year makes the skinfold card read again; other fields do not", async () => {
   // Gitar #3120: the card kept "ohne Geburtsjahr" until the view was reloaded.
@@ -165,13 +142,3 @@ test("an in-flight sync poll starts no second request", async () => {
   assert.equal(requests, 0);
 });
 
-test("the first threshold is a stored bpm field the confirmation checks like any other (#3915)", async () => {
-  const { context, state, toasts } = profileContext({ server: {}, baseline: { first_threshold_hr: "", sports: "" }, stateProfile: {} });
-  context.api = async () => ({ first_threshold_hr: "150" });
-  await context.saveProfile(submitEvent([["first_threshold_hr", "150"]]).event);
-  assert.equal(toasts.some((entry) => entry.isError), false);
-  assert.equal(state.profileBaseline.first_threshold_hr, "150");
-  assert.equal(context.profileSaveConfirmed({ first_threshold_hr: "150", name: "A" }, { first_threshold_hr: "150" }), false);
-  assert.equal(context.profileSaveConfirmed({ first_threshold_hr: "150" }, {}), false);
-  assert.equal(context.profileSaveConfirmed({ first_threshold_hr: "150" }, { first_threshold_hr: "150" }), true);
-});

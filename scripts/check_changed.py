@@ -78,7 +78,6 @@ DOCKER_DOWN = re.compile(
 GUARD_MODULES = (
     "test_provider_coupling_guard",
     "test_backend_layer_contracts",
-    "test_layering_contracts",
     "test_server_composition_architecture",
     "test_server_module_architecture",
     "test_server_ownership_architecture",

@@ -44,9 +44,7 @@ class _Stub(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         type(self).seen.append(self.path)
         if self.path == "/api/diagnostics":
-            self._json({"curve_build": {"status": "ready"}})
-        elif self.path == "/api/activities?limit=1":
-            self._json({"activities": [{"id": "act_1 2"}]})
+            self._json({"database": {"status": "ready"}})
         else:
             self._json({})
 
@@ -87,19 +85,9 @@ class ViewBurstTests(unittest.TestCase):
         # A backfill stage still running is measured with the change (#3172).
         answers = iter(
             [
-                {"curve_build": {"status": "building"}},
-                {
-                    "curve_build": {"status": "ready"},
-                    "activity_weather": {"status": "running"},
-                },
-                {
-                    "curve_build": {"status": "ready"},
-                    "activity_weather": {"status": "running"},
-                },
-                {
-                    "curve_build": {"status": "ready"},
-                    "activity_weather": {"status": "complete"},
-                },
+                {"product_refresh": {"status": "running"}},
+                {"product_refresh": {"status": "running"}},
+                {"product_refresh": {"status": "complete"}},
             ]
         )
         polls: list[str] = []
@@ -114,19 +102,16 @@ class ViewBurstTests(unittest.TestCase):
             view_burst.wait_until_ready(
                 cast(view_burst.Client, Fake()), 60, lambda: 0.0, lambda _s: None
             )
-        self.assertEqual(polls.count("/api/diagnostics"), 4)
-        self.assertEqual(stderr.getvalue(), "waiting for activity_weather\n")
-        stuck = {
-            "curve_build": {"status": "ready"},
-            "session_analysis": {"status": "running"},
-        }
+        self.assertEqual(polls.count("/api/diagnostics"), 3)
+        self.assertEqual(stderr.getvalue(), "waiting for product_refresh\n")
+        stuck = {"product_refresh": {"status": "running"}}
         times = iter([0.0, 61.0])
 
         class Stuck:
             def get(self, path: str) -> Any:
                 return stuck if path == "/api/diagnostics" else {}
 
-        with self.assertRaisesRegex(SystemExit, "running session_analysis"):
+        with self.assertRaisesRegex(SystemExit, "running product_refresh"):
             view_burst.wait_until_ready(
                 cast(view_burst.Client, Stuck()),
                 60,
@@ -134,7 +119,7 @@ class ViewBurstTests(unittest.TestCase):
                 lambda _s: None,
             )
 
-    def test_right_after_start_does_not_wait_for_the_curve_build(self) -> None:
+    def test_right_after_start_does_not_wait_for_the_backfill_stages(self) -> None:
         result = self.run_script("--rounds", "1", "--right-after-start")
         self.assertNotIn("/api/diagnostics", _Stub.seen)
         self.assertIsNone(result["waited_for_ready_s"])
@@ -169,13 +154,13 @@ class ViewBurstTests(unittest.TestCase):
 
     def test_a_routes_file_and_several_clients_log_in_before_measuring(self) -> None:
         # #3078: routes come from a file (no bare /api/ arguments for Git Bash),
-        # {activity_id} is the newest fixture session, logins precede every read.
-        # The routes file lives below the working directory, as the script requires.
+        # logins precede every read. The routes file lives below the working
+        # directory, as the script requires.
         work = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(contextlib.chdir(work))
         routes = work / "routes.txt"
         routes.write_text(
-            "# detail and its list\n/api/activities/{activity_id}\n\n/api/performance\n",
+            "# a day and its week\n/api/nutrition/day?date=2026-10-01\n\n/api/nutrition/week\n",
             encoding="utf-8",
         )
         result = self.run_script(
@@ -186,14 +171,15 @@ class ViewBurstTests(unittest.TestCase):
         self.assertEqual(_Stub.seen.count("login"), 3)
         self.assertEqual(result["clients"], 3)
         self.assertEqual(
-            set(result["reads"]), {"/api/activities/act_1%202", "/api/performance"}
+            set(result["reads"]),
+            {"/api/nutrition/day?date=2026-10-01", "/api/nutrition/week"},
         )
         outside = work.parent / f"{work.name}-outside.txt"
-        outside.write_text("/api/performance\n", encoding="utf-8")
+        outside.write_text("/api/nutrition/week\n", encoding="utf-8")
         self.addCleanup(outside.unlink)
         for name, content in (
-            ("bad.txt", "C:/Program Files/Git/api/performance\n"),  # rewritten
-            ("bad.txt", "/api/performance\n/api/performance\n"),  # duplicate
+            ("bad.txt", "C:/Program Files/Git/api/nutrition/week\n"),  # rewritten
+            ("bad.txt", "/api/nutrition/week\n/api/nutrition/week\n"),  # duplicate
             (f"../{outside.name}", None),  # a file outside the working directory
         ):
             if content is not None:

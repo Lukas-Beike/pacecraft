@@ -21,7 +21,7 @@ The client SHALL validate supported image type and size, decode and bound image 
 - **WHEN** a small image cannot be decoded by the browser but is selected as a general Coach attachment
 - **THEN** the existing bounded attachment fallback can retain it for server validation, and a later valid selection remains usable.
 
-Evidence: `public/nutrition.js::prepareNutritionImage`, `public/nutrition.js::resizeNutritionImage`, `public/coach.js::prepareChatAttachment`; `tests/nutrition-camera.test.cjs::a photo within the limits keeps its bytes and reports image/jpg as image/jpeg`, `tests/nutrition-camera.test.cjs::the attachment draft is replaced only after every file is prepared`, `e2e/nutrition.spec.js::@responsive a small undecodable image falls back to attachment and allows a valid image afterwards`. Browser decoding behavior is inspected, not executed here.
+Evidence: `public/nutrition.js::prepareNutritionImage`, `public/nutrition.js::resizeNutritionImage`; `tests/nutrition-camera.test.cjs::a photo within the limits keeps its bytes and reports image/jpg as image/jpeg`, `tests/nutrition-camera.test.cjs::the attachment draft is replaced only after every file is prepared`, `e2e/nutrition.spec.js::@responsive a small undecodable image falls back to attachment and allows a valid image afterwards`. Browser decoding behavior is inspected, not executed here.
 
 ### Requirement: Candidate validation preserves uncertainty and label provenance
 The system SHALL normalize label candidate fields, retain unreadable nutrient/basis values as null, validate finite nonnegative numbers and supported units, and return label provenance plus a requirement for confirmation.

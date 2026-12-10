@@ -33,10 +33,10 @@ document.querySelector(".skip-link")?.addEventListener("click", (event) => {
   document.querySelector("#main")?.focus();
 });
 
-// Alt+1 to Alt+4 open the main views in navigation order (#2812): never while typing or behind a dialog or menu;
+// Alt+1 and Alt+2 open the main views in navigation order (#2812): never while typing or behind a dialog or menu;
 // Ctrl+Alt (AltGr) types characters, so it is left alone.
 document.addEventListener("keydown", (event) => {
-  const position = /^Digit([1-4])$/.exec(event.code)?.[1];
+  const position = /^Digit([1-2])$/.exec(event.code)?.[1];
   if (!position || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return;
   if (event.target?.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open], [role='menu']:popover-open")) return;
   const link = document.querySelectorAll(".desktop-nav .nav-item")[Number(position) - 1];
@@ -44,12 +44,6 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   link.click();
 });
-bindPlanNavigation();
-document.querySelectorAll("[data-analysis-segment]").forEach((link) => link.addEventListener("click", (event) => {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  void AppRouter.navigate(`analysis/${link.dataset.analysisSegment}`, { historyMode: "push" });
-}));
 document.querySelectorAll("[data-more-segment]").forEach((link) => link.addEventListener("click", (event) => {
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
@@ -72,19 +66,10 @@ document.addEventListener("click", (event) => {
   void AppRouter.navigate("more/connections", { historyMode: "push" }).then((shown) => { if (shown) openConnectionCard(link.dataset.connection); });
 });
 $("#garminSyncButton").addEventListener("click", syncGarmin);
-bindExternalCalendar(syncExternalCalendar);
-bindPlanRefresh();
-$("#weatherSyncButton").addEventListener("click", syncWeather);
 $("#yazioCheckButton").addEventListener("click", checkYazioConnection);
-$("#garminOwnCheck").addEventListener("click", checkGarminOwnWorkouts);
-$("#garminOwnRemove").addEventListener("click", removeGarminOwnWorkouts);
-$("#garminOwnCancel").addEventListener("click", cancelGarminOwnWorkouts);
-$("#garminOwnStop").addEventListener("click", stopGarminOwnWorkouts);
 bindProviderChecks();
 $("#wahooConnectButton").addEventListener("click", connectWahoo);
 $("#wahooDisconnectButton").addEventListener("click", disconnectWahoo);
-$("#wahooSyncButton").addEventListener("click", syncWahoo);
-$("#wahooFullResyncButton").addEventListener("click", () => fullResync(providerIds().wahoo));
 for (const provider of Object.keys(CREDENTIAL_FORMS)) {
   $("#" + credentialFormIds(provider).form).addEventListener("submit", (event) => saveProviderCredentials(event, provider));
   $("#" + credentialFormIds(provider).form).addEventListener("input", () => syncCredentialPasswordRow(provider));
@@ -100,34 +85,16 @@ $("#garmin-login-form").addEventListener("submit", submitGarminLogin);
 $("#garmin-mfa-form").addEventListener("submit", submitGarminMfa);
 $("#garmin-mfa-cancel").addEventListener("click", cancelGarminMfa);
 $("#garmin-disconnect").addEventListener("click", disconnectGarmin);
-$("#garmin-metric-export-toggle").addEventListener("click", (event) => toggleMetricExport(event.currentTarget));
 $("#garminFullResyncButton").addEventListener("click", () => fullResync(providerIds().garmin));
 $("#profileForm").addEventListener("submit", saveProfile);
-$("#firstThresholdEditor").addEventListener("input", recordThresholdEdit);
-// The zone editor sits inside the profile section list but saves its own form (#2262).
 $("#profileForm").addEventListener("input", (event) => {
   if (event.target.form !== event.currentTarget) return;
   state.profileDirty = true; setDirtyIndicator("profileDirtyIndicator", true);
-  if (["planned_bedtime", "sleep_target_hours"].includes(event.target.name)) renderPlannedWake(event.currentTarget);
 });
-// A closed profile section or a closed editor in it cannot show its invalid field: open them first.
+// A closed profile section cannot show its invalid field: open it first.
 $("#profileForm").addEventListener("invalid", (event) => {
   event.target.closest?.("details")?.setAttribute("open", "");
-  const editor = event.target.closest?.(".zone-editor[hidden]");
-  if (editor) editor.hidden = false;
 }, true);
-$("#zoneSettings").addEventListener("toggle", (event) => { if (event.currentTarget.open) void loadZones(); });
-$("#zoneEnvironment").addEventListener("change", renderZoneEditor);
-// The offers are cards on narrow screens and rows of one card from 1100 px (#4135).
-THRESHOLD_OFFER_WIDE?.addEventListener("change", refreshThresholdOffers);
-$("#zoneSportTabs").addEventListener("click", (event) => { const sport = event.target.closest("[data-zone-sport]")?.dataset.zoneSport; if (sport) showZoneSport(sport); });
-$("#zoneOverview").addEventListener("click", (event) => {
-  const edit = event.target.closest("[data-zone-edit]");
-  if (edit) openZoneEditor(edit);
-});
-$("#zoneFromBeginning").addEventListener("change", toggleZoneFromBeginning);
-$("#zoneForm").addEventListener("submit", saveZones);
-$("#zoneRemoveButton").addEventListener("click", removeZones);
 $("#diagnosticsButton").addEventListener("click", downloadDiagnostics);
 $("#diagnosticsDeleteButton")?.addEventListener("click", deleteDiagnostics);
 $("#changeHistorySection").addEventListener("toggle", (event) => { if (event.currentTarget.open) void loadChangeHistory(); });
@@ -137,9 +104,6 @@ $("#logsDownloadButton").addEventListener("click", downloadServerLogs);
 $("#logsDeleteButton")?.addEventListener("click", deleteServerLogs);
 $("#privacyExportButton").addEventListener("click", downloadPrivacyExport);
 $("#privacyDeleteButton").addEventListener("click", deletePrivacyData);
-$("#privacySection").addEventListener("toggle", (event) => { if (event.currentTarget.open) void loadGpsTracks(); });
-$("#gpsTracksToggle").addEventListener("change", saveGpsTracks);
-$("#gpsTracksDeleteButton").addEventListener("click", deleteGpsTracks);
 $("#notificationEnableButton").addEventListener("click", enableNotifications);
 $("#notificationTypes").addEventListener("change", savePushType);
 $("#backupDownloadButton").addEventListener("click", () => { downloadDatabaseBackup().catch((error) => toast(error.message, true)); });
@@ -182,6 +146,3 @@ AppRouter.configure({
 });
 void AppRouter.syncFromHash();
 void bootstrapAuth();
-
-$("#competitionRetry").addEventListener("click", () => load("/api/bootstrap?local=1", ["profile"]));
-$("#competitionAdd").addEventListener("click", () => openCompetitionDialog());

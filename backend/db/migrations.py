@@ -5,7 +5,7 @@ and frozen as a test fixture. Older databases and backups are rejected unchanged
 them with release 2.0.5 first. The baseline keeps its frozen fixture in
 tests/fixtures and its digest in backend.db.schema_history; each later schema
 adds one upgrade step here, so the baseline reaches the current schema.
-Released later schemas (v27 to v34) keep only their digests and enter the
+Released later schemas (v27 to v35) keep only their digests and enter the
 chain there.
 """
 
@@ -36,6 +36,7 @@ from backend.db.schema_history import (
     SHAPE_SCHEMA_V32,
     SHAPE_SCHEMA_V33,
     SHAPE_SCHEMA_V34,
+    SHAPE_SCHEMA_V35,
     released_shape,
 )
 from backend.errors import SchemaRefusedError
@@ -657,6 +658,366 @@ def _v35_rows(db: Any) -> None:
     _v35_captures(db)
 
 
+# Frozen copies of the v36 tables (#4866); the live DDL may change later.
+_V36_COACH_COMMANDS_DDL: Final = """
+    CREATE TABLE coach_commands (
+        id TEXT PRIMARY KEY,
+        client_turn_id TEXT NOT NULL UNIQUE,
+        conversation_id TEXT,
+        intent TEXT NOT NULL,
+        target_system TEXT NOT NULL,
+        artifact_id TEXT,
+        status TEXT NOT NULL,
+        receipt TEXT,
+        error_class TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )"""
+_V36_COACH_COMMAND_COLUMNS: Final = (
+    "id, client_turn_id, conversation_id, intent, target_system, artifact_id, "
+    "status, receipt, error_class, created_at, updated_at"
+)
+_V36_GARMIN_ACTIVITIES_DDL: Final = """
+    CREATE TABLE garmin_activities (
+        garmin_activity_id TEXT PRIMARY KEY CHECK (length(garmin_activity_id) BETWEEN 1 AND 64),
+        started_at TEXT NOT NULL,
+        started_at_local TEXT,
+        local_date TEXT NOT NULL,
+        sport TEXT NOT NULL CHECK (length(sport) BETWEEN 1 AND 64),
+        environment TEXT,
+        moving_duration_s REAL,
+        elapsed_duration_s REAL,
+        distance_m REAL,
+        elevation_gain_m REAL,
+        avg_hr REAL,
+        avg_power REAL,
+        avg_cadence REAL,
+        steps REAL,
+        step_length_m REAL,
+        energy_kcal REAL,
+        water_estimated_ml REAL,
+        workout_rpe REAL,
+        high_zone_s REAL,
+        fetched_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_garmin_activities_local_date ON garmin_activities(local_date)"""
+# The retired training tables (#4866), each child before the table it
+# references, so every drop also passes with foreign keys on.
+_V36_RETIRED_TABLES: Final = (
+    "activity_stream_channels",
+    "activity_laps",
+    "activity_zone_times",
+    "activity_strength_sets",
+    "activity_detail_sets",
+    "activity_detail_analysis",
+    "session_curves",
+    "activity_feedback",
+    "activity_records",
+    "activity_sessions",
+    "coach_plan_artifacts",
+    "public_event_candidates",
+    "public_event_sources",
+    "external_calendar_events",
+    "external_calendar_decisions",
+    "workout_library",
+    "planned_units",
+    "planning_state",
+    "training_plans",
+    "plan_adjustments",
+    "competitions",
+    "competition_sync_tombstones",
+    "athlete_checkins",
+    "zone_configurations",
+    "power_curve_points",
+    "power_curve_fetches",
+    "gear_activity_links",
+    "gear_items",
+    "sleep_periods",
+    "categorical_observations",
+)
+# The key/value prefix of an MCP turn's undo copy (``snapshot_rows``).
+_V36_SNAPSHOT_PREFIX: Final = "mcp_snapshot:"
+# The key/value state of the retired features, each by its exact name.
+_V36_RETIRED_KV_KEYS: Final = (
+    "activity_routes", "activity_routes_state", "activity_weather_state",
+    "calendar_weather_history", "canonical_backfill_state",
+    "cap_origin_backfill_state", "competition_weather", "first_threshold_seed_state",
+    "fit_inventory", "fit_value_probe", "garmin_activity_detail_backfill",
+    "garmin_app_workout_cleanup", "garmin_auto_off", "garmin_auto_send",
+    "garmin_capability_illness_push", "garmin_capability_nutrition_push",
+    "garmin_capability_sleep_push", "garmin_detail_fallback",
+    "garmin_detail_issue_kinds", "garmin_equipment_initialized",
+    "garmin_illness_push_counts", "garmin_metric_export_enabled",
+    "garmin_metric_export_fields", "garmin_nutrition_backfill_done",
+    "garmin_nutrition_meals_shape", "garmin_nutrition_push_counts",
+    "garmin_own_cleanup", "garmin_rating_backfill_state", "garmin_sleep_first_push",
+    "garmin_sleep_push_counts", "garmin_threshold_store_state", "gps_tracks_enabled",
+    "infection_hint_dismissed", "intervals_competition_sync_failure",
+    "intervals_last_output_failed_at", "intervals_last_output_ok_at",
+    "last_competition_sync_at", "last_competition_sync_error",
+    "last_external_calendar_sync_at", "last_external_calendar_sync_error",
+    "last_external_calendar_sync_skipped", "last_garmin_metric_export_status",
+    "last_library_push_at", "last_library_sync_error", "last_wahoo_sync_at",
+    "last_wahoo_sync_error", "local_load_state", "local_load_strength_gaps",
+    "morning_body_battery_history", "rating_backfill_removal_state",
+    "session_analysis_state", "session_metrics_state", "session_rebundle_state",
+    "stream_backfill_state:garmin", "stream_backfill_state:wahoo",
+    "threshold_offer_dismissals", "wahoo_activity_detail_state", "weather_cache",
+    "weather_failure", "workout_library_archive_purged",
+    # The sync bookkeeping of the retired sources (Intervals.icu reads, Wahoo
+    # activities, the calendar feed, the weather).
+    "sync_intervals_last_success_at", "sync_intervals_last_attempt_at",
+    "intervals_sync_days", "intervals_full_resync_running",
+    "intervals_full_resync_status", "sync_wahoo_last_success_at",
+    "sync_wahoo_last_attempt_at", "wahoo_sync_days", "wahoo_full_resync_running",
+    "wahoo_full_resync_status", "sync_calendar_last_success_at",
+    "sync_calendar_last_attempt_at", "calendar_sync_days",
+    "calendar_full_resync_running", "calendar_full_resync_status",
+    "sync_weather_last_success_at", "sync_weather_last_attempt_at",
+    "weather_sync_days", "weather_full_resync_running", "weather_full_resync_status",
+    # Garmin state that no kept code writes or reads any more.
+    "garmin_sdk_skipped", "garmin_sdk_threshold_failures",
+    "garmin_sleep_temperature_keys",
+)  # fmt: skip
+# Per-record key/value state of the retired features, by its exact prefix.
+_V36_RETIRED_KV_PREFIXES: Final = (
+    "checkin_complaints:", "checkin_day_status:", "checkin_symptoms:",
+    "checkin_tags:", "coach_plan_constraints:", "competition_tombstone:",
+    "equipment:", "equipment_assignment:", "equipment_maintenance:",
+    "equipment_planned:", "equipment_rule:", "equipment_rule_apply:",
+    "garmin_run_sent:", "metric_export_baseline:intervals:", "race_caffeine:",
+    "threshold_zone_preview:",
+)  # fmt: skip
+# Garmin's capability pauses (``garmin_capability_<source>`` and the backfill's
+# ``garmin_capability_wellness_backfill_<source>``) of the retired sources go;
+# the pauses of the sources the refresh still reads, the weight push and the
+# rate-limit wait stay.
+_V36_CAPABILITY_PREFIX: Final = "garmin_capability_"
+_V36_KEPT_CAPABILITY_KEYS: Final = (
+    "garmin_capability__rate_limited_until",
+    "garmin_capability_body_push",
+    "garmin_capability_activities",
+    "garmin_capability_daily_stats",
+    "garmin_capability_weight",
+    "garmin_capability_wellness_backfill_daily_stats",
+    "garmin_capability_wellness_backfill_weight",
+)  # fmt: skip
+# Raw provider records the kept features read: the Garmin health records of the
+# weigh-ins and the daily summaries (a record id is ``section/key``).
+_V36_KEPT_PROVIDER_RECORD: Final = ("garmin", "health")
+_V36_KEPT_HEALTH_SECTIONS: Final = ("daily_stats", "weight", "weigh_ins", "weighIns")
+# The Garmin state blob (``garmin_state``): top-level keys and the sync
+# bookkeeping of the retired reads.
+_V36_RETIRED_GARMIN_STATE_KEYS: Final = ("morning_body_battery",)
+_V36_RETIRED_PROVIDER_SYNC_KEYS: Final = (
+    "sdk_read_on", "daily_metrics_retry", "daily_metrics_retry_other",
+    "daily_metrics_attempts", "daily_families", "body_battery_reconciled_on",
+    "training_refetch", "daily_training_refetch", "device_synced_at",
+    "device_sync_read_at", "skipped_sources", "weight_refetch",
+)  # fmt: skip
+# Links of the retired remote writes; body composition (Garmin, Wahoo) stays.
+_V36_RETIRED_LINK_KINDS: Final = (
+    "library_workout", "planned_unit", "competition", "observation",
+    "nutrition_entry", "lifestyle_illness", "sleep_schedule",
+)  # fmt: skip
+# Training and recovery metrics no kept feature reads or writes.
+_V36_RETIRED_METRICS: Final = (
+    "ftp", "threshold_hr", "threshold_pace", "run_threshold_power", "indoor_ftp",
+    "eftp", "w_prime", "zone2_pace", "first_threshold_hr", "ctl", "atl", "form",
+    "training_load", "session_load", "intensity_factor", "efficiency_factor",
+    "variability_index", "mechanical_work", "aerobic_decoupling", "vo2max",
+    "readiness", "race_prediction_5k", "race_prediction_10k",
+    "race_prediction_half", "race_prediction_full", "personal_record_1k",
+    "personal_record_5k", "personal_record_10k", "personal_record_half",
+    "personal_record_full", "endurance_score", "endurance_score_group_average",
+    "endurance_score_group_max", "acute_load", "chronic_load",
+    "acute_chronic_ratio", "load_balance_aerobic_low",
+    "load_balance_aerobic_low_target_min", "load_balance_aerobic_low_target_max",
+    "load_balance_aerobic_high", "load_balance_aerobic_high_target_min",
+    "load_balance_aerobic_high_target_max", "load_balance_anaerobic",
+    "load_balance_anaerobic_target_min", "load_balance_anaerobic_target_max",
+    "running_tolerance", "morning_body_battery", "body_battery_before_sleep",
+    "activity_weather_temperature", "activity_weather_apparent_temperature",
+    "activity_weather_humidity", "activity_weather_wind_speed",
+    "activity_weather_precipitation", "activity_weather_wind_direction",
+    "activity_weather_headwind",
+    # Recovery values the refresh no longer reads and no kept feature shows;
+    # weight and body, energy, steps, stress, hydration, intensity-minute and
+    # daytime pulse-ox values stay.
+    "max_hr", "resting_hr", "hrv_rmssd", "hrv_sdnn", "hrv_weekly_average",
+    "sleep_duration", "sleep_score", "spo2", "spo2_lowest", "respiration_rate",
+    "sleeping_hr", "body_battery", "body_battery_charged", "body_battery_drained",
+    "manual_stress", "subjective_fatigue", "subjective_soreness",
+    "subjective_stress", "subjective_mood", "height",
+)  # fmt: skip
+# The stored profile's training fields; person, goals, body, sleep target and
+# energy fields stay.
+_V36_RETIRED_PROFILE_FIELDS: Final = (
+    "sports", "training_background", "typical_weekly_volume", "availability",
+    "constraints", "equipment", "training_preferences",
+    "training_preferences_running", "training_preferences_cycling",
+    "training_preferences_swimming", "training_preferences_strength",
+    "training_preferences_mobility", "training_model", "performance_notes",
+    "weather_location", "fueling_tolerance", "planned_bedtime",
+    "first_threshold_hr", "first_threshold_origin", "first_threshold_pct",
+    "preferred_source_thresholds", "preferred_source_hrv",
+    "preferred_source_resting_hr", "preferred_source_sleep",
+)  # fmt: skip
+
+
+def _in_list(values: tuple[str, ...]) -> str:
+    return ", ".join("?" for _ in values)
+
+
+def _retire_training(db: Any) -> None:
+    """Schema v36: Pacecraft-lite drops the training features (#4866).
+
+    A named exception to the data-preservation contract (athlete, 2026-12-09):
+    the training tables go with their rows, and the rows, links, key/value
+    state and profile fields that only they used are deleted. The Coach's
+    receipts lose their reference to the retired plan drafts, the diary its
+    session links; a thin Garmin activity table is added for the energy model.
+    """
+    db.execute("ALTER TABLE coach_commands RENAME TO coach_commands_v35")
+    execute_ddl(db, _V36_COACH_COMMANDS_DDL)
+    db.execute(
+        f"INSERT INTO coach_commands({_V36_COACH_COMMAND_COLUMNS}) "
+        f"SELECT {_V36_COACH_COMMAND_COLUMNS} FROM coach_commands_v35"
+    )
+    copied, kept = (
+        db.execute(f"SELECT COUNT(*) AS row_count FROM {table}").fetchone()["row_count"]
+        for table in ("coach_commands", "coach_commands_v35")
+    )
+    if copied != kept:
+        raise RuntimeError("Die Coach-Protokolle wurden nicht vollständig übernommen.")
+    db.execute("DROP TABLE coach_commands_v35")
+    for table in _V36_RETIRED_TABLES:
+        db.execute(f"DROP TABLE {table}")
+    execute_ddl(db, _V36_GARMIN_ACTIVITIES_DDL)
+    _v36_rows(db)
+
+
+def _v36_rows(db: Any) -> None:
+    """The v36 step's deletions in the tables that stay."""
+    for key in _V36_RETIRED_KV_KEYS:
+        db.execute("DELETE FROM kv WHERE key = ?", (key,))
+    for prefix in _V36_RETIRED_KV_PREFIXES:
+        db.execute("DELETE FROM kv WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
+    db.execute(
+        "DELETE FROM kv WHERE substr(key, 1, ?) = ? "
+        "AND key NOT IN (SELECT value FROM json_each(?))",
+        (
+            len(_V36_CAPABILITY_PREFIX),
+            _V36_CAPABILITY_PREFIX,
+            json.dumps(_V36_KEPT_CAPABILITY_KEYS),
+        ),
+    )
+    db.execute(
+        "DELETE FROM provider_records WHERE NOT (provider = ? AND record_kind = ? "
+        "AND substr(source_record_id, 1, instr(source_record_id || '/', '/') - 1) "
+        f"IN ({_in_list(_V36_KEPT_HEALTH_SECTIONS)}))",
+        (*_V36_KEPT_PROVIDER_RECORD, *_V36_KEPT_HEALTH_SECTIONS),
+    )
+    db.execute(
+        f"DELETE FROM remote_links WHERE entity_kind IN "
+        f"({_in_list(_V36_RETIRED_LINK_KINDS)})",
+        _V36_RETIRED_LINK_KINDS,
+    )
+    db.execute(
+        f"DELETE FROM observations WHERE metric IN ({_in_list(_V36_RETIRED_METRICS)})",
+        _V36_RETIRED_METRICS,
+    )
+    db.execute(
+        "UPDATE nutrition_logs SET session_id = NULL WHERE session_id IS NOT NULL"
+    )
+    # An MCP undo copy naming a retired table cannot be put back any more; its
+    # turn's undo then fails closed as a missing snapshot.
+    db.execute(
+        "DELETE FROM kv WHERE substr(key, 1, ?) = ? AND EXISTS (SELECT 1 FROM "
+        "json_each(CASE WHEN json_valid(kv.value) THEN kv.value ELSE '{}' END, "
+        "'$.calls') AS call, json_each(CASE WHEN call.type = 'object' "
+        "THEN call.value ELSE '{}' END, '$.rows') AS stored "
+        "WHERE stored.key IN (SELECT value FROM json_each(?)))",
+        (
+            len(_V36_SNAPSHOT_PREFIX),
+            _V36_SNAPSHOT_PREFIX,
+            json.dumps(_V36_RETIRED_TABLES),
+        ),
+    )
+    _v36_credentials(db)
+    _v36_garmin_state(db)
+    _v36_profile(db)
+
+
+def _v36_credentials(db: Any) -> None:
+    """Drop the stored address of the retired calendar feed (a private link)."""
+    stored = _v35_kv_value(db, "provider_credentials")
+    if not isinstance(stored, dict) or "calendar_ical_url" not in stored:
+        return
+    kept = {k: v for k, v in stored.items() if k != "calendar_ical_url"}
+    if not kept:
+        db.execute("DELETE FROM kv WHERE key = 'provider_credentials'")
+        return
+    db.execute(
+        "UPDATE kv SET value = ? WHERE key = 'provider_credentials'",
+        (json.dumps(kept, separators=(",", ":"), sort_keys=True),),
+    )
+
+
+def _v36_garmin_state(db: Any) -> None:
+    """Drop the sync bookkeeping of the retired Garmin reads from the state blob."""
+    state = _v35_kv_value(db, "garmin_state")
+    if not isinstance(state, dict):
+        return
+    sync = state.get("provider_sync")
+    if isinstance(sync, dict):
+        sync = {
+            key: value
+            for key, value in sync.items()
+            if key not in _V36_RETIRED_PROVIDER_SYNC_KEYS
+        }
+    kept = {
+        key: sync if key == "provider_sync" else value
+        for key, value in state.items()
+        if key not in _V36_RETIRED_GARMIN_STATE_KEYS
+    }
+    freshness = kept.get("source_freshness")
+    if isinstance(freshness, dict) and "activities" in freshness:
+        # The activities went with their table: the first refresh reads the
+        # initial window again, not a catch-up from the old coverage.
+        kept["source_freshness"] = {
+            key: value for key, value in freshness.items() if key != "activities"
+        }
+    if kept != state:
+        # The state is written as ``garmin_store.write_state`` writes it.
+        db.execute(
+            "UPDATE kv SET value = ? WHERE key = 'garmin_state'",
+            (
+                json.dumps(
+                    kept, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                ),
+            ),
+        )
+
+
+def _v36_profile(db: Any) -> None:
+    """Drop the training fields; the rest is written as the profile save writes it."""
+    profile = _v35_kv_value(db, "profile")
+    if not isinstance(profile, dict) or not set(_V36_RETIRED_PROFILE_FIELDS) & set(
+        profile
+    ):
+        return
+    kept = {
+        key: value
+        for key, value in profile.items()
+        if key not in _V36_RETIRED_PROFILE_FIELDS
+    }
+    db.execute(
+        "UPDATE kv SET value = ? WHERE key = 'profile'",
+        (json.dumps(kept, ensure_ascii=False),),
+    )
+
+
 # Released shape -> (next shape, step).
 UPGRADE_STEPS: Final[Mapping[str, tuple[str, Callable[[Any], None]]]] = {
     SHAPE_SCHEMA_V26: (SHAPE_SCHEMA_V27, _canonical_products),
@@ -667,5 +1028,6 @@ UPGRADE_STEPS: Final[Mapping[str, tuple[str, Callable[[Any], None]]]] = {
     SHAPE_SCHEMA_V31: (SHAPE_SCHEMA_V32, _session_fuelling),
     SHAPE_SCHEMA_V32: (SHAPE_SCHEMA_V33, _product_sizes),
     SHAPE_SCHEMA_V33: (SHAPE_SCHEMA_V34, _feedback_feel),
-    SHAPE_SCHEMA_V34: (SHAPE_CURRENT, _retire_coach_conversations),
+    SHAPE_SCHEMA_V34: (SHAPE_SCHEMA_V35, _retire_coach_conversations),
+    SHAPE_SCHEMA_V35: (SHAPE_CURRENT, _retire_training),
 }

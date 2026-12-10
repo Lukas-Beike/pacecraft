@@ -15,8 +15,8 @@ SETUP = Path(__file__).resolve().parents[1] / "docs" / "setup.md"
 PARAGRAPHS = (
     "**Credential.**",
     "**What is offered.**",
-    "**Context packs.**",
-    "**Planning, syncs and deletes.**",
+    "**Context pack.**",
+    "**Deletes, snapshots and visibility.**",
 )
 # A sentence ends at ". ", "! " or "? " and a capital letter, outside parentheses,
 # quotes and code spans (the rule the paragraphs were split with).

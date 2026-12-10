@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from support import temp_database
 
 from backend.canonical.garmin_payload import STATE_KEY as GARMIN_STATE_KEY
-from backend.db import DatabaseManager, canonical_store, row_factory
+from backend.db import DatabaseManager, garmin_activity_store, row_factory
 from backend.db.repositories import KeyValueRepository
 from backend.sync.garmin import GarminSyncStateService
 from backend.sync.garmin_snapshot_writer import GarminSnapshotWriter
@@ -131,15 +131,14 @@ class GarminDualWriteTests(DualWriteFixture):
             Mock(),
             lambda: NOW,
             lambda: datetime(2026, 9, 20, 8, tzinfo=UTC),
-            None,
             snapshot_writer=self.writer,
         )
 
     def test_failure_in_a_canonical_write_rolls_back_the_garmin_state(self) -> None:
         with (
             patch.object(
-                canonical_store,
-                "upsert_activity_record",
+                garmin_activity_store,
+                "upsert",
                 side_effect=RuntimeError("boom"),
             ),
             self.assertRaises(RuntimeError),
@@ -149,7 +148,7 @@ class GarminDualWriteTests(DualWriteFixture):
             )
         self.assertIsNone(self.value(GARMIN_STATE_KEY))
         self.assertIsNone(self.value("last_garmin_sync_at"))
-        self.assertEqual(self.count("provider_records"), 0)
+        self.assertEqual(self.count("garmin_activities"), 0)
 
     def test_successful_sync_writes_state_and_canonical_rows_together(self) -> None:
         self.service.persist_payload(
@@ -157,7 +156,7 @@ class GarminDualWriteTests(DualWriteFixture):
         )
         self.assertIsNotNone(self.value(GARMIN_STATE_KEY))
         self.assertEqual(self.value("last_garmin_sync_at"), NOW)
-        self.assertEqual(self.count("activity_records"), 1)
+        self.assertEqual(self.count("garmin_activities"), 1)
 
     def test_garmin_secrets_never_reach_the_provider_records(self) -> None:
         self.service.persist_payload(
@@ -165,41 +164,6 @@ class GarminDualWriteTests(DualWriteFixture):
         )
         text = provider_payload_text(self.manager)
         self.assertNotIn(SECRET, text)
-
-    def test_sync_and_body_battery_share_one_garmin_writer(self) -> None:
-        original = GarminSnapshotWriter.write
-        original_refresh = GarminSnapshotWriter.write_refresh
-        with (
-            patch.object(
-                GarminSnapshotWriter, "write", autospec=True, side_effect=original
-            ) as write_spy,
-            patch.object(
-                GarminSnapshotWriter,
-                "write_refresh",
-                autospec=True,
-                side_effect=original_refresh,
-            ) as refresh_spy,
-        ):
-            self.service.persist_payload(
-                garmin_payload(garmin_activity(1)), None, date(2026, 9, 20)
-            )
-            from backend.performance.morning_battery_service import MorningBatteryStore
-
-            store = MorningBatteryStore(self.manager, self.key_values, self.writer)
-            store.persist(
-                date(2026, 9, 19),
-                None,
-                {
-                    "status": "ready",
-                    "sleep_date": "2026-09-19",
-                    "morning": {"value": 75},
-                },
-                None,
-            )
-        self.assertEqual(write_spy.call_count, 1)
-        self.assertEqual(refresh_spy.call_count, 1)
-        for call in (*write_spy.call_args_list, *refresh_spy.call_args_list):
-            self.assertIs(call.args[0], self.writer)
 
 
 if __name__ == "__main__":

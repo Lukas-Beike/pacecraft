@@ -17,9 +17,6 @@ from typing import Any
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlparse
 
-import snapshot_seed
-from intervals_compaction import compact_snapshot
-
 from backend.config import Config
 from backend.db import row_factory
 from backend.db.manager import DatabaseManager
@@ -29,7 +26,6 @@ from backend.http_api.route_table import RouteRequest, RouteTable
 from backend.providers.garmin_personal import PERSONAL_PACER
 from backend.runtime import clock as runtime_clock
 from backend.sync.garmin_wiring import GarminServices, build_garmin
-from backend.sync.metric_export_runner import MetricExportRunner
 
 # The mocked Personal API needs no pacing; the one second a request would only slow
 # the tests (the pacer has its own test with a fake clock).
@@ -37,20 +33,7 @@ PERSONAL_PACER.interval = 0.0
 
 PROVIDER_FIXTURE_ROOT = Path(__file__).resolve().parent / "fixtures" / "providers"
 PROVIDER_SYNCED_TEXT = "2026-10-10T06:00:00+00:00"
-GARMIN_FIXTURE_SECTIONS = (
-    "activities",
-    "sleep",
-    "hrv",
-    "resting_hr",
-    "readiness",
-    "max_metrics",
-    "cycling_ftp",
-    "running_threshold",
-    "weight",
-    "cycling_ftp_history",
-    "daily_training_status",
-    "training_load_balance",
-)
+GARMIN_FIXTURE_SECTIONS = ("activities", "daily_stats", "weight")
 
 
 def garmin_services(ctx: Any = None, **overrides: Any) -> GarminServices:
@@ -64,9 +47,7 @@ def garmin_services(ctx: Any = None, **overrides: Any) -> GarminServices:
         "daily_sync_markers": Mock(name="daily_sync_markers"),
         "resync_gate": None,
         "lock_wait_seconds": 0,
-        "metric_export": Mock(name="metric_export"),
         "tokens": None,
-        "run_zones": Mock(name="run_zones"),
     }
     return build_garmin(
         Mock(name="context") if ctx is None else ctx, **{**arguments, **overrides}
@@ -284,105 +265,9 @@ def isolated_server(server, root: Path, *, app_password: str = ""):
             item.stop()
 
 
-@contextmanager
-def athlete_checkin(server, service: Any):
-    """Serve the given check-in service from the athlete data, as the context reads it."""
-    athlete = replace(server.ATHLETE_DATA, checkin=lambda: service)
-    with (
-        patch.object(server, "ATHLETE_DATA", athlete),
-        patch.object(server.APP, "athlete", athlete),
-    ):
-        yield
-
-
-@contextmanager
-def canonical_backfill_stopped(server, timeout: float = 10.0):
-    """Stop and join the backfill thread a real restore starts before cleanup.
-
-    Enter it inside ``isolated_server``, so the database reset follows the stopped
-    worker: a reset while its paced pass still ran let it reopen the database as
-    the old manager closed and hung a CI shard (#2927). A worker that outlives the
-    join fails the test instead of racing that reset.
-    """
-    try:
-        yield
-    finally:
-        worker = server.CANONICAL_BACKFILL.worker
-        worker.stop()
-        worker.join(timeout)
-        thread = getattr(worker, "_thread", None)
-        if thread is not None and thread.is_alive():
-            raise AssertionError("the canonical backfill worker did not stop")
-
-
-@contextmanager
-def metric_export_stopped(server, timeout: float = 10.0):
-    """Give the test its own metric-export runner and join it before cleanup.
-
-    A provider refresh requests a delayed automatic export on a background
-    thread. Left on the shared runner it would run after the test, in whatever
-    data directory is current, and race the temporary directory's removal.
-    """
-    runner = MetricExportRunner(
-        lambda: server.METRIC_EXPORT,
-        enabled=lambda: server.CONFIG_HOLDER.value.intervals_export_configured,
-        maintenance_gate=lambda: server.runtime_maintenance.MAINTENANCE_GATE,
-    )
-    try:
-        with patch.object(server, "METRIC_EXPORT_RUNNER", runner):
-            yield runner
-    finally:
-        runner.stop()
-        runner.join(timeout)
-
-
-def store_canonical_snapshot(server, snapshot: dict[str, Any], **options: Any) -> None:
-    """Store an Intervals.icu snapshot and let the canonical tables serve it.
-
-    Stands in for a sync of the snapshot: it is saved as given, its activity rows
-    are ingested into the canonical tables (the raw rows, or else the compact rows
-    as their synthetic stand-in), its canonical coverage is stored as a sync stores
-    it, and the backfill runs to completion, so reads come from the tables. A
-    snapshot without a usable sync time is ingested at the current instant; the
-    stored snapshot keeps its own value.
-    """
-    from zoneinfo import ZoneInfo
-
-    from intervals_compaction import ingest_intervals_partial_snapshot
-    from intervals_plan_stub import intervals_snapshot_coverage
-
-    from backend.athlete.profile import timezone_name
-    from backend.providers.snapshot_projection import stored_retrieved_at
-    from backend.sync.canonical_coverage_store import CanonicalCoverageStore
-
-    snapshot_seed.save_snapshot(
-        server.SYNC_PERSISTENCE.state_repository(), snapshot, **options
-    )
-    zone = ZoneInfo(timezone_name(server.ATHLETE_DATA.profile().get().get("timezone")))
-    raw = dict(snapshot.get("raw_provider_data") or {})
-    if not isinstance(raw.get("activities"), list):
-        raw["activities"] = [
-            row
-            for row in snapshot.get("recent_activities") or []
-            if isinstance(row, dict)
-        ]
-    ingested = {**snapshot, "raw_provider_data": raw}
-    if stored_retrieved_at(ingested, zone=zone) is None:
-        ingested["synced_at"] = runtime_clock.utc_now()
-    with server.database_manager().unit_of_work() as db:
-        ingest_intervals_partial_snapshot(db, ingested, zone=zone)
-        CanonicalCoverageStore(server.KEY_VALUE_REPOSITORY).persist(
-            db, intervals_snapshot_coverage(ingested, zone=zone), zone=zone
-        )
-    complete_canonical_backfill(server)
-
-
 def store_garmin_activities(server, activities: list[dict[str, Any]]) -> None:
-    """Ingest Garmin activity rows into the canonical tables, so reads serve them.
-
-    Stands in for a Garmin sync of those activities: the rows are written as a
-    fetched payload with their coverage and the backfill runs to completion.
-    """
+    """Ingest Garmin activity rows into the canonical tables, as a Garmin sync
+    of those activities writes them with their coverage."""
     from zoneinfo import ZoneInfo
 
     from backend.athlete.profile import timezone_name
@@ -394,17 +279,6 @@ def store_garmin_activities(server, activities: list[dict[str, Any]]) -> None:
         GarminSnapshotWriter(server.KEY_VALUE_REPOSITORY, lambda: zone).write(
             db, payload
         )
-    complete_canonical_backfill(server)
-
-
-def complete_canonical_backfill(server) -> None:
-    """Run the canonical backfill to completion, so reads come from the tables."""
-    backfill = server.CANONICAL_BACKFILL.status_reader
-    for _ in range(1000):
-        with server.database_manager().unit_of_work() as db:
-            if backfill.run_batch(db).done:
-                return
-    raise AssertionError("canonical backfill did not finish")
 
 
 def create_test_session(server) -> str:
@@ -463,7 +337,6 @@ def make_config(**overrides: Any) -> Config:
         "garmin_password": "",
         "garmin_tokenstore": "unused",
         "garmin_fixture_path": "",
-        "calendar_ical_url": "",
         "app_password": "",
         "secure_cookies": False,
         "data_retention_days": -1,
@@ -486,23 +359,12 @@ def reset_application_state(server) -> None:
     """Clear disposable application state without invoking a test case lifecycle.
 
     All tables are emptied in one transaction with deferred foreign keys, so the
-    delete order is irrelevant. planning_state is re-seeded because a missing
-    singleton row is treated as database corruption by planning revision bumps.
+    delete order is irrelevant.
     """
     with server.database_manager().unit_of_work() as db:
         db.execute("PRAGMA defer_foreign_keys = ON")
         for table in application_tables(db):
             db.execute(f'DELETE FROM "{table}"')
-        db.execute(
-            "INSERT INTO planning_state(id, revision, updated_at) VALUES (1, 0, ?)",
-            (runtime_clock.utc_now(),),
-        )
-        # Server tests cover the Intervals.icu ingest switched on; the off
-        # default is covered by tests/test_intervals_ingest_switch.py.
-        db.execute(
-            "INSERT INTO kv(key, value, updated_at) VALUES ('intervals_ingest_enabled', '1', ?)",
-            (runtime_clock.utc_now(),),
-        )
     server.ATHLETE_DATA.profile().save({})
 
 
@@ -511,34 +373,12 @@ def load_provider_fixture(path: str) -> Any:
     return json.loads((PROVIDER_FIXTURE_ROOT / path).read_text(encoding="utf-8"))
 
 
-def intervals_snapshot_fixture(synced_at: str = PROVIDER_SYNCED_TEXT) -> dict[str, Any]:
-    """Compact Intervals.icu snapshot built from the wire fixtures."""
-    return compact_snapshot(
-        load_provider_fixture("intervals/athlete.json"),
-        load_provider_fixture("intervals/activities.json"),
-        load_provider_fixture("intervals/wellness.json"),
-        load_provider_fixture("intervals/events.json"),
-        all_sync_days=42,
-        synced_at=synced_at,
-    )
-
-
 def garmin_payload_fixture(synced_at: str = PROVIDER_SYNCED_TEXT) -> dict[str, Any]:
     """Stored Garmin payload with every fixture section and its sync time."""
     payload: dict[str, Any] = {"synced_at": synced_at}
     for name in GARMIN_FIXTURE_SECTIONS:
         payload[name] = load_provider_fixture(f"garmin/{name}.json")
     return payload
-
-
-def mark_tables_serving(server) -> None:
-    """Record a completed backfill so the running app serves reads from the tables."""
-    from backend.sync.canonical_backfill import STATE_KEY as BACKFILL_STATE_KEY
-
-    with server.database_manager().unit_of_work() as db:
-        server.KEY_VALUE_REPOSITORY.set(
-            db, BACKFILL_STATE_KEY, json.dumps({"completed_once": True})
-        )
 
 
 # Synthetic 130-day history of the golden M5 and M7 tests; no real data.

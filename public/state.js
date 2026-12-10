@@ -26,10 +26,8 @@ globalThis.AppState = (() => {
     stateEventBaselined: false,
     profileDirty: false,
     profileBaseline: null,
-    planSegment: "overview",
-    plannedTodayFocusPending: false,
     loadedAreas: new Set(),
-    localSync: { competitions: false, garmin: false, externalCalendar: false, weather: false, garminFull: false, wahoo: false, wahooFull: false },
+    localSync: { garmin: false, garminFull: false },
     syncPoll: {
       controller: null,
       timer: null,
@@ -47,11 +45,7 @@ globalThis.AppState = (() => {
     return setField("route", route);
   }
 
-  function setPlanSegment(segment) {
-    return setField("planSegment", segment);
-  }
-
-  return Object.freeze({ state, setRoute, setPlanSegment });
+  return Object.freeze({ state, setRoute });
 })();
 
 const state = AppState.state;

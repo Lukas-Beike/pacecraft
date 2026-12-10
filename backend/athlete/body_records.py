@@ -236,9 +236,6 @@ class CurrentBody:
     body_fat: Mapping[str, Any] | None = None
 
 
-NO_BODY: Final = CurrentBody()
-
-
 def read_current_body(
     reader: ObservationReader,
     db: Any,

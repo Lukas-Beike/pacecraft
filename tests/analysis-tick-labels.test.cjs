@@ -3,7 +3,7 @@ const { test } = require("node:test");
 const { extractFunctions } = require("./frontend-harness.cjs");
 
 function loadTickLabels() {
-  const context = extractFunctions("analysis.js", ["analysisWeekTickLabel", "analysisDayTickLabel"]);
+  const context = extractFunctions("body-charts.js", ["analysisWeekTickLabel", "analysisDayTickLabel"]);
   return { weekTickLabel: context.analysisWeekTickLabel, dayTickLabel: context.analysisDayTickLabel };
 }
 
@@ -17,7 +17,7 @@ test("weekly ticks show a date from the displayed week", () => {
 });
 
 test("the label step keeps the labels within what fits, up to a year of daily ticks (#3928)", () => {
-  const { analysisTickStep } = extractFunctions("analysis.js", ["analysisTickStep"]);
+  const { analysisTickStep } = extractFunctions("body-charts.js", ["analysisTickStep"]);
   const labels = (ticks, max) => Math.floor((ticks - 1) / analysisTickStep(ticks, max)) + 1;
   for (const [ticks, max] of [[28, 4], [28, 7], [91, 4], [91, 7], [182, 4], [182, 7], [364, 4], [364, 7], [53, 4], [400, 7]]) {
     assert.ok(labels(ticks, max) <= max, `${ticks} ticks, ${max} labels`);

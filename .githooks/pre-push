@@ -25,7 +25,7 @@ docs_pid=$!
 # and finish in about half a minute, well within the ratchet's time.
 (cd "$tree" && python tests/run_tests.py \
   --module test_provider_coupling_guard --module test_backend_layer_contracts \
-  --module test_layering_contracts --module test_server_composition_architecture \
+  --module test_server_composition_architecture \
   --module test_server_module_architecture --module test_server_ownership_architecture) >"$guards" 2>&1 &
 guards_pid=$!
 # The export has no .git either: the clone gives the file modes for the

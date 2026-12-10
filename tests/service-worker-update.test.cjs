@@ -469,7 +469,7 @@ function pushTypesPage({ failSave = false } = {}) {
     toast: (text, error) => toasts.push([text, Boolean(error)]),
     api: async (path, options) => {
       calls.push([path, options?.body ? JSON.parse(options.body) : null]);
-      if (path.startsWith("/api/push?")) return { subscribed: true, types: { weather: false } };
+      if (path.startsWith("/api/push?")) return { subscribed: true, types: { server_backup: false } };
       if (failSave) throw new Error("Speichern fehlgeschlagen");
       return {};
     },
@@ -492,23 +492,24 @@ test("the switch list shows one switch per type in the server's state, read once
   assert.equal(list.hidden, false);
   assert.deepEqual(calls.map(([path]) => path), [`/api/push?endpoint=${encodeURIComponent(subscription.endpoint)}`]);
   const rows = list.children.slice(1);
-  assert.equal(rows.length, 12);
+  assert.equal(rows.length, 2);
   const row = (label) => rows.find((item) => item.children[1].children[0] === label);
-  assert.equal(row("Check-in erinnern").children[0].props.checked, true);
-  assert.equal(row("Wetter für Outdoor-Einheit").children[0].props.checked, false);
+  assert.equal(row("Probleme mit Anbindungen").children[0].props.checked, true);
+  assert.equal(row("Server oder Backup").children[0].props.checked, false);
+  // MCP changes are always sent: the server keeps no switch for them.
+  assert.equal(row("Änderungen über MCP"), undefined, "no MCP switch");
   assert.equal(row("Coach-Antwort fertig"), undefined, "no Coach answer switch");
-  assert.equal(row("Neue Einheit synchronisiert").children[0].props.checked, true);
-  assert.equal(row("Morgenwerte verfügbar").children[0].props.checked, true);
+  assert.equal(row("Neue Einheit synchronisiert"), undefined, "no training switches");
   await context.renderPushTypes(null);
   assert.equal(list.hidden, true);
 });
 
 test("switching a type saves it, and a failed save turns the switch back", async () => {
-  const input = { checked: false, disabled: false, dataset: { pushType: "weather" } };
+  const input = { checked: false, disabled: false, dataset: { pushType: "server_backup" } };
   const event = { target: { closest: () => input } };
   const saved = pushTypesPage();
   await saved.context.savePushType(event);
-  assert.deepEqual(JSON.parse(JSON.stringify(saved.calls)), [["/api/push/preferences", { types: { weather: false } }]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(saved.calls)), [["/api/push/preferences", { types: { server_backup: false } }]]);
   assert.equal(input.checked, false);
   const failed = pushTypesPage({ failSave: true });
   input.checked = true;

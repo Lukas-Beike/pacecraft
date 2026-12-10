@@ -1,24 +1,21 @@
-"""A user-started sync job is admitted from the provider's own configured state.
+"""A user-started sync job is admitted from Garmin's own configured state.
 
-Admission must not depend on full-resync handlers: Intervals.icu has none, yet its
-plan push is a user job. The endpoint below runs on the real built-in runtime
-bindings, the real job queue and normalization, and a temporary SQLite database.
-No network, no real ``.env``, no data directory and no provider account.
+The endpoint below runs on the real built-in runtime bindings, the real job
+queue and normalization, and a temporary SQLite database. No network, no real
+``.env``, no data directory and no provider account.
 """
 
 from __future__ import annotations
 
-import json
 import threading
 import unittest
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
 from support import temp_database
 
-from backend.canonical.vocabulary import GARMIN_ID, INTERVALS_ID, WAHOO_ID
+from backend.canonical.vocabulary import GARMIN_ID
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
@@ -32,39 +29,22 @@ from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
 from backend.sync.queue import SyncJobQueueService
 
 NOW = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
-WORKOUT_ID = "11111111-1111-4111-8111-111111111111"
-ENTRIES = [{"library_workout_id": WORKOUT_ID, "expected_payload_hash": "a" * 64}]
 JOBS = "/api/sync/jobs"
-MANIFEST = [{"type": "competition", "id": "race-1", "sha256": "b" * 64}]
 
 
-def _body(provider: Any) -> dict[str, Any]:
-    return {"provider": provider, "type": "plan_push", "payload": {"entries": ENTRIES}}
+def _body(provider: Any, job_type: str = "refresh") -> dict[str, Any]:
+    return {"provider": provider, "type": job_type, "payload": {"days": 3}}
 
 
-def _configured(
-    *, intervals_key: str, wahoo_connected: bool, garmin_configured: bool
-) -> dict[str, Any]:
-    """Stand in for live owners; only the configured state is read."""
-    config: Any = SimpleNamespace(intervals_api_key=intervals_key, calendar_ical_url="")
+def _configured(*, garmin_configured: bool) -> dict[str, Any]:
+    """Stand in for the live Garmin owner; only the configured state is read."""
     garmin = mock.Mock(name="garmin")
     garmin.sync_service.return_value.configured.return_value = garmin_configured
-    wahoo_sync = mock.Mock(name="wahoo_sync")
-    wahoo_sync.configured.return_value = wahoo_connected
-    ctx = mock.Mock(
-        config=lambda: config,
-        garmin=garmin,
-        wahoo=SimpleNamespace(sync_service=lambda: wahoo_sync),
-    )
-    return provider_configured_checks(ctx)
+    return provider_configured_checks(mock.Mock(garmin=garmin))
 
 
 def build_endpoint(
-    case: unittest.TestCase,
-    *,
-    intervals_key: str,
-    wahoo_connected: bool,
-    garmin_configured: bool,
+    case: unittest.TestCase, *, garmin_configured: bool
 ) -> tuple[SyncCommandEndpoint, DatabaseManager]:
     """Wire the real configured checks, queue and a temporary database for a case."""
     database = temp_database(case, "admission.sqlite", schema=True)
@@ -80,20 +60,15 @@ def build_endpoint(
             database, KeyValueRepository(NOW.isoformat), lambda: NOW
         ),
     )
-    configured = _configured(
-        intervals_key=intervals_key,
-        wahoo_connected=wahoo_connected,
-        garmin_configured=garmin_configured,
-    )
+    configured = _configured(garmin_configured=garmin_configured)
     endpoint = SyncCommandEndpoint(
         queue,
         mock.Mock(),
         mock.Mock(),
         lambda: "operation-1",
-        {"intervals": 90},
+        {"garmin": 84},
         -1,
         provider_configured=lambda provider_id: configured[provider_id](),
-        competition_manifest=lambda: MANIFEST,
     )
     return endpoint, database
 
@@ -105,103 +80,54 @@ def stored_jobs(database: DatabaseManager) -> int:
 
 class ConfiguredProviderTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.endpoint, self.database = build_endpoint(
-            self,
-            intervals_key="fake-key",
-            wahoo_connected=True,
-            garmin_configured=True,
+        self.endpoint, self.database = build_endpoint(self, garmin_configured=True)
+
+    def test_a_configured_garmin_refresh_is_enqueued(self) -> None:
+        status, job = self.endpoint.execute(JOBS, _body(GARMIN_ID))
+
+        self.assertEqual(202, status)
+        self.assertEqual((GARMIN_ID, "refresh"), (job["provider"], job["type"]))
+        self.assertEqual("user", job["requested_by"])
+
+    def test_every_registered_provider_is_admitted(self) -> None:
+        self.assertEqual(
+            [GARMIN_ID], [d.provider_id for d in DEFAULT_PROVIDER_REGISTRY.all()]
         )
-
-    def test_configured_intervals_and_wahoo_plan_push_are_enqueued(self) -> None:
-        for provider in (INTERVALS_ID, WAHOO_ID):
-            with self.subTest(provider=provider):
-                status, job = self.endpoint.execute(JOBS, _body(provider))
-
-                self.assertEqual(202, status)
-                self.assertEqual(
-                    (provider, "plan_push"), (job["provider"], job["type"])
-                )
-
-    def test_every_registered_plan_push_provider_is_admitted(self) -> None:
-        providers = [
-            descriptor.provider_id
-            for descriptor in DEFAULT_PROVIDER_REGISTRY.all()
-            if "plan_push" in descriptor.job_types
-        ]
-        self.assertEqual({INTERVALS_ID, GARMIN_ID, WAHOO_ID}, set(providers))
-
-        for provider in providers:
+        for provider in DEFAULT_PROVIDER_REGISTRY.ids():
             with self.subTest(provider=provider):
                 status, _ = self.endpoint.execute(JOBS, _body(provider))
 
                 self.assertEqual(202, status)
 
-    def test_athlete_send_queues_the_competition_push_with_the_manifest(self) -> None:
-        status, job = self.endpoint.send_competitions()
+    def test_a_retired_provider_or_job_type_is_a_validation_error_not_a_job(
+        self,
+    ) -> None:
+        for body in (
+            _body("unknown"),
+            _body("intervals"),
+            _body("wahoo"),
+            _body(GARMIN_ID, "plan_push"),
+        ):
+            with self.subTest(body=body), self.assertRaises(AppError) as caught:
+                self.endpoint.execute(JOBS, body)
 
-        self.assertEqual(202, status)
-        self.assertEqual(
-            (INTERVALS_ID, "competition_push"), (job["provider"], job["type"])
-        )
-        self.assertEqual("user", job["requested_by"])
-        stored = self.database.reader()
-        with stored as db:
-            row = db.execute(
-                "SELECT payload FROM sync_jobs WHERE id=?", (job["id"],)
-            ).fetchone()
-        self.assertEqual(
-            {"reason": "athlete_send", "approval_manifest": MANIFEST},
-            json.loads(row["payload"]),
-        )
-        # A second press while the job is active joins it (#3838 design note).
-        _, again = self.endpoint.send_competitions()
-        self.assertEqual(job["id"], again["id"])
-        self.assertEqual(1, stored_jobs(self.database))
-        # A press approving another set never joins the older approval.
-        changed = [{**MANIFEST[0], "sha256": "c" * 64}]
-        with mock.patch.object(self.endpoint, "_competition_manifest", lambda: changed):
-            _, other = self.endpoint.send_competitions()
-        self.assertNotEqual(job["id"], other["id"])
-        self.assertEqual(2, stored_jobs(self.database))
-
-    def test_unknown_provider_is_a_validation_error_not_a_job(self) -> None:
-        with self.assertRaises(AppError) as caught:
-            self.endpoint.execute(JOBS, _body("unknown"))
-
-        self.assertEqual(400, caught.exception.status)
-        self.assertEqual("invalid_job_request", caught.exception.reason)
+            self.assertEqual(400, caught.exception.status)
+            self.assertEqual("invalid_job_request", caught.exception.reason)
         self.assertEqual(0, stored_jobs(self.database))
 
 
 class UnconfiguredProviderTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.endpoint, self.database = build_endpoint(
-            self, intervals_key="", wahoo_connected=False, garmin_configured=False
-        )
+        self.endpoint, self.database = build_endpoint(self, garmin_configured=False)
 
-    def test_unconfigured_providers_get_409_before_any_job_is_stored(self) -> None:
-        for provider in (INTERVALS_ID, GARMIN_ID, WAHOO_ID):
-            with self.subTest(provider=provider):
-                with self.assertRaises(AppError) as caught:
-                    self.endpoint.execute(JOBS, _body(provider))
-
-                self.assertEqual(409, caught.exception.status)
-                self.assertEqual("not_configured", caught.exception.reason)
-                self.assertEqual(
-                    DEFAULT_PROVIDER_REGISTRY.get(provider).not_configured_message,
-                    caught.exception.message,
-                )
-        self.assertEqual(0, stored_jobs(self.database))
-
-    def test_athlete_send_without_intervals_is_409_not_configured(self) -> None:
+    def test_an_unconfigured_garmin_gets_409_before_any_job_is_stored(self) -> None:
         with self.assertRaises(AppError) as caught:
-            self.endpoint.send_competitions()
+            self.endpoint.execute(JOBS, _body(GARMIN_ID))
 
+        self.assertEqual(409, caught.exception.status)
+        self.assertEqual("not_configured", caught.exception.reason)
         self.assertEqual(
-            (409, "not_configured"), (caught.exception.status, caught.exception.reason)
-        )
-        self.assertEqual(
-            DEFAULT_PROVIDER_REGISTRY.get(INTERVALS_ID).not_configured_message,
+            DEFAULT_PROVIDER_REGISTRY.get(GARMIN_ID).not_configured_message,
             caught.exception.message,
         )
         self.assertEqual(0, stored_jobs(self.database))

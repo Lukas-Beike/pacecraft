@@ -4,16 +4,11 @@ from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
 
 from backend import change_history
-from backend.activities.activity_reference import (
-    ActivityReferenceResolver,
-    NoActivityReferences,
-)
-from backend.db import canonical_store
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import NutritionRepository, nutrition_macro_totals
 from backend.errors import AppError
@@ -43,15 +38,6 @@ from backend.nutrition.models import (
     nutrition_number,
     validate_iso_date,
 )
-from backend.nutrition.session_fuelling import (
-    SESSION_QUESTION,
-    active_sessions,
-    attach,
-    day_candidates,
-    session_brief,
-    session_window,
-)
-from backend.nutrition.session_fuelling import session_intake as build_session_intake
 from backend.nutrition.sync_status import NutritionSyncStatusService, OwnDayTotals
 from backend.runtime.ports import ObservationReader
 
@@ -79,12 +65,6 @@ def _canonical_meal_changes(changes: dict[str, Any]) -> dict[str, Any]:
             raise AppError(400, f"Widersprüchliche Werte für {name}.")
         canonical[name] = value
     return canonical
-
-
-def _with_remote(value: dict[str, Any], remote: str | None) -> dict[str, Any]:
-    """A save's answer with its Garmin food-log state (``remote_garmin``), the
-    receipt line the browser shows and follows (#4802); unchanged without one."""
-    return value if remote is None else {**value, "remote_garmin": remote}
 
 
 def _merged_entry(existing: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
@@ -141,18 +121,8 @@ class NutritionDiaryService:
         local_now: Callable[[], datetime],
         meal_library: NutritionMealLibraryService,
         observation_reader: Callable[[], ObservationReader],
-        activity_summaries: Callable[[Any, date, date], Iterable[Any]] | None = None,
-        references: ActivityReferenceResolver | None = None,
         own_day_totals: OwnDayTotals | None = None,
-        on_change: Callable[[Any, str, bool], str | None] | None = None,
     ) -> None:
-        # Told each entry change inside its transaction, also an undone one, and
-        # whether to push it once committed (an undo waits for the next refresh):
-        # the Garmin food log mirror (#4802).
-        self._on_change = on_change
-        # Without a session source every session slot entry stays unattached.
-        self._activity_summaries = activity_summaries
-        self._references = references or NoActivityReferences()
         self._database_manager = database_manager
         self._nutrition_repository = nutrition_repository
         self._utc_now = utc_now
@@ -215,7 +185,6 @@ class NutritionDiaryService:
         meal_time: str | None = None,
         meal_type: str | None = None,
         volume_ml: Any = None,
-        session_id: str | None = None,
     ) -> dict[str, Any]:
         try:
             amount = nutrition_number(portions)
@@ -250,7 +219,7 @@ class NutritionDiaryService:
             # The entry may sit in a session slot a template never has (#3234).
             if meal_type:
                 payload["meal_type"] = meal_type
-            payload.update(volume_ml=volume_ml, session_id=session_id)
+            payload.update(volume_ml=volume_ml)
             payload["source"] = (
                 "coach" if template.get("source") == "coach" else template["source"]
             )
@@ -411,9 +380,7 @@ class NutritionDiaryService:
                     "nutrition_basis", {"kind": "manual"}
                 )
             entry["id"] = clean_id
-            updated = self._update(
-                db, existing, entry, explicit_session="session_id" in payload
-            )
+            updated = self._update(db, existing, entry)
         if not updated:
             raise AppError(404, ENTRY_NOT_FOUND)
         return updated
@@ -561,9 +528,7 @@ class NutritionDiaryService:
             entry = self._apply_meal_correction(
                 db, existing, changes, calculation, resolved_database
             )
-            updated = self._update(
-                db, existing, entry, explicit_session="session_id" in changes
-            )
+            updated = self._update(db, existing, entry)
         if not updated:
             raise AppError(404, ENTRY_NOT_FOUND)
         return updated
@@ -645,183 +610,36 @@ class NutritionDiaryService:
                 change_history.record_change(
                     db, ENTITY_TYPE, clean_id, "delete", existing, None
                 )
-                remote = self._changed(db, clean_id)
         if not deleted:
             raise AppError(404, ENTRY_NOT_FOUND)
-        return _with_remote({"status": "ok", "deleted_id": clean_id}, remote)
-
-    def _sessions_near(self, db: Any, day: str) -> list[dict[str, Any]]:
-        """Active sessions of the day before to the day after ``day``."""
-        if self._activity_summaries is None:
-            return []
-        local = date.fromisoformat(day)
-        found = self._activity_summaries(
-            db, local - timedelta(days=1), local + timedelta(days=1)
-        )
-        return active_sessions(db, found)
-
-    def _with_session(
-        self,
-        db: Any,
-        existing: dict[str, Any] | None,
-        entry: dict[str, Any],
-        explicit: bool,
-    ) -> dict[str, Any]:
-        """Set ``session_id`` and its ``session_chosen`` mark by the attach rules (#3234).
-
-        A session named or cleared by the athlete or Coach is kept as chosen. Else a
-        new entry, a moved day or a changed slot runs the rule; an attached or
-        deliberately cleared entry stays as it is.
-        """
-        chosen_before = bool(existing and existing.get("session_chosen"))
-        if entry["meal_type"] not in SESSION_MEAL_TYPES:
-            return {**entry, "session_id": None, "session_chosen": False}
-        near = self._sessions_near(db, entry["meal_date"])
-        if explicit:
-            return {
-                **entry,
-                "session_id": self._validated_session(
-                    db, near, entry.get("session_id")
-                ),
-                "session_chosen": True,
-            }
-        # A switch between the two session slots keeps the chosen session; a new
-        # day or a move into a slot attaches again.
-        moved = (
-            existing is None
-            or existing["meal_date"] != entry["meal_date"]
-            or existing["meal_type"] not in SESSION_MEAL_TYPES
-        )
-        if not moved and (entry.get("session_id") or chosen_before):
-            return {**entry, "session_chosen": chosen_before}
-        found, _ask = attach(
-            entry["meal_type"],
-            entry["logged_at"],
-            bool(entry.get("logged_time_known", True)),
-            day_candidates(near, entry["meal_date"]),
-        )
-        return {**entry, "session_id": found, "session_chosen": False}
-
-    def _validated_session(
-        self, db: Any, near: list[dict[str, Any]], reference: Any
-    ) -> str | None:
-        """The session to store for a named one; an unknown or inactive one is refused."""
-        if not reference:
-            return None
-        stored = str(self._references.resolve_reference(reference).activity_id)
-        effective = canonical_store.effective_session_ids(db, [stored]).get(stored)
-        if effective not in {session["id"] for session in near}:
-            raise AppError(400, "Einheit nicht gefunden.", reason="session_not_found")
-        return stored
-
-    def session_info(self, entry: dict[str, Any]) -> dict[str, Any] | None:
-        """Where a slot entry belongs now: its session, or the candidates to ask about."""
-        if entry["meal_type"] not in SESSION_MEAL_TYPES:
-            return None
-        with self._database_manager.reader() as db:
-            return self._slot_info(
-                db, entry, self._sessions_near(db, entry["meal_date"])
-            )
+        return {"status": "ok", "deleted_id": clean_id}
 
     @staticmethod
-    def _slot_info(
-        db: Any, entry: dict[str, Any], near: list[dict[str, Any]]
-    ) -> dict[str, Any]:
-        stored = entry.get("session_id")
-        effective = (
-            canonical_store.effective_session_ids(db, [stored]).get(stored)
-            if stored
-            else None
-        )
-        attached = next((s for s in near if s["id"] == effective), None)
-        candidates = (
-            []
-            if attached
-            else [session_brief(s) for s in day_candidates(near, entry["meal_date"])]
-        )
-        info: dict[str, Any] = {
-            "slot": entry["meal_type"],
-            "session": attached and session_brief(attached),
-            "candidates": candidates,
-        }
-        if candidates:
-            info["question"] = SESSION_QUESTION
-        return info
-
-    def with_sessions(self, summary: dict[str, Any]) -> dict[str, Any]:
-        """Add the day's sessions and each slot entry's session to a day summary."""
-        day = summary["date"]
-        with self._database_manager.reader() as db:
-            near = self._sessions_near(db, day)
-            summary["sessions"] = [session_brief(s) for s in day_candidates(near, day)]
-            for entry in summary["entries"]:
-                if entry["meal_type"] in SESSION_MEAL_TYPES:
-                    entry["session"] = self._slot_info(db, entry, near)["session"]
-        return summary
-
-    def session_intake(self, session_id: str, day: str) -> dict[str, Any]:
-        """The intake attached to one session starting on ``day`` (facts only)."""
-        clean = str(session_id or "").strip()
-        local = validate_iso_date(day)
-        with self._database_manager.reader() as db:
-            effective = canonical_store.effective_session_ids(db, [clean]).get(clean)
-            near = self._sessions_near(db, local)
-            session = next((s for s in near if s["id"] == effective), None)
-            window = None if session is None else session_window(session)
-            if session is None or window is None:
-                raise AppError(
-                    404, "Einheit nicht gefunden.", reason="session_not_found"
-                )
-            entries = self._nutrition_repository.list_by_range(
-                db,
-                (window[0].date() - timedelta(days=1)).isoformat(),
-                (window[1].date() + timedelta(days=1)).isoformat(),
-            )
-            stored = [e["session_id"] for e in entries if e["session_id"]]
-            mapped = canonical_store.effective_session_ids(db, stored)
-            attached = [e for e in entries if mapped.get(e["session_id"]) == effective]
-            # Every entry that no active session holds counts by its time (#4477);
-            # a slot entry of a hidden or deleted session is held by none.
-            active = {s["id"] for s in near}
-            timed = [
-                e
-                for e in entries
-                if e["meal_type"] not in SESSION_MEAL_TYPES
-                or mapped.get(e["session_id"]) not in active
-            ]
-            others = [s for s in near if s["id"] != effective]
-        return build_session_intake(session, attached, timed, others)
+    def _without_session(entry: dict[str, Any]) -> dict[str, Any]:
+        """A meal has no activity link any more (#4866)."""
+        return {**entry, "session_id": None, "session_chosen": False}
 
     def _create(self, db: Any, entry: dict[str, Any]) -> dict[str, Any]:
-        entry = self._with_session(db, None, entry, bool(entry.get("session_id")))
+        entry = self._without_session(entry)
         created = self._nutrition_repository.create(db, entry)
         change_history.record_change(
             db, ENTITY_TYPE, str(created["id"]), "create", None, created
         )
-        return _with_remote(created, self._changed(db, str(created["id"])))
-
-    def _changed(self, db: Any, entry_id: str, *, push: bool = True) -> str | None:
-        """Tell the entry's change inside its transaction; the Garmin state of
-        the save's receipt, None without a Garmin login (#4802)."""
-        if self._on_change is None:
-            return None
-        return self._on_change(db, entry_id, push)
+        return created
 
     def _update(
         self,
         db: Any,
         existing: dict[str, Any],
         entry: dict[str, Any],
-        *,
-        explicit_session: bool = False,
     ) -> dict[str, Any] | None:
-        entry = self._with_session(db, existing, entry, explicit_session)
+        entry = self._without_session(entry)
         updated = self._nutrition_repository.update(db, str(existing["id"]), entry)
         if updated:
             change_history.record_change(
                 db, ENTITY_TYPE, str(existing["id"]), "update", existing, updated
             )
-            return _with_remote(updated, self._changed(db, str(existing["id"])))
+            return updated
         return updated
 
     def current(
@@ -839,8 +657,7 @@ class NutritionDiaryService:
         target: dict[str, Any] | None,
     ) -> dict[str, Any] | None:
         """Put one entry back as recorded; the day is marked for sync again, and
-        Garmin follows the undo with its next refresh (#4802, as #3640)."""
-        self._changed(db, entity_id, push=False)
+        a restored entry has no activity link (#4866)."""
         if target is None:
             self._nutrition_repository.delete(db, entity_id)
             return None
@@ -853,15 +670,7 @@ class NutritionDiaryService:
             "id": entity_id,
             "sync_state": "local",
         }
-        # An undo that changes the session is the athlete's choice: the restored
-        # session (also an empty one) stands, so a refresh never fills it again
-        # (#3234). Any other undo keeps the entry's mark, so an open entry
-        # still attaches on the next refresh (Gitar on #3254).
-        before = current or {}
-        entry["session_chosen"] = entry.get("meal_type") in SESSION_MEAL_TYPES and (
-            before.get("session_id") != entry.get("session_id")
-            or bool(before.get("session_chosen"))
-        )
+        entry = self._without_session(entry)
         if current:
             return self._nutrition_repository.update(db, entity_id, entry)
         return self._nutrition_repository.create(db, entry)

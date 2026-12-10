@@ -35,20 +35,7 @@ PUSH_COUNTS_KEY = "push_counts"
 PUSH_SEEDED_KEY = "push_seeded"
 
 # The athlete's notification types, each with its own switch, all on by default.
-TYPES: Final = (
-    "morning_plan",
-    "provider_problem",
-    "upcoming",
-    "new_activity",
-    "morning_data",
-    "checkin",
-    "maintenance",
-    "personal_best",
-    "new_threshold",
-    "missing_feedback",
-    "server_backup",
-    "weather",
-)
+TYPES: Final = ("provider_problem", "server_backup")
 # What a full MCP credential did or was refused (#4402): informational, without
 # a switch, so it is on whenever such a credential acts (only it sends one).
 MCP_ACTION: Final = "mcp_action"
@@ -349,13 +336,8 @@ def diagnostics(key_values: Any, db: Any) -> dict[str, Any]:
 
 
 # What a removed record of each kind is called in a push (#4432).
-_ARCHIVED = "archiviert"
 _DELETED = "gelöscht"
 _REMOVED_LABELS = {
-    "plan_unit": ("Einheit", "Einheiten", "entfernt"),
-    "library": ("Vorlage", "Vorlagen", _ARCHIVED),
-    "plan": ("Plan", "Pläne", _ARCHIVED),
-    "competition": ("Wettkampf", "Wettkämpfe", _DELETED),
     "meal": ("Mahlzeit", "Mahlzeiten", _DELETED),
     "meal_template": ("Mahlzeitvorlage", "Mahlzeitvorlagen", _DELETED),
 }

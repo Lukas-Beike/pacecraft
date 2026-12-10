@@ -7,30 +7,14 @@ names so a change in the Garmin wire format stays inside the provider adapter.
 from typing import Final
 
 from backend.providers.garmin_fields import (
-    GARMIN_DATE_ALIASES,
-    GARMIN_FTP_RANGE_DAY,
-    GARMIN_HRV_LAST_NIGHT_ALIASES,
     GARMIN_HRV_WEEKLY_ALIASES,
-    GARMIN_READINESS_ALIASES,
-    GARMIN_SLEEP_DURATION_ALIASES,
 )
 
 CALENDAR_DATE: Final = "calendarDate"
 SUMMARY_DATE: Final = "summaryDate"
 ACTIVITY_START_LOCAL: Final = "startTimeLocal"
 WEEKLY_HRV_AVERAGE, WEEKLY_AVERAGE = GARMIN_HRV_WEEKLY_ALIASES
-RESTING_HEART_RATE: Final = "restingHeartRate"
-WEIGHT_KG: Final = "weightKg"
-SLEEP_SECONDS: Final = "sleepTimeSeconds"
-HRV_NIGHT_AVERAGE: Final = "lastNightAvg"
-FTP_VALUE: Final = "functionalThresholdPower"
-FTP_RANGE_DAY: Final = GARMIN_FTP_RANGE_DAY
 
-# Date-bearing keys; each tuple keeps the lookup order it replaces.
-RECORD_TIMESTAMP_KEYS: Final = (*GARMIN_DATE_ALIASES, "timestamp")
-RECORD_IDENTITY_KEYS: Final = (*GARMIN_DATE_ALIASES, "timestamp", "id")
-METRIC_DATE_KEYS: Final = ("date", CALENDAR_DATE, SUMMARY_DATE, FTP_RANGE_DAY)
-PLANNING_ROW_DATE_KEYS: Final = ("id", "date", CALENDAR_DATE)
 OBSERVATION_DATE_FIELDS: Final = (
     CALENDAR_DATE,
     SUMMARY_DATE,
@@ -41,12 +25,3 @@ OBSERVATION_DATE_FIELDS: Final = (
     ACTIVITY_START_LOCAL,
     "startTimeGMT",
 )
-
-# Value aliases.
-SLEEP_DURATION_ALIASES: Final = GARMIN_SLEEP_DURATION_ALIASES
-ACTIVITY_FTP_ALIASES: Final = ("ftp", FTP_VALUE)
-HRV_WITH_WEEKLY_ALIASES: Final = (
-    *GARMIN_HRV_LAST_NIGHT_ALIASES,
-    *GARMIN_HRV_WEEKLY_ALIASES,
-)
-PLANNING_READINESS_ALIASES: Final = GARMIN_READINESS_ALIASES

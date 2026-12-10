@@ -1,31 +1,17 @@
-import threading
-
-"""Privacy export format v2 and deletion of canonical provider data (schema v6)."""
+"""Privacy export and deletion of the provider data kept since schema v36."""
 
 import json
 import logging
 import sqlite3
 import tempfile
+import threading
 import unittest
 import zipfile
 from contextlib import contextmanager, nullcontext
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-
-from canonical_domain_support import (
-    GEAR_SOURCE,
-    SETTINGS_SOURCE,
-    WATCH_CONTEXT,
-    WELLNESS_SOURCE,
-    gear_item,
-    gear_link,
-    sleep_period,
-    status,
-    zone_configuration,
-)
-from canonical_domain_support import provenance as domain_provenance
 
 from backend.backup.automatic import AutomaticBackups
 from backend.backup.export import (
@@ -35,42 +21,12 @@ from backend.backup.export import (
     PrivacyArchiveExportService,
 )
 from backend.backup.recovery_copies import RecoveryCopies
-from backend.canonical.activity_detail import (
-    ActivityLap,
-    ActivityLapSet,
-    ActivityStreamSet,
-    ZoneBucket,
-    ZoneDistribution,
-)
-from backend.canonical.records import Provenance
-from backend.canonical.vocabulary import (
-    ActivityDetailOrigin,
-    LapKind,
-    LapSource,
-    ProviderId,
-    RecordingOrigin,
-    RemoteEntityKind,
-    SourceKind,
-    StreamChannel,
-    StreamResolution,
-    ZoneBoundarySource,
-    ZoneMetric,
-)
-from backend.db.activity_detail_store import replace_detail_set, save_analysis
-from backend.db.canonical_domain_store import (
-    replace_categorical_observations,
-    replace_gear_activity_links,
-    replace_gear_items,
-    replace_sleep_periods,
-    replace_zone_configurations,
-)
 from backend.db.repositories import KeyValueRepository
 from backend.db.schema import initialize_schema
 from backend.diagnostics.logs import RecentLogEntriesService
 from backend.errors import AppError
 from backend.observability import REDACTED_VALUE, sanitized_provider_payload
 from backend.privacy import (
-    _REMOTE_LINK_KINDS_BY_CATEGORY,
     PRIVACY_DELETE_SCOPE,
     PrivacyDeleteDependencies,
     PrivacyDeleteService,
@@ -81,46 +37,38 @@ from backend.sync.wahoo_connection import WahooConnectionService
 from tests.test_wahoo_connection import make_config
 
 STAMP = "2026-10-01T08:00:00+00:00"
-PROVIDER = "synthetic-provider"
 PROVIDER_FILES = (
     "provider_records.jsonl",
+    "garmin_activities.jsonl",
+    "observations.jsonl",
+    "remote_links.jsonl",
+)
+# The files of the tables schema v36 dropped (#4866).
+RETIRED_FILES = (
     "activity_sessions.jsonl",
     "activity_records.jsonl",
-    "observations.jsonl",
-)
-DETAIL_FILES = (
     "activity_detail_sets.jsonl",
     "activity_stream_channels.jsonl",
-    "activity_laps.jsonl",
-    "activity_zone_times.jsonl",
-    "activity_strength_sets.jsonl",
-    "activity_detail_analysis.jsonl",
-)
-DETAIL_TABLES = tuple(name.removesuffix(".jsonl") for name in DETAIL_FILES)
-DOMAIN_FILES = (
+    "activity_feedback.jsonl",
+    "competitions.jsonl",
+    "planned_units.jsonl",
+    "workout_library.jsonl",
+    "coach_plan_artifacts.jsonl",
     "sleep_periods.jsonl",
     "zone_configurations.jsonl",
-    "categorical_observations.jsonl",
     "gear_items.jsonl",
-    "gear_activity_links.jsonl",
-    "power_curve_points.jsonl",
-    "power_curve_fetches.jsonl",
+    "planning.json",
+    "weather_cache.json",
 )
-DOMAIN_TABLES = tuple(name.removesuffix(".jsonl") for name in DOMAIN_FILES)
 SECRET_PAYLOAD = {
-    "name": "Synthetic ride",
+    "name": "Synthetic day",
     "access_token": "synthetic-secret-value",
     "nested": {
         "apiKey": "synthetic-key",
         "laps": [{"Cookie": "synthetic", "split": 1}],
     },
 }
-SIGNED_URL = "https://files.invalid/ride.fit?X-Amz-Signature=synthetic-signature"
-SECRET_DETAILS = {
-    "download": SIGNED_URL,
-    "client_secret": "synthetic-client-secret",
-    "splits": [{"index": 1}],
-}
+SIGNED_URL = "https://files.invalid/day.json?X-Amz-Signature=synthetic-signature"
 
 
 class _Manager:
@@ -158,173 +106,45 @@ class _Profile:
         return {}
 
 
-class _Competitions:
-    def list(self, db=None):
-        return []
-
-
-class _Adaptive:
-    def latest_preview(self, db=None):
-        return None
-
-    def status(self, db=None):
-        return {}
-
-
-class _Lock:
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_exc):
-        return False
-
-
 class _Gate:
     @contextmanager
     def restore(self, before_wait=None):
         yield
 
 
-class _PlanningRevision:
-    def mark_reset_pending(self):
-        return None
-
-
 def seed_provider_rows(db):
+    """One Garmin health record, one Garmin activity and one weight."""
     db.execute(
         "INSERT INTO provider_records(provider, record_kind, source_record_id, payload, "
         "payload_hash, fetched_at, created_at, updated_at) "
-        "VALUES (?, 'activity', 'rec-1', ?, ?, ?, ?, ?)",
-        (PROVIDER, json.dumps(SECRET_PAYLOAD), "a" * 64, STAMP, STAMP, STAMP),
+        "VALUES ('garmin', 'health', 'rec-1', ?, ?, ?, ?, ?)",
+        (json.dumps(SECRET_PAYLOAD), "a" * 64, STAMP, STAMP, STAMP),
     )
     db.execute(
-        "INSERT INTO activity_sessions(activity_id, primary_provider, "
-        "primary_provider_activity_id, started_at, created_at, updated_at) "
-        "VALUES ('act_1', ?, 'act-1', ?, ?, ?)",
-        (PROVIDER, STAMP, STAMP, STAMP),
-    )
-    db.execute(
-        "INSERT INTO activity_records(provider, provider_activity_id, activity_id, "
-        "mapper_version, source_kind, recorded_by, sport, environment, started_at, "
-        "duration_s, distance_m, load, load_model, avg_hr, avg_power, name, details, "
-        "fetched_at, created_at, updated_at) "
-        "VALUES (?, 'act-1', 'act_1', 1, 'provider_reported', 'manual', 'ride', "
-        "'outdoor', ?, 3600.0, 30000.0, 55.0, 'unknown', 140.0, 210.0, "
-        "'Synthetic ride', ?, ?, ?, ?)",
-        (PROVIDER, STAMP, json.dumps(SECRET_DETAILS), STAMP, STAMP, STAMP),
+        "INSERT INTO garmin_activities(garmin_activity_id, started_at, "
+        "started_at_local, local_date, sport, moving_duration_s, distance_m, "
+        "elevation_gain_m, avg_power, workout_rpe, high_zone_s, fetched_at) "
+        "VALUES ('1001', ?, '2026-10-01T10:00:00', '2026-10-01', 'cycling', "
+        "3600.0, 30000.0, 250.0, 210.0, 6.0, 600.0, ?)",
+        (STAMP, STAMP),
     )
     db.execute(
         "INSERT INTO observations(natural_key, metric, value, unit, source_kind, "
-        "recorded_by, provider, observed_on, mapper_version, created_at, updated_at) "
-        "VALUES ('weight-1', 'weight', 72.5, 'kg', 'provider_reported', 'manual', ?, "
-        "'2026-10-01', 1, ?, ?)",
-        (PROVIDER, STAMP, STAMP),
-    )
-    db.commit()
-
-
-def seed_detail_rows(db):
-    """Add an Intervals.icu record with one set of every detail kind to act_1."""
-    db.execute(
-        "INSERT INTO activity_records(provider, provider_activity_id, activity_id, "
-        "mapper_version, source_kind, recorded_by, sport, environment, started_at, "
-        "load_model, fetched_at, created_at, updated_at) "
-        "VALUES ('intervals', 'i1', 'act_1', 1, 'provider_reported', 'garmin', "
-        "'ride', 'outdoor', ?, 'unknown', ?, ?, ?)",
-        (STAMP, STAMP, STAMP, STAMP),
-    )
-    provenance = Provenance(
-        provider=ProviderId.INTERVALS,
-        source_kind=SourceKind.PROVIDER_REPORTED,
-        source_record_id=None,
-        recorded_by=RecordingOrigin.GARMIN,
-        retrieved_at=datetime(2026, 10, 1, 8, tzinfo=UTC),
-        label=None,
-    )
-    header = {
-        "provider_activity_id": "i1",
-        "provenance": provenance,
-        "origin": ActivityDetailOrigin.FETCH,
-    }
-    details = (
-        ActivityStreamSet(
-            **header,
-            resolution=StreamResolution.FULL,
-            channels={
-                StreamChannel.TIME_S: (0.0, 1.0),
-                StreamChannel.POWER_W: (200.0, None),
-            },
-        ),
-        ActivityLapSet(
-            **header,
-            lap_source=LapSource.DEVICE_LAPS,
-            laps=(ActivityLap(0, LapKind.LAP, 0.0, 1.0, avg_power=200.0),),
-        ),
-        ZoneDistribution(
-            **header,
-            metric=ZoneMetric.POWER,
-            boundary_source=ZoneBoundarySource.UNKNOWN,
-            buckets=(ZoneBucket(1, 1.0),),
-        ),
-    )
-    for detail in details:
-        replace_detail_set(db, detail, mapper_version=1, summary_sha256=None, now=STAMP)
-    save_analysis(
-        db,
-        "act_1",
-        analysis_version=1,
-        input_sha256="b" * 64,
-        payload={"score": 0.5},
-        now=STAMP,
+        "recorded_by, provider, observed_on, mapper_version, details, created_at, "
+        "updated_at) VALUES ('weight-1', 'weight', 72.5, 'kg', 'provider_reported', "
+        "'garmin', 'garmin', '2026-10-01', 1, ?, ?, ?)",
+        (json.dumps({"download": SIGNED_URL}), STAMP, STAMP),
     )
     db.commit()
 
 
 def seed_remote_link_rows(db):
-    for kind, local_id, remote_id in (
-        ("competition", "1", "event-1"),
-        ("library_workout", "lib-1", "event-2"),
-        ("planned_unit", "u-1", "event-3"),
-        ("observation", "obs-1", "metric-1"),
-    ):
+    """The weight and body fat of one day at Garmin and at Wahoo."""
+    for provider, remote_id in (("garmin", "weigh-1"), ("wahoo", "user-1")):
         db.execute(
             "INSERT INTO remote_links(entity_kind, local_id, provider, remote_id, "
-            "sync_state) VALUES (?, ?, 'intervals', ?, 'synced')",
-            (kind, local_id, remote_id),
-        )
-    db.execute(
-        "INSERT INTO competition_sync_tombstones(intervals_event_id, external_id, "
-        "created_at, provider) VALUES ('event-9', 'external-9', ?, 'intervals')",
-        (STAMP,),
-    )
-    db.commit()
-
-
-def seed_domain_rows(db):
-    """Add one row to every v15 domain table and retire one gear link."""
-    garmin = {"provider": ProviderId.GARMIN, "mapper_version": 1, "now": STAMP}
-    intervals = {**garmin, "provider": ProviderId.INTERVALS}
-    replace_sleep_periods(
-        db,
-        source_record_id=WELLNESS_SOURCE,
-        periods=[sleep_period(provenance=domain_provenance(context=WATCH_CONTEXT))],
-        **garmin,
-    )
-    replace_categorical_observations(
-        db, source_record_id=WELLNESS_SOURCE, observations=[status()], **garmin
-    )
-    replace_zone_configurations(
-        db,
-        source_record_id=SETTINGS_SOURCE,
-        configurations=[zone_configuration()],
-        **intervals,
-    )
-    replace_gear_items(
-        db, source_record_id=GEAR_SOURCE, items=[gear_item()], **intervals
-    )
-    for links in ([gear_link("i1001"), gear_link("i1002")], [gear_link("i1002")]):
-        replace_gear_activity_links(
-            db, source_record_id=GEAR_SOURCE, links=links, **intervals
+            "sync_state) VALUES ('body_composition', '2026-10-01', ?, ?, 'synced')",
+            (provider, remote_id),
         )
     db.commit()
 
@@ -363,17 +183,9 @@ class PrivacyExportProviderTests(ProviderDataFixture):
         self.key_values = _KeyValues()
         self.key_values.values.update(self.key_values_seed)
         service = PrivacyArchiveExportService(
-            _Manager(self.db),
-            self.key_values,
-            _Profile(),
-            _Competitions(),
-            _Adaptive(),
-            config,
+            _Manager(self.db), self.key_values, _Profile(), config
         )
-        with patch(
-            "backend.backup.export.planning_season.planning_state", return_value={}
-        ):
-            path = service.create_file()
+        path = service.create_file()
         self.addCleanup(path.unlink, missing_ok=True)
         return zipfile.ZipFile(path)
 
@@ -381,20 +193,18 @@ class PrivacyExportProviderTests(ProviderDataFixture):
     def lines(archive, name):
         return [json.loads(line) for line in archive.read(name).splitlines() if line]
 
-    def test_format_version_lists_provider_detail_domain_and_link_files(self):
-        self.assertEqual(PRIVACY_EXPORT_FORMAT_VERSION, 25)
-        expected = {
-            *PROVIDER_FILES,
-            *DETAIL_FILES,
-            *DOMAIN_FILES,
-            "remote_links.jsonl",
-        }
-        self.assertLessEqual(expected, PRIVACY_EXPORT_JSONL_FILES)
+    def test_format_version_lists_the_kept_provider_files_only(self):
+        # Format 26 (#4866): the training tables' files go, the Garmin feed comes.
+        self.assertEqual(PRIVACY_EXPORT_FORMAT_VERSION, 26)
+        self.assertLessEqual(set(PROVIDER_FILES), PRIVACY_EXPORT_JSONL_FILES)
+        self.assertFalse(set(RETIRED_FILES) & PRIVACY_EXPORT_JSONL_FILES)
         with self.export() as archive:
             manifest = json.loads(archive.read("manifest.json"))
-            self.assertEqual(manifest["format_version"], 25)
-            self.assertLessEqual(expected, set(manifest["jsonl_files"]))
-            self.assertLessEqual(expected, set(archive.namelist()))
+            names = set(archive.namelist())
+        self.assertEqual(manifest["format_version"], 26)
+        self.assertLessEqual(set(PROVIDER_FILES), set(manifest["jsonl_files"]))
+        self.assertLessEqual(set(PROVIDER_FILES), names)
+        self.assertFalse(set(RETIRED_FILES) & names)
 
     def test_stored_non_secret_provider_fields_are_exported_without_secrets(self):
         self.key_values_seed = {
@@ -406,8 +216,6 @@ class PrivacyExportProviderTests(ProviderDataFixture):
                     "intervals_athlete_id": "i12345",
                     "wahoo_client_id": "wahoo-client-1",
                     "wahoo_client_secret": "secret-wahoo-client",
-                    "openai_base_url": "https://llm.example.invalid/v1",
-                    "openai_api_key": "secret-openai-key",
                     "garmin_email": "athlete@example.invalid",
                 }
             )
@@ -430,190 +238,55 @@ class PrivacyExportProviderTests(ProviderDataFixture):
         with self.export() as archive:
             self.assertEqual(json.loads(archive.read("provider_settings.json")), {})
 
-    def test_remote_links_and_tombstone_providers_are_exported(self):
+    def test_body_composition_links_are_exported(self):
         seed_remote_link_rows(self.db)
         with self.export() as archive:
             links = self.lines(archive, "remote_links.jsonl")
-            tombstones = self.lines(archive, "competition_sync_tombstones.jsonl")
         self.assertEqual(
-            [(row["entity_kind"], row["local_id"]) for row in links],
+            [(row["entity_kind"], row["provider"], row["remote_id"]) for row in links],
             [
-                ("competition", "1"),
-                ("library_workout", "lib-1"),
-                ("observation", "obs-1"),
-                ("planned_unit", "u-1"),
+                ("body_composition", "garmin", "weigh-1"),
+                ("body_composition", "wahoo", "user-1"),
             ],
         )
-        self.assertEqual(links[0]["provider"], "intervals")
-        self.assertEqual(links[0]["remote_id"], "event-1")
         self.assertEqual(links[0]["sync_state"], "synced")
-        self.assertEqual(tombstones[0]["provider"], "intervals")
-
-    def test_empty_remote_links_export_an_empty_file(self):
-        with self.export() as archive:
-            self.assertEqual(archive.read("remote_links.jsonl"), b"")
-
-    def test_activity_detail_rows_are_exported_with_decoded_streams(self):
-        seed_provider_rows(self.db)
-        seed_detail_rows(self.db)
-        with self.export() as archive:
-            sets = self.lines(archive, "activity_detail_sets.jsonl")
-            channels = self.lines(archive, "activity_stream_channels.jsonl")
-            laps = self.lines(archive, "activity_laps.jsonl")
-            zones = self.lines(archive, "activity_zone_times.jsonl")
-            analysis = self.lines(archive, "activity_detail_analysis.jsonl")
-        self.assertEqual(
-            [row["detail_kind"] for row in sets], ["laps", "power_zones", "streams"]
-        )
-        self.assertEqual(
-            {row["channel"]: row["values"] for row in channels},
-            {"power_w": [200.0, None], "time_s": [0.0, 1.0]},
-        )
-        self.assertNotIn("data", channels[0])
-        self.assertEqual(laps[0]["avg_power"], 200.0)
-        self.assertEqual(zones[0]["seconds"], 1.0)
-        self.assertEqual(analysis[0]["payload"], {"score": 0.5})
 
     def test_provider_rows_are_exported_with_sanitized_payloads(self):
         seed_provider_rows(self.db)
         with self.export() as archive:
             records = self.lines(archive, "provider_records.jsonl")
             raw = archive.read("provider_records.jsonl")
-            self.assertEqual(len(records), 1)
-            self.assertEqual(records[0]["source_record_id"], "rec-1")
-            self.assertEqual(records[0]["payload_hash"], "a" * 64)
-            self.assertEqual(
-                records[0]["payload"],
-                {"name": "Synthetic ride", "nested": {"laps": [{"split": 1}]}},
-            )
-            for leaked in (b"synthetic-secret-value", b"synthetic-key", b"Cookie"):
-                self.assertNotIn(leaked, raw)
-
-            session = self.lines(archive, "activity_sessions.jsonl")
-            self.assertEqual(session[0]["activity_id"], "act_1")
-            self.assertEqual(session[0]["primary_provider_activity_id"], "act-1")
-
-            activity = self.lines(archive, "activity_records.jsonl")
-            self.assertEqual(activity[0]["activity_id"], "act_1")
-            self.assertEqual(activity[0]["load"], 55.0)
-            self.assertEqual(activity[0]["load_model"], "unknown")
-            for typed in (
-                "moving_duration_s",
-                "elevation_gain_m",
-                "intensity_pct",
-                "max_hr",
-                "normalized_power",
-                "avg_cadence",
-                "energy_kj",
-            ):
-                with self.subTest(column=typed):
-                    self.assertIn(typed, activity[0])
-                    self.assertIsNone(activity[0][typed])
-            self.assertNotIn("payload", activity[0])
-            self.assertEqual(activity[0]["details"]["download"], REDACTED_VALUE)
-            self.assertNotIn("client_secret", activity[0]["details"])
-            activity_raw = archive.read("activity_records.jsonl")
-            for leaked in (b"X-Amz-Signature", b"synthetic-client-secret"):
-                self.assertNotIn(leaked, activity_raw)
-
-            observation = self.lines(archive, "observations.jsonl")
-            self.assertEqual(observation[0]["natural_key"], "weight-1")
-            self.assertEqual(observation[0]["metric"], "weight")
-            self.assertEqual(observation[0]["unit"], "kg")
-            self.assertEqual(observation[0]["value"], 72.5)
-            self.assertEqual(observation[0]["mapper_version"], 1)
-
-    def test_domain_rows_are_exported_with_decoded_details_and_limits(self):
-        seed_domain_rows(self.db)
-        with self.export() as archive:
-            sleep = self.lines(archive, "sleep_periods.jsonl")
-            zones = self.lines(archive, "zone_configurations.jsonl")
-            statuses = self.lines(archive, "categorical_observations.jsonl")
-            gear = self.lines(archive, "gear_items.jsonl")
-            links = self.lines(archive, "gear_activity_links.jsonl")
-        self.assertEqual(sleep[0]["started_at"], "2026-10-19T22:30:00+00:00")
-        self.assertEqual(sleep[0]["details"], {"context": WATCH_CONTEXT.as_details()})
-        self.assertEqual(zones[0]["limits"], [130.0, 145.0, 160.0, 172.0, 192.0])
-        self.assertIsNone(zones[0]["percent_limits"])
-        self.assertEqual(zones[0]["details"], {})
+            activities = self.lines(archive, "garmin_activities.jsonl")
+            observations = self.lines(archive, "observations.jsonl")
+            observations_raw = archive.read("observations.jsonl")
         self.assertEqual(
-            (statuses[0]["domain"], statuses[0]["code"]),
-            ("training_status", "PRODUCTIVE"),
+            [(row["source_record_id"], row["payload_hash"]) for row in records],
+            [("rec-1", "a" * 64)],
         )
-        self.assertEqual(gear[0]["total_activities"], 321)
         self.assertEqual(
-            [(row["provider_activity_id"], row["state"]) for row in links],
-            [("i1001", "retired"), ("i1002", "active")],
+            records[0]["payload"],
+            {"name": "Synthetic day", "nested": {"laps": [{"split": 1}]}},
         )
-
-    def test_merge_retention_and_feedback_sessions_are_exported(self):
-        seed_provider_rows(self.db)
-        self.db.execute(
-            "INSERT INTO activity_sessions(activity_id, primary_provider, "
-            "primary_provider_activity_id, state, merged_into_retained, started_at, "
-            "created_at, updated_at) VALUES ('act_2', ?, 'act-2', 'deleted', 'act_1', "
-            "?, ?, ?)",
-            (PROVIDER, STAMP, STAMP, STAMP),
-        )
-        self.db.execute(
-            "INSERT INTO activity_feedback(activity_id, activity_name, activity_date, "
-            "notes, session_rpe, deviation_reason, created_at, updated_at, provider, "
-            "session_id) VALUES ('act-2', 'Synthetic ride', '2026-10-01', '', 5, '', "
-            "?, ?, ?, 'act_2')",
-            (STAMP, STAMP, PROVIDER),
-        )
-        self.db.commit()
-        with self.export() as archive:
-            sessions = self.lines(archive, "activity_sessions.jsonl")
-            feedback = self.lines(archive, "activity_feedback.jsonl")
+        for leaked in (b"synthetic-secret-value", b"synthetic-key", b"Cookie"):
+            self.assertNotIn(leaked, raw)
         self.assertEqual(
-            {row["activity_id"]: row["merged_into_retained"] for row in sessions},
-            {"act_1": None, "act_2": "act_1"},
+            {key: activities[0][key] for key in ("garmin_activity_id", "local_date",
+                                                 "sport", "avg_power", "high_zone_s")},
+            {"garmin_activity_id": "1001", "local_date": "2026-10-01",
+             "sport": "cycling", "avg_power": 210.0, "high_zone_s": 600.0},
+        )  # fmt: skip
+        self.assertIsNone(activities[0]["energy_kcal"])
+        self.assertEqual(
+            (observations[0]["metric"], observations[0]["value"]), ("weight", 72.5)
         )
-        self.assertEqual(feedback[0]["session_id"], "act_2")
+        self.assertEqual(observations[0]["details"]["download"], REDACTED_VALUE)
+        self.assertNotIn(b"X-Amz-Signature", observations_raw)
 
     def test_empty_provider_tables_export_empty_files(self):
         with self.export() as archive:
             for name in PROVIDER_FILES:
                 with self.subTest(name=name):
                     self.assertEqual(archive.read(name), b"")
-
-    def test_feedback_archive_includes_the_feedback_provider(self):
-        self.db.execute(
-            "INSERT INTO activity_feedback(activity_id, activity_name, activity_date, "
-            "notes, session_rpe, deviation_reason, created_at, updated_at, provider) "
-            "VALUES ('act_1', 'Synthetic ride', '2026-10-01', 'felt good', 5, '', ?, ?, "
-            "'intervals')",
-            (STAMP, STAMP),
-        )
-        self.db.commit()
-        with self.export() as archive:
-            rows = self.lines(archive, "activity_feedback.jsonl")
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(
-            set(rows[0]),
-            {
-                "activity_id",
-                "activity_name",
-                "activity_date",
-                "notes",
-                "session_rpe",
-                "deviation_reason",
-                "created_at",
-                "updated_at",
-                "provider",
-                "session_id",
-                "session_rpe_rated_at",
-                "purpose",
-                "feel",
-            },
-        )
-        self.assertEqual(rows[0]["notes"], "felt good")
-        self.assertIsNone(rows[0]["purpose"])
-        self.assertIsNone(rows[0]["feel"])
-        self.assertEqual(rows[0]["provider"], "intervals")
-        self.assertIsNone(rows[0]["session_id"])
-        self.assertIsNone(rows[0]["session_rpe_rated_at"])
 
 
 class SanitizedProviderPayloadTests(unittest.TestCase):
@@ -657,15 +330,13 @@ class SanitizedProviderPayloadTests(unittest.TestCase):
 
 class PrivacyDeleteProviderTests(ProviderDataFixture):
     def service(self, **extra):
-        database = _Manager(self.db)
         self.key_values = _KeyValues()
         return PrivacyDeleteService(
             PrivacyDeleteDependencies(
                 profile_mutation_coordinator=threading.RLock(),
-                database_manager=database,
+                database_manager=_Manager(self.db),
                 key_value_repository=self.key_values,
                 maintenance_gate=_Gate(),
-                planning_revision_service=_PlanningRevision(),
                 logger=logging.getLogger("test.privacy.provider"),
                 diagnostics_suspended=nullcontext,
                 **extra,
@@ -680,27 +351,19 @@ class PrivacyDeleteProviderTests(ProviderDataFixture):
         self.assertEqual(cancelled, [True])
 
     def test_delete_clears_every_garmin_capability_pause(self):
-        for key, value in (
-            ("garmin_capability_activities", '{"count":3}'),
-            ("garmin_capability_wellness_backfill_sleep", '{"count":3}'),
-            ("gps_tracks_enabled", "0"),
+        for key in (
+            "garmin_capability_body_push",
+            "garmin_capability_wellness_backfill_sleep",
         ):
             self.db.execute(
-                "INSERT INTO kv(key, value, updated_at) VALUES (?, ?, ?)",
-                (key, value, "2026-11-09T08:00:00+00:00"),
+                "INSERT INTO kv(key, value, updated_at) VALUES (?, '{\"count\":3}', ?)",
+                (key, STAMP),
             )
-        service = self.service()
-        service.delete("LOKALE DATEN LÖSCHEN")
+        self.service().delete("LOKALE DATEN LÖSCHEN")
         remaining = self.db.execute(
             "SELECT key FROM kv WHERE instr(key, 'capability') > 0"
         ).fetchall()
         self.assertEqual(remaining, [])
-        # A switched-off GPS setting survives the erasure (#2137, K-002) ...
-        self.assertEqual(self.key_values.values.get("gps_tracks_enabled"), "0")
-        # ... and one that was on stays absent, which means on.
-        self.key_values.values.clear()
-        service.delete("LOKALE DATEN LÖSCHEN")
-        self.assertNotIn("gps_tracks_enabled", self.key_values.values)
 
     def connected_wahoo(self, request):
         """A real Wahoo connection service over the fixture database, already connected."""
@@ -859,108 +522,48 @@ class PrivacyDeleteProviderTests(ProviderDataFixture):
         self.assertEqual(result["deleted_categories"]["recovery_copies"], 0)
         self.assertTrue(result["local_data_deleted"])
 
-    def test_provider_data_is_a_scope_category_with_children_first(self):
+    def test_the_scope_names_every_table_of_the_schema_once(self):
+        # Everything of the athlete goes, the Garmin activity feed included.
+        listed = [
+            table for _id, _label, tables in PRIVACY_DELETE_SCOPE for table in tables
+        ]
+        self.assertEqual(len(listed), len(set(listed)))
+        stored = {
+            row[0]
+            for row in self.db.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' "
+                "AND name NOT LIKE 'sqlite_%'"
+            )
+        }
+        self.assertEqual(set(listed), stored)
         scope = {category: tables for category, _label, tables in PRIVACY_DELETE_SCOPE}
         self.assertEqual(
             set(scope["provider_data"]),
-            {
-                "observations",
-                *DOMAIN_TABLES,
-                *DETAIL_TABLES,
-                "session_curves",
-                "activity_records",
-                "activity_sessions",
-                "provider_records",
-                "remote_links",
-            },
+            {"observations", "garmin_activities", "provider_records", "remote_links"},
         )
-        order = scope["provider_data"].index
-        for child, parent in (
-            ("activity_stream_channels", "activity_detail_sets"),
-            ("activity_laps", "activity_detail_sets"),
-            ("activity_zone_times", "activity_detail_sets"),
-            ("activity_strength_sets", "activity_detail_sets"),
-            ("activity_detail_sets", "activity_records"),
-            ("activity_detail_analysis", "activity_sessions"),
-            ("session_curves", "activity_sessions"),
-            ("activity_records", "activity_sessions"),
-        ):
-            with self.subTest(child=child):
-                self.assertLess(order(child), order(parent))
 
-    def test_preview_counts_provider_rows(self):
+    def test_preview_counts_provider_rows_and_links(self):
         seed_provider_rows(self.db)
+        seed_remote_link_rows(self.db)
         preview = self.service().preview()
         counts = {item["id"]: item["records"] for item in preview["categories"]}
-        self.assertEqual(counts["provider_data"], 4)
+        self.assertEqual(counts["provider_data"], 5)
 
-    def test_delete_removes_provider_rows_without_foreign_key_errors(self):
+    def test_delete_removes_every_provider_row_and_link(self):
         seed_provider_rows(self.db)
+        seed_remote_link_rows(self.db)
         result = self.service().delete("LOKALE DATEN LÖSCHEN")
-        self.assertEqual(result["deleted_categories"]["provider_data"], 4)
+        self.assertEqual(result["deleted_categories"]["provider_data"], 5)
         for table in (
             "observations",
-            "activity_records",
-            "activity_sessions",
+            "garmin_activities",
             "provider_records",
+            "remote_links",
         ):
             with self.subTest(table=table):
                 self.assertEqual(
                     self.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0],
                     0,
-                )
-
-    def test_delete_removes_activity_detail_rows_before_their_parents(self):
-        seed_provider_rows(self.db)
-        seed_detail_rows(self.db)
-        self.service().delete("LOKALE DATEN LÖSCHEN")
-        for table in (*DETAIL_TABLES, "activity_records", "activity_sessions"):
-            with self.subTest(table=table):
-                self.assertEqual(
-                    self.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0],
-                    0,
-                )
-
-    def test_remote_links_are_listed_with_the_entities_they_belong_to(self):
-        scope = {category: tables for category, _label, tables in PRIVACY_DELETE_SCOPE}
-        self.assertIn("remote_links", scope["library"])
-        self.assertIn("remote_links", scope["competitions"])
-        self.assertIn("remote_links", scope["provider_data"])
-
-    def test_preview_counts_remote_links_by_owning_group(self):
-        seed_remote_link_rows(self.db)
-        preview = self.service().preview()
-        counts = {item["id"]: item["records"] for item in preview["categories"]}
-        # Two library links, one competition link and one tombstone.
-        self.assertEqual(counts["library"], 2)
-        self.assertEqual(counts["competitions"], 2)
-        # The metric-export link counts as provider data (no other rows seeded).
-        self.assertEqual(counts["provider_data"], 1)
-
-    def test_the_privacy_preview_counts_every_remote_link_kind_it_deletes(self):
-        seed_remote_link_rows(self.db)
-        owners = [
-            kind for kinds in _REMOTE_LINK_KINDS_BY_CATEGORY.values() for kind in kinds
-        ]
-        self.assertCountEqual(owners, list(RemoteEntityKind))
-        counted = sum(
-            PrivacyDeleteService._table_count(self.db, category, "remote_links")
-            for category in _REMOTE_LINK_KINDS_BY_CATEGORY
-        )
-        total = self.db.execute("SELECT COUNT(*) FROM remote_links").fetchone()[0]
-        self.assertEqual(counted, total)
-        self.assertEqual(total, 4)
-
-    def test_delete_removes_every_remote_link(self):
-        seed_remote_link_rows(self.db)
-        result = self.service().delete("LOKALE DATEN LÖSCHEN")
-        self.assertEqual(result["deleted_categories"]["library"], 2)
-        self.assertEqual(result["deleted_categories"]["competitions"], 2)
-        self.assertEqual(result["deleted_categories"]["provider_data"], 1)
-        for table in ("remote_links", "competition_sync_tombstones"):
-            with self.subTest(table=table):
-                self.assertEqual(
-                    self.db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0
                 )
 
 

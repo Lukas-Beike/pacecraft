@@ -142,7 +142,6 @@ class Config:
     garmin_password: str
     garmin_tokenstore: str
     garmin_fixture_path: str
-    calendar_ical_url: str
     app_password: str
     secure_cookies: bool
     data_retention_days: int
@@ -399,7 +398,6 @@ def load_config(
             target, "GARMINTOKENS", str(data_dir / "garmin_tokens")
         ),
         garmin_fixture_path=value("GARMIN_FIXTURE_PATH", ""),
-        calendar_ical_url=value("CALENDAR_ICAL_URL", ""),
         app_password=value("APP_PASSWORD", ""),
         secure_cookies=_env_bool(target, "COOKIE_SECURE"),
         data_retention_days=_env_int(target, "DATA_RETENTION_DAYS", -1),

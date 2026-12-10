@@ -14,6 +14,8 @@ from backend.errors import AppError
 JsonGetter = Callable[[str, dict[str, Any]], Any]
 ErrorFactory = Callable[[str], Exception]
 INTERVALS_API_BASE_URL = "https://intervals.icu/api/v1"
+# Pacecraft sends no training to Intervals.icu (#4866): it only reads.
+TRAINING_WRITES_STOPPED = "Pacecraft sendet kein Training an Intervals.icu."
 
 
 class IntervalsApiClient:
@@ -65,35 +67,20 @@ class IntervalsApiClient:
             cancel_event=cancel_event,
         )
 
-    def post(
-        self, path: str, payload: Any, params: Mapping[str, Any] | None = None
-    ) -> Any:
-        return self._request(
-            "POST",
-            self._url(path, params),
-            payload,
-            self._headers,
-            service="intervals",
-        )
+    # Every non-GET request is refused before it leaves (#4866): whatever it
+    # names, Pacecraft sends no training to Intervals.icu.
+    def post(self, *_args: Any, **_kwargs: Any) -> Any:
+        raise _training_writes_stopped()
 
-    def put(
-        self, path: str, payload: Any, params: Mapping[str, Any] | None = None
-    ) -> Any:
-        return self._request(
-            "PUT",
-            self._url(path, params),
-            payload,
-            self._headers,
-            service="intervals",
-        )
+    def put(self, *_args: Any, **_kwargs: Any) -> Any:
+        raise _training_writes_stopped()
 
-    def delete(self, path: str, params: Mapping[str, Any] | None = None) -> Any:
-        return self._request(
-            "DELETE",
-            self._url(path, params),
-            headers=self._headers,
-            service="intervals",
-        )
+    def delete(self, *_args: Any, **_kwargs: Any) -> Any:
+        raise _training_writes_stopped()
+
+
+def _training_writes_stopped() -> AppError:
+    return AppError(409, TRAINING_WRITES_STOPPED, reason="training_writes_stopped")
 
 
 def _fetch_page(

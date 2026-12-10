@@ -164,15 +164,6 @@ class CssDesignTokenTests(unittest.TestCase):
                     for channel, weight in zip(linear, (0.2126, 0.7152, 0.0722))
                 )
 
-            for sport in ("default", "bike", "run", "swim", "strength"):
-                with self.subTest(theme=theme, sport=sport):
-                    background = luminance(tokens[f"--planned-session-{sport}"])
-                    foreground = luminance(tokens[f"--planned-session-{sport}-on"])
-                    self.assertGreaterEqual(
-                        (max(background, foreground) + 0.05)
-                        / (min(background, foreground) + 0.05),
-                        4.5,
-                    )
             with self.subTest(theme=theme, pair="error-toast"):
                 background = luminance(tokens["--danger-toast"])
                 foreground = luminance(tokens["--white"])
@@ -181,40 +172,6 @@ class CssDesignTokenTests(unittest.TestCase):
                     / (min(background, foreground) + 0.05),
                     4.5,
                 )
-
-    def test_planning_notice_and_planned_unit_heads_meet_wcag_aa_in_both_themes(self):
-        declarations = _declarations(CSS_PATH.read_text(encoding="utf-8"))
-        tokens = {}
-        for theme in (":root", ':root[data-theme="light"]'):
-            tokens.update(
-                {
-                    name: value
-                    for selector, name, value in declarations
-                    if selector == theme
-                }
-            )
-            page = _colour(tokens, "--bg", (255, 255, 255))
-            surface = _colour(tokens, "--surface", page)
-            notice = _colour(tokens, "--danger-surface", surface)
-            hover = _colour(tokens, "--planning-danger-hover-surface", notice)
-            pairs = [
-                ("solid button hover", _colour(tokens, "--white", hover), hover),
-            ]
-            for sport in ("default", "bike", "run", "swim", "strength"):
-                session = _colour(tokens, f"--planned-session-{sport}", surface)
-                tint = _colour(tokens, f"--planned-session-{sport}-surface", surface)
-                if theme == ":root":
-                    # Dark theme: .planned-session-header uses color-mix(session, white 45%).
-                    text = tuple(channel * 0.55 + 255 * 0.45 for channel in session)
-                else:
-                    # Light theme: .planned-session-header uses color: var(--session-color).
-                    text = session
-                pairs.append((f"planned unit head {sport}", text, tint))
-            for element, foreground, background in pairs:
-                with self.subTest(theme=theme, element=element):
-                    self.assertGreaterEqual(
-                        _contrast_ratio(foreground, background), 4.5
-                    )
 
     def test_warning_boundaries_reach_three_to_one_in_both_themes(self):
         # --warning-border outlines the warning status strip and the planned-unit
@@ -261,33 +218,6 @@ class CssDesignTokenTests(unittest.TestCase):
             for element, border, background in pairs:
                 with self.subTest(theme=theme, element=element):
                     self.assertGreaterEqual(_contrast_ratio(border, background), 3)
-
-    def test_training_focus_percentages_use_neutral_text_in_both_themes(self):
-        declarations = _declarations(CSS_PATH.read_text(encoding="utf-8"))
-        # The zone colour sits on the swatch and the bar; the number stays neutral.
-        coloured = [
-            selector
-            for selector, name, _ in declarations
-            if name == "color"
-            and ".training-focus-legend" in selector
-            and "strong" in selector
-        ]
-        self.assertEqual(coloured, [])
-        tokens = {}
-        for theme in (":root", ':root[data-theme="light"]'):
-            tokens.update(
-                {
-                    name: value
-                    for selector, name, value in declarations
-                    if selector == theme
-                }
-            )
-            page = _colour(tokens, "--bg", (255, 255, 255))
-            surface = _colour(tokens, "--surface", page)
-            with self.subTest(theme=theme):
-                self.assertGreaterEqual(
-                    _contrast_ratio(_colour(tokens, "--ink", surface), surface), 4.5
-                )
 
     def test_stylesheet_uses_semantic_tokens_and_documented_status_roles(self):
         css = CSS_PATH.read_text(encoding="utf-8")

@@ -6,9 +6,6 @@
         [--check-docs]
     python scripts/prod_diagnostics.py {--url <app address> | --url-file <file>} --password-file <secret file>
         --section <name> [--section <name> ...]
-    Either form takes [--wait-ready <seconds>]: before it reads the report it
-    waits until `curve_build.status` is `ready`; exit 3 when the time runs out,
-    1 when the build failed (#3346).
 
 Prints one line per check (`ok` / `FAIL` / `info`); never a response body,
 cookie, password or error text. Exit 0 all ok, 1 a check failed (a count
@@ -30,13 +27,10 @@ with the docs/schema-history.md row, and names the exact change when stale;
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
-import math
 import re
 import subprocess
 import sys
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -61,42 +55,27 @@ SCHEMA_SOURCE = "backend/db/schema.py"
 RELEASE = r"\d+\.\d+\.\d+"
 
 COUNTS = (
-    "workout_library",
-    "competitions",
-    "athlete_checkins",
-    "activity_feedback",
     "change_history",
-    "external_calendar_events",
     # Diary entries (#3234).
     "nutrition_logs",
     # Weights and body fats the athlete entered by hand (#3252, #3402).
     "entered_weights",
     "entered_body_fats",
-    # Adopted local zones carrying a maximum, maybe a frozen one (#4161).
-    "adopted_zone_maximums",
 )
 MEMORY = ("rss_bytes", "peak_rss_bytes")
 # Storage and runtime health compared between releases (#2848).
 STORAGE = ("file_bytes", "wal_bytes", "data_dir_free_bytes")
-# Hours. Provider and calendar syncs are due hourly (backend/sync/daily.py), so
-# STALE_HOURS flags only a long outage; a job still open after 2 h is stuck.
+# Hours. The Garmin sync is due hourly (backend/sync/daily.py), so STALE_HOURS
+# flags only a long outage.
 STALE_HOURS = 36
-STUCK_HOURS = 2
-OPEN_JOB = {"queued", "running", "pending"}
 WORD = re.compile(r"[a-z][a-z_]{0,31}")
-ERROR_KIND = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,63}")
-# Key trees by value type, counts and skip state of the stored daily summary and of
-# the raw daily families (#4798, #4800); no value, no date.
+# Key trees by value type and counts of the stored daily summary (#4798); no
+# value, no date.
 SUMMARY_KEY_FIELDS = (
     r"window_days|records|hydration_row_stored",
     r"blocks\.[A-Za-z]+",
     r"observations\.[a-z0-9_]+",
     r"keys\.[a-z]+\.[A-Za-z0-9_.]+",
-    r"families\.[a-z0-9_]+\.(stored|empty_days|failed|skipped)",
-    r"families\.[a-z0-9_]+\.keys\.[a-z]+\.[A-Za-z0-9_.]+",
-    # The raw SDK-only activity parts (#4801).
-    r"activity_parts\.[a-z0-9_]+\.stored",
-    r"activity_parts\.[a-z0-9_]+\.keys\.[a-z]+\.[A-Za-z0-9_.]+",
 )
 # MCP use, budgets and skill version, counts only (#4401).
 MCP_FIELDS = (
@@ -140,19 +119,11 @@ class Either(tuple[Any, ...]):
 # The leaves that hold a dotted version number, printed only as one (#4571).
 VERSION_PATHS = FieldNames(("python", "libraries.sqlite", "libraries.sqlcipher"))
 
-# The diary meals' Garmin counts and the meals answer's key paths (#4802, #4831).
-NUTRITION_PUSH_FIELDS = (
-    r"status|sent|removed|failed|failed_[a-z_]+|error_[A-Za-z0-9_]+",
-    r"retried|linked_entries|pending_entries|backfill_done",
-    r"meals_shape(\..+)?",
-)
 SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     # Storage and runtime health for the post-release check (#2848).
     "database": re.compile(
         "|".join(("schema_version", *COUNTS, *STORAGE))
-        + r"|(workout_library_state|workout_library_archive|stored_payload_bytes)\.[a-z_]+"
-        # How much history the slow reads walk; counts, not compared between releases (#4623).
-        + r"|activity_sessions(_365d|_84d)?"
+        + r"|stored_payload_bytes\.[a-z_]+"
     ),
     "runtime": Either(
         (
@@ -160,10 +131,6 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
             VERSION_PATHS,
             re.compile(r"process_memory\.[a-z_]+"),
             re.compile(r"(reader_slots|heavy_read_gate|read_caches)\.[a-z_0-9]+"),
-            # Session reports, checks by verdict and resolutions: counts only (#3084).
-            re.compile(
-                r"session_reports\.(reports|(checks_by_verdict|resolutions)\.[a-z_]+)"
-            ),
         )
     ),
     # The stored Garmin error entries of the last sync by source and code, counts only (#4735).
@@ -178,27 +145,6 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
         r"status|known|age_hours|bytes|verified|automatic\.(enabled|nightly_count"
         r"|newest_age_hours|premigration_present|last_failure_age_hours)"
     ),
-    # The all-time curve build (#2852) and its stored curves (#2821).
-    "curve_build": re.compile(
-        r"status|available|builds|failures|last_build_s|building_s|failed_age_s"
-        r"|curves_(computed|loaded|stored)|curve_store_failures"
-    ),
-    # Strength units sent to Garmin by shape, and Intervals.icu-only ones (#2850).
-    "garmin_strength_push": re.compile(
-        r"status|garmin\.(units|changed_since_push|without_structure|one_exercise"
-        r"|several_exercises|with_kg)|intervals\.(units|without_structure)"
-    ),
-    # The app's own Garmin workouts by day, and their orphans (#4456).
-    "garmin_own_workouts": re.compile(
-        r"status|total|past|future|without_day|orphans"
-        r"|future_days\.days_(0_6|7_13|14_27|28_plus)"
-    ),
-    # The automatic Garmin send after a refresh (#4456).
-    "garmin_auto_send": re.compile(
-        r"status|last_run_hours|last_outcome|sent_today|left_off_units"
-        r"|backoff_units|created|updated|reconciled|left_off|failed|stopped"
-        r"|skipped\.(blocked|left_off|illness|completed|failed_today|backoff|budget)"
-    ),
     # Past Garmin days without daily calories (#3157).
     "garmin_daily_calories": re.compile(
         r"status|days|complete|partial|without_calories|without_summary"
@@ -209,31 +155,8 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
         r"status|days|with_total|emptied_by_refresh_mark|without_total"
         r"|with_active_only"
     ),
-    "garmin_past_workout_removal": re.compile(
-        r"status|one_time_done|checked|removed|last_run_hours|last_outcome"
-        r"|past_links_pending"
-    ),
-    "stream_backfill": re.compile(
-        r"status|(garmin|wahoo)\.(candidates|with_streams|stored|no_file|no_streams"
-        r"|skipped_by_error|blocked|cursor|finished)"
-    ),
-    # Per recording origin and sport (their vocabularies, in backend/canonical):
-    # files, files per FIT message or field number, and the counts of the new
-    # decodes (#2220).
-    "fit_inventory": re.compile(
-        r"status|(garmin|wahoo|strava|zwift|manual|upload|unknown)\."
-        r"(ride|run|swim|walk|hike|strength|row|nordic_ski|alpine_ski|yoga|other"
-        r"|unknown)\.(files|(messages|unmapped_fields|developer_fields)\.[0-9.]+"
-        r"|new_decodes\.[a-z_]+(\.(in_bounds|out_of_bounds))?)"
-    ),
-    # Chest-strap runs of 60 days by DFA-a1 method (#3273).
-    "dfa_series": re.compile(
-        r"status|runs|with_series|unreadable_series|before_series|without_result"
-    ),
     # Web Push: subscribed devices and sent/failed per type, counts only (#3914).
     "push_notifications": re.compile(r"subscriptions|per_type\.[a-z_]+\.(sent|failed)"),
-    # The Coach's current_performance blocks by size, counts only (#4323).
-    "coach_current_performance": re.compile(r"[a-z0-9_]+"),
     # The energy table's basis and its formula rows' body fat (#3100, #3336, #3362).
     # Exact field names; it grows by one name per field (#4455, #4467).
     "energy_balance": FieldNames(
@@ -337,8 +260,7 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
                 "garmin_weight_origins",
                 *["answer_weighin_days", "answer_days_without_current_row"],
                 *["current_list_days_in_answer_span"],
-                *["current_list_days_before_answer", "refetch_state"],
-                *["refetch_added_days"],
+                *["current_list_days_before_answer"],
             ),
         )
     ),
@@ -349,91 +271,31 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     # The change check's counts, times as ages, daytime reads and today's
     # summary freshness; its status holds no provider payload (#4471).
     "garmin_change_check": re.compile(r"[a-z_]+"),
-    # The one-off Garmin history re-reads, counts only (#3729).
-    "garmin_history_refetch": re.compile(
-        r"status|(daily_)?training_state|(daily_)?training_added_days"
-        r"|(daily_)?training_due_days"
-    ),
     # The entered body days mirrored to Garmin Connect, counts only (#3403).
     "garmin_body_push": re.compile(
         r"status|sent|removed|failed|retried|linked_days|pending_days"
         r"|unlinked_uploads"
     ),
-    # The diary meals mirrored to Garmin's food log, counts only (#4802).
-    "garmin_nutrition_push": re.compile("|".join(NUTRITION_PUSH_FIELDS)),
-    # The check-in illness logged in Garmin's lifestyle log, counts only (#4802).
-    "garmin_illness_push": re.compile(
-        r"status|sent|cleared|not_tracked|failed|retried|logged_days|pending_days"
-    ),
-    # Garmin's sleep times from the planned bedtime, counts only (#4802).
-    "garmin_sleep_push": re.compile(
-        r"status|sent|restored|unsupported|failed|retried|pending"
-    ),
-    # Key paths of the sleep answers that match skin or temp, no values (#4017).
-    "garmin_sleep_temperature_keys": re.compile(
-        r"collectors\.(get_sleep_data|get_sleep_daily|stored)\.[A-Za-z0-9_.]+"
-        r"|scanned_days\.(get_sleep_data|get_sleep_daily|stored)"
-        r"|none_found"
-    ),
     "garmin_summary_keys": re.compile("|".join(SUMMARY_KEY_FIELDS)),
-    # The one-time Garmin LT2 store, counts only (#4135).
-    "garmin_threshold_store": re.compile(
-        r"status|stored_count|stored_sports\.(run|ride)|history_rows"
-    ),
-    # The dated LT1 and the planned run cap origins, counts only (#4522, #4523).
-    "first_threshold": re.compile(
-        r"seed\.(status|stored)|rows\.(run|ride)\.(rows|clears|beginning)"
-        r"|cap_origin_backfill\.(status|lt1|manual|skipped)"
-        r"|future_capped_runs\.(lt1|manual|none)"
-    ),
     # The Wahoo profile-weight write, counts only (#3559), and why the last push
     # ended as it did, an enum (#3677).
     "wahoo_weight_push": re.compile(r"status|sent|failed|retried|pending|last_outcome"),
     # MCP use, budgets and skill version, counts only (#4401).
     "mcp": re.compile("|".join(MCP_FIELDS)),
-    # The Offen list's last counts per kind: counts and state words (#4678).
-    "offen": re.compile(r"computed_hours|kinds\.[a-z_]+\.(count|status)"),
-    # The competition sync's current failure: its step and kind as a count (#3838).
-    "competition_sync": re.compile(
-        r"status|failures|failed_hours|last_success_hours"
-        r"|failure_kinds\.[a-z_]+\.[A-Za-z0-9_]+"
-    ),
-    # The re-projection pass after a mapper bump: its state, batches and the
-    # per-provider counters (#3595).
-    "canonical_backfill": re.compile(
-        r"status|batches|providers\.(garmin|wahoo|intervals)\."
-        r"(skipped_invalid|duplicates|reprojected|retired|added)"
-    ),
-    # New or changed Garmin activities with incomplete details, and the age of the oldest (#4755).
-    "garmin_detail_pending": re.compile(r"incomplete|oldest_hours|retry_in_hours"),
     # Garmin calls of the last hour and day by transport and method, counts only (#4765).
     "garmin_calls": re.compile(
         r"last_(hour|24h)\.(personal|sdk|writes)\.(total|by_source\.[a-z][a-z0-9_]{0,39})"
-    ),
-    # Window records the next detail mapper bump downloads again (#2220).
-    "mapper_replay": re.compile(
-        r"status|garmin\.(window_days|pending|passed_over(_empty|_retries)?|records"
-        r"|strength|daily_budget|per_refresh|replayed_today|clean_today"
-        # Mapping issues by the mappers' field name and the IssueReason value.
-        r"|issue_kinds\.[A-Za-z0-9_]+\.(missing|invalid_type|invalid_number"
-        r"|out_of_range|unknown_value|unsupported))"
-        r"|wahoo\.(window_days|records)"
     ),
 }
 # Sums over the Coach history (`coach_commands`: the newest 20 commands, at most
 # 40 steps each) for the local-first checks of #3080: how each searched food
 # term was answered, records created beside an existing one, and steps refused
 # for an existing record (a retried refusal counts again). Counts only: no
-# message, id, name, date or single step is printed. The session resolutions
-# are in `--section runtime` (session_reports). The names are the backend's;
-# tests/test_prod_checks.py pins them to it.
+# message, id, name, date or single step is printed. The names are the
+# backend's; tests/test_prod_checks.py pins them to it.
 LOOKUP_OUTCOMES = ("local_hit", "external_after_miss", "external_requested")
-DESPITE_TOOLS = ("manage_training_templates", "save_competition")
-EXISTING_RECORD_REASONS = (
-    "template_exists",
-    "template_exists_in_call",
-    "competition_exists",
-)
+DESPITE_TOOLS: tuple[str, ...] = ()
+EXISTING_RECORD_REASONS = ("body_entry_exists",)
 # A dotted version number, the only free-form string `--section` prints (#4571).
 VERSION = re.compile(r"\d{1,5}(?:\.\d{1,5}){1,3}")
 STATES = {
@@ -494,10 +356,6 @@ DAYTIME_GRACE_MINUTES = 40
 # A Garmin refresh job that kept the change check aside this long fails the
 # check: the day read then runs beside it, but a refresh should not (#4507).
 DAYTIME_REFRESH_FAIL_MINUTES = 60
-# Seconds between two reads of `--wait-ready` (#3346).
-WAIT_POLL_S = 15
-# The Analyse view's all-time read, which starts a `pending` curve build.
-CURVE_READ = "/api/analysis/power-profiles"
 DIAGNOSTICS = "/api/diagnostics"
 
 
@@ -524,97 +382,15 @@ def numbers(value: Any) -> dict[str, int | float]:
     }
 
 
-def plan_errors(jobs: list[dict[str, Any]]) -> dict[str, int]:
-    """Error kinds (never error text) of the recent plan-sync jobs and their items."""
-    kinds: dict[str, int] = {}
-    for job in jobs:
-        for item in [job, *(job.get("items") or [])]:
-            if kind := error_kind(item):
-                kinds[kind] = kinds.get(kind, 0) + 1
-    return kinds
-
-
-def error_kind(item: dict[str, Any]) -> str:
-    """The error class as an identifier, `?` for anything else, `` for none."""
-    kind = str(item.get("error_class") or "")
-    return kind if not kind or ERROR_KIND.fullmatch(kind) else "?"
-
-
 def word(value: Any) -> str:
     """A provider or status word; `?` for anything else, so no text is printed."""
     text = str(value or "")
     return text if WORD.fullmatch(text) else "?"
 
 
-def plan_pushes(push_counts: Any) -> dict[str, dict[str, int]]:
-    """Per provider: job and item statuses and error kinds (#2849, #2878).
-
-    Read from the report's ``plan_sync.push_counts``: every push of the count
-    window, settled items included. Providers and statuses print as short
-    words, error kinds as identifiers, anything else as ``?``.
-    """
-
-    def kind_name(kind: Any) -> str:
-        return error_kind({"error_class": kind})
-
-    result: dict[str, dict[str, int]] = {}
-    for provider, groups in (
-        push_counts if isinstance(push_counts, dict) else {}
-    ).items():
-        counts = result.setdefault(word(provider), {})
-        for group, label, name in (
-            ("jobs", "job", word),
-            ("items", "item", word),
-            ("job_errors", "job error", kind_name),
-            ("item_errors", "item error", kind_name),
-        ):
-            values = groups.get(group) if isinstance(groups, dict) else None
-            for value, count in numbers(values).items():
-                if math.isfinite(count):
-                    key = f"{label} {name(value)}"
-                    counts[key] = counts.get(key, 0) + int(count)
-    return result
-
-
-def push_error_kinds(pushes: dict[str, dict[str, int]]) -> dict[str, int]:
-    """Error kinds of every push of the window, all providers and levels."""
-    kinds: dict[str, int] = {}
-    for counts in pushes.values():
-        for key, count in counts.items():
-            if " error " in key:
-                kind = key.split(" error ", 1)[1]
-                kinds[kind] = kinds.get(kind, 0) + count
-    return kinds
-
-
-def stuck_count(plan: dict[str, Any], now: datetime) -> int | None:
-    """Stuck plan-push jobs: every provider's from the report's ``stuck_jobs``
-    (#2953), else among the recent jobs; None when the section is unavailable.
-    """
-    if plan.get("status") == "unavailable":
-        return None
-    reported = plan.get("stuck_jobs")
-    if isinstance(reported, dict):
-        return int(sum(numbers(reported).values()))
-    return stuck_jobs(plan.get("recent_jobs") or [], now)
-
-
-def stuck_jobs(jobs: list[dict[str, Any]], now: datetime) -> int:
-    return sum(
-        1
-        for job in jobs
-        if job.get("status") in OPEN_JOB
-        and (hours_since(job.get("created_at"), now) or 0) > STUCK_HOURS
-    )
-
-
 def extract(report: dict[str, Any], now: datetime) -> dict[str, Any]:
     database = report.get("database") or {}
     sync = report.get("sync") or {}
-    plan = report.get("plan_sync") or {}
-    jobs = plan.get("recent_jobs") or []
-    calendar = report.get("external_calendar") or {}
-    pushes = plan_pushes(plan.get("push_counts"))
     runtime = report.get("runtime") or {}
     memory = numbers(runtime.get("process_memory"))
     copies = report.get("recovery_copies") or {}
@@ -634,22 +410,7 @@ def extract(report: dict[str, Any], now: datetime) -> dict[str, Any]:
             for name, times in (sync.get("providers") or {}).items()
             if isinstance(times, dict)
         },
-        "calendar_sync_hours": hours_since(calendar.get("last_sync_at"), now)
-        if calendar.get("configured")
-        else None,
         "counts": {name: database.get(name) for name in COUNTS},
-        "library_state": numbers(database.get("workout_library_state")),
-        "unsynced_total": plan.get("unsynced_total"),
-        "units_with_error": sum(
-            1 for unit in plan.get("unsynced_units") or [] if unit.get("has_error")
-        ),
-        # Error kinds of the count window when the report has it (#2878).
-        "plan_error_classes": push_error_kinds(pushes)
-        if "push_counts" in plan
-        else plan_errors(jobs),
-        "plan_pushes": pushes,
-        "push_counts_reported": "push_counts" in plan,
-        "stuck_jobs": stuck_count(plan, now),
         "memory": {key: memory[key] for key in MEMORY if key in memory},
         "storage": numbers(storage),
         "backup": backup_state(report.get("backup")),
@@ -894,17 +655,14 @@ def freshness_lines(result: dict[str, Any]) -> list[tuple[str, str]]:
     lines = []
     for name, ages in result["providers"].items():
         age = ages["last_sync_hours"]
-        # Intervals.icu is output-only, and an unconfigured provider never syncs.
-        if age is None or name == "intervals":
+        # An unconfigured provider never syncs.
+        if age is None:
             text = "never" if age is None else f"{age:.1f} h ago"
             lines.append(("info", f"provider {name} last sync {text}"))
         else:
             lines.append(
                 mark(age <= STALE_HOURS, f"provider {name} last sync {age:.1f} h ago")
             )
-    age = result["calendar_sync_hours"]
-    if age is not None:
-        lines.append(mark(age <= STALE_HOURS, f"calendar last sync {age:.1f} h ago"))
     return lines
 
 
@@ -955,28 +713,6 @@ def daytime_line(result: dict[str, Any]) -> tuple[str, str]:
     return mark(minutes is not None and minutes <= DAYTIME_STALE_MINUTES, text)
 
 
-def plan_line(result: dict[str, Any]) -> tuple[str, str]:
-    kinds = ", ".join(
-        f"{k} {v}" for k, v in sorted(result["plan_error_classes"].items())
-    )
-    text = (
-        f"plan sync: {result['unsynced_total']} unsynced, "
-        f"{result['units_with_error']} with error"
-    )
-    return ("info", f"{text}; error kinds: {kinds}" if kinds else text)
-
-
-def push_lines(result: dict[str, Any]) -> list[tuple[str, str]]:
-    """One line per provider of the plan pushes of the count window, sorted."""
-    if not result.get("push_counts_reported"):
-        return [("info", "plan push counts: not in this report")]
-    lines = []
-    for provider, counts in sorted((result.get("plan_pushes") or {}).items()):
-        text = ", ".join(f"{key} {count}" for key, count in sorted(counts.items()))
-        lines.append(("info", f"plan push {provider}: {text}"))
-    return lines
-
-
 def comparison_lines(
     result: dict[str, Any], previous: dict[str, Any] | None
 ) -> list[tuple[str, str]]:
@@ -985,17 +721,13 @@ def comparison_lines(
     Memory and storage (database, WAL, free space, uptime, arena limit,
     recovery copies) are shown with the previous value.
 
-    The calendar sync refills external_calendar_events from today on every
-    refresh, so a drop there is no data loss.
     """
     before = (previous or {}).get("counts") or {}
     lines = []
     for name, count in result["counts"].items():
         old = before.get(name)
         if isinstance(count, int) and isinstance(old, int):
-            line = mark(count >= old, f"count {name} {old} -> {count}")
-            calendar = name == "external_calendar_events"
-            lines.append(("info", line[1]) if calendar else line)
+            lines.append(mark(count >= old, f"count {name} {old} -> {count}"))
         else:
             lines.append(("info", f"count {name} {count}"))
     return lines + shown_lines(result, previous)
@@ -1166,53 +898,9 @@ def checks(
         *freshness_lines(result),
         steps_line(result),
         daytime_line(result),
-        mark(
-            result["stuck_jobs"] == 0,
-            f"stuck plan-sync jobs: {result['stuck_jobs'] if result['stuck_jobs'] is not None else 'unknown'}",
-        ),
-        plan_line(result),
-        *push_lines(result),
-        (
-            "info",
-            "workout library: "
-            + (
-                ", ".join(
-                    f"{k} {v}" for k, v in sorted(result["library_state"].items())
-                )
-                or "no counts"
-            ),
-        ),
         *comparison_lines(result, previous),
         *docs,
     ]
-
-
-def curve_state(report: Any) -> str:
-    """The curve build's state word; `missing` without the section."""
-    section = report.get("curve_build") if isinstance(report, dict) else None
-    return word(section.get("status")) if isinstance(section, dict) else "missing"
-
-
-def wait_ready(session: Session, seconds: float) -> int:
-    """Poll `curve_build.status` until `ready` (0), failed (1) or out of time (3)."""
-    start = time.monotonic()
-    state = curve_state(session.get_json(DIAGNOSTICS))
-    if state == "pending":
-        # `pending` lasts until the first all-time read; make the Analyse
-        # view's own read once, as the UI walk does. Its body is not read.
-        with contextlib.suppress(ProdError):
-            session.status("GET", CURVE_READ)
-    while True:
-        waited = round(time.monotonic() - start)
-        if state == "ready":
-            print(f"ok curve build ready, waited {waited} s")
-            return 0
-        failed = state in FAIL_STATES or state in {"missing", "?"}
-        if failed or waited >= seconds:
-            print(f"FAIL curve build {state}, waited {waited} s")
-            return 1 if failed else 3
-        time.sleep(min(WAIT_POLL_S, max(seconds - waited, 1)))
-        state = curve_state(session.get_json(DIAGNOSTICS))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1233,7 +921,6 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         choices=sorted({*SECTION_FIELDS, *DERIVED_SECTIONS}),
     )
-    parser.add_argument("--wait-ready", type=float, metavar="SECONDS")
     parser.add_argument("--require-current", action="store_true")
     args = parser.parse_args(argv)
     if not checkout_current(args.require_current):
@@ -1256,10 +943,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{'ok' if healthy else 'FAIL'} health")
         session.login(args.password_file)
         try:
-            if args.wait_ready is not None and (
-                waited := wait_ready(session, args.wait_ready)
-            ):
-                return waited
             report = session.get_json(DIAGNOSTICS)
         finally:
             logout = session.logout()

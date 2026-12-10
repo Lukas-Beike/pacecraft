@@ -59,7 +59,7 @@ JAVASCRIPT_TOKEN_PATTERN = re.compile(
 )
 
 # Garmin Connect camelCase field names taken from backend/providers/garmin.py,
-# backend/providers/garmin_morning.py and garmin-fixture.example.json. The
+# garmin-fixture.example.json. The
 # Intervals.icu adapters do not use any of them. Generic words and JSON-schema
 # keywords are deliberately excluded so the rule only matches Garmin-specific
 # wire keys when they appear as quoted strings.
@@ -165,8 +165,8 @@ SOURCE_LABEL_SCOPES = (
     "backend/nutrition/",
     "backend/performance/",
     "backend/planning/",
-    "public/analysis.js",
-    "public/performance-view.js",
+    "public/body-charts.js",
+    "public/energy.js",
 )
 
 # ``field_module_import`` flags, in backend/**/*.py outside the adapters and
@@ -192,18 +192,9 @@ _LEGACY_LABEL = (
     "legacy-label: view still emits or compares the label itself; move it to "
     "backend/providers/source_labels.py"
 )
-_MORNING_OWNER = (
-    "owner: the morning refresh fetches through garmin_morning and keeps only its "
-    "refresh bookkeeping in the Garmin state view; values are derived observations"
-)
 # repository-relative path -> (reason, field-name modules it may still import).
 # A new module in an allowlisted file fails the guard as well.
-_FIELD_MODULE_OWNERS: Mapping[str, tuple[str, tuple[str, ...]]] = {
-    "backend/performance/morning_battery_service.py": (
-        _MORNING_OWNER,
-        ("garmin_morning",),
-    ),
-}
+_FIELD_MODULE_OWNERS: Mapping[str, tuple[str, tuple[str, ...]]] = {}
 FIELD_MODULE_IMPORTS_ALLOWED = frozenset(
     (file_path, module)
     for file_path, (_reason, allowed) in _FIELD_MODULE_OWNERS.items()
@@ -214,24 +205,9 @@ FIELD_MODULE_IMPORTS_ALLOWED = frozenset(
 # fire on are listed; a stale entry fails the guard. Remove an awaiting-kind entry
 # once its consumer reads canonical observations.
 OWNER_READ_ALLOWLIST: Mapping[tuple[str, str], str] = {
-    (RULE_SNAPSHOT_KEY, "backend/canonical/garmin_payload.py"): _SYNC_WRITER,
     (RULE_SNAPSHOT_KEY, "backend/backup/export.py"): _BACKUP,
-    (RULE_SOURCE_LABEL, "backend/athlete/equipment.py"): _LEGACY_LABEL,
-    (RULE_LEGACY_READ, "backend/athlete/equipment.py"): _SYNC_STATUS,
     (RULE_LEGACY_READ, "backend/nutrition/sync_status.py"): _SYNC_STATUS,
-    (RULE_LEGACY_READ, "backend/performance/morning_battery_service.py"): (
-        _MORNING_OWNER
-    ),
-    **{
-        (RULE_SOURCE_LABEL, path): _LEGACY_LABEL
-        for path in (
-            "backend/performance/garmin_projection.py",
-            "backend/performance/morning_battery.py",
-            "backend/performance/personal_recovery.py",
-            "backend/performance/planning_recovery.py",
-            "backend/performance/training_focus.py",
-        )
-    },
+    (RULE_LEGACY_READ, "backend/performance/body.py"): _SYNC_STATUS,
     **{
         (RULE_FIELD_MODULE_IMPORT, path): reason
         for path, (reason, _modules) in _FIELD_MODULE_OWNERS.items()

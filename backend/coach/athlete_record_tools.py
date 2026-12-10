@@ -1,14 +1,11 @@
-"""Authorize and execute local Coach athlete-record tools."""
+"""The local Coach writes of nutrition and Körper (#4866)."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
 
-from backend.activities.feedback import ActivityFeedbackService
 from backend.athlete.body_entry import BodyEntryService
-from backend.athlete.checkins import CheckinService
-from backend.canonical.first_threshold import FIRST_THRESHOLD_FIELD
 from backend.coach.authorization import (
     require_coach_scope,
     require_operation,
@@ -18,23 +15,7 @@ from backend.errors import AppError
 from backend.nutrition.diary import NutritionDiaryService
 from backend.nutrition.meal_components import entry_components
 from backend.nutrition.meal_library import NutritionMealLibraryService
-from backend.planning.competition_service import CompetitionService
 
-_EQUIPMENT_TOOLS = frozenset(
-    {
-        "save_equipment",
-        "assign_activity_equipment",
-        "log_equipment_maintenance",
-    }
-)
-_SESSION_TOOLS = frozenset(
-    {
-        "confirm_activity_session",
-        "split_activity_session",
-        "merge_activity_sessions",
-        "rename_activity_route",
-    }
-)
 _NUTRITION_UNAVAILABLE = "NutritionService ist nicht verfügbar."
 # A saved meal's database component that a saved product names (#4465).
 SAVED_PRODUCT_ALTERNATIVE_NOTICE = (
@@ -48,40 +29,6 @@ _BODY_TOOLS = frozenset({"save_body_entry"})
 # Körper's 3-site skinfolds, with the dialog's Garmin write (#3959).
 _SKINFOLD_TOOLS = frozenset({"save_skinfolds"})
 _BODY_KEYS = {"weight": "kg", "body_fat": "pct"}
-# Zonen & Schwellen, through the use cases of its routes (#3956).
-_ZONE_TOOLS = frozenset({"save_zones"})
-_ZONE_FIELDS = (
-    "sport",
-    "metric",
-    "environment",
-    "limits",
-    "percent_limits",
-    "threshold",
-    "maximum",
-    "valid_from",
-    "from_beginning",
-)
-_LT2_FIELDS = (
-    "sport",
-    "source",
-    "value",
-    "shown",
-    "confirm_deviation",
-    "activity_id",
-    "window_weeks",
-)
-_UNCHANGED = {"status": "unchanged"}
-
-
-def _adopted_receipt(result: dict[str, Any]) -> dict[str, Any]:
-    """An adoption's ``threshold_receipt`` without its undo batch, which is the
-    turn's (as for ``update_profile``); only a status when nothing moved (#4518)."""
-    receipt = result["threshold_receipt"]
-    if not receipt["changes"]:
-        return _UNCHANGED
-    return {"threshold_receipt": {k: v for k, v in receipt.items() if k != "changes"}}
-
-
 # Produkte's card and list actions, through the routes' use cases (#3958).
 _PRODUCT_TOOLS = frozenset({"manage_nutrition_products"})
 _NUTRITION_TOOLS = frozenset(
@@ -99,46 +46,24 @@ _NUTRITION_TOOLS = frozenset(
 
 
 class CoachAthleteRecordToolService:
-    """Own local Coach mutations for check-ins, feedback, competitions, and nutrition."""
+    """Own local Coach mutations of nutrition and the body values."""
 
     def __init__(
         self,
-        checkins: CheckinService,
-        activity_feedback: ActivityFeedbackService,
-        competitions: CompetitionService,
         nutrition_diary: NutritionDiaryService | None = None,
         nutrition_meal_library: NutritionMealLibraryService | None = None,
         *,
-        equipment: Any = None,
-        session_corrections: Any = None,
         body_entries: Callable[[str], BodyEntryService] | None = None,
-        athlete: Any = None,
-        second_threshold: Callable[[], Any] | None = None,
-        step_test: Callable[[str], Any] | None = None,
-        activity_routes: Callable[[], Any] | None = None,
         nutrition_services: Any = None,
     ) -> None:
-        # Zonen & Schwellen's services (from the athlete services) and the
-        # step-test read of one session.
-        self._zones = None if athlete is None else athlete.zones
-        self._first_threshold = None if athlete is None else athlete.first_threshold
-        self._second_threshold = second_threshold
-        self._step_test = step_test
-        # The recognised routes, renamed as the session details do (#3957).
-        self._activity_routes = activity_routes
         # Produkte's clean-up.
         self._product_cleanup = (
             None if nutrition_services is None else nutrition_services.product_cleanup
         )
-        # The Körper entry service of "weight" or "body_fat" (#3640).
+        # The Körper entry service of "weight", "body_fat" or "skinfolds" (#3640).
         self._body_entries = body_entries
-        self._checkins = checkins
-        self._activity_feedback = activity_feedback
-        self._competitions = competitions
         self._nutrition_diary = nutrition_diary
         self._nutrition_meal_library = nutrition_meal_library
-        self._equipment = equipment
-        self._session_corrections = session_corrections
 
     def execute(
         self, name: str, arguments: dict[str, Any], intent: dict[str, Any]
@@ -148,11 +73,8 @@ class CoachAthleteRecordToolService:
             (
                 handler
                 for tools, handler in (
-                    (_EQUIPMENT_TOOLS, self._execute_equipment),
-                    (_SESSION_TOOLS, self._execute_session),
                     (_BODY_TOOLS, self._execute_body),
                     (_SKINFOLD_TOOLS, self._execute_skinfolds),
-                    (_ZONE_TOOLS, self._execute_zones),
                     (_PRODUCT_TOOLS, self._execute_products),
                     (_NUTRITION_TOOLS, self._execute_nutrition),
                 )
@@ -160,122 +82,7 @@ class CoachAthleteRecordToolService:
             ),
             None,
         )
-        if handler is not None:
-            return handler(name, arguments, intent)
-        if name == "save_checkin":
-            self._authorize(
-                intent,
-                name,
-                "Die strukturierte Coach-Autorisierung erlaubt diesen Check-in nicht.",
-            )
-            require_coach_scope(intent, "local_checkin")
-            return {
-                "ok": True,
-                **self._checkins.save_coach(structured_action_payload(arguments)),
-            }
-        if name == "save_activity_feedback":
-            self._authorize(
-                intent,
-                name,
-                "Die strukturierte Coach-Autorisierung erlaubt dieses Aktivitätsfeedback nicht.",
-            )
-            require_coach_scope(intent, "activity_feedback")
-            payload = structured_action_payload(arguments)
-            return {
-                "ok": True,
-                "stored_locally": True,
-                **self._activity_feedback.save_coach(
-                    payload.get("activity_id"),
-                    {
-                        key: payload.get(key)
-                        for key in (
-                            "activity_name",
-                            "activity_date",
-                            "notes",
-                            "session_rpe",
-                            "deviation_reason",
-                            "purpose",
-                            "feel",
-                        )
-                        if key in payload
-                    },
-                ),
-            }
-        if name == "save_competition":
-            self._authorize(
-                intent,
-                name,
-                "Die strukturierte Coach-Autorisierung erlaubt diese Aktion in diesem Turn nicht.",
-            )
-            payload = structured_action_payload(arguments)
-            competition_id = str(payload.get("competition_id") or "").strip()
-            require_coach_scope(
-                intent,
-                f"competition:{competition_id}"
-                if competition_id
-                else "local_competitions",
-            )
-            return {"ok": True, **self._competitions.save(payload)}
-        if name == "delete_competition":
-            self._authorize(
-                intent,
-                name,
-                "Die strukturierte Coach-Autorisierung erlaubt diese Aktion in diesem Turn nicht.",
-            )
-            competition_id = str(arguments.get("competition_id") or "").strip()
-            require_coach_scope(intent, f"competition:{competition_id}")
-            return {"ok": True, **self._competitions.delete(competition_id)}
-        return None
-
-    def _execute_equipment(
-        self, name: str, arguments: dict[str, Any], intent: dict[str, Any]
-    ) -> Any:
-        """Save, assign or maintain equipment for the Coach."""
-        self._authorize(intent, name, "Diese lokale Erfassung ist nicht autorisiert.")
-        require_coach_scope(intent, "local_equipment")
-        if self._equipment is None:
-            raise AppError(503, "Ausrüstung ist nicht verfügbar.")
-        payload = structured_action_payload(arguments)
-        method = {
-            "save_equipment": self._equipment.save,
-            "assign_activity_equipment": self._equipment.assign,
-            "log_equipment_maintenance": self._equipment.maintain,
-        }[name]
-        result = method(payload)
-        if isinstance(result, dict) and result.get("change", 0) is None:
-            # The same values again: nothing recorded, no receipt (as zones).
-            return {**result, "status": "unchanged"}
-        return result
-
-    def _execute_session(
-        self, name: str, arguments: dict[str, Any], intent: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Confirm, split or merge a session, or rename its route."""
-        self._authorize(intent, name, "Diese lokale Korrektur ist nicht autorisiert.")
-        require_coach_scope(intent, "local_activity_session")
-        payload = structured_action_payload(arguments)
-        if name == "rename_activity_route":
-            if self._activity_routes is None:
-                raise AppError(503, "Strecken sind nicht verfügbar.")
-            renamed = self._activity_routes().rename(
-                payload.get("route_id"), payload.get("name")
-            )
-            return {"ok": True, "stored_locally": True, **renamed}
-        if self._session_corrections is None:
-            raise AppError(503, "Aktivitätskorrekturen sind nicht verfügbar.")
-        service = self._session_corrections
-        activity_id = str(payload.get("activity_id") or "")
-        if name == "confirm_activity_session":
-            result = service.confirm(activity_id, source="coach")
-        elif name == "split_activity_session":
-            result = service.split(
-                activity_id, str(payload.get("member_id") or ""), source="coach"
-            )
-        else:
-            result = service.merge(
-                activity_id, str(payload.get("other_id") or ""), source="coach"
-            )
-        return {"ok": True, "stored_locally": True, **result}
+        return None if handler is None else handler(name, arguments, intent)
 
     def _execute_nutrition(
         self, name: str, arguments: dict[str, Any], intent: dict[str, Any]
@@ -300,17 +107,15 @@ class CoachAthleteRecordToolService:
                 ),
             }
         if name == "log_nutrition_template":
-            return self._with_session_info(
-                self._nutrition_diary.log_template(
-                    str(arguments.get("id") or ""),
-                    arguments.get("portions", 1),
-                    meal_date=arguments.get("meal_date"),
-                    meal_time=arguments.get("meal_time"),
-                    meal_type=arguments.get("meal_type"),
-                    volume_ml=arguments.get("volume_ml"),
-                    session_id=arguments.get("session_id"),
-                )
+            entry = self._nutrition_diary.log_template(
+                str(arguments.get("id") or ""),
+                arguments.get("portions", 1),
+                meal_date=arguments.get("meal_date"),
+                meal_time=arguments.get("meal_time"),
+                meal_type=arguments.get("meal_type"),
+                volume_ml=arguments.get("volume_ml"),
             )
+            return {"ok": True, "entry": entry}
         if name in {"save_nutrition_entry", "update_nutrition_entry"}:
             return self._save_or_update_nutrition_entry(name, arguments)
         entry_id = str(arguments.get("id") or arguments.get("entry_id") or "").strip()
@@ -368,13 +173,14 @@ class CoachAthleteRecordToolService:
         self, name: str, arguments: dict[str, Any]
     ) -> dict[str, Any]:
         nutrition = self._nutrition_diary_service()
-        result = self._with_session_info(
+        entry = (
             nutrition.log_meal(structured_action_payload(arguments))
             if name == "save_nutrition_entry"
             else nutrition.correct_meal(
                 str(arguments.get("id") or ""), arguments.get("changes")
             )
         )
+        result: dict[str, Any] = {"ok": True, "entry": entry}
         # An advisory notice; the meal is saved, so a failure never fails the call.
         try:
             notice = self._saved_product_alternatives(result["entry"])
@@ -405,14 +211,6 @@ class CoachAthleteRecordToolService:
             "saved_products_available": found,
             "notice": SAVED_PRODUCT_ALTERNATIVE_NOTICE,
         }
-
-    def _with_session_info(self, entry: dict[str, Any]) -> dict[str, Any]:
-        """The tool result: the entry, and for a session slot where it belongs now."""
-        result: dict[str, Any] = {"ok": True, "entry": entry}
-        info = self._nutrition_diary_service().session_info(entry)
-        if info is not None:
-            result["session"] = info
-        return result
 
     def _nutrition_diary_service(self) -> NutritionDiaryService:
         if self._nutrition_diary is None:
@@ -495,80 +293,6 @@ class CoachAthleteRecordToolService:
         value = next(e[_BODY_KEYS[kind]] for e in read["entries"] if e["date"] == day)
         return {"ok": True, "stored_locally": True, "kind": kind, "date": day,
                 "value": value, "remote": read.get("remote")}  # fmt: skip
-
-    def _execute_zones(
-        self, name: str, arguments: dict[str, Any], intent: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Save or adopt zones and thresholds as Zonen & Schwellen does.
-
-        ``replace`` stands for the UI's confirmation to replace a measured or
-        entered value; the write gate treats it, like a removal, as a delete.
-        """
-        self._authorize(
-            intent,
-            name,
-            "Die strukturierte Coach-Autorisierung erlaubt diese Zonenänderung nicht.",
-        )
-        require_coach_scope(intent, "local_zones")
-        zones, first, second = (
-            self._zones,
-            self._first_threshold,
-            self._second_threshold,
-        )
-        if zones is None or first is None or second is None:
-            raise AppError(503, "Die Zonen sind nicht verfügbar.")
-        action = arguments.get("action")
-        replace = arguments.get("replace") is True
-        if action == "save":
-            result = zones().save(
-                {key: arguments[key] for key in _ZONE_FIELDS if key in arguments}
-            )
-        elif action == "adopt_lt2":
-            result = _adopted_receipt(
-                second().adopt(
-                    {
-                        **{key: arguments.get(key) for key in _LT2_FIELDS},
-                        "replace_local": replace,
-                    },
-                    self._step_test,
-                )
-            )
-        elif action == "adopt_first_threshold":
-            result = self._adopt_first_threshold(first(), arguments, replace)
-        else:
-            raise AppError(
-                400,
-                "Unbekannte Zonenaktion.",
-                reason="tool_arguments_invalid",
-            )
-        if "change" in result and result["change"] is None:
-            # The same configuration again: nothing recorded, no receipt.
-            result = {**result, "status": "unchanged"}
-        return {"ok": True, "stored_locally": True, "action": action, **result}
-
-    def _adopt_first_threshold(
-        self, service: Any, arguments: dict[str, Any], replace: bool
-    ) -> dict[str, Any]:
-        """The estimate's percent, or a step test's LT1 bpm (``activity_id``)."""
-        activity_id = str(arguments.get("activity_id") or "")
-        tested = (
-            self._step_test(activity_id) if activity_id and self._step_test else None
-        )
-        shown: dict[str, Any] = (
-            {"step_test": activity_id, "heart_rate_bpm": arguments.get("shown")}
-            if activity_id
-            else {"percent_lthr": arguments.get("shown")}
-        )
-        if not activity_id and arguments.get("window_weeks") is not None:
-            # The window of the estimates row it was read from (#4518).
-            shown["window_weeks"] = arguments["window_weeks"]
-        result = service.adopt({**shown, "replace_measured": replace}, tested)
-        return {
-            # An adoption already stored writes nothing: no receipt (#3956).
-            **(_adopted_receipt(result) if result["adopted"] else _UNCHANGED),
-            "first_threshold_bpm": result["profile"].get(FIRST_THRESHOLD_FIELD),
-            "first_threshold_estimate": result["first_threshold_estimate"],
-        }
 
     def _execute_products(
         self, name: str, arguments: dict[str, Any], intent: dict[str, Any]

@@ -10,7 +10,6 @@ from typing import Any
 
 from support import FakeManager, dispatch_route
 
-from backend.activities.hr_cap import stored_cap
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
 from backend.http_api.push import PushRoutes
@@ -21,11 +20,7 @@ from backend.provider_credentials import (
 )
 from backend.push import web_push
 from backend.push.checks import PushChecks
-from backend.push.events import (
-    mcp_digest_event,
-    morning_plan_event,
-    unit_line,
-)
+from backend.push.events import mcp_digest_event
 from backend.push.service import (
     MCP_ACTION,
     TYPES,
@@ -34,7 +29,6 @@ from backend.push.service import (
     diagnostics,
     mcp_action,
 )
-from backend.weather.recommendations import day_warning
 
 # RFC 8291 Appendix A: the worked example of one encrypted push message.
 RFC_PLAINTEXT = b"When I grow up, I want to be a watermelon"
@@ -263,7 +257,7 @@ class PushServiceTests(unittest.TestCase):
 
     def test_each_event_is_sent_once_and_a_switched_off_type_never(self):
         event = Notification(
-            "upcoming", "competition:c1:2026-11-25", "T", "B", "#plan/season"
+            "server_backup", "competition:c1:2026-11-25", "T", "B", "#plan/season"
         )
         self.assertFalse(self.service.notify(event))  # no device yet: not recorded
         self.service.subscribe(SUBSCRIPTION)
@@ -280,22 +274,25 @@ class PushServiceTests(unittest.TestCase):
                         "url": "#plan/season",
                         # One tag per event: two events never replace each other.
                         "tag": "competition:c1:2026-11-25",
-                        "kind": "upcoming",
+                        "kind": "server_backup",
                     },
                 )
             ],
         )
-        self.service.set_preferences({"types": {"upcoming": False}})
+        self.service.set_preferences({"types": {"server_backup": False}})
         off = Notification(
-            "upcoming", "competition:c2:2026-11-25", "T", "B", "#plan/season"
+            "server_backup", "competition:c2:2026-11-25", "T", "B", "#plan/season"
         )
         self.assertFalse(self.service.notify(off))
-        self.service.set_preferences({"types": {"upcoming": True}})
+        self.service.set_preferences({"types": {"server_backup": True}})
         self.assertFalse(self.service.notify(off))  # handled while off: no replay
         self.assertEqual(len(self.sender.sent), 1)
         self.assertEqual(
             diagnostics(self.key_values, self.connection),
-            {"subscriptions": 1, "per_type": {"upcoming": {"sent": 1, "failed": 0}}},
+            {
+                "subscriptions": 1,
+                "per_type": {"server_backup": {"sent": 1, "failed": 0}},
+            },
         )
 
     def test_the_evening_digest_names_the_days_mcp_removals_by_kind(self):
@@ -306,8 +303,8 @@ class PushServiceTests(unittest.TestCase):
             "removed": {
                 "day": "2026-09-07",
                 "turns": {
-                    "mcp-a": {"meal": 1, "competition": 1},
-                    "mcp-b": {"meal": 1, "plan_unit": 1},
+                    "mcp-a": {"meal": 1, "meal_template": 1},
+                    "mcp-b": {"meal": 1},
                 },
             }
         }
@@ -315,13 +312,13 @@ class PushServiceTests(unittest.TestCase):
         assert event is not None
         self.assertEqual(event.type, MCP_ACTION)
         self.assertEqual(
-            event.key, "mcp_action:digest:2026-09-07:competition:1,meal:2,plan_unit:1"
+            event.key, "mcp_action:digest:2026-09-07:meal:2,meal_template:1"
         )
         self.assertEqual(event.url, "#more/connections")
         self.assertEqual(
             event.body,
-            "Über MCP heute: 1 Einheit entfernt, 1 Wettkampf gelöscht, "
-            "2 Mahlzeiten gelöscht. Prüfen oder den Zugang widerrufen.",
+            "Über MCP heute: 2 Mahlzeiten gelöscht, 1 Mahlzeitvorlage gelöscht. "
+            "Prüfen oder den Zugang widerrufen.",
         )
         for other in (
             {"removed": {**state["removed"], "day": "2026-09-06"}},
@@ -362,7 +359,7 @@ class PushServiceTests(unittest.TestCase):
         self.assertEqual(self.service.state()["types"], dict.fromkeys(TYPES, True))
         for payload in (
             {"types": {"unknown": True}},
-            {"types": {"upcoming": 1}},
+            {"types": {"server_backup": 1}},
             {"types": {}},
         ):
             with self.subTest(payload=payload), self.assertRaises(AppError):
@@ -373,7 +370,7 @@ class PushServiceTests(unittest.TestCase):
         self.service.subscribe(SUBSCRIPTION)
         with self.assertLogs("intervals_coach", "WARNING") as logs:
             delivered = self.service.notify(
-                Notification("upcoming", "k", "T", "B", "#plan")
+                Notification("server_backup", "k", "T", "B", "#plan")
             )
         self.assertFalse(delivered)
         self.assertFalse(self.service.state()["subscribed"])
@@ -382,11 +379,13 @@ class PushServiceTests(unittest.TestCase):
         )
         self.assertEqual(
             diagnostics(self.key_values, self.connection)["per_type"],
-            {"upcoming": {"sent": 0, "failed": 1}},
+            {"server_backup": {"sent": 0, "failed": 1}},
         )
 
     def test_a_failed_delivery_is_tried_again_and_still_sent_once(self):
-        event = Notification("upcoming", "competition:c1:2026-11-25", "T", "B", "#p")
+        event = Notification(
+            "server_backup", "competition:c1:2026-11-25", "T", "B", "#p"
+        )
         self.service.subscribe(SUBSCRIPTION)
         for status in (0, 503, 429):
             self.sender.status = status
@@ -401,7 +400,9 @@ class PushServiceTests(unittest.TestCase):
         self.assertEqual(len(self.sender.sent), 4)
 
     def test_a_refusal_is_not_retried(self):
-        event = Notification("upcoming", "competition:c1:2026-11-25", "T", "B", "#p")
+        event = Notification(
+            "server_backup", "competition:c1:2026-11-25", "T", "B", "#p"
+        )
         self.service.subscribe(SUBSCRIPTION)
         self.sender.status = 403
         with self.assertLogs("intervals_coach", "WARNING"):
@@ -424,14 +425,14 @@ class PushServiceTests(unittest.TestCase):
         )
         stored[0]["p256dh"] = NOT_A_POINT
         self.key_values.set(self.connection, PUSH_SUBSCRIPTIONS_KEY, json.dumps(stored))
-        event = Notification("upcoming", "k", "T", "B", "#plan")
+        event = Notification("server_backup", "k", "T", "B", "#plan")
         with self.assertLogs("intervals_coach", "WARNING"):
             self.assertFalse(service.notify(event))
         self.assertFalse(service.state()["subscribed"])
 
     def test_a_still_current_event_never_ages_out_of_the_record(self):
         event = Notification(
-            "upcoming", "step_test:ftp:Ride:2026-09-27", "T", "B", "#p"
+            "server_backup", "step_test:ftp:Ride:2026-09-27", "T", "B", "#p"
         )
         self.service.subscribe(SUBSCRIPTION)
         self.assertTrue(self.service.notify(event))
@@ -461,15 +462,7 @@ class PushChecksTests(unittest.TestCase):
             self.service,
             lambda: FakeManager(self.connection),
             lambda: self.local["now"],
-            infection_hint=lambda: self.hint["value"],
-            threshold_warnings=lambda: self.warnings["value"],
-            equipment=lambda: self.state["equipment"],
-            records=lambda: self.state["records"],
-            threshold_offers=lambda: self.state["offers"],
-            weather_days=lambda: self.state["days"],
             server_state=lambda: self.state["server"],
-            unrated_sessions=lambda day: self.state["unrated"],
-            cap_for=lambda: lambda unit: (stored_cap(unit), 160.0),
         )
 
     def _refresh(
@@ -526,7 +519,8 @@ class PushChecksTests(unittest.TestCase):
 
         service = _service(self, sender=sender)
         service.subscribe(SUBSCRIPTION)
-        self.connection.execute("INSERT INTO competitions VALUES ('c1', '2026-11-23')")
+        # An expired sign-in: a provider problem announced at once.
+        self._refresh("w1", "error", 2, "auth_required")
         checks = PushChecks(
             service,
             lambda: FakeManager(self.connection),
@@ -551,7 +545,8 @@ class PushChecksTests(unittest.TestCase):
 
         service = _service(self, sender=sender)
         service.subscribe(SUBSCRIPTION)
-        self.connection.execute("INSERT INTO competitions VALUES ('c1', '2026-11-23')")
+        # An expired sign-in: a provider problem announced at once.
+        self._refresh("w1", "error", 2, "auth_required")
         checks = PushChecks(
             service, lambda: FakeManager(self.connection), lambda: self.local["now"]
         )
@@ -572,57 +567,9 @@ class PushChecksTests(unittest.TestCase):
         self.checks.check()
         self.assertEqual(self.sender.sent, [])
 
-    def test_a_competition_within_three_days_is_announced_once(self):
-        self.connection.executemany(
-            "INSERT INTO competitions VALUES (?, ?)",
-            [("c1", "2026-11-25"), ("c2", "2026-11-26"), ("c0", "2026-11-21")],
-        )
-        self.checks.check()
-        self.checks.check()
-        self.assertEqual(self._bodies(), ["In 3 Tagen ist ein Wettkampf."])
-        self.assertEqual(self.sender.sent[0][1]["url"], "#plan/season")
-
-    def test_the_infection_hint_is_announced_once_a_day(self):
-        self.hint["value"] = {"status": "hint"}
-        self.checks.check()
-        self.checks.check()
-        self.assertEqual(self._bodies(), ["Bitte bestätige kurz, wie es dir geht."])
-
-    def test_a_step_test_is_announced_once_when_a_threshold_newly_turns_stale(self):
-        # The subscription is on 2026-11-22; a value is stale from day 57 on (8 weeks).
-        def item(metric, dated_on, reason="stale"):
-            return {
-                "metric": metric,
-                "sport": "Ride",
-                "dated_on": dated_on,
-                "reason": reason,
-            }
-
-        self.warnings["value"] = {
-            "items": [
-                item("ftp", "2026-09-26"),  # stale since 2026-11-22: not new
-                item("threshold_hr", "2026-09-27", "sdk_failed"),  # no staleness
-            ]
-        }
-        self.checks.check()
-        self.assertEqual(self.sender.sent, [])
-        self.warnings["value"]["items"].append(item("threshold_hr", "2026-09-27"))
-        self.checks.check()  # stale from 2026-11-23 on: newly stale
-        self.checks.check()
-        self.assertEqual(
-            self._bodies(), ["Ein Schwellenwert ist älter als acht Wochen."]
-        )
-        self.assertEqual(self.sender.sent[0][1]["url"], "#more/profile")
-        # Two values were announced together; updating one never re-announces the other.
-        self.warnings["value"]["items"].append(item("ftp", "2026-09-28"))
-        self.checks.check()
-        self.assertEqual(len(self.sender.sent), 2)
-        self.warnings["value"]["items"].pop()
-        self.checks.check()
-        self.assertEqual(len(self.sender.sent), 2)
-
     def test_nothing_is_sent_at_night_and_it_waits_for_the_morning(self):
-        self.connection.execute("INSERT INTO competitions VALUES ('c1', '2026-11-23')")
+        # An expired sign-in: a provider problem announced at once.
+        self._refresh("w1", "error", 2, "auth_required")
         for hour, expected in ((23, 0), (6, 0), (7, 1)):
             with self.subTest(hour=hour):
                 self.local["now"] = datetime(2026, 11, 22, hour, 0, tzinfo=UTC)
@@ -631,7 +578,8 @@ class PushChecksTests(unittest.TestCase):
 
     def test_without_a_device_nothing_is_checked(self):
         self.service.unsubscribe({})
-        self.connection.execute("INSERT INTO competitions VALUES ('c1', '2026-11-23')")
+        # An expired sign-in: a provider problem announced at once.
+        self._refresh("w1", "error", 2, "auth_required")
         self.assertEqual(self.checks.check(), 0)
 
     def _at(self, hour, day=22):
@@ -667,327 +615,6 @@ class PushChecksTests(unittest.TestCase):
             (ident, sport),
         )
 
-    def test_the_morning_plan_names_todays_units_once_a_day(self):
-        self._unit("u0", date="2026-11-23", name="Morgen", sport="Swim")
-        self._unit("u1", date="2026-11-22", name="Archiviert", archived=True)
-        self._unit("u_rest", date="2026-11-22", name="Ruhetag", duration_minutes=0)
-        self.checks.check()
-        self.assertEqual(self.sender.sent, [])  # tomorrow's, archived and rest units
-        self._unit("u2", date="2026-11-22", name="Schwimmen", sport="Swim")
-        self._unit("u3", **EASY_RUN)
-        self._at(6)
-        self.checks.check()
-        self.assertEqual(self.sender.sent, [])  # not before 07:00
-        self._at(7)
-        self.checks.check()
-        self.checks.check()
-        (message,) = self._titled("Heute")
-        self.assertEqual(
-            (message["body"], message["url"]),
-            ("Schwimmen\nLockerer Dauerlauf · 45 min · Puls bis 129", "#plan/overview"),
-        )
-        self._at(8, day=23)
-        self.checks.check()
-        self.assertEqual(len(self._titled("Heute")), 2)  # a new day, a new key
-
-    def test_each_unit_line_names_its_duration_and_key_target(self):
-        cases = {
-            "an easy unit with a cap": (
-                EASY_RUN,
-                160.0,
-                "Lockerer Dauerlauf · 45 min · Puls bis 129",
-            ),
-            "a cap without a threshold HR": (
-                EASY_RUN,
-                None,
-                "Lockerer Dauerlauf · 45 min",
-            ),
-            "an interval unit named by its structure": (
-                {**INTERVALS, "name": "Intervalle 5×4 min"},
-                None,
-                "Intervalle 5×4 min · 60 min",
-            ),
-            "an interval unit": (INTERVALS, None, "Schwelle · 60 min · 5×4 min"),
-            "mile repeats": (
-                {
-                    "name": "Meilen",
-                    "sport": "run",
-                    "description": "4x\n- 1mi Z4\n- 400yd Z1",
-                },
-                None,
-                "Meilen · 4×1,6 km",
-            ),
-            "yard repeats": (
-                {
-                    "name": "Bahn",
-                    "sport": "run",
-                    "description": "6x\n- 400yd Z5\n- 1m Z1",
-                },
-                None,
-                "Bahn · 6×366 m",
-            ),
-            "strength": (
-                {
-                    "name": "Kraft Oberkörper",
-                    "sport": "strength",
-                    "duration_minutes": 30,
-                },
-                None,
-                "Kraft Oberkörper · 30 min",
-            ),
-            "a missing duration": ({"name": "Lauf", "sport": "run"}, None, "Lauf"),
-            "a duration under half a minute": (
-                {"name": "Lauf", "sport": "run", "planned_duration_s": 20},
-                None,
-                "Lauf",
-            ),
-        }
-        for label, (unit, lthr, line) in cases.items():
-            with self.subTest(label):
-                self.assertEqual(unit_line(unit, lthr, stored_cap(unit)), line)
-        event = morning_plan_event(
-            [
-                ("a", {**EASY_RUN, "date": "2026-11-22"}),
-                ("b", {**INTERVALS, "date": "2026-11-22"}),
-            ],
-            NOW.date(),
-            lambda unit: (stored_cap(unit), 160.0),
-        )
-        self.assertEqual(
-            event.body,
-            "Lockerer Dauerlauf · 45 min · Puls bis 129\nSchwelle · 60 min · 5×4 min",
-        )
-        self.assertEqual(event.key, "morning_plan:2026-11-22")
-
-    def test_new_sessions_are_announced_as_one_and_only_when_recent(self):
-        self._session("act_old", -30)  # stored before the subscription
-        self._session("act_backfill", 40, started="2026-11-01T08:00:00+00:00")
-        self.connection.execute(
-            "INSERT INTO activity_sessions VALUES ('act_i', 'intervals', 'active', "
-            "'2026-11-22T08:00:00+00:00', ?)",
-            ((NOW + timedelta(minutes=50)).isoformat(),),
-        )
-        self._at(11)
-        self.checks.check()
-        self.assertEqual(self.sender.sent, [])
-        self._session("act_1", 30)
-        self._session("act_2", 45)
-        self._announced(
-            "Neue Einheit", "Eine neue Einheit ist synchronisiert.", "#plan/overview"
-        )
-        self._session("act_3", 90)
-        self.checks.check()
-        self.assertEqual(len(self._titled("Neue Einheit")), 2)
-
-    def test_the_night_values_are_announced_once_when_they_are_dated_today(self):
-        self.connection.executemany(
-            "INSERT INTO observations (metric, observed_on, state) VALUES (?, ?, ?)",
-            [("hrv_rmssd", "2026-11-21", "active"), ("sleep_score", "2026-11-22", "x")],
-        )
-        self.checks.check()
-        self.assertEqual(self.sender.sent, [])  # yesterday's, and not an active one
-        self.connection.execute(
-            "INSERT INTO observations (metric, observed_on, state) "
-            "VALUES ('sleep_duration', '2026-11-22', 'active')"
-        )
-        self._announced(
-            "Morgenwerte", "Die Werte der Nacht sind da.", "#analysis/recovery"
-        )
-
-    def test_stored_automatic_turn_switches_hold_back_no_push(self):
-        # #4404: no automatic turn runs any more, so a switch left in the
-        # database never delays the night values or a new session.
-        self.connection.execute(
-            "INSERT OR REPLACE INTO kv VALUES ('coach_automatic_turns', ?, '')",
-            ('{"morning": true, "sessions": true}',),
-        )
-        self.connection.execute(
-            "INSERT INTO observations (metric, observed_on, state) "
-            "VALUES ('sleep_duration', '2026-11-22', 'active')"
-        )
-        self._at(9)
-        self._announced(
-            "Morgenwerte", "Die Werte der Nacht sind da.", "#analysis/recovery"
-        )
-        self._session("act_run", 100)
-        self._announced(
-            "Neue Einheit", "Eine neue Einheit ist synchronisiert.", "#plan/overview"
-        )
-
-    def test_the_check_in_reminder_follows_tonights_sleep_and_never_a_stored_check_in(
-        self,
-    ):
-        # #3953: sleep dated today and no check-in of today: once, opening the form.
-        insert = "INSERT INTO observations (metric, observed_on, state) VALUES (?, ?, 'active')"
-        self.connection.execute(insert, ("sleep_score", "2026-11-21"))
-        self.connection.execute(insert, ("hrv_rmssd", "2026-11-22"))
-        self.checks.check()
-        self.assertEqual(self._titled("Check-in"), [])  # yesterday's sleep, today's HRV
-        self.connection.execute(insert, ("sleep_duration", "2026-11-22"))
-        self._announced("Check-in", "Wie fühlst du dich heute?", "#plan/checkin")
-        # The next day has sleep and a check-in already: no reminder.
-        self.local["now"] = datetime(2026, 11, 23, 9, 0, tzinfo=UTC)
-        self.connection.execute(insert, ("sleep_score", "2026-11-23"))
-        self.connection.execute("INSERT INTO athlete_checkins VALUES ('2026-11-23')")
-        self.checks.check()
-        self.assertEqual(len(self._titled("Check-in")), 1)
-
-    def test_equipment_at_its_interval_is_announced_once_per_maintenance(self):
-        def item(ident, due, *done, status="active"):
-            return {
-                "id": ident,
-                "status": status,
-                "usage": {"maintenance_due": due},
-                "maintenance": [{"date": day} for day in done],
-            }
-
-        self.state["equipment"] = {
-            "items": [
-                item("e0", False),
-                item("e1", None),
-                item("e2", True, status="archived"),
-                item("e3", True, "2026-10-01"),
-            ]
-        }
-        self._announced(
-            "Wartung fällig",
-            "Ein Ausrüstungsteil hat sein Wartungsintervall erreicht.",
-            "#more/equipment",
-        )
-        # Maintained, then due again: the last maintenance makes a new key.
-        self.state["equipment"]["items"][3] = item(
-            "e3", True, "2026-10-01", "2026-11-10"
-        )
-        self.checks.check()
-        self.assertEqual(len(self._titled("Wartung fällig")), 2)
-
-    def test_a_record_after_the_subscription_is_announced_once(self):
-        def record(activity_id, day, status="ok", **fields):
-            return {
-                "sport": "ride",
-                "environment": "outdoor",
-                "duration_seconds": 300,
-                "activity_id": activity_id,
-                "date": day,
-                "status": status,
-                **fields,
-            }
-
-        window = {
-            "power": [
-                record("a0", "2026-11-20", duration_seconds=60),  # before
-                record("a1", "2026-11-22"),
-                record(None, None, "unknown", duration_seconds=5),
-            ],
-            "running": {"speed": [], "distance": []},
-            "activity_records": [],
-        }
-        self.state["records"] = {"all_time": window}
-        self._at(11)
-        self.checks.check()
-        self.assertEqual(self.sender.sent, [])  # no session arrived: not read
-        self._session("act_1", 30)
-        self._announced(
-            "Neue Bestleistung", "Du hast eine neue Bestleistung.", "#analysis/records"
-        )
-        window["activity_records"].append(
-            {
-                "sport": "run",
-                "field": "distance_m",
-                "status": "ok",
-                "activity_id": "a2",
-                "date": "2026-11-22",
-            }
-        )
-        self.checks.check()
-        self.assertEqual(len(self._titled("Neue Bestleistung")), 2)
-        # A record first seen long after its day is no news (its key could have aged out).
-        window["power"].append(record("a3", "2026-11-22", duration_seconds=1200))
-        self._at(11, day=30)
-        self._session("act_2", 60 * 24 * 8, started="2026-11-30T08:00:00+00:00")
-        self.checks.check()
-        self.assertEqual(len(self._titled("Neue Bestleistung")), 2)
-
-    def test_a_new_threshold_is_announced_once_per_sport_and_value(self):
-        def offer(sport, source, value, newest="2026-11-23"):
-            return {
-                "key": f"lt2:{sport}:power:{source}:{value}",
-                "sport": sport,
-                "source": source,
-                "value": value,
-                "newest": newest,
-            }
-
-        offers = [
-            offer("run", "dfa_alpha1", 171, "2026-11-22"),  # open before: not news
-            offer("run", "garmin", 168),
-            offer("ride", "garmin", 280, None),  # undated: no news (Gitar, #4135)
-        ]
-        self.state["offers"] = []
-        self._at(11)
-        self.checks.check()  # the first read only seeds
-        self.state["offers"] = offers
-        self._announced(
-            "Neue Schwelle für Laufen",
-            "Von Garmin gibt es einen neuen Wert. Tippen zum Ansehen.",
-            "#more/profile/run",
-        )
-        self.assertEqual(self._titled("Neue Schwelle für Radfahren"), [])
-        # Two run offers and a ride offer at once: one notification per sport.
-        offers += [
-            offer("run", "critical_speed", 301),
-            offer("run", "dfa_alpha1", 172),
-            offer("ride", "critical_power", 250),
-        ]
-        self.checks.check()
-        self.checks.check()
-        run, ride = (
-            self._titled("Neue Schwelle für Laufen")[1],
-            self._titled("Neue Schwelle für Radfahren")[0],
-        )
-        self.assertEqual(
-            run["body"],
-            "Aus deinen letzten Läufen gibt es einen neuen Wert. Tippen zum Ansehen.",
-        )
-        self.assertEqual(
-            (ride["body"], ride["url"]),
-            (
-                "Aus deinen letzten Fahrten gibt es einen neuen Wert. Tippen zum Ansehen.",
-                "#more/profile/ride",
-            ),
-        )
-        self.assertEqual(len(self.sender.sent), 3)
-        for message in (run, ride):
-            self.assertFalse(
-                any(char.isdigit() for char in message["title"] + message["body"])
-            )
-        # A dismissed offer is no longer offered; the same values never repeat.
-        offers.pop()
-        self.checks.check()
-        self.assertEqual(len(self.sender.sent), 3)
-        offers.append(offer("run", "garmin", 169))  # a new value is a new notification
-        self.checks.check()
-        self.assertEqual(len(self.sender.sent), 4)
-
-    def test_a_switched_off_new_threshold_is_marked_sent_without_delivery(self):
-        self.service.set_preferences({"types": {"new_threshold": False}})
-        offers = [
-            {
-                "key": "lt1:run:heart_rate:dfa_alpha1:140",
-                "sport": "run",
-                "source": "dfa_alpha1",
-                "newest": "2026-11-23",
-            }
-        ]
-        self._at(11)
-        self.state["offers"] = []
-        self.checks.check()  # seeds
-        self.state["offers"] = offers
-        self.checks.check()
-        self.service.set_preferences({"types": {"new_threshold": True}})
-        self.checks.check()
-        self.assertEqual(self.sender.sent, [])
-
     def _offer(self, source, value, newest="2026-11-23"):
         return {
             "key": f"lt2:run:pace:{source}:{value}",
@@ -995,75 +622,6 @@ class PushChecksTests(unittest.TestCase):
             "source": source,
             "newest": newest,
         }
-
-    def test_offers_open_before_the_first_read_are_seeded_not_announced(self):
-        # The device subscribed on 2026-11-22; these offers have newer data but were
-        # open when the feature began.
-        self.state["offers"] = [self._offer("dfa_alpha1", 300)]
-        self._at(11)
-        self.checks.check()
-        self.checks.check()
-        self.assertEqual(self.sender.sent, [])
-        self.state["offers"].append(self._offer("dfa_alpha1", 299))
-        self.checks.check()
-        self.assertEqual(len(self._titled("Neue Schwelle für Laufen")), 1)
-
-    def test_a_group_names_the_origin_of_the_keys_it_announces(self):
-        self.state["offers"] = []
-        self._at(11)
-        self.checks.check()
-        local = self._offer("dfa_alpha1", 300)
-        self.state["offers"] = [local]
-        self.checks.check()
-        self.state["offers"].append(self._offer("garmin", 290))
-        self.checks.check()
-        self.assertEqual(
-            self._bodies()[-2:],
-            [
-                "Aus deinen letzten Läufen gibt es einen neuen Wert. Tippen zum Ansehen.",
-                "Von Garmin gibt es einen neuen Wert. Tippen zum Ansehen.",
-            ],
-        )
-
-    def test_an_offer_source_that_fails_skips_only_itself_and_a_failed_send_retries(
-        self,
-    ):
-        self.state["offers"] = []
-        self._at(11)
-        self.checks.check()
-        self.state["offers"] = [self._offer("garmin", 290)]
-        self.sender.status = 503
-        self.checks.check()  # no device received it: kept for the next check
-        self.sender.status = 201
-        self.checks.check()
-        self.assertEqual(len(self._titled("Neue Schwelle für Laufen")), 2)
-        self.assertEqual(len(self.sender.sent), 2)
-        self.checks.check()
-        self.assertEqual(len(self.sender.sent), 2)
-        self.state["offers"] = None
-        self.hint["value"] = {"status": "hint"}
-        self.checks._threshold_offers = lambda: 1 / 0
-        self.checks.check()
-        self.assertEqual(len(self.sender.sent), 3)  # the infection hint still came
-
-    def test_missing_feedback_is_announced_once_a_day_from_the_evening(self):
-        self.state["unrated"] = ["act_1"]
-        self._at(19)
-        self.checks.check()
-        self.assertEqual(self.sender.sent, [])
-        self._at(20)
-        self._announced(
-            "Feedback",
-            "Für eine Einheit von heute fehlt noch dein Feedback.",
-            "#plan/overview",
-        )
-        self.state["unrated"] = []
-        self._at(21, day=23)
-        self.checks.check()
-        self.assertEqual(len(self._titled("Feedback")), 1)
-        self.state["unrated"] = ["act_2"]
-        self.checks.check()
-        self.assertEqual(len(self._titled("Feedback")), 2)  # tomorrow's own key
 
     def test_the_mcp_digest_is_told_in_the_evening_and_again_on_new_removals(self):
         # The day's MCP removals from the state MCP writes keep (#4432).
@@ -1140,59 +698,6 @@ class PushChecksTests(unittest.TestCase):
             ("Backup oder Speicher braucht Aufmerksamkeit.", "#more/operations"),
         )
 
-    def test_a_weather_warning_for_an_outdoor_unit_is_announced_in_its_window(self):
-        self._unit("u1", date="2026-11-22", name="Waldlauf", sport="Run")
-        self._unit("u2", date="2026-11-23", name="Ausfahrt", sport="Ride")
-        self._unit(
-            "u3", date="2026-11-22", name="Rolle", sport="Ride", environment="indoor"
-        )
-        self.state["days"] = [
-            {"date": "2026-11-22", "apparent_temperature_max": 31.0},
-            {"date": "2026-11-23", "weather_code": 95},
-        ]
-        self.checks.check()
-        self.checks.check()
-        self.assertEqual(len(self._titled("Wetter")), 1)  # today's run only
-        self._at(17)
-        self.checks.check()
-        self.assertEqual(len(self._titled("Wetter")), 1)  # tomorrow from 18:00
-        self._at(18)
-        self.checks.check()
-        self.checks.check()
-        messages = self._titled("Wetter")
-        self.assertEqual(len(messages), 2)
-        self.assertEqual(
-            (messages[0]["body"], messages[0]["url"]),
-            (
-                "Für eine geplante Einheit draußen gibt es einen Wetterhinweis.",
-                "#plan/overview",
-            ),
-        )
-        self.assertNotIn("Waldlauf", json.dumps(messages))
-        self.state["days"] = []
-        self._at(9, day=24)
-        self._unit("u4", date="2026-11-24", name="Lauf", sport="Run")
-        self.checks.check()
-        self.assertEqual(len(self._titled("Wetter")), 2)  # a calm day
-
-    def test_a_weather_warning_needs_heat_poor_air_high_pollen_or_a_storm(self):
-        cases = {
-            "calm": ({"apparent_temperature_max": 24.9, "weather_code": 3}, False),
-            "heat": ({"apparent_temperature_max": 25.0}, True),
-            # 60 is "mäßig" in the app; "schlecht" starts above it.
-            "air": ({"air_quality": {"european_aqi_max": 61.0}}, True),
-            "moderate air": ({"air_quality": {"european_aqi_max": 60.0}}, False),
-            # DWD level 3 is high; the in-between "2-3" is not.
-            "pollen": ({"pollen": {"levels": {"Birke": "3"}}}, True),
-            "medium pollen": ({"pollen": {"levels": {"Birke": "2-3"}}}, False),
-            "light pollen": ({"pollen": {"levels": {"Birke": "1-2"}}}, False),
-            "storm": ({"weather_code": 95}, True),
-            "no forecast": (None, False),
-        }
-        for name, (day, expected) in cases.items():
-            with self.subTest(name):
-                self.assertIs(day_warning(day), expected)
-
     def test_a_source_that_fails_skips_only_itself(self):
         def broken():
             raise RuntimeError("source down")
@@ -1201,18 +706,13 @@ class PushChecksTests(unittest.TestCase):
             self.service,
             lambda: FakeManager(self.connection),
             lambda: self.local["now"],
-            equipment=broken,
-            server_state=lambda: {"free_bytes": 1},
-            cap_for=lambda: lambda unit: broken(),
+            server_state=broken,
         )
-        self._unit("u1", **EASY_RUN)
+        self._refresh("w1", "error", 2, "auth_required")
         with self.assertLogs("intervals_coach", "WARNING") as logs:
-            self.assertEqual(checks.check(), 2)
+            self.assertEqual(checks.check(), 1)
         self.assertNotIn("source down", "".join(logs.output))
-        self.assertEqual(len(self._titled("Server")), 1)
-        # A failing threshold HR lookup leaves only the cap out.
-        (today,) = self._titled("Heute")
-        self.assertEqual(today["body"], "Lockerer Dauerlauf · 45 min")
+        self.assertEqual(self._bodies(), ["Eine Anmeldung ist abgelaufen."])
 
 
 class PushRouteTests(unittest.TestCase):
@@ -1242,9 +742,9 @@ class PushRouteTests(unittest.TestCase):
         self.assertEqual(
             state.sent, (200, {"subscribed": True, "types": dict.fromkeys(TYPES, True)})
         )
-        preferences = Handler({"types": {"weather": False}})
+        preferences = Handler({"types": {"server_backup": False}})
         dispatch_route(routes, preferences, "/api/push/preferences", method="POST")
-        self.assertFalse(preferences.sent[1]["types"]["weather"])
+        self.assertFalse(preferences.sent[1]["types"]["server_backup"])
         gone = Handler({"endpoint": ENDPOINT})
         dispatch_route(routes, gone, "/api/push/unsubscribe", method="POST")
         self.assertFalse(gone.sent[1]["subscribed"])

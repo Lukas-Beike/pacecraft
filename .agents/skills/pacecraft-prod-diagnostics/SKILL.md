@@ -19,14 +19,10 @@ python scripts/prod_diagnostics.py --url-file <scratchpad>/app-url.txt --passwor
 It checks health, logs in with the password read from the file, reads
 `/api/diagnostics`, and logs out with the CSRF token. One line per check:
 version and schema against the expected values, whether `sync.last_error` is
-set (never its text), provider and calendar refresh ages, stuck plan-sync
-jobs of every provider (`plan_sync.stuck_jobs`; unknown fails), unsynced plan units with error kinds (never error text), the plan
-pushes per provider of the last 7 days (job and item statuses, settled items
-included, and error kinds; #2878), record counts, process memory, storage and the newest app backup (`--expect-backup-hours N`
+set (never its text), provider refresh ages, record counts, process memory, storage and the newest app backup (`--expect-backup-hours N`
 fails unless a backup the app made is younger and its check passed, #2996). With
 `--compare`, a lower record count is a `FAIL`: an unexplained drop stops the
-check. `external_calendar_events` is only `info`:
-the calendar sync refills it from today on every refresh. `--check-docs`
+check. `--check-docs`
 compares the production schema and version with the production line in
 `AGENTS.md` and the db-migrations skill and with the `docs/schema-history.md`
 row, and a stale one fails with the exact change to make (#3351);
@@ -47,23 +43,15 @@ words from `STATES`, and a `*_at` time as its age `*_hours`, sorted by path. A
 state word in `FAIL_STATES` (`failed`, `unavailable`, `blocked`) and a missing
 section print as `FAIL`; an empty section is `info`. Free text, ids and any
 field not on the allow-list are never printed. Sections with an allow-list:
-`backup`, `curve_build`, `database`, `runtime`, `recovery_copies`,
-`garmin_past_workout_removal`, `garmin_strength_push`, `stream_backfill` and
-`fit_inventory`. A section without an allow-list entry is refused; add the
+`backup`, `database`, `runtime` and `recovery_copies`. A section without an allow-list entry is refused; add the
 entry and its test in `tests/test_prod_checks.py` together with the section.
 A new top-level diagnostics block fails
 `test_every_block_the_report_emits_has_its_section` until it has its entry, or
 a named reason in that test's `NOT_SECTIONED`, so the post-release check can read
 every block a PR adds (#3430).
-`--wait-ready <seconds>` (with or without `--section`) first polls
-`curve_build.status` every 15 s and prints only the state and the wait:
-`ready` continues, a failed or missing build exits 1, and a build still
-`pending` or `building` when the time runs out exits 3 (#3346). On `pending`
-it makes the Analyse view's own read once (as the UI walk does), which starts
-the build; it reads no answer body.
 `DERIVED_SECTIONS` prints sums instead of leaves: `coach_local_first` counts
 the #3080 local-first outcomes over the Coach history (`coach_commands`);
-the session resolutions are in `--section runtime`. `route_timings` prints
+`route_timings` prints
 `runtime.slowest_routes` since start, one line per route pattern with `count`,
 `p50_ms`, `p95_ms`, `max_ms` and `disconnects` (#3630); a view that loads slower
 names its slow request there.

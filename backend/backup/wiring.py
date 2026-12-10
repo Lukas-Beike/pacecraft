@@ -114,7 +114,6 @@ def build_backup(ctx: AppContext) -> BackupServices:
                 config=DatabaseRestoreConfig(ctx.data_dir(), ctx.database_path()),
                 redact=ctx.redactor.redact_text,
                 diagnostics_suspended=lambda: ctx.diagnostic_capture.suspended(),
-                canonical_backfill_start=lambda: ctx.canonical_backfill.worker.start(),
                 logger=ctx.logger,
                 refresh_credentials=ctx.refresh_config,
             )

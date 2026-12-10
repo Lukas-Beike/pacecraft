@@ -2,30 +2,6 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { extractFunctions, fakeDocument } = require("./frontend-harness.cjs");
 
-test("equipment count labels use singular for exactly one and German thousands separators", () => {
-  const context = extractFunctions("analysis.js", ["analysisCountLabel"]);
-  assert.equal(context.analysisCountLabel(1, "zugeordnete Einheit", "zugeordnete Einheiten"), "1 zugeordnete Einheit");
-  assert.equal(context.analysisCountLabel(0, "zugeordnete Einheit", "zugeordnete Einheiten"), "0 zugeordnete Einheiten");
-  assert.equal(context.analysisCountLabel(2, "Einheit", "Einheiten"), "2 Einheiten");
-  assert.equal(context.analysisCountLabel(undefined, "Nachweis", "Nachweise"), "0 Nachweise");
-  assert.equal(context.analysisCountLabel(1234, "Einheit", "Einheiten"), "1.234 Einheiten");
-});
-
-test("equipment percentages render with a German decimal comma and a space before % like every other percentage (#3933)", () => {
-  const context = extractFunctions("analysis.js", ["analysisPercent"]);
-  assert.equal(context.analysisPercent(42.5), "42,5 %");
-  assert.equal(context.analysisPercent(25), "25 %");
-  assert.equal(context.analysisPercent(125), "125 %");
-});
-
-test("profile sports are shown in German while stored identifiers stay unchanged", () => {
-  const context = extractFunctions("views.js", ["PROFILE_SPORT_LABELS", "profileSportsLabel"]);
-  assert.equal(context.profileSportsLabel("Cycling,Running,Swimming"), "Radfahren, Laufen, Schwimmen");
-  assert.equal(context.profileSportsLabel("Strength"), "Kraft");
-  assert.equal(context.profileSportsLabel("Rowing"), "Rowing");
-  assert.equal(context.profileSportsLabel(""), "");
-});
-
 test("a nutrition entry without a recorded basis is labelled by its source and leaves the sync state to the card", () => {
   const { nutritionBasisLabel } = extractFunctions("nutrition.js", ["nutritionBasisLabel"]);
   assert.equal(nutritionBasisLabel(undefined, "Manuelle Angabe"), "Manuelle Angabe");
@@ -54,19 +30,9 @@ test("release changes are grouped as Neu, Verbessert, Behoben and the rest, with
   });
 });
 
-test("a library card shows its stored step lines in German words (#3933)", () => {
-  const { libraryDescriptionText } = extractFunctions("plan-views.js", ["LIBRARY_STEP_UNITS", "libraryStepLine", "LIBRARY_SECTION_NAMES", "libraryHeaderLine", "libraryDescriptionText"]);
-  assert.equal(libraryDescriptionText("Locker\n- 20m 55%\n- 20m Z1 HR\n- 400mtr"), "Locker\n20 min · 55 %\n20 min · Z1 Herzfrequenz\n400 m");
-  // Section and repeat headers and watt targets, as the Intervals.icu workout text writes them.
-  assert.equal(libraryDescriptionText("Warmup\n- 10m 55-65%\nMain Set 5x\n- 5m 250W\n- 3m 55%\n3x\nWarmup | Cooldown"), "Einlaufen\n10 min · 55–65 %\nHauptteil · 5×\n5 min · 250 W\n3 min · 55 %\n3×\nEinlaufen und Auslaufen");
-  assert.equal(libraryDescriptionText(""), "");
-  assert.equal(libraryDescriptionText("- Locker einlaufen"), "- Locker einlaufen", "a prose bullet stays as written");
-  assert.equal(libraryDescriptionText("Bergsprints 6x"), "Bergsprints 6x", "a prose line ending in a count is no header");
-});
-
 test("a change that rounds to zero carries no sign (#3933)", () => {
   const AppFormat = require("../public/format.js");
-  const { analysisChange } = extractFunctions("analysis.js", ["analysisChange"], {
+  const { analysisChange } = extractFunctions("body-charts.js", ["analysisChange"], {
     analysisValue: (value, unit) => `${AppFormat.number(value, { digits: 1, minDigits: 1 })} ${unit}`,
     formatPace: AppFormat.pace,
   });
@@ -80,14 +46,14 @@ test("a change that rounds to zero carries no sign (#3933)", () => {
 // Weight and body fat name their change by the edge means, never last minus first (#4037).
 test("the body charts name the change by the edge means", () => {
   const AppFormat = require("../public/format.js");
-  const { analysisEdgeChangeText } = extractFunctions("analysis.js", ["analysisEdgeChangeText", "analysisChange"], {
+  const { analysisEdgeChangeText } = extractFunctions("body-charts.js", ["analysisEdgeChangeText", "analysisChange"], {
     analysisValue: (value, unit) => `${AppFormat.number(value, { digits: 1, minDigits: 1 })} ${unit}`,
     formatPace: AppFormat.pace,
   });
   assert.equal(analysisEdgeChangeText({ span_days: 7, first_mean: 73.83, last_mean: 72.43, change: -1.4 }, "kg"), "Änderung (Wochenmittel): −1,4 kg · Ø 73,8 kg → Ø 72,4 kg");
   assert.equal(analysisEdgeChangeText({ span_days: 14, first_mean: 20, last_mean: 20.04, change: 0.04 }, "%"), "Änderung (Mittel von 2 Wochen): 0,0 % · Ø 20,0 % → Ø 20,0 %");
   // An empty edge leaves a body series without a change line, not with last minus first (Gitar, #4191).
-  const { analysisChangeText } = extractFunctions("analysis.js", ["analysisChangeText", "analysisEdgeChangeText", "analysisChange"], {
+  const { analysisChangeText } = extractFunctions("body-charts.js", ["analysisChangeText", "analysisEdgeChangeText", "analysisChange"], {
     analysisValue: (value, unit) => `${AppFormat.number(value, { digits: 1, minDigits: 1 })} ${unit}`,
     formatPace: AppFormat.pace, dateLabel: (date) => date,
   });

@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from datetime import UTC, date
 from pathlib import Path
-from unittest.mock import ANY, MagicMock, Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from support import garmin_services
 
@@ -185,37 +185,15 @@ class SyncWorkerBuilderTests(unittest.TestCase):
 class SyncCommandBuilderTests(unittest.TestCase):
     def setUp(self) -> None:
         self.ctx = Mock(name="context")
-        self.intervals_client = Mock(name="intervals_client")
         self.refreshes = Mock(name="synchronous_refreshes")
-        self.after_refresh = Mock(name="after_refresh")
         self.services = wiring.build_sync_commands(
-            self.ctx,
-            intervals_client=self.intervals_client,
-            synchronous_refreshes=self.refreshes,
-            after_refresh=self.after_refresh,
-            training_change_limit=24,
+            self.ctx, synchronous_refreshes=self.refreshes
         )
 
     def test_building_resolves_no_owner(self) -> None:
         self.ctx.database.assert_not_called()
-        self.ctx.planning.competition.assert_not_called()
         self.ctx.sync_job_queue.service.assert_not_called()
         self.refreshes.assert_not_called()
-
-    def test_authority_uses_manager_library_state_revision_and_clock(self) -> None:
-        ctx = self.ctx
-        with patch.object(wiring, "PlanningAuthorityService") as factory:
-            self.assertIs(self.services.authority(), factory.return_value)
-
-        factory.assert_called_once_with(
-            ctx.database.return_value,
-            ctx.workout_library_sync.sync_state_service.return_value,
-            ctx.planning_revision,
-            runtime_clock.utc_now,
-            local_today=ANY,
-        )
-        today = factory.call_args.kwargs["local_today"]
-        self.assertIs(today(), ctx.clock.now.return_value.date.return_value)
 
     def test_provider_refresh_resolves_the_queue_and_refreshes_per_call(self) -> None:
         ctx = self.ctx
@@ -223,83 +201,18 @@ class SyncCommandBuilderTests(unittest.TestCase):
             self.assertIs(self.services.provider_refresh(), factory.return_value)
             self.services.provider_refresh()
 
-        factory.assert_called_with(
-            ctx.sync_job_queue.service.return_value,
-            self.refreshes.return_value,
-            self.after_refresh,
-        )
+        queue, refreshes, after_refresh = factory.call_args.args
+        self.assertIs(queue, ctx.sync_job_queue.service.return_value)
+        self.assertIs(refreshes, self.refreshes.return_value)
+        self.assertIsNone(after_refresh({"provider": "garmin", "type": "refresh"}))
         self.assertEqual(self.refreshes.call_count, 2)
-
-    def test_illness_pause_reads_the_live_config_and_planning_owners(self) -> None:
-        ctx = self.ctx
-        with patch.object(wiring, "IllnessPauseSyncService") as factory:
-            self.assertIs(self.services.illness_pause(), factory.return_value)
-
-        factory.assert_called_once_with(
-            ctx.config.return_value,
-            self.intervals_client.return_value,
-            adaptive_replan_apply_service=ctx.planning.adaptive_apply.return_value,
-            competition_service=ctx.planning.competition.return_value,
-            adaptive_replan_preview_service=(
-                ctx.planning_workflows.adaptive_replan_preview_service.return_value
-            ),
-            redactor=ctx.redactor,
-            today=ANY,
-        )
-
-    def test_conflicts_and_plan_push_share_the_queue(self) -> None:
-        ctx = self.ctx
-        queue = ctx.sync_job_queue.service.return_value
-        with (
-            patch.object(wiring, "SyncConflictCommandService") as conflicts,
-            patch.object(wiring, "PlanPushCommandService") as push,
-        ):
-            self.services.conflicts()
-            self.services.plan_push()
-
-        conflicts.assert_called_once_with(ctx.planning.competition.return_value)
-        self.assertIs(queue, push.call_args.args[0])
-        # The Garmin push needs an SDK login: the second argument checks it (#2522).
-        garmin_writable = push.call_args.args[1]
-        reader = MagicMock()
-        reader.__enter__.return_value = "db"
-        ctx.database.return_value.reader.return_value = reader
-        with patch.object(wiring, "sdk_write_ready", return_value=True) as ready:
-            self.assertTrue(garmin_writable())
-        self.assertIs(ctx.config.return_value, ready.call_args.args[0])
-        ready.call_args.args[1]("key")
-        ctx.key_values.get.assert_called_once_with("db", "key")
-
-    def test_plan_sync_and_repair_share_a_fresh_authority(self) -> None:
-        ctx = self.ctx
-        with (
-            patch.object(wiring, "PlanningAuthorityService") as authority,
-            patch.object(wiring, "PlanPushCommandService") as push,
-            patch.object(wiring, "StructuredPlanSyncService") as plan_sync,
-            patch.object(wiring, "PlanRepairManifestService") as repair,
-        ):
-            self.services.structured_plan_sync()
-            self.services.repair_manifest()
-
-        plan_sync.assert_called_once_with(
-            ctx.database.return_value,
-            authority.return_value,
-            push.return_value,
-            24,
-        )
-        repair.assert_called_once_with(
-            ctx.database.return_value, authority.return_value
-        )
 
 
 class GarminBuilderTests(unittest.TestCase):
     def setUp(self) -> None:
         self.ctx = Mock(name="context")
         self.tokens = Mock(name="tokens")
-        self.run_zones = Mock(name="run_zones")
-        self.services = garmin_services(
-            self.ctx, tokens=self.tokens, run_zones=self.run_zones
-        )
+        self.services = garmin_services(self.ctx, tokens=self.tokens)
 
     def test_building_resolves_no_owner(self) -> None:
         self.ctx.config.assert_not_called()
@@ -350,20 +263,6 @@ class GarminBuilderTests(unittest.TestCase):
         self.assertEqual(args[8:11], (date(2000, 1, 1), 90, -1))
         self.assertIs(reader.call_args.kwargs["garmin_tokens"], self.tokens)
 
-    def test_the_strength_push_reads_the_run_zones_it_was_given(self) -> None:
-        with (
-            patch(
-                "backend.sync.garmin_strength_push.GarminStrengthPushService"
-            ) as push,
-            patch.object(garmin_wiring, "GarminSyncSource"),
-            patch.object(garmin_wiring, "GarminRemoteReader"),
-        ):
-            self.assertIs(self.services.strength_push_service(), push.return_value)
-
-        self.assertIs(push.call_args.kwargs["run_zones"], self.run_zones)
-        self.assertIs(push.call_args.kwargs["database_manager"], self.ctx.database)
-        self.run_zones.assert_not_called()
-
     def test_one_change_check_and_one_reader_per_configuration(self) -> None:
         ctx = self.ctx
         ctx.config.side_effect = None
@@ -402,37 +301,26 @@ class GarminBuilderTests(unittest.TestCase):
         kwargs["last_refresh"]()
         markers.last_success.assert_called_once_with("garmin")
 
-    def test_projections_read_the_canonical_owner_when_used(self) -> None:
+    def test_the_projection_is_fresh_over_the_live_owners(self) -> None:
         ctx = self.ctx
         with patch.object(garmin_wiring, "GarminProjectionService") as projection:
             self.assertIs(self.services.projection_service(), projection.return_value)
 
-        sources = projection.call_args.kwargs["canonical"]
-        ctx.canonical_read = Mock(name="late canonical read")
-        self.assertIs(sources.observations(), ctx.canonical_read)
-        self.assertIs(sources.activity_summaries(), ctx.canonical_read)
-        self.assertIs(projection.call_args.args[4], ctx.morning_body_battery_service())
+        args = projection.call_args.args
+        self.assertIs(args[0], ctx.config.return_value)
+        self.assertIs(args[5], ctx.database.return_value)
+        self.assertIs(args[8], ctx.clock.now)
 
 
 class WahooBuilderTests(unittest.TestCase):
     def setUp(self) -> None:
         self.ctx = Mock(name="context")
         self.registry = Mock(name="secret registry")
-        self.connected = Mock(name="on connected")
         self.connection = wahoo_wiring.build_wahoo_connection(
-            self.ctx, secret_registry=self.registry, on_connected=self.connected
+            self.ctx, secret_registry=self.registry
         )
-        self.opener = Mock(name="opener")
-        self.gate = Mock(name="gate")
-        self.markers = Mock(name="markers")
         self.services = wahoo_wiring.build_wahoo_sync(
-            self.ctx,
-            connection=self.connection.service,
-            daily_markers=self.markers,
-            resync_gate=self.gate,
-            export_thresholds=Mock(name="thresholds"),
-            history_earliest_date=date(2020, 1, 1),
-            fit_opener=lambda: self.opener,
+            self.ctx, connection=self.connection.service
         )
 
     def test_building_resolves_no_owner(self) -> None:
@@ -451,7 +339,6 @@ class WahooBuilderTests(unittest.TestCase):
             service.assert_called_once()
             kwargs = service.call_args.kwargs
             self.assertIs(kwargs["secret_registry"], self.registry)
-            self.assertIs(kwargs["on_connected"], self.connected)
             self.assertIs(kwargs["config"], ctx.config)
             self.assertIs(kwargs["oauth"](), oauth.return_value)
 
@@ -476,45 +363,23 @@ class WahooBuilderTests(unittest.TestCase):
             invalidate_access_token=current.invalidate_access_token,
         )
 
-    def test_the_sync_service_details_and_plan_push_are_shared(self) -> None:
-        with (
-            patch.object(wahoo_wiring, "WahooSyncService") as sync,
-            patch.object(wahoo_wiring, "WahooActivityDetailImport") as details,
-            patch.object(wahoo_wiring, "WahooPlanPushService") as push,
-        ):
-            self.assertIs(self.services.sync_service(), sync.return_value)
-            self.assertIs(self.services.sync_service(), sync.return_value)
-            self.assertIs(self.services.activity_detail_import(), details.return_value)
-            self.assertIs(self.services.activity_detail_import(), details.return_value)
-            self.assertIs(self.services.plan_push_service(), push.return_value)
-            self.assertIs(self.services.plan_push_service(), push.return_value)
-
-        for factory in (sync, details, push):
-            factory.assert_called_once()
-        kwargs = sync.call_args.kwargs
-        self.assertIs(kwargs["connection"], self.connection.service)
-        self.assertIs(kwargs["daily_markers"], self.markers)
-        self.assertIs(kwargs["gate"], self.gate)
-        self.assertEqual(kwargs["details"](), details.return_value)
-        self.assertIs(push.call_args.kwargs["gate"], self.gate)
-        self.assertIs(push.call_args.kwargs["configured"], sync.return_value.configured)
-
-    def test_the_fit_download_asks_the_opener_per_request(self) -> None:
-        with patch.object(wahoo_wiring, "download_wahoo_fit") as download:
-            result = self.services.fit_download()("https://example.invalid/a.fit")
-
-        self.assertIs(result, download.return_value)
-        download.assert_called_once_with(
-            "https://example.invalid/a.fit", opener=self.opener
+    def test_the_weight_push_is_fresh_per_call_over_the_stored_connection(self) -> None:
+        connection = Mock(name="connection")
+        services = wahoo_wiring.build_wahoo_sync(
+            self.ctx, connection=lambda: connection
         )
+        with patch.object(wahoo_wiring, "WahooWeightPushService") as push:
+            first = services.weight_push_service()
+            second = services.weight_push_service()
 
-    def test_services_are_fresh_per_call(self) -> None:
-        self.assertIsNot(self.services.workout_export(), self.services.workout_export())
-        self.assertIsNot(self.services.library_state(), self.services.library_state())
-        self.assertIsNot(
-            self.services.stream_backfill_service(),
-            self.services.stream_backfill_service(),
-        )
+        self.assertIs(first, push.return_value)
+        self.assertEqual(2, push.call_count)
+        database, client, status, now = push.call_args.args
+        self.assertIs(database, self.ctx.database)
+        self.assertTrue(callable(client))
+        self.assertIs(status(), connection.status.return_value)
+        self.assertTrue(now())
+        self.assertIs(second, push.return_value)
 
 
 if __name__ == "__main__":

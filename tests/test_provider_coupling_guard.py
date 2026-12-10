@@ -535,14 +535,14 @@ class OwnerReadGuardTests(unittest.TestCase):
                     'prose = "Garmin Connect Radaktivitäten"\n'
                     'also = "Intervals.icu"\n'
                 ),
-                "public/analysis.js": 'const s = "Garmin Connect";\n',
+                "public/energy.js": 'const s = "Garmin Connect";\n',
             }
         )
         self.assertEqual(
             [
                 ("source_label", "backend/coach/consumer.py", "Garmin Connect", 1),
                 ("source_label", "backend/coach/consumer.py", "Intervals.icu", 1),
-                ("source_label", "public/analysis.js", "Garmin Connect", 1),
+                ("source_label", "public/energy.js", "Garmin Connect", 1),
             ],
             entries,
         )
@@ -565,8 +565,8 @@ class OwnerReadGuardTests(unittest.TestCase):
             {
                 "backend/sync/garmin_snapshot_writer.py": 'KEY = "garmin_snapshot"\n',
                 "backend/performance/consumer.py": 'KEY = "garmin_snapshot"\n',
-                "public/performance-view.js": "const s = 'Intervals.icu';\n",
-                "public/analysis.js": "const s = 'x';\n",
+                "public/body-charts.js": "const s = 'Intervals.icu';\n",
+                "public/energy.js": "const s = 'x';\n",
             },
             scan_owner_reads,
         )
@@ -576,7 +576,7 @@ class OwnerReadGuardTests(unittest.TestCase):
         self.assertEqual(
             [
                 ("snapshot_key", "backend/performance/consumer.py"),
-                ("source_label", "public/performance-view.js"),
+                ("source_label", "public/body-charts.js"),
             ],
             [
                 (entry.rule, entry.path)

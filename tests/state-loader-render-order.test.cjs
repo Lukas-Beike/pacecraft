@@ -6,12 +6,7 @@ const { loadPublicScript } = require("./frontend-harness.cjs");
 function loader(route) {
   const state = { data: null, route, sessionGeneration: 0, replaceDataOnLoad: false };
   const reloads = [];
-  const stubs = [
-    "renderAppVersion", "renderCoachOverview", "renderQuickMessageTemplates",
-    "renderStatus", "renderMessages", "renderPlanned", "renderLibrary", "renderPlans", "renderProfile", "renderCompetitions", "renderGarmin",
-    "renderAdaptivePlanning", "renderExternalCalendar", "renderPerformance", "renderModel", "renderThinkingLevel",
-    "renderServiceTier", "renderDiagnosticCapture", "renderSettings", "updateChatControls",
-  ];
+  const stubs = ["renderAppVersion", "renderStatus", "renderProfile", "renderGarmin", "renderBodyAnalysis", "renderDiagnosticCapture", "renderSettings"];
   const context = loadPublicScript("state-loader.js", {
     ...Object.fromEntries(stubs.map((name) => [name, () => {}])),
     state,

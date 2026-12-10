@@ -80,7 +80,7 @@ class NutritionHistoryTests(NutritionHistoryCase):
             ChangeHistoryService(
                 self.manager, unused, record_services={"nutrition_entry": self.diary}
             ),
-            *(unused,) * 6,
+            unused,
             record_services={"nutrition_entry": self.diary},
             profile_mutation_coordinator=threading.RLock(),
         )
@@ -217,7 +217,7 @@ class NutritionTemplateHistoryTests(NutritionHistoryCase):
         undo = HistoryUndoService(
             self.manager,
             ChangeHistoryService(self.manager, unused, record_services=services),
-            *(unused,) * 6,
+            unused,
             record_services=services,
             profile_mutation_coordinator=threading.RLock(),
         )

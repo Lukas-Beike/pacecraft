@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from support import temp_database
 
-from backend.canonical.vocabulary import ProviderId, SourceKind
+from backend.canonical.vocabulary import ProviderId
 from backend.db import migrations, repositories, schema_history
 from backend.db.bootstrap import initialize_application_database
 from backend.db.migrations import OlderSchemaError, migrate_schema
@@ -44,11 +44,11 @@ from backend.db.schema_history import (
     SHAPE_SCHEMA_V32,
     SHAPE_SCHEMA_V33,
     SHAPE_SCHEMA_V34,
+    SHAPE_SCHEMA_V35,
     released_shape,
     signature_digest,
 )
 from backend.errors import SchemaRefusedError
-from backend.sync.canonical_table_reader import CanonicalTableReader
 from backend.sync.state import settle_interrupted_sync_state
 
 INTERVALS = ProviderId.INTERVALS.value
@@ -782,6 +782,473 @@ def assert_coach_conversations_retired(case, db, before: dict) -> None:
     )
 
 
+def is_released_v35(db) -> bool:
+    return released_shape(database_schema_signature(db)) == SHAPE_SCHEMA_V35
+
+
+def upgrade_to_v35(case, db) -> None:
+    """Run the released chain only up to schema v35, as release 2.3.0 did.
+
+    The tests of the steps before v36 check their rows in tables v36 drops.
+    """
+    with (
+        mock.patch.dict(
+            migrations.UPGRADE_STEPS,
+            {SHAPE_SCHEMA_V34: (SHAPE_CURRENT, migrations._retire_coach_conversations)},
+        ),
+        mock.patch.object(migrations, "CURRENT_SCHEMA_VERSION", 35),
+        mock.patch.object(migrations, "database_schema_is_current", is_released_v35),
+    ):
+        migrate_schema(db)
+    db.commit()
+    case.assertTrue(is_released_v35(db))
+    case.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 35)
+
+
+# Schema v36 (#4866, athlete 2026-12-09): the training tables go, named here
+# as the issue's plan names them; every other table stays.
+V36_DROPPED_TABLES = (
+    "workout_library", "planned_units", "planning_state", "training_plans",
+    "plan_adjustments", "competitions", "competition_sync_tombstones",
+    "public_event_sources", "public_event_candidates", "external_calendar_events",
+    "external_calendar_decisions", "athlete_checkins", "activity_feedback",
+    "activity_detail_sets", "activity_stream_channels", "activity_laps",
+    "activity_zone_times", "activity_strength_sets", "activity_detail_analysis",
+    "session_curves", "zone_configurations", "power_curve_points",
+    "power_curve_fetches", "gear_items", "gear_activity_links",
+    "coach_plan_artifacts", "activity_sessions", "activity_records",
+    "sleep_periods", "categorical_observations",
+)  # fmt: skip
+V36_TABLES = (
+    "change_history", "coach_commands", "garmin_activities", "kv",
+    "nutrition_logs", "nutrition_products", "nutrition_sync_dates",
+    "nutrition_templates", "observations", "provider_records",
+    "provider_refresh_history", "provider_sync_cursors", "remote_links",
+    "sessions", "snapshots", "sync_job_items", "sync_jobs",
+)  # fmt: skip
+# Kept tables whose rows v36 does not touch (coach_commands is rebuilt with
+# every row and value).
+V36_UNCHANGED_TABLES = (
+    "change_history", "coach_commands", "nutrition_products",
+    "nutrition_sync_dates", "nutrition_templates", "provider_refresh_history",
+    "provider_sync_cursors", "sessions", "snapshots", "sync_job_items", "sync_jobs",
+)  # fmt: skip
+# Key/value state that stays next to the deleted keys: no prefix match.
+V36_KEPT_KV = {
+    "garmin_full_resync_running": "0",
+    "sync_garmin_last_success_at": STAMP,
+    "garmin_sync_days": "30",
+    "garmin_capability_body_push": '{"ok":true}',
+    "garmin_capability_daily_stats": '{"ok":true}',
+    "garmin_capability_wellness_backfill_weight": '{"ok":true}',
+    "wahoo_weight_push": '{"state":"synced"}',
+    "equipment_overview": "behalten",
+    "metric_export_baseline:garmin:x": "behalten",
+    "nutrition_day_note": "behalten",
+}
+# Pauses of the retired Garmin sources, deleted by their prefix.
+V36_RETIRED_CAPABILITY_KEYS = (
+    "garmin_capability_sleep",
+    "garmin_capability_body_battery",
+    "garmin_capability_wellness_backfill_hrv",
+)
+# The Garmin state blob before and after v36: the bookkeeping of the retired
+# reads goes, the rest keeps its value.
+V36_GARMIN_STATE = {
+    "errors": [],
+    "morning_body_battery": {"status": "ready"},
+    "provider_sync": {
+        "pagination": {"daily_stats": {"complete": True}},
+        "daily_metrics_on": "2026-10-16",
+        "weight_window": {"start": "2026-10-01", "end": "2026-10-16"},
+        "sdk_read_on": "2026-10-16",
+        "daily_metrics_retry": "2026-10-16T08:00:00+00:00",
+        "daily_families": {"hrv": True},
+        "device_synced_at": STAMP,
+        "weight_refetch": {"state": "finished"},
+    },
+    # The activities' coverage goes with their table: the first refresh reads
+    # the initial window, not a seven-day catch-up.
+    "source_freshness": {
+        "activities": {"synced_start": "2026-07-19", "synced_end": "2026-10-16"},
+        "daily_stats": {"synced_start": "2026-07-19", "synced_end": "2026-10-16"},
+    },
+}
+V36_KEPT_GARMIN_STATE = (
+    '{"errors":[],"provider_sync":{"daily_metrics_on":"2026-10-16",'
+    '"pagination":{"daily_stats":{"complete":true}},'
+    '"weight_window":{"end":"2026-10-16","start":"2026-10-01"}},'
+    '"source_freshness":{"daily_stats":{"synced_end":"2026-10-16",'
+    '"synced_start":"2026-07-19"}}}'
+)
+# MCP undo copies: one naming only kept tables stays, as does one that cannot
+# be read; those naming a retired table (``mcp_snapshot``) go.
+V36_KEPT_MCP_SNAPSHOTS = {
+    "mcp_snapshot:mcp:c1:turn-3": (
+        '{"calls":[{"rows":{"nutrition_logs":{"m1":{"after":"'
+        + "f" * 64
+        + '","before":null}}}}]}'
+    ),
+    "mcp_snapshot:mcp:c1:turn-4": "not-json",
+}
+V36_PROFILE = {
+    "name": "Läuferin",
+    "goals": "Gewicht halten",
+    "sports": "Cycling",
+    "training_background": "10 Jahre",
+    "typical_weekly_volume": "8 h",
+    "availability": "Mo-Fr",
+    "constraints": "",
+    "equipment": "Rad",
+    "training_preferences": "",
+    "training_preferences_running": "",
+    "training_preferences_cycling": "",
+    "training_preferences_swimming": "",
+    "training_preferences_strength": "",
+    "training_preferences_mobility": "",
+    "training_model": "pyramidal",
+    "performance_notes": "",
+    "weight_kg": "70",
+    "body_fat_pct": "15",
+    "height_cm": "175",
+    "sex": "female",
+    "birth_year": "1990",
+    "coaching_style": "direkt",
+    "timezone": "Europe/Berlin",
+    "weather_location": "Berlin",
+    "sleep_target_hours": "8",
+    "planned_bedtime": "22:30",
+    "fueling_tolerance": "60 g/h",
+    "energy_goal": "hold",
+    "energy_goal_kcal": "",
+    "learned_everyday_checked": "",
+    "first_threshold_hr": "145",
+    "first_threshold_origin": "measured",
+    "first_threshold_pct": "80",
+    "preferred_source_thresholds": "",
+    "preferred_source_body": "garmin",
+    "preferred_source_hrv": "",
+    "preferred_source_resting_hr": "",
+    "preferred_source_sleep": "",
+}
+# The stored profile after v36, as the profile save writes it.
+V36_KEPT_PROFILE = (
+    '{"name": "Läuferin", "goals": "Gewicht halten", "weight_kg": "70", '
+    '"body_fat_pct": "15", "height_cm": "175", "sex": "female", '
+    '"birth_year": "1990", "coaching_style": "direkt", "timezone": "Europe/Berlin", '
+    '"sleep_target_hours": "8", "energy_goal": "hold", "energy_goal_kcal": "", '
+    '"learned_everyday_checked": "", "preferred_source_body": "garmin"}'
+)
+V36_PROVIDER_RECORDS = (
+    # provider, kind, id, kept
+    ("garmin", "health", "daily_stats/2026-10-16", True),
+    ("garmin", "health", "weight/2026-10-16", True),
+    ("garmin", "health", "weigh_ins", True),
+    ("garmin", "health", "sleep/2026-10-16", False),
+    ("garmin", "health", "hrv/2026-10-16", False),
+    ("garmin", "health", "heart_rate_zones/2026-10-16", False),
+    ("garmin", "health", "gear", False),
+    ("garmin", "activity", "g1", False),
+    ("garmin", "activity_sdk_parts", "g1", False),
+    ("garmin", "activity_workouts", "g1", False),
+    ("wahoo", "activity", "w1", False),
+    ("wahoo", "power_zones", "w1", False),
+    ("wahoo", "user", "u1", False),
+    ("intervals", "activity", "i1", False),
+)
+V36_REMOTE_LINKS = (
+    ("body_composition", "2026-10-16", "garmin", True),
+    ("body_composition", "2026-10-16", "wahoo", True),
+    ("library_workout", "lib-1", "intervals", False),
+    ("planned_unit", "unit-1", "garmin", False),
+    ("competition", "race-1", "intervals", False),
+    ("observation", "1", "intervals", False),
+    ("nutrition_entry", "meal-1", "garmin", False),
+    ("lifestyle_illness", "2026-10-16", "garmin", False),
+    ("sleep_schedule", "sleep", "garmin", False),
+)
+V36_OBSERVATIONS = (
+    ("weight", "kg", True),
+    ("body_fat", "%", True),
+    ("skinfold_chest", "mm", True),
+    ("steps", "count", True),
+    ("daily_energy_total", "kcal", True),
+    ("stress", "score", True),
+    ("hydration_intake", "ml", True),
+    ("daytime_spo2", "%", True),
+    ("hrv_rmssd", "ms", False),
+    ("sleep_duration", "s", False),
+    ("resting_hr", "bpm", False),
+    ("body_battery", "score", False),
+    ("ftp", "W", False),
+    ("threshold_hr", "bpm", False),
+    ("first_threshold_hr", "bpm", False),
+    ("vo2max", "ml/kg/min", False),
+    ("session_load", "load", False),
+    ("acute_load", "load", False),
+    ("race_prediction_10k", "s", False),
+    ("activity_weather_temperature", "C", False),
+)
+
+
+def add_v35_training_rows(db) -> None:
+    """A row in every table v36 drops that has none yet, and a receipt that
+    references a plan draft."""
+    for kind, column in (
+        ("heart_rate_zones", "zone_boundary_source"),
+        ("strength_sets", "set_source"),
+    ):
+        db.execute(
+            "INSERT INTO activity_detail_sets(provider, provider_activity_id, "
+            f"detail_kind, mapper_version, origin, source_kind, recorded_by, {column}, "
+            "content_sha256, fetched_at, created_at, updated_at) VALUES ('garmin', "
+            "'g1', ?, 9, 'fetch', 'provider_reported', 'garmin', 'device', ?, ?, ?, ?)",
+            (kind, "c" * 64, STAMP, STAMP, STAMP),
+        )
+    rows = {
+        "activity_stream_channels(provider, provider_activity_id, channel, "
+        "point_count, valid_count, data)": ("garmin", "g1", "heart_rate", 1, 1, b"\x00"),
+        "activity_zone_times(provider, provider_activity_id, detail_kind, "
+        "zone_index, seconds)": ("garmin", "g1", "heart_rate_zones", 4, 600.0),
+        "activity_strength_sets(provider, provider_activity_id, set_index, "
+        "set_type)": ("garmin", "g1", 0, "active"),
+        "activity_detail_analysis(activity_id, analysis_version, input_sha256, "
+        "payload, computed_at, created_at, updated_at)": (
+            "act_1", 1, "d" * 64, "{}", STAMP, STAMP, STAMP),
+        "workout_library(id, local_id, payload, updated_at)": (
+            "lib-1", "lib-1", '{"name":"Schwelle"}', STAMP),
+        "planned_units(id, local_id, payload, created_at, updated_at)": (
+            "unit-1", "unit-1", '{"date":"2026-10-20"}', STAMP, STAMP),
+        "planning_state(id, revision, updated_at)": (1, 3, STAMP),
+        "training_plans(id, name, goal, start_date, end_date, status, created_at, "
+        "updated_at)": ("plan-1", "Basis", "Marathon", "2026-10-01", "2026-12-01",
+                        "active", STAMP, STAMP),
+        "plan_adjustments(id, payload, status, created_at)": (
+            "adj-1", "{}", "preview", STAMP),
+        "competition_sync_tombstones(id, intervals_event_id, created_at)": (
+            "tomb-1", "99", STAMP),
+        "public_event_sources(id, name, url, created_at, updated_at)": (
+            "src-1", "Laufkalender", "https://events.example.test/a.ics", STAMP, STAMP),
+        "public_event_candidates(id, source_id, uid, name, event_date, sport, "
+        "created_at, updated_at)": ("cand-1", "src-1", "uid-1", "Stadtlauf",
+                                    "2026-11-28", "run", STAMP, STAMP),
+        "athlete_checkins(checkin_date, illness, created_at, updated_at)": (
+            "2026-10-16", "Erkältung", STAMP, STAMP),
+        "zone_configurations(config_key, metric, source_kind, recorded_by, "
+        "created_at, updated_at)": ("garmin:hr", "heart_rate", "provider_reported",
+                                    "garmin", STAMP, STAMP),
+        "power_curve_points(provider, duration_s, watts, observed_on, source_kind, "
+        "recorded_by, source_record_id, mapper_version, created_at, updated_at)": (
+            "intervals", 60, 400.0, "2026-10-16", "provider_reported", "intervals",
+            "curve", 1, STAMP, STAMP),
+        "power_curve_fetches(provider, source_record_id, fetch_status, source_kind, "
+        "recorded_by, mapper_version, created_at, updated_at)": (
+            "intervals", "curve", "ok", "provider_reported", "intervals", 1, STAMP,
+            STAMP),
+        "gear_items(provider, gear_id, source_kind, recorded_by, source_record_id, "
+        "mapper_version, created_at, updated_at)": (
+            "garmin", "shoe", "provider_reported", "garmin", "gear", 1, STAMP, STAMP),
+        "gear_activity_links(provider, gear_id, provider_activity_id, source_kind, "
+        "recorded_by, source_record_id, mapper_version, created_at, updated_at)": (
+            "garmin", "shoe", "g1", "provider_reported", "garmin", "gear", 1, STAMP,
+            STAMP),
+        "sleep_periods(provider, started_at, ended_at, wake_date, kind, source_kind, "
+        "recorded_by, source_record_id, mapper_version, created_at, updated_at)": (
+            "garmin", STAMP, STAMP, "2026-10-16", "night", "provider_reported",
+            "garmin", "sleep", 1, STAMP, STAMP),
+        "categorical_observations(natural_key, domain, code, provider, observed_on, "
+        "source_kind, recorded_by, source_record_id, mapper_version, created_at, "
+        "updated_at)": ("status-1", "training_status", "productive", "garmin",
+                        "2026-10-16", "provider_reported", "garmin", "status", 1,
+                        STAMP, STAMP),
+    }  # fmt: skip
+    for target, values in rows.items():
+        marks = ", ".join("?" for _ in values)
+        db.execute(f"INSERT INTO {target} VALUES ({marks})", values)
+    db.execute(
+        "INSERT INTO coach_commands(id, client_turn_id, conversation_id, intent, "
+        "target_system, artifact_id, status, receipt, created_at, updated_at) "
+        "VALUES ('cmd-plan', 'mcp:c1:turn-2', 'mcp:c1', '{}', 'local', "
+        "'draft-mcp', 'completed', '{}', ?, ?)",
+        (STAMP, STAMP),
+    )
+
+
+def add_v35_retired_state(db) -> None:
+    """Rows, links, key/value state and profile fields v36 deletes, next to
+    the kept ones."""
+    db.executemany(
+        "INSERT INTO kv(key, value, updated_at) VALUES (?, '\"x\"', ?)",
+        [
+            *((key, STAMP) for key in migrations._V36_RETIRED_KV_KEYS),
+            *((f"{prefix}1", STAMP) for prefix in migrations._V36_RETIRED_KV_PREFIXES),
+        ],
+    )
+    db.executemany(
+        "INSERT INTO kv(key, value, updated_at) VALUES (?, ?, ?)",
+        [
+            *((key, value, STAMP) for key, value in V36_KEPT_KV.items()),
+            *((key, value, STAMP) for key, value in V36_KEPT_MCP_SNAPSHOTS.items()),
+            *((key, '{"ok":true}', STAMP) for key in V36_RETIRED_CAPABILITY_KEYS),
+            ("garmin_state", json.dumps(V36_GARMIN_STATE), STAMP),
+        ],
+    )
+    db.execute(
+        "UPDATE kv SET value = ? WHERE key = 'profile'",
+        (json.dumps(V36_PROFILE, ensure_ascii=False),),
+    )
+    # The retired calendar feed's private address, stored next to the keys.
+    credentials = json.loads(
+        db.execute(
+            "SELECT value FROM kv WHERE key = 'provider_credentials'"
+        ).fetchone()[0]
+    )
+    credentials["calendar_ical_url"] = "https://calendar.example.test/private.ics"
+    db.execute(
+        "UPDATE kv SET value = ? WHERE key = 'provider_credentials'",
+        (json.dumps(credentials, separators=(",", ":"), sort_keys=True),),
+    )
+    db.executemany(
+        "INSERT INTO provider_records(provider, record_kind, source_record_id, "
+        "payload, payload_hash, fetched_at, created_at, updated_at) "
+        "VALUES (?, ?, ?, '{}', ?, ?, ?, ?)",
+        [
+            (provider, kind, source, "e" * 64, STAMP, STAMP, STAMP)
+            for provider, kind, source, _kept in V36_PROVIDER_RECORDS
+        ],
+    )
+    db.executemany(
+        "INSERT INTO remote_links(entity_kind, local_id, provider, remote_id, "
+        "sync_state) VALUES (?, ?, ?, ?, 'synced')",
+        [
+            (kind, local, provider, f"r-{index}")
+            for index, (kind, local, provider, _kept) in enumerate(V36_REMOTE_LINKS)
+        ],
+    )
+    db.executemany(
+        "INSERT INTO observations(natural_key, metric, value, unit, source_kind, "
+        "recorded_by, provider, observed_on, mapper_version, created_at, updated_at) "
+        "VALUES (?, ?, 1, ?, 'provider_reported', 'garmin', 'garmin', '2026-10-16', "
+        "1, ?, ?)",
+        [
+            (f"obs-{metric}", metric, unit, STAMP, STAMP)
+            for metric, unit, _kept in V36_OBSERVATIONS
+        ],
+    )
+
+
+# Schema v35, since release 2.3.0, has no fixture of its own either: v34 after
+# its Coach conversation step, with a row in every table v36 drops and the
+# state v36 deletes beside the state it keeps.
+def populated_v35_database(db) -> None:
+    populated_v34_database(db)
+    migrations._retire_coach_conversations(db)
+    db.execute("PRAGMA user_version = 35")
+    add_v35_training_rows(db)
+    add_v35_retired_state(db)
+    db.commit()
+
+
+def assert_training_retired(case, db, before: dict) -> None:
+    """After v36: the training tables and state are gone, everything else stays.
+
+    ``before`` holds the v35 rows of every table (``table_rows``).
+    """
+
+    def rows(sql: str) -> list[tuple]:
+        return [
+            tuple(row.values() if isinstance(row, dict) else row)
+            for row in db.execute(sql)
+        ]
+
+    case.assertEqual(
+        sorted(
+            row[0]
+            for row in rows(
+                "SELECT name FROM sqlite_master WHERE type = 'table' "
+                "AND name NOT LIKE 'sqlite_%'"
+            )
+        ),
+        list(V36_TABLES),
+    )
+    for table in V36_UNCHANGED_TABLES:
+        case.assertEqual(
+            sorted(rows(f"SELECT * FROM {table}")), sorted(before[table]), table
+        )
+    kv = dict(rows("SELECT key, value FROM kv"))
+    for key in ("weather_cache", "wahoo_full_resync_running", "gps_tracks_enabled",
+                "garmin_nutrition_push_counts", "sync_calendar_last_success_at",
+                "checkin_tags:1", "race_caffeine:1", "competition_tombstone:1"):  # fmt: skip
+        case.assertNotIn(key, kv)
+    case.assertEqual(kv["profile"], V36_KEPT_PROFILE)
+    case.assertEqual(kv["garmin_state"], V36_KEPT_GARMIN_STATE)
+    # The calendar feed's address is gone, the other credentials stay.
+    case.assertEqual(
+        kv["provider_credentials"],
+        '{"garmin_email":"athlete@example.test","intervals_api_key":"fake-intervals",'
+        '"wahoo_client_id":"fake-wahoo"}',
+    )
+    for key in V36_RETIRED_CAPABILITY_KEYS:
+        case.assertNotIn(key, kv)
+
+    # The undo copies of plan drafts and planned units go; the others stay.
+    retired_snapshots = {"mcp_snapshot:mcp:c1:turn-1", "mcp_snapshot:mcp:c1:turn-2"}
+    case.assertTrue(retired_snapshots <= {row[0] for row in before["kv"]})
+    case.assertFalse(retired_snapshots & set(kv))
+    for key, value in V36_KEPT_MCP_SNAPSHOTS.items():
+        case.assertEqual(kv[key], value)
+
+    def retired(key: str) -> bool:
+        return key in {
+            "profile",
+            "garmin_state",
+            "provider_credentials",
+            *migrations._V36_RETIRED_KV_KEYS,
+            *V36_RETIRED_CAPABILITY_KEYS,
+            *retired_snapshots,
+        } or key.startswith(migrations._V36_RETIRED_KV_PREFIXES)
+
+    case.assertEqual(
+        {
+            key: value
+            for key, value in kv.items()
+            if key not in ("profile", "garmin_state", "provider_credentials")
+        },
+        {row[0]: row[1] for row in before["kv"] if not retired(row[0])},
+    )
+    # The v34 Coach plan constraint (a neighbour v35 kept) goes by its prefix.
+    case.assertNotIn("coach_plan_constraints:x", kv)
+    for key, value in V36_KEPT_KV.items():
+        case.assertEqual(kv[key], value)
+    case.assertEqual(
+        rows("SELECT provider, record_kind, source_record_id FROM provider_records "
+             "ORDER BY id"),
+        [row[:3] for row in V36_PROVIDER_RECORDS if row[3]],
+    )  # fmt: skip
+    case.assertEqual(
+        rows("SELECT entity_kind, local_id, provider FROM remote_links "
+             "ORDER BY entity_kind, provider"),
+        [row[:3] for row in V36_REMOTE_LINKS if row[3]],
+    )  # fmt: skip
+    kept_metrics = {metric for metric, _unit, kept in V36_OBSERVATIONS if kept}
+    case.assertEqual(
+        {row[0] for row in rows("SELECT metric FROM observations")}, kept_metrics
+    )
+    # Every diary entry keeps every value but its session link.
+    names = [row[1] for row in rows("PRAGMA table_info(nutrition_logs)")]
+    position = names.index("session_id")
+    case.assertEqual(
+        sorted(rows("SELECT * FROM nutrition_logs")),
+        sorted(
+            (*row[:position], None, *row[position + 1 :])
+            for row in before["nutrition_logs"]
+        ),
+    )
+    case.assertEqual(rows("SELECT COUNT(*) FROM garmin_activities"), [(0,)])
+    case.assertEqual(rows("PRAGMA foreign_key_check"), [])
+    case.assertEqual(rows("PRAGMA integrity_check"), [("ok",)])
+
+
 def assert_step_failure_leaves_unchanged(case, populate, version, prefixes) -> None:
     """A step failing after each of ``prefixes``, or at the final validation,
     leaves the populated ``version`` database unchanged; a retry then upgrades it."""
@@ -908,15 +1375,9 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
         )
         self.assertTrue(database_schema_is_current(db))
-        # The baseline's chat message goes with its table (#4404).
-        self.assertFalse(set(RETIRED_TABLES) & set(self.user_tables(db, retired=True)))
-        assert_device_workout_columns_empty(self, db)
-        # The canonical reader serves the upgraded activity (#3927).
-        (activity,) = CanonicalTableReader().activities(db)
-        self.assertEqual(
-            (activity.activity_id, activity.provenance.source_kind),
-            ("g1", SourceKind.PROVIDER_REPORTED),
-        )
+        # The baseline's chat message goes with its table (#4404), its session,
+        # streams and laps with the training tables (#4866).
+        self.assertEqual(self.user_tables(db, retired=True), list(V36_TABLES))
         # Every diary row of the baseline, value for value, without volume or
         # session (#3234).
         self.assertEqual(
@@ -1256,6 +1717,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             populated_v32_database,
             populated_v33_database,
             populated_v34_database,
+            populated_v35_database,
         ):
             with (
                 self.subTest(populate=populate.__name__),
@@ -1297,12 +1759,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         tables = self.user_tables(db)
         columns = self.table_columns(db, tables)
         before = self.table_rows(db, tables, columns)
-        migrate_schema(db)
-        db.commit()
-        self.assertTrue(database_schema_is_current(db))
-        self.assertEqual(
-            db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
-        )
+        upgrade_to_v35(self, db)
         self.assertEqual(self.table_rows(db, tables, columns), before)
         assert_device_workout_columns_empty(self, db)
         self.assertEqual(
@@ -1473,12 +1930,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             for table in tables
         }
         before = self.table_rows(db, tables, columns)
-        migrate_schema(db)
-        db.commit()
-        self.assertTrue(database_schema_is_current(db))
-        self.assertEqual(
-            db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
-        )
+        upgrade_to_v35(self, db)
         self.assertEqual(self.user_tables(db), sorted([*tables, "session_curves"]))
         self.assertEqual(self.table_rows(db, tables, columns), before)
         self.assertEqual(
@@ -1515,12 +1967,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         tables = self.user_tables(db)
         columns = self.table_columns(db, tables)
         before = self.table_rows(db, tables, columns)
-        migrate_schema(db)
-        db.commit()
-        self.assertTrue(database_schema_is_current(db))
-        self.assertEqual(
-            db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
-        )
+        upgrade_to_v35(self, db)
         self.assertEqual(self.user_tables(db), tables)
         self.assertEqual(self.table_rows(db, tables, columns), before)
         assert_device_workout_columns_empty(self, db)
@@ -1582,12 +2029,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         tables = self.user_tables(db)
         columns = self.table_columns(db, tables)
         before = self.table_rows(db, tables, columns)
-        migrate_schema(db)
-        db.commit()
-        self.assertTrue(database_schema_is_current(db))
-        self.assertEqual(
-            db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
-        )
+        upgrade_to_v35(self, db)
         self.assertEqual(self.user_tables(db), tables)
         self.assertEqual(self.table_rows(db, tables, columns), before)
         self.assertEqual(
@@ -1692,12 +2134,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             row[0]
             for row in db.execute("SELECT id FROM nutrition_products ORDER BY id")
         ]
-        migrate_schema(db)
-        db.commit()
-        self.assertTrue(database_schema_is_current(db))
-        self.assertEqual(
-            db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
-        )
+        upgrade_to_v35(self, db)
         self.assertEqual(self.user_tables(db), tables)
         self.assertEqual(self.table_rows(db, tables, columns), before)
         self.assertEqual(
@@ -1758,12 +2195,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         tables = self.user_tables(db)
         columns = self.table_columns(db, tables)
         before = self.table_rows(db, tables, columns)
-        migrate_schema(db)
-        db.commit()
-        self.assertTrue(database_schema_is_current(db))
-        self.assertEqual(
-            db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
-        )
+        upgrade_to_v35(self, db)
         self.assertEqual(self.user_tables(db), tables)
         self.assertEqual(self.table_rows(db, tables, columns), before)
         self.assertEqual(
@@ -1808,12 +2240,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         self.assertLessEqual(set(RETIRED_TABLES), set(tables))
         columns = self.table_columns(db, tables)
         before = self.table_rows(db, tables, columns)
-        migrate_schema(db)
-        db.commit()
-        self.assertTrue(database_schema_is_current(db))
-        self.assertEqual(
-            db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
-        )
+        upgrade_to_v35(self, db)
         assert_coach_conversations_retired(self, db, before)
         rewritten = {*RETIRED_TABLES, "kv", "coach_commands", "coach_plan_artifacts"}
         kept = [table for table in tables if table not in rewritten]
@@ -1832,9 +2259,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         add_coach_conversation_rows(db)
         db.commit()
         before = self.table_rows(db, ["kv", "coach_commands", "coach_plan_artifacts"])
-        migrate_schema(db)
-        db.commit()
-        self.assertTrue(database_schema_is_current(db))
+        upgrade_to_v35(self, db)
         assert_coach_conversations_retired(self, db, before)
 
     def test_coach_conversation_step_failing_at_any_point_leaves_v34_unchanged(self):
@@ -1854,6 +2279,118 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             ),
         )
 
+    def test_frozen_v35_shape_is_v34_after_its_coach_conversation_step(self):
+        db = self.connect()
+        populated_v35_database(db)
+        self.assertEqual(
+            released_shape(database_schema_signature(db)), SHAPE_SCHEMA_V35
+        )
+
+    def test_populated_v35_training_goes_and_every_kept_row_stays(self):
+        # #4866, athlete 2026-12-09: the training tables, their links, raw
+        # records, metrics, key/value state and profile fields go; every other
+        # row keeps every value. A restore runs with foreign keys on.
+        db = self.connect()
+        populated_v35_database(db)
+        tables = self.user_tables(db, retired=True)
+        self.assertEqual(
+            sorted(tables),
+            sorted({*V36_TABLES, *V36_DROPPED_TABLES} - {"garmin_activities"}),
+        )
+        before = self.table_rows(db, tables)
+        db.execute("PRAGMA foreign_keys = ON")
+        migrate_schema(db)
+        db.commit()
+        self.assertTrue(database_schema_is_current(db))
+        self.assertEqual(
+            db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
+        )
+        assert_training_retired(self, db, before)
+        # The receipt keeps the id of its retired plan draft.
+        self.assertEqual(
+            db.execute(
+                "SELECT artifact_id FROM coach_commands WHERE id = 'cmd-plan'"
+            ).fetchone()[0],
+            "draft-mcp",
+        )
+
+    def test_garmin_activity_feed_table_takes_one_summary_per_activity(self):
+        db = self.connect()
+        populated_v35_database(db)
+        migrate_schema(db)
+        insert = (
+            "INSERT INTO garmin_activities(garmin_activity_id, started_at, "
+            "started_at_local, local_date, sport, moving_duration_s, high_zone_s, "
+            "fetched_at) VALUES (?, ?, '2026-10-16T09:00:00', ?, ?, 3600, 600, ?)"
+        )
+        db.execute(insert, ("1001", STAMP, "2026-10-16", "running", STAMP))
+        for row in (
+            ("1001", STAMP, "2026-10-16", "cycling", STAMP),
+            ("", STAMP, "2026-10-16", "running", STAMP),
+            ("1002", None, "2026-10-16", "running", STAMP),
+            ("1003", STAMP, None, "running", STAMP),
+            ("1004", STAMP, "2026-10-16", "", STAMP),
+            ("1005", STAMP, "2026-10-16", "running", None),
+        ):
+            with self.subTest(row=row), self.assertRaises(sqlite3.IntegrityError):
+                db.execute(insert, row)
+        self.assertIn(
+            "idx_garmin_activities_local_date",
+            {row[0] for row in db.execute("SELECT name FROM sqlite_master")},
+        )
+
+    def test_training_step_failing_at_any_point_leaves_v35_unchanged(self):
+        # After every statement of the step, and at the final validation.
+        assert_step_failure_leaves_unchanged(
+            self,
+            populated_v35_database,
+            35,
+            (
+                "ALTER TABLE coach_commands RENAME",
+                "CREATE TABLE coach_commands",
+                "INSERT INTO coach_commands(",
+                "DROP TABLE coach_commands_v35",
+                *(f"DROP TABLE {table}" for table in migrations._V36_RETIRED_TABLES),
+                "CREATE TABLE garmin_activities",
+                "CREATE INDEX idx_garmin_activities_local_date",
+                "DELETE FROM kv WHERE key = ?",
+                "DELETE FROM kv WHERE substr(key",
+                "DELETE FROM kv WHERE substr(key, 1, ?) = ? AND",
+                "DELETE FROM provider_records",
+                "DELETE FROM remote_links",
+                "DELETE FROM observations",
+                "UPDATE nutrition_logs",
+                "UPDATE kv SET value = ? WHERE key = 'provider_credentials'",
+                "UPDATE kv SET value = ? WHERE key = 'garmin_state'",
+                "UPDATE kv SET value = ? WHERE key = 'profile'",
+            ),
+        )
+
+    def test_retired_table_order_drops_children_first_and_names_the_plan(self):
+        self.assertEqual(
+            sorted(migrations._V36_RETIRED_TABLES), sorted(V36_DROPPED_TABLES)
+        )
+        db = self.connect()
+        populated_v35_database(db)
+        order = migrations._V36_RETIRED_TABLES
+        for table in order:
+            for reference in db.execute(f"PRAGMA foreign_key_list({table})"):
+                if reference[2] != table:
+                    with self.subTest(table=table, references=reference[2]):
+                        self.assertLess(order.index(table), order.index(reference[2]))
+
+    def test_populated_baseline_reaches_v36_with_foreign_keys_on(self):
+        # A restored baseline backup is upgraded with foreign keys on: its
+        # session, detail sets and laps go in an order every check accepts.
+        db = self.connect()
+        populated_baseline_database(db)
+        db.execute("PRAGMA foreign_keys = ON")
+        migrate_schema(db)
+        db.commit()
+        self.assertTrue(database_schema_is_current(db))
+        self.assertEqual(self.user_tables(db, retired=True), list(V36_TABLES))
+        self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_populated_v28_database_gains_an_empty_location_with_every_row(self):
         db = self.connect()
         populated_v28_database(db)
@@ -1863,12 +2400,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             for table in tables
         }
         before = self.table_rows(db, tables, columns)
-        migrate_schema(db)
-        db.commit()
-        self.assertTrue(database_schema_is_current(db))
-        self.assertEqual(
-            db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
-        )
+        upgrade_to_v35(self, db)
         self.assertEqual(self.user_tables(db), sorted([*tables, "session_curves"]))
         self.assertEqual(self.table_rows(db, tables, columns), before)
         assert_device_workout_columns_empty(self, db)
@@ -1939,6 +2471,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             populated_v32_database,
             populated_v33_database,
             populated_v34_database,
+            populated_v35_database,
         ):
             with self.subTest(populate=populate.__name__):
                 self.assert_encrypted_upgrade(populate)
@@ -1965,25 +2498,29 @@ class DatabaseSchemaGateTests(unittest.TestCase):
                 "password": password,
                 "configure": configure_cipher,
             }
-            # The v35 step rewrites these tables of a v34 database (#4404).
+            # The v35 step rewrites the receipts of a v34 database (#4404); the
+            # v36 step drops the training tables and deletes their state (#4866).
             rewritten = (
-                {"kv", "coach_commands", "coach_plan_artifacts"}
-                if populate is populated_v34_database
-                else set()
+                {"coach_commands"} if populate is populated_v34_database else set()
             )
-            kept = [table for table in tables if table not in rewritten]
+            kept = [
+                table
+                for table in tables
+                if table in V36_UNCHANGED_TABLES and table not in rewritten
+            ]
             for _start in range(2):
                 manager = temp_database(self, path=path, **options)
                 try:
                     with manager.unit_of_work() as db:
                         migrate_schema(db)
                         self.assertTrue(database_schema_is_current(db))
-                        self.assertEqual(
-                            self.table_rows(db, kept, columns),
-                            {table: before[table] for table in kept},
-                        )
-                        if rewritten:
-                            assert_coach_conversations_retired(self, db, before)
+                        after = self.table_rows(db, kept, columns)
+                        for table in kept:
+                            self.assertEqual(
+                                sorted(after[table]), sorted(before[table]), table
+                            )
+                        if populate is populated_v35_database:
+                            assert_training_retired(self, db, before)
                         self.assertEqual(
                             db.execute("PRAGMA cipher_integrity_check").fetchall(), []
                         )

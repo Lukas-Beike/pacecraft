@@ -6,7 +6,6 @@ import json
 import unittest
 from datetime import UTC, datetime
 from typing import Any
-from unittest.mock import Mock
 
 from nutrition_service_support import build_nutrition_services
 from support import temp_database
@@ -234,9 +233,7 @@ class MealComponentEditTests(unittest.TestCase):
     ) -> None:
         # Parity (#4270): the Coach's meal edit tool, update_nutrition_entry, adds a
         # saved product and a database food by naming all of the meal's components.
-        coach = CoachAthleteRecordToolService(
-            Mock(), Mock(), Mock(), self.diary, self.library
-        )
+        coach = CoachAthleteRecordToolService(self.diary, self.library)
         components = [
             {"kind": "database", "food_id": TOFU, "amount": 150, "unit": "g"},
             {"kind": "local_product", "product_id": self.skyr["id"], "amount": 200, "unit": "g"},

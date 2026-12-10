@@ -45,13 +45,15 @@ class TurnWriteGateTests(unittest.TestCase):
         gate = make_gate()
         self.assertIsNone(gate.denial("save_nutrition_entry", {}))
         self.assertIsNone(gate.denial("update_profile", {}))
-        self.assertIsNone(
-            gate.denial("apply_training_patch", {"changes": [{"action": "update"}]})
-        )
+        self.assertIsNone(gate.denial("save_body_entry", {"kind": "weight"}))
 
     def test_a_read_credential_writes_nothing(self) -> None:
         gate = make_gate(full=False)
-        for tool in ("update_profile", "save_nutrition_entry", "delete_competition"):
+        for tool in (
+            "update_profile",
+            "save_nutrition_entry",
+            "delete_nutrition_entry",
+        ):
             with self.subTest(tool=tool):
                 denial = denied(gate, tool, {})
                 self.assertEqual(denial["status"], "not_performed")
@@ -94,8 +96,8 @@ class TurnWriteGateTests(unittest.TestCase):
 
     def test_an_unnamed_removal_is_denied_with_the_app_guidance(self) -> None:
         for tool, arguments in (
-            ("manage_training_templates", {"templates": [{"action": "delete"}]}),
             ("manage_nutrition_products", {"payload": {"action": "cleanup"}}),
+            ("manage_nutrition_products", {"payload": {"action": "archive"}}),
             ("save_body_entry", {"replace": True}),
         ):
             with self.subTest(tool=tool):
@@ -103,7 +105,7 @@ class TurnWriteGateTests(unittest.TestCase):
                 self.assertEqual(denial["gate_reason"], "impact_not_confirmed")
                 self.assertIn(MCP_GUIDANCE, denial["message"])
         # A named pair passes.
-        self.assertIsNone(make_gate().denial("delete_competition", {}))
+        self.assertIsNone(make_gate().denial("delete_nutrition_entry", {}))
 
     def test_a_failed_write_refunds_its_bulk_records_to_the_retry(self) -> None:
         # #2335: a gap fill that failed saved no product, so its corrected
@@ -136,56 +138,43 @@ class TurnWriteGateTests(unittest.TestCase):
         gate = make_gate(receipts=failed)
         self.assertEqual(frozenset(), gate.impact(fill, {"products": [{"id": "p2"}]}))
 
-    def test_remote_writes_pass_only_for_the_tools_that_name_a_sync(self) -> None:
-        gate = make_gate()
-        denial = denied(gate, "start_intervals_plan_sync", {})
-        self.assertEqual(denial["gate_reason"], "mcp_sync_scope")
+    def test_no_tool_writes_remote(self) -> None:
+        # #4866: Pacecraft sends nothing remote through a tool; the flag never
+        # grants a write, and the denial names the app and no provider.
         remote_flag = {"_request": {"remote_write": True}}
-        denial = denied(gate, "apply_training_patch", remote_flag)
-        self.assertEqual(denial["gate_reason"], "remote_not_requested")
-        self.assertIsNone(
-            gate.denial(
-                "start_intervals_plan_sync",
-                {"_request": {"sync_scope": "selected", "remote_write": True}},
-            )
-        )
-
-    def test_a_denial_names_the_app_and_no_provider(self) -> None:
-        garmin_push: dict[str, Any] = {"entries": []}
-        for tool, arguments, reason in (
-            ("push_strength_to_garmin", garmin_push, "remote_garmin_not_requested"),
-            ("start_intervals_plan_sync", {}, "mcp_sync_scope"),
-        ):
-            with self.subTest(tool=tool, reason=reason):
-                denial = denied(make_gate(), tool, arguments)
-                self.assertEqual(denial["gate_reason"], reason)
+        for tool in ("save_nutrition_entry", "update_profile", "save_body_entry"):
+            with self.subTest(tool=tool):
+                denial = denied(make_gate(), tool, remote_flag)
+                self.assertEqual(denial["gate_reason"], "remote_not_requested")
                 self.assertEqual(denial["reason"], "write_not_authorized")
                 self.assertIn("Pacecraft", denial["message"])
                 for provider in ("Garmin", "Wahoo", "Intervals"):
                     self.assertNotIn(provider, denial["message"])
+        denial = denied(make_gate(), "start_provider_refresh", {"full_resync": True})
+        self.assertEqual(denial["gate_reason"], "full_resync_not_requested")
 
     def test_no_number_of_calls_in_a_turn_is_denied(self) -> None:
         gate = make_gate()
         for _ in range(30):
-            self.assertIsNone(gate.denial("stage_training_plan", {}))
-        receipts = [{"tool": "stage_training_plan"} for _ in range(30)]
+            self.assertIsNone(gate.denial("save_nutrition_entry", {}))
+        receipts = [{"tool": "save_nutrition_entry"} for _ in range(30)]
         resumed = make_gate(receipts=receipts)
-        self.assertIsNone(resumed.denial("stage_training_plan", {}))
+        self.assertIsNone(resumed.denial("save_nutrition_entry", {}))
 
     def test_denial_is_logged_with_tool_domain_and_reason_only(self) -> None:
         logger = Mock(spec=logging.Logger)
         gate = make_gate(logger=logger)
         gate.denial(
-            "manage_training_templates",
-            {"templates": [{"action": "delete"}], "note": "synthetic-secret-token"},
+            "manage_nutrition_products",
+            {"payload": {"action": "cleanup"}, "note": "synthetic-secret-token"},
         )
         logger.warning.assert_called_once_with(
             "Coach write denied",
             extra={
                 "event": "coach_write_denied",
                 "context": {
-                    "tool": "manage_training_templates",
-                    "domain": "planning",
+                    "tool": "manage_nutrition_products",
+                    "domain": "nutrition",
                     "reason": "impact_not_confirmed",
                 },
             },

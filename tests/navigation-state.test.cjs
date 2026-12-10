@@ -22,8 +22,8 @@ function element(dataset = {}) {
 
 // State and navigation run in one context, with a small page of four nav items and their panels.
 function router({ hash = "" } = {}) {
-  const panels = new Map(["workoutsPanel", "nutritionPanel", "dataPanel", "settingsPanel", "profilePanel"].map((id) => [id, element()]));
-  const items = new Map([["plan", "workoutsPanel"], ["nutrition", "nutritionPanel"], ["analysis", "dataPanel"], ["more", "settingsPanel"]]
+  const panels = new Map(["nutritionPanel", "settingsPanel", "profilePanel"].map((id) => [id, element()]));
+  const items = new Map([["nutrition", "nutritionPanel"], ["more", "settingsPanel"]]
     .map(([route, panel]) => [route, element({ route, panel })]));
   const listeners = [];
   const history = [];
@@ -67,45 +67,38 @@ test("the app state starts with its defaults", () => {
   const { context } = router();
   const state = context.AppState.state;
   assert.ok(Object.isFrozen(context.AppState));
-  assert.equal(state.planSegment, "overview");
   assert.equal(state.route, null);
 });
 
-test("the route and plan segment are set through the state owner", () => {
+test("the route is set through the state owner", () => {
   const { context } = router();
-  assert.equal(context.AppState.setRoute("plan/library"), "plan/library");
-  assert.equal(context.AppState.setPlanSegment("season"), "season");
-  assert.deepEqual([context.AppState.state.route, context.AppState.state.planSegment], ["plan/library", "season"]);
+  assert.equal(context.AppState.setRoute("nutrition/week"), "nutrition/week");
+  assert.equal(context.AppState.state.route, "nutrition/week");
+  assert.equal(context.AppState.setPlanSegment, undefined);
 });
 
 test("the routes name their panels and the segments the views offer", () => {
   const { context } = router();
-  const { routes, planSegments, moreSegments, linkRoutes, defaultRoute } = context.AppNavigation;
+  const { routes, moreSegments, linkRoutes, defaultRoute } = context.AppNavigation;
   assert.ok(Object.isFrozen(context.AppNavigation));
-  assert.deepEqual(plain(planSegments), ["overview", "library", "plans", "season"]);
-  assert.deepEqual(plain(moreSegments), ["profile", "connections", "equipment", "app", "operations"]);
-  assert.deepEqual(plain(Object.keys(linkRoutes)), ["plan", "nutrition", "analysis", "more"]);
-  assert.equal(defaultRoute, "plan/overview");
+  assert.deepEqual(plain(moreSegments), ["profile", "connections", "app", "operations"]);
+  assert.deepEqual(plain(Object.keys(linkRoutes)), ["nutrition", "more"]);
+  assert.equal(defaultRoute, "nutrition/diary");
   assert.equal(routes.coach, undefined);
-  assert.equal(routes.plan, "workoutsPanel");
-  assert.equal(routes["plan/overview"], "workoutsPanel");
-  assert.equal(routes["plan/library"], "workoutsPanel");
-  assert.equal(routes["plan/plans"], "workoutsPanel");
-  assert.equal(routes.analysis, "dataPanel");
-  assert.equal(routes["analysis/running"], "dataPanel");
-  assert.equal(routes["analysis/cycling"], "dataPanel");
+  assert.equal(routes.plan, undefined);
+  assert.equal(routes.analysis, undefined);
+  assert.equal(routes.nutrition, "nutritionPanel");
+  for (const segment of ["diary", "week", "body", "products"]) assert.equal(routes[`nutrition/${segment}`], "nutritionPanel");
   assert.equal(routes["more/profile"], "profilePanel");
+  assert.equal(routes["more/equipment"], undefined);
 });
 
-test("a hash names a known route in any case, and a removed route falls back to the Kalender", () => {
+test("a hash names a known route in any case, and a removed route falls back to the Tagebuch", () => {
   const { context } = router();
   const { routeFromHash, hashContainsKnownRoute } = context.AppRouter;
-  assert.equal(routeFromHash("#Plan/Overview"), "plan/overview");
-  assert.equal(routeFromHash("#analysis/running"), "analysis/running");
-  // The former Leistung link opens Laufen (#2265).
-  assert.equal(routeFromHash("#analysis/performance"), "analysis/running");
-  for (const removed of ["#today", "#activities", "#planned", "#performance", "#analysis/history", "", "#unknown"]) {
-    assert.equal(routeFromHash(removed), "plan/overview", removed);
+  assert.equal(routeFromHash("#Nutrition/Body"), "nutrition/body");
+  for (const removed of ["#today", "#plan/overview", "#analysis/running", "#more/equipment", "", "#unknown"]) {
+    assert.equal(routeFromHash(removed), "nutrition/diary", removed);
     assert.equal(hashContainsKnownRoute(removed), false, removed);
   }
   assert.equal(hashContainsKnownRoute("#more"), true);
@@ -114,29 +107,27 @@ test("a hash names a known route in any case, and a removed route falls back to 
 test("old links to the Coach still land somewhere useful (#4404)", () => {
   const { context } = router();
   const { routeFromHash, hashContainsKnownRoute } = context.AppRouter;
-  for (const hash of ["#coach", "#Coach"]) assert.equal(routeFromHash(hash), "plan/overview", hash);
+  for (const hash of ["#coach", "#Coach"]) assert.equal(routeFromHash(hash), "nutrition/diary", hash);
   assert.equal(routeFromHash("#more/coach"), "more/connections");
   assert.equal(routeFromHash("#more/app"), "more/app");
   // The redirect replaces the hash, so the address names the view that shows.
   assert.equal(hashContainsKnownRoute("#coach"), false);
   assert.equal(hashContainsKnownRoute("#more/coach"), false);
-  assert.equal(hashContainsKnownRoute("#plan/overview"), true);
+  assert.equal(hashContainsKnownRoute("#nutrition/diary"), true);
 });
 
-test("the route parts fall back to the first plan segment and the connections section", () => {
+test("the route parts fall back to the profile section and the Ernährung area", () => {
   const { context } = router();
-  const { planSegmentFromRoute, moreSegmentFromRoute, baseRoute } = context.AppRouter;
-  assert.equal(planSegmentFromRoute("plan/library"), "library");
-  assert.equal(planSegmentFromRoute("plan/other"), "overview");
+  const { moreSegmentFromRoute, baseRoute } = context.AppRouter;
   assert.equal(moreSegmentFromRoute("more/operations"), "operations");
   assert.equal(moreSegmentFromRoute("more"), "profile");
-  assert.equal(baseRoute("analysis/running"), "analysis");
-  assert.equal(baseRoute(null), "plan");
+  assert.equal(baseRoute("nutrition/body"), "nutrition");
+  assert.equal(baseRoute(null), "nutrition");
 });
 
 test("the router needs every handler before it navigates and listens to the hash once", async () => {
   const { context, handlers, listeners } = router();
-  await assert.rejects(context.AppRouter.navigate("plan"), /AppRouter is not configured/);
+  await assert.rejects(context.AppRouter.navigate("nutrition"), /AppRouter is not configured/);
   assert.throws(() => context.AppRouter.configure({ ...handlers, ensureRouteData: undefined }), /requires all navigation handlers/);
   assert.throws(() => context.AppRouter.configure(null), /requires all navigation handlers/);
   assert.equal(listeners.length, 0);
@@ -149,43 +140,43 @@ test("the router needs every handler before it navigates and listens to the hash
 test("navigating shows the panel and its nav item, records the history and focuses the panel", async () => {
   const { context, handlers, panels, items, history, calls } = router();
   context.AppRouter.configure(handlers);
-  assert.equal(await context.AppRouter.navigate("plan/library", { historyMode: "push" }), true);
-  assert.equal(context.AppState.state.route, "plan/library");
-  assert.equal(panels.get("workoutsPanel").classes.has("active"), true);
-  assert.equal(panels.get("dataPanel").classes.has("active"), false);
-  assert.equal(items.get("plan").attributes["aria-current"], "page");
-  assert.equal(items.get("analysis").attributes["aria-current"], undefined);
-  assert.deepEqual(plain(history), [["push", { route: "plan/library" }, "", "#plan/library"]]);
-  assert.deepEqual(plain(calls), [["render", "plan", "plan/library"], ["data", "plan/library"]]);
-  assert.equal(panels.get("workoutsPanel").attributes.tabindex, "-1");
-  assert.deepEqual(plain(panels.get("workoutsPanel").focused), [{ preventScroll: true }]);
+  assert.equal(await context.AppRouter.navigate("nutrition/week", { historyMode: "push" }), true);
+  assert.equal(context.AppState.state.route, "nutrition/week");
+  assert.equal(panels.get("nutritionPanel").classes.has("active"), true);
+  assert.equal(panels.get("settingsPanel").classes.has("active"), false);
+  assert.equal(items.get("nutrition").attributes["aria-current"], "page");
+  assert.equal(items.get("more").attributes["aria-current"], undefined);
+  assert.deepEqual(plain(history), [["push", { route: "nutrition/week" }, "", "#nutrition/week"]]);
+  assert.deepEqual(plain(calls), [["render", "nutrition", "nutrition/week"], ["data", "nutrition/week"]]);
+  assert.equal(panels.get("nutritionPanel").attributes.tabindex, "-1");
+  assert.deepEqual(plain(panels.get("nutritionPanel").focused), [{ preventScroll: true }]);
 });
 
-test("an unknown route opens the Kalender, and a hash change applies the hash route", async () => {
+test("an unknown route opens the Tagebuch, and a hash change applies the hash route", async () => {
   const { context, handlers, panels, location } = router();
   context.AppRouter.configure(handlers);
   await context.AppRouter.navigate("nowhere");
-  assert.equal(context.AppState.state.route, "plan/overview");
-  assert.equal(panels.get("workoutsPanel").classes.has("active"), true);
-  location.hash = "#analysis/cycling";
+  assert.equal(context.AppState.state.route, "nutrition/diary");
+  assert.equal(panels.get("nutritionPanel").classes.has("active"), true);
+  location.hash = "#more/connections";
   await context.AppRouter.syncFromHash();
-  assert.equal(context.AppState.state.route, "analysis/cycling");
-  assert.equal(panels.get("dataPanel").classes.has("active"), true);
+  assert.equal(context.AppState.state.route, "more/connections");
+  assert.equal(panels.get("settingsPanel").classes.has("active"), true);
 });
 
 test("leaving a panel with unsaved changes asks first and stays when the athlete declines", async () => {
   const { context, handlers, calls } = router();
   context.AppRouter.configure(handlers);
-  await context.AppRouter.navigate("analysis");
+  await context.AppRouter.navigate("more/profile");
   handlers.unsaved = true;
   handlers.confirm = false;
   calls.length = 0;
-  assert.equal(await context.AppRouter.navigate("plan"), false);
-  assert.equal(context.AppState.state.route, "analysis");
+  assert.equal(await context.AppRouter.navigate("nutrition"), false);
+  assert.equal(context.AppState.state.route, "more/profile");
   assert.deepEqual(plain(calls), []);
   handlers.confirm = true;
-  assert.equal(await context.AppRouter.navigate("plan"), true);
-  assert.equal(context.AppState.state.route, "plan");
+  assert.equal(await context.AppRouter.navigate("nutrition"), true);
+  assert.equal(context.AppState.state.route, "nutrition");
   assert.equal(calls[0], "discard");
 });
 
@@ -222,7 +213,7 @@ test("every route has one view descriptor that the sources bear out", () => {
   const scripts = publicFiles().filter((file) => file !== "navigation.js").map(publicSource).join("\n");
   const markup = publicSource("index.html").replaceAll("&amp;", "&");
   assert.deepEqual(contractProblems(routes, views, scripts, markup), []);
-  assert.ok(Object.isFrozen(views) && Object.isFrozen(views.plan) && Object.isFrozen(views.plan.loads));
+  assert.ok(Object.isFrozen(views) && Object.isFrozen(views.nutrition) && Object.isFrozen(views.nutrition.loads));
 });
 
 test("a missing, extra or unfounded view descriptor is a problem", () => {
@@ -297,7 +288,7 @@ const BEGIN = (name) => `<!-- BEGIN GENERATED ${name} -->\n`;
 const END = (name) => `<!-- END GENERATED ${name} -->\n`;
 
 function viewCatalogue() {
-  const { routes, views, linkRoutes, defaultRoute, planSegments, moreSegments } = loadPublicScript("navigation.js").AppNavigation;
+  const { routes, views, linkRoutes, defaultRoute, moreSegments } = loadPublicScript("navigation.js").AppNavigation;
   const { ROUTE_ALIASES } = extractFunctions("navigation.js", ["ROUTE_ALIASES"]);
   const list = (items, code) => items.map((item) => (code ? `\`${item}\`` : item)).join(", ");
   const lines = [
@@ -307,7 +298,6 @@ function viewCatalogue() {
     "| --- | --- | --- | --- | --- | --- |",
     ...Object.keys(routes).sort().map((route) => `| \`#${route}\` | \`${routes[route]}\` | \`${linkRoutes[route.split("/")[0]] || route.split("/")[0]}\` | ${list(views[route].loads, true)} | ${list(views[route].actions)} | ${list(views[route].states)} |`),
     "",
-    `Kalender segments: ${planSegments.map((segment) => `\`${segment}\``).join(", ")}.`,
     `Mehr segments: ${moreSegments.map((segment) => `\`${segment}\``).join(", ")}.`,
     "",
     "Former routes that open another view:",
@@ -351,8 +341,8 @@ for (const [name, render] of Object.entries(ARTEFACTS)) {
 
 test("the scan finds the state helper calls with their text and the confirmation dialogs with the dialog defaults", () => {
   const { states, confirmations, defaults } = scanPublicTexts();
-  assert.deepEqual(states.find((row) => row.fn === "loadPanel" && row.helper === "createLoadingState"), { file: "activity-analysis.js", fn: "loadPanel", helper: "createLoadingState", texts: ["Details werden geladen …"] });
-  assert.deepEqual(plain(states.find((row) => row.helper === "createEmptyState" && row.fn === "analysisEmptyCard").texts), ["(computed) ` ANALYSIS_EMPTY_TITLES[segment] `", "(computed) ` cause `"]);
+  assert.deepEqual(states.find((row) => row.fn === "energyPending" && row.helper === "createLoadingState"), { file: "energy.js", fn: "energyPending", helper: "createLoadingState", texts: ["Energieverbrauch wird geladen…"] });
+  assert.deepEqual(plain(states.find((row) => row.helper === "h(.empty)" && row.fn === "energyPending").texts), ["Tag liegt in der Zukunft"]);
   // A confirmation has no default title or label: every call names both (#3934).
   assert.deepEqual([defaults.title, defaults.confirmLabel, defaults.text], [undefined, undefined, "nicht erfasst"]);
   assert.deepEqual(plain(states.find((row) => row.fn === "nutritionTotalValue").texts), ["nicht erfasst"]);

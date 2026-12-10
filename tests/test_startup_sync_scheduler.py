@@ -9,16 +9,6 @@ from backend.sync.schedule_policies import build_schedule_policies
 from backend.sync.scheduler import StartupSyncScheduler, StartupSyncSchedulerConfig
 
 
-class _Profile:
-    def __init__(self, weather_location: str = "Synthetic city"):
-        self.weather_location = weather_location
-        self.reads = 0
-
-    def get(self):
-        self.reads += 1
-        return {"weather_location": self.weather_location}
-
-
 class _Queue:
     def __init__(self, active: set[tuple[str, str]] | None = None):
         self.active_jobs = active or set()
@@ -61,10 +51,6 @@ class _SyncState:
         self.period = period
         self.cursor_reads = []
         self.period_reads = []
-        self.adopted = 0
-
-    def adopt_intervals_export_time(self):
-        self.adopted += 1
 
     def cursor(self, provider: str, stream: str):
         self.cursor_reads.append((provider, stream))
@@ -98,21 +84,7 @@ class StartupSyncSchedulerTests(unittest.TestCase):
         self.assertEqual(job[2]["days"], 90)
         self.assertEqual(job[2]["end_date"], "2025-05-29")
 
-    def test_startup_adopts_the_export_time_before_any_provider_work(self):
-        scheduler = self.make_scheduler(calendar_enabled=False)
-        scheduler.schedule()
-        self.assertEqual(self.sync_state.adopted, 1)
-
-    def make_scheduler(
-        self,
-        *,
-        profile=None,
-        queue=None,
-        garmin=None,
-        sync_state=None,
-        calendar_enabled=True,
-    ):
-        self.profile = profile or _Profile()
+    def make_scheduler(self, *, queue=None, garmin=None, sync_state=None):
         self.queue = queue or _Queue()
         self.garmin = garmin or _Garmin()
         self.sync_state = sync_state or _SyncState()
@@ -124,14 +96,11 @@ class StartupSyncSchedulerTests(unittest.TestCase):
                 sync_earliest_date=date(2000, 1, 1),
             ),
             schedule_policies=build_schedule_policies(
-                profile=self.profile,
-                garmin=self.garmin,
-                calendar_enabled=calendar_enabled,
-                garmin_automatic_sync_days=9,
+                garmin=self.garmin, garmin_automatic_sync_days=9
             ),
         )
 
-    def test_enqueues_all_provider_jobs_in_contract_order_with_exact_payloads(self):
+    def test_enqueues_the_garmin_jobs_in_order_with_exact_payloads(self):
         sync_state = _SyncState({"garmin": None})
         scheduler = self.make_scheduler(sync_state=sync_state)
 
@@ -140,7 +109,6 @@ class StartupSyncSchedulerTests(unittest.TestCase):
         self.assertEqual(
             self.queue.jobs,
             [
-                ("calendar", "refresh", {"reason": "startup"}, "startup"),
                 ("garmin", "refresh", {"days": 9, "reason": "startup"}, "startup"),
                 (
                     "garmin",
@@ -154,43 +122,21 @@ class StartupSyncSchedulerTests(unittest.TestCase):
                     {"days": 45, "reason": "startup wellness backfill"},
                     "startup",
                 ),
-                (
-                    "garmin",
-                    "stream_backfill",
-                    {"days": 45, "reason": "startup stream backfill"},
-                    "startup",
-                ),
-                ("weather", "refresh", {"force": True, "reason": "startup"}, "startup"),
             ],
         )
         self.assertEqual(
             sync_state.cursor_reads,
-            [
-                ("garmin", "historical"),
-                ("garmin", "wellness_history"),
-                ("garmin", "stream_history"),
-            ],
+            [("garmin", "historical"), ("garmin", "wellness_history")],
         )
 
     def test_does_not_duplicate_any_active_refresh_or_backfill(self):
         active_jobs = {
-            (provider, kind)
-            for provider, kinds in {
-                "calendar": ("refresh",),
-                "garmin": (
-                    "refresh",
-                    "historical_backfill",
-                    "wellness_backfill",
-                    "stream_backfill",
-                ),
-                "weather": ("refresh",),
-            }.items()
-            for kind in kinds
+            ("garmin", kind)
+            for kind in ("refresh", "historical_backfill", "wellness_backfill")
         }
         sync_state = _SyncState()
         scheduler = self.make_scheduler(
-            queue=_Queue(active_jobs),
-            sync_state=sync_state,
+            queue=_Queue(active_jobs), sync_state=sync_state
         )
 
         scheduler.schedule()
@@ -199,23 +145,16 @@ class StartupSyncSchedulerTests(unittest.TestCase):
         self.assertEqual(
             self.queue.active_checks,
             [
-                ("calendar", "refresh"),
                 ("garmin", "refresh"),
                 ("garmin", "historical_backfill"),
                 ("garmin", "wellness_backfill"),
-                ("garmin", "stream_backfill"),
-                ("weather", "refresh"),
             ],
         )
         self.assertEqual(sync_state.cursor_reads, [])
 
-    def test_skips_disabled_providers_and_unconfigured_garmin(self):
+    def test_skips_an_unconfigured_garmin(self):
         garmin = _Garmin(False)
-        scheduler = self.make_scheduler(
-            profile=_Profile(""),
-            garmin=garmin,
-            calendar_enabled=False,
-        )
+        scheduler = self.make_scheduler(garmin=garmin)
 
         scheduler.schedule()
 
@@ -240,9 +179,7 @@ class StartupSyncSchedulerTests(unittest.TestCase):
             with self.subTest(cursor=cursor):
                 sync_state = _SyncState({"garmin": cursor})
                 scheduler = self.make_scheduler(
-                    calendar_enabled=False,
-                    garmin=_Garmin(True),
-                    sync_state=sync_state,
+                    garmin=_Garmin(True), sync_state=sync_state
                 )
                 scheduler.schedule()
                 historical = next(
@@ -253,9 +190,7 @@ class StartupSyncSchedulerTests(unittest.TestCase):
         for cursor in ("2000-01-01", "1999-12-31"):
             with self.subTest(cursor=cursor):
                 scheduler = self.make_scheduler(
-                    calendar_enabled=False,
-                    garmin=_Garmin(True),
-                    sync_state=_SyncState({"garmin": cursor}),
+                    garmin=_Garmin(True), sync_state=_SyncState({"garmin": cursor})
                 )
                 scheduler.schedule()
                 self.assertFalse(

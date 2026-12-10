@@ -132,10 +132,6 @@ Evidence: `tests/run_tests.py`, `tests/run_sqlcipher_tests.ps1`, `scripts/run_sq
 ### Requirement: Smaller fixtures retain the tested domain behavior
 Fixture optimization SHALL preserve each existing scenario's relevant records, expected results, and state isolation. Specialized cases SHALL retain their upgrade, restart, idempotence, and weekday coverage; complete-demo checks SHALL continue to exercise complete synthetic demo construction.
 
-#### Scenario: Calendar collision checks use smaller inputs
-- **WHEN** collision cases for all seven weekdays avoid unrelated synthetic history
-- **THEN** they still use the same relevant planning/calendar generation behavior and retain every existing collision and date assertion.
-
 #### Scenario: Complete seed lifecycle is checked
 - **WHEN** full-demo creation, an older demo version, or a repeated seed/start is tested
 - **THEN** the complete-seed lifecycle and its existing assertions remain exercised independently of smaller specialized fixtures.
@@ -144,7 +140,7 @@ Fixture optimization SHALL preserve each existing scenario's relevant records, e
 - **WHEN** that case mutates its prepared data
 - **THEN** later cases start with independent state rather than inheriting a shared mutable fixture.
 
-Evidence: `e2e/fixture_runtime.py::seed_fixture_planning_calendar`; `tests/test_fixture_standard_data.py::StandardFixtureStagingTests.test_staged_plan_never_collides_with_seeded_units_on_any_weekday`, `tests/test_fixture_standard_data.py::StandardFixtureSeedLifecycleTests`.
+Evidence: `e2e/fixture_runtime.py::seed_preview_demo`.
 
 ### Requirement: Execution evidence survives interruption without exposing sessions
 Every launched invocation SHALL persist its selection, revision, environment identity, phase timings, and final or interrupted status outside live application storage. Failed or interrupted runs SHALL remain distinguishable from passing runs, and reports intended for CI publication SHALL exclude credentials, authentication state, and session-bearing traces.

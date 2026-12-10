@@ -30,18 +30,12 @@ class ProfileCoordinatorTests(unittest.TestCase):
             self.manager,
             self.repository,
             self.kv,
-            on_location_changed=lambda *args, **kwargs: None,
             mutation_coordinator=self.coordinator,
         )
         self.history = HistoryUndoService(
             self.manager,
             ChangeHistoryService(self.manager, self.repository),
             self.profile,
-            None,
-            None,
-            None,
-            None,
-            None,
             profile_mutation_coordinator=self.coordinator,
         )
 

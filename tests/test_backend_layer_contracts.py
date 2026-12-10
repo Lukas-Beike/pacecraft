@@ -36,16 +36,13 @@ DOMAIN_ROOTS = frozenset(
         "activities",
         "athlete",
         "backup",
-        "calendar",
         "coach",
         "diagnostics",
         "history",
         "nutrition",
         "performance",
-        "planning",
         "push",
         "sync",
-        "weather",
     )
 )
 SHARED_ROOTS = frozenset(
@@ -92,8 +89,6 @@ IMPORT_DEBT_BASELINE = frozenset(
     {
         ("backend/http_api/auth.py", "backend.db.manager"),
         ("backend/http_api/bootstrap_state.py", "backend.db.manager"),
-        ("backend/http_api/library_page.py", "backend.db"),
-        ("backend/http_api/public_plan.py", "backend.db.manager"),
         ("backend/http_api/readiness.py", "backend.db.manager"),
         ("backend/http_api/readiness.py", "backend.db.schema"),
         ("backend/http_api/state_versions.py", "backend.db"),
@@ -750,10 +745,11 @@ class BackendLayerContractTests(unittest.TestCase):
         self.assertEqual([], _http_sql_literals(REPOSITORY_ROOT))
 
     def test_tables_are_queried_only_in_their_store(self) -> None:
-        # #2118 and #2119: one column change touches the persistence owner only.
+        # #4866: the training tables are gone; only the schema and its upgrade
+        # still name them.
         self._assert_only_in(
-            r"(?i:planned_units|workout_library)",
-            {"backend/db/planning_store.py", "backend/db/schema.py"},
+            r"(?i:planned_units|workout_library|planning_state|training_plans)",
+            {"backend/db/schema.py", "backend/db/migrations.py"},
         )
         # The retention purge stays with the startup invariants; the v35 step
         # rewrites the in-app receipts and drops ``messages`` (#4404), which no
@@ -778,7 +774,7 @@ class BackendLayerContractTests(unittest.TestCase):
                 "backend/db/schema.py",
             },
         )
-        # #2120: equipment records reach the key-value table through their store.
+        # #4866: equipment is gone; only the upgrade that deletes its keys names them.
         kv_statement = re.compile(r"\b(?i:FROM|INTO|UPDATE)\s+kv\b")
         equipment_key = re.compile(
             r"[\"'](sensor_)?equipment(_assignment|_maintenance)?:"
@@ -790,7 +786,7 @@ class BackendLayerContractTests(unittest.TestCase):
                 relative
                 for path in sorted((REPOSITORY_ROOT / "backend").rglob("*.py"))
                 if (relative := path.relative_to(REPOSITORY_ROOT).as_posix())
-                != "backend/db/equipment_store.py"
+                != "backend/db/migrations.py"
                 and kv_statement.search(text := path.read_text(encoding="utf-8"))
                 and equipment_key.search(text)
             ],

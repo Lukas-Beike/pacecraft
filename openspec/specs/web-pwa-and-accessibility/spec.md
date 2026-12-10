@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Describe the private athlete-facing PWA shell, navigation, accessible controls, safe content, and operational UIs. This is an inspected brownfield contract, not a claim of full browser execution or universal accessibility compliance. Durable training, planning, performance, activity, profile, history/undo, authentication, credentials, backup/restore, and privacy effects belong to their domain specifications. Nutrition behavior is specified in `nutrition-diary-and-targets` and `food-catalog-and-meal-library`; refresh/cache behavior in `view-refresh-and-client-state`; notification behavior in `notifications`.
+Describe the private athlete-facing PWA shell, navigation, accessible controls, safe content, and operational UIs. This is an inspected brownfield contract, not a claim of full browser execution or universal accessibility compliance. Durable profile, history/undo, authentication, credentials, backup/restore, and privacy effects belong to their domain specifications. Nutrition behavior is specified in `nutrition-diary-and-targets` and `food-catalog-and-meal-library`; refresh/cache behavior in `view-refresh-and-client-state`; notification behavior in `notifications`.
 
 ## Requirements
 
 ### Requirement: Hash navigation selects one semantic active view
-The client SHALL provide plan, analysis, nutrition and more navigation (Kalender, Analyse, Ernährung, Mehr) with supported subroutes, an active-page indication, browser history, and focus transfer. Unknown hashes SHALL resolve to the plan overview (`#plan/overview`); the former `#coach` and `#more/coach` links open `#plan/overview` and `#more/connections`.
+The client SHALL provide nutrition and more navigation (Ernährung, Mehr) with supported subroutes, an active-page indication, browser history, and focus transfer. Unknown hashes SHALL resolve to the diary (`#nutrition/diary`).
 
 #### Scenario: Direct or back navigation
 - **WHEN** the athlete selects or returns to a recognized hash
@@ -15,15 +15,11 @@ The client SHALL provide plan, analysis, nutrition and more navigation (Kalender
 
 #### Scenario: Keyboard shortcuts for the main views
 - **WHEN** the athlete presses Alt+1 to Alt+4 while no text field has focus and no dialog or popover menu is open
-- **THEN** Kalender, Analyse, Ernährung or Mehr opens as if its navigation item were selected; with Ctrl or AltGr, while typing or behind a dialog or menu nothing changes; the navigation items name their key in `aria-keyshortcuts`, and Mehr › App lists the keys in a collapsed "Tastenkürzel" section on screens at least 768 px wide.
+- **THEN** Ernährung or Mehr opens as if its navigation item were selected; with Ctrl or AltGr, while typing or behind a dialog or menu nothing changes; the navigation items name their key in `aria-keyshortcuts` (Alt+1, Alt+2), and Mehr › App lists the keys in a collapsed "Tastenkürzel" section on screens at least 768 px wide.
 
 #### Scenario: Unsaved profile form
 - **WHEN** navigation would leave a dirty profile panel
 - **THEN** the athlete can cancel discarding edits and remain on that route; ordinary navigation does not silently drop the dirty form.
-
-#### Scenario: Plan overview opens at today's plan
-- **WHEN** the athlete opens the plan overview, the start view since the Coach tab is gone
-- **THEN** route-specific scroll restoration reveals the planned-today section according to the recorded navigation state.
 
 Evidence: `public/navigation.js::AppRouter.navigate`, `public/shared.js::restoreRouteScroll`, `public/views.js::renderPlanSegments`; `e2e/navigation.spec.js::@responsive each hash navigation renders its target once`, `e2e/navigation.spec.js::@responsive Alt+1 to Alt+4 switch the main views outside text fields and are listed in App`, `e2e/coach.spec.js::login, main views, dialog and profile form state`, `e2e/settings-hub.spec.js::@responsive sports are toggle chips of at least 44 px and need no hint`, `e2e/contracts.spec.js::plan overview deep link focuses and reveals today after loading`; `tests/navigation-state.test.cjs::old links to the Coach still land somewhere useful (#4404)`.
 
@@ -50,7 +46,7 @@ The client SHALL use semantic labels, focusable controls and scroll regions, cur
 - **WHEN** the athlete presses a dialog's primary action once, also while a read of the dialog is still running or a field holds the focus
 - **THEN** the write goes out; a save the browser refuses focuses the first invalid field (opening its collapsed row) and keeps the field's message in the dialog's status line until the next input.
 
-Evidence: `public/components.js::showAccessibleDialog`, `public/components.js::restoreDialogFocus`, `public/components.js` (the `invalid`, `input` and `mousedown` listeners), `e2e/dialog-one-press.spec.js`, `public/shared.js::updateMobileViewportLayout`, `public/shared.js::makeScrollRegionFocusable`, `public/styles.css` (touch targets, safe-area, focus-visible, reduced-motion, large-text navigation container rules); `e2e/coach.spec.js::core views satisfy WCAG AA checks`, `e2e/text-reflow.spec.js::@responsive navigation and banners keep their text inside at 200 % text size`, `e2e/analysis-info.spec.js::@responsive legend info buttons are at least 44x44 and never overlap each other`. These tests were inspected; no browser accessibility scan ran here.
+Evidence: `public/components.js::showAccessibleDialog`, `public/components.js::restoreDialogFocus`, `public/components.js` (the `invalid`, `input` and `mousedown` listeners), `e2e/dialog-one-press.spec.js`, `public/shared.js::updateMobileViewportLayout`, `public/shared.js::makeScrollRegionFocusable`, `public/styles.css` (touch targets, safe-area, focus-visible, reduced-motion, large-text navigation container rules); `e2e/coach.spec.js::core views satisfy WCAG AA checks`, `e2e/text-reflow.spec.js::@responsive navigation and banners keep their text inside at 200 % text size`. These tests were inspected; no browser accessibility scan ran here.
 
 ### Requirement: Installable shell has a coherent offline asset set
 The PWA SHALL advertise a standalone manifest named "Pacecraft" (short name "Pacecraft") and precache the current shell asset set. The server SHALL stamp the `?v=` asset versions and the service worker cache name `pacecraft-<hash>` from the content of the shell assets when serving; source files carry no versions. API requests and non-GET mutations SHALL NOT be cached.
@@ -98,7 +94,7 @@ The client SHALL keep the application behind the required login dialog until suc
 
 #### Scenario: Loading texts and logout
 - **WHEN** the shell is not yet shown, or the athlete chooses "Abmelden"
-- **THEN** it reads "Trainingsbereich wird geladen…" or, after an asset update, "Update wird verarbeitet…"; unsaved changes are confirmed first, then "Abmelden?" is confirmed, and a failure other than 401 shows "Abmelden fehlgeschlagen. Bitte erneut versuchen." and keeps the app open
+- **THEN** it reads "Ernährung wird geladen…" or, after an asset update, "Update wird verarbeitet…"; unsaved changes are confirmed first, then "Abmelden?" is confirmed, and a failure other than 401 shows "Abmelden fehlgeschlagen. Bitte erneut versuchen." and keeps the app open
 
 #### Scenario: Logout or maintenance
 - **WHEN** confirmed logout succeeds, a current-session 401 arrives, or restore maintenance is active
@@ -107,7 +103,7 @@ The client SHALL keep the application behind the required login dialog until suc
 Evidence: `public/auth.js::installLoginDialogGuards`, `public/auth.js::loginErrorMessage`, `public/auth.js::logout`, `public/auth.js::showLogin`, `public/sync-status.js::renderMaintenanceStatus`; `e2e/login-dialog.spec.js::Escape keeps the login dialog open and logout shows it again @responsive`, `public/auth.js::bootstrapAuth`, `public/auth.js::retryBootstrapAuth`, `public/auth.js::showAppShellLoading`, `tests/frontend-failure-paths.test.cjs::a failed logout request keeps the app open, reports the error and allows a retry`, `e2e/update-start.spec.js::a start after an update without a reachable server shows the stored data @responsive`, `tests/login-errors.test.cjs::a rate-limited login names the wait from Retry-After`, `tests/login-errors.test.cjs::a lasting server error keeps its own message instead of asking to retry`.
 
 ### Requirement: Offline outbox keeps the athlete's own entries until they are sent
-The client SHALL keep a new meal from the product dialog, a weight, a body fat percentage and a session feedback in the device database (IndexedDB) when the request could not reach the server, show them as not yet sent, and send each exactly once when the app is reachable again. Without IndexedDB a save SHALL fail with the offline error as before.
+The client SHALL keep a new meal from the product dialog, a weight and a body fat percentage in the device database (IndexedDB) when the request could not reach the server, show them as not yet sent, and send each exactly once when the app is reachable again. Without IndexedDB a save SHALL fail with the offline error as before.
 
 #### Scenario: Save without a connection
 - **WHEN** the athlete saves a weight while the server cannot be reached
@@ -136,7 +132,7 @@ The client SHALL keep a new meal from the product dialog, a weight, a body fat p
 Evidence: `public/outbox.js`, `public/status-strip.js::statusStripAction`, `public/sync-status.js::pollSyncStatus`, `public/auth.js::logout`, `public/settings.js::deletePrivacyData`, `backend/http_api/idempotency.py::IdempotencyStore`, `backend/http_api/handler.py::RequestHandler._handle`; `tests/outbox.test.cjs`, `tests/test_idempotency.py::IdempotencyHttpTests`, `e2e/offline-outbox.spec.js`.
 
 ### Requirement: One status strip ranks the notices above every screen
-The client SHALL show at most one status strip above every screen: the most severe notice as text, the others behind a count button. Severity SHALL rank the start loading notice, which shows alone, then maintenance, offline, outbox entries, sync error, data load failure, provider attention, Garmin hint, thresholds, the Intervals.icu key hint, which appears only when nothing else does and can be dismissed, and due equipment.
+The client SHALL show at most one status strip above every screen: the most severe notice as text, the others behind a count button. Severity SHALL rank the start loading notice, which shows alone, then maintenance, offline, outbox entries, sync error, data load failure, provider attention, Garmin hint and the Intervals.icu key hint, which appears only when nothing else does and can be dismissed.
 
 #### Scenario: Sync error
 - **WHEN** the last sync of the app failed and the athlete is not on Mehr
@@ -154,30 +150,22 @@ The client SHALL show at most one status strip above every screen: the most seve
 - **WHEN** the browser is offline, a sync reports an error and a provider needs attention
 - **THEN** one strip shows the offline notice with a "+N Hinweise" button ("+1 Hinweis" for one further notice), and the button lists the sync error.
 
-#### Scenario: Due equipment
-- **WHEN** an active item has exceeded its lifetime target or a local item is due for maintenance, by the rules of the equipment cards
-- **THEN** one warning names the first item ("Pegasus 40: Ziel überschritten", exceeded targets first, "+N" for more) with "Ansehen" to Mehr › Ausrüstung; archived items and items without a target never show; the equipment read is the Ausrüstung view's cached `/api/analysis/training-records`, made when the browser is idle (else after 2 s) on a visible page, never for the device snapshot, once per session and activity or Garmin state or after a change to equipment, and never repeated after a failure until that state changes.
-
 #### Scenario: Low screen
 - **WHEN** the viewport is lower than 500 px
 - **THEN** the strip is one line and non-critical notices appear only as a count button.
 
-Evidence: `public/status-strip.js::statusStripItems`, `public/status-strip.js::renderStatusStrip`, `public/shared.js::renderStatus`, `public/sync-status.js::renderProviderAttention`, `public/settings.js::thresholdStatusItem`, `public/analysis.js::equipmentStatusItem`, `public/analysis.js::refreshEquipmentNotice`; `e2e/status-strip.spec.js::@responsive due equipment is one notice of the strip that opens Mehr › Ausrüstung`, `tests/analysis-presentation.test.cjs::the equipment notice names exceeded targets first and never archived items or items without a target`, `tests/analysis-report-cache.test.cjs::the equipment notice reads once per activity state when idle and never retries a failed read`, `e2e/status-strip.spec.js::@responsive offline, a sync error and the missing Intervals.icu key show one strip`, `tests/status-strip.test.cjs::the strip ranks notices by the athlete's order and shows only one as text`, `tests/status-strip.test.cjs::the loading notice stands alone`.
+Evidence: `public/status-strip.js::statusStripItems`, `public/status-strip.js::renderStatusStrip`, `public/shared.js::renderStatus`, `public/sync-status.js::renderProviderAttention`, `public/settings.js::thresholdStatusItem`; `e2e/status-strip.spec.js::@responsive due equipment is one notice of the strip that opens Mehr › Ausrüstung`, `tests/analysis-presentation.test.cjs::the equipment notice names exceeded targets first and never archived items or items without a target`, `e2e/status-strip.spec.js::@responsive offline, a sync error and the missing Intervals.icu key show one strip`, `tests/status-strip.test.cjs::the strip ranks notices by the athlete's order and shows only one as text`, `tests/status-strip.test.cjs::the loading notice stands alone`.
 
 ### Requirement: Mehr groups settings under one title with text status and a structured profile
-The client SHALL show the settings areas under the fixed title "Mehr" as one swipeable row whose active area is filled, open on Profil, show every provider connection as one collapsible card that states its status as a text chip (Verbunden, Nicht eingerichtet, Fehler or Nicht geprüft) and let the athlete pick sports by touch. The profile SHALL be four collapsible sections with a one-line summary each and a save bar that stays above the navigation and shows the unsaved state.
-
-#### Scenario: Sports without a hint
-- **WHEN** the athlete opens the profile
-- **THEN** each sport is a toggle chip of at least 44 px, selecting needs no keyboard modifier and no hint text is shown.
+The client SHALL show the settings areas under the fixed title "Mehr" as one swipeable row whose active area is filled, open on Profil, and show every provider connection as one collapsible card that states its status as a text chip (Verbunden, Nicht eingerichtet, Fehler or Nicht geprüft). The profile SHALL be collapsible sections with a one-line summary each and a save bar that stays above the navigation and shows the unsaved state.
 
 #### Scenario: Status without colour
 - **WHEN** the athlete opens Anbindungen
-- **THEN** the six cards (Garmin, Wahoo, Intervals.icu, Yazio, Gemeinsamer Kalender, Open-Meteo) are collapsed and each shows only its name and a text chip with a coloured dot, and the Garmin card names the Personal API key and the SDK login in words once one is set up (an unset card shows its chip alone).
+- **THEN** the cards (Garmin, Wahoo, Intervals.icu, MCP, Yazio) are collapsed and each shows only its name and a text chip with a coloured dot, and the Garmin card names the Personal API key and the SDK login in words once one is set up (an unset card shows its chip alone).
 
 #### Scenario: One card per connection
 - **WHEN** the athlete opens a card or follows a setup link for one provider
-- **THEN** that card opens with its status, freshness and retry history, credentials, settings and actions and no other provider's fields; several cards can be open at once, and the Open-Meteo card keeps the CC BY 4.0 attribution.
+- **THEN** that card opens with its status, freshness and retry history, credentials, settings and actions and no other provider's fields; several cards can be open at once.
 
 #### Scenario: A check fills a not yet checked chip
 - **WHEN** a configured Intervals.icu card shows "Nicht geprüft" and the athlete runs "Verbindung prüfen"
@@ -212,7 +200,7 @@ The client SHALL show safe configured/connected/source/freshness states, accept 
 - **WHEN** the athlete starts Wahoo connection or enables the automatic metric export to Intervals.icu
 - **THEN** the UI follows only an HTTPS authorization URL or explicit consent action and renders the returned connection/export receipt without browser token exposure.
 
-Evidence: `public/provider-connections.js::saveProviderCredentials`, `public/provider-connections.js::renderGarminCard`, `public/provider-connections.js::toggleMetricExport`, `public/wahoo-connection.js::connectWahoo`, `public/sync-actions.js::fullResync`, `public/sync-status.js::garminKeyHint`; `tests/provider-connections.test.cjs::saving sends only non-blank values and leaves no secret in the DOM`, `tests/provider-connections.test.cjs::re-rendering from polling never writes input values`, `tests/wahoo-connection.test.cjs::only https authorize URLs are followed`, `tests/metric-export.test.cjs::declining consent never saves an automatic export setting`, `tests/garmin-key-hint.test.cjs::rejected and expired keys are urgent and name the renewal`, `tests/garmin-key-hint.test.cjs::expiring keys warn with the remaining days`. Provider durable authorization and conflict rules remain in their domain contracts.
+Evidence: `public/provider-connections.js::saveProviderCredentials`, `public/provider-connections.js::renderGarminCard`, `public/provider-connections.js::toggleMetricExport`, `public/wahoo-connection.js::connectWahoo`, `public/sync-actions.js::fullResync`, `public/sync-status.js::garminKeyHint`; `tests/provider-connections.test.cjs::saving sends only non-blank values and leaves no secret in the DOM`, `tests/provider-connections.test.cjs::re-rendering from polling never writes input values`, `tests/wahoo-connection.test.cjs::only https authorize URLs are followed`, `tests/garmin-key-hint.test.cjs::rejected and expired keys are urgent and name the renewal`, `tests/garmin-key-hint.test.cjs::expiring keys warn with the remaining days`. Provider durable authorization and conflict rules remain in their domain contracts.
 
 ### Requirement: Settings preserve explicit choices and unsaved edits
 The client SHALL expose profile and operational settings and device appearance choices. Save controls SHALL reflect pending/error state and avoid claiming success without an accepted server response. No screen offers a model, thinking-level or speed choice.
@@ -227,9 +215,9 @@ The client SHALL expose profile and operational settings and device appearance c
 
 #### Scenario: Device and read settings
 - **WHEN** the appearance changes in Mehr › App
-- **THEN** it persists on the device with system/light/dark support; the calendar shows a fixed range of one week back and four ahead, with no setting (#3914).
+- **THEN** it persists on the device with system/light/dark support.
 
-Evidence: `public/settings.js::saveProfile`, `public/plan-views.js::CALENDAR_WEEKS`, `public/shared.js::applyAppearance`, `public/appearance.js` (early theme projection); `e2e/audit-remediation.spec.js::profile edits made while saving remain dirty and visible`, `e2e/contracts.spec.js::appearance choice updates the theme and survives reload on this device`, `tests/test_server_http.py` (no `calendar_display` in the start data).
+Evidence: `public/settings.js::saveProfile`, `public/shared.js::applyAppearance`, `public/appearance.js` (early theme projection); `e2e/audit-remediation.spec.js::profile edits made while saving remain dirty and visible`, `e2e/contracts.spec.js::appearance choice updates the theme and survives reload on this device`, `tests/test_server_http.py` (no `calendar_display` in the start data).
 
 ### Requirement: Diagnostics and destructive operational controls retain reviewable outcomes
 The client SHALL expose operations through their explicit controls, keep downloads and destructive requests visibly pending, request applicable confirmation, and display failures without implying a completed restore/deletion. Diagnostic values SHALL be displayed as inert text.
@@ -248,275 +236,6 @@ The client SHALL expose operations through their explicit controls, keep downloa
 
 Evidence: `public/diagnostics.js::loadLogs`, `public/diagnostics.js::deleteDiagnostics`, `public/settings.js::restoreDatabaseBackup`, `public/settings.js::deletePrivacyData`, `public/settings.js::downloadPrivacyExport`, `public/shared.js::toast`; `e2e/privacy-delete.spec.js::the deletion stays locked while the backup before deletion is running`, `e2e/state-events.spec.js::short-lived status connections back off while logs and diagnostics stay usable`, `e2e/privacy-delete.spec.js::local data deletion requires the exact confirmation text`, `e2e/toast.spec.js::@responsive error toasts are readable, dismissible and stay above the coach composer`, `e2e/offline-errors.spec.js::a failed request without a server response shows an honest German message @responsive`. Backend diagnostic sanitization and restore validation belong to their own domains.
 
-### Requirement: Domain views preserve supplied facts and source distinctions
-The client SHALL present domain-provided planning, performance, activity, and equipment facts with their dates, units, source distinctions, and missing-data states. Rendering or opening a domain view SHALL not itself substitute for an authorized durable domain action.
-
-#### Scenario: Agenda, library, and competitions
-- **WHEN** the athlete opens plan overview, library, or the competitions tab
-- **THEN** the agenda prioritizes dates and sessions with expandable weather/details, the active undated library is grouped by sport, and the competitions tab lists the saved competitions with their source labels; explicit preview/apply/export effects remain governed by the planning domain.
-
-#### Scenario: Compact calendar week
-- **WHEN** the athlete opens the calendar with past, today's and planned sessions
-- **THEN** it shows the current week as a timeline (weekday and date column, today filled) with previous/next week buttons and the ISO week, limited to the configured weeks ahead (the configured weeks back load at once; paging back has no limit and older weeks load their completed sessions on demand); each session is one compact row with sport icon, title, duration and distance and, for a planned unit only, a zone bar for its workout profile (16 px high on narrow screens), and opened, its session-type and intensity labels sit above their selects so no word breaks at phone width; a completed or missed unit is one slim row whose line holds the time and the status ("✓ Absolviert" with the share of the plan, "✓ Ungeplant", "✕ Nicht absolviert") without zone or compliance bar, its activity name shown without the place prefix of the profile's weather location; opened, it shows its chart, each value once with German labels and per sport (runs and rides have their own lists, a value without data is left out), the plan line, the "Details" toggle and "Feedback" (see "Calendar cards carry the single-session analysis"); planned sessions are dashed, completed ones solid and missed ones outlined in red; identical extra activities of a day form one row; on screens at least 1100 px wide the opened session shows as a detail pane beside the week, level with its card (title, day, status, larger profile with its axis, and the session details), and one session of the week is opened by default; a "Woche | Monat" switch (never stored, entering the calendar shows the week again) shows the month of the selected day as whole weeks Monday to Sunday with neighbouring days muted, one mark per session (a dot coloured by sport, outlined when planned, red when missed; a duration chip and the ISO week with its planned time on wide screens), today filled, the selected day ringed and the current week tinted, and selecting a day shows its week below; "Ungeplant" appears only in weeks with a plan; the week summary is a fixed planned/completed grid with one duration format and no dash-only rows, the planned load only when every planned unit has one (else "–" and the count of units without), a change against the week before named "ggü. Vorwoche", and under a sport filter the header says "Gefiltert: <sport>" and an empty day "Keine Einheit dieser Sportart"; calendar notes are neutral text, each conflict is one component with one "Verschieben" action, and weeks with workout profiles show a zone legend.
-
-#### Scenario: Calendar sport filter
-- **WHEN** the athlete picks "Lauf", "Rad", "Kraft" or "Andere" (every other sport, swims included, and units without a type) in the chip row below the week or month switch
-- **THEN** the week and month show only units of that sport (a done unit by its recorded sport), the week figures and the month's hours per ISO week count only those, the whole-week plan compliance line is left out, calendar appointments stay, "Woche synchronisieren" still covers every unit of the week, and the choice is kept in this browser only; "Alle" shows every sport.
-
-#### Scenario: Move a planned unit
-- **WHEN** the athlete opens a planned unit that is not a completed session and taps "Verschieben"
-- **THEN** a strip of the next seven days from today (the unit's own day disabled, and a day the calendar rules refuse marked "belegt" with the blocking entry's name from `GET /api/planned-units/{id}/blocked-days`) and "…" for the system date picker appear, both ending with the last day the calendar shows; one tap moves the local unit, the opened card follows it to its new week with "Verschoben auf <Tag, Datum>" and "Rückgängig", and undo puts it back with "Zurückgenommen."; a unit already sent shows its pending sync and nothing is written remotely.
-#### Scenario: Delete a planned unit
-- **WHEN** the athlete taps the trash icon "Einheit löschen: <Name>" at the end of an opened planned unit's actions (a dated unit has no "Archivieren", #4307)
-- **THEN** the unit is deleted at once, no question (the receipt adds "<provider names>: weg beim nächsten Sync" when an upcoming unit has a copy there); the tap posts `confirmed` with the unit's content hash to `POST /api/planned-units/{id}/delete`, which refuses an unconfirmed delete with 409, deletes the local unit as one Coach change batch and writes nothing remotely; an outdated hash answers 409, the calendar reloads and the card names the reason; the day shows "Gelöscht: <Name>" with "Rückgängig" while its week is shown, and undo restores the unit's content unchanged, waiting for the next sync like any local edit (#3027).
-
-#### Scenario: Edit a planned unit
-- **WHEN** the athlete taps the pencil "Einheit bearbeiten: <Name>" on an opened planned unit (a new unit is planned from the Bibliothek with "Einplanen"; the calendar has no add button)
-- **THEN** the pencil opens the unit editor (a dialog: sport, name, day and time, "Art der Einheit", target, the steps of an endurance unit as rows of minutes and zone or percent with "+ Schritt" and "+ Wiederholung" and the computed duration, or the exercises of a strength unit) and saves through the Coach's change batch with `POST /api/planned-units/{id}/update` (with the unit's content hash); the card shows "Gespeichert: <Name>" with "Rückgängig"; an illness check offers "Trotzdem speichern" (`accept_plan_findings`); a workout text the rows cannot show opens as text; nothing is written remotely.
-
-#### Scenario: Apply a shown replan preview
-- **WHEN** a stored adaptive preview with changes exists
-- **THEN** a card "Plananpassung" above the week lists each changed unit with its day and before and after ("Grundlage 60 min → 40 min") and, for an illness pause, that applying records today's check-in as ill; "Übernehmen" posts `confirmed` and the preview id to `POST /api/planning/replan/apply`, the Coach's local apply under the plan checks (an illness check offers "Trotzdem übernehmen"), and the receipt "Angepasst: n Einheiten" offers "Rückgängig" for all changes at once (`POST /api/change-history/undo-batch`); "Verwerfen" hides it until a newer preview; nothing is written remotely unless the switch of an illness pause is on (next scenario).
-
-#### Scenario: Send an illness pause to Intervals.icu with the replan
-- **WHEN** the shown replan pauses for illness (an illness pause not yet approved)
-- **THEN** the card offers the switch "Auch an Intervals.icu senden" above "Übernehmen", off by default and absent without such a pause; with it on, "Übernehmen" adds `sync_illness_to_intervals: true` (a boolean, anything else is 400) to `POST /api/planning/replan/apply`, which writes the pause days as SICK events through the same illness-pause sync the MCP `apply_adaptive_replan` uses, once, after the local apply committed (a failed write keeps the apply and the receipt says the send failed); the receipt names the days sent ("Krankheitspause an Intervals.icu gesendet: 3 Tage (07.12.–09.12.)"); with the switch off no request to Intervals.icu is made (#4646)
-
-#### Scenario: Ask for a fresh replan preview
-- **WHEN** the athlete taps "Plan prüfen" on the card "Plananpassung" under the calendar while no preview is open, or "Neu prüfen" beside "Übernehmen" on a shown preview
-- **THEN** `POST /api/planning/replan/preview` computes and stores a fresh preview from today's check-in, weather and calendar, as the Coach's `preview_adaptive_replan` did, and changes no unit; a preview with changes shows as the card above the week, one without says "keine nötig" (#4404 G10)
-
-#### Scenario: Planned steps as a list
-- **WHEN** the athlete opens a planned unit whose workout has structured steps
-- **THEN** the pane lists one row per step with its zone colour mark, duration or distance, zone, and the target range right-aligned ("110–128 bpm", "≤ 109 bpm", pace in min/km) from the zones in effect on the unit's day; a step without a range shows none; the description keeps only its free text, and the stored workout text and its export stay unchanged.
-
-#### Scenario: A planned unit has no hand-off to a Coach
-- **WHEN** the athlete opens a planned unit
-- **THEN** no button hands the unit to a Coach and no composer exists; a client over MCP reads the unit itself.
-
-#### Scenario: Provider send state of plan entries
-- **WHEN** the athlete views a pending planned unit, a strength unit Garmin cannot receive, or a changed Wahoo library workout
-- **THEN** a week with pending units or leftovers at a provider offers one "Woche synchronisieren" button in its heading (unit cards carry none; `garmin-strength-workout-push` and `training-library` define what it sends and removes); a blocked strength unit names the reason (no strength structure or an unmapped exercise) with exercise suggestions where an exercise is unmapped; a changed library workout shows "Wahoo: geändert" with an explicit send, and opening a view sends nothing.
-
-#### Scenario: Loading, empty, missing and failed reads
-- **WHEN** an analysis or session read is pending, has no data yet, lacks a single value, or fails
-- **THEN** a pending read shows a busy status line; an install without data shows one empty card per analysis tab with one action (the connections when no Garmin or Wahoo source is connected, "3 Monate anzeigen" when a source is connected and the tab shows the 4-week period, otherwise a sync); a missing value reads "nicht erfasst" in a muted style; a failed or 15-second timed-out read shows a "Konnte nicht geladen werden." alert with an "Erneut versuchen" action and neither a permanent loading line nor the empty card.
-
-#### Scenario: Chart units and labels
-- **WHEN** an analysis chart plots daily values, weekly sums, or weekly means
-- **THEN** its axis names the unit and the aggregation (for example "h · Wochensumme", "Schritte/Tag · Wochenmittel"), whole-number metrics show whole numbers, and value labels stay inside the chart and off marks and other labels.
-
-#### Scenario: Performance and recovery charts
-- **WHEN** domain series contain sparse, stale, current, or missing observations
-- **THEN** charts/tables retain dates, gaps, provenance and period-specific coverage, distinguish current reference lines from historical observations, and avoid fabricating normal ranges or duplicate prediction charts.
-
-#### Scenario: Recovery comparison wording and band
-- **WHEN** the Erholung view shows the HRV or resting-HR comparison for the athlete's earlier values
-- **THEN** the labels call it the range of the athlete's earlier values with its quartile limits, provisional state and earlier-night count, use no "normal", "usual", "green", "Basis" or "confirmed" wording and no helper sentence repeating it, the band uses a neutral colour whose series strokes keep at least 3:1 contrast against it in the light and dark themes, and the sleep chart shows no band.
-
-#### Scenario: Seven-day HRV mean
-- **WHEN** the Erholung view has at least three nights of HRV in the last seven days
-- **THEN** its information text adds the seven-day mean of ln(RMSSD) back-transformed to milliseconds with the night count, its position below, in or above the athlete's range, the variation and a provisional marker; otherwise it states the missing minimum.
-
-#### Scenario: Activity list and detail measurements
-- **WHEN** the athlete opens a completed session's "Details" in its calendar card or its "Feedback" dialog
-- **THEN** sport-appropriate pace/speed and cadence/step-frequency channels, units, missing points, and available metadata remain readable; failed detail loading retains the session summary and its explicit refresh path.
-
-#### Scenario: Equipment in a calendar card
-- **WHEN** a run or ride card opens, completed (with items it can take or an own choice) or planned (a local unit)
-- **THEN** a chip leads the opened card, under the title and date on wide screens and as the first line of the opened body on narrow ones, without "Details": "👟" for a shoe or "🚲" for a bike, the own choice, else the effective item with its source ("Plan", "Regel" or the Garmin label), else the suggestion marked "Vorschlag", else "–"; tapping it opens one select of the items and "Keiner", and nothing is saved until "Übernehmen", which posts the session's `activity_id` or the unit's `planned_unit_id` to `POST /api/equipment/assignment` and shows "Gespeichert." with "Rückgängig".
-
-#### Scenario: Default equipment table
-- **WHEN** Mehr › Ausrüstung shows the Laufschuhe or Fahrrad tab
-- **THEN** a "Standard" table lists one select per kind (Intervalle, Langer Lauf, Locker, Wettkampf; Drinnen, Draußen) of the tab's active main items and "–"; a change saves from today on, and with earlier sessions of the kind without an own choice it offers "Auf N anwenden" and "Nur künftig", where only the confirmed apply changes them and its receipt carries "Rückgängig".
-
-#### Scenario: Equipment editor
-- **WHEN** the athlete opens "+ Hinzufügen" in a tab of Mehr › Ausrüstung, or "Bearbeiten" or "Ausmustern" in an active local item's card
-- **THEN** one form holds name, sport (per tab), kind, the parent bike for a component, start date, kilometres and hours before, lifetime target and maintenance intervals and saves through `POST /api/equipment` with the item's revision and an explicit status; "Ausmustern" asks in the confirmation dialog and sends `confirmed`; each save re-reads the list and shows a receipt with "Rückgängig", a refusal stays in the form, and Garmin is never needed
-
-#### Scenario: Equipment and maintenance
-- **WHEN** equipment is displayed or maintenance is requested
-- **THEN** each item is one collapsible card that starts collapsed on every visit and shows its name (with a Garmin source tag for Garmin-only items), one status chip, one short line (parent bike for components, distance, lifetime percent) and a slim lifetime bar; a screen reader hears the name (and the Garmin source tag), the state and the lifetime percent once, with its meaning and an exceeded target the chip does not name, because the bar is decorative and hidden from the accessibility tree; an open card shows usage, maintenance with its history, Garmin state and status conflict, and the maintenance action with its receipt and undo, which only eligible active local gear offers under the equipment domain contract and whose receipt a background refresh of the list keeps during the same visit, tab and session; archived items appear only in a collapsed "Ausgemustert (n)" group.
-
-Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
-- `e2e/activity-details.spec.js::@responsive analysis lists sessions whose details failed to load`
-- `e2e/activity-details.spec.js::@responsive calendar details chart running dynamics per second and retry a failed read`
-- `e2e/activity-details.spec.js::@responsive calendar details expand Garmin-style charts`
-- `e2e/activity-details.spec.js::@responsive calendar details show running step frequency and cycling cadence`
-- `e2e/analysis-info.spec.js::@responsive latest measurement stays visible without inventing measurements in empty weeks`
-- `e2e/analysis-info.spec.js::@responsive recovery uses independent scales, honest coverage over exactly four weeks`
-- `e2e/analysis-info.spec.js::@responsive steps and floors show per-day units, whole numbers and the plotted basis`
-- `e2e/calendar-detail-pane.spec.js::@responsive a planned unit lists its steps with zone and target range instead of the workout notation`
-- `e2e/calendar-detail-pane.spec.js::@responsive Löschen acts at once, deletes a planned unit and Rückgängig brings it back`
-- `e2e/unit-editor.spec.js::@responsive the calendar edits and archives a unit`
-- `e2e/unit-editor.spec.js::@responsive the calendar applies a shown replan preview and Rückgängig takes it back as one batch`
-- `e2e/unit-editor.spec.js::@responsive the replan card of an illness pause sends it to Intervals.icu only with its switch`
-- `e2e/calendar-detail-pane.spec.js::@responsive Verschieben moves a planned unit to a tapped day and Rückgängig puts it back`
-- `e2e/calendar-week-compact.spec.js::@responsive compact calendar week shows one week, groups repeats and keeps one conflict style`
-- `e2e/calendar-week-compact.spec.js::@responsive the Monat switch shows the month grid and the calendar returns to the week`
-- `e2e/calendar-week-compact.spec.js::@responsive the sport filter hides other sports and their figures, keeps appointments and the week sync, and is remembered`
-- `e2e/contracts.spec.js::planned agenda prioritizes dates and sessions with compact weather and expandable details`
-- `e2e/data-states.spec.js::@responsive a failed analysis read shows an error with retry instead of a permanent loading line`
-- `e2e/data-states.spec.js::@responsive a failed equipment read offers a retry`
-- `e2e/data-states.spec.js::@responsive a hanging analysis read times out into the retry state`
-- `e2e/data-states.spec.js::@responsive an empty install shows one empty card with one action per analysis tab`
-- `e2e/library-wahoo-state.spec.js::@responsive a changed Wahoo library workout offers the explicit send`
-- `e2e/planned-sync-button.spec.js::@responsive a week with pending units offers one sync button that queues their pushes`
-- `e2e/session-focus.spec.js::@responsive a planned strength unit keeps its field labels whole at phone width`
-- `e2e/settings-hub.spec.js::@responsive collapsible sections share one chevron and the page passes the contrast check` (axe on the equipment page)
-- `e2e/strength-garmin-blocked.spec.js::@responsive a strength unit says why it does not reach Garmin and offers the fix`
-- `e2e/training-feature-panels.spec.js::@responsive equipment keeps local authority and groups archived sources`
-- `public/activity-analysis.js::renderPanel`
-- `public/activity-details.js::render`
-- `public/analysis.js::equipmentCard`
-- `public/analysis.js::equipmentState`
-- `public/analysis.js::recoveryReferenceLabel`
-- `public/analysis.js::recoveryRollingNote`
-- `public/analysis.js::renderAnalysisHistory`
-- `public/analysis.js::renderRecoveryCharts`
-- `public/analysis.js::renderTrainingRecords`
-- `public/analysis.js::requestAnalysisReport`
-- `public/components.js::createErrorState`
-- `public/components.js::createLoadingState`
-- `public/components.js::markValueMissing`
-- `public/performance-view.js::renderPerformance`
-- `public/plan-views.js::plannedStepList`
-- `public/plan-views.js::plannedUnitActions`
-- `public/plan-views.js::renderLibrary`
-- `public/plan-views.js::renderPlanned`
-- `tests/analysis-presentation.test.cjs`
-- `tests/plan-views-hr-cap.test.cjs::a step range reads as a span, an open lowest or top zone, or a pace in min/km`
-- `tests/plan-views-sport-label.test.cjs`
-
-Source sections and these browser scenarios were inspected; this requirement does not independently re-specify backend calculations.
-
-### Requirement: Derived values are marked and controls stay reachable
-The client SHALL name each dashed line and show no "Schätzung" qualifier on derived or estimated values; their source or method name stays (#3297). Interactive controls on the analysis and nutrition routes SHALL keep a 44 px hit area and every text/background pair SHALL meet WCAG AA in both themes. Desktop (>= 1100 px) SHALL use a 15-16 px text size, bounded form fields and two charts per row.
-
-#### Scenario: Estimates and predictions
-- **WHEN** a derived value (VO2max, race predictions, CP/CS, load, fitness/fatigue/form, heart-rate drift, projected daily expenditure) is shown
-- **THEN** it carries no "Schätzung" chip, 5 and 10 km predictions show minutes and seconds while half marathon and marathon show hours and minutes, VO2max keeps the precise provider value's one decimal, and a dashed line is named in the legend.
-
-#### Scenario: Hit areas and contrast
-- **WHEN** the analysis or nutrition routes render in the light theme
-- **THEN** info buttons and summaries measure at least 44 px and axe reports no violation; zone percentages use neutral text with the colour on a swatch.
-
-#### Scenario: Nutrition overview
-- **WHEN** the diary, the history or the product tab renders
-- **THEN** calories form one hero tile above one macro row, runs of days without data collapse to one row, and the product tab has one primary action.
-
-#### Scenario: Desktop card rows
-- **WHEN** an Analyse tab or another view with the two-column chart grid renders on a desktop
-- **THEN** two cards in a row have the same height, and a card alone in its row spans the full row width; the phone layout keeps one column (#3154).
-
-Evidence: `public/performance-view.js::currentPerformanceRows`, `public/performance-view.js::predictionTime`, `public/nutrition.js::nutritionChartRows`, `tests/test_css_design_tokens.py::test_training_focus_percentages_use_neutral_text_in_both_themes`, `tests/analysis-presentation.test.cjs::race prediction rows exclude body weight and empty states give a reason`, `backend/providers/garmin_health_mapping.py:_map_max_metrics`, `tests/test_performance_garmin_metrics.py:test_precise_vo2max_wins_over_its_rounded_twin`, `e2e/estimates-targets.spec.js`.
-
-### Requirement: Selection, sources and axes read consistently
-The client SHALL fill the selected tab or range with one accent style everywhere, show the app name, a password toggle and an invalid-field border on the login, and show a meal source only when it differs from the manual local default. Charts SHALL keep a minimum axis span, draw a flat series as a line and space tick labels evenly, naming weeks "Woche ab". Session detail SHALL show one muted source line with the provenance folded away.
-
-#### Scenario: Selection and login
-- **WHEN** a segment tab, a range switch or the main navigation shows its active entry, or the login rejects a password
-- **THEN** tabs and range switch share one filled accent style, the active navigation entry is filled, and the password field gets a red border with `aria-invalid`.
-
-#### Scenario: Flat series and weekly axes
-- **WHEN** a session series is constant or a weekly chart renders
-- **THEN** the axis spans at least 5 % of the level and the series is a line; weekly charts name "Woche ab" and label evenly spaced weeks.
-
-#### Scenario: Source lines
-- **WHEN** a diary entry is manual and local, or a session carries provider data
-- **THEN** the entry shows no source line, and the session shows one muted "Quelle" line with the provenance details folded.
-
-Evidence: `public/analysis.js::appendAnalysisDateTicks`, `public/activity-analysis.js::chartRange`, `public/activity-details.js::providerNotes`, `public/nutrition.js::nutritionCard`, `public/auth.js::setLoginError`, `e2e/ux-polish.spec.js`.
-
-### Requirement: Calendar cards carry the single-session analysis
-The calendar card of a completed session SHALL carry its single-session analysis behind an "Alle Details" button (a dialog), with "Feedback" beside it. The Analyse tab SHALL have no separate list of sessions, the calendar SHALL page back without limit so every stored session stays reachable, and the Coach SHALL NOT receive per-second running dynamics.
-
-#### Scenario: Details dialog
-- **WHEN** the athlete opens "Alle Details" of a completed session
-- **THEN** its charts, zones, laps, values, form drift and provider notes appear in the dialog, followed by the value tables, strength sets and recordings; a failed or timed-out read shows the retry card; the card has no inline Details, no close button and no feedback field.
-
-#### Scenario: Time in zones
-- **WHEN** the athlete opens a completed session's card
-- **THEN** below its values one slim bar shows the session's time per zone (power zones for a ride that has them, else heart-rate zones) with the minutes per zone below and the zone kind and source ("Herzfrequenzzonen · Garmin Connect"), read from the same session read as "Details" (one request per session and calendar data while both are open; a failed read is read again); a session without zones or with a failed read shows no bar.
-
-#### Scenario: Session chart scale
-- **WHEN** a session channel is charted
-- **THEN** its scale runs from the 1st to the 99th percentile (elevation: minimum to maximum) plus 8 % padding and never below zero for a non-negative channel; speed of a run, walk, hike or swim is drawn as pace in min/km or min/100 m with faster on top, and speeds below 0.3 m/s are gaps
-
-#### Scenario: Running dynamics per second
-- **WHEN** a run has stored running dynamics streams
-- **THEN** each available one is charted per second with the same name as its average in the value list and named in the data coverage, and the Coach's activity details carry only the averages.
-
-#### Scenario: Feedback dialog of a completed session
-- **WHEN** the athlete taps "Feedback" on an opened completed session
-- **THEN** it opens the dialog with the session type, session RPE, deviation reason, notes and the confirm, split and delete actions; the card has no Coach action and no composer to fill.
-
-#### Scenario: No sessions segment in Analyse
-- **WHEN** the athlete opens the Analyse tab or an old `#analysis/sessions` link
-- **THEN** Analyse shows Laufen, Radfahren, Kraft, Belastung and Erholung only, and the old link opens the calendar overview instead.
-
-#### Scenario: Paging back without limit
-- **WHEN** the athlete pages back to a week before the configured weeks back and before the loaded sessions
-- **THEN** the calendar loads the older completed sessions page by page from the session list, newest first, adds only sessions older than the loaded ones, and shows them with Details and Feedback like any other session.
-
-Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
-- `backend/activities/detail_contract.py:activity_detail_contract`
-- `backend/coach/activity_read_tools.py:CoachActivityReadToolService`
-- `e2e/activity-details.spec.js::@responsive calendar details chart running dynamics per second and retry a failed read`
-- `e2e/activity-details.spec.js::@responsive calendar details expand Garmin-style charts`
-- `e2e/activity-details.spec.js::@responsive the calendar details open a Garmin-only indoor session; old Einheiten links land on the calendar`
-- `e2e/activity-details.spec.js::@responsive the calendar pages back past the loaded weeks and loads older sessions`
-- `e2e/calendar-detail-pane.spec.js::@responsive an opened completed session shows its time in zones as one bar with the source`
-- `e2e/ux-polish.spec.js::a session's calendar details keep a flat series as a line on a real axis @responsive`
-- `public/activity-analysis.js::loadPanel`
-- `public/navigation.js::routeFromHash`
-- `public/plan-views.js::appendPlannedZoneTime`
-- `public/plan-views.js::loadOlderSessions`
-- `public/plan-views.js::plannedActivityActions`
-- `tests/test_activity_detail_contract.py:StreamTests.test_streams_are_downsampled_with_aligned_equal_length_channels`
-- `tests/test_coach_activity_read_tools.py:test_activity_detail_exposes_the_session_bundle_for_corrections`
-
-### Requirement: Analyse is split by sport
-The Analyse tab SHALL show the segments Laufen, Radfahren, Kraft, Belastung and Erholung in this order, without a Leistung segment. Laufen and Radfahren SHALL each show only their sport's values and estimates and end with their records; Belastung and Erholung SHALL stay sport-independent. Every value and chart of the former Leistung segment SHALL appear in exactly one segment, and an old Leistung or Rekorde link SHALL open Laufen.
-
-#### Scenario: Laufen
-- **WHEN** the athlete opens Analyse › Laufen
-- **THEN** it shows the running current values (LT2 pace, power and heart rate as "Anaerobe Schwelle (LT2) · …", LT1 pace and heart rate as "Aerobe Schwelle (LT1) · …", VO2max), the development charts (threshold pace with the LT1 pace line, VO2max, running tolerance), the race predictions and directly below them the experimental critical-speed line; its records card closes the tab; no cycling value appearss.
-
-#### Scenario: Radfahren
-- **WHEN** the athlete opens Analyse › Radfahren
-- **THEN** it shows the cycling current values (LT2 FTP and heart rate as "Anaerobe Schwelle (LT2) · …", power per weight, LT1 power and heart rate as "Aerobe Schwelle (LT1) · …", VO2max), the experimental critical-power line and the development charts (FTP with the LT1 power line, VO2max); an LT1 point's readout names its heart rate and origin, and a week without three own steady sessions is a gap; no running value appears.
-
-#### Scenario: Records card
-- **WHEN** the athlete opens Analyse › Laufen or Radfahren
-- **THEN** the card "Rekorde" at the end of the tab shows (Radfahren) or (Laufen): "Einzelne Fahrt" (farthest ride, longest ride by moving time, most elevation gain in one outdoor ride; indoor and virtual rides never count) and the all-time power profile with its coverage note; "Einzelner Lauf" (the same three for one run) and the all-time best efforts under the title "Bestwerte" (only the best time over 1 km, 5 km, 10 km, half marathon and marathon, always these five rows; a distance without an own best shows Garmin's personal record with its record date and a dashed "Garmin" chip, and "–" where neither exists); each value has its date in its own column and its source, a missing value reads "–", a tie goes to the earlier session, and every date that names an activity opens it.
-
-#### Scenario: Kraft
-- **WHEN** the athlete opens Kraft and completed strength sessions exist in the chosen period
-- **THEN** the shared period selector (4 Wochen, 3 Monate, 6 Monate, 12 Monate; 3 Monate at first) sits above two charts, "Oberkörper" and "Beine", each bar the number of sessions of that calendar week that trained the side (its executed sets, else the session focus; a full body session counts for both), with the average in the heading and no label for a zero; sessions that decide neither are named below as "<n> Einheiten ohne Oberkörper- oder Beinschwerpunkt, nicht zugeordnet." and never guessed; no strength load, no volume; without a session in the period the one empty card shows
-
-#### Scenario: Cross-sport values
-- **WHEN** the athlete opens Analyse › Belastung or Erholung
-- **THEN** the endurance score is charted in Belastung, readiness stays in Erholung, and the weekly training status is not charted because it repeats the acute load in Belastung.
-
-#### Scenario: Empty sport and old links
-- **WHEN** one sport has no current values, charts, best efforts or estimates, or the athlete opens `#analysis/performance`
-- **THEN** that sport's segment shows its one empty card while the other sport keeps its content, and the old link opens Laufen.
-
-#### Scenario: Empty card
-- **WHEN** every container of the active segment is empty
-- **THEN** one empty card shows the title "Noch keine Laufdaten", "Noch keine Raddaten", "Noch keine Belastungsdaten" or "Noch keine Erholungsdaten"; with a connected source and the 4-week period of Belastung or Erholung the cause is "Keine Daten in den letzten 4 Wochen." with the action "3 Monate anzeigen", with a connected source otherwise "Noch keine Daten abgeglichen." with "Jetzt abgleichen", and without a source "Garmin oder Wahoo ist nicht verbunden." with "Anbindung einrichten".
-
-#### Scenario: Slow or failed read
-- **WHEN** an Analyse report or detail read takes longer than 15 seconds or fails
-- **THEN** the view shows an error with "Erneut versuchen" instead of a loading state.
-
-#### Scenario: Power table and estimate line
-- **WHEN** the power profile and the critical-power estimate are shown
-- **THEN** the table lists all thirteen all-time durations from 5 s to 1 h, a value from an indoor ride with a dashed "Indoor" chip, and the line "Experimentell · CP (28 Tage): …" (CS for running) names per fit CP and W′ (kJ) or CS and D′ with "(unsicher)", the count of race efforts, or "—" for a fit that is not `ok`; a line without any `ok` fit is not shown.
-
-Evidence: `public/analysis.js::renderAnalysisSegments`, `public/analysis.js::renderStrengthAnalysis`, `backend/performance/report_service.py::TrainingReportReadService.strength`, `public/analysis.js::renderRunningBestEfforts`, `public/analysis.js::renderActivityRecords`, `backend/performance/activity_records.py::activity_records`, `public/analysis.js::criticalPowerLine`, `public/analysis.js::renderAnalysisHistory`, `public/performance-view.js::renderCurrentPerformance`, `public/navigation.js::routeFromHash`; `tests/analysis-presentation.test.cjs::an analysis segment is empty only when every content container reports no data`, `tests/analysis-presentation.test.cjs::current performance shows the status lines below its heading`, `e2e/performance-values.spec.js::@responsive Laufen and Radfahren each show only their sport`, `e2e/analysis-on-demand.spec.js::@responsive the sport tabs end with their records and a record's date opens its activity`, `e2e/analysis-info.spec.js::@responsive Kraft shows how often per week the upper body and the legs were trained`, `tests/test_activity_records.py`.
-
 ### Requirement: Stamping inputs and refusal
 
 The asset version SHALL be the first 10 hex characters of the SHA-256 of the file content. The service-worker cache name SHALL be computed from the worker source and from every precached path with its content hash, so a file outside the precache list does not change it. Stamping SHALL fail when the worker lacks its `ASSETS` list or the `__ASSET_HASH__` token, or lists a path that is not a static target.
@@ -533,11 +252,11 @@ Evidence: `backend/http_api/static_assets.py::StaticAssetService._build_stamped`
 
 ### Requirement: Route table and defaults
 
-The client SHALL recognise exactly the hashes of the router table in `docs/view-catalogue.md` (case-insensitive) and resolve a former route to the one that replaced it. The main links SHALL lead to `#plan/overview`, `#analysis/running`, `#nutrition/diary` and `#more`; `#plan` without a segment opens Übersicht and `#more` opens Anbindungen.
+The client SHALL recognise exactly the hashes of the router table in `docs/view-catalogue.md` (case-insensitive) and resolve a former route to the one that replaced it. The main links SHALL lead to `#nutrition/diary` and `#more`; `#nutrition` opens Tagebuch and `#more` opens Profil.
 
 #### Scenario: Unknown hash
 - **WHEN** the hash is not in the table
-- **THEN** the plan overview opens and the address is replaced by `#plan/overview` without a new history entry
+- **THEN** the diary opens and the address is replaced by `#nutrition/diary` without a new history entry
 
 #### Scenario: Modified click
 - **WHEN** a navigation or segment link is clicked with Ctrl, Cmd, Shift, Alt or a non-primary button
@@ -582,7 +301,7 @@ Evidence: `public/service-worker.js` (`fetch` listener, `NAVIGATION_TIMEOUT_MS`,
 Destructive or discarding actions SHALL use one modal confirmation with a title that asks the question, a message that names the consequence, "Abbrechen" and an accept button named by a verb (no default title or label); `docs/view-catalogue.md` lists the texts per action. Closing the dialog in any way SHALL count as declined, and a newer confirmation SHALL decline a pending one.
 
 #### Scenario: Reversible deletes act at once
-- **WHEN** the athlete taps "Löschen" on a planned unit, a library entry, a meal or an own product
+- **WHEN** the athlete taps "Löschen" on a meal or an own product
 - **THEN** it is removed at once, the undo line "Gelöscht: …" with "Rückgängig" shows at its place, and no question is asked; only a bulk or irreversible action (the removal from the product database, data deletion, logout) keeps its dialog
 
 #### Scenario: Accent and danger buttons
@@ -619,7 +338,7 @@ The client SHALL use words in dialogs and icons on rows and cards. In a dialog "
 - **WHEN** a button in `public/*.js` or `index.html` breaks one of these rules
 - **THEN** `tests/button-concept.test.cjs` fails
 
-Evidence: `tests/button-concept.test.cjs`; `e2e/competition-editor.spec.js`; `e2e/training-feature-panels.spec.js`.
+Evidence: `tests/button-concept.test.cjs`.
 
 ### Requirement: Write buttons show their saving state
 
@@ -641,71 +360,15 @@ A status toast SHALL be a polite `status` shown for 3 seconds. An error toast SH
 
 Evidence: `public/shared.js::toast`; `public/shared.js::sessionEndedError`. Tests: `tests/frontend-failure-paths.test.cjs::the session-ended abort is German, marked, and never toasted`; `e2e/status-strip.spec.js::@responsive a toast never covers the navigation`.
 
-### Requirement: Calendar day notes and week figures
-
-A calendar day SHALL show plain note lines for a competition ("<priority>-Wettkampf: <name>"), a day status ("Ruhetag geplant" without a session, "Trainingspause") and one calendar line with the appointment names without marker tokens, each with " · ganztägig" or its start time, followed by the markers "Kein Training", "Keine Intensität" and "Nur kurze Einheiten". An empty day SHALL read "Keine Aktivität" (past) or "Keine Einheit geplant" (today and later), an empty week "Keine Einheiten".
-
-#### Scenario: Week figures with missing values
-- **WHEN** a completed ride, run, walk, hike, swim, nordic ski or row has no distance, or a session has no load
-- **THEN** the week figure adds "N Aktivität(en) ohne Distanz" or "N Einheit(en) ohne Belastung"; other sports without a distance are not counted as missing
-
-#### Scenario: Start time
-- **WHEN** a planned unit is stored at midnight
-- **THEN** no start time is shown, while a recorded activity keeps a midnight start
-
-#### Scenario: Workout profile strip
-- **WHEN** a session carries a workout profile of at most 1000 segments
-- **THEN** a strip scaled to 110 % of its highest value is drawn; a profile with more segments or no value draws none
-
-#### Scenario: Replan notice
-- **WHEN** the plan needs a replan or an illness pause awaits a forecast or approval
-- **THEN** the card "Plananpassung" of the calendar shows the stored preview or offers "Plan prüfen"; no notice asks the athlete to ask a Coach.
-
-Evidence: `public/plan-views.js::plannedDayNoteSpecs`; `public/plan-views.js::renderPlannedDay`; `public/plan-views.js::calendarWeekDistance`; `public/plan-views.js::calendarWeekLoad`; `public/plan-views.js::plannedUnitStartTime`; `public/plan-views.js::calendarWorkoutProfile`. Tests: `tests/calendar-badges.test.cjs::day notes show competition, confirmed rest status and one calendar line with deduplicated markers`; `tests/plan-views-week-distance.test.cjs::week distance reports distance sports without distance as missing`; `tests/plan-views-week-distance.test.cjs::week load sums known values and names the sessions without one`; `tests/plan-views-times.test.cjs::date-only planned units at midnight show no start time`; `tests/plan-views-times.test.cjs::completed activities keep their recorded midnight start time`.
-
-### Requirement: Analysis chart reading aids
-
-Every analysis chart SHALL pad its value axis by 12 % of the span (at least a unit-specific minimum), label only the latest, highest, lowest and first reading, and offer "Werte ansehen" with a table of the plotted values. Each day with a value SHALL be one inspectable marker; the chart is one tab stop on the latest day and arrow keys, Home and End move between days.
-
-#### Scenario: Value table
-- **WHEN** "Werte ansehen" is opened
-- **THEN** the table has the columns "Woche ab" (weekly) or "Tag", "Wert", and for one series "Messungen" and "Quelle"; it lists the newest first, shows the last six rows and offers "Alle N Wochen|Tage anzeigen" for the rest (#3928).
-
-#### Scenario: Recovery beyond 3 months
-- **WHEN** Erholung shows 6 or 12 months
-- **THEN** every chart plots the mean of each calendar week, dated at its Monday, with "Wochenmittel" in its caption, and the readiness axis runs from 0 to 100 (#3928).
-
-#### Scenario: Weekly values
-- **WHEN** a period of 3, 6 or 12 months is shown
-- **THEN** each chart plots one value per week: the last value for acute and smoothed load, fitness and threshold pace, the sum for training time and session-RPE load, the mean for steps and floors, the median for VO2max, and every dated value for FTP
-
-#### Scenario: Info explanation in place
-- **WHEN** the info control of a series is opened
-- **THEN** it states "Daten für N von M Tagen|Wochen vorhanden." and, below three readings, "Wenige Messungen · kein belastbarer Trend."; it opens in place under its control, pushes the content down and covers nothing, states value, date and source once, and closes with Escape
-
-#### Scenario: One reading
-- **WHEN** a series has a single reading
-- **THEN** no curve is drawn and "Ein einzelner Messwert zeigt noch keinen Verlauf; mindestens zwei datierte Werte sind erforderlich." is shown with the table
-
-#### Scenario: Readable axes and honest series
-- **WHEN** a chart has a long period or a series without a drawn line
-- **THEN** the date labels keep a round step, or an even one, so that no more labels than fit are drawn (4 on a phone, 7 on a wide screen) even for 12 months of days; a weekly chart names its week starts at the top right, clear of the first label; a series with one reading or none has no legend entry and sets no axis range, and its table cell is "–" without a date; the coverage of a weekly series counts the weeks of the chart's period; data that begins in the last 70 % of the period says "Daten ab dd.mm.jjjj."; a pulse chart spans at least ten beats
-
-Evidence: `public/analysis.js::analysisChart`; `public/analysis.js::analysisPlotScales`; `public/analysis.js::analysisLabelledPoints`; `public/analysis.js::appendAnalysisPointInspectors`; `public/analysis.js::analysisWeeklyLastPoints`; `public/analysis.js::analysisWeeklySumPoints`; `public/analysis.js::analysisWeeklyMeanPoints`; `public/analysis.js::analysisWeeklyPerformancePoints`; `public/activity-analysis.js::chartRange`; `public/activity-analysis.js::speedChannel`. Tests: `e2e/analysis-info.spec.js::@responsive a history chart is one tab stop with arrow-key navigation inside a named region`; `tests/analysis-presentation.test.cjs::analysis popovers stay inside the viewport on narrow screens and flip above when needed`; `tests/analysis-presentation.test.cjs::weekly daily-activity mean averages known days and keeps empty weeks as gaps`.
-
 ### Requirement: Display formats
 
 The client SHALL format numbers, dates and times for `de-DE`: numbers with at most one fraction digit unless a view states otherwise, distances in km with exactly one decimal, durations in words ("45 min", "1 h 15 min"), clock times (pace, laps, forecasts) as "m:ss" or "h:mm:ss", a calendar day key without shifting the day, and relative days as "Heute", "Morgen", "Gestern", "in N Tagen" and "vor N Tagen".
-
-#### Scenario: Sport label
-- **WHEN** a session carries the neutral sport
-- **THEN** it reads "Radfahren", "Rad indoor" (a ride indoors or virtual), "Laufen", "Schwimmen", "Kraft" or "Andere"
 
 #### Scenario: Today
 - **WHEN** a view needs today's date
 - **THEN** it is the calendar day of the profile time zone, else of the browser
 
-Evidence: `public/format.js` (`number`, `distance`, `duration`, `clock`, `relativeDay`); `public/performance-view.js::activitySportLabel`; `public/views.js::timezoneDateKey`. Tests: `tests/format.test.cjs::duration uses minutes under one hour and h:mm h from one hour`; `tests/plan-views-sport-label.test.cjs::completed activities are labelled from the canonical sport and environment`.
+Evidence: `public/format.js` (`number`, `distance`, `duration`, `clock`, `relativeDay`); `public/views.js::timezoneDateKey`. Tests: `tests/format.test.cjs::duration uses minutes under one hour and h:mm h from one hour`.
 
 ### Requirement: One spelling per value
 
@@ -733,13 +396,4 @@ Betrieb & Diagnose SHALL read the newest 250 log entries and show each as "[time
 - **WHEN** the deletion succeeded
 - **THEN** a failed Wahoo revocation is named, and so are recovery copies, automatic backups and server log files that could not be removed
 
-Evidence: `public/views.js::renderReleaseChangelog`, `public/views.js::releaseChangeGroups`, `e2e/navigation.spec.js::@responsive Betrieb & Diagnose lists the release changes from the image as plain text, a build without them keeps the version line`, `tests/copy-labels.test.cjs::release changes are grouped as Neu, Verbessert, Behoben and the rest, without type and pull request number`; `public/diagnostics.js::loadLogs`; `public/diagnostics.js::formatLogEntry`; `public/diagnostics.js::downloadServerLogs`; `public/settings.js::downloadDatabaseBackup`; `public/settings.js::saveGpsTracks`; `public/settings.js::deleteGpsTracks`; `public/settings.js::deletePrivacyData`. Tests: `e2e/downloads.spec.js::settings and diagnostics downloads carry the Pacecraft name`; `e2e/first-threshold-gps.spec.js::the GPS-tracks switch takes clicks once loaded and a failed save restores the confirmed state`; `e2e/history-undo.spec.js::history panel is absent while diagnosis and logs remain available`.
-
-### Requirement: Planning receipts show the plan checks' notes
-A receipt of a planning write in the UI (library, unit, plan, replan) SHALL list the notes of the plan checks that the write returned, one sentence per plan note code and severity as "Warnung|Hinweis: <label> am <dates> (<evidence>).", the dates of all notes of a code merged; unknown codes are skipped.
-
-#### Scenario: Plan check notes
-- **WHEN** a planning route returns findings with a receipt
-- **THEN** the receipt names each finding's severity, label, dates and evidence; an accepted blocking finding reads as a warning, and an intensity distribution note names its week by its Monday ("in der Woche ab <date>", several "in den Wochen ab <dates>").
-
-Evidence: `public/shared.js::appendPlanNotes`; `public/plan-views.js::libraryReceiptLine`. Tests: `tests/calendar-badges.test.cjs::plan notes render safe labels, dates, evidence and warning emphasis`; `tests/calendar-badges.test.cjs::repeated plan notes condense to one line, distribution weeks by their first day (#2617)`; `tests/calendar-badges.test.cjs::a planning receipt shows the plan checks' notes the write returned (#4404 G4)`.
+Evidence: `public/views.js::renderReleaseChangelog`, `public/views.js::releaseChangeGroups`, `e2e/navigation.spec.js::@responsive Betrieb & Diagnose lists the release changes from the image as plain text, a build without them keeps the version line`, `tests/copy-labels.test.cjs::release changes are grouped as Neu, Verbessert, Behoben and the rest, without type and pull request number`; `public/diagnostics.js::loadLogs`; `public/diagnostics.js::formatLogEntry`; `public/diagnostics.js::downloadServerLogs`; `public/settings.js::downloadDatabaseBackup`; `public/settings.js::saveGpsTracks`; `public/settings.js::deleteGpsTracks`; `public/settings.js::deletePrivacyData`. Tests: `e2e/downloads.spec.js::settings and diagnostics downloads carry the Pacecraft name`; `e2e/history-undo.spec.js::history panel is absent while diagnosis and logs remain available`.

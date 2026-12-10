@@ -36,7 +36,6 @@ from backend.provider_credentials import (
     GARMIN_TOKENSTORE_STATE_KEY,
 )
 from backend.providers.garmin_capability import clear_capability_state
-from backend.sync.garmin_personal_status import SDK_SKIPPED_KEY
 
 _LOGGER = logging.getLogger("intervals_coach")
 
@@ -205,8 +204,6 @@ class GarminTokenStore:
         with self._database_manager().unit_of_work() as db:
             self._key_values.set(db, GARMIN_TOKENS_KEY, blob)
             self._key_values.delete(db, GARMIN_TOKENSTORE_STATE_KEY)
-            # A fresh login replaces the one a sync skipped; drop its card hint.
-            self._key_values.delete(db, SDK_SKIPPED_KEY)
             # ...and a paused capability belongs to the old login.
             clear_capability_state(db, self._key_values)
         self._registry.replace_tokens(blob)

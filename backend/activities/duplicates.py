@@ -4,9 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from backend.activities.matching import first_present as _first_present
-
 __all__ = ["deduplicate_api_records"]
+_IDENTITY_KEYS = ("id", "activityId", "external_id")
+
+
+def _identifier(record: dict[str, Any]) -> Any:
+    return next(
+        (record[key] for key in _IDENTITY_KEYS if record.get(key) not in (None, "")),
+        None,
+    )
 
 
 def deduplicate_api_records(records: list[Any]) -> list[Any]:
@@ -17,7 +23,7 @@ def deduplicate_api_records(records: list[Any]) -> list[Any]:
         if not isinstance(record, dict):
             result.append(record)
             continue
-        identifier = _first_present(record, ("id", "activityId", "external_id"))
+        identifier = _identifier(record)
         if identifier in (None, ""):
             result.append(record)
             continue

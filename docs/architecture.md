@@ -12,7 +12,7 @@ The AST layer tests in `tests/test_backend_layer_contracts.py` enforce the permi
 | providers | `backend.providers` | `backend.canonical`, `backend.config`, `backend.errors`, `backend.observability`, `backend.providers`, `backend.runtime.clock`, `backend.runtime.ports`, `backend.runtime.socket_deadline` |
 | canonical | `backend.canonical` | `backend.canonical` |
 | http_api | `backend.http_api` | domain packages, shared modules, `backend.http_api`, `backend.runtime` |
-| domain | `backend.activities`, `backend.athlete`, `backend.backup`, `backend.calendar`, `backend.coach`, `backend.diagnostics`, `backend.history`, `backend.nutrition`, `backend.performance`, `backend.planning`, `backend.push`, `backend.sync`, `backend.weather` | domain packages, shared modules, `backend.app`, `backend.db`, `backend.providers`, `backend.runtime` |
+| domain | `backend.activities`, `backend.athlete`, `backend.backup`, `backend.coach`, `backend.diagnostics`, `backend.history`, `backend.nutrition`, `backend.performance`, `backend.push`, `backend.sync` | domain packages, shared modules, `backend.app`, `backend.db`, `backend.providers`, `backend.runtime` |
 | db | `backend.db` | shared modules, `backend.db`, `backend.runtime` |
 | runtime | `backend.runtime` | shared modules, `backend.runtime` |
 | shared | every other `backend` package or module, among them `backend.app`, `backend.change_history`, `backend.config`, `backend.errors`, `backend.observability`, `backend.pagination`, `backend.privacy`, `backend.provider_credentials`, `backend.settings` | domain packages, shared modules, `backend.db`, `backend.providers`, `backend.runtime` |
@@ -45,19 +45,17 @@ Shared modules: `backend.canonical`, `backend.change_history`, `backend.config`,
 |  | backend/ Domain Layer                                                               |  |
 |  |   - backend.app       : Shared application context (domain builders read it)        |  |
 |  |   - backend.http_api  : HTTP server, routing, transport and the /mcp endpoint       |  |
-|  |   - backend.coach     : Coach context, tools, MCP surface and packs                 |  |
-|  |   - backend.sync      : Provider synchronization, scheduling and durable jobs       |  |
+|  |   - backend.coach     : Context, tools, MCP surface and packs, write gate           |  |
+|  |   - backend.sync      : Garmin synchronization, scheduling and durable jobs         |  |
 |  |   - backend.providers : External provider adapters and response handling            |  |
-|  |   - backend.athlete   : Profile, check-ins and athlete-local time                  |  |
-|  |   - backend.activities: Activity reads, matching, feedback and workout projections  |  |
-|  |   - backend.performance: Derived/readiness context and chart history                |  |
-|  |   - backend.planning  : Plans, library, workouts, conflicts and season preparation  |  |
-|  |   - backend.weather   : Weather projections and caching                              |  |
-|  |   - backend.calendar  : Public/external calendar data                                |  |
-|  |   - backend.nutrition : Nutrition entries, templates and product workflows          |  |
+|  |   - backend.athlete   : Profile, body entries and athlete-local time                |  |
+|  |   - backend.activities: Duplicate handling of the Garmin activity list              |  |
+|  |   - backend.performance: Activity energy, body history and daily health             |  |
+|  |   - backend.nutrition : Diary, templates, products, energy model and plan rules     |  |
 |  |   - backend.backup    : Export, validation and restore workflows                    |  |
 |  |   - backend.diagnostics: Safe diagnostics and logging views                         |  |
 |  |   - backend.history   : Change history and undo                                      |  |
+|  |   - backend.push      : Web Push subscription, checks and delivery                  |  |
 |  |   - backend.runtime   : Lifecycle and maintenance state                              |  |
 |  |   - backend.db        : Repositories, schema and SQLCipher persistence              |  |
 |  |   - backend.canonical : Standard-library vocabulary and canonical records           |  |
@@ -72,15 +70,18 @@ Shared modules: `backend.canonical`, `backend.change_history`, `backend.config`,
 |  +-------------------------------------------------------------------------------------+  |
 +-------------------------------------------------------------------------------------------+
        |                                |                             |
-       | HTTPS REST (writes only)       | HTTPS (Garmin, Wahoo)       | HTTPS REST
+       | HTTPS GET (calendar only)      | HTTPS (Garmin, Wahoo)       | HTTPS REST
        v                                v                             v
 +------------------+      +-----------------------+      +--------------------+
-|  Intervals.icu   |      |  Garmin / Wahoo       |      |  Open-Meteo & ICS  |
-|  (output only)   |      |  - Activities, FIT    |      |  - 14-Day Forecast |
-|  - Workouts      |      |  - Sleep, HRV, Health |      |  - Air & Pollen    |
-|  - Competitions  |      |  - Thresholds         |      |  - Life Calendars  |
-|  - Thresholds    |      |  - Strength workouts  |      |                    |
+|  Intervals.icu   |      |  Garmin / Wahoo       |      |  Food databases    |
+|  (read-only)     |      |  - Garmin: activity   |      |  - Open Food Facts |
+|  - Planned       |      |    list, sleep, HRV,  |      |  - Yazio (option)  |
+|    workouts      |      |    health, weigh-ins  |      |  - BLS (bundled)   |
+|  - RACE A/B/C    |      |  - Writes: weight and |      |                    |
+|                  |      |    body fat (Wahoo:   |      |                    |
+|                  |      |    profile weight)    |      |                    |
 +------------------+      +-----------------------+      +--------------------+
+
 ```
 
 An MCP client (the athlete's coaching path) reaches `/mcp` (`backend/http_api/mcp.py`) directly from an allowed LAN address, never through the reverse proxy. The MCP surface, context packs, writes, credentials and snapshots live in `backend/coach/mcp_*.py` and run through the Coach's own tools and write gate ([MCP clients](setup.md#mcp-clients), [Coach](coach.md)).
@@ -90,13 +91,14 @@ The browser client is a plain JavaScript PWA. `app.js` bootstraps the client;
 owns generic helpers and cross-view UI state; `sync-status.js` owns sync,
 connectivity, provider freshness, and progress state; and `sync-actions.js`
 owns refresh actions. `notifications.js` owns the push subscription (permission,
-subscribe and unsubscribe) and service-worker registration. `performance-view.js` owns
-performance, Garmin, and editable metrics; `diagnostics.js` owns change
-history, logs, and diagnostic capture; and `settings.js` owns profile,
-check-ins, model and calendar settings, backups, and privacy actions. The
+subscribe and unsubscribe) and service-worker registration. `diagnostics.js`
+owns change history, logs, and diagnostic capture; and `settings.js` owns the
+profile, backups, and privacy actions. The
 remaining modules own their named domains: `api.js`, `navigation.js`,
-`state.js`, `state-loader.js`, `views.js`, `plan-views.js`, `coach.js`,
-`analysis.js`, `activity-details.js`, `activity-analysis.js`, `nutrition.js`,
+`state.js`, `state-loader.js`, `views.js`, `nutrition.js`,
+`nutrition-meal-edit.js` and `nutrition-templates.js` (meal and saved-meal
+editing), `body-charts.js` (the Körper charts), `energy.js` (the energy card),
+`outbox.js` (the offline outbox),
 `components.js`, `connection-status.js` (provider status chips),
 `status-strip.js` (the one status strip), `format.js` (number, date and
 duration formats), `view-refresh.js` (the refresh control of a view),

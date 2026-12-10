@@ -123,7 +123,6 @@ def config_secret_values(config: Any) -> tuple[str, ...]:
     return tuple(
         str(getattr(config, name, "") or "")
         for name in (
-            "transcription_api_key",
             "intervals_api_key",
             "garmin_email",
             "garmin_password",
@@ -367,29 +366,6 @@ class Redactor:
         # database) that are not part of the Config object.
         self._extra_secrets = extra_secrets
 
-    def safe_calendar_url(self) -> str:
-        config = self._config_supplier()
-        return self._safe_calendar_url_for_config(config)
-
-    @staticmethod
-    def _safe_calendar_url_for_config(config: Config) -> str:
-        try:
-            parsed = urlparse(str(getattr(config, "calendar_ical_url", "") or ""))
-            if parsed.scheme.casefold() in {"http", "https"} and parsed.netloc:
-                return urlunparse(
-                    (
-                        parsed.scheme.casefold(),
-                        safe_url_netloc(parsed),
-                        "/redacted",
-                        "",
-                        "",
-                        "",
-                    )
-                )
-        except TypeError, ValueError:
-            pass
-        return "[REDACTED_CALENDAR_URL]"
-
     def redact_text(self, value: str) -> str:
         """Redact configured secrets and credential-bearing URLs case-insensitively."""
         return self._text_redactor()(value)
@@ -398,9 +374,6 @@ class Redactor:
         """Prepare one operation's patterns without retaining stale credentials."""
         if config is None:
             config = self._config_supplier()
-        calendar_url = str(getattr(config, "calendar_ical_url", "") or "")
-        calendar_safe_url = self._safe_calendar_url_for_config(config)
-        calendar_patterns = _secret_patterns(calendar_url)
         secret_values = config_secret_values(config)
         extra_values = tuple(self._extra_secrets()) if self._extra_secrets else ()
         patterns = tuple(
@@ -411,8 +384,6 @@ class Redactor:
 
         def redact(value: str) -> str:
             redacted = str(value or "")
-            for pattern in calendar_patterns:
-                redacted = pattern.sub(calendar_safe_url, redacted)
             redacted = URL_VALUE_RE.sub(_redact_url, redacted)
             for pattern in patterns:
                 redacted = pattern.sub(_REDACTED, redacted)
@@ -448,7 +419,6 @@ class Redactor:
 
 def _encoded_diagnostic_secrets(config: Config) -> tuple[str, ...]:
     attributes = (
-        "transcription_api_key",
         "intervals_api_key",
         "garmin_email",
         "garmin_password",
@@ -457,7 +427,6 @@ def _encoded_diagnostic_secrets(config: Config) -> tuple[str, ...]:
         "wahoo_client_secret",
         "yazio_email",
         "yazio_password",
-        "calendar_ical_url",
     )
     secrets: set[str] = set()
     for attribute in attributes:
@@ -822,36 +791,6 @@ class SessionReportCounts:
                 "checks_by_verdict": dict(sorted(self._verdicts.items())),
                 "resolutions": dict(sorted(self._resolutions.items())),
             }
-
-
-class BriefingCounts:
-    """The Offen list's counts per kind from its last read, kept in memory (#4678).
-
-    Recorded when the briefing is read (route or pack), so a report never
-    recomputes it. Status and counts only: no sample, id or content.
-    """
-
-    def __init__(self, now: Callable[[], str] | None = None) -> None:
-        self._now = now or (lambda: datetime.now(UTC).isoformat())
-        self._lock = threading.Lock()
-        self._last: dict[str, Any] = {"computed_at": None, "as_of": None, "kinds": {}}
-
-    def record(self, briefing: Mapping[str, Any]) -> None:
-        kinds = {
-            str(kind): {"status": item.get("status"), "count": item.get("count")}
-            for kind, item in (briefing.get("items") or {}).items()
-        }
-        last = {
-            "computed_at": self._now(),
-            "as_of": briefing.get("as_of"),
-            "kinds": kinds,
-        }
-        with self._lock:
-            self._last = last
-
-    def summary(self) -> dict[str, Any]:
-        with self._lock:
-            return {**self._last, "kinds": dict(self._last["kinds"])}
 
 
 def _quantile(samples: Iterable[float], share: float) -> int | None:

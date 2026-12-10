@@ -7,7 +7,6 @@ from typing import Any
 from backend.coach.dialogue_action import CoachDialogueActionService
 from backend.coach.outcomes import unresolved_coach_steps
 from backend.errors import AppError
-from backend.sync.authority import PlanningAuthorityService
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
 
 
@@ -17,11 +16,9 @@ class CoachStructuredToolPreparationService:
     def __init__(
         self,
         dialogue_action: CoachDialogueActionService,
-        planning_authority: PlanningAuthorityService,
         read_only_tools: frozenset[str],
     ) -> None:
         self._dialogue_action = dialogue_action
-        self._planning_authority = planning_authority
         self._read_only_tools = read_only_tools
 
     def prepare(
@@ -70,8 +67,6 @@ class CoachStructuredToolPreparationService:
             action["request"]["scope"].append(
                 "nutrition_template:" + str(arguments.get("id") or "")
             )
-        if name == "start_intervals_plan_sync":
-            self._prepare_plan_sync(arguments, action, command_receipts)
         return action
 
     def _waits_for_completion(self, target: Any) -> bool:
@@ -99,67 +94,3 @@ class CoachStructuredToolPreparationService:
             entry["tool"] != name and entry["tool"] not in self._read_only_tools
             for entry in unresolved_coach_steps(command_receipts)
         )
-
-    def _prepare_plan_sync(
-        self,
-        arguments: dict[str, Any],
-        action: dict[str, Any],
-        command_receipts: list[dict[str, Any]],
-    ) -> None:
-        sync_scope = action["request"]["sync_scope"]
-        if sync_scope == "all_pending":
-            entries = self._planning_authority.pending_plan_push_entries()
-            if not entries:
-                raise AppError(
-                    409,
-                    "Es gibt keine ausstehenden Einheiten zum Synchronisieren.",
-                    reason="no_pending_plan_entries",
-                )
-            arguments["entries"] = entries
-            action["_sync_all_pending"] = True
-            action["authorization_scope"].extend(
-                f"{'planned_unit' if entry.get('entity') == 'planned_unit' else 'library_workout'}:{entry['library_workout_id']}"
-                for entry in entries
-            )
-            return
-        if sync_scope == "created":
-            created_ids = {
-                value
-                for entry in command_receipts
-                if entry.get("result", {}).get("ok")
-                for value in entry["result"].get("library_entry_ids", [])
-            }
-            if not created_ids:
-                raise AppError(
-                    409,
-                    "Die neue Planung wurde noch nicht erfolgreich gespeichert.",
-                    reason="plan_commit_required",
-                )
-            # Runs, strength and outdoor rides are not sent to Intervals.icu (#2419).
-            skipped = self._planning_authority.intervals_skipped(created_ids)
-            action["_skipped_sync_entry_ids"] = sorted(skipped)
-            created_ids -= skipped
-            entries = [
-                entry
-                for entry in self._planning_authority.pending_plan_push_entries()
-                if entry["library_workout_id"] in created_ids
-            ]
-            if {entry["library_workout_id"] for entry in entries} != created_ids:
-                raise AppError(
-                    409,
-                    "Die neue Planung hat sich geändert. Lies den aktuellen Stand erneut.",
-                    reason="planning_revision_conflict",
-                )
-            arguments["entries"] = entries
-            action["_created_sync_entry_ids"] = sorted(created_ids)
-            action["authorization_scope"].extend(
-                f"{'planned_unit' if entry.get('entity') == 'planned_unit' else 'library_workout'}:{entry['library_workout_id']}"
-                for entry in entries
-            )
-            return
-        if not arguments.get("entries") and not arguments.get("repair"):
-            raise AppError(
-                400,
-                "Wähle die zu synchronisierenden Einheiten aus.",
-                reason="request_sync",
-            )

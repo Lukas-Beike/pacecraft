@@ -44,8 +44,6 @@ class DatabaseBootstrapTests(unittest.TestCase):
         self.addCleanup(db.close)
 
         self.bootstrap(db)
-        self.key_values.set(db, "wahoo_full_resync_running", "1")
-        self.key_values.set(db, "wahoo_full_resync_status", "failed")
         self.key_values.set(db, "garmin_full_resync_running", "1")
         self.key_values.set(db, "garmin_full_resync_status", "failed")
 
@@ -55,22 +53,8 @@ class DatabaseBootstrapTests(unittest.TestCase):
         self.assertEqual(
             self.key_values.get(db, "profile"), '{"name": "Synthetic athlete"}'
         )
-        self.assertEqual(self.key_values.get(db, "wahoo_full_resync_running"), "0")
-        self.assertEqual(self.key_values.get(db, "wahoo_full_resync_status"), "")
         self.assertEqual(self.key_values.get(db, "garmin_full_resync_running"), "0")
         self.assertEqual(self.key_values.get(db, "garmin_full_resync_status"), "")
-        self.assertEqual(
-            db.execute(
-                "SELECT revision, updated_at FROM planning_state WHERE id=1"
-            ).fetchone()["revision"],
-            0,
-        )
-        self.assertEqual(
-            db.execute("SELECT updated_at FROM planning_state WHERE id=1").fetchone()[
-                "updated_at"
-            ],
-            self.now,
-        )
 
     def test_bootstrap_preserves_manual_morning_checkin_state(self):
         db = self.make_connection()
@@ -208,7 +192,6 @@ class DatabaseBootstrapTests(unittest.TestCase):
                 "retention_days": 30,
                 "snapshots_deleted": 1,
                 "coach_commands_deleted": 0,
-                "coach_plan_artifacts_deleted": 0,
             },
         )
 
@@ -220,14 +203,7 @@ class DatabaseBootstrapTests(unittest.TestCase):
             (turn_id, turn_id, status, receipt, created_at, created_at),
         )
 
-    def _insert_artifact(self, db, artifact_id, status, created_at):
-        db.execute(
-            "INSERT INTO coach_plan_artifacts(id, base_revision, status, payload, "
-            "created_at, updated_at) VALUES (?, 0, ?, '{}', ?, ?)",
-            (artifact_id, status, created_at, created_at),
-        )
-
-    def test_retention_purges_old_receipts_and_artifacts(self):
+    def test_retention_purges_old_receipts(self):
         db = self.make_connection()
         self.addCleanup(db.close)
         self.bootstrap(db)
@@ -283,20 +259,6 @@ class DatabaseBootstrapTests(unittest.TestCase):
         self._insert_command(db, "old-null", old, None)
         self._insert_command(db, "old-running", old, "{}", status="running")
         self._insert_command(db, "recent", recent, "{}")
-        self._insert_artifact(db, "art-old-committed", "committed", old)
-        self._insert_artifact(db, "art-old-superseded", "superseded", old)
-        self._insert_artifact(db, "art-old-draft", "draft", old)
-        self._insert_artifact(db, "art-recent", "committed", recent)
-        self._insert_artifact(db, "art-linked", "committed", old)
-        db.execute(
-            "UPDATE coach_commands SET artifact_id='art-linked' "
-            "WHERE client_turn_id='old-open-undo'"
-        )
-        db.execute(
-            "INSERT INTO planned_units(id, local_id, payload, created_at, updated_at) "
-            "VALUES ('unit', 'unit', '{}', ?, ?)",
-            (old, old),
-        )
         profile_before = self.key_values.get(db, "profile")
 
         with self.assertLogs("intervals_coach", level="INFO") as logs:
@@ -309,16 +271,8 @@ class DatabaseBootstrapTests(unittest.TestCase):
             ),
             ["old-open-undo", "old-running", "old-undo-history-stored", "recent"],
         )
-        self.assertEqual(
-            sorted(row[0] for row in db.execute("SELECT id FROM coach_plan_artifacts")),
-            ["art-linked", "art-old-draft", "art-recent"],
-        )
         (record,) = logs.records
         self.assertEqual(record.context["coach_commands_deleted"], 7)
-        self.assertEqual(record.context["coach_plan_artifacts_deleted"], 2)
-        self.assertEqual(
-            db.execute("SELECT COUNT(*) FROM planned_units").fetchone()[0], 1
-        )
         self.assertEqual(self.key_values.get(db, "profile"), profile_before)
 
     def test_unlimited_retention_keeps_old_receipts(self):

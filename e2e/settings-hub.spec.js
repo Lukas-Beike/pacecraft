@@ -7,21 +7,14 @@ const { expectMoreSegmentsFit, openMore } = require("./helpers/navigation");
 // does not test the worker, so it is blocked and every route applies (#3842).
 test.use({ serviceWorkers: "block" });
 
-// #1788: touch-friendly sports chips, text status per connection, structured profile.
+// #1788: text status per connection, structured profile.
 
-test("@responsive sports are toggle chips of at least 44 px and need no hint", async ({ page }) => {
+test("@responsive a changed profile field marks the profile and asks before leaving", async ({ page }) => {
   await openMore(page, "profile");
   // Every profile section starts closed (#2262).
   await page.locator("#profileForm > details.profile-section").first().locator(":scope > summary").click();
-  const chips = page.locator("#profileForm .chip-field .chip");
-  await expect(chips).toHaveCount(4);
-  for (const chip of await chips.all()) expect((await chip.locator("span").boundingBox()).height).toBeGreaterThanOrEqual(44);
-  await expect(page.locator("#profileForm")).not.toContainText("Strg");
-  const running = chips.filter({ hasText: "Laufen" });
-  const box = running.locator("input");
-  const before = await box.isChecked();
-  await running.click();
-  expect(await box.isChecked()).toBe(!before);
+  const name = page.locator("#profileForm").getByLabel("Name", { exact: true });
+  await name.fill("Fixture Athlete");
   await expect(page.locator("#profileDirtyIndicator")).toBeVisible();
   // H-201: leaving the dirty profile for another "Mehr" segment asks first.
   await page.evaluate(() => { location.hash = "#more/connections"; });
@@ -29,27 +22,28 @@ test("@responsive sports are toggle chips of at least 44 px and need no hint", a
   await page.locator("#confirmationDialogCancel").click();
   await expect(page.locator("#profilePanel")).toBeVisible();
   await expect(page).toHaveURL(/#more\/profile$/);
-  expect(await box.isChecked()).toBe(!before);
+  await expect(name).toHaveValue("Fixture Athlete");
   const saved = page.waitForResponse((response) => response.url().endsWith("/api/profile") && response.request().method() === "PUT");
   await page.getByRole("button", { name: "Profil speichern" }).click();
   const request = (await saved).request().postDataJSON();
-  expect(request.sports.includes("Running")).toBe(!before);
+  expect(request.name).toBe("Fixture Athlete");
   await expect(page.locator(".save-bar")).toBeHidden();
   await expect(page.locator("#profileDirtyIndicator")).toBeHidden();
 });
 
-test("@responsive the profile has four closed summarised sections and a save bar that stays in view", async ({ page }) => {
+test("@responsive the profile has two closed summarised sections and a save bar that stays in view", async ({ page }) => {
   await openMore(page, "profile");
   const sections = page.locator("#profileForm > details.profile-section");
-  await expect(sections).toHaveCount(4);
+  await expect(sections).toHaveCount(2);
   // Quellen & Coach is dissolved: the Schlafziel and the Coaching-Stil sit in Person (#4649).
   await expect(page.locator("#profileSourcesSummary")).toHaveCount(0);
   await expect(sections.first().locator('[name="sleep_target_hours"], [name="coaching_style"]')).toHaveCount(2);
-  // Every section starts closed (#2262); the zone summary is empty without a stale threshold.
+  // Training, zones, equipment, weather location and planned bedtime are gone from the profile.
+  await expect(page.locator('#profileForm [name="training_model"], #profileForm [name="weather_location"], #profileForm [name="planned_bedtime"], #zoneSettings')).toHaveCount(0);
+  // Every section starts closed (#2262).
   for (const section of await sections.all()) await expect(section).not.toHaveAttribute("open", "");
-  for (const summary of await sections.locator("> summary .collapsible-summary-meta:not(#zoneSummary)").all()) expect((await summary.textContent()).trim()).not.toBe("");
+  for (const summary of await sections.locator("> summary .collapsible-summary-meta").all()) expect((await summary.textContent()).trim()).not.toBe("");
   await sections.evaluateAll((nodes) => nodes.forEach((node) => { node.open = true; }));
-  // The profile's own field: the competition dialog has a "Name" too (#3837).
   await page.locator("#profileForm").getByLabel("Name", { exact: true }).fill("Fixture Athlete");
   await page.evaluate(() => window.scrollTo(0, 0));
   const bar = page.locator(".save-bar");
@@ -77,18 +71,18 @@ test("@responsive a closed profile section opens when it holds the invalid value
   await expect(person).toHaveAttribute("open", "");
 });
 
-test("@responsive Mehr keeps its title and shows the active area and fits all five items without scrolling", async ({ page }) => {
-  await expectMoreSegmentsFit(page, 5);
+test("@responsive Mehr keeps its title and shows the active area and fits all four items without scrolling", async ({ page }) => {
+  await expectMoreSegmentsFit(page, 4);
 });
 
-test("@responsive the seven connections start collapsed and name their status in words", async ({ page }) => {
+test("@responsive the five connections start collapsed and name their status in words", async ({ page }) => {
   await openMore(page, "connections");
   const cards = page.locator(".connection-cards > details.connection-card");
-  await expect(cards.locator("summary strong")).toHaveText(["Garmin", "Wahoo", "Intervals.icu", "MCP", "Yazio", "Gemeinsamer Kalender", "Open-Meteo"]);
+  await expect(cards.locator("summary strong")).toHaveText(["Garmin", "Wahoo", "Intervals.icu", "MCP", "Yazio"]);
   await expect(page.locator(".connection-card[open]")).toHaveCount(0);
   for (const card of await cards.all()) await expect(card.locator(".connection-card-body")).toBeHidden();
   const chips = cards.locator("summary .connection-chip");
-  await expect(chips).toHaveCount(7);
+  await expect(chips).toHaveCount(5);
   await expect(page.locator(".connection-cards .connection-chip:not([data-state])")).toHaveCount(0);
   for (const chip of await chips.all()) expect(["Verbunden", "Nicht eingerichtet", "Fehler", "Nicht geprüft"]).toContain((await chip.textContent()).trim());
   await expect(page.locator("#providerCredentials, #providerFreshnessTimeline, #connectionsSummary")).toHaveCount(0);
@@ -103,82 +97,25 @@ test("@responsive an open card holds only its own provider's status, access, set
   await openMore(page, "connections");
   await expandConnections(page, ["garmin"]);
   const garmin = page.locator("#connection-garmin");
-  for (const selector of ["#garminSourceLines", "#freshness-garmin", "#garmin-connection-status", "#cred-garmin_personal_api_key", "#cred-garmin_personal_api_key_expires", "#garmin-metric-export", "#garminSyncButton", "[data-check-button='garmin']"]) {
+  for (const selector of ["#garminSourceLines", "#freshness-garmin", "#garmin-connection-status", "#cred-garmin_personal_api_key", "#cred-garmin_personal_api_key_expires", "#garminSyncButton", "[data-check-button='garmin']"]) {
     await expect(garmin.locator(selector)).toHaveCount(1);
   }
   await expect(garmin.locator("[id*='wahoo'], [id*='intervals_'], [id*='yazio']")).toHaveCount(0);
   await expect(page.locator("#connection-wahoo .connection-card-body")).toBeHidden();
-  await expect(page.locator("#connection-weather a[href='https://open-meteo.com/']")).toHaveText("Open-Meteo.com");
   await expandConnections(page, ["wahoo"]);
   await expect(page.locator(".connection-card[open]")).toHaveCount(2);
 });
 
 test("@responsive collapsible sections share one chevron and the page passes the contrast check", async ({ page }) => {
-  // A local and a Garmin item, so the audit covers closed equipment cards with their bar. Routed before the
-  // first page load, so no training-records request of this test can reach the real fixture (#2498).
-  await page.route("**/api/analysis/training-records", (route) => route.fulfill({ json: { equipment: {
-    items: [{ id: "local-bike", name: "Local bike", sport: "Ride", kind: "bike", status: "active", revision: 1, usage: { distance_km: 120, hours: 0, assigned_sessions: 1 }, lifetime: { usage_km: 120, target_km: 100, percent: 120, progress_percent: 100 } }],
-    garmin_items: [{ id: "garmin-bike", name: "Garmin bike", kind: "Bike", status: "active", garmin_status: "Active", distance_km: 25, goal_km: 100, lifetime: { usage_km: 25, target_km: 100, percent: 25, progress_percent: 25 } }],
-  } } }));
   await openMore(page, "connections");
   const summary = page.locator("#connection-garmin > summary");
   expect(await summary.evaluate((node) => getComputedStyle(node, "::after").content)).not.toBe("none");
   expect(await summary.evaluate((node) => getComputedStyle(node).listStyleType)).toBe("none");
   await expandConnections(page);
-  for (const segment of ["connections", "profile", "equipment"]) {
+  for (const segment of ["connections", "profile"]) {
     await page.evaluate(async (target) => { await AppRouter.navigate(`more/${target}`, { historyMode: "replace" }); }, segment);
-    // Equipment loads its cards after the route; audit them, not the loading state.
-    if (segment === "equipment") await expect(page.locator("#equipmentItems .equipment-card").first()).toBeAttached();
     const results = await new AxeBuilder({ page }).include(".panel.active").withTags(["wcag2a", "wcag2aa"]).analyze();
     expect(results.violations, `${segment} accessibility violations`).toEqual([]);
   }
 });
 
-test("@responsive the Intervals.icu card sends the competitions once per press and shows the running state", async ({ page }) => {
-  await page.route("**/api/bootstrap*", async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    const entry = { provider: body.provider_ids.intervals, label: "Wettkämpfe", area: "competitions", state: "fresh", configured: true, read_only: false, last_success_at: "2026-11-20T08:00:00+00:00" };
-    body.provider_freshness = [...(body.provider_freshness || []).filter((item) => item.area !== "competitions"), entry];
-    await route.fulfill({ response, json: body });
-  });
-  const posts = [];
-  let polls = 0;
-  await page.route("**/api/intervals/competitions/send", (route) => {
-    posts.push(route.request().method());
-    return route.fulfill({ status: 202, json: { id: "job-send", status: "queued", provider: "intervals", type: "competition_push" } });
-  });
-  await page.route("**/api/sync/jobs/job-send", (route) => {
-    polls += 1;
-    return route.fulfill({ json: { id: "job-send", status: polls < 2 ? "running" : "completed", items: [] } });
-  });
-  await openMore(page, "connections");
-  await expandConnections(page, ["intervals"]);
-  const send = page.locator("#freshness-intervals").getByRole("button", { name: "Wettkämpfe senden" });
-  await expect(send).toBeEnabled();
-  expect(posts).toEqual([]);
-  await send.click();
-  await expect(page.locator("#competitionSendButton")).toBeDisabled();
-  await expect(page.locator("#competitionSendButton")).toHaveText("Wird gesendet …");
-  await expect(page.locator("#toast")).toContainText("Wettkämpfe gesendet");
-  await expect(page.locator("#competitionSendButton")).toHaveText("Wettkämpfe senden");
-  await expect(page.locator("#competitionSendButton")).toBeEnabled();
-  expect(posts).toEqual(["POST"]);
-  await page.waitForLoadState("networkidle");
-  await page.unrouteAll({ behavior: "ignoreErrors" });
-});
-
-test("@responsive a stored equipment text shows read-only under Ausrüstung und Wartung and no field offers it (#3936 M-04)", async ({ page }) => {
-  await openMore(page, "profile");
-  await expect(page.locator('#profileForm [name="equipment"]')).toHaveCount(0);
-  await expect(page.locator('#profileForm [name="timezone"]')).toHaveCount(1);
-  await expect(page.locator("#profileForm details").first().locator('[name="weather_location"]')).toHaveCount(1);
-  await page.evaluate(() => renderProfileEquipmentNote("Rad, Smarttrainer, Gym"));
-  await openMore(page, "equipment");
-  const note = page.locator("#profileEquipmentNote");
-  await expect(note).toBeVisible();
-  await note.locator("summary").click();
-  await expect(page.locator("#profileEquipmentText")).toHaveText("Rad, Smarttrainer, Gym");
-  await page.evaluate(() => renderProfileEquipmentNote(""));
-  await expect(note).toBeHidden();
-});

@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="description" content="Privater, datenbasierter Ausdauercoach.">
+  <meta name="description" content="Privates Ernährungs- und Körpertagebuch.">
   <link rel="manifest" href="/manifest.webmanifest">
   <script src="/appearance.js"></script>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
@@ -20,20 +20,15 @@
   <div class="shell" id="appShell" hidden>
     <a class="skip-link" href="#main">Zum Inhalt springen</a>
     <svg class="icon-sprite" aria-hidden="true" focusable="false">
-      <symbol id="icon-plan" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/></symbol>
-      <symbol id="icon-analysis" viewBox="0 0 24 24"><path d="M5 19V5M5 19h15"/><path d="m8 15 3-4 3 2 4-6"/></symbol>
       <symbol id="icon-nutrition" viewBox="0 0 24 24"><path d="M5 3v6m3-6v6M5 6h3M6.5 9v12M17 3v18M17 3c-4 3-4 8 0 8"/></symbol>
       <symbol id="icon-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></symbol>
       <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4L4 9M4 5v4h4M4 13a8 8 0 0 0 14.5 4L20 15m0 4v-4h-4"/></symbol>
       <symbol id="icon-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
-      <symbol id="icon-move" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4M9 15h6m-2-2 2 2-2 2"/></symbol>
       <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13M10 11v6M14 11v6"/></symbol>
     </svg>
     <aside class="desktop-nav" aria-label="Hauptnavigation">
-      <a class="nav-item active" href="#plan/overview" aria-current="page" aria-controls="workoutsPanel" aria-label="Kalender" data-panel="workoutsPanel" data-route="plan" aria-keyshortcuts="Alt+1"><svg class="nav-icon" aria-hidden="true"><use href="#icon-plan"></use></svg><span>Kalender</span></a>
-      <a class="nav-item" href="#analysis/running" aria-controls="dataPanel" aria-label="Analyse" data-panel="dataPanel" data-route="analysis" aria-keyshortcuts="Alt+2"><svg class="nav-icon" aria-hidden="true"><use href="#icon-analysis"></use></svg><span>Analyse</span></a>
-      <a class="nav-item" href="#nutrition/diary" aria-controls="nutritionPanel" aria-label="Ernährung" data-panel="nutritionPanel" data-route="nutrition" aria-keyshortcuts="Alt+3"><svg class="nav-icon" aria-hidden="true"><use href="#icon-nutrition"></use></svg><span>Ernährung</span></a>
-      <a class="nav-item" href="#more" aria-controls="settingsPanel" aria-label="Mehr" data-panel="settingsPanel" data-route="more" aria-keyshortcuts="Alt+4"><svg class="nav-icon" aria-hidden="true"><use href="#icon-more"></use></svg><span>Mehr</span></a>
+      <a class="nav-item active" href="#nutrition/diary" aria-current="page" aria-controls="nutritionPanel" aria-label="Ernährung" data-panel="nutritionPanel" data-route="nutrition" aria-keyshortcuts="Alt+1"><svg class="nav-icon" aria-hidden="true"><use href="#icon-nutrition"></use></svg><span>Ernährung</span></a>
+      <a class="nav-item" href="#more" aria-controls="settingsPanel" aria-label="Mehr" data-panel="settingsPanel" data-route="more" aria-keyshortcuts="Alt+2"><svg class="nav-icon" aria-hidden="true"><use href="#icon-more"></use></svg><span>Mehr</span></a>
     </aside>
     <header class="topbar">
       <h1 class="sr-only">Pacecraft</h1>
@@ -44,83 +39,7 @@
     <main id="main" tabindex="-1">
       <section id="statusStrip" class="status-strip" aria-label="Hinweise" hidden></section>
 
-      <section id="workoutsPanel" class="panel active" aria-label="Trainingskalender und Trainingsbibliothek">
-        <div class="section-heading">
-          <div><h2>Kalender</h2></div>
-          <div class="view-refresh"><button type="button" class="icon-button" id="planRefreshButton" aria-label="Kalender aktualisieren"><svg aria-hidden="true"><use href="#icon-refresh"></use></svg></button><output id="planRefreshStatus" aria-live="polite"></output></div>
-        </div>
-        <nav class="plan-segment-nav" aria-label="Kalenderbereiche">
-          <a href="#plan/overview" data-plan-segment="overview" aria-current="page">Übersicht</a>
-          <a href="#plan/library" data-plan-segment="library">Bibliothek</a>
-          <a href="#plan/plans" data-plan-segment="plans">Pläne</a>
-          <a href="#plan/season" data-plan-segment="season">Wettkämpfe</a>
-        </nav>
-        <output id="planListStatus" class="sr-only"></output>
-        <section id="seasonPreparation" class="plan-segment" data-plan-segment-panel="season" aria-labelledby="competitionsTitle" hidden>
-          <div class="competition-heading"><h3 id="competitionsTitle" class="sr-only">Wettkämpfe</h3><button type="button" id="competitionAdd" class="secondary-button">+ Wettkampf</button></div>
-          <div class="competition-read-state"><output id="competitionReadStatus">Wettkämpfe werden geladen …</output><button id="competitionRetry" type="button" class="secondary-button" hidden>Erneut laden</button></div>
-          <output id="competitionReceipt" class="planned-move-status" hidden></output>
-          <div id="competitionList" class="competition-list"></div>
-        </section>
-        <section id="planOverviewSegment" class="plan-segment" data-plan-segment-panel="overview" aria-labelledby="planOverviewTitle">
-          <h3 id="planOverviewTitle" class="sr-only">Trainingskalender</h3>
-          <div id="planOffen"></div>
-          <div id="plannedCalendar" class="planned-calendar"></div>
-        </section>
-        <section id="planLibrarySegment" class="plan-segment" data-plan-segment-panel="library" aria-labelledby="planLibraryTitle" hidden>
-          <h3 id="planLibraryTitle" class="sr-only">Bibliothek</h3>
-          <div id="library" class="library"></div>
-        </section>
-        <section id="planPlansSegment" class="plan-segment" data-plan-segment-panel="plans" aria-labelledby="planPlansTitle" hidden>
-          <h3 id="planPlansTitle" class="sr-only">Pläne</h3>
-          <div id="plans" class="library"></div>
-        </section>
-      </section>
-
-      <section id="dataPanel" class="panel" aria-label="Analyse">
-        <div class="section-heading">
-          <div><h2>Analyse</h2></div>
-          <div class="view-refresh"><button type="button" class="icon-button" id="analysisRefreshButton" aria-label="Analyse aktualisieren: Laufen"><svg aria-hidden="true"><use href="#icon-refresh"></use></svg></button><output id="analysisRefreshStatus" aria-live="polite"></output></div>
-        </div>
-        <nav class="plan-segment-nav" aria-label="Analysebereiche">
-          <a href="#analysis/running" data-analysis-segment="running">Laufen</a>
-          <a href="#analysis/cycling" data-analysis-segment="cycling">Radfahren</a>
-          <a href="#analysis/strength" data-analysis-segment="strength">Kraft</a>
-          <a href="#analysis/load" data-analysis-segment="load">Belastung</a>
-          <a href="#analysis/recovery" data-analysis-segment="recovery">Erholung</a>
-        </nav>
-        <div id="analysisLoadPeriod" hidden></div>
-        <section id="sessionPerformance" class="analysis-chart-card" aria-label="Trainingsfokus"></section>
-        <section id="personalRecovery" class="analysis-history-charts" aria-label="Persönliche Erholung" hidden></section>
-        <div id="strengthPeriod" hidden></div>
-        <section id="strengthAnalysis" class="analysis-history-charts" aria-label="Kraft" hidden></section>
-        <section id="analysisLoadCharts" class="analysis-history-charts" aria-label="Belastung und Trainingszeit" hidden></section>
-        <section id="blockReview" class="analysis-chart-card analysis-chart-stack" aria-label="Rückblick" hidden></section>
-        <div id="analysisOffen"></div>
-        <div id="analysisThresholdOffers"></div>
-        <section id="currentPerformance" class="analysis-chart-card" aria-label="Aktuelle Werte" hidden></section>
-        <section id="performanceEnduranceCharts" class="analysis-history-charts" aria-label="Ausdauer-Score" hidden></section>
-        <section id="trainingZoneCharts" class="analysis-history-charts" aria-label="Trainingszonen" hidden></section>
-        <section id="analysisHistoryCharts" class="analysis-history-charts" aria-label="Leistungsentwicklung"></section>
-        <section id="performancePredictions" class="analysis-chart-card" aria-label="Laufprognosen" data-analysis-sport="run" hidden></section>
-        <section id="runningCriticalSpeed" class="analysis-subchart" aria-label="Critical Speed Laufen" data-analysis-sport="run"></section>
-        <section id="cyclingCriticalPower" class="analysis-subchart" aria-label="Critical Power Rad" data-analysis-sport="ride"></section>
-        <div id="runningPaceAtHeartRate" data-analysis-sport="run" data-analysis-empty="true"></div>
-        <section id="runningRecurringSessions" class="analysis-chart-card" aria-label="Wiederkehrende Einheiten Laufen" data-analysis-sport="run" data-analysis-empty="true"></section>
-        <section id="runningControlRuns" class="analysis-chart-card" aria-label="Kontrollläufe Laufen" data-analysis-sport="run" data-analysis-empty="true"></section>
-        <section id="cyclingRecurringSessions" class="analysis-chart-card" aria-label="Wiederkehrende Einheiten Rad" data-analysis-sport="ride" data-analysis-empty="true"></section>
-        <section id="runRecordsCard" class="analysis-chart-card" aria-labelledby="runRecordsTitle" data-analysis-sport="run"><h3 id="runRecordsTitle">Rekorde</h3>
-          <section id="runActivityRecords" class="analysis-subchart"></section>
-          <section id="runningBestEfforts" class="analysis-subchart"></section>
-        </section>
-        <section id="rideRecordsCard" class="analysis-chart-card" aria-labelledby="rideRecordsTitle" data-analysis-sport="ride"><h3 id="rideRecordsTitle">Rekorde</h3>
-          <section id="rideActivityRecords" class="analysis-subchart"></section>
-          <section id="cyclingPowerProfile" class="analysis-subchart"></section>
-        </section>
-        <section id="analysisEmptyState" aria-label="Keine Daten" hidden></section>
-      </section>
-
-      <section id="nutritionPanel" class="panel" aria-label="Ernährung">
+      <section id="nutritionPanel" class="panel active" aria-label="Ernährung">
         <div class="section-heading"><div><h2>Ernährung</h2></div><div class="view-refresh"><button type="button" class="icon-button" id="nutritionRefreshButton" aria-label="Ernährung aktualisieren: Tagebuch"><svg aria-hidden="true"><use href="#icon-refresh"></use></svg></button><output id="nutritionRefreshStatus" aria-live="polite"></output></div></div>
         <nav class="plan-segment-nav" aria-label="Ernährungsbereiche">
           <a href="#nutrition/diary" data-nutrition-segment="diary">Tagebuch</a>
@@ -179,7 +98,6 @@
         <nav class="more-segment-nav" aria-label="Mehr-Bereiche">
           <a href="#more/profile" data-more-segment="profile" aria-current="page">Profil</a>
           <a href="#more/connections" data-more-segment="connections">Anbindungen</a>
-          <a href="#more/equipment" data-more-segment="equipment">Ausrüstung</a>
           <a href="#more/app" data-more-segment="app">App</a>
           <a href="#more/operations" data-more-segment="operations">Betrieb &amp; Diagnose</a>
         </nav>
@@ -188,89 +106,28 @@
           <details class="profile-section collapsible-section">
             <summary class="collapsible-summary"><span class="collapsible-summary-title">Person</span><span id="profileSummary" class="collapsible-summary-meta">Noch nicht ausgefüllt</span></summary>
             <div class="form-grid"><label>Name<input name="name" autocomplete="name"></label></div>
-            <fieldset class="chip-field"><legend>Sportarten</legend><div class="chip-group"><label class="chip"><input type="checkbox" name="sports" value="Cycling"><span>Radfahren</span></label><label class="chip"><input type="checkbox" name="sports" value="Running"><span>Laufen</span></label><label class="chip"><input type="checkbox" name="sports" value="Strength"><span>Kraft</span></label><label class="chip"><input type="checkbox" name="sports" value="Other"><span>Andere</span></label></div></fieldset>
-            <label>Trainingserfahrung<textarea name="training_background" rows="3" placeholder="Erfahrung, Trainingshistorie, Stärken und Schwächen…"></textarea></label>
             <div class="form-grid">
             <label>Größe (cm)<input name="height_cm" type="number" min="50" max="250" step="0.1"></label>
             <label>Geschlecht<select name="sex"><option value="">Keine Angabe (männlich angenommen)</option><option value="male">Männlich</option><option value="female">Weiblich</option></select></label>
             <label>Geburtsjahr<input name="birth_year" type="number" min="1920" max="2010" step="1" inputmode="numeric"></label>
             <label>Persönliches Schlafziel (Stunden)<input name="sleep_target_hours" type="number" min="4" max="12" step="0.25" placeholder="Optional, zum Beispiel 8"></label>
-            <label>Geplante Schlafenszeit<input name="planned_bedtime" type="time" step="60"></label>
-            <label id="plannedWakeField" hidden>Aufstehen (berechnet)<input id="plannedWakeTime" type="time" disabled></label>
             </div>
             <label>Coaching-Stil<input name="coaching_style" placeholder="Unterstützend, direkt und evidenzbasiert"></label>
             <fieldset class="profile-subsection"><legend>Standort</legend>
               <div class="form-grid">
               <label>Zeitzone<select name="timezone" autocomplete="off"><option value="Europe/Berlin">Europe/Berlin</option><option value="Europe/London">Europe/London</option><option value="Europe/Paris">Europe/Paris</option><option value="Europe/Zurich">Europe/Zurich</option><option value="America/New_York">America/New_York</option><option value="America/Chicago">America/Chicago</option><option value="America/Los_Angeles">America/Los_Angeles</option><option value="Asia/Tokyo">Asia/Tokyo</option><option value="Australia/Sydney">Australia/Sydney</option><option value="UTC">UTC</option></select></label>
-              <label>Wetter-/Urlaubsstandort<input name="weather_location" placeholder="Stadt oder PLZ, z. B. Münster"></label>
               </div>
             </fieldset>
           </details>
           <details class="profile-section collapsible-section">
-            <summary class="collapsible-summary"><span class="collapsible-summary-title">Ziele &amp; Woche</span><span id="profileGoalsSummary" class="collapsible-summary-meta">Noch nicht ausgefüllt</span></summary>
-            <label>Typischer Wochenumfang<input name="typical_weekly_volume" placeholder="Zum Beispiel: 8–10 Stunden, 5 Trainingstage"></label>
-            <label>Langfristige Ziele<textarea name="goals" rows="4" placeholder="Saisonziele und Wettkampfziele…"></textarea></label>
-            <label>Verfügbarkeit pro Woche<textarea name="availability" rows="3" placeholder="Tage, Zeiten, bevorzugter Ruhetag…"></textarea></label>
-            <label>Rahmenbedingungen<textarea name="constraints" rows="3" placeholder="Verletzungen, Reisen, feste Grenzen…"></textarea></label>
-          </details>
-          <details id="zoneSettings" class="profile-section collapsible-section">
-            <summary class="collapsible-summary"><span class="collapsible-summary-title">Zonen &amp; Schwellen</span><span id="zoneSummary" class="collapsible-summary-meta"></span></summary>
-            <output id="zoneWarnings" class="provider-key-hint error" hidden></output>
-            <fieldset id="zoneSportTabs" class="segmented-control zone-sport-tabs"><legend class="sr-only">Sportart</legend><button type="button" data-zone-sport="ride" aria-pressed="true">Radfahren</button><button type="button" data-zone-sport="run" aria-pressed="false">Laufen</button></fieldset>
-            <div id="zoneOverview" class="zone-overview"></div>
-            <div id="zoneReceipt" class="fine-print settings-message" aria-live="polite" hidden></div>
-            <fieldset id="firstThresholdEditor" class="profile-subsection zone-editor" hidden><legend id="thresholdEditorLegend">Schwellen</legend>
-              <div class="form-grid">
-              <label><span id="firstThresholdStoredLabel">LT1 Herzfrequenz (bpm)</span><input data-threshold-field="lt1_hr" type="number" min="60" max="220" step="1" inputmode="numeric"></label>
-              <label>LT2 Herzfrequenz (bpm)<input data-threshold-field="lt2_hr" type="number" min="80" max="230" step="1" inputmode="numeric"></label>
-              <label data-threshold-sport="run">LT2 Pace (min/km)<input data-threshold-field="lt2_pace" inputmode="numeric" pattern="[0-9]{1,2}:?[0-5][0-9]" autocomplete="off"></label>
-              <label data-threshold-sport="ride">FTP (W)<input data-threshold-field="ftp" type="number" min="50" max="1000" step="1" inputmode="numeric"></label>
-              </div>
-              <output id="firstThresholdPercent" class="fine-print"></output>
-            </fieldset>
-            <div id="zoneEditor" class="zone-editor" hidden>
-              <div class="form-grid" hidden>
-                <label>Sportart<select id="zoneSport" form="zoneForm"><option value="ride">Radfahren</option><option value="run">Laufen</option></select></label>
-                <label>Messgröße<select id="zoneMetric" form="zoneForm"><option value="power">Leistung</option><option value="heart_rate">Herzfrequenz</option><option value="pace">Pace</option></select></label>
-              </div>
-              <ul id="zoneSources" class="fine-print"></ul>
-              <div class="form-grid">
-                <label>Umgebung<select id="zoneEnvironment" form="zoneForm"><option value="">Alle</option><option value="indoor">Indoor</option></select></label>
-                <label id="zoneThresholdField"><span id="zoneThresholdLabel">FTP (W)</span><input id="zoneThreshold" form="zoneForm" type="number" min="1" step="any"></label>
-                <label id="zoneMaximumField" hidden>Maximale Herzfrequenz (bpm)<input id="zoneMaximum" form="zoneForm" type="number" min="1" step="any"></label>
-              </div>
-              <label><span id="zoneLimitsLabel">Zonenobergrenzen (% der FTP)</span><input id="zoneLimits" form="zoneForm" inputmode="decimal" autocomplete="off" required></label>
-              <div class="form-grid"><label>Gilt ab<input id="zoneValidFrom" form="zoneForm" type="date" required></label><label id="zoneFromBeginningField" class="chip" hidden><input id="zoneFromBeginning" form="zoneForm" type="checkbox"><span>Gilt von Anfang an</span></label></div>
-              <div class="settings-inline-action"><button id="zoneSaveButton" form="zoneForm" type="submit" class="push-button">Lokal speichern</button><button id="zoneRemoveButton" type="button" class="secondary-button danger-button" hidden>Lokale Zonen entfernen</button></div>
-            </div>
-          </details>
-          <details class="profile-section collapsible-section">
-            <summary class="collapsible-summary"><span class="collapsible-summary-title">Training</span><span id="profileTrainingSummary" class="collapsible-summary-meta">Noch nicht ausgefüllt</span></summary>
-            <fieldset class="profile-subsection"><legend>Trainingspräferenzen</legend>
-              <label>Allgemein<textarea name="training_preferences" rows="2" placeholder="Drinnen/draußen, Ruhetage, Trainingszeiten…"></textarea></label>
-              <label>Laufen<textarea name="training_preferences_running" rows="2" placeholder="Strecken, Untergrund, Laufband, bevorzugte Einheiten…"></textarea></label>
-              <label>Radfahren<textarea name="training_preferences_cycling" rows="2" placeholder="Rolle oder draußen, Gruppenfahrten, bevorzugte Intervalle…"></textarea></label>
-              <label>Schwimmen<textarea name="training_preferences_swimming" rows="2" placeholder="Becken oder Freiwasser, Technik, Hilfsmittel…"></textarea></label>
-              <label>Kraft<textarea name="training_preferences_strength" rows="2" placeholder="Gym oder zu Hause, Geräte, Übungen, Häufigkeit…"></textarea></label>
-              <label>Mobilität<textarea name="training_preferences_mobility" rows="2" placeholder="Yoga, Dehnen, Faszienrolle, Dauer, Tageszeit…"></textarea></label>
-              <label>Trainingsmodell<select name="training_model"><option value="pyramidal">Pyramidal</option><option value="polarized">Polarisiert</option><option value="threshold">Schwellenbetont</option><option value="sweet_spot">Sweet Spot</option></select></label>
-            </fieldset>
-            <label>Manuelle Leistungsnotizen<textarea name="performance_notes" rows="3" placeholder="Nur Fakten, die nicht in Garmin oder Wahoo stehen…"></textarea></label>
+            <summary class="collapsible-summary"><span class="collapsible-summary-title">Ziele</span><span id="profileGoalsSummary" class="collapsible-summary-meta">Noch nicht ausgefüllt</span></summary>
+            <label>Ziele<textarea name="goals" rows="4"></textarea></label>
           </details>
           <div class="save-bar"><span id="profileDirtyIndicator" class="dirty-indicator" hidden>Ungespeichert</span><button type="submit" class="push-button">Profil speichern</button></div>
         </form>
-        <form id="zoneForm" hidden></form>
       </section>
 
       <section id="settingsPanel" class="panel" aria-label="Systemeinstellungen">
-        <section class="settings-section" data-more-segment-panel="equipment" hidden>
-          <div id="equipmentOffen"></div>
-          <details id="profileEquipmentNote" class="settings-section collapsible-section" hidden>
-            <summary class="collapsible-summary"><span class="collapsible-summary-title">Ausrüstungstext aus dem Profil</span></summary>
-            <p id="profileEquipmentText" class="fine-print"></p>
-          </details>
-          <section id="equipmentItems" class="analysis-chart-card" aria-label="Ausrüstung und Wartung"></section>
-        </section>
         <section class="settings-section appearance-settings" data-more-segment-panel="app" aria-labelledby="appearanceTitle">
           <div><h3 id="appearanceTitle">App</h3></div>
           <fieldset id="appearanceSelect" class="appearance-control"><legend>Farbschema</legend><div class="segmented-control"><label><input type="radio" name="appearance" value="system" checked>System</label><label><input type="radio" name="appearance" value="light">Hell</label><label><input type="radio" name="appearance" value="dark">Dunkel</label></div></fieldset>
@@ -338,27 +195,9 @@
                   <p id="cred-error-garmin_personal" class="credential-error" role="alert" hidden></p>
                   <button id="cred-submit-garmin_personal" class="push-button" type="submit">Speichern</button>
                 </form>
-                <div id="garmin-metric-export" class="garmin-metric-export" hidden>
-                  <p id="garmin-metric-export-text" class="fine-print settings-message"></p>
-                  <fieldset id="garmin-metric-export-fields" class="garmin-metric-export-fields" aria-label="Automatisch an Intervals.icu gesendete Werte" hidden></fieldset>
-                  <button id="garmin-metric-export-toggle" class="secondary-button" type="button">Werte automatisch an Intervals.icu senden</button>
-                  <p id="garmin-metric-export-status" class="fine-print settings-message" hidden></p>
-                </div>
                 <label class="sync-period">Zeitraum (Tage)<input id="garminSyncDays" type="number" min="-1" max="90" step="1" value="84"></label>
                 <div class="connection-actions"><button data-check-button="garmin" data-check-group="garmin-login" class="secondary-button" type="button">Verbindung prüfen</button><button id="garminSyncButton" class="secondary-button" type="button">Garmin synchronisieren</button><button id="garminFullResyncButton" class="secondary-button danger-button" type="button">Lokale Daten neu laden</button></div>
                 <small id="garminFullResyncStatus" class="connection-resync-status"></small>
-                <section id="garmin-own-workouts" class="credential-form" aria-labelledby="garminOwnWorkoutsTitle" hidden>
-                  <div class="credential-row-head"><h4 id="garminOwnWorkoutsTitle" aria-level="3">Garmin-Workouts</h4><span id="garminOwnPlanned" class="credential-source"></span></div>
-                  <p class="credential-current"><output id="garminOwnStatus"></output></p>
-                  <button id="garminOwnStop" class="secondary-button" type="button" hidden>Abbrechen</button>
-                  <div id="garminOwnPreview" class="library-card" hidden>
-                    <h4 id="garminOwnSurplus">Überzählige Workouts</h4>
-                    <ul id="garminOwnCounts" class="connection-lines"></ul>
-                    <div class="planned-activity-actions"><button id="garminOwnRemove" class="secondary-button danger-button" type="button"></button><button id="garminOwnCancel" class="secondary-button" type="button">Abbrechen</button></div>
-                  </div>
-                  <p id="garminOwnIntervals" class="credential-current" hidden></p>
-                  <button id="garminOwnCheck" class="secondary-button" type="button">Eigene Workouts prüfen</button>
-                </section>
                 <p id="garminSetupHint" class="provider-setup-hint" hidden>Garmin ist nicht verbunden. Melde dich unter „Garmin-Konto“ an oder hinterlege unter „API-Schlüssel“ den Schlüssel.</p>
               </div>
             </details>
@@ -391,8 +230,7 @@
                   <button id="cred-submit-wahoo" class="push-button" type="submit">Speichern</button>
                 </form>
                 <div id="wahooConnectionActions" class="connection-actions" hidden><button id="wahooConnectButton" class="secondary-button" type="button" hidden>Wahoo verbinden</button><button id="wahooDisconnectButton" class="secondary-button danger-button" type="button" hidden>Wahoo trennen</button></div>
-                <div id="wahooSyncActions" class="connection-actions connection-sync-actions" hidden><button data-check-button="wahoo" data-check-group="wahoo wahoo-connection" class="secondary-button" type="button">Verbindung prüfen</button><button id="wahooSyncButton" class="secondary-button" type="button">Jetzt synchronisieren</button><button id="wahooFullResyncButton" class="secondary-button" type="button">Vollständig neu synchronisieren</button></div>
-                <small id="wahooFullResyncStatus" class="connection-resync-status" hidden></small>
+                <div class="connection-actions"><button data-check-button="wahoo" data-check-group="wahoo wahoo-connection" class="secondary-button" type="button">Verbindung prüfen</button></div>
                 <p id="wahooSetupHint" class="provider-setup-hint" hidden>Wahoo ist optional und nicht eingerichtet. Hinterlege Client-ID und Client-Secret unter „Zugang“ oder in den Server-Einstellungen; die Weiterleitungs-URL bleibt eine Server-Einstellung.</p>
               </div>
             </details>
@@ -450,7 +288,7 @@
                   <div id="mcpFullFields" class="mcp-full-fields" hidden>
                     <label for="mcpClientAddress">Client-Adresse</label>
                     <input id="mcpClientAddress" type="text" autocomplete="off" spellcheck="false">
-                    <label class="chip"><input id="mcpFullConfirm" type="checkbox"><span>Ändert Pläne, gibt Vorschläge frei und synchronisiert ohne Rückfrage</span></label>
+                    <label class="chip"><input id="mcpFullConfirm" type="checkbox"><span>Ändert Daten ohne Rückfrage</span></label>
                   </div>
                   <label for="mcpCredentialPassword">App-Passwort</label>
                   <input id="mcpCredentialPassword" type="password" autocomplete="current-password" spellcheck="false">
@@ -483,42 +321,11 @@
                 <div class="connection-actions"><button id="yazioCheckButton" class="secondary-button" type="button">Verbindung prüfen</button></div>
               </div>
             </details>
-            <details id="connection-calendar" class="connection-card">
-              <summary><strong>Gemeinsamer Kalender</strong><span id="externalCalendarConnectionStatus" class="connection-chip">Status wird geprüft…</span></summary>
-              <div class="connection-card-body">
-                <div class="connection-card-status">
-                  <small id="externalCalendarConnectionDetail"></small>
-                  <div id="freshness-calendar" class="provider-freshness-list" aria-live="polite"></div>
-                </div>
-                <form id="cred-form-calendar" class="credential-form" autocomplete="off" aria-label="Kalender-Adresse">
-                  <div class="credential-row">
-                    <div class="credential-row-head"><label for="cred-calendar_ical_url">Kalender-Adresse (ICS)</label><span id="cred-source-calendar_ical_url" class="credential-source">Status wird geprüft…</span></div>
-                    <input id="cred-calendar_ical_url" type="url" autocomplete="off" spellcheck="false" placeholder="https://…/privat.ics">
-                    <button id="cred-clear-calendar_ical_url" class="secondary-button danger-button credential-clear" type="button" hidden>Entfernen</button>
-                  </div>
-                  <p id="cred-error-calendar" class="credential-error" role="alert" hidden></p>
-                  <button id="cred-submit-calendar" class="push-button" type="submit">Speichern</button>
-                </form>
-                <div class="connection-actions"><button id="externalCalendarSyncButton" class="secondary-button" type="button">Synchronisieren</button></div>
-              </div>
-            </details>
-            <details id="connection-weather" class="connection-card">
-              <summary><strong>Open-Meteo</strong><span id="weatherConnectionStatus" class="connection-chip">Status wird geprüft…</span></summary>
-              <div class="connection-card-body">
-                <div class="connection-card-status">
-                  <small id="weatherConnectionDetail"></small>
-                  <small data-check-result="weather"></small>
-                  <div id="freshness-weather" class="provider-freshness-list" aria-live="polite"></div>
-                </div>
-                <div class="connection-actions"><button data-check-button="weather" class="secondary-button" type="button">Verbindung prüfen</button><button id="weatherSyncButton" class="secondary-button" type="button" title="Wettervorhersage jetzt von Open-Meteo laden">Wetter aktualisieren</button></div>
-                <p class="fine-print settings-message">Wetterdaten: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo.com</a> · Lizenz: CC BY 4.0.</p>
-              </div>
-            </details>
           </div>
         </section>
         <details class="settings-section collapsible-section shortcut-help" data-more-segment-panel="app">
           <summary class="collapsible-summary"><span class="collapsible-summary-title">Tastenkürzel</span></summary>
-          <dl class="shortcut-list"><dt><kbd>Alt</kbd>+<kbd>1</kbd></dt><dd>Kalender</dd><dt><kbd>Alt</kbd>+<kbd>2</kbd></dt><dd>Analyse</dd><dt><kbd>Alt</kbd>+<kbd>3</kbd></dt><dd>Ernährung</dd><dt><kbd>Alt</kbd>+<kbd>4</kbd></dt><dd>Mehr</dd></dl>
+          <dl class="shortcut-list"><dt><kbd>Alt</kbd>+<kbd>1</kbd></dt><dd>Ernährung</dd><dt><kbd>Alt</kbd>+<kbd>2</kbd></dt><dd>Mehr</dd></dl>
         </details>
         <details id="changeHistorySection" class="settings-section collapsible-section" data-more-segment-panel="operations">
           <summary class="collapsible-summary"><span class="collapsible-summary-title">Verlauf der Änderungen</span></summary>
@@ -535,10 +342,6 @@
           <summary class="collapsible-summary"><span class="collapsible-summary-title">Daten</span></summary>
           <div class="settings-inline-action">
             <button id="privacyExportButton" type="button" class="secondary-button">Daten exportieren</button>
-          </div>
-          <div class="settings-inline-action">
-            <label class="chip"><input type="checkbox" id="gpsTracksToggle"><span>GPS-Spuren speichern</span></label>
-            <button id="gpsTracksDeleteButton" type="button" class="secondary-button danger-button" hidden>GPS-Spuren löschen</button>
           </div>
         </details>
         <details class="settings-section collapsible-section" data-more-segment-panel="operations">
@@ -582,15 +385,13 @@
     </main>
 
     <nav class="bottom-nav" aria-label="Hauptnavigation">
-      <a class="nav-item active" href="#plan/overview" aria-current="page" aria-controls="workoutsPanel" aria-label="Kalender" data-panel="workoutsPanel" data-route="plan" aria-keyshortcuts="Alt+1"><svg class="nav-icon" aria-hidden="true"><use href="#icon-plan"></use></svg><span>Kalender</span></a>
-      <a class="nav-item" href="#analysis/running" aria-controls="dataPanel" aria-label="Analyse" data-panel="dataPanel" data-route="analysis" aria-keyshortcuts="Alt+2"><svg class="nav-icon" aria-hidden="true"><use href="#icon-analysis"></use></svg><span>Analyse</span></a>
-      <a class="nav-item" href="#nutrition/diary" aria-controls="nutritionPanel" aria-label="Ernährung" data-panel="nutritionPanel" data-route="nutrition" aria-keyshortcuts="Alt+3"><svg class="nav-icon" aria-hidden="true"><use href="#icon-nutrition"></use></svg><span>Ernährung</span></a>
-      <a class="nav-item" href="#more" aria-controls="settingsPanel" aria-label="Mehr" data-panel="settingsPanel" data-route="more" aria-keyshortcuts="Alt+4"><svg class="nav-icon" aria-hidden="true"><use href="#icon-more"></use></svg><span>Mehr</span></a>
+      <a class="nav-item active" href="#nutrition/diary" aria-current="page" aria-controls="nutritionPanel" aria-label="Ernährung" data-panel="nutritionPanel" data-route="nutrition" aria-keyshortcuts="Alt+1"><svg class="nav-icon" aria-hidden="true"><use href="#icon-nutrition"></use></svg><span>Ernährung</span></a>
+      <a class="nav-item" href="#more" aria-controls="settingsPanel" aria-label="Mehr" data-panel="settingsPanel" data-route="more" aria-keyshortcuts="Alt+2"><svg class="nav-icon" aria-hidden="true"><use href="#icon-more"></use></svg><span>Mehr</span></a>
     </nav>
   </div>
 
   <output id="toast" class="toast" aria-live="polite"></output>
-  <div id="authLoading" class="auth-loading" aria-live="polite">Trainingsbereich wird gepr&uuml;ft&hellip;</div>
+  <div id="authLoading" class="auth-loading" aria-live="polite">App wird gepr&uuml;ft&hellip;</div>
   <dialog id="loginDialog" aria-labelledby="loginTitle">
     <form id="loginForm" method="dialog">
       <p class="login-brand">Pacecraft</p>
@@ -640,9 +441,6 @@
       <div class="dialog-actions"><button type="button" id="nutritionProductUseCancel" class="secondary-button">Abbrechen</button><button type="submit" id="nutritionProductUseAdd">Ins Tagebuch eintragen</button></div>
     </form>
   </dialog>
-  <dialog id="unitEditDialog" aria-labelledby="unitEditTitle">
-    <form class="confirmation-dialog unit-edit"></form>
-  </dialog>
   <dialog id="nutritionMealEditDialog" aria-labelledby="nutritionMealEditTitle">
     <div class="confirmation-dialog nutrition-meal-edit">
       <h2 id="nutritionMealEditTitle">Mahlzeit bearbeiten</h2>
@@ -682,17 +480,6 @@
       <div class="dialog-actions"><button type="button" id="bodyFatDialogRemove" class="secondary-button danger-button" hidden>Löschen</button><button type="button" id="bodyFatDialogCancel" class="secondary-button">Abbrechen</button><button type="submit" id="bodyFatDialogSave" class="push-button">Speichern</button></div>
     </form>
   </dialog>
-  <dialog id="lt2AdoptDialog" aria-labelledby="lt2AdoptTitle">
-    <form method="dialog" class="confirmation-dialog">
-      <h2 id="lt2AdoptTitle">Wert übernehmen</h2>
-      <p id="lt2AdoptMessage"></p>
-      <fieldset class="chip-field"><legend class="sr-only">Werte</legend><div id="lt2AdoptValues" class="lt2-adopt-values"></div></fieldset>
-      <div class="dialog-actions">
-        <button type="button" id="lt2AdoptCancel" class="secondary-button">Abbrechen</button>
-        <button type="submit" id="lt2AdoptAccept" class="push-button">Übernehmen</button>
-      </div>
-    </form>
-  </dialog>
   <dialog id="weightDialog" aria-labelledby="weightDialogTitle">
     <form id="weightDialogForm" class="confirmation-dialog">
       <h2 id="weightDialogTitle">Gewicht eintragen</h2>
@@ -700,26 +487,6 @@
       <label for="weightDialogKg">Gewicht (kg)<input id="weightDialogKg" name="kg" autofocus type="number" min="30" max="300" step="0.1" inputmode="decimal" required></label>
       <output id="weightDialogStatus" class="tab-sync-detail" aria-live="polite"></output>
       <div class="dialog-actions"><button type="button" id="weightDialogRemove" class="secondary-button danger-button" hidden>Löschen</button><button type="button" id="weightDialogCancel" class="secondary-button">Abbrechen</button><button type="submit" id="weightDialogSave" class="push-button">Speichern</button></div>
-    </form>
-  </dialog>
-  <dialog id="competitionDialog" aria-labelledby="competitionDialogTitle">
-    <form id="competitionDialogForm" class="confirmation-dialog">
-      <h2 id="competitionDialogTitle">Wettkampf</h2>
-      <label for="competitionDialogName">Name<input id="competitionDialogName" name="name" type="text" maxlength="200" autocomplete="off" required></label>
-      <label for="competitionDialogDate">Datum<input id="competitionDialogDate" name="event_date" type="date" required></label>
-      <label for="competitionDialogTime">Startzeit<input id="competitionDialogTime" name="start_time" type="time"></label>
-      <label for="competitionDialogSport">Sportart<select id="competitionDialogSport" name="sport"><option value="Ride">Radfahren</option><option value="VirtualRide">Rad indoor</option><option value="Run">Laufen</option><option value="WeightTraining">Kraft</option></select></label>
-      <fieldset class="appearance-control"><legend>Priorität</legend><div class="segmented-control"><label><input type="radio" name="priority" value="A">A</label><label><input type="radio" name="priority" value="B" checked>B</label><label><input type="radio" name="priority" value="C">C</label></div></fieldset>
-      <label for="competitionDialogDistance">Distanz (km)<input id="competitionDialogDistance" name="distance" type="text" inputmode="decimal" maxlength="12" placeholder="z. B. 42,2" autocomplete="off"></label>
-      <label for="competitionDialogTarget">Ziel<input id="competitionDialogTarget" name="target" type="text" maxlength="1000" placeholder="z. B. unter 45 Minuten" autocomplete="off"></label>
-      <label for="competitionDialogDuration">Erwartete Dauer<input id="competitionDialogDuration" name="duration" type="text" placeholder="h:mm:ss" autocomplete="off" aria-describedby="competitionDialogDurationStatus"></label>
-      <output id="competitionDialogDurationStatus" class="tab-sync-detail error" aria-live="polite"></output>
-      <label for="competitionDialogLocation">Ort<input id="competitionDialogLocation" name="location" type="text" maxlength="200" autocomplete="off"></label>
-      <label for="competitionDialogCourse">Streckenprofil<textarea id="competitionDialogCourse" name="course_profile" rows="2" maxlength="2000"></textarea></label>
-      <label for="competitionDialogNotes">Notizen<textarea id="competitionDialogNotes" name="notes" rows="3" maxlength="2000"></textarea></label>
-      <div id="competitionDialogResult" class="competition-card-facts" hidden></div>
-      <output id="competitionDialogStatus" class="tab-sync-detail" aria-live="polite"></output>
-      <div class="dialog-actions"><button type="button" id="competitionDialogRemove" class="secondary-button danger-button" hidden>Löschen</button><button type="button" id="competitionDialogCancel" class="secondary-button">Abbrechen</button><button type="submit" id="competitionDialogSave" class="push-button">Speichern</button></div>
     </form>
   </dialog>
   <dialog id="outboxDialog" aria-labelledby="outboxDialogTitle">
@@ -760,8 +527,6 @@
   <script src="/navigation.js" defer></script>
   <script src="/state.js" defer></script>
   <script src="/views.js" defer></script>
-  <script src="/plan-views.js" defer></script>
-  <script src="/unit-editor.js" defer></script>
   <script src="/components.js" defer></script>
   <script src="/connection-status.js" defer></script>
   <script src="/status-strip.js" defer></script>
@@ -774,12 +539,8 @@
   <script src="/nutrition.js" defer></script>
   <script src="/nutrition-meal-edit.js" defer></script>
   <script src="/nutrition-templates.js" defer></script>
-  <script src="/analysis.js" defer></script>
-  <script src="/activity-details.js" defer></script>
-  <script src="/activity-feedback.js" defer></script>
-  <script src="/activity-analysis.js" defer></script>
-  <script src="/performance-view.js" defer></script>
-  <script src="/checkin-form.js" defer></script>
+  <script src="/body-charts.js" defer></script>
+  <script src="/energy.js" defer></script>
   <script src="/diagnostics.js" defer></script>
   <script src="/state-loader.js" defer></script>
   <script src="/sync-actions.js" defer></script>

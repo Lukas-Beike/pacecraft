@@ -12,9 +12,7 @@ const STATUS_SOURCE_RANK = {
   load_failure: 6,
   provider: 7,
   provider_key: 8,
-  thresholds: 9,
   intervals_key: 11,
-  equipment: 12,
 };
 const STATUS_STAND_REFRESH_MS = 60_000;
 
@@ -72,7 +70,7 @@ function statusStripAction(item) {
   }
   const dataset = item.action.connection ? { connection: item.action.connection } : null;
   const link = h("a", { className: "status-strip-action", href: item.action.href, dataset }, item.action.label);
-  // Opening a notice can settle it, as the LT2 change notice does (#3273).
+  // Opening a notice can settle it.
   if (item.action.onOpen) link.addEventListener("click", () => item.action.onOpen());
   return link;
 }

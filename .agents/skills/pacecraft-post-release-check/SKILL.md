@@ -60,10 +60,7 @@ stop, report it, and do not try to repair production.
    stops the check.
 4. **Logs:** run [prod-logs](../pacecraft-prod-logs/SKILL.md) with the app's
    own redacted entries (`--url-file`, `--password-file`): counts and event
-   names only, the removed past app-created Garmin workouts after the first
-   Garmin refresh since the deploy, and plan-sync error events. The durable
-   removal counts come from `python scripts/prod_diagnostics.py --url-file
-   <scratchpad>/app-url.txt --password-file <secret file> --section garmin_past_workout_removal`. The Unraid MCP
+   names only and the provider-problem events. The Unraid MCP
    logs call ignores `level=` and truncates at about 40 KB, so a saved container
    log covers only the latest window: use it (`--log-file`, then delete it) for
    startup errors, and say which window the counts cover.
@@ -80,21 +77,14 @@ stop, report it, and do not try to repair production.
    climbing with uptime is a finding. Report the recovery copies' count, newest
    age and size; the app reads them by stat only. Container memory as the host
    sees it comes from the Unraid MCP, read-only.
-6. **UI walk:** first wait for the all-time curve build with
-   `python scripts/prod_diagnostics.py --url-file <scratchpad>/app-url.txt --password-file
-   <secret file> --wait-ready 900 --section curve_build` (exit 3: still
-   building after 15 min, a finding; never a hand-written polling loop, #3346).
-   Then [ui-walk](../pacecraft-ui-walk/SKILL.md) with `--compare
-   <previous walk's out-dir>`. Look at every screenshot: Kalender (week, month,
-   paging, detail pane at desktop width), Analyse, Ernährung, Mehr. After a
+6. **UI walk:** [ui-walk](../pacecraft-ui-walk/SKILL.md) with `--compare
+   <previous walk's out-dir>`. Look at every screenshot: Ernährung (Tagebuch,
+   Verlauf, Körper, Produkte), Mehr. After a
    deploy the service-worker cache name must differ from the previous walk
    (new asset versions served). Keep the load times per view in the session
    notes for the next comparison. Read the per-step lines too: a `FAIL` step
    (a chart or panel missing or empty, or a step that passed last time and is
    skipped now) is a finding; keep each step's time and note every `skipped`.
-   When the Analyse all-time cards still load, `--section curve_build` shows
-   whether a build runs and for how long (`building_s`, compare with the last
-   `last_build_s`) or failed (`failed_age_s`, `failures`).
 
 ## Allowed actions
 
@@ -102,11 +92,11 @@ Only after steps 1-6 passed, and only through the tracked scripts, which log
 in from the secret file (the password never passes through a tool argument or
 the agent's context):
 
-- operate views: switch week and month, page weeks, open units and analyses
+- operate views: switch the Ernährung tabs and periods, open meals
   (the `ui-walk` steps do this).
 
-**Never:** any control that synchronizes or sends to Garmin, Intervals.icu or
-Wahoo (including "Woche synchronisieren"), deletes, data export, privacy
-actions, settings, check-in or nutrition entries. Never call the athlete's
+**Never:** any control that synchronizes or sends to Garmin or
+Wahoo, deletes, data export, privacy
+actions, settings or nutrition entries. Never call the athlete's
 Garmin, Wahoo, Intervals.icu accounts directly, and never read
 `.env`, tokens, database keys, `/data`, or backup contents.

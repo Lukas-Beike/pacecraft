@@ -125,7 +125,7 @@ class ProductCleanupTests(unittest.TestCase):
         undo = HistoryUndoService(
             self.manager,
             ChangeHistoryService(self.manager, None, record_services=self.records()),
-            *(None,) * 6,
+            None,
             record_services=self.records(),
             profile_mutation_coordinator=threading.RLock(),
         )

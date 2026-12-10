@@ -9,7 +9,6 @@ from support import temp_database
 
 from backend import change_history
 from backend.athlete.profile import DEFAULT_PROFILE, DEFAULT_TIMEZONE
-from backend.coach import limits as coach_limits
 from backend.errors import AppError
 
 # #3497: each entity's audit projection fields as first released, before any
@@ -201,21 +200,12 @@ RELEASED_AUDIT_FIELDS = {
     ),
     "profile": frozenset(
         [
-            "availability",
             "body_fat_pct",
             "coaching_style",
-            "constraints",
-            "equipment",
             "goals",
             "height_cm",
             "name",
-            "performance_notes",
-            "sports",
             "timezone",
-            "training_background",
-            "training_preferences",
-            "typical_weekly_volume",
-            "weather_location",
             "weight_kg",
         ]
     ),
@@ -278,12 +268,13 @@ class ChangeHistoryTests(unittest.TestCase):
             "profile",
             {
                 "name": "Ada",
+                "goals": "Gewicht halten",
                 "weather_location": "Münster",
                 "secret": "never retained",
                 "notes": "x" * 5000,
             },
         )
-        self.assertEqual(projected, {"name": "Ada", "weather_location": "Münster"})
+        self.assertEqual(projected, {"name": "Ada", "goals": "Gewicht halten"})
 
     def test_record_change_persists_hashes_and_private_diff(self):
         record = change_history.record_change(
@@ -435,55 +426,6 @@ class ChangeHistoryTests(unittest.TestCase):
             profile_weight_history(self.db, date(2026, 11, 19)),
         )
 
-    def test_a_strength_unit_keeps_the_structures_it_replaced(self):
-        # #3521: a planned unit's earlier strength structures, with the time each
-        # was replaced, oldest first; a unit without an edit to it gets none.
-        from backend.planning.planned_unit_service import with_structure_versions
-
-        version_a = [{"name": "Squat", "sets": 2, "reps": 5}]
-        version_b = [{"name": "Squat", "sets": 3, "reps": 15}]
-        for before, after in ((version_a, version_b), (version_b, version_a)):
-            change_history.record_change(
-                self.db, "planned_unit", "u1", "update",
-                {"strength_structure": before}, {"strength_structure": after},
-            )  # fmt: skip
-        change_history.record_change(
-            self.db, "planned_unit", "u2", "update", {"name": "A"}, {"name": "B"}
-        )
-        replaced = change_history.replaced_values(
-            self.db, "planned_unit", "strength_structure"
-        )
-        self.assertEqual(
-            [version_a, version_b], [value for _at, value in replaced["u1"]]
-        )
-        self.assertNotIn("u2", replaced)
-        units = [
-            {"id": "u1", "strength_structure": version_a},
-            {"id": "u2", "strength_structure": version_a},
-            {"id": "u3", "name": "run"},
-        ]
-        with_structure_versions(self.db, units)
-        self.assertEqual(
-            [version_a, version_b],
-            [item["structure"] for item in units[0]["strength_structure_versions"]],
-        )
-        self.assertTrue(
-            all(item["replaced_at"] for item in units[0]["strength_structure_versions"])
-        )
-        self.assertNotIn("strength_structure_versions", units[1])
-        self.assertNotIn("strength_structure_versions", units[2])
-        # A structure over the history's field limit is not kept: its version is
-        # None, which trained_structure treats as unknown (current plan).
-        oversized = [{"name": "Squat " + "x" * 4100, "sets": 3, "reps": 5}]
-        change_history.record_change(
-            self.db, "planned_unit", "u4", "update",
-            {"strength_structure": oversized}, {"strength_structure": version_b},
-        )  # fmt: skip
-        replaced = change_history.replaced_values(
-            self.db, "planned_unit", "strength_structure"
-        )
-        self.assertEqual([None], [value for _at, value in replaced["u4"]])
-
     def test_unchanged_record_is_skipped_but_undo_is_retained(self):
         value = {"name": "Same"}
         self.assertIsNone(
@@ -534,11 +476,6 @@ class ChangeHistoryTests(unittest.TestCase):
         )
         count = self.db.execute("SELECT COUNT(*) FROM change_history").fetchone()[0]
         self.assertEqual(count, change_history.MAX_ROWS)
-
-    def test_history_capacity_covers_one_complete_plan_replacement(self):
-        self.assertGreaterEqual(
-            change_history.MAX_ROWS, coach_limits.COACH_TRAINING_CHANGE_LIMIT * 2
-        )
 
     def test_public_view_never_exposes_diff_values(self):
         row = {
@@ -682,7 +619,7 @@ class ChangeHistoryTests(unittest.TestCase):
                 self.assertEqual(change_history.public_view(row)["diff"]["fields"], {})
 
     def test_legacy_hash_matches_projection_without_added_fields(self):
-        value = {"name": "Ada", "sleep_target_hours": "7.5", "fueling_tolerance": "gel"}
+        value = {"name": "Ada", "sleep_target_hours": "7.5"}
         legacy = {"name": "Ada"}
         accepted = change_history.accepted_audit_hashes("profile", value)
         self.assertEqual(
@@ -721,31 +658,19 @@ class ChangeHistoryTests(unittest.TestCase):
         value = {
             "name": "Ada",
             "sleep_target_hours": "7.5",
-            "fueling_tolerance": "gel",
-            "training_preferences_running": "trails",
-            "training_preferences_cycling": "",
-            "training_preferences_swimming": "",
-            "training_preferences_strength": "",
-            "training_preferences_mobility": "",
-            "training_model": "pyramidal",
+            "preferred_source_body": "garmin",
         }
         # Rows of released versions carried the empty retired weekly plan.
         released = {**value, "weekly_plan": ""}
-        before_training_model = {
-            key: item for key, item in value.items() if key != "training_model"
-        }
-        before_sport_preferences = {
-            "name": "Ada",
-            "sleep_target_hours": "7.5",
-            "fueling_tolerance": "gel",
+        before_source = {
+            key: item for key, item in value.items() if key != "preferred_source_body"
         }
         accepted = change_history.accepted_audit_hashes("profile", value)
         for generation in (
             value,
             released,
-            before_training_model,
-            {**before_training_model, "weekly_plan": ""},
-            before_sport_preferences,
+            before_source,
+            {**before_source, "weekly_plan": ""},
             {"name": "Ada"},
         ):
             with self.subTest(generation=sorted(generation)):
@@ -773,9 +698,9 @@ class ChangeHistoryTests(unittest.TestCase):
                 )
 
     def test_a_profile_row_hashed_before_the_birth_year_stays_undoable(self):
-        # #3099: rows of 2.1.10-2.1.14 carry every field up to the first threshold
-        # origin but no birth year; the current projection adds it, empty.
-        before = {"name": "Ada", "sex": "male", "first_threshold_origin": ""}
+        # #3099: rows of 2.1.10-2.1.14 carry every field up to the sex but no
+        # birth year; the current projection adds it, empty.
+        before = {"name": "Ada", "sex": "male"}
         value = change_history.audit_projection("profile", {**before, "birth_year": ""})
         self.assertIn("birth_year", change_history.audit_projection_fields("profile"))
         self.assertIn(

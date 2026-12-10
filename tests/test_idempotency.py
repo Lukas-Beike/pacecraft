@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from server_test_support import ServerTestCase, create_test_session, server
 
+from backend.http_api import route_table
 from backend.http_api import server as http_server_module
 from backend.http_api.idempotency import KEY_PREFIX, valid_key
 from backend.http_api.route_table import Access, Route
@@ -230,6 +231,15 @@ class IdempotencyHttpTests(ServerTestCase):
         self.assertEqual(
             after_commit, {("PUT", "/api/body/weight"), ("PUT", "/api/body/body-fat")}
         )
+
+    def test_every_reviewed_replayable_route_is_served(self) -> None:
+        # A retired route (the activity feedback, #4866) leaves the list too.
+        served = {
+            (route.method, route.path)
+            for route in server.HTTP_API.route_table.routes
+            if route.replayable
+        }
+        self.assertEqual(served, route_table.REPLAYABLE_ROUTES)
 
 
 class ValidKeyTests(unittest.TestCase):

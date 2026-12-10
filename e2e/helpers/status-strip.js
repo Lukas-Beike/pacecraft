@@ -3,9 +3,11 @@
 const { expect } = require("@playwright/test");
 
 // #1784: one status strip instead of stacked banners, ranked by severity.
-const THRESHOLDS = { stale_after_days: 56, sdk_failure: null, items: [{ label: "FTP Rad", value_text: "250 W", source_label: "Lokal", age_days: 70, reason: "stale" }] };
+// A Garmin Personal API key that expires soon is a warning notice, a rejected one a critical notice.
+const KEY_EXPIRING = { garmin: { personal_api: { configured: true, state: "expiring", days_left: 3 } }, provider_freshness: [] };
+const KEY_REJECTED = { garmin: { personal_api: { configured: true, state: "rejected" } }, provider_freshness: [] };
 
-// Opens the app on its start view, the Kalender. Tests use a
+// Opens the app on its start view, the Tagebuch. Tests use a
 // tall screen unless they check the low-screen layout (under 500 px height).
 async function openStart(page, height = 800) {
   await page.setViewportSize({ width: page.viewportSize().width, height });
@@ -14,13 +16,17 @@ async function openStart(page, height = 800) {
   await page.waitForFunction(() => state.initialStateLoaded);
 }
 
-// Sets the notices through the data the real render reads, so a later render keeps them.
-async function showNotices(page, { coachError = "Die Synchronisierung ist fehlgeschlagen.", thresholds = null } = {}) {
-  await page.evaluate(({ coachError: error, thresholds: warnings }) => {
+// Sets the sync error notice through the data the real render reads, so a later render keeps it.
+async function showNotices(page, { syncError = "Die Synchronisierung ist fehlgeschlagen." } = {}) {
+  await page.evaluate((error) => {
     state.data.sync = { ...state.data.sync, last_error: error };
-    state.data.threshold_warnings = warnings;
     renderStatus(state.data);
-  }, { coachError, thresholds });
+  }, syncError);
 }
 
-module.exports = { THRESHOLDS, openStart, showNotices };
+// Sets the key notice of the Garmin card through the real renderer.
+async function showKeyNotice(page, data) {
+  await page.evaluate((payload) => renderProviderAttention(payload), data);
+}
+
+module.exports = { KEY_EXPIRING, KEY_REJECTED, openStart, showKeyNotice, showNotices };

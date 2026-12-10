@@ -25,19 +25,13 @@ function handleStateEvent(event) {
   // The first stream after the state load replays what that load already shows.
   if (!state.stateEventBaselined) return;
   if (event.type === "reset") {
-    scheduleStateEventRefresh(["plan", "library", "performance", "feedback", "profile"]);
+    scheduleStateEventRefresh(["profile", "body"]);
     return;
   }
   const areas = {
-    // Plan, library, calendar and competition changes, also those made over MCP;
-    // competitions and race results come with the profile read.
-    planning: ["plan", "library", "profile"],
-    provider: (() => {
-      if (payload.status === "loading") return [];
-      return payload.area === "performance" ? ["performance"] : ["plan", "performance"];
-    })(),
+    provider: payload.status === "loading" ? [] : ["body"],
     job: [],
-    sync: ["plan", "performance", "library"],
+    sync: ["body"],
   }[event.type];
   if (event.type === "sync" && !["completed", "error"].includes(payload.status)) return;
   if (areas?.length) scheduleStateEventRefresh(areas);
@@ -69,7 +63,7 @@ function connectStateEvents() {
   state.stateEventSource = source;
   let openedAt = null;
   source.onopen = () => { if (state.stateEventSource === source) openedAt = performance.now(); };
-  ["provider", "job", "planning", "sync", "reset", "ready", "heartbeat"].forEach((name) => source.addEventListener(name, handleStateEvent));
+  ["provider", "job", "sync", "reset", "ready", "heartbeat"].forEach((name) => source.addEventListener(name, handleStateEvent));
   source.onerror = () => {
     if (state.stateEventSource !== source) return;
     // Receiving headers does not prove a stable stream: a proxy or browser
@@ -85,17 +79,10 @@ function changedSyncAreas(nextVersions) {
   // A version that a load was already requested for is not requested again.
   const previous = { ...state.data?.state_versions, ...state.requestedStateVersions };
   const areaMap = {
-    // Race results of past competitions come with the profile read.
-    activities: ["plan", "performance", "profile"],
-    // Also moved by a zone save, removal or undo: LT1/LT2 derive from the zones (#2479).
-    performance: ["performance", "plan"],
-    ...(providerIds().garmin ? { [providerIds().garmin]: ["performance", "plan"] } : {}),
-    library: ["library", "plan"],
-    checkins: ["feedback", "plan"],
-    activity_feedback: ["feedback", "plan", "performance"],
-    // LT1 in the performance values derives from the profile's first threshold (#2427).
-    profile: ["profile", "performance"],
-    plan: ["plan"],
+    // The observation marker moves with a saved or synced weight or body fat.
+    performance: ["body"],
+    ...(providerIds().garmin ? { [providerIds().garmin]: ["body"] } : {}),
+    profile: ["profile", "body"],
   };
   const areas = new Set();
   Object.entries(areaMap).forEach(([version, mappedAreas]) => {
@@ -116,7 +103,6 @@ function renderSyncStatus(status) {
     progress: progressPercentage(status.progress),
     last_error: status.last_error || null,
   };
-  renderPerformance(state.data.performance || {}, { refreshCharts: false });
   renderSettings(state.data);
 }
 
@@ -132,11 +118,7 @@ function renderMaintenanceStatus(maintenance) {
 
 function handleSyncStatus(status) {
   if (!status || typeof status !== "object") return;
-  if (connectionsShown()) {
-    void loadYazioStatus();
-    // The own-workout check and clean-up advance with the Garmin refreshes (#4456).
-    void loadGarminOwnWorkouts();
-  }
+  if (connectionsShown()) void loadYazioStatus();
   if (status.operation_id && status.running) {
     state.syncPoll.operationId = status.operation_id;
   }
@@ -230,9 +212,6 @@ const PROVIDER_FRESHNESS_STATUS = {
 };
 
 
-// Intervals.icu only receives: its states read in sending words (#3936 M-03).
-const SENDING_FRESHNESS_STATUS = { fresh: "Gesendet", partial: "Teilweise gesendet", stale: "Veraltet", syncing: "Wird gesendet", never_loaded: "Noch nichts gesendet" };
-
 const PROVIDER_FRESHNESS_ERRORS = {
   auth_required: "Erneute Anmeldung erforderlich",
   rate_limited: "Rate Limit erreicht",
@@ -303,7 +282,7 @@ function garminKeyDaysLeft(days) {
   return `in ${days} ${days === 1 ? "Tag" : "Tagen"}`;
 }
 
-// Pure: the Personal API key and SDK login hint for the Garmin card. A rejected
+// Pure: the Personal API key hint for the Garmin card. A rejected
 // or expired key is urgent and also raises the attention banner.
 function garminKeyHint(garmin) {
   const key = garmin?.personal_api || {};
@@ -315,13 +294,10 @@ function garminKeyHint(garmin) {
   else if (key.state === "expiring") {
     parts.push(`Personal-API-Schlüssel läuft ${garminKeyDaysLeft(Number(key.days_left))} ab – ${GARMIN_KEY_RENEWAL}`);
   } else if (key.state === "expiry_missing") parts.push("Ablaufdatum des Personal-API-Schlüssels fehlt");
-  if (garmin.sdk_skipped) parts.push("Garmin-Login für Zusatzwerte erneuern");
   return { text: parts.join(" · "), urgent };
 }
 
-// The banner names the one action that helps: a stale competition approval is sent anew (#3838).
 function providerAttentionDetail(entries, labels) {
-  if (entries.every((entry) => entry.error_code === "approval_stale")) return "Wettkämpfe neu senden: „Wettkämpfe senden“ in der Intervals.icu-Karte.";
   return labels.length === 1 ? `${labels[0]} benötigt manuelles Eingreifen.` : `${labels.length} Anbindungen benötigen manuelles Eingreifen.`;
 }
 
@@ -433,22 +409,10 @@ function renderConnectionsSyncProgress(data) {
     activeProviders.add(providerIds().garmin);
   }
   const resyncs = data.provider_resync || {};
-  [
-    [providerIds().garmin, state.localSync.garminFull],
-    [providerIds().wahoo, state.localSync.wahooFull],
-  ].forEach(([provider, localRunning]) => {
-    const resync = resyncs[provider] || {};
-    if (!resync.running && !localRunning) return;
-    entries.push(connectionProgressEntry(coachProviderLabel(provider), resync.status || "Lokale Daten werden vollständig neu geladen…"));
-    activeProviders.add(provider);
-  });
-  if (data.external_calendar?.running || state.localSync.externalCalendar) {
-    entries.push(connectionProgressEntry("Gemeinsamer Kalender", data.external_calendar?.status || "Kalender wird synchronisiert…"));
-    activeProviders.add("calendar");
-  }
-  if (data.weather?.loading || state.localSync.weather) {
-    entries.push(connectionProgressEntry("Open-Meteo", "Wetter wird aktualisiert…"));
-    activeProviders.add("weather");
+  const garminResync = resyncs[providerIds().garmin] || {};
+  if (garminResync.running || state.localSync.garminFull) {
+    entries.push(connectionProgressEntry(coachProviderLabel(providerIds().garmin), garminResync.status || "Lokale Daten werden vollständig neu geladen…"));
+    activeProviders.add(providerIds().garmin);
   }
   (Array.isArray(sync.jobs) ? sync.jobs : [])
     .filter((job) => ["queued", "running"].includes(job?.status) && job.provider && !activeProviders.has(job.provider))
@@ -495,12 +459,12 @@ function renderConnectionsSyncProgress(data) {
 
 
 // Pure: one line of a card's last attempt, success and retry, without the words that say nothing
-// (a retry is named only where one is due) and in "gesendet" words for the output target (#3936 M-03).
-function freshnessMeta(entry, format, sends = entry.provider === providerIds().intervals) {
+// (a retry is named only where one is due).
+function freshnessMeta(entry, format) {
   const parts = [];
-  if (entry.last_attempt_at) parts.push(`${sends ? "Letzter Sendeversuch" : "Letzter Versuch"}: ${format(entry.last_attempt_at)}`);
-  if (entry.last_success_at) parts.push(`${sends ? "Zuletzt gesendet" : "Letzter Erfolg"}: ${format(entry.last_success_at)}`);
-  else if (entry.last_attempt_at) parts.push(sends ? "Noch nichts gesendet" : "Noch kein erfolgreicher Abruf");
+  if (entry.last_attempt_at) parts.push(`Letzter Versuch: ${format(entry.last_attempt_at)}`);
+  if (entry.last_success_at) parts.push(`Letzter Erfolg: ${format(entry.last_success_at)}`);
+  else if (entry.last_attempt_at) parts.push("Noch kein erfolgreicher Abruf");
   if (entry.next_retry_at) parts.push(`Nächster Versuch ab: ${format(entry.next_retry_at)}`);
   else if (["error", "stale"].includes(entry.state)) parts.push("Keine automatische Wiederholung geplant");
   return parts.join(" · ");
@@ -521,8 +485,7 @@ function renderProviderFreshness(data) {
     title.textContent = entry.label || entry.provider || "Provider";
     const status = document.createElement("span");
     status.className = entry.state === "fresh" || entry.state === "partial" ? "configured" : "not-configured";
-    const sending = entry.provider === providerIds().intervals ? SENDING_FRESHNESS_STATUS : {};
-    status.textContent = sending[entry.state] || PROVIDER_FRESHNESS_STATUS[entry.state] || "Unbekannter Status";
+    status.textContent = PROVIDER_FRESHNESS_STATUS[entry.state] || "Unbekannter Status";
     header.append(title, status);
     if (entry.configured === false || entry.state === "not_configured") {
       item.append(header);
@@ -550,31 +513,14 @@ function renderProviderFreshness(data) {
       button.addEventListener("click", () => retryProvider(entry.provider, button));
       item.append(button);
     }
-    if (entry.provider === providerIds().intervals && entry.area === "competitions" && entry.configured) item.append(competitionSendButton());
     root.append(item);
   });
 }
 
 
-function competitionSendButton() {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.id = "competitionSendButton";
-  button.className = "secondary-button";
-  button.disabled = state.localSync.competitions;
-  button.textContent = button.disabled ? "Wird gesendet …" : "Wettkämpfe senden";
-  button.addEventListener("click", () => void sendCompetitions());
-  return button;
-}
-
-// Garmin and Wahoo set the local sync flag named by their provider id; the others have their own.
-function providerSyncKey(provider) {
-  return { weather: "weather", calendar: "externalCalendar" }[provider] || provider;
-}
-
+// Garmin sets the local sync flag named by its provider id.
 function providerSyncRunning(provider) {
-  const key = providerSyncKey(provider);
-  return Boolean(key && state.localSync[key]);
+  return Boolean(provider && state.localSync[provider]);
 }
 
 async function retryProvider(provider, button) {
@@ -582,9 +528,6 @@ async function retryProvider(provider, button) {
   if (button) button.disabled = true;
   try {
     if (provider === providerIds().garmin) await syncGarmin();
-    else if (provider === providerIds().wahoo) await syncWahoo();
-    else if (provider === "weather") await syncWeather();
-    else if (provider === "calendar") await syncExternalCalendar();
   } finally {
     if (button) button.disabled = false;
   }

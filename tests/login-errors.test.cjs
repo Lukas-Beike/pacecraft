@@ -47,10 +47,10 @@ test("the loading screen names the start with a real ellipsis, or the processed 
     updateStatusSources: (update) => sources.push(update.loading),
   });
   showAppShellLoading();
-  assert.equal(document.querySelector("#authLoading").textContent, "Trainingsbereich wird geladen…");
+  assert.equal(document.querySelector("#authLoading").textContent, "App wird geladen…");
   showAppShellLoading({ updated: true });
   assert.equal(document.querySelector("#authLoading").textContent, "Update wird verarbeitet…");
-  assert.deepEqual(sources.map((source) => source.title), ["Trainingsbereich wird geladen…", "Update wird verarbeitet…"]);
+  assert.deepEqual(sources.map((source) => source.title), ["App wird geladen…", "Update wird verarbeitet…"]);
   assert.equal(document.querySelector("#appShell").hidden, true);
   assert.equal(document.querySelector("#appShell").attributes["aria-busy"], "true");
 });

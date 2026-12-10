@@ -42,7 +42,6 @@ class RestoreDependencies:
     config: DatabaseRestoreConfig
     redact: Callable[[str], str]
     diagnostics_suspended: Callable[[], AbstractContextManager[None]]
-    canonical_backfill_start: Callable[[], None]
     logger: logging.Logger
     # Re-derives the runtime configuration from the restored stored credentials.
     refresh_credentials: Callable[[], Any] | None = None
@@ -158,9 +157,6 @@ class DatabaseRestoreService:
             # No worker runs a restored open in-app turn any more (#4404).
             with dependencies.database_manager().unit_of_work() as db:
                 coach_store.end_open_turns(db, datetime.now(UTC).isoformat())
-            # Restored canonical backfill state may be unfinished; the worker exits
-            # once done or failed, so restart it (idempotent while alive).
-            dependencies.canonical_backfill_start()
         finally:
             dependencies.sync_wake.set()
 

@@ -24,7 +24,7 @@ from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 try:
     import sqlcipher3
@@ -120,19 +120,6 @@ class _Lock:
 
     def __exit__(self, *_exc):
         return False
-
-
-class _Competitions:
-    def list(self, db=None):
-        return []
-
-
-class _Adaptive:
-    def latest_preview(self, db=None):
-        return None
-
-    def status(self, db=None):
-        return {}
 
 
 class _Profile:
@@ -310,14 +297,9 @@ class PrivacyExportSecretTests(SecretFixture):
             cast(Any, FakeManager(self.db)),
             self.key_values,
             cast(Any, _Profile()),
-            cast(Any, _Competitions()),
-            cast(Any, _Adaptive()),
             config,
         )
-        with patch(
-            "backend.backup.export.planning_season.planning_state", return_value={}
-        ):
-            path = service.create_file()
+        path = service.create_file()
         self.addCleanup(path.unlink, missing_ok=True)
         with zipfile.ZipFile(path) as archive:
             return {name: archive.read(name) for name in archive.namelist()}
@@ -390,14 +372,10 @@ class DiagnosticsAndLogSecretTests(SecretFixture):
         key_values.get.side_effect = lambda _db, key: values.get(key)
         garmin_projection = Mock()
         garmin_projection.public_state.return_value = {"configured": True}
-        calendar_reader = Mock()
-        calendar_reader.event_counts.return_value = {"total": 0, "upcoming": 0}
         profile = Mock()
         profile.get.return_value = {"name": "Synthetic athlete"}
         freshness = Mock()
         freshness.current.return_value = []
-        coverage = Mock()
-        coverage.coverage.return_value = ()
         capture = Mock()
         capture.status.return_value = {"active": False, "entries": 0}
         capture.entries.return_value = []
@@ -427,11 +405,7 @@ class DiagnosticsAndLogSecretTests(SecretFixture):
                 redactor=redactor,
                 provider_freshness=freshness,
                 profile=profile,
-                garmin_sync_state=SimpleNamespace(core_error_entries=list),
-                external_calendar_sync=SimpleNamespace(running=lambda: False),
-                external_calendar_reader=calendar_reader,
-                workout_library_sync_state=SimpleNamespace(summary=dict),
-                canonical_coverage=coverage,
+                garmin_sync_state=SimpleNamespace(error_entries=list),
                 recent_logs=RecentLogEntriesService(log_path, redactor, lambda: STAMP),
                 diagnostic_capture=capture,
             )

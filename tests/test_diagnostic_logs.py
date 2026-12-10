@@ -20,7 +20,6 @@ def _redactor() -> Redactor:
         garmin_password="",
         garmin_tokenstore="",
         garmin_fixture_path="",
-        calendar_ical_url="",
         app_password="",
         secure_cookies=False,
         data_retention_days=30,

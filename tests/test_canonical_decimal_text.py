@@ -6,29 +6,13 @@ import unittest
 from enum import IntEnum
 from pathlib import Path
 
-from backend.activities import calendar_projection, duplicates, matching
-from backend.activities.grouping import _as_number as activity_number
-from backend.activities.workout_profile import _number as profile_number
-from backend.activities.workout_text import _numeric as text_numeric
-from backend.athlete.equipment import _valid_positive_number as equipment_positive
 from backend.canonical.decimal_text import (
     comma_decimal_float,
     is_grouped_thousands,
     provider_number,
 )
-from backend.nutrition.food_database import _is_number as food_is_number
-from backend.performance.current_metrics import as_number as metric_number
-from backend.performance.form_drift import _is_positive as drift_positive
-from backend.performance.grade_adjustment import _number as grade_number
-from backend.performance.morning_battery import _number as battery_number
-from backend.performance.personal_recovery import _number as recovery_number
-from backend.performance.session_analysis import _number as analysis_number
-from backend.performance.session_execution import _number as execution_number
-from backend.performance.wellness import _as_number as wellness_number
-from backend.planning import competitions, conflicts
 from backend.providers.open_food_facts import _number as food_facts_number
 from backend.providers.yazio import bounded_number as yazio_number
-from backend.weather.adaptive import _as_number as weather_number
 
 ROOT = Path(__file__).resolve().parents[1]
 # Values recorded before #2110 merged the identical copies, per value:
@@ -57,24 +41,7 @@ _NUMBER_TABLE: tuple[tuple[object, tuple[object, ...]], ...] = (
     ("1,200", (None, None, None, False, False)),
     (_Three.THREE, (None, 3, 3.0, True, True)),
 )
-_FINITE_FLOAT = (
-    profile_number,
-    analysis_number,
-    grade_number,
-    recovery_number,
-    execution_number,
-)
-_PROVIDER = (metric_number, battery_number)
 _BOUNDED = (yazio_number, food_facts_number)
-_FINITE = (text_numeric, food_is_number)
-_POSITIVE = (equipment_positive, drift_positive)
-_FIRST_PRESENT = (
-    conflicts._first_present,
-    competitions._first_present,
-    duplicates._first_present,
-    matching.first_present,
-    calendar_projection._first_present,
-)
 # Provider-facing legacy readers that must parse comma text through the helper.
 PROVIDER_READER_PACKAGES = ("activities", "performance", "weather")
 
@@ -123,46 +90,7 @@ class ProviderNumberTests(unittest.TestCase):
                 self.assertIsNone(provider_number(value))
 
 
-class SharedNumberHelperTests(unittest.TestCase):
-    def test_every_copy_gives_the_recorded_values(self) -> None:
-        for value, expected in _NUMBER_TABLE:
-            groups = (
-                (_FINITE_FLOAT, expected[0], ()),
-                (_PROVIDER, expected[1], ()),
-                (_BOUNDED, expected[2], (10,)),
-                (_FINITE, expected[3], ()),
-                (_POSITIVE, expected[4], ()),
-            )
-            for helpers, result, extra in groups:
-                for helper in helpers:
-                    with self.subTest(helper=helper.__module__, value=value):
-                        actual = helper(value, *extra)
-                        self.assertEqual(result, actual)
-                        self.assertIs(type(result), type(actual))
-
-    def test_first_present_copies_skip_only_missing_and_empty_values(self) -> None:
-        keys = ("a", "b", "c")
-        cases: tuple[tuple[object, object], ...] = (
-            ({"a": None, "b": "", "c": 0}, 0),
-            ({"a": False, "b": 1}, False),
-            ({"b": "x"}, "x"),
-            ({}, None),
-            ([("a", 1)], None),
-            (None, None),
-        )
-        for helper in _FIRST_PRESENT:
-            for item, expected in cases:
-                with self.subTest(helper=helper.__module__, item=item):
-                    self.assertIs(helper(item, keys), expected)
-
-
 class LegacyReaderTests(unittest.TestCase):
-    def test_provider_readers_reject_grouped_thousands(self) -> None:
-        for reader in (wellness_number, activity_number, weather_number):
-            with self.subTest(reader=reader.__module__):
-                self.assertIsNone(reader("1,200"))
-                self.assertEqual(reader("80,5"), 80.5)
-
     def test_provider_readers_do_not_swap_commas_themselves(self) -> None:
         offenders = [
             str(path.relative_to(ROOT))

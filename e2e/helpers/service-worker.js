@@ -5,9 +5,9 @@ const { expect } = require("@playwright/test");
 const loads = (page) => page.evaluate(() => Number(sessionStorage.getItem("e2e-loads")));
 
 // Opens the app on `hash` under a service worker that controlled the page from its load, as on every visit after
-// the first, and counts the page loads. `ready` is the element that shows once the view is drawn: the Kalender's
+// the first, and counts the page loads. `ready` is the element that shows once the view is drawn: the Tagebuch's
 // panel by default.
-async function controlledApp(page, { hash = "#plan/overview", ready = "#workoutsPanel" } = {}) {
+async function controlledApp(page, { hash = "#nutrition/diary", ready = "#nutritionPanel" } = {}) {
   await page.addInitScript(() => sessionStorage.setItem("e2e-loads", String(Number(sessionStorage.getItem("e2e-loads") || 0) + 1)));
   await page.route("**/api/state/events*", (route) => route.abort());
   await page.goto(`/${hash}`);

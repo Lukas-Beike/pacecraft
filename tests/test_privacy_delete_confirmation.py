@@ -28,7 +28,6 @@ class PrivacyDeleteConfirmationTests(unittest.TestCase):
             database_manager=MagicMock(),
             key_value_repository=Mock(),
             maintenance_gate=MagicMock(),
-            planning_revision_service=Mock(),
             logger=Mock(),
             profile_mutation_coordinator=threading.RLock(),
             diagnostics_suspended=MagicMock(),
@@ -52,7 +51,6 @@ class PrivacyDeleteConfirmationTests(unittest.TestCase):
                 )
                 dependencies.maintenance_gate.restore.assert_not_called()
                 dependencies.database_manager.unit_of_work.assert_not_called()
-                dependencies.planning_revision_service.mark_reset_pending.assert_not_called()
 
     def test_exact_confirmation_reaches_existing_local_deletion(self) -> None:
         service, dependencies = self.service()
@@ -77,7 +75,6 @@ class PrivacyDeleteConfirmationTests(unittest.TestCase):
         dependencies.maintenance_gate.restore.assert_called_once_with()
         dependencies.database_manager.reader.assert_not_called()
         self.assertEqual(dependencies.database_manager.unit_of_work.call_count, 1)
-        dependencies.planning_revision_service.mark_reset_pending.assert_called_once_with()
         dependencies.diagnostics_suspended.assert_called_once_with()
 
     def test_deleted_diagnostic_entries_do_not_return_or_resurrect_after_delete(
@@ -111,7 +108,6 @@ class PrivacyDeleteConfirmationTests(unittest.TestCase):
                 database_manager=database_manager,
                 key_value_repository=key_values,
                 maintenance_gate=MagicMock(),
-                planning_revision_service=Mock(),
                 logger=Mock(),
                 diagnostics_suspended=capture.suspended,
             )

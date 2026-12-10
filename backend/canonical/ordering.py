@@ -8,18 +8,9 @@ natural key (provider, metric, sport, instant or day).
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 
-from backend.canonical.records import ActivityRecord, Observation
-
-
-def activity_order(record: ActivityRecord) -> tuple[datetime, str, str]:
-    provenance = record.provenance
-    return (
-        record.started_at,
-        str(provenance.provider or ""),
-        provenance.source_record_id or "",
-    )
+from backend.canonical.records import Observation
 
 
 def observation_order(observation: Observation) -> tuple[date, str, str, str, str]:

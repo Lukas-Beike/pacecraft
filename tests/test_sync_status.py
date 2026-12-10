@@ -137,7 +137,7 @@ class SyncPublicStateServiceTests(unittest.TestCase):
             {"provider": "intervals", "state": "fresh"}
         ]
         self.garmin = Mock()
-        self.garmin.core_error_entries.return_value = []
+        self.garmin.error_entries.return_value = []
         self.maintenance = MaintenanceGate()
         self.jobs = Mock()
         self.jobs.list.return_value = [{"id": "job-1", "status": "pending"}]
@@ -213,7 +213,7 @@ class SyncPublicStateServiceTests(unittest.TestCase):
         )
         self.assertEqual(actual["jobs"], self.jobs.list.return_value)
         self.profile.get.assert_called_once_with()
-        self.garmin.core_error_entries.assert_called_once_with()
+        self.garmin.error_entries.assert_called_once_with()
         self.freshness.current.assert_called_once_with(
             profile={"name": "Athlete"},
             garmin_has_core_error=False,

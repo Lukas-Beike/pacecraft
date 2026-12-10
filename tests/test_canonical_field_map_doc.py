@@ -25,30 +25,18 @@ NOT_MAPPERS: Final[dict[str, str]] = {
     "canonical_plans": "versioned observation/plan projections of stored rows",
     "source_labels": "display labels for provider ids and source kinds",
     "intervals_workouts": "outbound workout payloads for the output target",
+    "intervals_calendar": "planned-unit dicts for the energy model, no canonical record",
 }
 NO_SECTION_NEEDED: Final = frozenset(NOT_MAPPERS)
 # Local producers of canonical records: each needs a section like a mapper.
 LOCAL_PRODUCERS: Final = (
-    "backend/sync/local_load.py",
-    "backend/sync/session_metrics.py",
-    "backend/sync/activity_weather.py",
-    "backend/performance/session_metrics.py",
-    "backend/performance/morning_battery_service.py",
-    "backend/athlete/zones.py",
     "backend/athlete/skinfolds.py",
     "backend/athlete/body_entry.py",
-    "backend/athlete/first_threshold_store.py",
-    "backend/activities/stream_zones.py",
 )
 # Other backend files that build canonical records without producing new data.
 NOT_PRODUCERS: Final[dict[str, str]] = {
-    "backend/activities/session_linking.py": "rebuilds a record with another link",
-    "backend/db/activity_detail_store.py": "decodes stored detail rows",
     "backend/db/canonical_store.py": "decodes stored observation rows",
     "backend/sync/canonical_table_reader.py": "decodes stored rows",
-    "backend/performance/current_thresholds.py": "transient observation of a zone",
-    "backend/sync/wahoo_activity_details.py": "stores sets the FIT mapper produced",
-    "backend/canonical/dfa_alpha1.py": "computes the result fit_rr_mapping.py documents",
 }
 PATH_TOKEN = re.compile(r"^(?:backend|tests|scripts|public|docs)/[\w./-]+\.\w+$")
 MODULE_TOKEN = re.compile(r"^[a-z][a-z0-9_]*\.py$")

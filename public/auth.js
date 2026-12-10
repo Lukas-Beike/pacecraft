@@ -9,8 +9,6 @@ let loginDialogRequired = false;
 function showLogin() {
   cancelBootstrapRetry();
   state.sessionGeneration += 1;
-  // Another session reads its own equipment (#2809).
-  updateStatusSources({ equipment: null });
   clearStateSnapshot();
   // A new MCP token is shown once; a logout or expired session never leaves it on screen.
   globalThis.hideMcpToken?.();
@@ -30,11 +28,9 @@ function showLogin() {
   state.stateEventBaselined = false;
   state.stateEventActivityAt = 0;
   state.data = null;
-  globalThis.ActivityDetails?.close();
   resetNutritionView();
   state.loadedAreas.clear();
   clearAnalysisReportCache();
-  AppState.setPlanSegment("overview");
   state.profileDirty = false;
   $("#appShell").hidden = true;
   $("#authLoading").hidden = true;
@@ -168,7 +164,7 @@ async function runConfirmationSecondaryAction(onClick) {
 function showAppShellLoading({ updated = false } = {}) {
   const shell = $("#appShell");
   const loader = $("#authLoading");
-  const title = updated ? "Update wird verarbeitet…" : "Trainingsbereich wird geladen…";
+  const title = updated ? "Update wird verarbeitet…" : "App wird geladen…";
   loader.hidden = false;
   loader.textContent = title;
   shell.hidden = true;

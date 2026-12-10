@@ -20,15 +20,7 @@ WAHOO_API_BASE = "https://api.wahooligan.com"
 WAHOO_AUTHORIZE_URL = f"{WAHOO_API_BASE}/oauth/authorize"
 WAHOO_TOKEN_URL = f"{WAHOO_API_BASE}/oauth/token"
 WAHOO_PERMISSIONS_URL = f"{WAHOO_API_BASE}/v1/permissions"
-WAHOO_SCOPES = (
-    "user_read",
-    "user_write",
-    "workouts_read",
-    "workouts_write",
-    "plans_read",
-    "plans_write",
-    "power_zones_read",
-)
+WAHOO_SCOPES = ("user_read", "user_write")
 WAHOO_SERVICE = "wahoo"
 FORM_CONTENT_TYPE = "application/x-www-form-urlencoded"
 TOKEN_TIMEOUT_SECONDS = 20

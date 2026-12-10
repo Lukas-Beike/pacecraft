@@ -7,16 +7,7 @@ markers is generated from a real call on an empty database by
 a test fails when it is out of date. The producing code is
 `backend/http_api/bootstrap_state.py:PublicBootstrapService.read`.
 
-- The area fields marked "always empty" stay in the start data on purpose
-  (athlete decision 2026-11-13, #2115): they keep the shape of the stored device
-  snapshot, so an update never reuses outdated stored area data. Each is
-  filled by its own area route (`docs/api-routes.md`).
-- The start data carries the local planned units (`planned`, at most 250), the profile, up to 100 competitions and `calendar`,
-  which merges the planned units, the competitions and up to 250
-  training-relevant external calendar events; no further copy of the planned
-  units is sent (#2115 removed `training_calendar`).
-- `threshold_warnings` is always present (null when there is none), so a
-  cleared warning also clears on a client that merges start data.
+- The start data carries the profile, the provider and credential state, the sync state and `state_versions`. The body history, the nutrition views and the energy card are read by their own routes (`docs/api-routes.md`), not carried in the start data.
 
 ## Version markers
 
@@ -24,55 +15,33 @@ a test fails when it is out of date. The producing code is
 when its marker changes. Each marker is built from local durable state
 (`backend/http_api/state_versions.py:StateVersionService.versions`):
 
-- `activities`: the last Garmin and Wahoo sync times and the activity count.
-- `performance`: the last Garmin and Wahoo sync times, the observation count
-  and a hash of the zone configurations.
+- `performance`: the last Garmin and Wahoo sync times and the observation count
+  (the body history and daily health).
 - `garmin`: the last Garmin sync time.
-- `library`: the newest library change and the library count.
-- `checkins`: the newest check-in and the check-in count.
-- `activity_feedback`: the newest activity feedback and its count.
 - `profile`: the first 16 hex characters of the SHA-256 of the sorted profile
   JSON.
-- `plan`: the last calendar sync time and the newest library, planned-unit and
-  check-in change.
 
 ## Fields
 
 <!-- BEGIN GENERATED BOOTSTRAP -->
 | Field | Type | Fields or note |
 | --- | --- | --- |
-| `activities` | list | always empty here; its area route loads it |
-| `activity_feedback` | object | `recent`, `scope` |
 | `app` | object | `name`, `version` |
-| `calendar` | list |  |
-| `checkins` | list | always empty here; its area route loads it |
-| `competitions` | list |  |
-| `configured` | object | `external_calendar`, `intervals`, `weather` |
+| `configured` | object | `intervals` |
 | `credentials` | object | `fields`, `garmin_connected`, `garmin_connection`, `garmin_connection_source`, `intervals_configured`, `wahoo_configured`, `yazio_configured` |
-| `daily_planning_context` | list | always empty here; its area route loads it |
 | `diagnostic_capture` | object | `active`, `bytes`, `entries`, `maximum_age_days`, `maximum_bytes`, `maximum_entries`, `maximum_entry_bytes` |
-| `external_calendar` | object | `configured`, `events`, `last_error`, `last_sync_at`, `provider`, `read_only`, `running`, `skipped_events`, `undecided_upcoming`, `window_days` |
-| `garmin` | object | `activities`, `available`, `can_write_workouts`, `configured`, `device_synced_at`, `has_estimated_run_times`, `has_hrv`, `has_max_hr`, `has_race_predictions`, `has_readiness`, `has_resting_hr`, `has_sleep`, `has_thresholds`, `has_vo2max`, `has_weight`, `last_error`, `last_sync_at`, `metric_export_enabled`, `morning_body_battery`, `pagination`, `source`, `source_freshness` |
+| `garmin` | object | `available`, `configured`, `last_error`, `last_sync_at`, `pagination`, `source`, `source_freshness` |
 | `garmin_sync` | object | `running`, `status` |
-| `intervals` | object | `configured`, `last_error`, `last_used_at`, `library_sync`, `running`, `state` |
-| `library` | list | always empty here; its area route loads it |
-| `library_sync` | object | `last_error`, `last_sync_at`, `state` |
-| `local_feedback` | object | `recent`, `scope`, `today` |
-| `performance` | object | always empty here; its area route loads it |
-| `planned` | list |  |
-| `planning` | object | `illness_pause_pending`, `illness_return_pending`, `latest_replan`, `needs_replan`, `replan_changes`, `season` |
-| `planning_compliance` | list | always empty here; its area route loads it |
-| `profile` | object | `availability`, `birth_year`, `body_fat_pct`, `coaching_style`, `constraints`, `energy_goal`, `energy_goal_kcal`, `equipment`, `first_threshold_hr`, `first_threshold_origin`, `fueling_tolerance`, `goals`, `height_cm`, `learned_everyday_checked`, `name`, `performance_notes`, `planned_bedtime`, `preferred_source_body`, `preferred_source_hrv`, `preferred_source_resting_hr`, `preferred_source_sleep`, `preferred_source_thresholds`, `sex`, `sleep_target_hours`, `sports`, `timezone`, `training_background`, `training_model`, `training_preferences`, `training_preferences_cycling`, `training_preferences_mobility`, `training_preferences_running`, `training_preferences_strength`, `training_preferences_swimming`, `typical_weekly_volume`, `weather_location`, `weight_kg` |
+| `intervals` | object | `configured` |
+| `profile` | object | `birth_year`, `body_fat_pct`, `coaching_style`, `energy_goal`, `energy_goal_kcal`, `goals`, `height_cm`, `learned_everyday_checked`, `name`, `preferred_source_body`, `sex`, `sleep_target_hours`, `timezone`, `weight_kg` |
 | `provider_freshness` | list |  |
 | `provider_ids` | object | `garmin`, `intervals`, `wahoo` |
-| `provider_labels` | object | `calendar`, `garmin`, `intervals`, `wahoo`, `weather` |
-| `provider_resync` | object | `garmin`, `wahoo` |
-| `state_versions` | object | `activities`, `activity_feedback`, `checkins`, `garmin`, `library`, `performance`, `plan`, `profile` |
+| `provider_labels` | object | `garmin`, `intervals`, `wahoo` |
+| `provider_resync` | object | `garmin` |
+| `state_versions` | object | `garmin`, `performance`, `profile` |
 | `sync` | object | `body_push`, `finished_at`, `jobs`, `last_error`, `message`, `operation_id`, `phase`, `progress`, `running`, `started_at`, `status` |
-| `sync_settings` | object | `garmin_days`, `wahoo_days` |
-| `threshold_warnings` | null |  |
+| `sync_settings` | object | `garmin_days` |
 | `wahoo` | object | `configured`, `connected`, `connected_at`, `scope` |
-| `weather` | object | always empty here; its area route loads it |
 
-`state_versions` markers: `activities`, `activity_feedback`, `checkins`, `garmin`, `library`, `performance`, `plan`, `profile`.
+`state_versions` markers: `garmin`, `performance`, `profile`.
 <!-- END GENERATED BOOTSTRAP -->

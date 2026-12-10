@@ -27,23 +27,3 @@ test("profile edits made while saving remain dirty and visible", async ({ page }
     .toEqual({ dirty: true, name: "New unsaved name" });
 });
 
-test("the library cursor exposes and appends another page once", async ({ page }) => {
-  await expect.poll(() => page.evaluate(() => state.loadPromise === null)).toBe(true);
-  await page.evaluate(() => {
-    state.stateEventSource?.close();
-    clearTimeout(state.stateEventRefreshTimer);
-    clearTimeout(state.stateEventReconnectTimer);
-    const original = window.fetch.bind(window);
-    window.fetch = (url, options) => {
-      if (String(url).includes("cursor=synthetic-library")) return Promise.resolve(new Response('{"workouts":[{"id":"older-template","name":"Older synthetic template","type":"Ride"}],"next_cursor":null}'));
-      return original(url, options);
-    };
-  });
-  await page.evaluate(() => {
-    state.data.library = [];
-    state.data.library_next_cursor = "synthetic-library";
-    renderLibrary([]);
-    document.querySelector("#library [data-page-area=library]").click();
-  });
-  await expect.poll(() => page.evaluate(() => state.data.library.map((item) => item.id))).toEqual(["older-template"]);
-});

@@ -15,7 +15,6 @@ from backend.sync.gates import (
     resetting_providers,
     resync_gate,
 )
-from backend.sync.provider_table import WEATHER_ID
 
 
 class ResyncGateMappingTests(unittest.TestCase):
@@ -23,14 +22,6 @@ class ResyncGateMappingTests(unittest.TestCase):
         self.assertIs(resync_gate(INTERVALS_ID), INTERVALS_RESYNC_GATE)
         self.assertIs(resync_gate(GARMIN_ID), GARMIN_RESYNC_GATE)
         self.assertIs(resync_gate(WAHOO_ID), WAHOO_RESYNC_GATE)
-
-    def test_unmapped_provider_is_rejected_instead_of_falling_back(self) -> None:
-        with self.assertRaises(AppError) as raised:
-            resync_gate(WEATHER_ID)
-        self.assertEqual(400, raised.exception.status)
-        with self.assertRaises(AppError) as raised:
-            resync_gate(INTERVALS_ID, {})
-        self.assertEqual(400, raised.exception.status)
 
     def test_injected_mapping_replaces_defaults(self) -> None:
         garmin_gate = ProviderResyncGate("Garmin")

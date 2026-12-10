@@ -29,7 +29,7 @@ class ProviderConnectionGetRoutes:
         Request: no body.
 
         Response: 200 with `providers`, an object keyed by provider id
-        (`intervals`, `garmin`, `wahoo`, `weather`) whose values hold
+        (`intervals`, `garmin`, `wahoo`) whose values hold
         `status`, `checked_at` and `guidance`. `status` is `not_configured`,
         `unchecked`, `checking`, `unknown` or the result of the last check in
         this process (`success`, `auth_failed`, `rate_limited`, `unavailable`,
@@ -56,9 +56,9 @@ class ProviderConnectionPostRoutes:
         ]
 
     def _check(self, handler: Any, request: RouteRequest) -> None:
-        """Explicitly run one bounded read-only connection check for an Intervals.icu, Garmin, Wahoo or Open-Meteo provider and record an in-memory result.
+        """Explicitly run one bounded read-only connection check for an Intervals.icu, Garmin or Wahoo provider and record an in-memory result.
 
-        Request: path `provider` (`intervals`, `garmin`, `wahoo` or `weather`);
+        Request: path `provider` (`intervals`, `garmin` or `wahoo`);
         JSON object body, which is ignored (send `{}`).
 
         Response: 200 with `status`, `checked_at` and `guidance` as in

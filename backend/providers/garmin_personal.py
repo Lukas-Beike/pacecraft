@@ -17,16 +17,14 @@ from __future__ import annotations
 
 import base64
 import functools
-import io
 import json
 import threading
 import time
-import zipfile
 from collections.abc import Callable, Iterator
 from datetime import date, timedelta
 from typing import Any, Final
 from urllib.error import HTTPError
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 from urllib.request import Request
 
 from backend.canonical.vocabulary import GARMIN_ID
@@ -39,17 +37,9 @@ TOKEN_LIFETIME_SECONDS: Final = 24 * 3600
 TOKEN_REFRESH_MARGIN_SECONDS: Final = 600
 REQUEST_TIMEOUT_SECONDS: Final = 45
 MAX_RESPONSE_BYTES: Final = 10_000_000
-# An activity archive and the FIT file in it; long rides stay far below this.
-MAX_ACTIVITY_FILE_BYTES: Final = 50_000_000
-_FIT_SIGNATURE: Final = b".FIT"
 ACTIVITY_PAGE_SIZE: Final = 20
 MAX_ACTIVITY_PAGES: Final = 500
-# Per-request day limits of the Personal API ranges (inclusive days).
-SLEEP_RANGE_DAYS: Final = 31
 DAILY_SUMMARY_RANGE_DAYS: Final = 31
-BODY_BATTERY_RANGE_DAYS: Final = 31
-# One request, not split: the app's windows (at most 90 days) stay far below these.
-HRV_RANGE_DAYS: Final = 365
 WEIGHT_RANGE_DAYS: Final = 365
 # Garmin publishes no request rate for the Personal API. One request a second per key
 # is OUR conservative choice, modelled on open-wearables PR #24, whose burst backfill
@@ -58,53 +48,17 @@ REQUEST_INTERVAL_SECONDS: Final = 1.0
 # AppError reason when Garmin rejected the Personal API key itself.
 PERSONAL_KEY_REJECTED_REASON: Final = "personal_key_rejected"
 
-# SDK method names the Personal API serves. With a Personal key these families
-# always use it; every other method stays on the SDK (athlete rule 2026-11-07:
-# Personal whenever it serves the same content).
-#
-# Routing table, probed against the Personal API on 2026-11-06/07 (#1767):
-#   Personal  activities (list, single, details), FIT download, sleep (range,
-#             night), HRV, daily summaries, user summary, heart rates, body
-#             battery, weigh-ins, heart-rate zones (``/heartRateZones/v2``: the
-#             SDK fields plus resting HR, LTHR and training method).
-#   SDK       404 on the Personal API: gear (inventory, stats, activities),
-#             user settings (``user-settings``; Personal ``settings`` has no
-#             profile id, which the gear reads need), training load activities,
-#             endurance score, race predictions, running tolerance, load
-#             balance, daily/weekly/aggregated training status, training
-#             readiness, max metrics, cycling FTP (latest and range), lactate
-#             threshold, activity splits, activity HR/power time in zones.
+# SDK method names the Personal API serves. With a Personal key these reads
+# always use it (athlete rule 2026-11-07: Personal whenever it serves the same
+# content).
+# Pacecraft-lite reads only the activity list, the daily summaries and the weigh-ins
+# (#4866); the SDK serves them when no key is set.
 PERSONAL_METHODS: Final = frozenset(
     {
         "get_activities_by_date",
-        "get_activity",
-        "get_activity_details",
-        # The workouts an activity ran (#4797); the SDK of 0.3.22 serves them too.
-        "get_activity_workouts",
-        "get_sleep_daily",
-        "get_sleep_data",
-        "get_hrv_data_range",
         "get_daily_summaries",
         "get_user_summary",
-        "get_heart_rates",
-        "get_heart_rate_zones",
-        "get_body_battery",
         "get_weigh_ins",
-        # garmin/connect-personal-api-python v1.1.0 (2026-11-20) serves the daily VO2max
-        # (``/metrics-service/metrics/maxmet/daily``); the SDK is the fallback on a 404
-        # (``GarminTransportClient.get_max_metrics_range``, #4765).
-        "get_max_metrics_range",
-        # Not an SDK method: the original FIT file is read only through Personal.
-        "download_activity_fit",
-        # Raw reads of the once-a-day set (#4800), read only through Personal.
-        "get_hrv_night",
-        "get_spo2_acclimation",
-        "get_profile_settings",
-        "get_fitness_age",
-        "get_weight_goal",
-        "get_wellness_activities",
-        "get_food_logs",
-        "get_menstrual_cycle",
     }
 )
 
@@ -171,9 +125,6 @@ class RequestPacer:
 
 # One key, one athlete: every Personal client of the process shares this pacer.
 PERSONAL_PACER: Final = RequestPacer(REQUEST_INTERVAL_SECONDS)
-# Personal methods whose endpoint answered 404 or an empty list; without an SDK they
-# are absent until the next start, so "not served" is never read as "no rows".
-NOT_SERVED: Final[set[str]] = set()
 
 
 def _token_expiry(token: str, now: float) -> float:
@@ -192,54 +143,6 @@ def _token_expiry(token: str, now: float) -> float:
         except ValueError, KeyError, TypeError:
             pass
     return now + TOKEN_LIFETIME_SECONDS
-
-
-def wrap_daily_sleep(value: Any) -> dict[str, Any] | None:
-    """Return one flat Personal ``dailySleep`` record in the SDK element shape.
-
-    The Personal API returns the ``dailySleepDTO`` fields at top level. Wrapping
-    them as ``{"calendarDate": ..., "dailySleepDTO": ...}`` keys the night by its
-    date, as the SDK sleep reads do, so the Garmin sleep id never decides the
-    record identity and both transports write one element per night.
-    """
-    if not isinstance(value, dict) or not value:
-        return None
-    day = value.get("calendarDate")
-    if not isinstance(day, str) or not day:
-        return None
-    return {"calendarDate": day[:10], "dailySleepDTO": value}
-
-
-def _is_fit(data: bytes) -> bool:
-    return len(data) >= 12 and data[8:12] == _FIT_SIGNATURE
-
-
-def fit_from_archive(data: bytes) -> bytes:
-    """Return the FIT file of a Garmin activity download.
-
-    Garmin answers with a zip archive that holds the original upload; a bare FIT
-    file is accepted as is. An archive without a FIT member, or one whose FIT
-    member exceeds the size limit, raises ``ProviderInvalidResponse``.
-    """
-    if _is_fit(data):
-        return data
-    try:
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            for member in archive.infolist():
-                if member.is_dir() or not member.filename.lower().endswith(".fit"):
-                    continue
-                if member.file_size > MAX_ACTIVITY_FILE_BYTES:
-                    break
-                with archive.open(member) as handle:
-                    content = handle.read(MAX_ACTIVITY_FILE_BYTES + 1)
-                if len(content) <= MAX_ACTIVITY_FILE_BYTES and _is_fit(content):
-                    return content
-                break
-    except zipfile.BadZipFile, OSError, ValueError, EOFError:
-        pass
-    raise provider_http.ProviderInvalidResponse(
-        "Garmin activity download holds no FIT file"
-    )
 
 
 class GarminPersonalClient:
@@ -395,15 +298,6 @@ class GarminPersonalClient:
                 "Garmin Personal API response is not valid JSON"
             ) from None
 
-    def _get_or_none(self, path: str) -> Any:
-        """The answer of a raw read; a 404 is no answer (None), not a failure."""
-        try:
-            return self._get(path)
-        except provider_http.ProviderHTTPError as error:
-            if error.status == 404:
-                return None
-            raise
-
     # -- activities ------------------------------------------------------------
 
     def get_activities_by_date(
@@ -463,85 +357,7 @@ class GarminPersonalClient:
             if isinstance(row, dict) and row.get("activityId") is not None
         ]
 
-    def get_activity(self, activity_id: str) -> Any:
-        return self._get(f"/activity-service/activity/{quote(str(int(activity_id)))}")
-
-    def get_activity_details(
-        self, activity_id: str, maxchart: int = 2000, maxpoly: int = 4000
-    ) -> Any:
-        return self._get(
-            f"/activity-service/activity/{quote(str(int(activity_id)))}/details",
-            {"maxChartSize": int(maxchart), "maxPolylineSize": int(maxpoly)},
-        )
-
-    def get_activity_workouts(self, activity_id: str) -> Any:
-        """The workouts the activity was recorded from (#4797); empty without one.
-
-        A 404 returns None, so an activity Garmin serves no list for never makes
-        the detail fetch incomplete.
-        """
-        try:
-            return self._get(
-                f"/activity-service/activity/{quote(str(int(activity_id)))}/workouts"
-            )
-        except provider_http.ProviderHTTPError as error:
-            if error.status == 404:
-                return None
-            raise
-
-    def download_activity_fit(self, activity_id: str) -> bytes | None:
-        """Return the original FIT file of one activity, or None when it has none.
-
-        An activity without a file (404) or whose original upload is not FIT
-        (GPX, TCX) has no FIT part; that is not a failure of the download.
-        """
-        try:
-            raw = self._read(
-                f"/download-service/files/activity/{quote(str(int(activity_id)))}",
-                accept="*/*",
-                max_bytes=MAX_ACTIVITY_FILE_BYTES,
-            )
-        except provider_http.ProviderHTTPError as error:
-            if error.status == 404:
-                return None
-            raise
-        try:
-            return fit_from_archive(raw)
-        except provider_http.ProviderInvalidResponse:
-            return None
-
     # -- wellness --------------------------------------------------------------
-
-    def get_sleep_daily(self, start: str, end: str) -> list[dict[str, Any]]:
-        """Return one wrapped sleep element per night (see ``wrap_daily_sleep``)."""
-        nights: dict[str, dict[str, Any]] = {}
-        for first, last in _windows(start, end, SLEEP_RANGE_DAYS):
-            rows = self._get(
-                "/sleep-service/sleep/dailySleepSummariesByDate",
-                {"startDate": first, "endDate": last},
-            )
-            if rows is None:
-                continue
-            if not isinstance(rows, list):
-                raise provider_http.ProviderInvalidResponse(
-                    "Invalid Garmin sleep range"
-                )
-            for row in rows:
-                element = wrap_daily_sleep(row)
-                if element is not None:
-                    nights.setdefault(element["calendarDate"], element)
-        return [nights[day] for day in sorted(nights)]
-
-    def get_sleep_data(self, cdate: str) -> dict[str, Any]:
-        """Return the night of ``cdate`` as ``{"dailySleepDTO": ...}`` like the SDK."""
-        value = self._get("/sleep-service/sleep/dailySleep", {"date": _day(cdate)})
-        if isinstance(value, dict) and value:
-            return {"dailySleepDTO": value}
-        return {}
-
-    def get_hrv_data_range(self, start: str, end: str) -> Any:
-        _within(start, end, HRV_RANGE_DAYS)
-        return self._get(f"/hrv-service/hrv/daily/{_day(start)}/{_day(end)}")
 
     def get_daily_summaries(self, start: str, end: str) -> dict[str, Any]:
         rows: list[Any] = []
@@ -565,41 +381,6 @@ class GarminPersonalClient:
             "/usersummary-service/usersummary/daily", {"calendarDate": _day(cdate)}
         )
 
-    def get_heart_rates(self, cdate: str) -> Any:
-        return self._get(
-            "/wellness-service/wellness/dailyHeartRate", {"date": _day(cdate)}
-        )
-
-    def get_heart_rate_zones(self) -> Any:
-        """Return the heart-rate zones per sport, in the SDK's list shape.
-
-        The Personal API serves them under ``/v2``; the SDK path is not served.
-        """
-        value = self._get("/biometric-service/heartRateZones/v2")
-        if value is not None and not isinstance(value, list):
-            raise provider_http.ProviderInvalidResponse(
-                "Invalid Garmin heart-rate zones"
-            )
-        return value
-
-    def get_body_battery(self, startdate: str, enddate: str | None = None) -> list[Any]:
-        rows: list[Any] = []
-        for first, last in _windows(
-            startdate, enddate or startdate, BODY_BATTERY_RANGE_DAYS
-        ):
-            value = self._get(
-                "/wellness-service/wellness/bodyBattery/reports/daily",
-                {"startDate": first, "endDate": last},
-            )
-            if value is None:
-                continue
-            if not isinstance(value, list):
-                raise provider_http.ProviderInvalidResponse(
-                    "Invalid Garmin body battery range"
-                )
-            rows.extend(value)
-        return rows
-
     def get_weigh_ins(self, startdate: str, enddate: str) -> Any:
         _within(startdate, enddate, WEIGHT_RANGE_DAYS)
         return self._get(
@@ -607,80 +388,9 @@ class GarminPersonalClient:
             {"includeAll": "true"},
         )
 
-    def get_max_metrics_range(self, start: str, end: str) -> Any:
-        """The daily VO2max rows of a range (client v1.1.0 ``get_daily_vo2_max``).
-
-        Expected in the SDK's maxmet shape: a list of daily rows, each with its sport
-        objects. Anything else raises, so a different answer never replaces the stored
-        values; a 404 or an empty answer marks the endpoint as not served (#4765).
-        """
-        try:
-            value = self._get(
-                f"/metrics-service/metrics/maxmet/daily/{_day(start)}/{_day(end)}"
-            )
-        except provider_http.ProviderHTTPError as error:
-            if error.status == 404:
-                NOT_SERVED.add("get_max_metrics_range")
-            raise
-        if not isinstance(value, list) or any(
-            not isinstance(row, dict) for row in value
-        ):
-            raise provider_http.ProviderInvalidResponse("Invalid Garmin VO2max range")
-        if not value:
-            NOT_SERVED.add("get_max_metrics_range")
-            raise provider_http.ProviderInvalidResponse("Garmin VO2max range is empty")
-        return value
-
     # -- raw reads of the once-a-day set (#4800) ---------------------------------
     # No response shape is recorded for these paths; each answer is kept as it is.
     # A 404 reads as no answer (None).
-
-    def get_hrv_night(self, cdate: str) -> Any:
-        """The overnight HRV readings of one night."""
-        return self._get_or_none(f"/hrv-service/hrv/{_day(cdate)}")
-
-    def get_spo2_acclimation(self, cdate: str) -> Any:
-        return self._get_or_none(
-            f"/wellness-service/wellness/daily/spo2acclimation/{_day(cdate)}"
-        )
-
-    def get_profile_settings(self) -> Any:
-        return self._get_or_none("/userprofile-service/userprofile/settings")
-
-    def get_fitness_age(self, cdate: str) -> Any:
-        return self._get_or_none(f"/fitnessage-service/fitnessage/v2/{_day(cdate)}")
-
-    def get_weight_goal(self, start: str, end: str) -> Any:
-        """The weight goal in effect between two days."""
-        return self._get_or_none(
-            f"/goal-service/goal/user/effective/weightgoal/{_day(start)}/{_day(end)}"
-        )
-
-    def get_wellness_activities(self, start: str, end: str) -> Any:
-        """The wellness activity summaries (not workouts) of a day range."""
-        return self._get_or_none(
-            f"/wellnessactivity-service/activity/summary/range/{_day(start)}/{_day(end)}"
-        )
-
-    def get_food_logs(self, cdate: str) -> Any:
-        return self._get_or_none(f"/nutrition-service/food/logs/{_day(cdate)}")
-
-    def get_menstrual_cycle(self, cdate: str) -> dict[str, Any] | None:
-        """The cycle summary and day view of one day, one request each.
-
-        Returns the parts Garmin answered as ``{"summary": ..., "dayview": ...}``;
-        None when it answered neither.
-        """
-        day = _day(cdate)
-        parts = {
-            "summary": self._get_or_none(
-                f"/periodichealth-service/menstrualcycle/summary/{day}"
-            ),
-            "dayview": self._get_or_none(
-                f"/periodichealth-service/menstrualcycle/dayview/{day}"
-            ),
-        }
-        return {name: part for name, part in parts.items() if part} or None
 
 
 def _counted(name: str, method: Callable[..., Any]) -> Callable[..., Any]:
@@ -732,9 +442,9 @@ class CountedWrites:
 
 
 class GarminTransportClient:
-    """Route each SDK method to the Personal API or the unofficial SDK.
+    """Route each SDK read to the Personal API or the unofficial SDK.
 
-    Families in ``PERSONAL_METHODS`` use the Personal client when a key is
+    Reads in ``PERSONAL_METHODS`` use the Personal client when a key is
     configured. Every other method goes to the SDK client when one is connected;
     otherwise it is absent, so collectors treat it as an unsupported capability.
     """
@@ -744,7 +454,6 @@ class GarminTransportClient:
         personal: GarminPersonalClient | None,
         sdk: Any | None,
         on_call: CallCounter | None = None,
-        sdk_login: Callable[[], Any | None] | None = None,
     ) -> None:
         if personal is None and sdk is None:
             raise ValueError("A Garmin transport needs the Personal API or the SDK.")
@@ -752,58 +461,12 @@ class GarminTransportClient:
         self.sdk = sdk
         # The Personal client counts its own reads; the SDK's are counted here.
         self._on_call = on_call
-        # The SDK login (which reads the profile and settings from Garmin, so it
-        # costs requests) runs only when a read needs the SDK (#4787).
-        self._sdk_login = sdk_login
-
-    @property
-    def sdk_login_pending(self) -> bool:
-        """Whether the lazy SDK login was never asked for in this run."""
-        return self._sdk_login is not None
-
-    def ensure_sdk(self) -> None:
-        """Log the SDK in now, once, when this transport was made without it."""
-        login, self._sdk_login = self._sdk_login, None
-        if login is not None and self.sdk is None:
-            self.sdk = login()
 
     def __repr__(self) -> str:
         return (
             f"GarminTransportClient(personal={self.personal is not None}, "
             f"sdk={self.sdk is not None})"
         )
-
-    @property
-    def get_max_metrics_range(self) -> Callable[[str, str], Any]:
-        """The daily VO2max rows: the Personal API first, the SDK when it does not
-        serve them (404, an empty or another answer, any error but a rate limit).
-
-        Without an SDK, an endpoint known not to be served is absent like any
-        SDK-only method, so a read never mistakes "not served" for "no rows".
-        """
-        if self.sdk is None and "get_max_metrics_range" in NOT_SERVED:
-            raise AttributeError("get_max_metrics_range")
-        return self._max_metrics
-
-    def _max_metrics(self, start: str, end: str) -> Any:
-        # An endpoint known not to be served is not asked again with an SDK at hand.
-        if self.personal is not None and (
-            self.sdk is None or "get_max_metrics_range" not in NOT_SERVED
-        ):
-            try:
-                return self.personal.get_max_metrics_range(start, end)
-            except (
-                provider_http.ProviderHTTPError,
-                provider_http.ProviderInvalidResponse,
-            ) as error:
-                rate_limited = getattr(error, "status", None) == 429
-                if rate_limited or self.sdk is None:
-                    raise
-        if self.sdk is None:
-            raise AttributeError("get_max_metrics_range")
-        return self._counted_sdk(
-            "get_max_metrics_range", self.sdk.get_max_metrics_range
-        )(start, end)
 
     def login(self, tokenstore: str | None = None) -> tuple[Any, Any]:
         """Log the SDK in when present; the Personal API needs no login."""
@@ -814,11 +477,7 @@ class GarminTransportClient:
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
             raise AttributeError(name)
-        if (
-            self.personal is not None
-            and name in PERSONAL_METHODS
-            and name not in NOT_SERVED
-        ):
+        if self.personal is not None and name in PERSONAL_METHODS:
             return getattr(self.personal, name)
         if self.sdk is not None:
             target = getattr(self.sdk, name)

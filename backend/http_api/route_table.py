@@ -34,32 +34,10 @@ class Access(StrEnum):
 # The view reads over the history that run one at a time before they take a
 # reader (#3029). A route joins only by a decision here: ``Route(heavy=True)``
 # outside this list, or a listed route without it, is refused. Writes,
-# auth, sync status, health and static files never take the gate. The trends
-# and the week review scan the history too; the activity list is a bounded
-# page (at most 250 sessions) and does not wait behind them (#3125). The energy
-# view prices 13 weeks of sessions from their streams (#3099). Kraft reads
-# the session summaries like the week review (#3764). A longer trend period
-# reads up to two years of recovery values (#3765). The Rückblick reads up to
-# twelve weeks of sessions with the plan, as the Coach's block review (#4608).
-# The threshold estimates read the session curves and the performance state of
-# 12 weeks (#4518). The briefing reads the week review and the
-# change history (#4585).
-HEAVY_READ_ROUTES = frozenset(
-    {
-        "/api/analysis/block-review",
-        "/api/analysis/power-profiles",
-        "/api/analysis/strength",
-        "/api/analysis/training-records",
-        "/api/analysis/trend-history",
-        "/api/analysis/trends",
-        "/api/analysis/week-review",
-        "/api/body/energy",
-        "/api/competitions/{id}/readiness",
-        "/api/briefing",
-        "/api/performance",
-        "/api/thresholds/estimates",
-    }
-)
+# auth, sync status, health and static files never take the gate. The energy
+# view reads up to a year of day values (#3099, #3711); the Körper history up
+# to a year of weights and body fats (#4866).
+HEAVY_READ_ROUTES = frozenset({"/api/body/energy", "/api/body/history"})
 # The athlete's own entries that an offline outbox may send again with an
 # ``Idempotency-Key`` header (#3761); the server answers a repeated key from its
 # stored result. A route joins only by a decision here.
@@ -68,7 +46,6 @@ REPLAYABLE_ROUTES = frozenset(
         ("POST", "/api/nutrition/entry"),
         ("PUT", "/api/body/weight"),
         ("PUT", "/api/body/body-fat"),
-        ("POST", "/api/activities/{id}/feedback"),
     }
 )
 PUBLIC_API_ROUTES = frozenset(

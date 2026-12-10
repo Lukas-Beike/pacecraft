@@ -42,9 +42,7 @@ class CredentialsPutRoutes:
         characters) or `null` / a blank string (clears the value stored in the app,
         so the environment value applies again). Fields: `intervals_api_key`,
         `garmin_personal_api_key`, `wahoo_client_secret`, `yazio_password`,
-        `calendar_ical_url` (the shared calendar's private ICS address: HTTPS, no
-        user or password, no local host; it takes the place of the
-        `CALENDAR_ICAL_URL` setting), `intervals_athlete_id`, `wahoo_client_id`,
+        `intervals_athlete_id`, `wahoo_client_id`,
         `garmin_personal_api_key_expires` (`YYYY-MM-DD`; changing the key without
         it clears the stored date), `garmin_email`, `yazio_email`. Fields not
         sent keep their value; the whole submission is validated before anything

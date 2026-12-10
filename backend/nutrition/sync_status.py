@@ -6,22 +6,17 @@ from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from backend.canonical.section_items import WHOLE_KEY
-from backend.canonical.vocabulary import ProviderId, RemoteEntityKind
 from backend.db import garmin_store
 from backend.db.manager import DatabaseManager
-from backend.db.remote_links import RemoteLinkRepository
 from backend.db.repositories import NutritionRepository
 from backend.errors import AppError
 from backend.nutrition.intake_totals import INTAKE_FIELDS, add_intake_totals
 from backend.nutrition.models import validate_iso_date
-from backend.performance.canonical_inputs import resolve_reader
 from backend.performance.daily_health import (
     daily_energy_expenditure,
     hydration_day,
     read_daily_health_with_retrievals,
 )
-from backend.providers.garmin_daily_extras import garmin_food_log
 from backend.runtime.ports import ObservationReader
 
 # Closed days the expenditure gap counts of the diagnostics cover (#3157).
@@ -63,7 +58,6 @@ class NutritionSyncStatusService:
         )
         with self._database_manager.read_snapshot() as db:
             summary = self._nutrition_repository.day_summary(db, validated_date)
-            garmin_log = self._garmin_food_log(db, validated_date)
             # The Garmin state carries only the daily-stats sync status.
             garmin_snapshot = garmin_store.read_state(db)
             measured = self._filtered_energy(
@@ -85,32 +79,7 @@ class NutritionSyncStatusService:
         # Garmin's hydration of the day, when it reports any (#4798).
         if hydration := hydration_day(measured.get(validated_date, {})):
             summary["hydration"] = hydration
-        if garmin_log:
-            summary["garmin_food_log"] = garmin_log
         return summary
-
-    def _garmin_food_log(self, db: Any, day: str) -> dict[str, Any]:
-        """Garmin's food log of ``day`` without the entries the app wrote (#4800).
-        One stored row is read; a day other than the stored log's costs nothing more."""
-        answer = garmin_store.read_item(db, "food_logs", WHOLE_KEY)
-        if answer is None:
-            return {}
-        links = RemoteLinkRepository()
-        local = self._nutrition_repository.list_by_date(db, day)
-        return garmin_food_log(
-            answer,
-            day,
-            is_linked=lambda log_id: (
-                links.get_by_remote_id(
-                    db,
-                    RemoteEntityKind.NUTRITION_ENTRY,
-                    ProviderId.GARMIN.value,
-                    log_id,
-                )
-                is not None
-            ),
-            local_kcal={round(float(entry["kcal"])) for entry in local},
-        )
 
     def _filtered_energy(
         self,
@@ -129,7 +98,7 @@ class NutritionSyncStatusService:
         emptied (``_filter_targeted_missing_energy``).
         """
         measured, retrievals = read_daily_health_with_retrievals(
-            resolve_reader(self._observation_reader(), db),
+            self._observation_reader(),
             db,
             start=date.fromisoformat(start),
             end=date.fromisoformat(end),
@@ -153,7 +122,7 @@ class NutritionSyncStatusService:
             for offset in range(EXPENDITURE_GAP_DAYS, 0, -1)
         ]
         measured, retrievals = read_daily_health_with_retrievals(
-            resolve_reader(self._observation_reader(), db),
+            self._observation_reader(),
             db,
             start=date.fromisoformat(dates[0]),
             end=date.fromisoformat(dates[-1]),

@@ -9,81 +9,31 @@
       "distance": 9800,
       "averageHR": 142,
       "maxHR": 158,
-      "vO2MaxValue": 49
+      "elevationGain": 85
     }
   ],
-  "sleep": [
+  "daily_stats": [
     {
-      "calendarDate": "2026-08-29",
-      "sleepTimeSeconds": 27000,
-      "sleepScore": 82
+      "calendarDate": "2026-08-28",
+      "totalSteps": 9200,
+      "bmrKilocalories": 1700,
+      "activeKilocalories": 650,
+      "totalKilocalories": 2350
     }
   ],
-  "hrv": [
+  "weight": [
     {
-      "calendarDate": "2026-08-29",
-      "weeklyAvg": 54,
-      "lastNightAvg": 57
+      "dailyWeightSummaries": [
+        {
+          "summaryDate": "2026-08-28",
+          "latestWeight": {
+            "samplePk": 1,
+            "calendarDate": "2026-08-28",
+            "weight": 72100.0
+          }
+        }
+      ]
     }
   ],
-  "resting_hr": [
-    {
-      "calendarDate": "2026-08-29",
-      "restingHeartRate": 51
-    }
-  ],
-  "readiness": {
-    "calendarDate": "2026-08-29",
-    "score": 78,
-    "level": "GREEN"
-  },
-  "body_battery": [
-    {
-      "calendarDate": "2026-08-29",
-      "charged": 76,
-      "drained": 31
-    }
-  ],
-  "cycling_ftp": {
-    "calendarDate": "2026-08-29",
-    "functionalThresholdPower": 302
-  },
-  "running_threshold": {
-    "speed_and_heart_rate": {
-      "calendarDate": "2026-08-29",
-      "speed": 3.8,
-      "heartRate": 176,
-      "heartRateCycling": 169
-    },
-    "power": {
-      "functionalThresholdPower": 328
-    }
-  },
-  "max_metrics": [
-    {
-      "userId": 12345678,
-      "generic": {
-        "calendarDate": "2026-08-29",
-        "vo2MaxPreciseValue": 49.0,
-        "vo2MaxValue": 49.0,
-        "fitnessAge": null,
-        "maxMetCategory": 0
-      },
-      "cycling": {
-        "calendarDate": "2026-08-29",
-        "vo2MaxPreciseValue": 52.0,
-        "vo2MaxValue": 52.0,
-        "fitnessAge": null,
-        "maxMetCategory": 1
-      },
-      "heatAltitudeAcclimation": null
-    }
-  ],
-  "race_predictions": {
-    "5k": 1310,
-    "10k": 2740,
-    "halfMarathon": 6150,
-    "marathon": 12900
-  },
   "errors": []
 }

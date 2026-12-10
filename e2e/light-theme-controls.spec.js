@@ -19,23 +19,17 @@ test("@responsive form, error and graphic tokens meet 4.5:1 in both themes", asy
     for (const theme of ["dark", "light"]) {
       document.documentElement.dataset.theme = theme;
       const css = getComputedStyle(document.documentElement);
-      for (const token of ["--form-caution-ink", "--form-error-ink", "--calendar-profile-ink", "--training-zone-3"]) {
+      for (const token of ["--form-error-ink"]) {
         for (const surface of ["--bg", "--surface-raised"]) {
           out[`${theme} ${token} on ${surface}`] = contrast(resolve(css.getPropertyValue(token)), resolve(css.getPropertyValue(surface)));
         }
       }
       // The real rules must consume the tokens.
-      const tile = document.createElement("div");
-      tile.className = "metric-grid";
-      tile.innerHTML = '<div class="metric-form-caution"><strong>x</strong></div><div class="metric-form-bad"><strong>y</strong></div>';
       const error = document.createElement("p");
       error.className = "credential-error";
-      document.body.append(tile, error);
+      document.body.append(error);
       const bg = resolve(css.getPropertyValue("--bg"));
-      for (const element of [tile.querySelector(".metric-form-caution strong"), tile.querySelector(".metric-form-bad strong"), error]) {
-        out[`${theme} ${element.className || element.parentElement.className} text`] = contrast(resolve(getComputedStyle(element).color), bg);
-      }
-      tile.remove();
+      out[`${theme} ${error.className} text`] = contrast(resolve(getComputedStyle(error).color), bg);
       error.remove();
     }
     probe.remove();

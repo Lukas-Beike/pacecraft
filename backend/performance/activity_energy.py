@@ -13,22 +13,17 @@ import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from backend.performance.grade_adjustment import (
-    GRADE_SPAN_M,
-    MAX_GRADE,
-    MINETTI_RUNNING,
-)
+from backend.performance.grade_adjustment import MAX_GRADE, MINETTI_RUNNING
 
 METHOD_ID = "activity-energy"
 # Bump when a formula or constant below changes the estimate.
-METHOD_VERSION = 8
+METHOD_VERSION = 9
 # Joules per kilocalorie (thermochemical calorie).
 J_PER_KCAL = 4184.0
 # Standard gravity, m/s^2, for the vertical work of floors.
 GRAVITY = 9.81
-# Minetti et al. 2002: the running fit (MINETTI_RUNNING, its gradient range
-# and the 200 m grade span come from grade_adjustment, #3187), and the same
-# fit for walking.
+# Minetti et al. 2002: the running fit (MINETTI_RUNNING and its gradient range
+# come from grade_adjustment, #3187), and the same fit for walking.
 MINETTI_WALKING = (280.5, -58.7, -76.8, 51.9, 19.6, 2.5)
 # Level walking, net of rest, from the ACSM walking equation (ACSM's Guidelines
 # for Exercise Testing and Prescription, metabolic equations; VO2 = 0.1 x S +
@@ -148,53 +143,6 @@ def walking_cost_j_per_kg_m(grade: float) -> float:
     clamped = max(-MAX_GRADE, min(MAX_GRADE, grade))
     scale = LEVEL_WALKING_J_PER_KG_M / MINETTI_WALKING[-1]
     return scale * _polynomial(MINETTI_WALKING, clamped)
-
-
-def graded_segments(
-    distance_m: Sequence[float | None], altitude_m: Sequence[float | None]
-) -> list[tuple[float, float]]:
-    """(run, grade) per segment of cumulative distance and altitude streams.
-
-    Consecutive samples are merged until the run reaches ``GRADE_SPAN_M``,
-    so altitude noise over a few metres does not become a steep gradient. A
-    shorter last stretch, before a gap or at the end, counts as flat instead
-    of dropping its distance.
-    A missing altitude repeats the last known one (the first known one before
-    it, 0 without any), so a run without altitude counts as flat instead of
-    dropping out, and a late GPS fix invents no climb. Samples without
-    distance, or where distance goes back, start a new segment.
-    """
-    segments: list[tuple[float, float]] = []
-    start: tuple[float, float] | None = None
-    last_distance: tuple[float, float] | None = None
-    last_altitude = next((a for a in altitude_m if a is not None), 0.0)
-    for index, distance in enumerate(distance_m):
-        given = altitude_m[index] if index < len(altitude_m) else None
-        altitude = last_altitude if given is None else given
-        last_altitude = altitude
-        if distance is None:
-            continue
-        if start is None or distance < start[0]:
-            _flat_tail(segments, start, last_distance)
-            start = last_distance = (distance, altitude)
-            continue
-        last_distance = (distance, altitude)
-        run = distance - start[0]
-        if run >= GRADE_SPAN_M:
-            segments.append((run, (altitude - start[1]) / run))
-            start = (distance, altitude)
-    _flat_tail(segments, start, last_distance)
-    return segments
-
-
-def _flat_tail(
-    segments: list[tuple[float, float]],
-    start: tuple[float, float] | None,
-    last: tuple[float, float] | None,
-) -> None:
-    """Add the run since ``start`` that did not reach the span, as flat."""
-    if start is not None and last is not None and last[0] > start[0]:
-        segments.append((last[0] - start[0], 0.0))
 
 
 def running_net_kcal(mass_kg: float, segments: Iterable[tuple[float, float]]) -> float:

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date
 from typing import Any, Final
 
 from backend.athlete.local_date import iso_date_prefix
@@ -58,23 +58,6 @@ class GarminSyncStatus:
     chart_status: Mapping[str, str] = field(default_factory=dict)
     stored_sections: frozenset[str] = frozenset()
     errors: tuple[Any, ...] = ()
-    # When the watch last uploaded to Garmin Connect, UTC, and when that was read (#2807).
-    device_synced_at: str | None = None
-    device_sync_read_at: str | None = None
-
-    def current_device_synced_at(self, now: datetime) -> str | None:
-        """The watch's last upload, only while it was read in the last 24 hours.
-
-        An older read (a stopped or failing sync, a dropped SDK login) says nothing
-        about the watch, so it is not shown as the watch's silence.
-        """
-        try:
-            read = datetime.fromisoformat(str(self.device_sync_read_at))
-        except ValueError:
-            return None
-        if read.tzinfo is None or now - read > timedelta(hours=24):
-            return None
-        return self.device_synced_at
 
     @classmethod
     def from_state(
@@ -110,8 +93,6 @@ class GarminSyncStatus:
                 if isinstance(window := provider_sync.get(key), Mapping)
             },
             pagination=dict(pagination),
-            device_synced_at=_text(provider_sync.get("device_synced_at")),
-            device_sync_read_at=_text(provider_sync.get("device_sync_read_at")),
             chart_status={
                 str(key): status
                 for key, chart in charts.items()
@@ -123,9 +104,6 @@ class GarminSyncStatus:
             ),
             errors=tuple(errors) if isinstance(errors, list) else (),
         )
-
-
-NO_GARMIN_SYNC_STATUS: Final = GarminSyncStatus()
 
 
 def measurement_age(observed_at: Any, current_date: date) -> dict[str, Any]:
@@ -152,41 +130,3 @@ def garmin_source_freshness(
         source: {**details, **measurement_age(details.get("observed_at"), current_date)}
         for source, details in status.source_freshness.items()
     }
-
-
-def garmin_metric_freshness(
-    status: GarminSyncStatus,
-    source: str,
-    value: dict[str, Any],
-    current_date: date,
-) -> dict[str, Any]:
-    """Expose observation and retrieval dates without treating a retained value as a new reading."""
-    freshness = status.source_freshness.get(source) or {}
-    status_name = freshness.get("freshness", "unknown")
-    observed_at = value.get("observed_at", freshness.get("observed_at"))
-    result = {
-        **value,
-        "freshness": status_name,
-        "fetched_at": freshness.get("fetched_at"),
-        "observed_at": observed_at,
-        **measurement_age(observed_at, current_date),
-    }
-    if result["measurement_status"] == "earlier":
-        result["note"] = "; ".join(
-            part
-            for part in (
-                str(result.get("note") or ""),
-                f"Messung ist {result['measurement_age_days']} Tage alt; das Abrufdatum ist keine neue Messung.",
-            )
-            if part
-        )
-    if status_name in {"stale", "partial"} and value.get("value") is not None:
-        label = (
-            "Letzter guter Wert; Quelle nicht aktualisiert"
-            if status_name == "stale"
-            else "Quelle nur teilweise aktualisiert"
-        )
-        result["note"] = "; ".join(
-            part for part in (str(result.get("note") or ""), label) if part
-        )
-    return result

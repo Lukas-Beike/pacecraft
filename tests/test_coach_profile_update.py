@@ -39,28 +39,19 @@ class CoachProfileUpdateTests(unittest.TestCase):
         self.profile.get.assert_not_called()
         self.profile.save.assert_not_called()
 
-    def test_thresholds_come_only_from_a_schreibend_mcp_call(self):
-        # #4525 review: the in-app Coach would replace a measured LT1 without
-        # the #3956 confirmation; the athlete allowed it for MCP only.
-        self.profile.patch.return_value = {
-            "name": "Athlete",
-            "threshold_receipt": {"changes": [{"id": "c1"}], "text": "LT1 entfernt"},
-        }
+    def test_thresholds_are_refused_even_from_a_schreibend_mcp_call(self):
+        # #4866: the thresholds left the profile tool with the training.
         arguments = {"thresholds": {"run": {"lt1_hr": None}}}
-        with self.assertRaises(AppError) as raised:
-            self.service.apply(arguments, self.intent)
-        self.assertEqual(
-            (raised.exception.status, raised.exception.reason),
-            (403, "thresholds_mcp_only"),
-        )
+        for intent in (self.intent, {**self.intent, "mcp_full": True}):
+            with self.subTest(intent=intent), self.assertRaises(AppError) as raised:
+                self.service.apply(arguments, intent)
+            self.assertEqual(
+                (raised.exception.status, raised.exception.reason),
+                (400, "tool_arguments_invalid"),
+            )
         self.profile.get.assert_not_called()
         self.profile.patch.assert_not_called()
-        result = self.service.apply(arguments, {**self.intent, "mcp_full": True})
-        self.profile.patch.assert_called_once_with(
-            {"thresholds": {"run": {"lt1_hr": None}}}
-        )
         self.profile.save.assert_not_called()
-        self.assertEqual({"text": "LT1 entfernt"}, result["threshold_receipt"])
 
     def test_later_field_conflict_aborts_entire_batch(self):
         changes = [

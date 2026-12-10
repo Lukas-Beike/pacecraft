@@ -25,7 +25,6 @@ from backend.config import Config
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
-from backend.providers import calendar as calendar_provider
 from backend.providers.garmin_capability import clear_capability_state
 
 PROVIDER_CREDENTIALS_KEY = "provider_credentials"
@@ -71,8 +70,6 @@ SECRET_FIELDS = frozenset(
         "garmin_personal_api_key",
         "wahoo_client_secret",
         "yazio_password",
-        # A private feed address carries its access token in the path or query.
-        "calendar_ical_url",
     }
 )
 # Non-secret values that the PWA may display.
@@ -217,8 +214,6 @@ def _validated_change(field: str, value: object) -> str | None:
         return None
     if len(text) > MAX_VALUE_LENGTH or any(_is_control(char) for char in text):
         raise AppError(400, f"Ungültiger Wert für {field}.")
-    if field == "calendar_ical_url":
-        return calendar_provider.validated_calendar_url(text)
     if field == PERSONAL_KEY_EXPIRES_FIELD:
         try:
             return date.fromisoformat(text).isoformat()

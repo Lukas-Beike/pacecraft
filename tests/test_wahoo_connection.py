@@ -96,10 +96,10 @@ class WahooConfigTests(unittest.TestCase):
             with self.subTest(missing=key):
                 self.assertFalse(make_config(**{key: "  "}).wahoo_configured)
 
-    def test_provider_id_is_registered_as_a_read_only_provider(self):
+    def test_wahoo_is_a_connection_not_a_sync_provider(self):
         from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
 
-        self.assertIn(ProviderId.WAHOO.value, DEFAULT_PROVIDER_REGISTRY.ids())
+        self.assertNotIn(ProviderId.WAHOO.value, DEFAULT_PROVIDER_REGISTRY.ids())
 
 
 class WahooOAuthClientTests(unittest.TestCase):

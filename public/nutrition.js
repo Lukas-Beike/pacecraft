@@ -36,12 +36,10 @@ function nutritionNumber(value, unit = "") {
   return Number.isFinite(number) ? AppFormat.number(number, { digits: 1, minDigits: unit === "g" ? 1 : 0 }) : String(value);
 }
 
-// A diary write reports its text with "Rückgängig" while the change can still be undone,
-// and a meal's Garmin food-log line like the weight's (#4802): sending, then saved or waiting.
-function showNutritionReceipt(status, message, change, afterUndo, result) {
+// A diary write reports its text with "Rückgängig" while the change can still be undone.
+function showNutritionReceipt(status, message, change, afterUndo) {
   const text = h("span", null, `${message} `);
   status.replaceChildren(text);
-  appendMealGarminLine(status, result);
   if (!change?.id) return;
   const undo = h("button", { type: "button", className: "message-undo" }, "Rückgängig");
   undo.addEventListener("click", async () => {
@@ -58,28 +56,13 @@ function showNutritionReceipt(status, message, change, afterUndo, result) {
   status.append(undo);
 }
 
-// The save answer's Garmin state of one diary entry; a running push is followed by the sync poll.
-function appendMealGarminLine(status, result) {
-  const state = result?.remote_garmin ?? result?.entry?.remote_garmin;
-  const id = result?.deleted_id ?? result?.entry?.id;
-  const targets = bodyPushTargets(state);
-  if (!id || !Object.keys(targets).length) return;
-  const line = h("span", "body-push");
-  renderBodyPushLine(line, targets, "gespeichert");
-  status.append(line);
-  if (targets.garmin !== "running") return;
-  const since = Date.now();
-  bodyPushFollows.push({ day: id, meal: true, inline: true, targets, done: "gespeichert", line, since, until: since + BODY_PUSH_FOLLOW_MS });
-  scheduleSyncPoll(SYNC_POLL_ACTIVE_MS);
-}
-
 async function deleteNutritionEntry(item) {
   // Acts at once (athlete decision, #3934 G-03): "Rückgängig" in the receipt takes the question's place.
   const status = document.querySelector("#nutritionStatus");
   try {
     const result = await api("/api/nutrition/entry/delete", { method: "POST", body: JSON.stringify({ id: item.id }) });
     await loadNutrition({ preserve: true });
-    showNutritionReceipt(status, "Mahlzeit gelöscht.", result.change, () => loadNutrition({ preserve: true }), result);
+    showNutritionReceipt(status, "Mahlzeit gelöscht.", result.change, () => loadNutrition({ preserve: true }));
     return true;
   } catch (error) { status.textContent = `Mahlzeit konnte nicht gelöscht werden: ${error.message}`; return false; }
 }
@@ -92,7 +75,7 @@ async function markNutritionEstimate(item) {
   try {
     const result = await api("/api/nutrition/entry/estimate", { method: "POST", body: JSON.stringify({ id: item.id, estimate_uncertain: flag }) });
     await reload();
-    showNutritionReceipt(status, flag ? "Als geschätzt markiert." : "Markierung entfernt.", result.change, reload, result);
+    showNutritionReceipt(status, flag ? "Als geschätzt markiert." : "Markierung entfernt.", result.change, reload);
   } catch (error) { status.textContent = `Markierung konnte nicht gespeichert werden: ${error.message}`; }
 }
 
@@ -168,53 +151,17 @@ function nutritionComponentDetails(item) {
       h("small", null, nutritionComponentSource(component.nutrition_basis, NUTRITION_SOURCE_LABELS[item.source]))))));
 }
 
-const NUTRITION_SESSION_SLOTS = new Set(["pre_session", "during_session"]);
-const NUTRITION_SPORTS = { ride: "Rad", run: "Lauf", swim: "Schwimmen", strength: "Kraft", walk: "Gehen", hike: "Wandern" };
-
-// "Rad · 09:15 · 3:10 h"
-function nutritionSessionLabel(session) {
-  const time = String(session.started_at_local || "").slice(11, 16);
-  const minutes = Math.round((Number(session.elapsed_duration_s) || 0) / 60);
-  const duration = minutes ? AppFormat.duration(minutes * 60) : "";
-  return [NUTRITION_SPORTS[session.sport] || "Einheit", time, duration].filter(Boolean).join(" · ");
-}
-
-async function chooseNutritionSession(item, session) {
-  const status = document.querySelector("#nutritionStatus");
-  try {
-    const result = await api("/api/nutrition/entry/session", { method: "POST", body: JSON.stringify({ id: item.id, session_id: session.id }) });
-    await loadNutrition({ preserve: true });
-    showNutritionReceipt(status, "Einheit zugeordnet.", result.change, () => loadNutrition({ preserve: true }), result);
-  } catch (error) { status.textContent = `Einheit konnte nicht zugeordnet werden: ${error.message}`; }
-}
-
-// The session chip of a "Vor/Während der Einheit" entry; an open one offers the day's sessions to choose from.
-function nutritionSessionBlock(item, sessions) {
-  if (!NUTRITION_SESSION_SLOTS.has(item.meal_type)) return null;
-  if (item.session) return h("p", "nutrition-session", nutritionSessionLabel(item.session));
-  const block = h("div", "nutrition-session-open", h("p", "nutrition-session nutrition-session-pending", "Einheit noch nicht zugeordnet"));
-  if (sessions.length) {
-    block.append(h("p", null, "Zu welcher Einheit gehört das?"), h("div", "nutrition-session-choices", sessions.map((session) => {
-      const choice = h("button", { type: "button", className: "secondary-button" }, nutritionSessionLabel(session));
-      choice.addEventListener("click", async () => {
-        setSaving(choice, true);
-        try { await chooseNutritionSession(item, session); } finally { setSaving(choice, false); }
-      });
-      return choice;
-    })));
-  }
-  return block;
-}
-
-const NUTRITION_MEAL_LABELS = { breakfast: "Frühstück", lunch: "Mittagessen", dinner: "Abendessen", snack: "Snack", pre_session: "Vor der Einheit", during_session: "Während der Einheit" };
+const NUTRITION_MEAL_LABELS = { breakfast: "Frühstück", lunch: "Mittagessen", dinner: "Abendessen", snack: "Snack" };
+// Types meals stored before #4866 keep: shown and kept on an edit, never offered for a new entry.
+const NUTRITION_STORED_MEAL_LABELS = { ...NUTRITION_MEAL_LABELS, pre_session: "Vor der Einheit", during_session: "Während der Einheit" };
 
 function nutritionMealTitle(item) {
-  const mealLabel = NUTRITION_MEAL_LABELS[item.meal_type] || "Mahlzeit";
+  const mealLabel = NUTRITION_STORED_MEAL_LABELS[item.meal_type] || "Mahlzeit";
   const mealTime = item.logged_time_known === false ? "" : String(item.logged_at).split("T")[1]?.slice(0, 5) || "";
   return mealTime ? `${mealTime} · ${mealLabel}` : mealLabel;
 }
 
-function nutritionCard(item, template, sessions = []) {
+function nutritionCard(item, template) {
   const sourceLabel = NUTRITION_SOURCE_LABELS[item.source] || "Erfasst";
   const basisLabel = nutritionBasisLabel(item.nutrition_basis, sourceLabel);
   // The default (typed in by hand) is not repeated under every meal; any other source is shown.
@@ -224,7 +171,6 @@ function nutritionCard(item, template, sessions = []) {
   const title = h("h3", null, template ? item.name : nutritionMealTitle(item), ...(template ? [] : nutritionEstimateChip(item)));
   const card = h("article", "nutrition-card",
     template ? title : h("div", "nutrition-card-head", title, nutritionEditButton(item), nutritionDeleteButton(item)),
-    template ? null : nutritionSessionBlock(item, sessions),
     h("p", null, item.description),
     h("p", "nutrition-macros", `${nutritionNumber(item.kcal)} kcal · Kohlenhydrate ${nutritionNumber(item.carbs_g, "g")} g · Protein ${nutritionNumber(item.protein_g, "g")} g · Fett ${nutritionNumber(item.fat_g, "g")} g${template ? " / Portion" : ""}${volume}`),
     sourceText ? h("small", null, sourceText) : null);
@@ -634,7 +580,7 @@ function renderNutritionDay(day) {
   totals.hidden = !day.entry_count;
   if (day.entry_count) appendNutritionTotals(totals, day);
   appendNutritionMacroNote(totals, Number(day.entries_without_macros) || 0);
-  document.querySelector("#nutritionEntries").replaceChildren(...day.entries.map((item) => nutritionCard(item, false, day.sessions || [])));
+  document.querySelector("#nutritionEntries").replaceChildren(...day.entries.map((item) => nutritionCard(item, false)));
 }
 
 function showNutritionDayLoadError(status, cached, error, dateInput, requestedDate) {
@@ -723,10 +669,10 @@ const nutritionRefresh = AppViewRefresh.create({
       return loadNutritionProducts(query, { background: true, throwOnError: true, refresh: true, expectedQuery: query });
     }
     if (route === "nutrition/body") resetSkinfolds();
-    if (route === "nutrition/body") return api("/api/performance").then((result) => {
+    if (route === "nutrition/body") return api("/api/body/history").then((result) => {
       if (state.route !== route) return;
-      state.data.performance = result.performance || result;
-      renderBodyAnalysis(state.data.performance?.history?.body);
+      state.data.body_history = result;
+      renderBodyAnalysis(state.data.body_history);
     });
     if (route === "nutrition/week") return loadNutrition({ preserve: true, expectedRoute: route, expectedDate: nutritionHistoryPeriod, throwOnError: true });
     // The diary holds the energy table since #3252, so its refresh reads it again too.
@@ -1398,7 +1344,7 @@ async function addNutritionProductToMeal() {
     // The receipt comes with the write's answer; the list then reads the new use count (#3435)
     // without waiting for it: that read scans the whole diary (#4269).
     const reload = () => { void reloadNutritionProducts({ keepStatus: true }); };
-    showNutritionReceipt(document.querySelector("#nutritionProductStatus"), `„${use.product.name}“ ${mealId ? "zur Mahlzeit ergänzt" : "als " + mealLabel + " erfasst"}.`, result.change, reload, result);
+    showNutritionReceipt(document.querySelector("#nutritionProductStatus"), `„${use.product.name}“ ${mealId ? "zur Mahlzeit ergänzt" : "als " + mealLabel + " erfasst"}.`, result.change, reload);
     reload();
   } catch (error) {
     if (generation !== state.sessionGeneration) return;

@@ -43,12 +43,8 @@ def coach_session_key(session_csrf_hash: str) -> str:
 
 
 def request_target_enum() -> list[str]:
-    """Return the request targets: local, the output-only write targets, then refresh providers by rank."""
-    return [
-        LOCAL_REQUEST_TARGET,
-        *DEFAULT_PROVIDER_REGISTRY.coach_write_targets(),
-        *DEFAULT_PROVIDER_REGISTRY.coach_refresh_targets(),
-    ]
+    """Return the request targets: local, then the refresh providers by rank."""
+    return [LOCAL_REQUEST_TARGET, *DEFAULT_PROVIDER_REGISTRY.coach_refresh_targets()]
 
 
 def request_schema() -> dict[str, Any]:
@@ -188,26 +184,6 @@ def scope_values(intent: dict[str, Any]) -> set[str]:
         str(value).strip()[:120]
         for value in scope
         if isinstance(value, str) and value.strip()
-    }
-
-
-def coach_execution_scope(
-    action: dict[str, Any] | None, *, background_horizon_days: int
-) -> dict[str, Any]:
-    """Describe the local planning workload implied by a structured action."""
-    period = (action or {}).get("period")
-    days = (
-        (date.fromisoformat(period["end"]) - date.fromisoformat(period["start"])).days
-        + 1
-        if period
-        else None
-    )
-    return {
-        "planning": bool(period),
-        "horizon_days": days,
-        "planned_units": None,
-        "bulk_change": bool(days and days > background_horizon_days),
-        "background": True,
     }
 
 

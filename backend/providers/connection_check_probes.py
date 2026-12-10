@@ -2,15 +2,14 @@
 
 Each probe performs one bounded GET (Garmin: a token-only login) and returns
 nothing; the caller classifies failures. Probes use no athlete data and never
-write remotely. Calendar feeds and Open Food Facts have no probe: a feed check
-would be the full feed fetch, and Open Food Facts needs no credentials.
+write remotely. Open Food Facts has no probe: it needs no credentials.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote
 
 from backend.config import Config
 from backend.errors import AppError
@@ -21,12 +20,6 @@ from backend.providers.connection_checks import (
     simple_probe,
 )
 from backend.providers.garmin_personal import PERSONAL_KEY_REJECTED_REASON
-
-# Fixed public coordinates: the check never sends the athlete's location.
-_OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast?" + urlencode(
-    {"latitude": 52.52, "longitude": 13.41, "current": "temperature_2m"}
-)
-_TIMEOUT_SECONDS = 15
 
 
 def _identity(*values: object) -> str:
@@ -48,7 +41,6 @@ def _intervals_check(current: Config, intervals_get: Callable[[str], Any]) -> No
 def build_probes(
     *,
     config: Callable[[], Config],
-    request: Callable[..., Any],
     intervals_get: Callable[[str], Any],
     wahoo_status: Callable[[], dict[str, Any]],
     wahoo_user: Callable[[], Any],
@@ -60,14 +52,6 @@ def build_probes(
 
     def intervals() -> None:
         _intervals_check(config(), intervals_get)
-
-    def weather() -> None:
-        request(
-            "GET",
-            _OPEN_METEO_URL,
-            timeout=_TIMEOUT_SECONDS,
-            service="open-meteo-check",
-        )
 
     def wahoo() -> None:
         # The profile read needs user_read; a grant without it is still usable.
@@ -130,10 +114,5 @@ def build_probes(
             snapshot=wahoo_snapshot,
             check=wahoo,
             auth_hint="Zugriff abgelehnt – Wahoo neu verbinden",
-        ),
-        "weather": simple_probe(
-            configured=lambda: True,
-            identity=lambda: "open-meteo",
-            check=weather,
         ),
     }

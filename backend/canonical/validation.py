@@ -16,9 +16,6 @@ from backend.canonical.vocabulary import MetricKind
 
 MAX_TEXT_LENGTH: Final = 256
 HEART_RATE_BOUNDS: Final = (20.0, 250.0)
-# What a strap or watch reports for "no reading" (0, and the FIT uint8 invalid
-# value 255): a missing value, not a rate out of range (#3337).
-HEART_RATE_SENSOR_MARKERS: Final = frozenset({0.0, 255.0})
 MAX_ACTIVITY_DURATION_S: Final = 7 * 24 * 3600.0
 MAX_ACTIVITY_DISTANCE_M: Final = 2_000_000.0
 MAX_ACTIVITY_LOAD: Final = 10_000.0
@@ -74,22 +71,6 @@ METRIC_BOUNDS: Final[Mapping[MetricKind, tuple[float, float]]] = {
     MetricKind.CTL: (0.0, 10_000.0),
     MetricKind.ATL: (0.0, 10_000.0),
     MetricKind.TRAINING_LOAD: (0.0, 10_000.0),
-    MetricKind.SESSION_LOAD: (0.0, 10_000.0),
-    MetricKind.INTENSITY_FACTOR: (0.0, 1_000.0),
-    MetricKind.EFFICIENCY_FACTOR: (0.0, 20.0),
-    MetricKind.VARIABILITY_INDEX: (0.0, 10.0),
-    MetricKind.MECHANICAL_WORK: (0.0, MAX_ACTIVITY_ENERGY_KJ),
-    MetricKind.AEROBIC_DECOUPLING: (-100.0, 100.0),
-    MetricKind.BODY_BATTERY_BEFORE_SLEEP: (0.0, 100.0),
-    MetricKind.MORNING_BODY_BATTERY: (0.0, 100.0),
-    MetricKind.ACTIVITY_WEATHER_TEMPERATURE: (-90.0, 60.0),
-    MetricKind.ACTIVITY_WEATHER_APPARENT_TEMPERATURE: (-120.0, 80.0),
-    MetricKind.ACTIVITY_WEATHER_HUMIDITY: (0.0, 100.0),
-    MetricKind.ACTIVITY_WEATHER_WIND_SPEED: (0.0, 120.0),
-    MetricKind.ACTIVITY_WEATHER_PRECIPITATION: (0.0, 1_000.0),
-    # Normalised to [0, 360) and bounded by the wind speed, so both hold by construction.
-    MetricKind.ACTIVITY_WEATHER_WIND_DIRECTION: (0.0, 360.0),
-    MetricKind.ACTIVITY_WEATHER_HEADWIND: (-120.0, 120.0),
     # A caliper reads 2-80 mm; outside that a value is a typing error.
     **{
         kind: (2.0, 80.0)
@@ -101,8 +82,6 @@ METRIC_BOUNDS: Final[Mapping[MetricKind, tuple[float, float]]] = {
             MetricKind.SKINFOLD_SUPRAILIAC,
         )
     },
-    # 0 is the stored clear of a first threshold (#4522).
-    MetricKind.FIRST_THRESHOLD_HR: (0.0, HEART_RATE_BOUNDS[1]),
     # Form (CTL minus ATL) is negative while fatigue outweighs fitness.
     MetricKind.FORM: (-10_000.0, 10_000.0),
     MetricKind.EFTP: (0.0, 2_500.0),

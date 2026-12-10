@@ -82,58 +82,6 @@ class ServerCompositionArchitectureTests(unittest.TestCase):
         positions.append(source.rindex(ordered_calls[-1]))
         self.assertEqual(positions, sorted(positions))
 
-    def test_training_plan_scope_prefix_is_owned_by_coach_authorization(self) -> None:
-        server_tree = _parse(SERVER_PATH)
-        self.assertFalse(
-            any(
-                isinstance(node, ast.Assign)
-                and any(
-                    isinstance(target, ast.Name)
-                    and target.id == "TRAINING_PLAN_SCOPE_PREFIX"
-                    for target in node.targets
-                )
-                for node in server_tree.body
-            )
-        )
-        authorization = (BACKEND_ROOT / "coach" / "authorization.py").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn('TRAINING_PLAN_SCOPE_PREFIX = "training_plan:"', authorization)
-        for module_name in (
-            "dialogue_action.py",
-            "planning_change_tools.py",
-            "planning_action_tools.py",
-        ):
-            source = (BACKEND_ROOT / "coach" / module_name).read_text(encoding="utf-8")
-            self.assertIn("TRAINING_PLAN_SCOPE_PREFIX", source)
-            self.assertNotIn("training_plan_scope_prefix", source)
-
-    def test_morning_battery_source_uses_backend_garmin_reader_instance(self) -> None:
-        tree = _parse(SERVER_PATH)
-        factory = next(
-            node
-            for node in tree.body
-            if isinstance(node, ast.FunctionDef)
-            and node.name == "morning_body_battery_service"
-        )
-        source = next(
-            node
-            for node in ast.walk(factory)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "MorningBatterySource"
-        )
-
-        self.assertIsInstance(source.args[1], ast.Call)
-        self.assertIsInstance(source.args[1].func, ast.Name)
-        self.assertEqual(source.args[1].func.id, "GarminMorningRemoteReader")
-        self.assertNotIn("fetch_morning_body_battery", ast.unparse(factory))
-        self.assertNotIn("provider_http.external_call", ast.unparse(factory))
-        reader = (BACKEND_ROOT / "sync" / "garmin_service.py").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("class GarminMorningRemoteReader:", reader)
-
     def test_athlete_clock_receives_profile_service_without_server_callback(
         self,
     ) -> None:
@@ -336,14 +284,7 @@ class ServerCompositionArchitectureTests(unittest.TestCase):
             ast.unparse(provider_transport.value),
         )
 
-    def test_activity_reads_receive_the_canonical_read_state(self) -> None:
-        builder = next(
-            node
-            for node in _parse(BACKEND_ROOT / "performance" / "wiring.py").body
-            if isinstance(node, ast.FunctionDef) and node.name == "build_activity_reads"
-        )
-        self.assertIn("serving=lambda: ctx.canonical_read", ast.unparse(builder))
-
+    def test_the_intervals_client_runs_inside_its_operation_gate(self) -> None:
         transport_tree = _parse(BACKEND_ROOT / "providers" / "transport_wiring.py")
         builder = next(
             node
@@ -387,50 +328,28 @@ class ServerCompositionArchitectureTests(unittest.TestCase):
             + "\n".join(f"server.py:{line}" for line in raw_access),
         )
 
-    def test_canonical_read_is_composed_once_through_its_assembly(self) -> None:
+    def test_canonical_read_is_composed_once_in_server(self) -> None:
         server_tree = _parse(SERVER_PATH)
+        reads = [
+            node
+            for node in server_tree.body
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "CANONICAL_READ"
+                for target in node.targets
+            )
+        ]
+        self.assertEqual(1, len(reads))
+        composed = reads[0].value
+        assert isinstance(composed, ast.Call)
+        self.assertEqual("CanonicalTableReader", ast.unparse(composed.func))
         constructed = [
             node.lineno
             for node in ast.walk(server_tree)
             if isinstance(node, ast.Call)
-            and ast.unparse(node.func) == "CanonicalReadSelector"
+            and ast.unparse(node.func) == "CanonicalTableReader"
         ]
-        self.assertEqual([], constructed)
-
-        read = next(
-            node
-            for node in server_tree.body
-            if isinstance(node, ast.Assign)
-            and any(
-                isinstance(target, ast.Name) and target.id == "CANONICAL_READ"
-                for target in node.targets
-            )
-        )
-        composed = read.value
-        self.assertIsInstance(composed, ast.Call)
-        assert isinstance(composed, ast.Call)
-        self.assertEqual("build_canonical_read", ast.unparse(composed.func))
-
-        diagnostics = (BACKEND_ROOT / "diagnostics" / "wiring.py").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn("canonical_coverage=ctx.canonical_read", diagnostics)
-        self.assertIn("canonical_read=ctx.canonical_read", diagnostics)
-
-        read_selector = next(
-            node
-            for node in server_tree.body
-            if isinstance(node, ast.Assign)
-            and any(
-                isinstance(target, ast.Name) and target.id == "CANONICAL_READ"
-                for target in node.targets
-            )
-        )
-        assert isinstance(read_selector.value, ast.Call)
-        self.assertEqual(
-            "build_canonical_read",
-            ast.unparse(read_selector.value.func),
-        )
+        self.assertEqual([composed.lineno], constructed)
 
     def test_startup_sweeps_orphaned_staging_files_once_before_workers(self) -> None:
         server_tree = _parse(SERVER_PATH)
@@ -464,80 +383,6 @@ class ServerCompositionArchitectureTests(unittest.TestCase):
             )
         )
         self.assertLess(sweep, first_start)
-
-    def test_weather_service_cache_is_owned_by_weather_service_module(self) -> None:
-        weather_tree = _parse(BACKEND_ROOT / "weather" / "service.py")
-        self.assertTrue(
-            any(
-                isinstance(node, ast.ClassDef) and node.name == "WeatherServiceCache"
-                for node in weather_tree.body
-            )
-        )
-        wiring_tree = _parse(BACKEND_ROOT / "weather" / "wiring.py")
-        builder = next(
-            node
-            for node in wiring_tree.body
-            if isinstance(node, ast.FunctionDef) and node.name == "build_weather"
-        )
-        self.assertIn("weather.WEATHER_SERVICE_CACHE.get", ast.unparse(builder))
-        server_tree = _parse(SERVER_PATH)
-        weather = next(
-            node
-            for node in server_tree.body
-            if isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and node.target.id == "WEATHER"
-        )
-        self.assertIn("build_weather", ast.unparse(weather))
-        self.assertFalse(
-            any(
-                isinstance(node, ast.FunctionDef)
-                and node.name in {"weather_service", "weather_sync_service"}
-                for node in server_tree.body
-            )
-        )
-
-    def test_morning_battery_cache_is_owned_by_performance_service_module(self) -> None:
-        performance_tree = _parse(
-            BACKEND_ROOT / "performance" / "morning_battery_service.py"
-        )
-        self.assertTrue(
-            any(
-                isinstance(node, ast.ClassDef)
-                and node.name == "MorningBodyBatteryServiceCache"
-                for node in performance_tree.body
-            )
-        )
-        server_tree = _parse(SERVER_PATH)
-        server_assignments = {
-            target.id
-            for node in server_tree.body
-            if isinstance(node, (ast.Assign, ast.AnnAssign))
-            for target in (
-                node.targets if isinstance(node, ast.Assign) else [node.target]
-            )
-            if isinstance(target, ast.Name)
-        }
-        self.assertNotIn("MORNING_BODY_BATTERY_SERVICE", server_assignments)
-        self.assertNotIn("MORNING_BODY_BATTERY_CONFIG_ID", server_assignments)
-        self.assertNotIn(
-            "reset_provider_runtime",
-            {
-                node.name
-                for node in server_tree.body
-                if isinstance(node, ast.FunctionDef)
-            },
-        )
-        service_factory = next(
-            node
-            for node in server_tree.body
-            if isinstance(node, ast.FunctionDef)
-            and node.name == "morning_body_battery_service"
-        )
-        self.assertIn(
-            "MORNING_BODY_BATTERY_SERVICE_CACHE.get",
-            ast.unparse(service_factory),
-        )
 
     def test_server_composition_bodies_do_not_own_domain_or_io_logic(self) -> None:
         tree = _parse(SERVER_PATH)

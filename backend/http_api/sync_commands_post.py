@@ -6,11 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from backend.http_api.route_table import Access, Route, RouteRequest
-from backend.http_api.sync_commands import (
-    COMPETITION_SEND_PATH,
-    SYNC_ROUTE_SURFACE,
-    SyncCommandEndpoint,
-)
+from backend.http_api.sync_commands import SYNC_ROUTE_SURFACE, SyncCommandEndpoint
 
 
 class SyncCommandPostRoute:
@@ -30,43 +26,13 @@ class SyncCommandPostRoute:
             else:
                 handle = self._execute
             routes.append(Route("POST", path, Access.SESSION_CSRF, handle))
-        routes.append(
-            Route(
-                "POST",
-                COMPETITION_SEND_PATH,
-                Access.SESSION_CSRF,
-                self._send_competitions,
-            )
-        )
         return routes
-
-    def _send_competitions(self, handler: Any, _request: RouteRequest) -> None:
-        """Queue the Intervals.icu competition sync the athlete pressed, deletions included.
-
-        Request: `POST /api/intervals/competitions/send`, no body. The competition
-        set at the moment of the press is the approval: its manifest is read and
-        sent as the job's `approval_manifest`.
-
-        Response: 202 with the queued `competition_push` job for `intervals` (as
-        `GET /api/sync/jobs/{id}`), requested by `user`, payload `reason`
-        `athlete_send`. A queued or running send of the same approval (the same
-        manifest) is returned instead of a second one; a send approving another
-        set gets its own job.
-
-        Errors: 409 `not_configured` "Intervals.icu ist nicht eingerichtet.
-        Zugangsdaten unter Mehr → Anbindungen hinterlegen." when Intervals.icu is
-        not set up. The queued job fails with 409 "Der Wettkampfbestand hat sich
-        seit der Freigabe geändert." when competitions changed before it ran.
-        """
-        status, result = self._endpoint().send_competitions()
-        handler.send_json(status, result)
 
     def _full_resync(self, handler: Any, request: RouteRequest) -> None:
         """Start the confirmed full resync in the background (`202` with `operation_id`; `200` `already_running` while one runs).
 
         Request: JSON body `{"confirm": "FULL_RESYNC"}`, required. Registered for
-        `/api/garmin/full-resync` and `/api/wahoo/full-resync`; the path names the
-        provider.
+        `/api/garmin/full-resync`; the path names the provider.
 
         Response: 202 with `status` (`"started"`), `source` (the provider id) and
         `operation_id`; or 200 with `status` `"already_running"`, `source` and the
@@ -74,37 +40,32 @@ class SyncCommandPostRoute:
         route of the same path.
 
         Errors: 400 "Zum vollständigen Resync muss FULL_RESYNC bestätigt werden."
-        when `confirm` is not `FULL_RESYNC`; 503 `not_configured` when the
-        provider is not set up: "Garmin ist nicht eingerichtet. Unter Mehr →
-        Anbindungen bei Garmin anmelden oder einen Schlüssel der Garmin Personal
-        API hinterlegen." or "Wahoo ist nicht verbunden. Bitte Wahoo in den
-        Einstellungen verbinden."
+        when `confirm` is not `FULL_RESYNC`; 503 `not_configured` when Garmin is
+        not set up: "Garmin ist nicht eingerichtet. Unter Mehr → Anbindungen bei
+        Garmin anmelden oder einen Schlüssel der Garmin Personal API
+        hinterlegen."
         """
         self._execute(handler, request)
 
     def _manual_sync(self, handler: Any, request: RouteRequest) -> None:
-        """Queue a provider synchronization, or a targeted refresh of the external calendars or the weather.
+        """Queue a Garmin synchronization.
 
-        Request: registered for `/api/garmin/sync`, `/api/wahoo/sync`,
-        `/api/weather/sync` and `/api/external-calendar/sync`. Only
-        `/api/garmin/sync` reads a JSON object body (required, `{}` suffices):
-        optional `days` (integer, `-1` for all history or 1 to 90; default the
-        stored Garmin sync period), which is also stored as the new period. The
-        other three take no body.
+        Request: registered for `/api/garmin/sync`, with a JSON object body
+        (required, `{}` suffices): optional `days` (integer, `-1` for all
+        history or 1 to 90; default the stored Garmin sync period), which is
+        also stored as the new period.
 
         Response: 202 with the queued job (as `GET /api/sync/jobs/{id}`: `id`,
         `provider`, `type`, `status`, `progress`, `items`, ...), a `refresh` job
-        requested by `user`. Its payload holds `reason` (`manual` for Garmin and
-        Wahoo, `manuell` for the calendar and the weather), for Garmin the
-        applied `days`, and for the weather `force: true`.
+        requested by `user`. Its payload holds `reason` `manual` and the applied
+        `days`.
 
         Errors: 400 "Der Synchronisationszeitraum muss eine ganze Zahl sein." when
         `days` is not an integer, or "Der Zeitraum für garmin muss -1 oder
         zwischen 1 und 90 Tagen liegen." when it is out of range; 409
-        `not_configured` for Garmin ("Garmin ist nicht eingerichtet. Unter Mehr →
+        `not_configured` ("Garmin ist nicht eingerichtet. Unter Mehr →
         Anbindungen bei Garmin anmelden oder einen Schlüssel der Garmin Personal
-        API hinterlegen.") and Wahoo ("Wahoo ist nicht verbunden. Bitte Wahoo in
-        den Einstellungen verbinden.") when the provider is not set up.
+        API hinterlegen.") when Garmin is not set up.
         """
         self._execute(handler, request)
 
@@ -113,14 +74,11 @@ class SyncCommandPostRoute:
 
         Request: `POST /api/sync/jobs` with JSON body `{"provider": string,
         "type": string, "payload": object}`. `provider` is a registered provider
-        id (case-insensitive); `type` is optional (default `refresh`) and one of
-        `refresh`, `activity_details`, `plan_push`, `competition_push`,
-        `historical_backfill`, `wellness_backfill` or
-        `stream_backfill`, as far as the provider supports it. Without `payload`,
-        the top-level `days`, `force` and `reason` fields are used as the payload.
-        The payload fields are validated per provider and job type; a refresh
-        takes `days` (`-1` or 1 up to the provider's window, at most 365 for
-        Intervals.icu and 90 for the others), `force` (boolean), `reason` and
+        id (case-insensitive, `garmin`); `type` is optional (default `refresh`)
+        and one of `refresh`, `historical_backfill` or `wellness_backfill`.
+        Without `payload`, the top-level `days` and `reason` fields are
+        used as the payload. The payload fields are validated per provider and
+        job type; a refresh takes `days` (`-1` or 1 up to 90), `reason` and
         `end_date`.
 
         Response: 202 with the queued job (as `GET /api/sync/jobs/{id}`),
@@ -128,10 +86,8 @@ class SyncCommandPostRoute:
 
         Errors: 400 `invalid_job_request` with the validation text, for example
         "Unsupported provider.", "Unsupported job type.", "Job payload must be an
-        object." or "Der Job enthält nicht unterstützte Felder." (nutrition is never
-        sent to a provider, so a `nutrition_sync` type is an unsupported job type);
-        409 `not_configured` with the provider's
-        setup message for `garmin`, `wahoo` and `intervals`.
+        object." or "Der Job enthält nicht unterstützte Felder."; 409
+        `not_configured` with Garmin's setup message.
         """
         payload = (
             handler.read_json()

@@ -29,7 +29,7 @@ from unittest import mock
 
 from support import temp_database
 
-from backend.canonical.vocabulary import GARMIN_ID, INTERVALS_ID, WAHOO_ID
+from backend.canonical.vocabulary import GARMIN_ID
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
 from backend.http_api.sync_commands import SyncCommandEndpoint
@@ -41,62 +41,38 @@ from backend.sync.execution_wiring import (
     configured_for_job,
     provider_configured_checks,
 )
-from backend.sync.gates import ProviderResyncGate
 from backend.sync.job_outcomes import SyncJobOutcomeService
 from backend.sync.jobs import SyncJobStore
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
-from backend.sync.provider_table import CALENDAR_ID, WEATHER_ID
 from backend.sync.queue import SyncJobQueueService
 from backend.sync.state import SyncStateRepository
 from backend.sync.wiring import SyncWindow
 
 NOW = datetime(2026, 11, 9, 12, 0, tzinfo=UTC)
 JOBS = "/api/sync/jobs"
-UNIT = "11111111-1111-4111-8111-111111111111"
-ENTRIES = [{"library_workout_id": UNIT, "expected_payload_hash": "a" * 64}]
-COMPETITIONS = [{"type": "competition", "id": "race-1", "sha256": "b" * 64}]
 BACKFILL_END = "2026-10-01"
 OK = {"status": "ok", "window_records": 3}
 
-# The pairs the UI, the Coach and the schedulers send, written out by hand:
-# plan_push from the calendar buttons and Coach cards, activity_details from the
-# activity view, refresh from the sync buttons, schedulers and Coach, competition
-# pushes from Coach cards, and the backfills from startup.
+# The pairs the sync button, the Coach and the schedulers send, written out by
+# hand: refresh from the sync button, schedulers and Coach, and the backfills
+# from startup. Garmin is the only sync provider since #4866.
 EXPECTED_PAIRS: Final = frozenset(
     {
-        (INTERVALS_ID, "plan_push"),
-        (INTERVALS_ID, "competition_push"),
         (GARMIN_ID, "refresh"),
         (GARMIN_ID, "historical_backfill"),
         (GARMIN_ID, "wellness_backfill"),
-        (GARMIN_ID, "stream_backfill"),
-        (GARMIN_ID, "activity_details"),
-        (GARMIN_ID, "plan_push"),
-        (WAHOO_ID, "refresh"),
-        (WAHOO_ID, "plan_push"),
-        (WAHOO_ID, "stream_backfill"),
-        (WEATHER_ID, "refresh"),
-        (CALENDAR_ID, "refresh"),
     }
 )
 # Providers whose descriptor carries a not_configured_message.
-CONFIGURABLE: Final = frozenset({INTERVALS_ID, GARMIN_ID, WAHOO_ID})
+CONFIGURABLE: Final = frozenset({GARMIN_ID})
 
 # Manual route -> provider, request body and the refresh payload it queues.
 MANUAL_ROUTES: Final[dict[str, tuple[str, dict[str, Any] | None, dict[str, Any]]]] = {
     "/api/garmin/sync": (GARMIN_ID, {"days": 7}, {"days": 7, "reason": "manual"}),
-    "/api/wahoo/sync": (WAHOO_ID, None, {"reason": "manual"}),
-    "/api/weather/sync": (WEATHER_ID, None, {"reason": "manuell", "force": True}),
-    "/api/external-calendar/sync": (CALENDAR_ID, None, {"reason": "manuell"}),
 }
 
 # (provider, type) -> request payload and the provider service call it must reach.
 CASES: Final[dict[tuple[str, str], tuple[dict[str, Any], str]]] = {
-    (INTERVALS_ID, "plan_push"): ({"entries": ENTRIES}, "intervals.plan"),
-    (INTERVALS_ID, "competition_push"): (
-        {"reason": "test", "approval_manifest": COMPETITIONS},
-        "intervals.competitions",
-    ),
     (GARMIN_ID, "refresh"): ({"days": 7, "reason": "manual"}, "garmin.sync"),
     (GARMIN_ID, "historical_backfill"): (
         {"days": 30, "end_date": BACKFILL_END},
@@ -106,14 +82,6 @@ CASES: Final[dict[tuple[str, str], tuple[dict[str, Any], str]]] = {
         {"days": 30, "end_date": BACKFILL_END},
         "garmin.wellness",
     ),
-    (GARMIN_ID, "stream_backfill"): ({"end_date": BACKFILL_END}, "garmin.streams"),
-    (GARMIN_ID, "activity_details"): ({"activity_id": "act-1"}, "garmin.details"),
-    (GARMIN_ID, "plan_push"): ({"entries": ENTRIES}, "garmin.plan"),
-    (WAHOO_ID, "refresh"): ({"days": 7, "reason": "manual"}, "wahoo.sync"),
-    (WAHOO_ID, "plan_push"): ({"entries": ENTRIES}, "wahoo.plan"),
-    (WAHOO_ID, "stream_backfill"): ({"end_date": BACKFILL_END}, "wahoo.streams"),
-    (WEATHER_ID, "refresh"): ({"force": True, "reason": "manual"}, "weather.sync"),
-    (CALENDAR_ID, "refresh"): ({"reason": "manual"}, "calendar.sync"),
 }
 
 
@@ -204,17 +172,12 @@ class Harness:
         self,
         case: unittest.TestCase,
         *,
-        intervals_key: str = "fake-key",
         garmin: bool = True,
-        wahoo: bool = True,
     ) -> None:
         self.database = temp_database(case, "matrix.sqlite", schema=True)
         self.calls: list[str] = []
         self.garmin = _Connected("garmin.sync", self.calls, garmin)
-        self.wahoo = _Connected("wahoo.sync", self.calls, wahoo)
-        config: Any = SimpleNamespace(
-            intervals_api_key=intervals_key, calendar_ical_url="https://example.invalid"
-        )
+        config: Any = SimpleNamespace()
 
         def service(name: str, result: dict[str, Any] = OK) -> Any:
             return _Service(name, self.calls, result)
@@ -260,45 +223,26 @@ class Harness:
             provider_sync=SimpleNamespace(
                 operation_observer=lambda: cast(Any, _Observer())
             ),
-            morning_body_battery_service=lambda: mock.Mock(),
             garmin=SimpleNamespace(
                 sync_service=lambda: self.garmin,
                 fixture_loader=lambda: no_fixture,
-                activity_detail_service=lambda: service("garmin.details"),
-                strength_push_service=lambda: service("garmin.plan"),
                 body_push_service=lambda: service("garmin.body"),
-                nutrition_push_service=lambda: service("garmin.nutrition"),
-                illness_push_service=lambda: service("garmin.illness"),
-                sleep_push_service=lambda: service("garmin.sleep"),
                 wellness_history_service=lambda: service("garmin.wellness"),
-                stream_backfill_service=lambda: service("garmin.streams"),
             ),
-            external_calendar=SimpleNamespace(
-                sync_service=lambda: service("calendar.sync")
-            ),
-            wahoo=SimpleNamespace(
-                sync_service=lambda: cast(Any, self.wahoo),
-                plan_push_service=lambda: service("wahoo.plan"),
-                stream_backfill_service=lambda: service("wahoo.streams"),
-                weight_push_service=lambda: service("wahoo.weight"),
-            ),
+            # A Garmin refresh also retries a pending Wahoo weight (#3559).
+            wahoo=SimpleNamespace(weight_push_service=lambda: service("wahoo.weight")),
         )
         self.configured = provider_configured_checks(cast(Any, ctx))
         self.executor = build_sync_job_execution(
             cast(Any, ctx),
-            window=SyncWindow({GARMIN_ID: 7, WAHOO_ID: 7}, -1, 30, date(2026, 1, 1)),
-            selected_workout_sync_service=lambda: service("intervals.plan"),
-            competition_sync_service=lambda: service("intervals.competitions"),
-            weather_sync_service=lambda: service("weather.sync"),
-            intervals_resync_gate=ProviderResyncGate("Intervals.icu"),
-            after_job=lambda _job: None,
+            window=SyncWindow({GARMIN_ID: 7}, -1, 30, date(2026, 1, 1)),
         ).executor()
         self.endpoint = SyncCommandEndpoint(
             self.queue,
             state_repository,
             mock.Mock(),
             lambda: "operation-1",
-            {GARMIN_ID: 7, WAHOO_ID: 7},
+            {GARMIN_ID: 7},
             -1,
             provider_configured=lambda provider_id: self.configured[provider_id](),
         )
@@ -326,7 +270,7 @@ class Harness:
 
 
 class RegistryCoverageTests(unittest.TestCase):
-    def test_the_matrix_lists_exactly_the_registry_job_types(self) -> None:
+    def test_the_matrix_lists_exactly_the_registry_pairs(self) -> None:
         self.assertEqual(EXPECTED_PAIRS, registry_pairs())
         self.assertEqual(EXPECTED_PAIRS, frozenset(CASES))
 
@@ -362,10 +306,8 @@ class ProviderJobWiringTests(unittest.TestCase):
 
     def test_an_unconfigured_provider_gets_409_before_any_job_is_stored(self) -> None:
         for provider, job_type in sorted(EXPECTED_PAIRS):
-            if provider not in CONFIGURABLE:
-                continue
             with self.subTest(provider=provider, type=job_type):
-                harness = Harness(self, intervals_key="", garmin=False, wahoo=False)
+                harness = Harness(self, garmin=False)
 
                 with self.assertRaises(AppError) as caught:
                     harness.post(provider, job_type, CASES[provider, job_type][0])
@@ -383,29 +325,30 @@ class ProviderJobWiringTests(unittest.TestCase):
     def test_the_configured_guard_normalizes_the_provider_id(self) -> None:
         # The check reads the normalized id (a raw " Garmin " would miss the
         # check table), so case and spaces cannot slip past the 409.
-        for spelled, provider in ((" Garmin ", GARMIN_ID), ("WAHOO", WAHOO_ID)):
-            with self.subTest(provider=spelled):
-                harness = Harness(self, intervals_key="", garmin=False, wahoo=False)
+        harness = Harness(self, garmin=False)
+        with self.assertRaises(AppError) as caught:
+            harness.post(" Garmin ", "refresh", CASES[GARMIN_ID, "refresh"][0])
+        self.assertEqual(
+            (409, "not_configured"),
+            (caught.exception.status, caught.exception.reason),
+        )
+        self.assertEqual(0, harness.stored_jobs())
 
-                with self.assertRaises(AppError) as caught:
-                    harness.post(spelled, "refresh", CASES[provider, "refresh"][0])
-
-                self.assertEqual(
-                    (409, "not_configured"),
-                    (caught.exception.status, caught.exception.reason),
-                )
-                self.assertEqual(0, harness.stored_jobs())
-
-    def test_providers_without_a_message_are_admitted_when_others_are_not(self) -> None:
-        for provider, job_type in sorted(EXPECTED_PAIRS):
-            if provider in CONFIGURABLE:
-                continue
-            with self.subTest(provider=provider, type=job_type):
-                harness = Harness(self, intervals_key="", garmin=False, wahoo=False)
-
-                harness.post(provider, job_type, CASES[provider, job_type][0])
-
-                self.assertEqual("completed", harness.run_next()["status"])
+    def test_a_retired_provider_or_job_type_is_refused(self) -> None:
+        # #4866: Intervals.icu, Wahoo, weather and calendar run no sync job.
+        harness = Harness(self)
+        for provider, job_type in (
+            ("intervals", "plan_push"),
+            ("wahoo", "refresh"),
+            ("weather", "refresh"),
+            (GARMIN_ID, "plan_push"),
+        ):
+            with (
+                self.subTest(provider=provider, type=job_type),
+                self.assertRaises(AppError),
+            ):
+                harness.post(provider, job_type, {})
+        self.assertEqual(0, harness.stored_jobs())
 
 
 class ManualRouteWiringTests(unittest.TestCase):
@@ -442,13 +385,8 @@ class ManualRouteWiringTests(unittest.TestCase):
     ) -> None:
         for path, (provider, body, _) in sorted(MANUAL_ROUTES.items()):
             with self.subTest(path=path):
-                harness = Harness(self, intervals_key="", garmin=False, wahoo=False)
+                harness = Harness(self, garmin=False)
                 message = DEFAULT_PROVIDER_REGISTRY.get(provider).not_configured_message
-
-                if message is None:
-                    harness.endpoint.execute(path, body)
-                    self.assertEqual(1, harness.stored_jobs())
-                    continue
                 with self.assertRaises(AppError) as caught:
                     harness.endpoint.execute(path, body)
 
@@ -469,12 +407,7 @@ class ConfiguredCheckTests(unittest.TestCase):
     def test_each_message_provider_follows_its_own_configuration(self) -> None:
         for only in sorted(CONFIGURABLE):
             with self.subTest(configured=only):
-                harness = Harness(
-                    self,
-                    intervals_key="fake-key" if only == INTERVALS_ID else "",
-                    garmin=only == GARMIN_ID,
-                    wahoo=only == WAHOO_ID,
-                )
+                harness = Harness(self, garmin=only == GARMIN_ID)
 
                 self.assertEqual(
                     {provider: provider == only for provider in CONFIGURABLE},
@@ -524,16 +457,14 @@ class ConfiguredForJobTests(unittest.TestCase):
             provider: (lambda provider=provider: state[provider]) for provider in state
         }
 
-        self.assertEqual(
-            (INTERVALS_ID, GARMIN_ID, WAHOO_ID), configured_for_job(checks, "plan_push")
-        )
-        self.assertEqual((GARMIN_ID,), configured_for_job(checks, "activity_details"))
+        self.assertEqual((GARMIN_ID,), configured_for_job(checks, "refresh"))
+        self.assertEqual((), configured_for_job(checks, "plan_push"))
         state[GARMIN_ID] = False
-        self.assertEqual((), configured_for_job(checks, "activity_details"))
+        self.assertEqual((), configured_for_job(checks, "refresh"))
 
 
 class RunningProbeWiringTests(unittest.TestCase):
-    def test_the_composition_root_gives_the_public_state_both_probes(self) -> None:
+    def test_the_composition_root_gives_the_public_state_the_garmin_probe(self) -> None:
         root = Path(__file__).resolve().parents[1] / "server.py"
         tree = ast.parse(root.read_text(encoding="utf-8"))
         probes = [
@@ -546,12 +477,9 @@ class RunningProbeWiringTests(unittest.TestCase):
         ]
         self.assertEqual(1, len(probes))
         probe = cast(ast.Dict, probes[0])
-        self.assertEqual(
-            ["GARMIN_ID", "WAHOO_ID"], [ast.unparse(key) for key in probe.keys if key]
-        )
+        self.assertEqual(["GARMIN_ID"], [ast.unparse(key) for key in probe.keys if key])
         # A Garmin run sets running, like the operation fields it writes (#2706).
         self.assertIn("shared_garmin_sync_lock().locked", ast.unparse(probe))
-        self.assertIn("WAHOO_SYNC.sync_service().running()", ast.unparse(probe))
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@ const vm = require("node:vm");
 const { test } = require("node:test");
 const { loadPublicScript } = require("./frontend-harness.cjs");
 
-const { wahooConnectionView, wahooFullResyncView, safeWahooAuthorizeUrl } = require("../public/wahoo-connection.js");
+const { wahooConnectionView, safeWahooAuthorizeUrl } = require("../public/wahoo-connection.js");
 
 function fakeButton(text = "") {
   const classes = new Set();
@@ -27,9 +27,6 @@ function loadSyncActions(route) {
   const buttons = {
     "#garminFullResyncButton": fakeButton("Lokale Daten neu laden"),
     "#garminFullResyncStatus": fakeButton(),
-    "#wahooSyncButton": fakeButton("Jetzt synchronisieren"),
-    "#wahooFullResyncButton": fakeButton("Vollständig neu synchronisieren"),
-    "#wahooFullResyncStatus": fakeButton(),
   };
   const context = {
     Headers, Response, AbortController, URL, setTimeout, clearTimeout,
@@ -48,7 +45,7 @@ function loadSyncActions(route) {
       data: {
         garmin: { available: true, configured: true },
         wahoo: { configured: true, connected: true },
-        provider_resync: { garmin: { running: false }, wahoo: { running: false } },
+        provider_resync: { garmin: { running: false } },
       },
     },
     formatTime: (value) => value,
@@ -64,17 +61,11 @@ function loadSyncActions(route) {
     load: async () => {},
     renderSettings() {},
   };
-  loadPublicScript(["api.js", "connection-status.js", "performance-view.js", "wahoo-connection.js"], context);
+  loadPublicScript(["api.js", "connection-status.js", "wahoo-connection.js"], context);
   vm.runInContext("async function api(path, options = {}) { return globalThis.AppApi.request(path, options, () => {}); }", context);
   loadPublicScript("sync-actions.js", context);
   return { context, calls, confirmations, selectors, toasts, buttons };
 }
-
-const wahooJobRoute = (job) => (url) => {
-  if (url === "/api/wahoo/sync") return { status: 202, body: { id: "job-w", status: "queued" } };
-  if (url === "/api/sync/jobs/job-w") return { body: { id: "job-w", items: [], ...job } };
-  return { status: 404, body: { error: "unexpected" } };
-};
 
 const authRequired = { provider: "wahoo", error_code: "auth_required" };
 
@@ -181,40 +172,6 @@ test("only https authorize URLs are followed", () => {
   assert.equal(safeWahooAuthorizeUrl(""), null);
 });
 
-test("the manual sync button is offered only while Wahoo is connected", () => {
-  assert.equal(wahooConnectionView({ wahoo: { configured: false, connected: false } }).canSync, false);
-  assert.equal(wahooConnectionView({ wahoo: { configured: true, connected: false } }).canSync, false);
-  assert.equal(wahooConnectionView({ wahoo: { configured: true, connected: true } }).canSync, true);
-  assert.equal(wahooConnectionView({ wahoo: { configured: false, connected: true } }).canSync, true);
-});
-
-test("the full-resync line prefers a running status, then the error, then the last completion", () => {
-  assert.deepEqual(wahooFullResyncView({ running: true, status: "Lade Einheiten…", last_error: null }, true), { text: "Lade Einheiten…", error: false });
-  assert.deepEqual(wahooFullResyncView({ last_error: "Wahoo hat die Anfrage abgelehnt." }, false), { text: "Wahoo hat die Anfrage abgelehnt.", error: true });
-  const idle = wahooFullResyncView({}, false);
-  assert.equal(idle.error, false);
-  assert.match(idle.text, /90 Tage/);
-  assert.doesNotMatch(idle.text, /löschen/);
-});
-
-test("manual Wahoo sync posts an empty body with the CSRF token and waits for its job", async () => {
-  const harness = loadSyncActions(wahooJobRoute({ status: "completed" }));
-  await vm.runInContext("syncWahoo()", harness.context);
-  assert.deepEqual(harness.calls[0], { path: "/api/wahoo/sync", method: "POST", csrf: "csrf-token-1", body: "{}" });
-  assert.equal(harness.calls[1].path, "/api/sync/jobs/job-w");
-  assert.equal(harness.calls[1].method, "GET");
-  assert.deepEqual(harness.toasts.at(-1), { message: "Wahoo synchronisiert", isError: false });
-});
-
-test("a failed Wahoo sync job shows its redacted item detail", async () => {
-  const harness = loadSyncActions(wahooJobRoute({
-    status: "failed",
-    items: [{ status: "failed", error_class: "auth_required", error_detail: "Wahoo-Anmeldung abgelaufen." }],
-  }));
-  await vm.runInContext("syncWahoo()", harness.context);
-  assert.deepEqual(harness.toasts.at(-1), { message: "Wahoo-Anmeldung abgelaufen.", isError: true });
-});
-
 // A full-resync route: the POST starts the run, each GET reports `running` until `polls` have passed.
 const fullResyncRoute = ({ provider, polls = 0, outcome = { status: "ok" }, started = { status: 202, body: { status: "started", operation_id: "op-1" } }, lastError = null }) => {
   let reads = 0;
@@ -229,25 +186,7 @@ const fullResyncRoute = ({ provider, polls = 0, outcome = { status: "ok" }, star
 
 const idleState = {
   garmin: { text: "Lokale Daten neu laden", button: "#garminFullResyncButton", label: "Garmin" },
-  wahoo: { text: "Vollständig neu synchronisieren", button: "#wahooFullResyncButton", label: "Wahoo" },
 };
-
-test("Wahoo full resync posts the confirmed request with CSRF and a confirmation that deletes nothing", async () => {
-  const harness = loadSyncActions(fullResyncRoute({ provider: "wahoo" }));
-  await vm.runInContext("fullResync('wahoo')", harness.context);
-  assert.equal(harness.selectors[0], "#wahooFullResyncButton");
-  assert.equal(harness.confirmations.length, 1);
-  assert.match(harness.confirmations[0].message, /90 Tage/);
-  assert.doesNotMatch(harness.confirmations[0].message, /löschen/);
-  assert.match(harness.confirmations[0].title, /Wahoo/);
-  assert.deepEqual(harness.calls[0], {
-    path: "/api/wahoo/full-resync",
-    method: "POST",
-    csrf: "csrf-token-1",
-    body: JSON.stringify({ confirm: "FULL_RESYNC" }),
-  });
-  assert.equal(harness.context.state.localSync.wahooFull, false);
-});
 
 test("Garmin full resync keeps its route and control and says it deletes nothing", async () => {
   const harness = loadSyncActions(fullResyncRoute({ provider: "garmin" }));
@@ -256,11 +195,11 @@ test("Garmin full resync keeps its route and control and says it deletes nothing
   assert.deepEqual(harness.calls.map((call) => call.method), ["POST", "GET"]);
   assert.ok(harness.selectors.includes("#garminFullResyncButton"));
   // A-022: the server keeps local data, so the text must not announce a deletion.
-  assert.equal(harness.confirmations[0].message, "Alle Garmin-Daten werden erneut aus Garmin geladen. Lokale Daten bleiben erhalten; nur in Garmin gelöschte Einheiten werden auch hier entfernt. Garmin wird nicht verändert.");
+  assert.equal(harness.confirmations[0].message, "Alle Garmin-Daten werden erneut aus Garmin geladen. Lokale Daten bleiben erhalten; nur in Garmin gelöschte Einträge werden auch hier entfernt. Garmin wird nicht verändert.");
   assert.equal(harness.confirmations[0].expectedText, "Garmin");
 });
 
-for (const provider of ["garmin", "wahoo"]) {
+for (const provider of ["garmin"]) {
   const idle = idleState[provider];
 
   test(`${provider}: after a completed full resync the button is idle again, without busy, disabled or pulse`, async () => {

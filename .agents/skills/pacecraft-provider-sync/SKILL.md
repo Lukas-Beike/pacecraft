@@ -1,6 +1,6 @@
 ---
 name: pacecraft-provider-sync
-description: Implement or review provider field mappings, synchronization, cursors, reconciliation, provenance, and freshness in Pacecraft. Use for Garmin, Wahoo, Intervals.icu export, calendar, weather, or other provider changes; use pacecraft-debugging first for an unexplained failure and pacecraft-pr-state for hosted checks.
+description: Implement or review provider field mappings, synchronization, cursors, reconciliation, provenance, and freshness in Pacecraft. Use for Garmin, Wahoo, the Intervals.icu calendar read, food databases, or other provider changes; use pacecraft-debugging first for an unexplained failure and pacecraft-pr-state for hosted checks.
 ---
 
 # Provider and synchronization changes
@@ -19,8 +19,7 @@ description: Implement or review provider field mappings, synchronization, curso
    only for data actually fetched successfully; an accepted job is not a sync.
 4. Exercise repeated imports, overlapping windows, later corrections, deletion
    or tombstone handling where supported, and independently edited remote data.
-   Remote workout writes require the athlete to name the synchronization; local
-   library creation must not enqueue an implicit export. Use
+   Only weight and body fat reach a provider; Intervals.icu is read-only. Use
    [Coach contracts](../pacecraft-coach-contracts/SKILL.md) when tool effects change.
 5. Extend synthetic wire fixtures and focused mapping/sync tests. Read
    [fixture provenance](../../../tests/fixtures/providers/README.md) before adding

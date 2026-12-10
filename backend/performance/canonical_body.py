@@ -65,11 +65,6 @@ COMPOSITION_KINDS = (
 )
 
 
-EMPTY_BODY_INPUTS = CanonicalBodyInputs(
-    garmin_weight_kg=MappingProxyType({}), garmin_body_fat_pct=MappingProxyType({})
-)
-
-
 def read_body_inputs(
     reader: ObservationReader, db: Any, today: date, days: int = WINDOW_DAYS
 ) -> CanonicalBodyInputs:

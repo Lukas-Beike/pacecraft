@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import ast
-import threading
 import unittest
 from datetime import UTC, datetime
-from unittest.mock import MagicMock, Mock
+from unittest.mock import Mock
 
 from support import dispatch_route
 
 from backend.errors import AppError, public_error_contract
 from backend.http_api.sync_commands import SyncCommandEndpoint
 from backend.http_api.sync_commands_post import SyncCommandPostRoute
-from backend.sync.external_calendar import ExternalCalendarSyncService
 from backend.sync.full_resync import FullProviderResyncService
 from backend.sync.garmin_service import GarminSyncService
 from backend.sync.provider_table import GARMIN_NOT_CONFIGURED_MESSAGE
@@ -36,35 +34,12 @@ def _resync_service(
 ) -> FullProviderResyncService:
     garmin_service = Mock()
     garmin_service.configured.return_value = garmin_configured
-    handlers = full_resync_handlers(
-        garmin_service=garmin_service,
-        wahoo_service=Mock(),
-        all_sync_days=-1,
-    )
+    handlers = full_resync_handlers(garmin_service=garmin_service, all_sync_days=-1)
     return FullProviderResyncService(handlers, Mock(), Mock())
 
 
 def _full_resync_garmin_not_configured() -> None:
     _resync_service(Mock(intervals_api_key="")).resync("garmin")
-
-
-def _external_calendar_not_configured() -> None:
-    service = ExternalCalendarSyncService(
-        config=Mock(calendar_ical_url=""),
-        database_manager=Mock(),
-        key_value_repository=Mock(),
-        daily_sync_marker_service=Mock(),
-        observer=MagicMock(),
-        adaptive_replan_preview_service=Mock(),
-        state_event_buffer=Mock(),
-        logger=Mock(),
-        redactor=str,
-        local_now=Mock(),
-        utc_now=Mock(),
-        app_version="test",
-        lock=threading.Lock(),
-    )
-    service.sync(reason="test")
 
 
 def _garmin_not_configured() -> None:
@@ -141,7 +116,7 @@ class NotConfiguredReasonContractTests(unittest.TestCase):
                 sites.append(location)
                 if not _declares_not_configured_reason(node):
                     violations.append(location)
-        self.assertGreaterEqual(len(sites), 15)
+        self.assertGreaterEqual(len(sites), 5)
         self.assertEqual(violations, [])
 
 
@@ -158,11 +133,9 @@ class NotConfiguredSyncRouteTests(unittest.TestCase):
             self.state,
             full_resync,
             lambda: "operation-1",
-            {"intervals": 90, "garmin": 30},
+            {"garmin": 30},
             -1,
-            provider_configured=lambda provider: (
-                provider == "intervals" and bool(self.config.intervals_api_key)
-            ),
+            provider_configured=lambda provider: False,
         )
         self.route = SyncCommandPostRoute(lambda: self.endpoint)
 

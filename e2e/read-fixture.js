@@ -2,7 +2,7 @@ const { expect } = require("@playwright/test");
 
 // Browser contract tests reuse freshly generated read-only API projections.
 // Runtime smoke tests remain on the real HTTP/SQLCipher path in coach.spec.js.
-const paths = ["/api/bootstrap?local=1", "/api/activities?limit=250", "/api/plan?local=1", "/api/weather?local=1", "/api/library?limit=100", "/api/performance", "/api/feedback", "/api/profile", "/api/sync/status"];
+const paths = ["/api/bootstrap?local=1", "/api/body/history", "/api/profile", "/api/sync/status"];
 
 async function captureReadFixture(request) {
   const data = new Map();
