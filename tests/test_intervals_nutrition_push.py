@@ -9,13 +9,14 @@ import json
 import unittest
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 
 from nutrition_service_support import build_nutrition_services
 from support import temp_database
 
 from backend.canonical.vocabulary import RemoteLinkState
 from backend.coach.mcp_snapshots import McpSnapshotStore, capture, changed_rows
-from backend.db.remote_links import RemoteLinkRepository
+from backend.db.remote_links import RemoteLink, RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
 from backend.diagnostics.provider_sync import summarize_provider_sync
 from backend.errors import AppError
@@ -287,6 +288,84 @@ class IntervalsNutritionPushTests(unittest.TestCase):
         self.push.retry_pending()
         sent = {day: fields["kcalConsumed"] for day, fields in self.client.puts[1:]}
         self.assertEqual({DAY: 0, OTHER: 300}, sent)
+
+    def test_a_restore_resends_the_last_seven_days_of_the_restored_diary(self):
+        old = "2026-12-01"
+        self.diary.log_meal(meal(DAY))
+        self.diary.log_meal(meal(OTHER, kcal=300))
+        self.push.retry_pending()
+        # The restored backup says a since-emptied day and an old day are synced.
+        stale = RemoteLinkRepository()
+        for day in ("2026-12-05", old):
+            with self.manager.unit_of_work() as db:
+                stale.upsert(
+                    db,
+                    RemoteLink(
+                        KIND,
+                        day,
+                        INTERVALS,
+                        RemoteLinkState.SYNCED,
+                        remote_id=day,
+                        baseline_hash="700|1.0|2.0|3.0",
+                    ),
+                )
+        self.client.puts.clear()
+
+        self.push.resend_after_restore()
+        self.push.retry_pending()
+
+        sent = {day: fields for day, fields in self.client.puts}
+        self.assertEqual(3, len(self.client.puts))
+        self.assertEqual(
+            {DAY: 600, OTHER: 300, "2026-12-05": 0},
+            {day: fields["kcalConsumed"] for day, fields in sent.items()},
+        )
+        for fields in sent.values():
+            self.assertEqual(
+                {"kcalConsumed", "carbohydrates", "protein", "fatTotal"}, set(fields)
+            )
+        self.assertIs(RemoteLinkState.SYNCED, self.link().sync_state)
+        self.assertEqual(0, self.counts()["pending_days"])
+        self.assertEqual("700|1.0|2.0|3.0", self.link(old).baseline_hash)
+        # Settled: the next tick sends nothing more.
+        self.client.puts.clear()
+        self.push.retry_pending()
+        self.assertEqual([], self.client.puts)
+
+    def test_a_restore_also_corrects_a_day_only_the_replaced_diary_held(self):
+        self.diary.log_meal(meal(DAY))
+        self.diary.log_meal(meal(OTHER, kcal=300))
+        replaced = self.push.days_before_restore()
+        self.assertEqual([OTHER, DAY], replaced)
+        # The restored backup never knew today: no entry, no link.
+        with self.manager.unit_of_work() as db:
+            db.execute("DELETE FROM nutrition_logs WHERE meal_date = ?", (DAY,))
+            RemoteLinkRepository().delete(db, KIND, DAY, INTERVALS)
+        self.client.puts.clear()
+
+        self.push.resend_after_restore(replaced)
+        self.push.retry_pending()
+
+        self.assertEqual(
+            {DAY: 0, OTHER: 300},
+            {day: fields["kcalConsumed"] for day, fields in self.client.puts},
+        )
+
+    def test_an_unreadable_replaced_diary_is_logged_and_never_stops_a_restore(self):
+        with (
+            patch.object(self.manager, "reader", side_effect=OSError("secret")),
+            self.assertLogs("intervals_coach", "WARNING") as logged,
+        ):
+            self.assertEqual([], self.push.days_before_restore())
+        self.assertIn("OSError", str(logged.records[0].context))
+        self.assertNotIn("secret", str(logged.records[0].__dict__))
+
+    def test_a_restore_marks_nothing_without_an_intervals_connection(self):
+        self.diary.log_meal(meal())
+        self.configured = False
+        self.push.resend_after_restore([DAY, OTHER])
+        self.assertIsNone(self.link(OTHER))
+        self.assertIs(RemoteLinkState.SYNCED, self.link().sync_state)
 
     def test_the_counts_hold_numbers_only(self):
         self.diary.log_meal(meal())

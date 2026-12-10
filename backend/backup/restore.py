@@ -45,6 +45,9 @@ class RestoreDependencies:
     logger: logging.Logger
     # Re-derives the runtime configuration from the restored stored credentials.
     refresh_credentials: Callable[[], Any] | None = None
+    # Reads the replaced diary's recent days before the swap and returns what
+    # marks them with the restored ones for a resend to Intervals.icu (#4876).
+    nutrition_resend: Callable[[], Callable[[], Any]] | None = None
 
 
 class DatabaseRestoreService:
@@ -147,7 +150,7 @@ class DatabaseRestoreService:
             with suppress(OSError):
                 aside.unlink()
 
-    def _resume(self) -> None:
+    def _resume(self, resend_nutrition: Callable[[], Any] | None) -> None:
         dependencies = self._dependencies
         try:
             # Restored jobs must run against the restored provider accounts.
@@ -157,6 +160,8 @@ class DatabaseRestoreService:
             # No worker runs a restored open in-app turn any more (#4404).
             with dependencies.database_manager().unit_of_work() as db:
                 coach_store.end_open_turns(db, datetime.now(UTC).isoformat())
+            if resend_nutrition is not None:
+                resend_nutrition()
         finally:
             dependencies.sync_wake.set()
 
@@ -240,6 +245,8 @@ class DatabaseRestoreService:
                 self._dependencies.maintenance_gate.restore(),
                 self._dependencies.profile_mutation_coordinator,
             ):
+                resend = self._dependencies.nutrition_resend
+                resend_nutrition = resend() if resend is not None else None
                 # Flushes stay blocked from before the swap until the cache is dropped,
                 # so the pre-restore diagnostics cannot overwrite the restored ones.
                 with self._dependencies.diagnostics_suspended():
@@ -247,7 +254,7 @@ class DatabaseRestoreService:
                 # The live database is already replaced here; failures must not be
                 # reported as validation errors.
                 try:
-                    self._resume()
+                    self._resume(resend_nutrition)
                 except Exception as exc:
                     raise AppError(
                         500,

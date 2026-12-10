@@ -100,6 +100,12 @@ def build_backup(ctx: AppContext) -> BackupServices:
             )
         )
 
+    def nutrition_resend() -> Callable[[], Any]:
+        # Before the swap: the days only the replaced diary holds (#4876).
+        push = ctx.nutrition.intervals_push()
+        replaced = push.days_before_restore()
+        return lambda: push.resend_after_restore(replaced)
+
     def restore_service() -> DatabaseRestoreService:
         return DatabaseRestoreService(
             RestoreDependencies(
@@ -116,6 +122,7 @@ def build_backup(ctx: AppContext) -> BackupServices:
                 diagnostics_suspended=lambda: ctx.diagnostic_capture.suspended(),
                 logger=ctx.logger,
                 refresh_credentials=ctx.refresh_config,
+                nutrition_resend=nutrition_resend,
             )
         )
 

@@ -19,8 +19,9 @@ after the commit on its own thread. A failure leaves the day pending, and the
 five-minute housekeeping tick retries pending days (``RETRY_BATCH`` per tick). A
 backfill, once per connection, sends the days with entries or a link of the last
 ``BACKFILL_DAYS`` days (``BACKFILL_KEY``; a gap without an API key and athlete id
-clears it). Nothing is sent without them. A restored backup is not reconciled
-(#4876).
+clears it). Nothing is sent without them. A completed restore marks those days
+pending again with a baseline no total matches (``resend_after_restore``,
+#4876), so the next tick writes the restored diary's totals.
 
 Freshness for the diagnostics (``last_ok_at``): the last time a tick found no
 pending day, so a day without diary changes stays fresh; a stuck pending day
@@ -56,6 +57,9 @@ COUNTS_KEY: Final = "intervals_nutrition_push_counts"
 BACKFILL_KEY: Final = "intervals_nutrition_backfill_done"
 OK_KEY: Final = "intervals_nutrition_push_ok_at"
 BACKFILL_DAYS: Final = 7
+# The baseline of a restored day: no totals fingerprint equals it, so the day is
+# written once more, also as zeros when the restored diary holds nothing.
+RESTORED_BASELINE: Final = "restored"
 RETRY_BATCH: Final = 5
 # The last-ok time is refreshed at most this often, so an idle diary adds one
 # small commit an hour, not one per tick.
@@ -313,23 +317,74 @@ class IntervalsNutritionPush:
         """Once per connection: the days of the last days with entries or a link
         (a day emptied meanwhile) go out as pending; a day that already matches
         sends nothing."""
-        today = self._now().date()
-        first = (today - timedelta(days=BACKFILL_DAYS - 1)).isoformat()
         with self._database().reader() as db:
             if self._key_values.get(db, BACKFILL_KEY):
                 return
         with self._database().unit_of_work() as db:
-            days = {
-                str(entry["meal_date"])
-                for entry in self._entries.list_by_range(db, first, today.isoformat())
-            } | {
-                link.local_id
-                for link in self._links.list_for_provider(db, INTERVALS, KIND)
-                if link.local_id >= first
-            }
-            for day in sorted(days):
+            for day in sorted(self._recent_days(db)):
                 self._mark_pending(db, day)
-            self._key_values.set(db, BACKFILL_KEY, today.isoformat())
+            self._key_values.set(db, BACKFILL_KEY, self._now().date().isoformat())
+
+    def _recent_days(self, db: Any) -> set[str]:
+        """The last ``BACKFILL_DAYS`` days with entries or a link."""
+        today = self._now().date()
+        first = (today - timedelta(days=BACKFILL_DAYS - 1)).isoformat()
+        return {
+            str(entry["meal_date"])
+            for entry in self._entries.list_by_range(db, first, today.isoformat())
+        } | {
+            link.local_id
+            for link in self._links.list_for_provider(db, INTERVALS, KIND)
+            if link.local_id >= first
+        }
+
+    def days_before_restore(self) -> list[str]:
+        """The live database's recent days, read before a restore replaces it: a
+        day only the replaced diary holds still needs its totals corrected."""
+        try:
+            with self._database().reader() as db:
+                return sorted(self._recent_days(db))
+        except Exception as error:  # noqa: BLE001 - never stops a restore
+            _LOGGER.warning(
+                "Intervals nutrition days before restore unreadable",
+                extra={
+                    "event": "intervals_nutrition_push_error",
+                    "context": {"error_type": type(error).__name__},
+                },
+            )
+            return []
+
+    def resend_after_restore(self, replaced_days: Iterable[str] = ()) -> None:
+        """A restored backup brings older links whose baselines no longer say
+        what Intervals.icu holds: mark its recent days and the replaced diary's
+        (``days_before_restore``) pending against a baseline nothing matches, so
+        the tick resends them. Never raises: the restore is complete."""
+        try:
+            if not self._configured():
+                return  # the backfill of a later connection covers them
+            with self._database().unit_of_work() as db:
+                for day in sorted(self._recent_days(db) | set(replaced_days)):
+                    link = self._links.get(db, KIND, day, INTERVALS)
+                    self._links.upsert(
+                        db,
+                        RemoteLink(
+                            KIND,
+                            day,
+                            INTERVALS,
+                            RemoteLinkState.PENDING,
+                            remote_id=day,
+                            baseline_hash=RESTORED_BASELINE,
+                            last_synced_at=link.last_synced_at if link else None,
+                        ),
+                    )
+        except Exception as error:  # noqa: BLE001 - the restore is already done
+            _LOGGER.warning(
+                "Intervals nutrition resend after restore stopped",
+                extra={
+                    "event": "intervals_nutrition_push_error",
+                    "context": {"error_type": type(error).__name__},
+                },
+            )
 
     def _mark_ok(self) -> None:
         now = self._now()

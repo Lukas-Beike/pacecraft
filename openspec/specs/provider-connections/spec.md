@@ -480,4 +480,8 @@ The system SHALL refuse every non-GET request to Intervals.icu before it leaves 
 - **WHEN** a diary entry is saved, changed, deleted or restored by an undo
 - **THEN** its day (an entry's old and new day) is marked pending in the same transaction, and once committed the day's totals replace the four wellness values (an emptied day becomes zeros), a failure keeps the day pending for the next housekeeping pass, and the last 7 days with entries or a link are sent once per connection; nothing is sent without an API key and athlete id.
 
-Evidence: `backend/providers/intervals.py:IntervalsApiClient.put_nutrition_totals`; `backend/sync/intervals_nutrition_push.py:IntervalsNutritionPush`; `tests/test_intervals_client.py:test_no_write_path_reaches_intervals`; `tests/test_intervals_client.py:test_the_only_intervals_write_is_one_days_nutrition_totals`; `tests/test_intervals_nutrition_push.py`.
+#### Scenario: A completed restore
+- **WHEN** a database restore has completed
+- **THEN** the last 7 days with entries or a link, in the replaced and in the restored diary, are marked pending against a baseline no totals match (nothing is marked without an API key and athlete id), so the next housekeeping pass writes the restored diary's totals (zeros for a day it no longer holds), and no other endpoint or field is written (#4876).
+
+Evidence: `backend/providers/intervals.py:IntervalsApiClient.put_nutrition_totals`; `backend/sync/intervals_nutrition_push.py:IntervalsNutritionPush`; `backend/sync/intervals_nutrition_push.py:IntervalsNutritionPush.resend_after_restore`; `tests/test_intervals_client.py:test_no_write_path_reaches_intervals`; `tests/test_intervals_client.py:test_the_only_intervals_write_is_one_days_nutrition_totals`; `tests/test_intervals_nutrition_push.py`.
