@@ -353,6 +353,18 @@ for (const theme of ["light", "dark"]) {
     expect(clashes).toEqual([]);
     if (theme === "light") await card.screenshot({ path: test.info().outputPath("Fit.png") });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+    // #4869: at 200 % text every lane keeps a usable width and the value stays inside the card.
+    await page.evaluate(() => document.documentElement.style.setProperty("font-size", "200%", "important"));
+    const large = await card.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      return [...element.querySelectorAll(".energy-fit-row")].flatMap((row) => {
+        const lane = row.querySelector(".energy-fit-lane").getBoundingClientRect();
+        const value = row.querySelector(".energy-fit-value").getBoundingClientRect();
+        return [...(lane.width < 120 ? [`lane ${lane.width}`] : []), ...(value.right > box.right + 1 || value.left < box.left - 1 ? [`value ${value.left}-${value.right}`] : [])];
+      });
+    });
+    expect(large).toEqual([]);
+    await page.evaluate(() => document.documentElement.style.removeProperty("font-size"));
     // The diary's card takes the server's outlined source, the nearest one while none is distinguishable.
     await page.goto("/#nutrition/diary");
     await expectSource(page.locator("#nutritionEnergy"), /Quelle: (?!Katch|Cunningham)\S/);
